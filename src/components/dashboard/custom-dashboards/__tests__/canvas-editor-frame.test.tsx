@@ -86,6 +86,7 @@ const selection: CanvasCardSelection = {
 };
 const messages = getMessages("en");
 const editor = messages.customDashboards.editor;
+const canvas = messages.customDashboards.canvas.editor;
 const catalog: SourceCatalog = {
   teams: [{ id: "team", name: "Team" }],
   sites: [{ id: "site", name: "Site", domain: "site.test", teamId: "team" }],
@@ -170,7 +171,6 @@ async function open(readHost: CanvasReadHost, initial = true) {
               host={readHost}
               selection={selection}
               onSubmit={() => undefined}
-              onClassicQuick={initial ? undefined : () => undefined}
             />
           </TooltipProvider>
         </LayerManagerProvider>
@@ -188,25 +188,20 @@ function typeInto(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-it("uses the shared card editor frame with a live preview beside the form", async () => {
+it("uses the shared card editor frame with one form beside a live preview", async () => {
   const readHost = host();
   const node = await open(readHost);
   expect(node.querySelector("h2")?.textContent).toBe(editor.editTitle);
-  expect(node.textContent).toContain(
-    messages.customDashboards.canvas.editor.dialogDescription,
-  );
-  // The description field is labelled as a description, not with the
-  // classic editor's dialog subtitle.
-  expect(node.textContent).toContain(
-    messages.customDashboards.canvas.editor.descriptionLabel,
-  );
+  expect(node.textContent).toContain(canvas.dialogDescription);
+  expect(node.textContent).toContain(canvas.descriptionLabel);
   expect(node.textContent).not.toContain(editor.description);
   expect(node.querySelectorAll('[role="tablist"] [role="tab"]').length).toBe(2);
-  expect(
-    node.querySelectorAll(
-      `[role="group"][aria-label="${messages.customDashboards.canvas.editor.mode}"] button`,
-    ).length,
-  ).toBe(3);
+  // One form for every card: no mode switch and no JSON fields.
+  expect(node.querySelector('[aria-pressed][class*="h-7 px-3"]')).toBeNull();
+  expect(node.querySelector("textarea")).toBeNull();
+  for (const section of [canvas.sources, canvas.transforms, canvas.mapping])
+    expect(node.textContent).toContain(section);
+  expect(node.querySelector(`[aria-label="${canvas.chartType}"]`)).toBeTruthy();
   const footerLabels = Array.from(node.querySelectorAll("footer button")).map(
     (button) => button.textContent,
   );
@@ -246,17 +241,21 @@ it("uses the shared card editor frame with a live preview beside the form", asyn
   expect(readHost.read).toHaveBeenCalledOnce();
 }, 30_000);
 
-it("names a new card as added and keeps the classic setup apart from the form", async () => {
+it("starts a new card from a working example on the dashboard's site", async () => {
   const readHost = host();
   const node = await open(readHost, false);
   expect(node.querySelector("h2")?.textContent).toBe(editor.addTitle);
   const footerLabels = Array.from(node.querySelectorAll("footer button")).map(
     (button) => button.textContent,
   );
-  expect(footerLabels).toEqual([
-    messages.customDashboards.canvas.editor.quickLegacy,
-    editor.cancel,
-    editor.add,
-  ]);
-  expect(readHost.read).not.toHaveBeenCalled();
+  expect(footerLabels).toEqual([editor.cancel, editor.add]);
+  // The example query reads at once, so the preview is never blank.
+  await vi.waitFor(() => expect(readHost.read).toHaveBeenCalled(), {
+    timeout: 12_000,
+  });
+  const draft = vi.mocked(readHost.read).mock.calls[0]?.[2].draft;
+  expect(JSON.stringify(draft?.cards.at(-1)?.queries)).toContain(
+    '"siteId":"site"',
+  );
+  expect(node.textContent).toContain(canvas.addQuery);
 }, 30_000);

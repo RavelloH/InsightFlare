@@ -22,6 +22,7 @@ import {
   legacyCanvasDefaultTitle,
   legacyCanvasSourceLabels,
 } from "./canvas-card-heading";
+import { relabelCanvasDatasets } from "./canvas-column-labels";
 import { canvasCopy } from "./canvas-editor-copy";
 import { projectCanvasPresentation } from "./canvas-legacy-history";
 import type { CanvasReadHost } from "./canvas-read-host";
@@ -170,13 +171,13 @@ export function CanvasCard({
     () =>
       projectCanvasPresentation(
         card,
-        read.data?.datasets ?? [],
-        read.data?.referenceDatasets ?? [],
+        relabelCanvasDatasets(card, read.data?.datasets ?? [], locale),
+        relabelCanvasDatasets(card, read.data?.referenceDatasets ?? [], locale),
         read.data?.legacyTrendDatasets ?? [],
         read.data?.legacyReferenceTrendDatasets ?? [],
         legacy,
       ),
-    [card, read.data, legacy],
+    [card, read.data, legacy, locale],
   );
   const noQuery = card.queries.length === 0;
   const issue = read.data?.queries.find((query) => query.status === "error");

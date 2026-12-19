@@ -41,3 +41,26 @@ export function canvasChoiceLabel(choice: CanvasChoice, locale: Locale) {
   const messages: AppMessages = getRuntimeMessages(locale);
   return messages.customDashboards.canvas.choices[choice];
 }
+/**
+ * Wording for a raw option value of a query, such as a metric, a grouping
+ * field or a statistic. Grouping by a visit field reads as that field.
+ */
+export function canvasValueLabel(value: string, locale: Locale) {
+  const messages: AppMessages = getRuntimeMessages(locale);
+  const values: Readonly<Record<string, string | undefined>> =
+    messages.customDashboards.canvas.values;
+  const key = value.startsWith("visit.") ? value.slice("visit.".length) : value;
+  return values[key] ?? value;
+}
+/**
+ * A dataset field as the editor names it. Explore columns carry their ID as
+ * their label (such as `visitedAt`), so those read through the value labels.
+ */
+export function canvasFieldLabel(
+  column: { readonly id: string; readonly label: string },
+  locale: Locale,
+) {
+  return column.label && column.label !== column.id
+    ? column.label
+    : canvasValueLabel(column.id, locale);
+}

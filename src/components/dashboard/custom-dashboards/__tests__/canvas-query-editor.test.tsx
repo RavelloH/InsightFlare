@@ -1,0 +1,303 @@
+import { act, type ReactNode, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { describe, expect, it, vi } from "vitest";
+
+import { makeCanvasQuery } from "@/components/dashboard/custom-dashboards/canvas-editor-model";
+import { CanvasQueryEditor } from "@/components/dashboard/custom-dashboards/canvas-query-editor";
+import type { SourceCatalog } from "@/components/dashboard/custom-dashboards/source-catalog";
+import type { DashboardQueryV2 } from "@/lib/custom-dashboards/contract/config-v2";
+import { getMessages } from "@/lib/i18n/messages";
+
+vi.mock("@insightflare/ui/select", async () => {
+  const { createContext, useContext, useEffect } = await import("react");
+  const Name = createContext<{ label: string; put: (label: string) => void }>({
+    label: "",
+    put: () => undefined,
+  });
+  return {
+    Select: ({
+      children,
+      value,
+      onValueChange,
+    }: {
+      children: ReactNode;
+      value: string;
+      onValueChange: (value: string) => void;
+    }) => {
+      const [label, put] = useState("");
+      return (
+        <Name.Provider value={{ label, put }}>
+          <select
+            aria-label={label}
+            value={value}
+            onChange={(event) => onValueChange(event.target.value)}
+          >
+            {children}
+          </select>
+        </Name.Provider>
+      );
+    },
+    SelectTrigger: ({ "aria-label": label }: { "aria-label": string }) => {
+      const { label: stored, put } = useContext(Name);
+      useEffect(() => {
+        if (stored !== label) put(label);
+      }, [stored, label, put]);
+      return null;
+    },
+    SelectValue: () => null,
+    SelectContent: ({ children }: { children: ReactNode }) => children,
+    SelectGroup: ({ children }: { children: ReactNode }) => children,
+    SelectLabel: () => null,
+    SelectItem: ({
+      children,
+      value,
+    }: {
+      children: ReactNode;
+      value: string;
+    }) => <option value={value}>{children}</option>,
+  };
+});
+vi.mock("@insightflare/ui/auto-resizer", () => ({
+  AutoResizer: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("@insightflare/ui/auto-transition", () => ({
+  AutoTransition: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/components/dashboard/filters/filter-editor", () => ({
+  FilterEditor: ({
+    onApply,
+    onCancel,
+  }: {
+    onApply: (dsl: string) => void;
+    onCancel: () => void;
+  }) => (
+    <div>
+      <button type="button" onClick={() => onApply('path eq "/"')}>
+        apply-filter
+      </button>
+      <button type="button" onClick={onCancel}>
+        cancel-filter
+      </button>
+    </div>
+  ),
+}));
+
+const messages = getMessages("en");
+const catalog: SourceCatalog = {
+  teams: [{ id: "team", name: "Team" }],
+  sites: [
+    { id: "site", name: "Site", domain: "site.test", teamId: "team" },
+    { id: "other", name: "Other", domain: "other.test", teamId: "team" },
+  ],
+  label: (source) => (source.type === "site" ? source.siteId : source.type),
+  scopeTeamId: "team",
+  loading: false,
+};
+
+async function harness(
+  start: DashboardQueryV2,
+  action: (api: {
+    click: (text: string, index?: number) => Promise<void>;
+    choose: (label: string, value: string, index?: number) => Promise<void>;
+    fill: (label: string, value: string) => Promise<void>;
+    contents: () => string;
+    query: () => DashboardQueryV2;
+    removed: () => number;
+  }) => Promise<void>,
+) {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  let saved = start;
+  let removed = 0;
+  function Subject() {
+    const [query, set] = useState(start);
+    return (
+      <CanvasQueryEditor
+        query={query}
+        index={0}
+        catalog={catalog}
+        messages={messages}
+        locale="en"
+        removable
+        onChange={(next) => {
+          saved = next;
+          set(next);
+        }}
+        onRemove={() => {
+          removed += 1;
+        }}
+      />
+    );
+  }
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <Subject />
+        </QueryClientProvider>,
+      ),
+    );
+    await action({
+      click: async (label, index = 0) => {
+        const item = Array.from(host.querySelectorAll("button")).filter(
+          (b) =>
+            b.textContent?.includes(label) ||
+            b.getAttribute("aria-label") === label,
+        )[index];
+        expect(item, label).toBeDefined();
+        await act(async () => item!.click());
+      },
+      choose: async (label, value, index = 0) => {
+        const select = host.querySelectorAll(`select[aria-label="${label}"]`)[
+          index
+        ] as unknown as HTMLSelectElement | undefined;
+        expect(select, label).toBeDefined();
+        await act(async () => {
+          select!.value = value;
+          select!.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+      },
+      fill: async (label, value) => {
+        const input = Array.from(host.querySelectorAll("label"))
+          .find((item) => item.textContent?.startsWith(label))
+          ?.querySelector("input");
+        expect(input, label).toBeTruthy();
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(
+            HTMLInputElement.prototype,
+            "value",
+          )!.set!.call(input, value);
+          input!.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+      },
+      contents: () => host.textContent ?? "",
+      query: () => saved,
+      removed: () => removed,
+    });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+}
+
+describe("Canvas query editor", () => {
+  it("explores visits with several metrics, groupings and an order", async () => {
+    await harness(
+      makeCanvasQuery("site", "explore", "q"),
+      async ({ click, choose, fill, contents, query }) => {
+        expect(contents()).toContain("Data 1");
+        expect(contents()).toContain(
+          messages.customDashboards.canvas.editor.noGrouping,
+        );
+        await choose("Metric 1", "visitors");
+        await click("Add metric");
+        await click("Add metric");
+        const definition = () => {
+          const current = query();
+          if (
+            current.kind !== "explore" ||
+            current.definition.source !== "visit"
+          )
+            throw new Error("not a visit query");
+          return current.definition;
+        };
+        expect(definition().measures.map((m) => m.id)).toEqual([
+          "views",
+          "views_2",
+          "sessions",
+        ]);
+        await click("Remove · Metric 3");
+        await click("Add grouping");
+        expect(definition().dimensions).toEqual([
+          { id: "pathname", field: { kind: "visit", field: "pathname" } },
+        ]);
+        await choose("Group by 1", "visitedAt");
+        expect(definition().interval).toBe("day");
+        await choose("Time bucket", "week");
+        expect(definition().interval).toBe("week");
+        await choose("Sort by", "views");
+        await choose("Order", "asc");
+        expect(definition().sort).toEqual({ id: "views", direction: "asc" });
+        await choose("Sort by", "auto");
+        expect(definition().sort).toBeUndefined();
+        await click("Remove · Group by 1");
+        expect(definition().dimensions).toEqual([]);
+        expect(definition().interval).toBeUndefined();
+        await fill("Data name", "Traffic");
+        expect(query().label).toBe("Traffic");
+        await fill("Data name", "");
+        expect(query()).not.toHaveProperty("label");
+      },
+    );
+  });
+
+  it("switches the kind of data and the source, keeping the query's place", async () => {
+    await harness(
+      makeCanvasQuery("site", "explore", "q"),
+      async ({ choose, contents, query }) => {
+        await choose("Source", "site:other");
+        expect(query().source).toEqual({ type: "site", siteId: "other" });
+        await choose("Data type", "event");
+        expect(query()).toMatchObject({
+          id: "q",
+          kind: "explore",
+          definition: { source: "event" },
+        });
+        await choose("Data type", "fixed");
+        expect(query()).toMatchObject({
+          id: "q",
+          kind: "fixed",
+          source: { siteId: "other" },
+        });
+        await choose("Metric", "traffic.visitors");
+        await choose("Data shape", "time-series");
+        expect(query()).toMatchObject({
+          definitionId: "traffic.visitors",
+          shape: "time-series",
+        });
+        await choose("Source", "team:team");
+        expect(query().source).toEqual({ type: "team", teamId: "team" });
+        expect(contents()).toContain(
+          messages.customDashboards.editor.teamNotice,
+        );
+        await choose("Data type", "realtime");
+        expect(query()).toMatchObject({ kind: "realtime" });
+        expect(contents()).toContain(
+          messages.customDashboards.editor.realtimeNotice,
+        );
+      },
+    );
+  });
+
+  it("keeps date range, comparison and filters folded behind one summary", async () => {
+    await harness(
+      makeCanvasQuery("site", "fixed", "q"),
+      async ({ click, choose, contents, query, removed }) => {
+        const editor = messages.customDashboards.canvas.editor;
+        expect(contents()).toContain(editor.rangeAndFilters);
+        expect(contents()).toContain(editor.inherit);
+        await click(editor.rangeAndFilters);
+        await choose("Date range", "30d");
+        expect(query().context.range).toEqual({ preset: "30d" });
+        await choose("Date range", "inherit");
+        expect(query().context.range).toBeUndefined();
+        await choose("Comparison", "previous");
+        expect(query().context.comparison).toBe("previous");
+        await choose("Query filter", "independent");
+        expect(query().context.filterMode).toBe("independent");
+        await click("Add filter");
+        await click("apply-filter");
+        expect(query().context.filterDsl).toBe('path eq "/"');
+        expect(contents()).toContain(editor.filtered);
+        await click("Edit filter");
+        await click("cancel-filter");
+        await click("Clear");
+        expect(query().context.filterDsl).toBe("");
+        await click("Remove · Data 1");
+        expect(removed()).toBe(1);
+      },
+    );
+  });
+});

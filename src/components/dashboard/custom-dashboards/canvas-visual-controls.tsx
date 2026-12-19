@@ -20,6 +20,8 @@ import {
 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
 import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
+import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 import {
   type CanvasChoice,
@@ -74,7 +76,7 @@ function Picker({
     <Label className="grid gap-1.5">
       <span>{label}</span>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger aria-label={label}>
+        <SelectTrigger aria-label={label} className="w-full">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -125,6 +127,11 @@ export function CanvasPresetControls({
     ["line", "area", "time-bar", "combo"].includes(visual.presetId) ||
     (visual.presetId === "category-bar" &&
       options.orientation !== "horizontal");
+  // Charts of many categories can show just the first few: with the query
+  // sorted, those are the biggest.
+  const limited =
+    visual.presetId !== "text" &&
+    ["comparison", "composition", "content"].includes(preset?.category ?? "");
   const mentionsTarget = ["gauge", "bullet", "progress"].includes(
     visual.presetId,
   );
@@ -226,6 +233,22 @@ export function CanvasPresetControls({
           }}
         />
       ) : null}
+      {limited ? (
+        <Picker
+          label={canvasCopy(locale, "displayLimit")}
+          value={options.displayLimit ? String(options.displayLimit) : "none"}
+          choices={[
+            { value: "none", label: canvasCopy(locale, "unlimited") },
+            ...[5, 10, 20, 50, 100].map((value) => ({
+              value: String(value),
+              label: String(value),
+            })),
+          ]}
+          onChange={(value) =>
+            set({ displayLimit: value === "none" ? undefined : Number(value) })
+          }
+        />
+      ) : null}
       {mentionsTarget ? (
         <Label className="grid gap-1.5">
           <span>{canvasCopy(locale, "target")}</span>
@@ -319,21 +342,38 @@ export function CanvasSpecControls({
   visual,
   locale,
   fields,
+  datasetLabel = (id) => id,
   onChange,
 }: {
   readonly visual: Spec;
   readonly locale: Locale;
   readonly fields: readonly Field[];
+  readonly datasetLabel?: (datasetId: string) => string;
   readonly onChange: (visual: Spec) => void;
 }) {
   const copy = (name: Parameters<typeof canvasCopy>[1]) =>
     canvasCopy(locale, name);
+  const messages: AppMessages = getRuntimeMessages(locale);
+  const spec = messages.customDashboards.canvas.spec;
+  const named = <K extends keyof typeof spec>(
+    group: K,
+    values: readonly string[],
+  ) =>
+    values.map((value) => ({
+      value,
+      label:
+        (spec[group] as Readonly<Record<string, string | undefined>>)[value] ??
+        value,
+    }));
+  const manyDatasets = new Set(fields.map((field) => field.datasetId)).size > 1;
   if (visual.coordinate !== "cartesian") return null;
   const localChoice = (eligible: readonly Field[]) => [
     { value: "none", label: copy("none") },
     ...eligible.map(({ datasetId, column }) => ({
       value: token({ datasetId, fieldId: column.id }),
-      label: `${datasetId} · ${column.label}`,
+      label: manyDatasets
+        ? `${datasetLabel(datasetId)} · ${column.label}`
+        : column.label,
     })),
   ];
   const refFor = (value: string) => {
@@ -405,7 +445,7 @@ export function CanvasSpecControls({
         <Picker
           label={copy("interaction")}
           value={visual.interaction.selection}
-          choices={["none", "category", "range"]}
+          choices={named("interaction", ["none", "category", "range"])}
           onChange={(value) => {
             if (value === "none" || value === "category" || value === "range")
               onChange({
@@ -444,7 +484,7 @@ export function CanvasSpecControls({
             <Picker
               label={copy("mark")}
               value={layer.mark}
-              choices={marks}
+              choices={named("marks", marks)}
               onChange={(mark) => {
                 const selected = marks.find((item) => item === mark);
                 if (selected)
@@ -457,7 +497,7 @@ export function CanvasSpecControls({
             <Picker
               label={copy("axis")}
               value={layer.axis}
-              choices={axisOptions}
+              choices={named("axes", axisOptions)}
               onChange={(axis) => {
                 if (axis === "left" || axis === "right")
                   patchLayer(layer.id, (previous) => ({ ...previous, axis }));
@@ -482,7 +522,7 @@ export function CanvasSpecControls({
                 return (
                   <Picker
                     key={channel}
-                    label={channel}
+                    label={named("channels", [channel])[0]!.label}
                     value={value}
                     choices={
                       existing
@@ -507,11 +547,11 @@ export function CanvasSpecControls({
         {(["x", "left", "right"] as const).map((axis) => (
           <Picker
             key={axis}
-            label={`${copy("scale")} · ${axis}`}
+            label={`${copy("scale")} · ${named("axes", [axis])[0]!.label}`}
             value={
               visual.scales.find((scale) => scale.axis === axis)?.type ?? "none"
             }
-            choices={["none", ...scales]}
+            choices={named("scales", ["none", ...scales])}
             onChange={(type) => {
               const selected = scales.find((item) => item === type);
               const remaining = visual.scales.filter(

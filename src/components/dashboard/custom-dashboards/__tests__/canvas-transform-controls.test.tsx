@@ -6,6 +6,12 @@ import { CanvasTransformControls } from "@/components/dashboard/custom-dashboard
 import type { CanvasTransform } from "@/lib/analytics/canvas-transforms-schema";
 import { dashboardCardV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
 
+vi.mock("@insightflare/ui/auto-resizer", () => ({
+  AutoResizer: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("@insightflare/ui/auto-transition", () => ({
+  AutoTransition: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
 vi.mock("@insightflare/ui/select", async () => {
   const { createContext, useContext, useEffect } = await import("react");
   const Name = createContext<{ label: string; put: (label: string) => void }>({
@@ -115,6 +121,20 @@ async function harness(
               semanticType: null,
             },
           },
+          {
+            datasetId: "q",
+            column: {
+              id: "page",
+              label: "Page",
+              type: "string",
+              role: "dimension",
+              unit: null,
+              nullable: false,
+              aggregation: null,
+              additivity: "unknown",
+              semanticType: null,
+            },
+          },
         ]}
         onChange={(next) => {
           saved = next;
@@ -133,7 +153,8 @@ async function harness(
     await action({
       click: async (label, index = 0) => {
         const item = Array.from(host.querySelectorAll("button")).filter(
-          (b) => b.textContent === label,
+          (b) =>
+            b.textContent === label || b.getAttribute("aria-label") === label,
         )[index];
         expect(item, label + " #" + index).toBeDefined();
         await act(async () => item!.click());
@@ -170,28 +191,25 @@ async function harness(
   }
 }
 
-describe("Canvas Standard transformations", () => {
-  it("rejects incomplete and duplicate formula outputs; builds, edits and removes a typed named formula", async () => {
+describe("Canvas calculations", () => {
+  it("builds, edits and removes a named formula with fields picked from the data", async () => {
     await harness(async ({ click, fill, choose, contents, result }) => {
-      await click("Add transform");
-      await click("Apply transform");
-      expect(contents()).toContain("outputs.0.expression");
-      await fill("Expression", "views * 2");
-      await click("+ Operand");
-      await fill("Operand", "views");
-      await fill("Field", "value");
-      await click("+ Output field ID");
+      await click("Add calculation");
+      expect(contents()).toContain("Compute new fields from variables");
+      await click("Add");
+      expect(contents()).toContain("This is required");
+      expect(result()).toEqual([]);
+      await click("Add Variable");
+      await choose("Field · v1", "value");
+      await fill("Expression", "v1 * 2");
+      await fill("Display name", "Double views");
+      await click("Add result");
       await fill("Expression", "42", 1);
-      await fill("Output field ID", "result_1", 1);
-      await click("Apply transform");
+      await fill("Result field name", "result_1", 1);
+      await click("Add");
       expect(contents()).toContain("duplicate output ID");
-      await fill("Output field ID", "result_2", 1);
-      await click("+ Operand", 1);
-      const draftId =
-        document.querySelector<HTMLInputElement>("input[readonly]")!.value;
-      await choose("Input dataset", draftId, 2);
-      await fill("Field", "result_1", 1);
-      await click("Apply transform");
+      await fill("Result field name", "result_2", 1);
+      await click("Add");
       expect(result()[0]).toMatchObject({
         kind: "formula",
         inputs: ["q"],
@@ -200,61 +218,93 @@ describe("Canvas Standard transformations", () => {
           outputs: [
             {
               fieldId: "result_1",
-              expression: "views * 2",
+              label: "Double views",
+              expression: "v1 * 2",
               variables: [
-                { name: "views", ref: { datasetId: "q", fieldId: "value" } },
+                { name: "v1", ref: { datasetId: "q", fieldId: "value" } },
               ],
             },
-            {
-              fieldId: "result_2",
-              expression: "42",
-              variables: [{ ref: { datasetId: draftId, fieldId: "result_1" } }],
-            },
+            { fieldId: "result_2", expression: "42" },
           ],
         },
       });
-      await click("Edit transform");
-      await fill("Expression", "views + 1");
+      expect(contents()).toContain("Step 1 · Formula");
+      expect(contents()).toContain("Input: q");
+      await click("Edit");
+      await fill("Expression", "v1 + 1");
       await click("Cancel");
       expect(result()[0]).toMatchObject({
-        params: { outputs: [{ expression: "views * 2" }, {}] },
+        params: { outputs: [{ expression: "v1 * 2" }, {}] },
       });
-      await click("Remove");
+      await click(`Remove · ${result()[0]!.id}`);
       expect(result()).toEqual([]);
     });
   });
 
-  it("uses structured sort and numeric/missing-value filter operators", async () => {
+  it("lets a later result read an earlier one", async () => {
     await harness(async ({ click, fill, choose, result }) => {
-      await click("Add transform");
-      await choose("Transform type", "sort");
-      await fill("Field", "value");
+      await click("Add calculation");
+      await click("Add Variable");
+      await choose("Field · v1", "value");
+      await fill("Expression", "v1 * 2");
+      await click("Add result");
+      await fill("Result field name", "result_2", 1);
+      await click("Add Variable", 1);
+      const draft = document.querySelector(
+        'select[aria-label="From"]',
+      ) as unknown as HTMLSelectElement;
+      const own = Array.from(draft.options).at(-1)!.value;
+      await choose("From", own);
+      await choose("Field · v1", "result_1", 1);
+      await fill("Expression", "v1 + 1", 1);
+      await click("Add");
+      expect(result()[0]).toMatchObject({
+        params: {
+          outputs: [
+            {},
+            {
+              fieldId: "result_2",
+              variables: [{ ref: { datasetId: own, fieldId: "result_1" } }],
+            },
+          ],
+        },
+      });
+    });
+  });
+
+  it("sorts and filters with worded choices", async () => {
+    await harness(async ({ click, fill, choose, result, contents }) => {
+      await click("Add calculation");
+      await choose("Calculation", "sort");
+      expect(contents()).toContain("Descending");
+      await choose("Sort field 1", "value");
       await choose("Direction", "desc");
-      await choose("Missing values", "first");
-      await click("+ Order");
-      await click("Remove · Order 2");
-      await click("Apply transform");
+      await choose("Empty values", "first");
+      await click("Add Sort field");
+      await click("Remove · Sort field 2");
+      await click("Add");
       expect(result()[0]).toMatchObject({
         kind: "sort",
         params: {
           order: [{ fieldId: "value", direction: "desc", absent: "first" }],
         },
       });
-      await click("Add transform");
-      await choose("Transform type", "filter");
-      await choose("Input dataset", result()[0]!.id);
-      await choose("Operation", "any");
-      await fill("Field", "value");
-      await choose("Operation", "gt", 1);
+      await click("Add calculation");
+      await choose("Calculation", "filter");
+      await choose("Input data", result()[0]!.id);
+      await choose("Match", "any");
+      // The sorted step has not been read yet: fields are typed by ID.
+      await fill("Field 1", "value");
+      await choose("Comparison", "gt");
       await choose("Value type", "number");
       await choose("Value type", "boolean");
       await choose("Value", "true");
       await choose("Value type", "text");
       await fill("Value", "10");
-      await click("+ Field");
-      await fill("Field", "value", 1);
-      await choose("Operation", "isMissing", 2);
-      await click("Apply transform");
+      await click("Add condition");
+      await fill("Field 2", "value");
+      await choose("Comparison", "isMissing", 1);
+      await click("Add");
       expect(result()[1]).toMatchObject({
         kind: "filter",
         inputs: [result()[0]!.id],
@@ -266,102 +316,134 @@ describe("Canvas Standard transformations", () => {
           ],
         },
       });
+      expect(contents()).toContain("Step 2 · Filter rows");
     });
   });
 
-  it("authors group, pivot, rolling and series controls and preserves legacy transforms", async () => {
+  it("authors group, window, pivot, normalize, series and combine steps", async () => {
+    await harness(async ({ click, fill, choose, result }) => {
+      await click("Add calculation");
+      await choose("Calculation", "group");
+      await click("Add Field");
+      await choose("Field 1", "page");
+      await choose("Summarize as", "countRows");
+      await click("Add summary");
+      await choose("Summarize as", "avg", 1);
+      await choose("Field 2", "value");
+      await fill("Result field name", "mean", 1);
+      await click("Add");
+      expect(result()[0]).toMatchObject({
+        kind: "group",
+        inputs: ["q"],
+        params: {
+          keys: ["page"],
+          measures: [
+            { operator: "countRows", as: "total" },
+            { operator: "avg", fieldId: "value", as: "mean" },
+          ],
+        },
+      });
+
+      await click("Add calculation");
+      await choose("Calculation", "window");
+      await choose("Input data", "q");
+      await choose("Calculation", "rank", 1);
+      await choose("Calculation", "rollingSum", 1);
+      await choose("Field", "value");
+      await choose("Sort field 1", "page");
+      await fill("Result field name", "rolling");
+      await click("Add");
+      expect(result()[1]).toMatchObject({
+        kind: "window",
+        params: {
+          operation: "rollingSum",
+          frame: 3,
+          fieldId: "value",
+          as: "rolling",
+          order: [{ fieldId: "page" }],
+        },
+      });
+
+      await click("Add calculation");
+      await choose("Calculation", "pivot");
+      await choose("Input data", "q");
+      await choose("Field to spread into columns", "page");
+      await choose("Field 1", "value");
+      await click("Add");
+      expect(result()[2]).toMatchObject({
+        kind: "pivot",
+        params: { columnField: "page", rowFields: [], measures: ["value"] },
+      });
+
+      await click("Add calculation");
+      await choose("Calculation", "normalize");
+      await choose("Input data", "q");
+      await choose("Field", "value");
+      await click("Add");
+      expect(result()[3]).toMatchObject({
+        kind: "normalize",
+        params: { method: "percentOfTotal", fieldId: "value", as: "share" },
+      });
+
+      await click("Add calculation");
+      await choose("Calculation", "seriesSplit");
+      await choose("Input data", "q");
+      await choose("Series field", "page");
+      await choose("Rank by field", "value");
+      await choose("Remaining series", "verified");
+      await click("Add");
+      expect(result()[4]).toMatchObject({
+        kind: "seriesSplit",
+        params: {
+          seriesField: "page",
+          weightField: "value",
+          limit: 5,
+          other: "verified",
+        },
+      });
+
+      await click("Add calculation");
+      await choose("Calculation", "align");
+      await choose("Left data", "q");
+      await choose("Right data", result()[3]!.id);
+      await choose("Left field 1", "page");
+      await fill("Right field 1", "page");
+      await click("Add");
+      expect(result()[5]).toMatchObject({
+        kind: "align",
+        inputs: ["q", result()[3]!.id],
+        params: {
+          mode: "left",
+          broadcast: "none",
+          keys: [{ left: "page", right: "page" }],
+        },
+      });
+    });
+  });
+
+  it("names existing steps and offers nothing without data", async () => {
     await harness(
-      async ({ click, fill, choose, result, contents }) => {
-        expect(contents()).toContain("Edit this transform in Advanced.");
-        await click("Add transform");
-        await choose("Transform type", "group");
-        await click("+ Key");
-        await fill("Key", "category");
-        await choose("Operation", "countRows");
-        await fill("Output field ID", "total", 0);
-        await click("+ Output field ID");
-        await fill("Field", "value");
-        await choose("Operation", "avg", 1);
-        await fill("Output field ID", "mean", 1);
-        await click("Apply transform");
-        expect(result()[1]).toMatchObject({
-          kind: "group",
-          params: {
-            keys: ["category"],
-            measures: [
-              { operator: "countRows", as: "total" },
-              { operator: "avg", fieldId: "value", as: "mean" },
-            ],
-          },
-        });
-        await click("Add transform");
-        await choose("Transform type", "window");
-        await choose("Operation", "rank");
-        await choose("Operation", "rollingSum");
-        await fill("Field", "value");
-        await fill("Field", "time", 1);
-        await fill("Output field ID", "rolling", 0);
-        await click("Apply transform");
-        expect(result()[2]).toMatchObject({
-          kind: "window",
-          params: {
-            operation: "rollingSum",
-            frame: 3,
-            fieldId: "value",
-            as: "rolling",
-          },
-        });
-        await click("Add transform");
-        await choose("Transform type", "pivot");
-        await fill("Field", "category");
-        await fill("Field", "value", 1);
-        await click("+ Key");
-        await fill("Key", "time");
-        await click("Apply transform");
-        expect(result()[3]).toMatchObject({
-          kind: "pivot",
-          params: {
-            columnField: "category",
-            rowFields: ["time"],
-            measures: ["value"],
-          },
-        });
-        await click("Add transform");
-        await choose("Transform type", "seriesSplit");
-        await fill("Key", "category");
-        await fill("Field", "value");
-        await click("+ Key");
-        await fill("Key", "time", 1);
-        await choose("Operation", "verified");
-        await click("Apply transform");
-        expect(result()[4]).toMatchObject({
-          kind: "seriesSplit",
-          params: {
-            seriesField: "category",
-            periodKeys: ["time"],
-            weightField: "value",
-            limit: 5,
-            other: "verified",
-          },
-        });
-        expect(result()[0]).toHaveProperty("id", "legacy");
+      async ({ contents, result }) => {
+        expect(contents()).toContain("Step 1 · Choose fields");
+        expect(result()[0]).toHaveProperty("id", "kept");
       },
       [
         {
-          id: "legacy",
+          id: "kept",
           kind: "project",
           inputs: ["q"],
           params: { fields: [{ fieldId: "value" }] },
         },
       ],
     );
-  });
-
-  it("does not offer a formula without a query", async () => {
     await harness(
-      async ({ click, contents }) => {
-        await click("Add transform");
-        expect(contents()).not.toContain("Apply transform");
+      async ({ contents }) => {
+        expect(
+          Array.from(document.querySelectorAll("button")).find(
+            (button) => button.textContent === "Add calculation",
+          ),
+        ).toHaveProperty("disabled", true);
+        expect(contents()).not.toContain("Compute new fields");
       },
       [],
       false,

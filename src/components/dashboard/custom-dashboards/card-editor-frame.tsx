@@ -1,6 +1,5 @@
-import { type ComponentType, type ReactNode, useId, useState } from "react";
+import { type ComponentType, type ReactNode, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
-import { Field, FieldLabel } from "@insightflare/ui/field";
 import {
   ResponsiveDialog,
   ResponsiveDialogBody,
@@ -55,76 +54,6 @@ export function FormSection({
       )}
       {children}
     </section>
-  );
-}
-
-/**
- * Card size as a row of tiles, each drawing its shape on a 2×2 grid, so the
- * choice reads at a glance instead of from a list of names.
- */
-export function CardSizeTiles({
-  label,
-  sizes,
-  value,
-  sizeLabels,
-  onChange,
-}: {
-  readonly label: string;
-  readonly sizes: readonly CardSize[];
-  readonly value: CardSize;
-  readonly sizeLabels: Readonly<Record<CardSize, string>>;
-  readonly onChange: (size: CardSize) => void;
-}) {
-  const labelId = useId();
-  return (
-    <Field>
-      <FieldLabel id={labelId}>{label}</FieldLabel>
-      <div
-        role="radiogroup"
-        aria-labelledby={labelId}
-        className="flex flex-wrap gap-2"
-      >
-        {sizes.map((item) => {
-          const shape = CARD_SIZE_SPANS[item];
-          const selected = value === item;
-          return (
-            <button
-              key={item}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              onClick={() => onChange(item)}
-              className={cn(
-                "flex items-center gap-2 border px-2.5 py-2 text-xs transition-colors focus-visible:outline-1 focus-visible:outline-ring",
-                selected
-                  ? "border-primary bg-primary/5 text-foreground"
-                  : "border-border text-muted-foreground hover:bg-muted/40 hover:text-foreground",
-              )}
-            >
-              <span
-                aria-hidden
-                className="grid gap-0.5"
-                style={{
-                  gridTemplateColumns: "repeat(2, 0.5rem)",
-                  gridTemplateRows: "repeat(2, 0.5rem)",
-                }}
-              >
-                <span
-                  className={cn(
-                    selected ? "bg-primary" : "bg-muted-foreground/50",
-                  )}
-                  style={{
-                    gridColumn: `span ${shape.columns}`,
-                    gridRow: `span ${shape.rows}`,
-                  }}
-                />
-              </span>
-              {sizeLabels[item]}
-            </button>
-          );
-        })}
-      </div>
-    </Field>
   );
 }
 

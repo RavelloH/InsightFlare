@@ -79,8 +79,12 @@ function schemaWhat(issue: SchemaIssue, copy: IssueMessages) {
       return /received undefined/i.test(issue.message)
         ? copy.missing
         : copy.wrongType;
-    case "too_big":
     case "too_small":
+      // An empty text or list where one is needed reads as missing.
+      return /(>=1 (character|item)|at least 1)/i.test(issue.message)
+        ? copy.missing
+        : copy.outOfRange;
+    case "too_big":
       return copy.outOfRange;
     case "invalid_format":
     case "invalid_string":
@@ -108,11 +112,6 @@ export function schemaIssues(
     what: schemaWhat(issue, copy),
     detail: issue.message,
   }));
-}
-
-/** Text that is not JSON at all. */
-export function jsonIssue(locale: Locale): EditorIssue {
-  return { what: issueCopy(locale).json };
 }
 
 const VISUAL_COPY: Record<VisualIssue["code"], keyof IssueMessages["visual"]> =
@@ -222,7 +221,7 @@ export function EditorIssueList({
 }: {
   readonly issues: readonly EditorIssue[];
   readonly locale: Locale;
-  /** Shows the validator's own text after each line, for the advanced mode. */
+  /** Shows the validator's own text after each line, for deeper debugging. */
   readonly showDetail?: boolean;
   readonly id?: string;
   readonly className?: string;

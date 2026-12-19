@@ -84,7 +84,6 @@ import {
 import {
   type DashboardCardV2,
   type DashboardConfigV2,
-  migrateDashboardCardV1,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type {
   CanvasDashboardDetail,
@@ -181,11 +180,6 @@ import {
 } from "./source-catalog";
 import { headerIcon } from "./visualization-icons";
 
-const CardEditorDialog = lazy(() =>
-  import("./card-editor-dialog").then(({ CardEditorDialog }) => ({
-    default: CardEditorDialog,
-  })),
-);
 const CanvasEditorDialog = lazy(() =>
   import("./canvas-editor-dialog").then(({ CanvasEditorDialog }) => ({
     default: CanvasEditorDialog,
@@ -244,8 +238,6 @@ function EditableCard({
   onDragStart,
   onDrop,
   children,
-  locale,
-  onCanvasEdit,
 }: {
   readonly card: DashboardCardV2;
   readonly size: CardSize;
@@ -254,8 +246,6 @@ function EditableCard({
   readonly messages: AppMessages;
   readonly onChange: (config: DashboardConfigV2) => void;
   readonly onEdit: () => void;
-  readonly onCanvasEdit?: () => void;
-  readonly locale: Locale;
   readonly onDragStart: () => void;
   readonly onDrop: () => void;
   readonly children: React.ReactNode;
@@ -322,12 +312,6 @@ function EditableCard({
                     <RiEditLine />
                     {copy.cardActions.edit}
                   </DropdownMenuItem>
-                  {onCanvasEdit ? (
-                    <DropdownMenuItem onSelect={onCanvasEdit}>
-                      <RiBarChartBoxLine />
-                      {canvasCopy(locale, "canvas")}
-                    </DropdownMenuItem>
-                  ) : null}
                   <DropdownMenuSeparator />
                   <DropdownMenuSub>
                     <DropdownMenuSubTrigger>
@@ -519,7 +503,6 @@ function DashboardBody({
   const [editorTarget, setEditorTarget] = useState<{
     card?: DashboardCardV2;
     size?: CardSize;
-    mode?: "canvas" | "legacy";
   } | null>(null);
   // The editor stays mounted with its last card while it animates closed.
   const [lastEditorTarget, setLastEditorTarget] = useState(editorTarget);
@@ -1076,7 +1059,7 @@ function DashboardBody({
       <Button
         type="button"
         variant="outline"
-        onClick={() => setEditorTarget({ mode: "canvas" })}
+        onClick={() => setEditorTarget({})}
       >
         <RiAddLine data-icon="inline-start" />
         {copy.actions.addCard}
@@ -1286,13 +1269,6 @@ function DashboardBody({
                     </div>
                   );
                 }
-                const hasMigratedFormula = card.transforms.some(
-                  (transform) =>
-                    transform.kind === "formula" &&
-                    transform.params.dialect === "legacy-af",
-                );
-                const useClassicEditor =
-                  Boolean(legacyCards.get(card.id)) && !hasMigratedFormula;
                 return (
                   <EditableCard
                     card={card}
@@ -1300,24 +1276,9 @@ function DashboardBody({
                     columns={columns}
                     config={draft}
                     messages={messages}
-                    locale={locale}
                     onChange={setDraft}
                     onEdit={() =>
-                      setEditorTarget({
-                        card,
-                        size: placement.size,
-                        mode: useClassicEditor ? "legacy" : "canvas",
-                      })
-                    }
-                    onCanvasEdit={
-                      useClassicEditor
-                        ? () =>
-                            setEditorTarget({
-                              card,
-                              size: placement.size,
-                              mode: "canvas",
-                            })
-                        : undefined
+                      setEditorTarget({ card, size: placement.size })
                     }
                     onDragStart={() => setDragging(card.id)}
                     onDrop={() => {
@@ -1356,7 +1317,7 @@ function DashboardBody({
           {editing ? (
             <button
               type="button"
-              onClick={() => setEditorTarget({ mode: "canvas" })}
+              onClick={() => setEditorTarget({})}
               className="flex h-20 w-full items-center justify-center gap-2 border border-dashed border-border text-sm text-muted-foreground transition-colors hover:border-primary/60 hover:bg-primary/5 hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring"
             >
               <RiAddLine className="size-4" aria-hidden />
@@ -1368,37 +1329,7 @@ function DashboardBody({
         </AutoTransition>
       </AutoResizer>
 
-      {lastEditorTarget?.mode === "legacy" ? (
-        <Suspense fallback={null}>
-          <CardEditorDialog
-            key={editorSession}
-            open={editorTarget !== null}
-            onOpenChange={(open) => {
-              if (!open) setEditorTarget(null);
-            }}
-            card={
-              lastEditorTarget.card
-                ? legacyCards.get(lastEditorTarget.card.id)
-                : undefined
-            }
-            size={lastEditorTarget.size}
-            catalog={catalog}
-            locale={locale}
-            messages={messages}
-            onSubmit={(legacy, size) => {
-              setDraft((current) =>
-                putCanvasCard(
-                  current ?? dashboard.config,
-                  migrateDashboardCardV1(legacy),
-                  size,
-                  columns,
-                ),
-              );
-              setEditorTarget(null);
-            }}
-          />
-        </Suspense>
-      ) : lastEditorTarget ? (
+      {lastEditorTarget ? (
         <Suspense fallback={null}>
           <CanvasEditorDialog
             key={editorSession}
@@ -1415,11 +1346,6 @@ function DashboardBody({
             messages={messages}
             host={canvasHost}
             selection={canvasSelection}
-            onClassicQuick={
-              lastEditorTarget.card
-                ? undefined
-                : () => setEditorTarget({ mode: "legacy" })
-            }
             onSubmit={(card, size) => {
               setDraft((current) =>
                 putCanvasCard(current ?? dashboard.config, card, size, columns),

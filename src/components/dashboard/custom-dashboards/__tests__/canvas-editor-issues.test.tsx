@@ -6,7 +6,6 @@ import { z } from "zod";
 import {
   EditorIssueList,
   issuePlace,
-  jsonIssue,
   readIssues,
   schemaIssues,
   visualIssues,
@@ -50,7 +49,6 @@ it("turns schema problems into short sentences and keeps the original text", () 
     expect.objectContaining({ where: "Size", what: "This is out of range" }),
   ]);
   expect(issues[0]?.detail).toBeTruthy();
-  expect(jsonIssue("en").what).toMatch(/valid JSON/);
 });
 
 it("explains chart and data problems without codes", () => {

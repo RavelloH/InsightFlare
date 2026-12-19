@@ -1,47 +1,38 @@
-import {
-  type ComponentProps,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
+import { Disclosure } from "@insightflare/ui/disclosure";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
+import { RadioGroup, RadioGroupItem } from "@insightflare/ui/radio-group";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@insightflare/ui/select";
 import {
   RiAddLine,
+  RiAlertLine,
   RiBarChartBoxLine,
   RiCheckLine,
   RiCloseLine,
+  RiErrorWarningLine,
+  RiInformationLine,
   RiRefreshLine,
 } from "@remixicon/react";
-import { useQuery } from "@tanstack/react-query";
 
-import { FilterEditor } from "@/components/dashboard/filters/filter-editor";
-import { rangeLabel } from "@/components/dashboard/shell/dashboard-header-controls/range";
-import { canvasTransformSchema } from "@/lib/analytics/canvas-transforms-schema";
 import type { ColumnRef, DatasetColumn } from "@/lib/analytics/dataset";
 import type { CanvasCardSelection } from "@/lib/custom-dashboards/client/api";
 import { canvasCardReadIdentity } from "@/lib/custom-dashboards/contract/canvas-http";
-import { DASHBOARD_RANGE_PRESETS } from "@/lib/custom-dashboards/contract/config";
 import {
   type DashboardCardV2,
   dashboardCardV2Schema,
   type DashboardConfigV2,
-  type DashboardQueryV2,
-  dashboardQueryV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
-import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import type {
   CardSize,
   LayoutColumnCount,
@@ -51,9 +42,6 @@ import {
   getCanvasPreset,
   P3_PRESETS,
   type PresetId,
-  type PresetRole,
-  presetVisualizationSchema,
-  visualizationV2Schema,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
   canvasCardSizes,
@@ -61,36 +49,57 @@ import {
   putCanvasCard,
 } from "@/lib/custom-dashboards/editor/canvas-draft";
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
-import { fetchFunnels } from "@/lib/dashboard/client/data";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
-import { cn } from "@/lib/utils";
 
 import { useCanvasCardData } from "./canvas-card";
 import {
   legacyCanvasDefaultTitle,
   legacyCanvasSourceLabels,
 } from "./canvas-card-heading";
+import { relabelCanvasDatasets } from "./canvas-column-labels";
 import {
   canvasCategoryLabel,
   canvasChartLabel,
   canvasCopy,
+  canvasFieldLabel,
   canvasRoleLabel,
-  canvasShapeLabel,
+  canvasValueLabel,
 } from "./canvas-editor-copy";
+import {
+  diagnoseEditor,
+  type DiagnosticRead,
+  type Hint,
+  type HintAction,
+} from "./canvas-editor-diagnostics";
 import {
   type EditorIssue,
   EditorIssueList,
-  jsonIssue,
   readIssues,
   schemaIssues,
   visualIssues,
 } from "./canvas-editor-issues";
-import { CanvasExploreControls } from "./canvas-explore-controls";
-import { CanvasLegacyFormulaControl } from "./canvas-legacy-formula-control";
+import {
+  applyCanvasRecipe,
+  autoBindVisual,
+  type BindableField,
+  blankCanvasCard,
+  changeCanvasPreset,
+  hasCanvasRecipe,
+  isEligible,
+  makeCanvasQuery,
+  missingRoles,
+  NUMERIC_TYPES,
+  type PresetVisual,
+  queryFact,
+  type RecipeFact,
+} from "./canvas-editor-model";
+import { Growing, Reveal, Row } from "./canvas-editor-motion";
+import { FieldDisplay } from "./canvas-field-display";
 import { projectCanvasPresentation } from "./canvas-legacy-history";
 import { CanvasPresetGlyph } from "./canvas-preset-glyph";
+import { CanvasQueryEditor } from "./canvas-query-editor";
 import type { CanvasReadHost } from "./canvas-read-host";
 import { CanvasRender } from "./canvas-render";
 import { CanvasTransformControls } from "./canvas-transform-controls";
@@ -100,772 +109,560 @@ import {
   CanvasSpecControls,
   makeCanvasSpec,
 } from "./canvas-visual-controls";
-import { siteGoalsQueryOptions } from "./card-data";
 import {
   CardEditorFrame,
   CardEditorPreview,
-  CardSizeTiles,
   FormSection,
 } from "./card-editor-frame";
 import type { SourceCatalog } from "./source-catalog";
 
-function Textarea({ className, ...props }: ComponentProps<"textarea">) {
-  return (
-    <textarea
-      {...props}
-      className={cn(
-        "w-full min-w-0 border border-input bg-background px-3 py-2 text-sm leading-normal placeholder:text-muted-foreground focus-visible:outline-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
-        className,
-      )}
-    />
-  );
-}
+export { changeCanvasPreset, makeCanvasQuery } from "./canvas-editor-model";
 
-type Mode = "quick" | "standard" | "advanced";
-type PresetVisual = Extract<
-  DashboardCardV2["visualization"],
-  { mode: "preset" }
->;
-const newVisual = (id: PresetId): PresetVisual => ({
-  mode: "preset",
-  presetId: id,
-  presetVersion: 1,
-  bindings: {},
-  options: {},
-  overrides: [],
-});
-const queryContext = {
-  filterMode: "inherit",
-  filterDsl: "",
-  scopePreference: "auto",
-} as const;
-const numeric = new Set(["number", "integer", "decimal"]);
 /** How long the preview waits after the last edit before reading again. */
 export const CANVAS_PREVIEW_DELAY_MS = 450;
 
-function blankCard(): DashboardCardV2 {
-  return {
-    id: newEditorId("c"),
-    title: "",
-    description: "",
-    queries: [],
-    transforms: [],
-    visualization: newVisual("metric"),
-  };
-}
-
-export function makeCanvasQuery(
-  siteId: string,
-  kind: DashboardQueryV2["kind"],
-  id: string,
-  fact: "visit" | "event" = "visit",
-): DashboardQueryV2 {
-  const base = { id, source: { type: "site", siteId }, context: queryContext };
-  return dashboardQueryV2Schema.parse(
-    kind === "fixed"
-      ? { ...base, kind, shape: "scalar", definitionId: "traffic.views" }
-      : kind === "realtime"
-        ? {
-            ...base,
-            kind,
-            shape: "scalar",
-            definitionId: "realtime.active-visitors",
-          }
-        : {
-            ...base,
-            kind,
-            definition:
-              fact === "visit"
-                ? {
-                    source: "visit",
-                    grain: "visit",
-                    dimensions: [],
-                    measures: [
-                      { id: "value", operation: "metric", metric: "views" },
-                    ],
-                  }
-                : {
-                    source: "event",
-                    grain: "event",
-                    dimensions: [],
-                    measures: [
-                      { id: "value", operation: "count", entity: "event" },
-                    ],
-                  },
-          },
-  );
-}
-
-function quickVisit(
-  card: DashboardCardV2,
-  siteId: string,
-  preset: PresetId,
-): DashboardCardV2 {
-  const common = {
-    id: newEditorId("q"),
-    source: { type: "site", siteId },
-    context: queryContext,
-    kind: "explore",
-  };
-  const trend = ["line", "area", "time-bar", "step", "combo"].includes(preset);
-  const category = ["category-bar", "ranking", "lollipop", "table"].includes(
-    preset,
-  );
-  const single = ["metric", "metric-list"].includes(preset);
-  if (!trend && !category && !single) return card;
-  const result = dashboardQueryV2Schema.safeParse({
-    ...common,
-    definition: {
-      source: "visit",
-      grain: "visit",
-      measures: [{ id: "views", operation: "metric", metric: "views" }],
-      dimensions: trend
-        ? [{ id: "time", field: { kind: "visit", field: "visitedAt" } }]
-        : category
-          ? [{ id: "path", field: { kind: "visit", field: "pathname" } }]
-          : [],
-      ...(trend ? { interval: "day" } : {}),
-    },
-  });
-  if (!result.success) return card;
-  const datasetId = result.data.id;
-  const value = [{ datasetId, fieldId: "views" }];
-  const categoryField = [{ datasetId, fieldId: "path" }];
-  const bindings: Record<string, ColumnRef[]> = trend
-    ? { time: [{ datasetId, fieldId: "time" }], value }
-    : preset === "table"
-      ? { dimensions: categoryField, measures: value }
-      : category
-        ? { category: categoryField, value }
-        : preset === "metric-list"
-          ? { values: value }
-          : { value };
-  return {
-    ...card,
-    queries: [result.data],
-    visualization: { ...newVisual(preset), bindings },
-  };
-}
-
-function isEligible(rule: PresetRole, column: DatasetColumn): boolean {
-  if (rule.kind === "numeric") return numeric.has(column.type);
-  if (rule.kind === "instant") return column.type === "instant";
-  if (rule.kind === "interval") return column.type === "interval";
-  if (rule.kind === "geo")
-    return ["geo", "country", "region", "city", "location"].includes(
-      column.semanticType ?? "",
-    );
-  if (rule.kind === "dimension") return column.role === "dimension";
-  return true;
-}
-
-export function changeCanvasPreset(
-  visual: DashboardCardV2["visualization"],
-  presetId: PresetId,
-) {
-  const next = newVisual(presetId);
-  const preset = getCanvasPreset(presetId);
-  if (visual.mode !== "preset" || !preset) return next;
-  const old = getCanvasPreset(visual.presetId);
-  const bindings = Object.fromEntries(
-    Object.entries(visual.bindings)
-      .filter(([role]) =>
-        Boolean(
-          preset.roles[role] &&
-          old?.roles[role]?.kind === preset.roles[role]?.kind,
-        ),
-      )
-      .map(([role, refs]) => [
-        role,
-        refs.slice(0, preset.roles[role]?.max ?? 0),
-      ]),
-  );
-  return { ...next, bindings, overrides: visual.overrides };
-}
-
-function Option({
-  label,
-  value,
-  options,
-  placeholder,
-  onChange,
-}: {
-  readonly label: string;
-  readonly value: string;
-  readonly options: readonly { id: string; label: string }[];
-  readonly placeholder?: string;
-  readonly onChange: (value: string) => void;
-}) {
-  return (
-    <Label className="grid min-w-0 gap-1.5">
-      <span>{label}</span>
-      <Select value={value} onValueChange={onChange}>
-        <SelectTrigger aria-label={label}>
-          <SelectValue placeholder={placeholder} />
-        </SelectTrigger>
-        <SelectContent>
-          {options.map((item) => (
-            <SelectItem key={item.id} value={item.id}>
-              {item.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </Label>
-  );
-}
+type Copy = (key: Parameters<typeof canvasCopy>[1]) => string;
+const encode = (ref: ColumnRef) => `${ref.datasetId}\u0000${ref.fieldId}`;
 
 /**
- * A JSON field styled like the filter editor: one bordered box with the code
- * on top and its apply action in a muted strip under it. Problems are listed
- * in words under the box, and focus returns to the code so they are read out.
+ * A title from the card's first data, used while the title field is empty
+ * and saved with the card, e.g. "Views · Time".
  */
-function JsonEditor({
-  label,
-  apply,
-  value,
-  locale,
-  showDetail = true,
-}: {
-  readonly label: string;
-  /** Returns the problems with the input; an empty list means it applied. */
-  readonly apply: (input: unknown) => readonly EditorIssue[];
-  readonly value: unknown;
-  readonly locale: Locale;
-  /** Advanced editors show the validator's own words after each problem. */
-  readonly showDetail?: boolean;
-}) {
-  const id = useId();
-  const field = useRef<HTMLTextAreaElement>(null);
-  const [source, setSource] = useState(() =>
-    JSON.stringify(value ?? {}, null, 2),
+function suggestedTitle(
+  card: DashboardCardV2,
+  messages: AppMessages,
+  locale: Locale,
+) {
+  const query = card.queries[0];
+  if (!query) return "";
+  if (query.label) return query.label;
+  if (query.kind !== "explore") {
+    const labels: Readonly<Record<string, string | undefined>> =
+      messages.customDashboards.definitions;
+    return labels[query.definitionId] ?? "";
+  }
+  const definition = query.definition;
+  const measures = definition.measures.map((measure) =>
+    measure.operation === "metric"
+      ? canvasValueLabel(measure.metric, locale)
+      : measure.operation === "count"
+        ? canvasValueLabel(measure.entity, locale)
+        : canvasValueLabel(measure.operation, locale),
   );
-  const [issues, setIssues] = useState<readonly EditorIssue[]>([]);
-  const run = () => {
-    let input: unknown;
-    try {
-      input = JSON.parse(source) as unknown;
-    } catch {
-      input = undefined;
-    }
-    const next = input === undefined ? [jsonIssue(locale)] : apply(input);
-    setIssues(next);
-    if (next.length) field.current?.focus();
-  };
+  const dimensions = definition.dimensions.map(({ field }) =>
+    "field" in field
+      ? canvasValueLabel(field.field, locale)
+      : canvasValueLabel("property", locale),
+  );
+  return [measures.join(" / "), ...dimensions]
+    .filter(Boolean)
+    .join(" · ")
+    .slice(0, 120);
+}
+
+/** The site a new query starts on: the one the dashboard already uses most. */
+function preferredSite(config: DashboardConfigV2, catalog: SourceCatalog) {
+  const counts = new Map<string, number>();
+  for (const card of config.cards)
+    for (const query of card.queries)
+      if (query.source.type === "site")
+        counts.set(
+          query.source.siteId,
+          (counts.get(query.source.siteId) ?? 0) + 1,
+        );
+  const used = [...counts.entries()]
+    .filter(([id]) => catalog.sites.some((site) => site.id === id))
+    .sort((a, b) => b[1] - a[1])[0]?.[0];
+  return used ?? catalog.sites[0]?.id ?? "";
+}
+
+function recommendedPresets(
+  datasets: readonly NonNullable<
+    ReturnType<typeof useCanvasCardData>["data"]
+  >["datasets"][number][],
+): PresetId[] {
+  const found = datasets.flatMap<PresetId>((dataset) => {
+    if (dataset.metadata.completeness !== "complete") return [];
+    if (dataset.kind === "funnel") return ["funnel"];
+    if (dataset.kind === "cohort") return ["retention"];
+    const dimensionCount = dataset.columns.filter(
+      (column) => column.role === "dimension",
+    ).length;
+    const candidates = [
+      "line",
+      "area",
+      "time-bar",
+      "category-bar",
+      "ranking",
+      "donut",
+      "table",
+      "metric",
+      "metric-list",
+      "scatter",
+      "heatmap",
+      "geo-map",
+    ] as const;
+    const hasTime = dataset.columns.some(
+      (column) => column.role === "dimension" && column.type === "instant",
+    );
+    const hasCategory = dataset.columns.some(
+      (column) => column.role === "dimension" && column.type !== "instant",
+    );
+    const timeCharts: readonly string[] = ["line", "area", "time-bar"];
+    const categoryCharts: readonly string[] = [
+      "category-bar",
+      "ranking",
+      "donut",
+      "geo-map",
+    ];
+    return candidates.filter((id) => {
+      const chart = getCanvasPreset(id);
+      if (!chart) return false;
+      if (timeCharts.includes(id) && !hasTime) return false;
+      if (categoryCharts.includes(id) && !hasCategory) return false;
+      if (
+        (id === "metric" || id === "metric-list") &&
+        dimensionCount > 0 &&
+        !dataset.totals
+      )
+        return false;
+      if (
+        id === "scatter" &&
+        dataset.columns.filter((column) => NUMERIC_TYPES.has(column.type))
+          .length < 2
+      )
+        return false;
+      if (id === "heatmap" && dimensionCount < 2) return false;
+      if (
+        chart.requiresAdditivePartition &&
+        (!dataset.totals ||
+          !dataset.columns.some((column) => column.additivity === "additive"))
+      )
+        return false;
+      return Object.values(chart.roles).every(
+        (role) =>
+          dataset.columns.filter((column) => isEligible(role, column)).length >=
+          role.min,
+      );
+    });
+  });
+  return [...new Set(found)].slice(0, 6);
+}
+
+/** The chart list, grouped by category, with recommendations under it. */
+function ChartPicker({
+  value,
+  recommended,
+  fields,
+  loaded,
+  locale,
+  copy,
+  onChange,
+}: {
+  readonly value: PresetId | undefined;
+  readonly recommended: readonly PresetId[];
+  readonly fields: readonly BindableField[];
+  /** Whether the fields are those of a finished read. */
+  readonly loaded: boolean;
+  readonly locale: Locale;
+  readonly copy: Copy;
+  readonly onChange: (preset: PresetId) => void;
+}) {
+  const categories = [...new Set(P3_PRESETS.map((preset) => preset.category))];
   return (
-    <div className="grid gap-1.5">
-      <Label htmlFor={`${id}-code`}>{label}</Label>
-      <div className="min-w-0 border border-border focus-within:border-ring">
-        <Textarea
-          ref={field}
-          id={`${id}-code`}
-          spellCheck={false}
-          aria-invalid={issues.length ? true : undefined}
-          aria-describedby={issues.length ? `${id}-issues` : undefined}
-          className="block min-h-28 resize-y border-0 bg-transparent px-3 py-2 font-mono text-xs leading-5 focus-visible:outline-none dark:bg-transparent"
-          value={source}
-          onChange={(event) => setSource(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-              event.preventDefault();
-              run();
-            }
+    <div className="grid min-w-0 gap-2">
+      <Label className="grid min-w-0 gap-1.5">
+        <span>{copy("chartType")}</span>
+        <Select
+          value={value ?? ""}
+          onValueChange={(id) => {
+            const preset = P3_PRESETS.find((item) => item.id === id);
+            if (preset) onChange(preset.id);
           }}
-        />
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/20 px-3 py-2">
+        >
+          <SelectTrigger aria-label={copy("chartType")} className="w-full">
+            <SelectValue placeholder={copy("chooseChart")} />
+          </SelectTrigger>
+          <SelectContent>
+            {categories.map((category) => (
+              <SelectGroup key={category}>
+                <SelectLabel>
+                  {canvasCategoryLabel(category, locale)}
+                </SelectLabel>
+                {P3_PRESETS.filter(
+                  (preset) => preset.category === category,
+                ).map((preset) => {
+                  // The chart in use is explained in the preview instead.
+                  const lacking =
+                    loaded && fields.length && preset.id !== value
+                      ? missingRoles(preset, fields)
+                      : [];
+                  return (
+                    <SelectItem key={preset.id} value={preset.id}>
+                      <CanvasPresetGlyph preset={preset.id} />
+                      {canvasChartLabel(preset.id, locale)}
+                      {lacking.length ? (
+                        <span className="ml-2 text-xs text-muted-foreground">
+                          {formatI18nTemplate(copy("chartNeeds"), {
+                            roles: lacking
+                              .map((role) => canvasRoleLabel(role, locale))
+                              .join(canvasCopy(locale, "listSeparator")),
+                          })}
+                        </span>
+                      ) : null}
+                    </SelectItem>
+                  );
+                })}
+              </SelectGroup>
+            ))}
+          </SelectContent>
+        </Select>
+      </Label>
+      {recommended.length ? (
+        <div
+          role="group"
+          aria-label={copy("recommended")}
+          className="flex min-w-0 flex-wrap items-center gap-1.5"
+        >
           <span className="text-xs text-muted-foreground">
-            {canvasCopy(locale, "jsonHint")}
+            {copy("recommended")}
           </span>
-          <Button type="button" variant="outline" size="xs" onClick={run}>
-            {canvasCopy(locale, "apply")}
-          </Button>
+          {recommended.map((id) => (
+            <Button
+              key={id}
+              type="button"
+              size="xs"
+              variant={value === id ? "secondary" : "outline"}
+              aria-pressed={value === id}
+              onClick={() => onChange(id)}
+            >
+              <CanvasPresetGlyph preset={id} />
+              {canvasChartLabel(id, locale)}
+            </Button>
+          ))}
         </div>
-      </div>
-      <EditorIssueList
-        id={`${id}-issues`}
-        issues={issues}
-        locale={locale}
-        showDetail={showDetail}
-      />
+      ) : null}
     </div>
   );
 }
 
-function QueryEditor({
-  query,
-  index,
-  catalog,
-  messages,
-  mode,
-  locale,
-  onChange,
-  onRemove,
-}: {
-  readonly query: DashboardQueryV2;
-  /** Position in the card, from 0; the form names queries by it. */
-  readonly index: number;
-  readonly catalog: SourceCatalog;
-  readonly messages: AppMessages;
-  readonly mode: Mode;
-  readonly locale: Locale;
-  readonly onChange: (query: DashboardQueryV2) => void;
-  readonly onRemove: () => void;
-}) {
-  const [filterOpen, setFilterOpen] = useState(false);
-  const copy = (key: Parameters<typeof canvasCopy>[1]) =>
-    canvasCopy(locale, key);
-  const siteId = query.source.type === "site" ? query.source.siteId : undefined;
-  const sourceOptions =
-    query.kind === "explore"
-      ? catalog.sites.map((site) => ({
-          id: `site:${site.id}`,
-          label: site.name,
-        }))
-      : [
-          ...catalog.sites.map((site) => ({
-            id: `site:${site.id}`,
-            label: site.name,
-          })),
-          ...catalog.teams.map((team) => ({
-            id: `team:${team.id}`,
-            label: team.name,
-          })),
-        ];
-  const sourceKey =
-    query.source.type === "sites"
-      ? "sites:current"
-      : query.source.type === "site"
-        ? `site:${query.source.siteId}`
-        : `team:${query.source.teamId}`;
-  const fixedDefinition =
-    query.kind === "fixed" ? DATA_DEFINITIONS[query.definitionId] : undefined;
-  const params = fixedDefinition?.params ?? [];
-  const goals = useQuery(
-    siteGoalsQueryOptions(siteId ?? "", params.includes("goal")),
-  );
-  const funnels = useQuery({
-    queryKey: ["custom-dashboard", "editor-funnels", siteId ?? ""],
-    queryFn: ({ signal }) => fetchFunnels(siteId ?? "", { signal }),
-    enabled: Boolean(siteId) && params.includes("funnel"),
-    staleTime: 60_000,
-  });
-  const editor = messages.customDashboards.editor;
-  const definitionLabels: Readonly<Record<string, string | undefined>> =
-    messages.customDashboards.definitions;
-  const sourceLabelOptions = sourceOptions.some(({ id }) => id === sourceKey)
-    ? sourceOptions
-    : [{ id: sourceKey, label: catalog.label(query.source) }, ...sourceOptions];
-  return (
-    <section className="grid gap-3 border border-border p-3">
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <span className="shrink-0 text-sm font-medium">
-            {formatI18nTemplate(copy("queryLabel"), { index: index + 1 })}
-          </span>
-          <span className="truncate text-xs text-muted-foreground">
-            {catalog.label(query.source)} · {copy(query.kind)}
-          </span>
-          {mode === "advanced" ? (
-            <span className="shrink-0 font-mono text-xs text-muted-foreground">
-              {query.id}
-            </span>
-          ) : null}
-        </div>
-        <Button
-          type="button"
-          size="icon-xs"
-          variant="ghost"
-          aria-label={copy("remove")}
-          onClick={onRemove}
-        >
-          <RiCloseLine />
-        </Button>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Option
-          label={copy("scope")}
-          value={sourceKey}
-          options={sourceLabelOptions}
-          onChange={(value) => {
-            const safe = sourceOptions.find((item) => item.id === value);
-            if (!safe) return;
-            const id = value.slice(value.indexOf(":") + 1);
-            const source = value.startsWith("team:")
-              ? { type: "team", teamId: id }
-              : { type: "site", siteId: id };
-            const parsed = dashboardQueryV2Schema.safeParse({
-              ...query,
-              source,
-            });
-            if (parsed.success) onChange(parsed.data);
-          }}
-        />
-        <Option
-          label={copy("filterDsl")}
-          value={query.context.filterMode}
-          options={[
-            { id: "inherit", label: copy("inherit") },
-            { id: "independent", label: copy("independent") },
-          ]}
-          onChange={(value) =>
-            onChange({
-              ...query,
-              context: {
-                ...query.context,
-                filterMode: value === "independent" ? "independent" : "inherit",
-              },
-            })
-          }
-        />
-        {query.kind !== "realtime" ? (
-          <>
-            <Option
-              label={copy("queryRange")}
-              value={query.context.range?.preset ?? "inherit"}
-              options={[
-                {
-                  id: "inherit",
-                  label: messages.customDashboards.editor.dateInherit,
-                },
-                ...(query.context.range?.preset === "custom"
-                  ? [{ id: "custom", label: rangeLabel(messages, "custom") }]
-                  : []),
-                ...DASHBOARD_RANGE_PRESETS.map((id) => ({
-                  id,
-                  label: rangeLabel(messages, id),
-                })),
-              ]}
-              onChange={(value) => {
-                const preset = DASHBOARD_RANGE_PRESETS.find(
-                  (item) => item === value,
-                );
-                if (preset || value === "inherit")
-                  onChange({
-                    ...query,
-                    context: {
-                      ...query.context,
-                      range: preset ? { preset } : undefined,
-                    },
-                  });
-              }}
-            />
-            <Option
-              label={copy("comparison")}
-              value={query.context.comparison ?? "inherit"}
-              options={[
-                { id: "inherit", label: copy("comparisonInherit") },
-                { id: "off", label: copy("none") },
-                {
-                  id: "previous",
-                  label: messages.dashboardHeader.previousPeriod,
-                },
-              ]}
-              onChange={(value) => {
-                if (
-                  value === "inherit" ||
-                  value === "off" ||
-                  value === "previous"
-                )
-                  onChange({
-                    ...query,
-                    context: { ...query.context, comparison: value },
-                  });
-              }}
-            />
-          </>
-        ) : null}
-        {query.kind === "fixed" ? (
-          <>
-            <Option
-              label={copy("metric")}
-              value={query.definitionId}
-              options={Object.values(DATA_DEFINITIONS)
-                .filter(
-                  (definition) =>
-                    !definition.realtime &&
-                    definition.category !== "calculated" &&
-                    definition.sources.includes(query.source.type),
-                )
-                .map((definition) => ({
-                  id: definition.id,
-                  label: definitionLabels[definition.id] ?? definition.id,
-                }))}
-              onChange={(value) => {
-                const definition = DATA_DEFINITIONS[value];
-                const shape = definition?.shapes.includes(query.shape)
-                  ? query.shape
-                  : definition?.shapes[0];
-                if (definition && shape)
-                  onChange({
-                    ...query,
-                    definitionId: definition.id,
-                    shape,
-                    semanticParams: {},
-                    sourceParams: {},
-                  });
-              }}
-            />
-            <Option
-              label={copy("shape")}
-              value={query.shape}
-              options={(fixedDefinition?.shapes ?? []).map((id) => ({
-                id,
-                label: canvasShapeLabel(id, locale),
-              }))}
-              onChange={(next) => {
-                const shape = fixedDefinition?.shapes.find(
-                  (item) => item === next,
-                );
-                if (shape) onChange({ ...query, shape });
-              }}
-            />
-            {params.map((param) => {
-              if (param !== "goal" && param !== "funnel") return null;
-              const key = param === "goal" ? "goalId" : "funnelId";
-              const label = param === "goal" ? editor.goal : editor.funnel;
-              const current = String(query.sourceParams[key] ?? "");
-              const setParam = (value: string) =>
-                onChange({
-                  ...query,
-                  sourceParams: { ...query.sourceParams, [key]: value },
-                });
-              // Goals and funnels belong to one site; a team source keeps
-              // the plain id field.
-              if (!siteId)
-                return (
-                  <Label key={key} className="grid gap-1.5">
-                    <span>{label}</span>
-                    <Input
-                      value={current}
-                      onChange={(event) => setParam(event.target.value)}
-                    />
-                  </Label>
-                );
-              const items = (
-                param === "goal"
-                  ? (goals.data?.data.items ?? [])
-                  : (funnels.data?.data.items ?? [])
-              ).map((item) => ({ id: item.id, label: item.name }));
-              return (
-                <Option
-                  key={key}
-                  label={label}
-                  value={current}
-                  placeholder={
-                    param === "goal"
-                      ? editor.goalPlaceholder
-                      : editor.funnelPlaceholder
-                  }
-                  options={
-                    !current || items.some((item) => item.id === current)
-                      ? items
-                      : [{ id: current, label: current }, ...items]
-                  }
-                  onChange={setParam}
-                />
-              );
-            })}
-          </>
-        ) : null}
-        {query.kind === "explore" && siteId ? (
-          <Option
-            label={copy("exploreSource")}
-            value={query.definition.source}
-            options={[
-              { id: "visit", label: copy("sourceVisit") },
-              { id: "event", label: copy("sourceEvent") },
-            ]}
-            onChange={(source) => {
-              const next = makeCanvasQuery(
-                siteId,
-                "explore",
-                query.id,
-                source === "event" ? "event" : "visit",
-              );
-              onChange({ ...next, context: query.context });
-            }}
-          />
-        ) : null}
-      </div>
-      {query.kind === "explore" ? (
-        <CanvasExploreControls
-          query={query}
-          locale={locale}
-          onChange={onChange}
-        />
-      ) : null}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => setFilterOpen(!filterOpen)}
-        >
-          {copy("filterDsl")}
-        </Button>
-        {query.context.filterDsl ? (
-          <span className="break-all font-mono text-xs text-muted-foreground">
-            {query.context.filterDsl}
-          </span>
-        ) : null}
-      </div>
-      {filterOpen ? (
-        <FilterEditor
-          audience="private-dashboard"
-          id={`canvas-filter-${query.id}`}
-          initialFilterDsl={query.context.filterDsl}
-          messages={messages}
-          siteId={siteId}
-          onApply={(filterDsl) => {
-            onChange({ ...query, context: { ...query.context, filterDsl } });
-            setFilterOpen(false);
-          }}
-          onCancel={() => setFilterOpen(false)}
-          applyLabel={copy("apply")}
-          cancelLabel={messages.customDashboards.actions.cancel}
-        />
-      ) : null}
-      {query.kind === "explore" || mode === "advanced" ? (
-        <JsonEditor
-          key={JSON.stringify(query)}
-          label={copy("queryJson")}
-          value={query}
-          locale={locale}
-          showDetail={mode === "advanced"}
-          apply={(input) => {
-            const result = dashboardQueryV2Schema.safeParse(input);
-            if (!result.success)
-              return schemaIssues(result.error.issues, locale);
-            if (result.data.id !== query.id)
-              return [{ where: copy("idLabel"), what: copy("idLocked") }];
-            onChange(result.data);
-            return [];
-          }}
-        />
-      ) : null}
-    </section>
-  );
-}
-
-function Mapping({
+/**
+ * Which field fills each place of the chart. Fields are filled in on their
+ * own as data arrives; each place can be changed or cleared here.
+ */
+function FieldMapping({
   visual,
   fields,
+  loaded,
   datasetLabel,
   locale,
+  copy,
   onChange,
+  onExample,
 }: {
   readonly visual: PresetVisual;
-  readonly fields: readonly { datasetId: string; column: DatasetColumn }[];
-  /** Names a dataset the way the form names its query. */
+  readonly fields: readonly BindableField[];
+  /** False until a read of the current data has finished. */
+  readonly loaded: boolean;
   readonly datasetLabel: (datasetId: string) => string;
   readonly locale: Locale;
+  readonly copy: Copy;
   readonly onChange: (visual: PresetVisual) => void;
+  /** Replaces the data with the chart's example, when it has one. */
+  readonly onExample?: () => void;
 }) {
-  const copy = (key: Parameters<typeof canvasCopy>[1]) =>
-    canvasCopy(locale, key);
   const preset = getCanvasPreset(visual.presetId);
-  const encode = (ref: ColumnRef) =>
-    JSON.stringify([ref.datasetId, ref.fieldId]);
-  // With one dataset the field name says enough; with more, it says which.
+  if (!preset) return null;
+  const roles = Object.entries(preset.roles);
+  if (!roles.length) return null;
   const manyDatasets = new Set(fields.map((field) => field.datasetId)).size > 1;
   const fieldLabel = (datasetId: string, text: string) =>
     manyDatasets ? `${datasetLabel(datasetId)} · ${text}` : text;
-  if (!preset) return null;
+  const missing = loaded ? missingRoles(preset, fields) : [];
   return (
     <FormSection title={copy("mapping")}>
-      {!fields.length && Object.keys(preset.roles).length > 0 ? (
-        <p className="text-sm text-muted-foreground">{copy("dataFirst")}</p>
-      ) : null}
-      {Object.entries(preset.roles).map(([role, rule]) => {
-        const selected = visual.bindings[role] ?? [];
-        const roleLabel = canvasRoleLabel(role, locale);
-        const existing = selected.map((ref) => ({
-          id: encode(ref),
-          label: fieldLabel(
-            ref.datasetId,
-            fields.find(
-              (field) =>
-                field.datasetId === ref.datasetId &&
-                field.column.id === ref.fieldId,
-            )?.column.label ?? ref.fieldId,
-          ),
-        }));
-        const eligible = fields
-          .filter(({ column }) => isEligible(rule, column))
-          .map(({ datasetId, column }) => ({
-            id: encode({ datasetId, fieldId: column.id }),
-            label: fieldLabel(
-              datasetId,
-              `${column.label}${column.unit ? ` (${column.unit})` : ""}`,
-            ),
-          }));
-        const options = [
-          ...eligible,
-          ...existing.filter(
-            (item) => !eligible.some(({ id }) => id === item.id),
-          ),
-        ];
-        const apply = (encoded: string, index: number) => {
-          const next = [...selected];
-          if (encoded === "none") next.splice(index, 1);
-          else {
-            const ref = fields.find(
-              (candidate) =>
-                encode({
-                  datasetId: candidate.datasetId,
-                  fieldId: candidate.column.id,
-                }) === encoded,
-            );
-            if (
-              !ref ||
-              next.some((item, ix) => ix !== index && encode(item) === encoded)
-            )
-              return;
-            next[index] = { datasetId: ref.datasetId, fieldId: ref.column.id };
-          }
-          onChange({
-            ...visual,
-            bindings: { ...visual.bindings, [role]: next },
-          });
-        };
-        return (
-          <fieldset key={role} className="grid gap-2 border border-border p-2">
-            <legend className="px-1 text-xs font-medium">
-              {roleLabel}
-              {rule.min ? (
-                <span className="font-normal text-muted-foreground">
-                  {` · ${copy("unmapped")}`}
-                </span>
-              ) : null}
-            </legend>
-            {selected.map((item, index) => (
-              <Option
-                key={encode(item)}
-                label={rule.max > 1 ? `${roleLabel} ${index + 1}` : roleLabel}
-                value={encode(item)}
-                options={[{ id: "none", label: copy("none") }, ...options]}
-                onChange={(value) => apply(value, index)}
-              />
-            ))}
-            {selected.length < rule.max && eligible.length > 0 ? (
-              <Option
-                label={formatI18nTemplate(copy("addRole"), {
-                  role: roleLabel,
-                })}
-                value="none"
-                options={[
-                  { id: "none", label: copy("none") },
-                  ...eligible.filter(
-                    (item) => !selected.some((ref) => encode(ref) === item.id),
-                  ),
-                ]}
-                onChange={(value) => apply(value, selected.length)}
-              />
+      <Reveal
+        id={
+          missing.length
+            ? "missing"
+            : !loaded && !fields.length
+              ? "waiting"
+              : "ready"
+        }
+        empty={!missing.length && (loaded || fields.length > 0)}
+        pull="-mt-4"
+      >
+        {!loaded && !fields.length ? (
+          <p className="text-xs text-muted-foreground">{copy("dataFirst")}</p>
+        ) : null}
+        {missing.length ? (
+          <div className="grid gap-2 border border-border bg-muted/30 p-3 text-xs">
+            <p>
+              {formatI18nTemplate(copy("missingRoles"), {
+                roles: missing
+                  .map((role) => canvasRoleLabel(role, locale))
+                  .join(copy("listSeparator")),
+              })}
+            </p>
+            {onExample ? (
+              <div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={onExample}
+                >
+                  {copy("useExample")}
+                </Button>
+              </div>
             ) : null}
-          </fieldset>
-        );
-      })}
+          </div>
+        ) : null}
+      </Reveal>
+      <Reveal id={visual.presetId}>
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+          {roles.map(([role, rule]) => {
+            const selected = visual.bindings[role] ?? [];
+            const roleLabel = canvasRoleLabel(role, locale);
+            const eligible = fields
+              .filter(({ column }) => isEligible(rule, column))
+              .map(({ datasetId, column }) => ({
+                id: encode({ datasetId, fieldId: column.id }),
+                ref: { datasetId, fieldId: column.id },
+                label: fieldLabel(datasetId, canvasFieldLabel(column, locale)),
+              }));
+            const labelOf = (ref: ColumnRef) =>
+              eligible.find((item) => item.id === encode(ref))?.label ??
+              fieldLabel(
+                ref.datasetId,
+                canvasFieldLabel(
+                  fields.find(
+                    (field) =>
+                      field.datasetId === ref.datasetId &&
+                      field.column.id === ref.fieldId,
+                  )?.column ?? { id: ref.fieldId, label: ref.fieldId },
+                  locale,
+                ),
+              );
+            const put = (next: ColumnRef[]) =>
+              onChange({
+                ...visual,
+                bindings: { ...visual.bindings, [role]: next },
+              });
+            const slots = Math.max(
+              selected.length + (selected.length < rule.max ? 1 : 0),
+              rule.min,
+              1,
+            );
+            return (
+              <fieldset
+                key={role}
+                className={
+                  rule.max > 1
+                    ? "grid min-w-0 gap-2 sm:col-span-2"
+                    : "grid min-w-0 gap-2"
+                }
+              >
+                <legend className="mb-1.5 text-sm">
+                  {roleLabel}
+                  {rule.min ? (
+                    selected.length < rule.min ? (
+                      <span className="text-xs text-destructive">
+                        {` · ${copy("required")}`}
+                      </span>
+                    ) : null
+                  ) : (
+                    <span className="text-xs text-muted-foreground">
+                      {` · ${copy("optional")}`}
+                    </span>
+                  )}
+                </legend>
+                <div
+                  className={
+                    rule.max > 1
+                      ? "grid min-w-0 gap-2 sm:grid-cols-2"
+                      : "grid min-w-0"
+                  }
+                >
+                  {Array.from({ length: slots }, (_, index) => {
+                    const current = selected[index];
+                    const others = selected.filter((_, i) => i !== index);
+                    const options = eligible.filter(
+                      (item) => !others.some((ref) => encode(ref) === item.id),
+                    );
+                    const shown =
+                      current &&
+                      !options.some((item) => item.id === encode(current))
+                        ? [
+                            {
+                              id: encode(current),
+                              ref: current,
+                              label: labelOf(current),
+                            },
+                            ...options,
+                          ]
+                        : options;
+                    const label =
+                      rule.max > 1 ? `${roleLabel} ${index + 1}` : roleLabel;
+                    return (
+                      <Select
+                        key={index}
+                        value={current ? encode(current) : "none"}
+                        onValueChange={(value) => {
+                          const next = [...selected];
+                          if (value === "none") next.splice(index, 1);
+                          else {
+                            const ref = shown.find((item) => item.id === value);
+                            if (!ref) return;
+                            next[index] = ref.ref;
+                          }
+                          put(next);
+                        }}
+                      >
+                        <SelectTrigger aria-label={label} className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">
+                            {current
+                              ? copy("clearField")
+                              : index >= Math.max(rule.min, 1)
+                                ? formatI18nTemplate(copy("addRole"), {
+                                    role: roleLabel,
+                                  })
+                                : rule.min
+                                  ? copy("chooseField")
+                                  : copy("none")}
+                          </SelectItem>
+                          {shown.map((item) => (
+                            <SelectItem key={item.id} value={item.id}>
+                              {item.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            );
+          })}
+        </div>
+      </Reveal>
     </FormSection>
+  );
+}
+
+const hintIcons = {
+  error: RiErrorWarningLine,
+  warning: RiAlertLine,
+  info: RiInformationLine,
+} as const;
+const hintTone = {
+  error: "border-destructive",
+  warning: "border-warning-border",
+  info: "border-border",
+} as const;
+
+/**
+ * What stands between the form and a good chart, in words: failures, charts
+ * the data does not suit, and data that is empty or approximate. Each can
+ * offer the one change that fixes it.
+ */
+function PreviewHints({
+  hints,
+  label,
+  onAction,
+}: {
+  readonly hints: readonly Hint[];
+  readonly label: string;
+  readonly onAction: (action: HintAction) => void;
+}) {
+  return (
+    <Reveal
+      id={hints.map(({ id }) => id).join("|") || "none"}
+      empty={!hints.length}
+      pull="-mt-2"
+    >
+      {hints.length ? (
+        <ul aria-label={label} className="grid gap-2">
+          {hints.map((hint) => {
+            const Icon = hintIcons[hint.tone];
+            return (
+              <li
+                key={hint.id}
+                role={hint.tone === "error" ? "alert" : undefined}
+                className={`flex min-w-0 gap-2 border-l-2 px-2 py-1 text-xs ${hintTone[hint.tone]}`}
+              >
+                <Icon
+                  aria-hidden
+                  className={`mt-0.5 size-3.5 shrink-0 ${hint.tone === "error" ? "text-destructive" : "text-muted-foreground"}`}
+                />
+                <div className="grid min-w-0 gap-1">
+                  <p className="font-medium break-words">{hint.title}</p>
+                  {hint.detail ? (
+                    <p className="break-words text-muted-foreground">
+                      {hint.detail}
+                    </p>
+                  ) : null}
+                  {hint.action ? (
+                    <div>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => hint.action && onAction(hint.action)}
+                      >
+                        {hint.action.label}
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </Reveal>
+  );
+}
+
+function SizeChoice({
+  sizes,
+  value,
+  labels,
+  label,
+  onChange,
+}: {
+  readonly sizes: readonly CardSize[];
+  readonly value: CardSize;
+  readonly labels: Readonly<Record<CardSize, string>>;
+  readonly label: string;
+  readonly onChange: (size: CardSize) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="grid min-w-0 gap-2">
+      <span id={id} className="text-sm">
+        {label}
+      </span>
+      <RadioGroup
+        aria-labelledby={id}
+        value={value}
+        onValueChange={(next) => {
+          const size = sizes.find((item) => item === next);
+          if (size) onChange(size);
+        }}
+        className="flex flex-wrap gap-x-5 gap-y-2"
+      >
+        {sizes.map((size) => (
+          <Label key={size} className="flex items-center gap-2 font-normal">
+            <RadioGroupItem value={size} />
+            {labels[size]}
+          </Label>
+        ))}
+      </RadioGroup>
+    </div>
   );
 }
 
@@ -874,6 +671,7 @@ export function CanvasEditorDialog({
   onOpenChange,
   initialCard,
   initialSize,
+  initialFact = "visit",
   config,
   columns,
   catalog,
@@ -882,12 +680,13 @@ export function CanvasEditorDialog({
   host,
   selection,
   onSubmit,
-  onClassicQuick,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly initialCard?: DashboardCardV2;
   readonly initialSize?: CardSize;
+  /** What a new card's example reads: page visits, or custom events. */
+  readonly initialFact?: RecipeFact;
   readonly config: DashboardConfigV2;
   readonly columns: LayoutColumnCount;
   readonly catalog: SourceCatalog;
@@ -896,31 +695,36 @@ export function CanvasEditorDialog({
   readonly host: CanvasReadHost;
   readonly selection: CanvasCardSelection;
   readonly onSubmit: (card: DashboardCardV2, size: CardSize) => void;
-  readonly onClassicQuick?: () => void;
 }) {
-  const [mode, setMode] = useState<Mode>(() =>
-    initialCard &&
-    !initialCard.transforms.some(
-      (transform) =>
-        transform.kind === "formula" &&
-        transform.params.dialect === "legacy-af",
-    )
-      ? "standard"
-      : "quick",
+  const copy: Copy = (key) => canvasCopy(locale, key);
+  const legacyCopy = messages.customDashboards;
+  const site = preferredSite(config, catalog);
+  // A new card starts with a working example on the dashboard's site, so the
+  // preview shows a real chart from the first frame.
+  const [card, setCard] = useState<DashboardCardV2>(
+    () =>
+      initialCard ??
+      (site
+        ? applyCanvasRecipe(blankCanvasCard(), site, "line", initialFact)
+        : null) ??
+      blankCanvasCard(),
   );
-  const [card, setCard] = useState(() => initialCard ?? blankCard());
-  const [size, setSize] = useState<CardSize>(
-    initialSize ?? canvasCardSizes(card)[0] ?? "cube",
+  // The queries of the example the editor filled in, while the user has not
+  // changed them: picking another chart then brings that chart's example.
+  const [example, setExample] = useState<string | null>(() =>
+    initialCard ? null : JSON.stringify(card.queries),
   );
-  const [search, setSearch] = useState("");
-  const [category, setCategory] = useState("all");
-  // A new card starts on the chart list; an existing one shows its chart and
-  // opens the list on request.
-  const [pickerOpen, setPickerOpen] = useState(!initialCard);
-  const [source, setSource] = useState(
-    catalog.sites.length === 1 ? (catalog.sites[0]?.id ?? "") : "",
-  );
-  const [addKind, setAddKind] = useState<DashboardQueryV2["kind"]>("explore");
+  const [size, setSize] = useState<CardSize>(() => {
+    const sizes = canvasCardSizes(card);
+    const preferred =
+      initialSize ??
+      (card.visualization.mode === "preset"
+        ? getCanvasPreset(card.visualization.presetId)?.defaultSize
+        : undefined);
+    return preferred && sizes.includes(preferred)
+      ? preferred
+      : (sizes[0] ?? "cube");
+  });
   const [preview, setPreview] = useState<{
     config: DashboardConfigV2;
     card: DashboardCardV2;
@@ -941,9 +745,7 @@ export function CanvasEditorDialog({
   // the pause after every parent render.
   const layout = useRef({ config, columns });
   layout.current = { config, columns };
-  const copy = (key: Parameters<typeof canvasCopy>[1]) =>
-    canvasCopy(locale, key);
-  const legacyCopy = messages.customDashboards;
+
   const currentPreset =
     card.visualization.mode === "preset"
       ? card.visualization.presetId
@@ -957,33 +759,113 @@ export function CanvasEditorDialog({
     enabled: Boolean(preview && open),
     forcePreview: true,
   });
-  const datasets = read.data?.datasets;
-  const fields = useMemo(
+  const changedPreview = Boolean(
+    preview &&
+    canvasCardReadIdentity(preview.card) !== canvasCardReadIdentity(card),
+  );
+  // Columns are named in words, from the form's own settings and the query.
+  const datasets = useMemo(
+    () =>
+      changedPreview
+        ? undefined
+        : read.data
+          ? relabelCanvasDatasets(card, read.data.datasets, locale)
+          : undefined,
+    [changedPreview, read.data, card, locale],
+  );
+  const fields = useMemo<{ datasetId: string; column: DatasetColumn }[]>(
     () =>
       (datasets ?? []).flatMap((dataset) =>
-        dataset.columns.map((column) => ({ datasetId: dataset.id, column })),
+        dataset.columns.map((column) => ({
+          datasetId: dataset.id,
+          column: { ...column, label: canvasFieldLabel(column, locale) },
+        })),
       ),
-    [datasets],
+    [datasets, locale],
   );
-  const datasetLabel = (datasetId: string) => {
-    const index = card.queries.findIndex((query) => query.id === datasetId);
-    return index < 0
-      ? datasetId
-      : formatI18nTemplate(copy("queryLabel"), { index: index + 1 });
+  const loaded = Boolean(datasets) && !read.isFetching;
+
+  // Fresh data fills the chart's required places that are still empty and
+  // drops fields the data no longer has. It runs once per read.
+  const [boundFor, setBoundFor] = useState<unknown>();
+  const rawDatasets = changedPreview ? undefined : read.data?.datasets;
+  if (datasets && rawDatasets && boundFor !== rawDatasets) {
+    setBoundFor(rawDatasets);
+    if (card.visualization.mode === "preset") {
+      const next = autoBindVisual(
+        card.visualization,
+        fields,
+        "required",
+        datasets.map((dataset) => dataset.id),
+      );
+      if (next !== card.visualization)
+        setCard({ ...card, visualization: next });
+    }
+  }
+
+  const labelOf = (id: string) => {
+    const query = card.queries.findIndex((item) => item.id === id);
+    if (query >= 0)
+      return (
+        card.queries[query]?.label ||
+        formatI18nTemplate(copy("queryLabel"), { index: query + 1 })
+      );
+    const step = card.transforms.findIndex((item) => item.id === id);
+    return step >= 0
+      ? formatI18nTemplate(copy("stepLabel"), { index: step + 1 })
+      : id;
   };
+  // The example follows what the first query reads, once the user has
+  // switched between visits and events.
+  const currentFact =
+    (card.queries[0] ? queryFact(card.queries[0]) : undefined) ?? initialFact;
   const choosePreset = (id: PresetId) => {
-    setPickerOpen(false);
-    const next = {
+    let next: DashboardCardV2 = {
       ...card,
-      visualization: changeCanvasPreset(card.visualization, id),
+      visualization: autoBindVisual(
+        changeCanvasPreset(card.visualization, id),
+        fields,
+        "all",
+      ),
     };
-    if (!canvasCardSizes(next).includes(size))
-      setSize(getCanvasPreset(id)?.defaultSize ?? "fat");
+    // With no data yet, or only the example, the chart brings its own.
+    const untouched =
+      !card.queries.length || example === JSON.stringify(card.queries);
+    const withExample =
+      untouched && site ? applyCanvasRecipe(next, site, id, currentFact) : null;
+    if (withExample) next = withExample;
+    if (withExample) setExample(JSON.stringify(withExample.queries));
+    const sizes = canvasCardSizes(next);
+    if (!sizes.includes(size)) {
+      const preferred = getCanvasPreset(id)?.defaultSize;
+      setSize(
+        preferred && sizes.includes(preferred)
+          ? preferred
+          : (sizes[0] ?? "fat"),
+      );
+    }
+    setCard(next);
+  };
+  const applyExample = () => {
+    if (!currentPreset || !site) return;
+    const next = applyCanvasRecipe(card, site, currentPreset, currentFact);
+    if (!next) return;
+    setExample(JSON.stringify(next.queries));
     setCard(next);
   };
   const changeVisual = (visualization: DashboardCardV2["visualization"]) =>
     setCard({ ...card, visualization });
-  const candidate = () => dashboardCardV2Schema.safeParse(card);
+  const addQuery = () => {
+    if (!site) return;
+    setCard({
+      ...card,
+      queries: [
+        ...card.queries,
+        makeCanvasQuery(site, "explore", newEditorId("q")),
+      ],
+    });
+  };
+
   // The preview follows the form: a short pause after the last edit, then the
   // card reads again. The first preview after opening starts at once.
   useEffect(() => {
@@ -1011,86 +893,20 @@ export function CanvasEditorDialog({
     );
     return () => window.clearTimeout(timer);
   }, [open, card, size]);
-  const currentCategory = currentPreset
-    ? getCanvasPreset(currentPreset)?.category
-    : undefined;
-  const categoryOptions = [
-    ...new Set(P3_PRESETS.map((preset) => preset.category)),
-  ];
-  const visiblePresets = P3_PRESETS.filter(
-    (preset) =>
-      (category === "all" || preset.category === category) &&
-      `${canvasChartLabel(preset.id, locale)} ${preset.id}`
-        .toLocaleLowerCase(locale)
-        .includes(search.trim().toLocaleLowerCase(locale)),
-  );
-  const changedPreview =
-    preview &&
-    canvasCardReadIdentity(preview.card) !== canvasCardReadIdentity(card);
+
   const legacyCard = useMemo(() => projectLegacyCanvasCard(card), [card]);
   const legacy = Boolean(legacyCard);
   const legacySourceLabels = useMemo(
     () =>
       legacyCanvasSourceLabels(card, legacyCard, catalog.label, {
         messages,
-        datasets: changedPreview ? undefined : datasets,
+        datasets,
       }),
-    [card, legacyCard, catalog.label, messages, changedPreview, datasets],
+    [card, legacyCard, catalog.label, messages, datasets],
   );
   const recommended = useMemo(
-    () =>
-      (changedPreview ? [] : (datasets ?? [])).flatMap<PresetId>((dataset) => {
-        if (dataset.metadata.completeness !== "complete") return [];
-        if (dataset.kind === "funnel") return ["funnel"] as const;
-        if (dataset.kind === "cohort") return ["retention"] as const;
-        const available = [
-          "metric",
-          "metric-list",
-          "line",
-          "area",
-          "time-bar",
-          "category-bar",
-          "ranking",
-          "scatter",
-          "heatmap",
-          "table",
-          "donut",
-        ] as const;
-        return available.filter((id) => {
-          const chart = getCanvasPreset(id);
-          const dimensionCount = dataset.columns.filter(
-            (column) => column.role === "dimension",
-          ).length;
-          if (
-            (id === "metric" || id === "metric-list") &&
-            dimensionCount > 0 &&
-            !dataset.totals
-          )
-            return false;
-          if (
-            id === "scatter" &&
-            dataset.columns.filter((column) => numeric.has(column.type))
-              .length < 2
-          )
-            return false;
-          if (id === "heatmap" && dimensionCount < 2) return false;
-          if (
-            !chart ||
-            (chart.requiresAdditivePartition &&
-              (!dataset.totals ||
-                !dataset.columns.some(
-                  (column) => column.additivity === "additive",
-                )))
-          )
-            return false;
-          return Object.values(chart.roles).every(
-            (role) =>
-              dataset.columns.filter((column) => isEligible(role, column))
-                .length >= role.min,
-          );
-        });
-      }),
-    [changedPreview, datasets],
+    () => recommendedPresets(datasets ?? []),
+    [datasets],
   );
   const canApply = allowed.includes(size);
   // Until a changed query reads again, the preview keeps showing the version
@@ -1100,16 +916,20 @@ export function CanvasEditorDialog({
     () =>
       projectCanvasPresentation(
         previewCard,
-        read.data?.datasets ?? [],
-        read.data?.referenceDatasets ?? [],
+        relabelCanvasDatasets(previewCard, read.data?.datasets ?? [], locale),
+        relabelCanvasDatasets(
+          previewCard,
+          read.data?.referenceDatasets ?? [],
+          locale,
+        ),
         read.data?.legacyTrendDatasets ?? [],
         read.data?.legacyReferenceTrendDatasets ?? [],
         legacy,
       ),
-    [previewCard, read.data, legacy],
+    [previewCard, read.data, legacy, locale],
   );
   const previewPending =
-    Boolean(changedPreview) || (read.isFetching && Boolean(read.data));
+    changedPreview || (read.isFetching && Boolean(read.data));
   const previewStatus = !previewCard.queries.length
     ? "ready"
     : read.isError
@@ -1126,9 +946,68 @@ export function CanvasEditorDialog({
   )
     ? copy("referenceBudgetNote")
     : undefined;
+  // Failed queries are explained by the hints; only calculations remain here.
   const dataIssues = read.data
-    ? readIssues(read.data, datasetLabel, locale)
+    ? readIssues({ ...read.data, queries: [] }, labelOf, locale)
     : [];
+  const cardIssue = useMemo(
+    () => !dashboardCardV2Schema.safeParse(card).success,
+    [card],
+  );
+  const compiledVisual = useMemo(
+    () =>
+      compileCanvasVisualization(
+        card.visualization,
+        size,
+        datasets?.length && card.visualization.mode === "spec"
+          ? (ref) => {
+              const field = boundCanvasField(datasets, ref);
+              return (
+                field && {
+                  ...field.column,
+                  grain: field.dataset.metadata.grain,
+                  timeZone: field.dataset.metadata.window?.timeZone,
+                }
+              );
+            }
+          : undefined,
+      ),
+    [card.visualization, size, datasets],
+  );
+  const hints = diagnoseEditor({
+    card,
+    preset: currentPreset ? getCanvasPreset(currentPreset) : undefined,
+    read: read.data as DiagnosticRead | undefined,
+    readFailed: read.isError,
+    pending: previewPending,
+    stale: previewIssue || cardIssue,
+    visual: compiledVisual.ok
+      ? []
+      : visualIssues(compiledVisual.issues, locale).map((issue, index) => ({
+          ...issue,
+          code: compiledVisual.issues[index]?.code ?? "",
+        })),
+    fields,
+    size,
+    allowedSizes: allowed,
+    recommended,
+    hasExample: Boolean(
+      site && currentPreset && hasCanvasRecipe(currentPreset),
+    ),
+    copy: messages.customDashboards.canvas.hints,
+    labels: {
+      chart: (id) => canvasChartLabel(id, locale),
+      size: (item) => legacyCopy.sizes[item],
+      role: (role) => canvasRoleLabel(role, locale),
+      query: labelOf,
+      useExample: copy("useExample"),
+    },
+  });
+  const runHint = (action: HintAction) => {
+    if (action.kind === "example") applyExample();
+    else if (action.kind === "chart") choosePreset(action.preset);
+    else setSize(action.size);
+  };
   const submitIssues =
     submitted && submitted.card === card && submitted.size === size
       ? submitted.issues
@@ -1140,30 +1019,11 @@ export function CanvasEditorDialog({
       issues,
       attempt: (previous?.attempt ?? 0) + 1,
     }));
-  const modeSwitch = (
-    <div
-      role="group"
-      aria-label={copy("mode")}
-      className="inline-grid grid-cols-3 border border-border p-0.5"
-    >
-      {(["quick", "standard", "advanced"] as const).map((item) => (
-        <button
-          key={item}
-          type="button"
-          aria-pressed={mode === item}
-          onClick={() => setMode(item)}
-          className={cn(
-            "h-7 px-3 text-xs transition-colors",
-            mode === item
-              ? "bg-muted font-medium text-foreground"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {copy(item)}
-        </button>
-      ))}
-    </div>
-  );
+  const visual = card.visualization;
+  const family = currentPreset
+    ? getCanvasPreset(currentPreset)?.family
+    : undefined;
+
   return (
     <CardEditorFrame
       open={open}
@@ -1173,21 +1033,239 @@ export function CanvasEditorDialog({
         initialCard ? legacyCopy.editor.editTitle : legacyCopy.editor.addTitle
       }
       description={copy("dialogDescription")}
-      headerAside={modeSwitch}
       labels={{
         configure: legacyCopy.editor.configure,
         preview: legacyCopy.editor.preview,
       }}
       configure={
         <>
-          <FormSection title={legacyCopy.editor.sectionBasics} divided={false}>
+          <FormSection
+            title={copy("sources")}
+            divided={false}
+            action={
+              site && card.queries.length < 32 ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={addQuery}
+                >
+                  <RiAddLine data-icon="inline-start" />
+                  {copy("addQuery")}
+                </Button>
+              ) : null
+            }
+          >
+            <Reveal
+              id={card.queries.length ? "has-data" : "no-data"}
+              empty={card.queries.length > 0}
+              pull="-mt-4"
+            >
+              {card.queries.length ? null : (
+                <p className="text-xs text-muted-foreground">
+                  {currentPreset === "text"
+                    ? copy("textNeedsNoData")
+                    : copy("previewNeedsQuery")}
+                </p>
+              )}
+            </Reveal>
+            <Growing
+              className="grid gap-4"
+              empty={!card.queries.length}
+              pull="-mt-4"
+            >
+              {card.queries.map((query, index) => (
+                <Row key={query.id} id={query.id}>
+                  <CanvasQueryEditor
+                    query={query}
+                    index={index}
+                    catalog={catalog}
+                    messages={messages}
+                    locale={locale}
+                    removable
+                    onChange={(next) => {
+                      // Still on the example: switching what it reads gives
+                      // the chart's example for that kind of data.
+                      const was = queryFact(query);
+                      const now = queryFact(next);
+                      const swapped =
+                        example === JSON.stringify(card.queries) &&
+                        now &&
+                        now !== was &&
+                        currentPreset
+                          ? applyCanvasRecipe(
+                              card,
+                              next.source.type === "site"
+                                ? next.source.siteId
+                                : site,
+                              currentPreset,
+                              now,
+                            )
+                          : null;
+                      if (swapped) {
+                        setExample(JSON.stringify(swapped.queries));
+                        setCard(swapped);
+                      } else
+                        setCard({
+                          ...card,
+                          queries: card.queries.map((item) =>
+                            item.id === next.id ? next : item,
+                          ),
+                        });
+                    }}
+                    onRemove={() =>
+                      setCard({
+                        ...card,
+                        queries: card.queries.filter(
+                          (item) => item.id !== query.id,
+                        ),
+                      })
+                    }
+                  />
+                </Row>
+              ))}
+            </Growing>
+          </FormSection>
+          <Reveal
+            id={card.queries.length ? "calc-on" : "calc-off"}
+            empty={!card.queries.length}
+            pull="-mt-5"
+          >
+            {card.queries.length ? (
+              <FormSection title={copy("transforms")}>
+                <p className="-mt-2 text-xs text-muted-foreground">
+                  {copy("transformsHint")}
+                </p>
+                <CanvasTransformControls
+                  card={card}
+                  fields={fields}
+                  locale={locale}
+                  datasetLabel={labelOf}
+                  catalog={catalog}
+                  onChange={(transforms) => setCard({ ...card, transforms })}
+                  onCardChange={setCard}
+                />
+              </FormSection>
+            ) : null}
+          </Reveal>
+          {visual.mode === "preset" ? (
+            <FieldMapping
+              visual={visual}
+              fields={fields}
+              loaded={loaded}
+              datasetLabel={labelOf}
+              locale={locale}
+              copy={copy}
+              onChange={changeVisual}
+              onExample={
+                site && hasCanvasRecipe(visual.presetId)
+                  ? applyExample
+                  : undefined
+              }
+            />
+          ) : null}
+          <Reveal
+            id={
+              visual.mode === "preset" && visual.presetId !== "text"
+                ? visual.presetId
+                : "no-style"
+            }
+            empty={!(visual.mode === "preset" && visual.presetId !== "text")}
+            pull="-mt-5"
+          >
+            {visual.mode === "preset" && visual.presetId !== "text" ? (
+              <FormSection title={copy("style")}>
+                <CanvasPresetControls
+                  visual={visual}
+                  locale={locale}
+                  onChange={changeVisual}
+                />
+                <FieldDisplay
+                  visual={visual}
+                  fields={fields}
+                  datasetLabel={labelOf}
+                  locale={locale}
+                  onChange={changeVisual}
+                />
+              </FormSection>
+            ) : null}
+          </Reveal>
+          <Reveal
+            id={family === "cartesian" ? "layers-on" : "layers-off"}
+            empty={family !== "cartesian"}
+            pull="-mt-5"
+          >
+            {family === "cartesian" ? (
+              <Disclosure
+                title={copy("customLayers")}
+                defaultOpen={visual.mode === "spec"}
+                contentClassName="grid gap-3 text-sm text-foreground"
+              >
+                {visual.mode === "spec" ? (
+                  <>
+                    <CanvasSpecControls
+                      visual={visual}
+                      fields={fields}
+                      datasetLabel={labelOf}
+                      locale={locale}
+                      onChange={changeVisual}
+                    />
+                    <div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          changeVisual(
+                            autoBindVisual(
+                              changeCanvasPreset(
+                                visual,
+                                visual.presetHint ?? "line",
+                              ),
+                              fields,
+                              "all",
+                            ),
+                          )
+                        }
+                      >
+                        {copy("backToPreset")}
+                      </Button>
+                    </div>
+                  </>
+                ) : visual.mode === "preset" ? (
+                  <>
+                    <p className="text-xs text-muted-foreground">
+                      {copy("customLayersHint")}
+                    </p>
+                    <div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          const spec = makeCanvasSpec(visual);
+                          if (spec) changeVisual(spec);
+                        }}
+                      >
+                        {copy("showType")}
+                      </Button>
+                    </div>
+                  </>
+                ) : null}
+              </Disclosure>
+            ) : null}
+          </Reveal>
+          <FormSection title={legacyCopy.editor.sectionBasics}>
             <div className="grid gap-3 sm:grid-cols-2">
               <Label className="grid gap-1.5">
                 <span>{legacyCopy.editor.titleLabel}</span>
                 <Input
                   value={card.title}
                   maxLength={120}
-                  placeholder={legacyCopy.editor.titlePlaceholder}
+                  placeholder={
+                    (legacy ? "" : suggestedTitle(card, messages, locale)) ||
+                    legacyCopy.editor.titlePlaceholder
+                  }
                   onChange={(event) =>
                     setCard({ ...card, title: event.target.value })
                   }
@@ -1204,545 +1282,138 @@ export function CanvasEditorDialog({
                 />
               </Label>
             </div>
-            <CardSizeTiles
-              label={legacyCopy.editor.size}
-              sizes={allowed}
-              value={size}
-              sizeLabels={legacyCopy.sizes}
-              onChange={setSize}
-            />
+            <Reveal
+              id={
+                visual.mode === "preset" && visual.presetId === "text"
+                  ? "text"
+                  : "no-text"
+              }
+              empty={!(visual.mode === "preset" && visual.presetId === "text")}
+              pull="-mt-4"
+            >
+              {visual.mode === "preset" && visual.presetId === "text" ? (
+                <Label className="grid gap-1.5">
+                  <span>{copy("text")}</span>
+                  <textarea
+                    className="min-h-28 w-full min-w-0 resize-y border border-input bg-transparent px-2.5 py-2 text-sm placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none dark:bg-input/30"
+                    value={visual.options.text ?? ""}
+                    onChange={(event) =>
+                      changeVisual({
+                        ...visual,
+                        options: {
+                          ...visual.options,
+                          text: event.target.value,
+                        },
+                      })
+                    }
+                  />
+                </Label>
+              ) : null}
+            </Reveal>
           </FormSection>
-          <AutoResizer initial={false}>
-            <AutoTransition transitionKey={mode} type="fade" initial={false}>
-              <div className="grid gap-5">
-                <FormSection title={copy("presets")}>
-                  {currentPreset && !pickerOpen ? (
-                    <div className="flex min-w-0 items-center justify-between gap-3 border border-border p-2">
-                      <div className="flex min-w-0 items-center gap-2 text-sm">
-                        <CanvasPresetGlyph preset={currentPreset} />
-                        <span className="truncate font-medium">
-                          {canvasChartLabel(currentPreset, locale)}
-                        </span>
-                        {currentCategory &&
-                        canvasCategoryLabel(currentCategory, locale) !==
-                          canvasChartLabel(currentPreset, locale) ? (
-                          <span className="truncate text-xs text-muted-foreground">
-                            {canvasCategoryLabel(currentCategory, locale)}
-                          </span>
-                        ) : null}
-                      </div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setPickerOpen(true)}
-                      >
-                        {copy("changeChart")}
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="grid gap-3">
-                      <div className="grid gap-3 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]">
-                        <Option
-                          label={copy("categories")}
-                          value={category}
-                          options={[
-                            { id: "all", label: copy("all") },
-                            ...categoryOptions.map((id) => ({
-                              id,
-                              label: canvasCategoryLabel(id, locale),
-                            })),
-                          ]}
-                          onChange={setCategory}
-                        />
-                        <Label className="grid gap-1.5">
-                          <span>{copy("search")}</span>
-                          <Input
-                            type="search"
-                            value={search}
-                            onChange={(event) => setSearch(event.target.value)}
-                          />
-                        </Label>
-                      </div>
-                      <div
-                        role="group"
-                        aria-label={copy("presets")}
-                        className="grid max-h-72 grid-cols-2 gap-1 overflow-y-auto sm:grid-cols-3"
-                      >
-                        {visiblePresets.map((preset) => (
-                          <button
-                            type="button"
-                            key={preset.id}
-                            aria-pressed={currentPreset === preset.id}
-                            className={cn(
-                              "flex min-w-0 items-center gap-2 border border-border p-2 text-left text-sm hover:bg-muted focus-visible:outline-1 focus-visible:outline-ring",
-                              currentPreset === preset.id &&
-                                "border-primary bg-primary/5",
-                            )}
-                            onClick={() => choosePreset(preset.id)}
-                          >
-                            <CanvasPresetGlyph preset={preset.id} />
-                            <span className="min-w-0 truncate">
-                              {canvasChartLabel(preset.id, locale)}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {recommended.length ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs text-muted-foreground">
-                        {copy("recommended")}
-                      </span>
-                      {[...new Set(recommended)].slice(0, 8).map((id) => (
-                        <Button
-                          key={id}
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          aria-pressed={currentPreset === id}
-                          onClick={() => choosePreset(id)}
-                        >
-                          <CanvasPresetGlyph preset={id} />
-                          {canvasChartLabel(id, locale)}
-                        </Button>
-                      ))}
-                    </div>
-                  ) : null}
-                  {initialCard &&
-                  currentPreset !==
-                    (initialCard.visualization.mode === "preset"
-                      ? initialCard.visualization.presetId
-                      : initialCard.visualization.presetHint) ? (
-                    <p className="text-xs text-muted-foreground">
-                      {copy("confirmConvert")} {copy("replaceSize")}
-                    </p>
-                  ) : null}
-                </FormSection>
-                {card.visualization.mode === "preset" &&
-                card.visualization.presetId === "text" ? (
-                  <Label className="grid gap-1.5">
-                    <span>{copy("text")}</span>
-                    <Textarea
-                      value={card.visualization.options.text ?? ""}
-                      onChange={(event) => {
-                        if (card.visualization.mode === "preset")
-                          changeVisual({
-                            ...card.visualization,
-                            options: {
-                              ...card.visualization.options,
-                              text: event.target.value,
-                            },
-                          });
-                      }}
-                    />
-                  </Label>
-                ) : null}
-                {mode === "quick"
-                  ? card.transforms.map((transform) =>
-                      transform.kind === "formula" &&
-                      transform.params.dialect === "legacy-af" ? (
-                        <CanvasLegacyFormulaControl
-                          key={transform.id}
-                          card={card}
-                          transform={transform}
-                          catalog={catalog}
-                          messages={messages}
-                          onChange={setCard}
-                        />
-                      ) : null,
-                    )
-                  : null}
-                {mode === "quick" ? (
-                  <div className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
-                    <Option
-                      label={copy("chooseSite")}
-                      value={source || "none"}
-                      options={[
-                        { id: "none", label: copy("none") },
-                        ...catalog.sites.map((site) => ({
-                          id: site.id,
-                          label: site.name,
-                        })),
-                      ]}
-                      onChange={(id) => setSource(id === "none" ? "" : id)}
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={
-                        !source ||
-                        Boolean(card.queries.length) ||
-                        !currentPreset ||
-                        ![
-                          "metric",
-                          "metric-list",
-                          "line",
-                          "area",
-                          "time-bar",
-                          "step",
-                          "combo",
-                          "category-bar",
-                          "ranking",
-                          "lollipop",
-                          "table",
-                        ].includes(currentPreset)
-                      }
-                      onClick={() => {
-                        if (currentPreset && source)
-                          setCard(quickVisit(card, source, currentPreset));
-                      }}
-                    >
-                      {copy("basicTemplate")}
-                    </Button>
-                  </div>
-                ) : (
-                  <>
-                    <FormSection title={copy("sources")}>
-                      {card.queries.map((query, index) => (
-                        <QueryEditor
-                          key={query.id}
-                          query={query}
-                          index={index}
-                          mode={mode}
-                          catalog={catalog}
-                          messages={messages}
-                          locale={locale}
-                          onChange={(next) =>
-                            setCard({
-                              ...card,
-                              queries: card.queries.map((item) =>
-                                item.id === next.id ? next : item,
-                              ),
-                            })
-                          }
-                          onRemove={() =>
-                            setCard({
-                              ...card,
-                              queries: card.queries.filter(
-                                (item) => item.id !== query.id,
-                              ),
-                            })
-                          }
-                        />
-                      ))}
-                      <div className="flex flex-wrap items-end gap-2">
-                        <Option
-                          label={copy("chooseSite")}
-                          value={source || "none"}
-                          options={[
-                            { id: "none", label: copy("none") },
-                            ...catalog.sites.map((site) => ({
-                              id: site.id,
-                              label: site.name,
-                            })),
-                          ]}
-                          onChange={(id) => setSource(id === "none" ? "" : id)}
-                        />
-                        <Option
-                          label={copy("queryKind")}
-                          value={addKind}
-                          options={(
-                            ["fixed", "explore", "realtime"] as const
-                          ).map((id) => ({ id, label: copy(id) }))}
-                          onChange={(kind) => {
-                            if (
-                              kind === "fixed" ||
-                              kind === "explore" ||
-                              kind === "realtime"
-                            )
-                              setAddKind(kind);
-                          }}
-                        />
-                        <Button
-                          type="button"
-                          variant="outline"
-                          disabled={!source || card.queries.length >= 32}
-                          onClick={() =>
-                            setCard({
-                              ...card,
-                              queries: [
-                                ...card.queries,
-                                makeCanvasQuery(
-                                  source,
-                                  addKind,
-                                  newEditorId("q"),
-                                ),
-                              ],
-                            })
-                          }
-                        >
-                          <RiAddLine />
-                          {copy("add")}
-                        </Button>
-                      </div>
-                    </FormSection>
-                    <FormSection title={copy("transforms")}>
-                      {mode === "standard" ? (
-                        <CanvasTransformControls
-                          card={card}
-                          fields={fields}
-                          locale={locale}
-                          onChange={(transforms) =>
-                            setCard({ ...card, transforms })
-                          }
-                        />
-                      ) : null}
-                      {mode === "advanced"
-                        ? card.transforms.map((transform) => (
-                            <div
-                              key={transform.id}
-                              className="grid gap-2 border border-border p-2"
-                            >
-                              <JsonEditor
-                                key={JSON.stringify(transform)}
-                                value={transform}
-                                locale={locale}
-                                label={`${copy("transformJson")} · ${transform.id}`}
-                                apply={(input) => {
-                                  const parsed =
-                                    canvasTransformSchema.safeParse(input);
-                                  if (!parsed.success)
-                                    return schemaIssues(
-                                      parsed.error.issues,
-                                      locale,
-                                    );
-                                  if (parsed.data.id !== transform.id)
-                                    return [
-                                      {
-                                        where: copy("idLabel"),
-                                        what: copy("idLocked"),
-                                      },
-                                    ];
-                                  setCard({
-                                    ...card,
-                                    transforms: card.transforms.map((item) =>
-                                      item.id === transform.id
-                                        ? parsed.data
-                                        : item,
-                                    ),
-                                  });
-                                  return [];
-                                }}
-                              />
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() =>
-                                  setCard({
-                                    ...card,
-                                    transforms: card.transforms.filter(
-                                      (item) => item.id !== transform.id,
-                                    ),
-                                  })
-                                }
-                              >
-                                {copy("remove")}
-                              </Button>
-                            </div>
-                          ))
-                        : null}
-                      {mode === "advanced" && card.transforms.length < 16 ? (
-                        <JsonEditor
-                          value={{
-                            id: "derived",
-                            kind: "project",
-                            inputs: [card.queries[0]?.id ?? "query"],
-                            params: { fields: [{ fieldId: "value" }] },
-                          }}
-                          label={`${copy("add")}: ${copy("transformJson")}`}
-                          locale={locale}
-                          apply={(input) => {
-                            const parsed =
-                              canvasTransformSchema.safeParse(input);
-                            if (!parsed.success)
-                              return schemaIssues(parsed.error.issues, locale);
-                            if (
-                              card.transforms.some(
-                                (item) => item.id === parsed.data.id,
-                              ) ||
-                              card.queries.some(
-                                (item) => item.id === parsed.data.id,
-                              )
-                            )
-                              return [
-                                {
-                                  where: copy("idLabel"),
-                                  what: copy("idTaken"),
-                                },
-                              ];
-                            setCard({
-                              ...card,
-                              transforms: [...card.transforms, parsed.data],
-                            });
-                            return [];
-                          }}
-                        />
-                      ) : null}
-                    </FormSection>
-                    {card.visualization.mode === "preset" ? (
-                      <Mapping
-                        visual={card.visualization}
-                        fields={changedPreview ? [] : fields}
-                        datasetLabel={datasetLabel}
-                        locale={locale}
-                        onChange={changeVisual}
-                      />
-                    ) : null}
-                    {card.visualization.mode === "preset" &&
-                    card.visualization.presetId !== "text" ? (
-                      <FormSection title={copy("style")}>
-                        <CanvasPresetControls
-                          visual={card.visualization}
-                          locale={locale}
-                          onChange={changeVisual}
-                        />
-                        {mode === "advanced" ? (
-                          <JsonEditor
-                            key={JSON.stringify(card.visualization.options)}
-                            value={card.visualization.options}
-                            label={copy("appearance")}
-                            locale={locale}
-                            apply={(input) => {
-                              if (card.visualization.mode !== "preset")
-                                return [{ what: copy("invalid") }];
-                              const parsed =
-                                presetVisualizationSchema.safeParse({
-                                  ...card.visualization,
-                                  options: input,
-                                });
-                              if (!parsed.success)
-                                return schemaIssues(
-                                  parsed.error.issues,
-                                  locale,
-                                );
-                              changeVisual(parsed.data);
-                              return [];
-                            }}
-                          />
-                        ) : null}
-                      </FormSection>
-                    ) : null}
-                  </>
-                )}
-                {mode === "advanced" ? (
-                  <FormSection title={copy("advancedSection")}>
-                    {card.visualization.mode === "spec" ? (
-                      <CanvasSpecControls
-                        visual={card.visualization}
-                        fields={changedPreview ? [] : fields}
-                        locale={locale}
-                        onChange={changeVisual}
-                      />
-                    ) : getCanvasPreset(card.visualization.presetId)?.family ===
-                      "cartesian" ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          if (card.visualization.mode !== "preset") return;
-                          const spec = makeCanvasSpec(card.visualization);
-                          if (spec) changeVisual(spec);
-                        }}
-                      >
-                        {copy("showType")}
-                      </Button>
-                    ) : null}
-                    <JsonEditor
-                      key={JSON.stringify(card.visualization)}
-                      value={card.visualization}
-                      label={copy("specJson")}
-                      locale={locale}
-                      apply={(input) => {
-                        const parsed = visualizationV2Schema.safeParse(input);
-                        if (!parsed.success)
-                          return schemaIssues(parsed.error.issues, locale, [
-                            "visualization",
-                          ]);
-                        changeVisual(parsed.data);
-                        return [];
-                      }}
-                    />
-                  </FormSection>
-                ) : null}
-              </div>
-            </AutoTransition>
-          </AutoResizer>
         </>
       }
       preview={
-        <CardEditorPreview
-          label={legacyCopy.editor.preview}
-          meta={
-            currentPreset
-              ? `${canvasChartLabel(currentPreset, locale)} · ${legacyCopy.sizes[size]}`
-              : legacyCopy.sizes[size]
-          }
-          action={
-            previewCard.queries.length ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                disabled={!preview || read.isFetching}
-                onClick={() => void read.refetch()}
-              >
-                <RiRefreshLine data-icon="inline-start" />
-                {copy("refreshData")}
-              </Button>
-            ) : null
-          }
-          size={size}
-          dimmed={previewPending}
-          notes={
-            <>
-              {previewIssue ? (
-                <p className="text-xs text-muted-foreground">
-                  {copy("previewStale")}
-                </p>
-              ) : null}
-              {!previewCard.queries.length && currentPreset !== "text" ? (
-                <p className="text-xs text-muted-foreground">
-                  {copy("previewNeedsQuery")}
-                </p>
-              ) : null}
-              {read.isError ? (
-                <p role="alert" className="text-xs text-destructive">
-                  {copy("dataUnavailable")}
-                </p>
-              ) : null}
-              <EditorIssueList
-                issues={dataIssues}
-                locale={locale}
-                showDetail={mode === "advanced"}
-              />
-            </>
-          }
-        >
-          <CanvasRender
-            visual={previewChart.visual}
-            datasets={previewChart.datasets}
-            reference={previewChart.reference}
-            title={
-              previewCard.title ||
-              legacyCanvasDefaultTitle(
-                legacyCard,
-                messages,
-                previewChart.datasets,
-              )
+        <>
+          <ChartPicker
+            value={currentPreset}
+            recommended={recommended}
+            fields={fields}
+            loaded={loaded}
+            locale={locale}
+            copy={copy}
+            onChange={choosePreset}
+          />
+          <CardEditorPreview
+            label={legacyCopy.editor.preview}
+            meta={legacyCopy.sizes[size]}
+            action={
+              previewCard.queries.length ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  disabled={!preview || read.isFetching}
+                  onClick={() => void read.refetch()}
+                >
+                  <RiRefreshLine data-icon="inline-start" />
+                  {copy("refreshData")}
+                </Button>
+              ) : null
             }
             size={size}
-            locale={locale}
-            messages={messages}
-            legacy={legacy}
-            legacySourceLabels={legacySourceLabels}
-            status={previewStatus}
-            note={previewNote}
-          />
-        </CardEditorPreview>
+            dimmed={previewPending}
+            notes={
+              <>
+                <PreviewHints
+                  hints={hints}
+                  label={messages.customDashboards.canvas.hints.listLabel}
+                  onAction={runHint}
+                />
+                <SizeChoice
+                  sizes={allowed.includes(size) ? allowed : [...allowed, size]}
+                  value={size}
+                  labels={legacyCopy.sizes}
+                  label={legacyCopy.editor.size}
+                  onChange={setSize}
+                />
+                <Reveal
+                  id={allowed.includes(size) ? "fits" : "no-fit"}
+                  empty={allowed.includes(size)}
+                  pull="-mt-2"
+                >
+                  {!allowed.includes(size) ? (
+                    <p className="text-xs text-muted-foreground">
+                      {copy("replaceSize")}
+                    </p>
+                  ) : null}
+                </Reveal>
+                <EditorIssueList
+                  issues={dataIssues}
+                  locale={locale}
+                  showDetail
+                />
+              </>
+            }
+          >
+            <AutoTransition
+              transitionKey={
+                previewChart.visual.mode === "preset"
+                  ? previewChart.visual.presetId
+                  : "spec"
+              }
+              initial={false}
+              duration={0.16}
+              type="fade"
+              presenceMode="wait"
+              className="h-full"
+            >
+              <CanvasRender
+                visual={previewChart.visual}
+                datasets={previewChart.datasets}
+                reference={previewChart.reference}
+                title={
+                  previewCard.title ||
+                  (legacy
+                    ? ""
+                    : suggestedTitle(previewCard, messages, locale)) ||
+                  legacyCanvasDefaultTitle(
+                    legacyCard,
+                    messages,
+                    previewChart.datasets,
+                  )
+                }
+                size={size}
+                locale={locale}
+                messages={messages}
+                legacy={legacy}
+                legacySourceLabels={legacySourceLabels}
+                status={previewStatus}
+                note={previewNote}
+              />
+            </AutoTransition>
+          </CardEditorPreview>
+        </>
       }
       notice={
         submitIssues.length ? (
@@ -1751,15 +1422,8 @@ export function CanvasEditorDialog({
             autoFocus
             issues={submitIssues}
             locale={locale}
-            showDetail={mode === "advanced"}
+            showDetail
           />
-        ) : null
-      }
-      footerStart={
-        onClassicQuick && mode === "quick" && !card.queries.length ? (
-          <Button type="button" variant="ghost" onClick={onClassicQuick}>
-            {copy("quickLegacy")}
-          </Button>
         ) : null
       }
       footer={
@@ -1776,15 +1440,17 @@ export function CanvasEditorDialog({
             type="button"
             disabled={!canApply}
             onClick={() => {
-              const result = candidate();
+              const result = dashboardCardV2Schema.safeParse(
+                card.title.trim() || legacy
+                  ? card
+                  : { ...card, title: suggestedTitle(card, messages, locale) },
+              );
               if (!result.success)
                 return reject(schemaIssues(result.error.issues, locale));
               const compiled = compileCanvasVisualization(
                 result.data.visualization,
                 size,
-                !changedPreview &&
-                  datasets?.length &&
-                  result.data.visualization.mode === "spec"
+                datasets?.length && result.data.visualization.mode === "spec"
                   ? (ref) => {
                       const field = boundCanvasField(datasets, ref);
                       return (

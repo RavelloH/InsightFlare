@@ -19,41 +19,38 @@ import {
 import { SUPPORTED_LOCALES } from "@/lib/i18n/config";
 import { getMessages } from "@/lib/i18n/messages";
 
-// Former hard-coded tables, sampled per locale: the i18n move must not change
-// a single word.
+// Sampled wording per locale, so a copy key that goes missing or falls back to
+// another language shows up here.
 const unchanged = {
   en: {
     chart: ["histogram-2d", "2D histogram"],
     category: ["multivariate", "Multivariate"],
     copy: ["queryRange", "Date range"],
-    transform: "Add transform",
+    transform: "Add calculation",
     render: "Demo data",
     toggle: "View data",
   },
   zh: {
     chart: ["box-plot", "箱线图"],
     category: ["multivariate", "多维"],
-    copy: ["queryJson", "查询定义（JSON）"],
-    transform: "添加转换",
+    copy: ["queryRange", "查询范围"],
+    transform: "添加计算",
     render: "演示数据",
     toggle: "查看数据",
   },
   "zh-tw": {
     chart: ["pivot-table", "樞紐分析表"],
     category: ["content", "內容"],
-    copy: ["advanced", "進階"],
-    transform: "新增轉換",
+    copy: ["legend", "圖例"],
+    transform: "新增計算",
     render: "示範資料",
     toggle: "檢視資料",
   },
   ja: {
     chart: ["histogram-2d", "2 次元ヒストグラム"],
     category: ["trend", "推移"],
-    copy: [
-      "disabledPreview",
-      "有効なクエリとソースを入力するか、保存してからプレビューしてください。",
-    ],
-    transform: "変換を追加",
+    copy: ["scope", "ソース"],
+    transform: "計算を追加",
     render: "デモデータ",
     toggle: "データを表示",
   },
@@ -74,7 +71,7 @@ describe("Canvas editor copy comes from the i18n messages", () => {
     },
   );
 
-  it("keeps the previous wording in all four locales", () => {
+  it("words the editor in each of the four locales", () => {
     expect(canvasCopy("en", "replaceSize")).toBe(
       "This chart does not support one or more old layouts. Applying it will use the selected size there.",
     );

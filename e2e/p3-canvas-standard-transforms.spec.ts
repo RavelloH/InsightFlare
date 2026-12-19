@@ -93,41 +93,33 @@ test("P3 Standard: author two formula outputs, preview real data, save and reope
   const openEditor = async () => {
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     await card.getByRole("heading", { level: 3 }).dblclick();
-    const dialog = page.getByRole("dialog").last();
-    await dialog.getByRole("button", { name: "Standard", exact: true }).click();
-    return dialog;
+    return page.getByRole("dialog").last();
   };
   const dialog = await openEditor();
-  await expect(
-    dialog.getByText("Transform definition (JSON)", { exact: false }),
-  ).toHaveCount(0);
+  // One form for every card: no modes and no JSON fields.
+  await expect(dialog.locator("textarea")).toHaveCount(0);
   await dialog
-    .getByRole("button", { name: "Add transform", exact: true })
+    .getByRole("button", { name: "Add calculation", exact: true })
+    .click();
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Expression");
+  await dialog
+    .getByRole("button", { name: "Add Variable", exact: true })
     .click();
   await dialog
-    .getByRole("button", { name: "Apply transform", exact: true })
-    .click();
-  await expect(dialog.getByRole("alert")).toContainText("expression");
-  await dialog.locator('input[aria-label="Expression"]').fill("runs * 2");
-  await dialog.getByRole("button", { name: "+ Operand", exact: true }).click();
-  await dialog
-    .getByRole("textbox", { name: "Operand", exact: true })
+    .getByRole("textbox", { name: "Variable 1", exact: true })
     .fill("runs");
-
-  await dialog.locator('input[aria-label="Field"]').fill("count");
-  await dialog
-    .getByRole("button", { name: "+ Output field ID", exact: true })
-    .click();
+  // The preview has read the query, so its fields are offered by name.
+  await dialog.getByRole("combobox", { name: "Field · runs" }).click();
+  await page.getByRole("option", { name: /\(count\)$/ }).click();
+  await dialog.locator('input[aria-label="Expression"]').fill("runs * 2");
+  await dialog.getByRole("button", { name: "Add result", exact: true }).click();
   await dialog.locator('input[aria-label="Expression"]').nth(1).fill("42");
-  const id = await dialog
-    .getByRole("textbox", { name: "Output dataset ID", exact: true })
-    .inputValue();
   await dialog
-    .getByRole("button", { name: "Apply transform", exact: true })
-    .click();
-  await dialog
-    .getByRole("button", { name: "Preview data", exact: true })
-    .click();
+    .locator('input[aria-label="Result field name"]')
+    .nth(1)
+    .fill("result_2");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
   await expect
     .poll(
       async () =>
@@ -148,7 +140,9 @@ test("P3 Standard: author two formula outputs, preview real data, save and reope
               }[];
             };
           };
-          const table = reply.data?.datasets?.find((d) => d.id === id);
+          const table = reply.data?.datasets?.find((d) =>
+            d.columns.some((c) => c.id === "result_1"),
+          );
           const original = reply.data?.datasets?.find((d) => d.id === "q");
           const source = original?.rows[0]?.values.count;
           const first = table?.rows[0]?.values.result_1;
@@ -186,9 +180,7 @@ test("P3 Standard: author two formula outputs, preview real data, save and reope
   );
   expect((await page.reload({ waitUntil: "networkidle" }))?.status()).toBe(200);
   const reopened = await openEditor();
-  await reopened
-    .getByRole("button", { name: "Edit transform", exact: true })
-    .click();
+  await reopened.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(
     reopened.locator('input[aria-label="Expression"]').first(),
   ).toHaveValue("runs * 2");
