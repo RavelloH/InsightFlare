@@ -3,6 +3,10 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDatabaseRuntime } from "@/lib/db";
+import {
+  compileIngestPathRules,
+  prepareIngestPath,
+} from "@/lib/edge/ingest/processing/path-rules";
 import { LogDoEngine, type LogDoHost } from "@/lib/edge/ingest/v2/engine";
 import {
   initializeWalMeta,
@@ -130,6 +134,59 @@ describe("submit records in the LogDO engine", () => {
       expect(f.d1.db.prepare("SELECT COUNT(*) AS c FROM events").get()).toEqual(
         { c: 1 },
       );
+    } finally {
+      f.close();
+    }
+  });
+
+  it("does not create a second attached fact when only its prepared path changes across replay", async () => {
+    const f = fixture();
+    try {
+      const original = "/checkout/start";
+      const firstRules = compileIngestPathRules({
+        pathAliases: [{ from: original, to: "/checkout/v1" }],
+      });
+      const secondRules = compileIngestPathRules({
+        pathAliases: [{ from: original, to: "/checkout/v2" }],
+      });
+      const event = {
+        kind: "custom_event",
+        visitId: "parent",
+        eventId: "alias-replay",
+        eventName: "begin_checkout",
+        eventData: { category: "checkout" },
+      };
+      const firstPath = prepareIngestPath(original, () => true, firstRules);
+      const secondPath = prepareIngestPath(original, () => true, secondRules);
+      expect([firstPath, secondPath]).toEqual(["/checkout/v1", "/checkout/v2"]);
+      await f.engine.ingest(pv("parent"));
+      const send = (pathname: string | null) =>
+        f.engine.ingest(
+          request({ ...event, hostname: "example.com", pathname }),
+        );
+
+      expect((await send(firstPath)).ok).toBe(true);
+      const initialSequence = f.state().seq;
+      f.restart(); // recover the first accepted event from retained WAL
+      expect((await send(secondPath)).ok).toBe(true);
+      expect(f.state().seq).toBe(initialSequence);
+      await f.engine.forceFlush();
+      const query = f.d1.db.prepare(
+        "SELECT event_id, visit_id, properties_json FROM events ORDER BY event_id",
+      );
+      const expected = [
+        {
+          event_id: "alias-replay",
+          visit_id: "parent",
+          properties_json: '{"category":"checkout"}',
+        },
+      ];
+      expect(query.all()).toEqual(expected);
+      f.engine.storageEngine.checkpoint();
+      f.restart();
+      expect((await send(secondPath)).ok).toBe(true);
+      await f.engine.forceFlush();
+      expect(query.all()).toEqual(expected);
     } finally {
       f.close();
     }
