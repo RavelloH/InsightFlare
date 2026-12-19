@@ -1,28 +1,16 @@
 import { useMemo } from "react";
-import { ChartContainer, ChartTooltip } from "@insightflare/ui/chart";
 import {
-  CartesianGrid,
-  Scatter,
-  ScatterChart,
-  XAxis,
-  YAxis,
-  ZAxis,
-} from "recharts";
+  CANVAS_XY_MAX_AREA,
+  CANVAS_XY_POINT_AREA,
+  CanvasXyChart,
+  type CanvasXyGroup,
+  type CanvasXyPoint,
+  type CanvasXyScene,
+} from "@insightflare/product-ui/canvas-charts";
 
 import { createDatasetKey } from "@/lib/analytics/dataset";
 
-import {
-  CHART_GRID,
-  CHART_MIN_TICK_GAP,
-  CHART_TICK,
-  ChartLegend,
-  type ChartLegendItem,
-  chartPlotMargin,
-  chartShowsAxes,
-  ChartTooltipBox,
-  type ChartTooltipRow,
-  useChartAnimation,
-} from "./canvas-chart-chrome";
+import { chartShowsAxes } from "./canvas-chart-chrome";
 import { canvasMetricPolarity } from "./canvas-metric-presentation";
 import {
   canvasCategoryPalette,
@@ -41,50 +29,17 @@ import {
   tickText,
   unit,
 } from "./canvas-plot-fields";
-import { svgNiceTicks, svgTextWidth } from "./canvas-plot-svg-kit";
+import { PlotEmpty } from "./canvas-plot-recharts-kit";
+import { svgNiceTicks } from "./canvas-plot-svg-kit";
 import type { CanvasPlotProps } from "./canvas-render";
 import { canvasFieldValue, sameCanvasDataset } from "./canvas-view-model";
 
+export type { CanvasXyGroup, CanvasXyPoint, CanvasXyScene };
+
 const PRIMARY = resolveCanvasColor();
-/** Largest bubble: radius 10px, as on the hand-drawn plots before. */
-const MAX_AREA = Math.PI * 100;
-/** A plain scatter point: radius 3px. */
-const POINT_AREA = Math.PI * 9;
+const MAX_AREA = CANVAS_XY_MAX_AREA;
+const POINT_AREA = CANVAS_XY_POINT_AREA;
 const MAX_LEGEND = 8;
-
-type PointShape = "circle" | "square" | "triangle" | "diamond";
-
-export interface CanvasXyPoint {
-  readonly key: string;
-  readonly x: number;
-  readonly y: number;
-  /** Mark area in px², proportional to the size measure. */
-  readonly area: number;
-  readonly title: string;
-  readonly rows: readonly { label: string; value: string }[];
-  /** The header's previous period for the y measure, then its change. */
-  readonly reference: readonly ChartTooltipRow[];
-}
-
-export interface CanvasXyGroup {
-  readonly key: string;
-  readonly label: string;
-  readonly color: string;
-  readonly shape: PointShape;
-  readonly points: readonly CanvasXyPoint[];
-}
-
-export interface CanvasXyScene {
-  readonly groups: readonly CanvasXyGroup[];
-  readonly x: { domain: [number, number]; ticks: number[] };
-  readonly y: { domain: [number, number]; ticks: number[] };
-  readonly formatX: (value: number) => string;
-  readonly formatY: (value: number) => string;
-  readonly xName?: string;
-  readonly yName?: string;
-  readonly shown: readonly [number, number];
-  readonly legend: readonly ChartLegendItem[];
-}
 
 function axis(domain: readonly [number, number], count: number) {
   const nice = svgNiceTicks(padded(domain), count);
@@ -174,6 +129,7 @@ export function canvasXyScene(props: CanvasPlotProps): CanvasXyScene | null {
   }
   const list = [...groups.values()];
   return {
+    primary: PRIMARY,
     groups: list,
     x: axis(range(all.map(({ x }) => x)), 5),
     y: axis(range(all.map(({ y }) => y)), 4),
@@ -193,121 +149,16 @@ export function canvasXyScene(props: CanvasPlotProps): CanvasXyScene | null {
   };
 }
 
-/** Scatter and bubble presets on the shared Recharts chart chrome. */
+/** Scatter and bubble presets, drawn by product-ui's CanvasXyChart. */
 export function CanvasXyPlot(props: CanvasPlotProps) {
   const scene = useMemo(() => canvasXyScene(props), [props]);
-  const animation = useChartAnimation();
-  if (!scene || !scene.groups.length)
-    return (
-      <p className="px-4 text-sm text-muted-foreground">
-        {props.model.datasets.some(({ rows }) => rows.length)
-          ? props.messages.customDashboards.card.unsupported
-          : props.messages.common.noData}
-      </p>
-    );
-  const width = Math.round(
-    Math.min(
-      80,
-      Math.max(
-        24,
-        Math.max(...scene.y.ticks.map((v) => svgTextWidth(scene.formatY(v)))) +
-          10,
-      ),
-    ),
-  );
-  const bubble = props.model.presetId === "bubble";
-  // Both axes are values, so both show only on big cards.
-  const showAxes = chartShowsAxes(props.size, props.focus);
+  if (!scene || !scene.groups.length) return <PlotEmpty props={props} />;
   return (
-    <div className="flex min-h-0 flex-1 flex-col px-2 pb-3">
-      {scene.yName ? (
-        <p className="truncate px-1 text-[11px] text-muted-foreground">
-          {scene.yName}
-        </p>
-      ) : null}
-      <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
-        <ScatterChart margin={chartPlotMargin(showAxes, 8)}>
-          {showAxes ? <CartesianGrid {...CHART_GRID} /> : null}
-          <XAxis
-            type="number"
-            dataKey="x"
-            hide={!showAxes}
-            domain={scene.x.domain}
-            ticks={scene.x.ticks}
-            tickFormatter={scene.formatX}
-            tick={CHART_TICK}
-            tickLine={false}
-            axisLine={false}
-            // Thin from the start so the kept ticks stay evenly spaced.
-            interval="preserveStart"
-            minTickGap={CHART_MIN_TICK_GAP}
-          />
-          <YAxis
-            type="number"
-            dataKey="y"
-            hide={!showAxes}
-            domain={scene.y.domain}
-            ticks={scene.y.ticks}
-            tickFormatter={scene.formatY}
-            tick={CHART_TICK}
-            tickLine={false}
-            axisLine={false}
-            width={width}
-          />
-          {/* Areas are already in px², so the z scale is the identity. */}
-          <ZAxis
-            type="number"
-            dataKey="area"
-            domain={[0, MAX_AREA]}
-            range={[0, MAX_AREA]}
-          />
-          <ChartTooltip
-            cursor={false}
-            content={({ active, payload }) => {
-              const point = payload?.[0]?.payload as CanvasXyPoint | undefined;
-              const group = scene.groups.find(({ points }) =>
-                point ? points.includes(point) : false,
-              );
-              return active && point ? (
-                <ChartTooltipBox
-                  title={point.title}
-                  rows={[
-                    ...point.rows.map((row, index) => ({
-                      key: String(index),
-                      label: row.label,
-                      value: row.value,
-                      color: group?.color ?? PRIMARY,
-                    })),
-                    ...point.reference,
-                  ]}
-                />
-              ) : null;
-            }}
-          />
-          {scene.groups.map((group) => (
-            <Scatter
-              key={group.key}
-              name={group.label}
-              data={group.points as CanvasXyPoint[]}
-              fill={group.color}
-              fillOpacity={bubble ? 0.72 : 1}
-              shape={group.shape}
-              {...animation}
-            />
-          ))}
-        </ScatterChart>
-      </ChartContainer>
-      {scene.xName ? (
-        <p className="truncate text-center text-[11px] text-muted-foreground">
-          {scene.xName}
-        </p>
-      ) : null}
-      <ChartLegend items={scene.legend} />
-      {scene.shown[0] !== scene.shown[1] ? (
-        <p className="text-right text-xs text-muted-foreground">
-          {scene.shown[0]}/{scene.shown[1]}
-        </p>
-      ) : null}
-    </div>
+    <CanvasXyChart
+      scene={scene}
+      bubble={props.model.presetId === "bubble"}
+      // Both axes are values, so both show only on big cards.
+      showAxes={chartShowsAxes(props.size, props.focus)}
+    />
   );
 }

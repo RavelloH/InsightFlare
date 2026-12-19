@@ -1,15 +1,15 @@
-import { useMemo } from "react";
-
 import {
-  createDatasetKey,
-  type DatasetRow,
-  type DatasetValue,
-} from "@/lib/analytics/dataset";
+  CANVAS_NAMED_DESIGN,
+  type CanvasNamedBuild as Build,
+  type CanvasNamedFrame as Frame,
+  canvasNamedFrame as frameOf,
+  type CanvasNamedItem as Item,
+  type CanvasNamedScene as Scene,
+  CanvasNamedSvgChart,
+} from "@insightflare/product-ui/canvas-charts";
 
-import {
-  CHART_COMPARISON_DASH,
-  CHART_STROKE_WIDTH,
-} from "./canvas-chart-chrome";
+import { createDatasetKey, type DatasetRow } from "@/lib/analytics/dataset";
+
 import { canvasMetricPolarity } from "./canvas-metric-presentation";
 import { canvasComparisonColor, resolveCanvasColor } from "./canvas-palette";
 import { CanvasBarsPlot } from "./canvas-plot-bars";
@@ -33,99 +33,15 @@ import {
 } from "./canvas-plot-fields";
 import { CanvasLayerPlot } from "./canvas-plot-layer";
 import { CanvasPairsPlot } from "./canvas-plot-pairs";
-import {
-  SVG_AXIS_FILL,
-  SVG_AXIS_FONT,
-  SVG_GRID_DASH,
-  SVG_GRID_STROKE,
-  SVG_MARK_GAP,
-  SvgFadeIn,
-  svgFit,
-  SvgLegend,
-  type SvgLegendItem,
-  svgNiceTicks,
-  svgTextWidth,
-  svgThin,
-  type SvgTip,
-  svgTipFromText,
-  SvgTooltipLayer,
-  useSvgBox,
-  useSvgMotion,
-} from "./canvas-plot-svg-kit";
+import { PlotEmpty, plotSelect } from "./canvas-plot-recharts-kit";
+import { svgNiceTicks, type SvgTip } from "./canvas-plot-svg-kit";
 import { CanvasXyPlot } from "./canvas-plot-xy";
 import type { CanvasPlotProps } from "./canvas-render";
 import { type CanvasBoundField, sameCanvasDataset } from "./canvas-view-model";
-import { HoverHint } from "./hover-hint";
 
 const PRIMARY = resolveCanvasColor();
 const EMPHASIS = "var(--foreground)";
-const LABEL = SVG_AXIS_FILL;
-type Glyph =
-  | {
-      type: "line";
-      x1: number;
-      y1: number;
-      x2: number;
-      y2: number;
-      dashed?: boolean;
-    }
-  | {
-      type: "rect";
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-      /** Invisible hover target laid over a shape drawn by another item. */
-      hit?: boolean;
-    }
-  | { type: "point"; x: number; y: number; r: number; shape?: string }
-  /** outline: the header's previous period, gold and dashed, no fill. */
-  | { type: "path"; path: string; outline?: boolean };
-type Item = Glyph & {
-  readonly key: string;
-  readonly color: string;
-  readonly text: string;
-  readonly tip?: SvgTip;
-  readonly select?: { field: CanvasBoundField; value: DatasetValue };
-};
-interface Scene {
-  readonly items: readonly Item[];
-  readonly x: readonly { point: number; text: string }[];
-  readonly y: readonly { point: number; text: string }[];
-  /** Secondary value axis on the right, such as Pareto's cumulative share. */
-  readonly yRight?: readonly { point: number; text: string }[];
-  readonly xName?: string;
-  readonly yName?: string;
-  readonly shown?: readonly [number, number];
-  /** The numeric value axis that carries the dashed V1 grid. */
-  readonly grid?: "x" | "y";
-  readonly legend?: readonly SvgLegendItem[];
-}
-
-/** Plot box in real pixels, so 11px ticks render at 11px in every card size. */
-interface Frame {
-  readonly W: number;
-  readonly H: number;
-  readonly L: number;
-  readonly T: number;
-  readonly R: number;
-  readonly B: number;
-}
-type Build = (frame: Frame) => Scene | null;
-
-const DESIGN = { width: 500, height: 230 };
-
-function frameOf(
-  width: number,
-  height: number,
-  left: number,
-  named: { readonly x?: boolean; readonly y?: boolean } = {},
-  right = 12,
-): Frame {
-  const T = named.y ? 22 : 8;
-  const B = height - (named.x ? 34 : 20);
-  return { W: width, H: height, L: left, T, R: width - right, B };
-}
+const DESIGN = CANVAS_NAMED_DESIGN;
 
 function scale(
   domain: readonly [number, number],
@@ -549,308 +465,6 @@ function box(props: CanvasPlotProps, f: Frame): Scene | null {
   };
 }
 
-function GlyphShape({ glyph }: { readonly glyph: Item }) {
-  switch (glyph.type) {
-    case "line":
-      return (
-        <line
-          x1={glyph.x1}
-          x2={glyph.x2}
-          y1={glyph.y1}
-          y2={glyph.y2}
-          stroke={glyph.color}
-          strokeWidth={1.5}
-          strokeDasharray={glyph.dashed ? SVG_GRID_DASH : undefined}
-          vectorEffect="non-scaling-stroke"
-        />
-      );
-    case "rect":
-      if (glyph.hit)
-        return (
-          <rect
-            x={glyph.x}
-            y={glyph.y}
-            width={glyph.width}
-            height={glyph.height}
-            fill="transparent"
-          />
-        );
-      return (
-        <rect
-          x={glyph.x}
-          y={glyph.y}
-          width={glyph.width}
-          height={glyph.height}
-          fill={glyph.color}
-          stroke={SVG_MARK_GAP}
-          strokeWidth={glyph.width > 3 && glyph.height > 3 ? 1 : 0}
-        />
-      );
-    case "path":
-      return glyph.outline ? (
-        <path
-          data-canvas-reference
-          d={glyph.path}
-          fill="none"
-          stroke={glyph.color}
-          strokeWidth={CHART_STROKE_WIDTH}
-          strokeDasharray={CHART_COMPARISON_DASH}
-          vectorEffect="non-scaling-stroke"
-        />
-      ) : (
-        <path
-          d={glyph.path}
-          fill={glyph.color}
-          fillOpacity={0.72}
-          stroke={glyph.color}
-        />
-      );
-    case "point": {
-      const { x, y, r, color } = glyph;
-      // Equal area across shape variants; radius always calibrated from one shared area scale.
-      if (glyph.shape === "square") {
-        const a = Math.sqrt(Math.PI) * r;
-        return (
-          <rect x={x - a / 2} y={y - a / 2} width={a} height={a} fill={color} />
-        );
-      }
-      if (glyph.shape === "diamond") {
-        const a = Math.sqrt(Math.PI / 2) * r;
-        return (
-          <path
-            d={`M${x},${y - a}L${x + a},${y}L${x},${y + a}L${x - a},${y}Z`}
-            fill={color}
-          />
-        );
-      }
-      if (glyph.shape === "triangle") {
-        const a = Math.sqrt(Math.PI / 2) * r;
-        return (
-          <path
-            d={`M${x},${y - (4 * a) / 3}L${x + a},${y + (2 * a) / 3}L${x - a},${y + (2 * a) / 3}Z`}
-            fill={color}
-          />
-        );
-      }
-      return (
-        <circle
-          cx={x}
-          cy={y}
-          r={r}
-          fill={color}
-          fillOpacity={r > 4 ? 0.82 : 1}
-        />
-      );
-    }
-  }
-}
-
-/** Builds once at the design size, then re-lays out to fit its tick labels. */
-function layout(build: Build, width: number, height: number) {
-  const probe = build(frameOf(width, height, 40));
-  if (!probe) return null;
-  const named = { x: !!probe.xName, y: !!probe.yName };
-  const widest = Math.max(0, ...probe.y.map(({ text }) => svgTextWidth(text)));
-  const left = Math.round(
-    Math.min(Math.max(24, widest + 10), Math.max(36, width * 0.34)),
-  );
-  const right = probe.yRight
-    ? Math.round(
-        Math.max(
-          12,
-          Math.max(0, ...probe.yRight.map(({ text }) => svgTextWidth(text))) +
-            10,
-        ),
-      )
-    : 12;
-  const f = frameOf(width, height, left, named, right);
-  const scene = build(f);
-  return scene ? { scene, f } : null;
-}
-
-function NamedSvgPlot({
-  build,
-  props,
-}: {
-  readonly build: Build;
-  readonly props: CanvasPlotProps;
-}) {
-  const { ref, box } = useSvgBox(DESIGN);
-  const motion = useSvgMotion();
-  const laid = useMemo(
-    () => layout(build, box.width, box.height),
-    [build, box.width, box.height],
-  );
-  if (!laid) return null;
-  const { scene, f } = laid;
-  const left = f.L;
-  const heading = props.model.presetId ?? "";
-  const ticksX = svgThin(scene.x, f.R - left, true);
-  const ticksY = svgThin(scene.y, f.B - f.T, false);
-  const ticksRight = scene.yRight
-    ? svgThin(scene.yRight, f.B - f.T, false)
-    : [];
-  const labelBudget = Math.max(16, left - 8);
-  const name = `${heading}${scene.xName ? " · " + scene.xName : ""}${scene.yName ? " · " + scene.yName : ""}`;
-  const tips = scene.items.map(
-    (item) => item.tip ?? svgTipFromText(item.text, item.color),
-  );
-  const xSlot =
-    ticksX.length > 1
-      ? Math.abs((ticksX[1]?.point ?? 0) - (ticksX[0]?.point ?? 0))
-      : box.width - left;
-  return (
-    <div className="flex min-h-0 flex-1 flex-col px-2 pb-2">
-      <SvgTooltipLayer tips={tips} className="min-h-0 flex-1">
-        <div ref={ref} className="absolute inset-0">
-          <svg
-            viewBox={`0 0 ${box.width} ${box.height}`}
-            width="100%"
-            height="100%"
-            aria-label={name}
-            className="block overflow-visible"
-          >
-            {ticksY.map(({ point, text }, i) => {
-              const shown = svgFit(text, labelBudget);
-              return (
-                <g key={i}>
-                  {scene.grid === "y" ? (
-                    <line
-                      x1={left}
-                      x2={f.R}
-                      y1={point}
-                      y2={point}
-                      stroke={SVG_GRID_STROKE}
-                      strokeDasharray={SVG_GRID_DASH}
-                    />
-                  ) : null}
-                  <HoverHint content={shown !== text ? text : null}>
-                    <text
-                      x={left - 6}
-                      y={point + 4}
-                      textAnchor="end"
-                      fill={LABEL}
-                      fontSize={SVG_AXIS_FONT}
-                      aria-label={shown !== text ? text : undefined}
-                    >
-                      {shown}
-                    </text>
-                  </HoverHint>
-                </g>
-              );
-            })}
-            {ticksRight.map(({ point, text }, i) => (
-              <text
-                key={`right${i}`}
-                x={f.R + 6}
-                y={point + 4}
-                fill={LABEL}
-                fontSize={SVG_AXIS_FONT}
-              >
-                {svgFit(text, Math.max(16, box.width - f.R - 8))}
-              </text>
-            ))}
-            {ticksX.map(({ point, text }, i) => {
-              const shown = svgFit(text, Math.max(24, xSlot - 6));
-              return (
-                <g key={i}>
-                  {scene.grid === "x" ? (
-                    <line
-                      x1={point}
-                      x2={point}
-                      y1={f.T}
-                      y2={f.B}
-                      stroke={SVG_GRID_STROKE}
-                      strokeDasharray={SVG_GRID_DASH}
-                    />
-                  ) : null}
-                  <HoverHint content={shown !== text ? text : null}>
-                    <text
-                      x={point}
-                      y={f.B + 15}
-                      textAnchor="middle"
-                      fill={LABEL}
-                      fontSize={SVG_AXIS_FONT}
-                      aria-label={shown !== text ? text : undefined}
-                    >
-                      {shown}
-                    </text>
-                  </HoverHint>
-                </g>
-              );
-            })}
-            {scene.xName ? (
-              <text
-                x={(left + f.R) / 2}
-                y={box.height - 4}
-                textAnchor="middle"
-                fill={LABEL}
-                fontSize={SVG_AXIS_FONT}
-              >
-                {svgFit(scene.xName, box.width - 16)}
-              </text>
-            ) : null}
-            {scene.yName ? (
-              <text x={4} y={12} fill={LABEL} fontSize={SVG_AXIS_FONT}>
-                {svgFit(scene.yName, box.width - 16)}
-              </text>
-            ) : null}
-            <g>
-              <SvgFadeIn active={motion} />
-              {scene.items.map((item, index) => {
-                const sel = item.select;
-                const click =
-                  sel && props.onSelect
-                    ? () =>
-                        props.onSelect?.({
-                          kind: "category",
-                          field: sel.field.ref,
-                          values: [sel.value],
-                        })
-                    : undefined;
-                return (
-                  <g
-                    key={item.key}
-                    data-canvas-mark={item.type}
-                    data-canvas-tip={index}
-                    aria-label={item.text}
-                    role={click ? "button" : "img"}
-                    tabIndex={click ? 0 : undefined}
-                    onClick={click}
-                    className={
-                      click
-                        ? "cursor-pointer outline-none hover:opacity-80 focus-visible:opacity-80"
-                        : "hover:opacity-80"
-                    }
-                    onKeyDown={
-                      click
-                        ? (e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              click();
-                            }
-                          }
-                        : undefined
-                    }
-                  >
-                    <GlyphShape glyph={item} />
-                  </g>
-                );
-              })}
-            </g>
-          </svg>
-        </div>
-      </SvgTooltipLayer>
-      {scene.legend?.length ? <SvgLegend items={scene.legend} /> : null}
-      {scene.shown && scene.shown[0] !== scene.shown[1] ? (
-        <p className="text-right text-xs text-muted-foreground">
-          {scene.shown[0]}/{scene.shown[1]}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
 function builder(props: CanvasPlotProps): Build | null {
   const mode = drawMode(props);
   switch (mode) {
@@ -894,12 +508,12 @@ export function CanvasCartesianPlot(props: CanvasPlotProps) {
   const build = builder(props);
   const probe = build?.(frameOf(DESIGN.width, DESIGN.height, 40));
   return build && probe && probe.items.length ? (
-    <NamedSvgPlot build={build} props={props} />
+    <CanvasNamedSvgChart
+      build={build}
+      heading={props.model.presetId ?? ""}
+      onSelect={plotSelect(props)}
+    />
   ) : (
-    <p className="px-4 text-sm text-muted-foreground">
-      {props.model.datasets.some(({ rows }) => rows.length)
-        ? props.messages.customDashboards.card.unsupported
-        : props.messages.common.noData}
-    </p>
+    <PlotEmpty props={props} />
   );
 }
