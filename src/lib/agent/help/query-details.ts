@@ -275,7 +275,7 @@ export const queryDetails = {
       "meta.capturedAtMs": "Query capture time.",
     },
     interpretation: [
-      "Do not supply a filter or explicit non-auto scope. Realtime does not answer a historical range question; resolvedRange is intentionally omitted.",
+      "Do not supply a filter or explicit non-auto scope. Realtime ignores timeRange in all modes. observationWindowMs gives the active-visitor lookback, not the age of the underlying data. resolvedRange is intentionally omitted.",
     ],
   },
   goal_summary: {

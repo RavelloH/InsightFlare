@@ -46,6 +46,7 @@ import {
   includesSite,
   siteAccess,
 } from "@/lib/edge/auth/principal";
+import { ACTIVE_NOW_WINDOW_MS } from "@/lib/edge/ingest/constants";
 import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
 
@@ -341,6 +342,17 @@ export function toolsFor(
           scope: plan?.scope,
           params,
           executed: false,
+          ...(input.mode === "explain"
+            ? {
+                explanation: {
+                  source: params.source,
+                  grain: "grain" in params ? params.grain : undefined,
+                  effectiveScope: plan?.scope ?? input.scope ?? "auto",
+                  sourceRequirement: "raw_required",
+                  queryExecution: "not_run",
+                },
+              }
+            : {}),
           ...(input.resultFields !== undefined
             ? {
                 resultFields: input.resultFields,
@@ -415,9 +427,13 @@ export function toolsFor(
       "mcp-query-page-v2",
       true,
     );
-    if (!isReportingTimeZone(input.timeRange.timeZone ?? "UTC"))
+    const requestedRange =
+      entry.operation === "realtime"
+        ? query.shape.timeRange.parse(undefined)
+        : input.timeRange;
+    if (!isReportingTimeZone(requestedRange.timeZone ?? "UTC"))
       throw Error("invalid_time_zone");
-    const range = resolveApiV1TimeRange(input.timeRange, snapshot.capturedAtMs);
+    const range = resolveApiV1TimeRange(requestedRange, snapshot.capturedAtMs);
     if (
       !range ||
       Date.parse(range.to) - Date.parse(range.from) > 366 * 86400000
@@ -494,7 +510,12 @@ export function toolsFor(
         validation: "site, scope, parameters, time and filter plan only",
         requiresRawSource: plan?.requiresRawSource,
         expansion: plan?.expansion,
-        range,
+        ...(op === "realtime"
+          ? {
+              ignoredParameters: ["timeRange"],
+              observationWindowMs: ACTIVE_NOW_WINDOW_MS,
+            }
+          : { range }),
         scope: plan?.scope,
         params: validated,
         ...(input.resultFields !== undefined
@@ -837,6 +858,8 @@ export function toolsFor(
       op === "realtime"
         ? {
             capturedAtMs: now,
+            observationWindowMs: ACTIVE_NOW_WINDOW_MS,
+            ignoredParameters: ["timeRange"],
             source: result.meta.source,
             approximateVisitors: result.meta.approximateVisitors,
           }
@@ -866,6 +889,12 @@ export function toolsFor(
           : {}),
         resolvedRange: op === "realtime" ? undefined : range,
         referenceRange: reference ?? undefined,
+        ...((op === "goal-summary" || op === "goal-timeseries") && data === null
+          ? {
+              resultStatus: "unavailable",
+              help: "Check the goal identifier and access using discover before retrying.",
+            }
+          : {}),
         savedFilterFingerprint: fingerprints.get(document),
       },
     };

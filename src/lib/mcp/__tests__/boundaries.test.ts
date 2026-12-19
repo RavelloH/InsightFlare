@@ -907,3 +907,32 @@ describe("MCP result field projection", () => {
     );
   });
 });
+
+it("provides safe bounded diagnostics without exposing provider details", () => {
+  expect(
+    describeMcpError(Error("private provider detail"), "query"),
+  ).toMatchObject({
+    code: "unavailable",
+    retryable: false,
+  });
+  expect(describeMcpError(Error("deadline_exceeded"), "query")).toMatchObject({
+    code: "deadline_exceeded",
+    retryable: true,
+  });
+});
+
+it("identifies an invalid result projection by index without echoing it", () => {
+  try {
+    projectQueryResult({ current: 1 }, ["current", "unknown_private_key"]);
+    throw Error("expected projection rejection");
+  } catch (error) {
+    const description = describeMcpError(error, "query", {
+      type: "comparison",
+    });
+    expect(description).toMatchObject({
+      code: "invalid_input",
+      issues: [{ path: ["resultFields", 1], reason: "unknown_result_field" }],
+    });
+    expect(JSON.stringify(description)).not.toContain("unknown_private_key");
+  }
+});

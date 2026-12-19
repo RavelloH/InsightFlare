@@ -43,7 +43,7 @@ const queryCommonHelp = {
     summary: "Interpret and select query response data.",
     notes: [
       "Execute returns data and meta, including queryType, operation, subject, plannedScope, resolvedRange (except realtime), and provider metadata.",
-      "Optional resultFields selects exact top-level data keys after execution and authorization. Pagination and meta are preserved. Empty [] keeps metadata and pagination. Unknown keys fail at execution. Selection does not reduce provider work.",
+      'Optional resultFields selects exact top-level data keys after execution and authorization. Pagination and meta are preserved. For example, comparison accepts ["current"], not ["data.current.views"]. Empty [] keeps metadata and pagination. Unknown keys fail at execution. Selection does not reduce provider work.',
       "Validate/explain do not read observed data or verify projected keys. For numerical results use execute.",
     ],
   },

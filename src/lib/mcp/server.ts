@@ -231,12 +231,14 @@ export async function mcp(
                 throw Error("response_too_large");
               return output;
             } catch (error) {
+              const diagnostic = describeMcpError(error, name, args);
               return {
                 isError: true,
+                structuredContent: diagnostic,
                 content: [
                   {
                     type: "text" as const,
-                    text: JSON.stringify(describeMcpError(error, name, args)),
+                    text: JSON.stringify(diagnostic),
                   },
                 ],
               };

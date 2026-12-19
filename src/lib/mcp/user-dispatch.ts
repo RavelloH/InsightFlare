@@ -2,6 +2,11 @@ import { scanVisibleDashboardReferences } from "@/lib/custom-dashboards/server/r
 import type { Env } from "@/lib/edge/types";
 import type { GrantAccessResolver } from "@/lib/oauth/grant-access";
 import type { UserOAuthIdentity } from "@/lib/oauth/user-store";
+import {
+  decodePageCursor,
+  encodePageCursor,
+  paginationBinding,
+} from "@/lib/pagination";
 
 import {
   describeMcpDiscovery,
@@ -179,7 +184,8 @@ export function toolsForUser(
       if (
         input.cursor &&
         input.cursor.length > 120 &&
-        input.type !== "resource"
+        input.type !== "resource" &&
+        input.type !== "site"
       )
         throw Error("invalid_input");
       if (input.type === "resource" && input.resourceType === "dashboard") {
@@ -197,13 +203,32 @@ export function toolsForUser(
         search: input.search,
       };
       if (input.type === "site") {
+        const binding = await paginationBinding([
+          "mcp-discover-sites-v1",
+          identity.userId,
+          identity.grantId,
+          [...identity.scopes].sort(),
+          input.teamId,
+          input.search,
+        ]);
+        const after = await decodePageCursor(
+          env,
+          binding,
+          input.cursor,
+          "sites",
+          (value) =>
+            typeof value === "string" && value.length > 0 ? value : null,
+        );
         const result = await resolver.listSites({
           ...paging,
+          after: after ?? undefined,
           teamId: input.teamId,
         });
         return {
           sites: result.items,
-          cursor: result.next,
+          cursor: result.next
+            ? await encodePageCursor(env, binding, result.next)
+            : null,
           hasMore: result.next !== null,
         };
       }

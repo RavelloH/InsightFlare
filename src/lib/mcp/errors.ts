@@ -54,6 +54,8 @@ export function throwMcpAnalyticsError(error: AnalyticsDomainError): never {
 }
 
 const recovery: Record<string, string> = {
+  data_unavailable:
+    "Check the resource identifier, access and selected time range.",
   invalid_params: "Check the field paths and consult the exact input schema.",
   invalid_input:
     "Check the operation-specific constraints and correct the request.",
@@ -131,6 +133,8 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
         : undefined;
   return {
     code,
+    message: recovery[code] ?? "The operation could not be completed.",
+    retryable: code === "deadline_exceeded",
     ...(issues ? { issues } : {}),
     ...(code === "invalid_filter" &&
     queryType.success &&

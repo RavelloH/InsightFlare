@@ -1,3 +1,4 @@
+import { AgentValidationError } from "@/lib/agent/validation/issues";
 import type { ComparisonBreakdownResult } from "@/lib/edge/analytics/contract";
 
 type BreakdownMetric = "views" | "sessions" | "visitors";
@@ -35,8 +36,12 @@ export function projectQueryResult(
   if (!data || typeof data !== "object" || Array.isArray(data))
     throw Error("invalid_input");
   const record = data as Record<string, unknown>;
-  if (fields.some((field) => !Object.hasOwn(record, field)))
-    throw Error("invalid_input");
+  const issues = fields.flatMap((field, index) =>
+    Object.hasOwn(record, field)
+      ? []
+      : [{ path: ["resultFields", index], reason: "unknown_result_field" }],
+  );
+  if (issues.length) throw new AgentValidationError(issues, { topic: "query" });
   const projected = Object.fromEntries(
     fields.map((field) => [field, record[field]]),
   );
