@@ -1030,6 +1030,7 @@ export function toolsFor(
           principal.scopes,
           actorUserId,
           principal.keyId,
+          filters,
         );
       case "get_help":
         return describeMcpTool(principal, args);

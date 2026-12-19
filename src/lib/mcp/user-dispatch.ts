@@ -47,6 +47,7 @@ function requiredFor(name: Tool, args: unknown): string[] {
   const input = args as {
     type?: string;
     relatedTo?: unknown;
+    includeRelated?: boolean;
     filter?: { type?: string };
     other?: { type?: string };
   };
@@ -62,7 +63,10 @@ function requiredFor(name: Tool, args: unknown): string[] {
     needed.push("analysis:read");
   if (
     (name === "search_records" || name === "get_record") &&
-    (input.type === "visitor" || input.type === "session" || input.relatedTo)
+    (input.type === "visitor" ||
+      input.type === "session" ||
+      input.relatedTo ||
+      input.includeRelated === true)
   )
     needed.push("journey:read");
   return [...new Set(needed.flatMap(requiredScopes))];

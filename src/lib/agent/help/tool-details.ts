@@ -245,6 +245,12 @@ export const toolDetails = {
     parameters: {
       subject: "Authorized site.",
       type: "event, visitor or session.",
+      filter:
+        "Optional shared DSL, inline or saved filter for standalone event search. Applied before pagination. Saved filters require analysis:read; payload predicates require event_schema:read as well as analytics_detail:read.",
+      eventKey:
+        "Optional stable custom:<name> or system:<name> selector for standalone event search.",
+      includeRelated:
+        "Optional. With journey:read, return authorized anonymous relationship IDs; absent relationships are null.",
       timeRange: "Required; maximum seven days.",
       relatedTo:
         "Optional {type:visitor|session,id}. Use only visitor→session, visitor→event, or session→event; other combinations are rejected.",
@@ -261,11 +267,13 @@ export const toolDetails = {
     parameters: {
       subject: "Authorized site.",
       type: "Match the searched record type.",
+      includeRelated:
+        "Optional; requires journey:read. Includes anonymous session and visitor IDs for an event or visitor ID for a session when present.",
       id: "Returned record ID.",
       timeRange: "Use the same resolved range, maximum seven days.",
     },
     result:
-      "data record summary and resolved range; no visitor identity, URLs or payload detail. Event name is included for standalone event records.",
+      "data record summary and resolved range. Event details include the event name; includeRelated adds anonymous IDs only, never real identity, URLs or payload.",
     limitations: ["Do not identify pseudonymous visitors."],
   },
   query_system: {

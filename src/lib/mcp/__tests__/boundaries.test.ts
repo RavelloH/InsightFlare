@@ -393,6 +393,42 @@ describe("MCP resource validation", () => {
         timeRange: { kind: "preset", preset: "last_30_days" },
       }),
     ).rejects.toThrow("invalid_range");
+    const recordRange = { kind: "preset", preset: "today" };
+    await expect(
+      run("search_records", {
+        subject,
+        type: "event",
+        timeRange: recordRange,
+        eventKey: "unqualified",
+      }),
+    ).rejects.toThrow();
+    await expect(
+      run("search_records", {
+        subject,
+        type: "session",
+        timeRange: recordRange,
+        eventKey: "custom:news_error",
+      }),
+    ).rejects.toThrow("invalid_input");
+    await expect(
+      runExtra(
+        "get_record",
+        {
+          subject,
+          type: "event",
+          id: "missing",
+          timeRange: recordRange,
+          includeRelated: true,
+        },
+        env,
+        "t",
+        async () => {},
+        new AbortController().signal,
+        now,
+        "g",
+        ["analytics_detail:read"],
+      ),
+    ).rejects.toThrow("denied");
     await expect(
       run("get_resource", {
         subject: { type: "personal" },

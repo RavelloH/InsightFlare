@@ -136,7 +136,10 @@ export async function mcp(
       needed.push(resourceOperationScope(tool as Extra, args));
     if (
       (tool === "get_record" || tool === "search_records") &&
-      (type === "session" || type === "visitor" || args?.relatedTo)
+      (type === "session" ||
+        type === "visitor" ||
+        args?.relatedTo ||
+        args?.includeRelated === true)
     )
       needed.push("journey:read");
     const combined = new Set([
