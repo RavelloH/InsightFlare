@@ -291,10 +291,54 @@ export async function mcp(
   }
   const bytes = new Uint8Array(result.bytes);
   try {
-    const envelope = JSON.parse(new TextDecoder().decode(bytes)) as {
+    const body = new TextDecoder().decode(bytes);
+    const event = response.headers
+      .get("content-type")
+      ?.includes("text/event-stream")
+      ? /^data: (.+)\r?$/m.exec(body)
+      : null;
+    const envelope = JSON.parse(event?.[1] ?? body) as {
+      id?: unknown;
       error?: unknown;
-      result?: { isError?: boolean };
+      result?: { isError?: boolean; structuredContent?: unknown };
     };
+    // The SDK validates top-level arguments before our callback. Normalize
+    // only its failed call result, never bypass its protocol or auth checks.
+    if (
+      envelope.id === requestId &&
+      envelope.result?.isError === true &&
+      envelope.result.structuredContent === undefined &&
+      call?.method === "tools/call" &&
+      typeof tool === "string" &&
+      Object.hasOwn(schemas, tool) &&
+      visible(tool as Tool, ceiling)
+    ) {
+      const args = call.params?.arguments ?? {};
+      const validation = schemas[tool as Tool].safeParse(args);
+      if (!validation.success) {
+        const diagnostic = describeMcpError(validation.error, tool, args);
+        const replacement = JSON.stringify({
+          ...envelope,
+          result: {
+            isError: true,
+            structuredContent: diagnostic,
+            content: [{ type: "text", text: JSON.stringify(diagnostic) }],
+          },
+        });
+        const headers = new Headers(response.headers);
+        headers.delete("content-length");
+        failed();
+        return new Response(
+          event
+            ? body.slice(0, event.index) +
+                "data: " +
+                replacement +
+                body.slice(event.index + event[0].length)
+            : replacement,
+          { status: response.status, headers },
+        );
+      }
+    }
     if (
       response.status >= 400 ||
       envelope?.error ||
