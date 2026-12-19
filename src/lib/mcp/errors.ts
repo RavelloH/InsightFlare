@@ -2,7 +2,11 @@ import { z } from "zod";
 
 import { AgentValidationError } from "@/lib/agent/validation/issues";
 import { fromAnalyticsDomainError } from "@/lib/api-v1/contract/errors";
-import type { AnalyticsDomainError } from "@/lib/edge/analytics/contract";
+import {
+  type AnalyticsDomainError,
+  FilterValidationError,
+  ScopedFilterPlanningError,
+} from "@/lib/edge/analytics/contract";
 import { InvalidCursorError } from "@/lib/pagination";
 
 import { queryTypes } from "./query-registry";
@@ -35,7 +39,62 @@ const publicCodes = new Set([
   "budget_exceeded",
 ]);
 
+const filterIssuePaths = {
+  scope: ["scope"],
+  filters: ["filter"],
+  "current.filters": ["filter"],
+  "reference.filters": ["params", "referenceFilter"],
+} as const;
+
+const scopeRecovery = {
+  scope_conflict:
+    "Use a single compatible scope for the query and both saved filters, or select a different saved filter.",
+  unsupported_filter_scope:
+    "Choose a scope supported by this query type; see its schema in get_help.",
+  relation_requires_session_or_visitor_scope:
+    "Set scope to session or visitor, or anchor the relation inside an explicit SESSION or VISITOR selector.",
+  invalid_time_scope:
+    "Use session or visitor scope and place the time predicate in the top-level AND expression.",
+  invalid_condition_entity_domain:
+    "Move sibling Page and Event conditions under a SESSION or VISITOR selector.",
+} as const;
+
+function filterIssue(code: string, path: string) {
+  if (
+    !Object.hasOwn(scopeRecovery, code) ||
+    !Object.hasOwn(filterIssuePaths, path)
+  )
+    return undefined;
+  return {
+    path: filterIssuePaths[path as keyof typeof filterIssuePaths],
+    reason: code,
+    recovery: scopeRecovery[code as keyof typeof scopeRecovery],
+  };
+}
+
+class McpFilterPlanningError extends Error {
+  constructor(readonly issues: NonNullable<ReturnType<typeof filterIssue>>[]) {
+    super("invalid_filter");
+  }
+}
+
+function filterIssues(error: unknown) {
+  if (error instanceof McpFilterPlanningError) return error.issues;
+  if (
+    error instanceof ScopedFilterPlanningError ||
+    error instanceof FilterValidationError
+  ) {
+    const issue = filterIssue(
+      error.code,
+      error instanceof ScopedFilterPlanningError ? error.path : "filters",
+    );
+    if (issue) return [issue];
+  }
+  return undefined;
+}
+
 export function mcpErrorCode(error: unknown): string {
+  if (filterIssues(error)) return "invalid_filter";
   if (error instanceof z.ZodError) return "invalid_params";
   if (error instanceof InvalidCursorError) return "invalid_cursor";
   if (error instanceof Error) {
@@ -49,11 +108,20 @@ export function throwMcpAnalyticsError(error: AnalyticsDomainError): never {
   if (error.kind === "request-cancelled") throw Error("request_cancelled");
   if (error.kind === "deadline-exceeded") throw Error("deadline_exceeded");
   if (error.kind === "query-cost-exceeded") throw Error("query_too_expensive");
+  if (error.kind === "invalid-input") {
+    const issues = error.issues.slice(0, 20).flatMap(({ code, path }) => {
+      const issue = filterIssue(code, path);
+      return issue ? [issue] : [];
+    });
+    if (issues.length) throw new McpFilterPlanningError(issues);
+  }
   const { code } = fromAnalyticsDomainError(error);
   throw Error(publicCodes.has(code) ? code : "unavailable");
 }
 
 const recovery: Record<string, string> = {
+  data_unavailable:
+    "Check the resource identifier, access and selected time range.",
   invalid_params: "Check the field paths and consult the exact input schema.",
   invalid_input:
     "Check the operation-specific constraints and correct the request.",
@@ -111,8 +179,10 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
   );
   // Zod messages, received values, custom refinements and union internals may contain private data.
   // Only emit bounded field paths and stable issue codes.
+  const scopedIssues = filterIssues(error);
   const issues =
-    error instanceof AgentValidationError
+    scopedIssues?.map(({ path, reason }) => ({ path, reason })) ??
+    (error instanceof AgentValidationError
       ? error.issues.slice(0, 20).map((issue) => ({
           path: safePath(issue.path),
           reason: issue.reason,
@@ -128,20 +198,26 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
                 ? "required"
                 : issue.code,
           }))
-        : undefined;
+        : undefined);
   return {
     code,
+    message: scopedIssues
+      ? "The filter is incompatible with the selected scope."
+      : (recovery[code] ?? "The operation could not be completed."),
+    retryable: code === "deadline_exceeded",
     ...(issues ? { issues } : {}),
-    ...(code === "invalid_filter" &&
-    queryType.success &&
-    queryType.data === "explore"
-      ? {
-          recovery:
-            "Use query(type=explore, mode=validate) with the intended source, grain and filter; process_filter validates overview, not Explore.",
-        }
-      : recovery[code]
-        ? { recovery: recovery[code] }
-        : {}),
+    ...(scopedIssues?.[0]
+      ? { recovery: scopedIssues[0].recovery }
+      : code === "invalid_filter" &&
+          queryType.success &&
+          queryType.data === "explore"
+        ? {
+            recovery:
+              "Use query(type=explore, mode=validate) with the intended source, grain and filter; process_filter validates overview, not Explore.",
+          }
+        : recovery[code]
+          ? { recovery: recovery[code] }
+          : {}),
     help:
       error instanceof AgentValidationError && error.help
         ? { ...error.help, detail: "full" }

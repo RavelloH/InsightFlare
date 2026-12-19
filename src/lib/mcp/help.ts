@@ -30,7 +30,7 @@ import {
   visible,
 } from "./contract";
 import { dashboardWriteSchemas } from "./dashboard-resource";
-import { describeExplore } from "./explore-help";
+import { describeExplore, exploreHelpParams } from "./explore-help";
 import {
   type Extra,
   extra,
@@ -43,7 +43,7 @@ const queryCommonHelp = {
     summary: "Interpret and select query response data.",
     notes: [
       "Execute returns data and meta, including queryType, operation, subject, plannedScope, resolvedRange (except realtime), and provider metadata.",
-      "Optional resultFields selects exact top-level data keys after execution and authorization. Pagination and meta are preserved. Empty [] keeps metadata and pagination. Unknown keys fail at execution. Selection does not reduce provider work.",
+      'Optional resultFields selects exact top-level data keys after execution and authorization. Pagination and meta are preserved. For example, comparison accepts ["current"], not ["data.current.views"]. Empty [] keeps metadata and pagination. Unknown keys fail at execution. Selection does not reduce provider work.',
       "Validate/explain do not read observed data or verify projected keys. For numerical results use execute.",
     ],
   },
@@ -197,7 +197,7 @@ function describeHelp(
     };
   }
   const mcpSkills = () =>
-    skillDirectory().filter((entry) => entry.interfaces.mcp);
+    skillDirectory("mcp").filter((entry) => entry.interfaces.mcp);
   const rootSearchMatches = (search: string) => {
     const group = <T>(entries: T[], more: object) => ({
       items: entries.slice(0, ROOT_SEARCH_LIMIT),
@@ -323,7 +323,12 @@ function describeHelp(
         ]),
       ],
       ...(detail === "schema"
-        ? { params: z.toJSONSchema(options[key], { io: "input" }) }
+        ? {
+            params:
+              key === "explore"
+                ? exploreHelpParams(principal)
+                : z.toJSONSchema(options[key], { io: "input" }),
+          }
         : {}),
       scope: registry[key].scope,
       summary: guide.summary,

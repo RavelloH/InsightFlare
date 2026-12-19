@@ -2567,6 +2567,7 @@ for (const method of ["none", "client_secret_post"]) {
             started_at_ms: 1,
             finished_at_ms: null,
             duration_ms: null,
+            reason_category: "not_reported",
           });
           db.exec(
             "UPDATE scheduled_task_runs SET scope_type='team',scope_id='t'",
@@ -2739,6 +2740,170 @@ for (const method of ["none", "client_secret_post"]) {
           db.exec(
             "UPDATE visits SET country='JP',perf_lcp_ms=100 WHERE visit_id='v101'; UPDATE visits SET country='US',perf_lcp_ms=200 WHERE visit_id='v103'",
           );
+          // Exercise raw JSON-RPC tools/call results against the SQLite provider.
+          const relation = {
+            type: "dsl",
+            expression:
+              'sequence([PAGE { $.path eq "/shop" }, PAGE { $.path eq "/second" }]) exists',
+          };
+          const referenceStamp = stamp - 10 * 86400000;
+          db.exec(
+            `INSERT INTO visits(visit_id,site_id,visitor_id,session_id,status,started_at,last_activity_at,pathname,query_string,hostname,site_pk,country) VALUES('scope-reference','s','ref-person','ref-session','complete',${referenceStamp},${referenceStamp},'/reference','','example.org',101,'GB');`,
+          );
+          db.prepare(
+            "INSERT INTO saved_filters(id,site_id,owner_user_id,visibility,name,filter_dsl,scope_preference) VALUES('scope-ref','s','u','team','Reference',?,'session'),('scope-current','s','u','team','Current',?,'visitor')",
+          ).run('geo.country eq "GB"', 'geo.country eq "JP"');
+          const absolute = (start: number, end: number) => ({
+            kind: "absolute",
+            from: new Date(start).toISOString(),
+            to: new Date(end).toISOString(),
+          });
+          const currentRange = absolute(stamp - 10000, stamp + 2000);
+          const referenceRange = absolute(
+            referenceStamp - 10000,
+            referenceStamp + 2000,
+          );
+          const jp = { type: "dsl", expression: 'geo.country eq "JP"' };
+          const gb = { type: "dsl", expression: 'geo.country eq "GB"' };
+          const savedReference = { type: "saved", id: "scope-ref" };
+          const modes = ["validate", "explain", "execute"];
+          async function expectScopeIssue(
+            query: object,
+            path: string[],
+            reason = "relation_requires_session_or_visitor_scope",
+          ) {
+            const result = await call("query", query);
+            expect(result).toMatchObject({
+              isError: true,
+              structuredContent: {
+                code: "invalid_filter",
+                retryable: false,
+                issues: [{ path, reason }],
+                recovery: expect.any(String),
+              },
+            });
+            expect(JSON.parse(result.content[0].text)).toEqual(
+              result.structuredContent,
+            );
+            expect(result.content[0].text).not.toMatch(
+              /private-query|SELECT\s+.+\s+FROM|resource identifier|permissions/i,
+            );
+          }
+          for (const type of ["comparison", "comparison_breakdown"]) {
+            const params = {
+              ...(type === "comparison_breakdown"
+                ? { dimension: "geo.country" }
+                : {}),
+              metrics: ["views"],
+              reference: referenceRange,
+              referenceFilter: gb,
+            };
+            const input = {
+              type,
+              subject,
+              timeRange: currentRange,
+              filter: jp,
+              params,
+            };
+            for (const mode of modes) {
+              for (const scope of ["auto", "event"]) {
+                await expectScopeIssue(
+                  { ...input, mode, scope, filter: relation },
+                  ["filter"],
+                );
+                await expectScopeIssue(
+                  {
+                    ...input,
+                    mode,
+                    scope,
+                    params: { ...params, referenceFilter: relation },
+                  },
+                  ["params", "referenceFilter"],
+                );
+              }
+              await expectScopeIssue(
+                {
+                  ...input,
+                  mode,
+                  filter: { type: "saved", id: "scope-current" },
+                  params: { ...params, referenceFilter: savedReference },
+                },
+                ["params", "referenceFilter"],
+                "scope_conflict",
+              );
+              for (const [scope, resolved, referenceFilter] of [
+                ["auto", "session", savedReference],
+                ["event", "event", gb],
+                ["session", "session", gb],
+                ["visitor", "visitor", gb],
+              ] as const) {
+                const data = await callResult("query", {
+                  ...input,
+                  mode,
+                  scope,
+                  params: { ...params, referenceFilter },
+                });
+                if (mode !== "execute") {
+                  expect(data).toMatchObject({
+                    scope: resolved,
+                    executed: false,
+                  });
+                  if (mode === "explain")
+                    expect(data.explanation.effectiveScope).toBe(resolved);
+                } else {
+                  expect(data.meta.plannedScope).toBe(resolved);
+                  if (type === "comparison")
+                    expect(data.data).toMatchObject({
+                      current: { views: 1 },
+                      reference: { views: 1 },
+                    });
+                  else
+                    expect(data.data.items).toEqual(
+                      expect.arrayContaining([
+                        expect.objectContaining({
+                          key: "JP",
+                          current: { views: 1 },
+                          reference: { views: 0 },
+                        }),
+                        expect.objectContaining({
+                          key: "GB",
+                          current: { views: 0 },
+                          reference: { views: 1 },
+                        }),
+                      ]),
+                    );
+                }
+              }
+            }
+          }
+          for (const mode of modes) {
+            const request = {
+              type: "explore",
+              subject,
+              mode,
+              timeRange: currentRange,
+              filter: relation,
+              params: {
+                source: "visit",
+                measures: [
+                  { id: "views", operation: "metric", metric: "views" },
+                ],
+              },
+            };
+            for (const scope of ["auto", "event"])
+              await expectScopeIssue({ ...request, scope }, ["filter"]);
+            for (const scope of ["session", "visitor"]) {
+              const data = await callResult("query", { ...request, scope });
+              if (mode === "execute") {
+                expect(data.meta.plannedScope).toBe(scope);
+                expect(data.data.source).toBe("visit");
+              } else {
+                expect(data).toMatchObject({ scope, executed: false });
+                if (mode === "explain")
+                  expect(data.explanation.effectiveScope).toBe(scope);
+              }
+            }
+          }
           for (const [type, params] of [
             ["filter_values", { field: "geo.country" }],
             ["breakdown", { dimension: "geo.country" }],
@@ -2864,13 +3029,24 @@ for (const method of ["none", "client_secret_post"]) {
           expect
             .soft(await tool("query", { subject, type, params }), type)
             .toContain("resolvedRange");
-          expect(
-            await tool("query", {
-              subject,
-              type,
-              params: { ...params, dimension: "page.path" },
-            }),
-          ).toContain("isError");
+          const byPath = await tool("query", {
+            subject,
+            type,
+            params: { ...params, dimension: "page.path" },
+          });
+          if (type === "performance_breakdown") {
+            expect(byPath).toContain("resolvedRange");
+            expect(byPath).not.toContain("isError");
+            expect(
+              await tool("query", {
+                subject,
+                type,
+                params: { ...params, dimension: "client.browser" },
+              }),
+            ).toContain("isError");
+          } else {
+            expect(byPath).toContain("isError");
+          }
         }
         const team = { type: "team", id: "t" };
         for (const type of [

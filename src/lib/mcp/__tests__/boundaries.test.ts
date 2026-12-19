@@ -61,6 +61,85 @@ function fixture() {
   return { db, env: { DB: createSqliteD1Database(db), ...secrets } as Env };
 }
 describe("MCP boundary errors", () => {
+  it("filters standalone event records before pagination and projects only authorized links", async () => {
+    const { db, env } = fixture();
+    db.exec(`
+      INSERT OR IGNORE INTO site_identities(site_id) VALUES('s');
+      INSERT INTO event_names (id, site_pk, name)
+        SELECT 200, site_pk, 'news_error' FROM site_identities WHERE site_id='s';
+      INSERT INTO event_names (id, site_pk, name)
+        SELECT 201, site_pk, 'page_loaded' FROM site_identities WHERE site_id='s';
+    `);
+    const add = db.prepare(`
+      INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,session_id,visitor_id,user_id,properties_json,node_count,payload_bytes)
+      SELECT site_pk,?,?,?,?,'browser','session-a','visitor-a','must-not-expose','{"status":404}',2,14
+      FROM site_identities WHERE site_id='s'
+    `);
+    add.run("error-a", 200, now - 300, now - 300);
+    add.run("error-b", 200, now - 200, now - 200);
+    add.run("later", 201, now - 100, now - 100);
+    const subject = { type: "site", id: "s" };
+    const request = {
+      subject,
+      type: "event",
+      includeRelated: true,
+      timeRange: {
+        kind: "absolute",
+        from: new Date(now - 1000).toISOString(),
+        to: new Date(now).toISOString(),
+      },
+      filter: { type: "dsl", expression: 'event.name eq "news_error"' },
+      page: { limit: 1 },
+    };
+    const run = (args: unknown) =>
+      runExtra(
+        "search_records",
+        args,
+        env,
+        "t",
+        async () => {},
+        new AbortController().signal,
+        now,
+        "g",
+        ["analytics_detail:read", "journey:read"],
+        "u",
+        undefined,
+        async () => parseApiV1FilterDsl('event.name eq "news_error"'),
+      );
+    const first = await run(request);
+    expect(first).toMatchObject({
+      data: [
+        {
+          eventId: "error-b",
+          eventKey: "custom:news_error",
+          sessionId: "session-a",
+          visitorId: "visitor-a",
+          visitId: null,
+        },
+      ],
+      pagination: { hasMore: true },
+    });
+    expect(JSON.stringify(first)).not.toContain("must-not-expose");
+    expect(JSON.stringify(first)).not.toContain("status");
+    if (!("pagination" in first) || !first.pagination?.nextCursor)
+      throw Error("expected second page");
+    const next = await run({
+      ...request,
+      page: { limit: 1, cursor: first.pagination.nextCursor },
+    });
+    expect(next).toMatchObject({
+      data: [{ eventId: "error-a" }],
+      pagination: { hasMore: false },
+    });
+    await expect(
+      run({
+        ...request,
+        eventKey: "custom:page_loaded",
+        page: { limit: 1, cursor: first.pagination.nextCursor },
+      }),
+    ).rejects.toThrow();
+  });
+
   it("projects the selected comparison breakdown metrics without changing row order or the provider page", () => {
     const row = {
       key: "US",
@@ -393,6 +472,42 @@ describe("MCP resource validation", () => {
         timeRange: { kind: "preset", preset: "last_30_days" },
       }),
     ).rejects.toThrow("invalid_range");
+    const recordRange = { kind: "preset", preset: "today" };
+    await expect(
+      run("search_records", {
+        subject,
+        type: "event",
+        timeRange: recordRange,
+        eventKey: "unqualified",
+      }),
+    ).rejects.toThrow();
+    await expect(
+      run("search_records", {
+        subject,
+        type: "session",
+        timeRange: recordRange,
+        eventKey: "custom:news_error",
+      }),
+    ).rejects.toThrow("invalid_input");
+    await expect(
+      runExtra(
+        "get_record",
+        {
+          subject,
+          type: "event",
+          id: "missing",
+          timeRange: recordRange,
+          includeRelated: true,
+        },
+        env,
+        "t",
+        async () => {},
+        new AbortController().signal,
+        now,
+        "g",
+        ["analytics_detail:read"],
+      ),
+    ).rejects.toThrow("denied");
     await expect(
       run("get_resource", {
         subject: { type: "personal" },
@@ -442,6 +557,24 @@ describe("MCP resource validation", () => {
     insert.run("a", "i-a", 2);
     insert.run("b", "i-b", 2);
     insert.run("c", "i-c", 1);
+    db.prepare(
+      "UPDATE scheduled_task_runs SET error_name = ?, error_message = ? WHERE id = ?",
+    ).run("TimeoutError", "private diagnostic text", "a");
+    const detail = await runExtra(
+      "get_system_detail",
+      { type: "task_run", id: "a" },
+      env,
+      "t",
+      async () => {},
+      new AbortController().signal,
+      now,
+      "g",
+      ["system:read"],
+      "u",
+    );
+    expect(detail).toMatchObject({ data: { reason_category: "timeout" } });
+    expect(JSON.stringify(detail)).not.toContain("private diagnostic text");
+
     const query = {
       type: "task_runs",
       taskKey: "cleanup",
@@ -888,4 +1021,33 @@ describe("MCP result field projection", () => {
       "invalid_input",
     );
   });
+});
+
+it("provides safe bounded diagnostics without exposing provider details", () => {
+  expect(
+    describeMcpError(Error("private provider detail"), "query"),
+  ).toMatchObject({
+    code: "unavailable",
+    retryable: false,
+  });
+  expect(describeMcpError(Error("deadline_exceeded"), "query")).toMatchObject({
+    code: "deadline_exceeded",
+    retryable: true,
+  });
+});
+
+it("identifies an invalid result projection by index without echoing it", () => {
+  try {
+    projectQueryResult({ current: 1 }, ["current", "unknown_private_key"]);
+    throw Error("expected projection rejection");
+  } catch (error) {
+    const description = describeMcpError(error, "query", {
+      type: "comparison",
+    });
+    expect(description).toMatchObject({
+      code: "invalid_input",
+      issues: [{ path: ["resultFields", 1], reason: "unknown_result_field" }],
+    });
+    expect(JSON.stringify(description)).not.toContain("unknown_private_key");
+  }
 });

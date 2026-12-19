@@ -1304,7 +1304,10 @@ describe("V2 user-owned token exchange", () => {
     const { db, store } = tokenFixture();
     const token = await exchange(store, issueCode(db));
     expect(token).not.toBeNull();
-    const env = { DB: createSqliteD1Database(db) } as Env;
+    const env = {
+      DB: createSqliteD1Database(db),
+      MAIN_SECRET: "mcp-pagination-fixture-only",
+    } as Env;
     const issuer = resource.slice(0, -4);
     const rpc = async (
       method: string,
@@ -1373,6 +1376,39 @@ describe("V2 user-owned token exchange", () => {
       teams: [{ id: "a" }],
       cursor: "a",
       hasMore: true,
+    });
+    const sitePage = await call("discover", { type: "site", limit: 1 });
+    const cursor = sitePage.body.result?.structuredContent?.cursor;
+    expect(typeof cursor).toBe("string");
+    expect(sitePage.body.result?.structuredContent).toMatchObject({
+      sites: [{ id: "a1" }],
+      hasMore: true,
+    });
+    const nextPage = await call("discover", { type: "site", limit: 1, cursor });
+    expect(nextPage.body.result?.structuredContent).toMatchObject({
+      sites: [{ id: "a2" }],
+    });
+    const changedSearch = await call("discover", {
+      type: "site",
+      search: "B1",
+      limit: 1,
+      cursor,
+    });
+    expect(changedSearch.body.result).toMatchObject({
+      isError: true,
+      structuredContent: { code: "invalid_cursor", retryable: false },
+    });
+    db.exec(
+      "UPDATE oauth_grants SET revision=revision+1 WHERE id='everything'",
+    );
+    const staleRevision = await call("discover", {
+      type: "site",
+      limit: 1,
+      cursor,
+    });
+    expect(staleRevision.body.result).toMatchObject({
+      isError: true,
+      structuredContent: { code: "invalid_cursor" },
     });
     const sites = await call("discover", { type: "site", search: "B1" });
     expect(sites.body.result?.structuredContent).toMatchObject({
@@ -1460,7 +1496,64 @@ describe("V2 user-owned token exchange", () => {
       ...breakdown,
       params: { ...breakdown.params, metrics: ["bounceRate"] },
     });
-    expect(unsupportedMetric.body.result?.isError).toBe(true);
+    expect(unsupportedMetric.body.result).toMatchObject({
+      isError: true,
+      structuredContent: {
+        code: "invalid_params",
+        issues: [{ path: ["params", "metrics", 0] }],
+      },
+    });
+    const dashboardInvalid = await call("discover", {
+      type: "resource",
+      resourceType: "dashboard",
+      limit: "invalid",
+    });
+    expect(dashboardInvalid.body.result?.isError).toBe(true);
+    expect(dashboardInvalid.body.result).not.toHaveProperty(
+      "structuredContent",
+    );
+    const dashboardWithoutSubject = await call("discover", {
+      type: "resource",
+      resourceType: "dashboard",
+    });
+    expect(dashboardWithoutSubject.body.result?.isError).toBe(true);
+    expect(dashboardWithoutSubject.body.result).not.toHaveProperty(
+      "structuredContent",
+    );
+    expect(JSON.stringify(dashboardWithoutSubject.body.result)).toContain(
+      "unsupported_subject",
+    );
+    expect(JSON.stringify(dashboardWithoutSubject.body.result)).not.toContain(
+      "retryable",
+    );
+    const invalidOuter = await call("query", {
+      ...query("a1"),
+      mode: "not_a_mode",
+    });
+    expect(invalidOuter.body.result).toMatchObject({
+      isError: true,
+      structuredContent: {
+        code: "invalid_params",
+        issues: [{ path: ["mode"] }],
+      },
+    });
+    expect(JSON.stringify(invalidOuter.body)).not.toContain("not_a_mode");
+    const realtime = await call("query", {
+      ...query("a1"),
+      type: "realtime",
+      mode: "explain",
+      timeRange: {
+        kind: "absolute",
+        from: "2020-01-01T00:00:00Z",
+        to: "2020-01-02T00:00:00Z",
+      },
+    });
+    expect(realtime.body.result?.structuredContent).toMatchObject({
+      executed: false,
+      ignoredParameters: ["timeRange"],
+      observationWindowMs: 300_000,
+    });
+    expect(realtime.body.result?.structuredContent).not.toHaveProperty("range");
     const missingDimension = await call("query", {
       type: "breakdown",
       subject: { type: "site", id: "a1" },
