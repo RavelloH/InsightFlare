@@ -262,6 +262,7 @@ export const schemas = {
     action: z.enum(["validate", "normalize", "convert", "combine", "explain"]),
     other: SiteQueryFilterDtoSchema.optional(),
     operator: z.enum(["and", "or"]).optional(),
+    scope: FilterScopePreferenceDtoSchema,
     subject,
     filter: SiteQueryFilterDtoSchema,
   }),

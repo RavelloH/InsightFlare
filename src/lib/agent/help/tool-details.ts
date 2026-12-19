@@ -112,9 +112,11 @@ export const toolDetails = {
         "Use the exact filter union: dsl with expression string, inline with expression AST, or saved with id.",
       other: "Second filter only for combine.",
       operator: "and/or only for combine.",
+      scope:
+        "Optional auto, event, session, or visitor. Choose an explicit scope if validation returns scope_required.",
     },
     result:
-      "validate returns valid, validated, scope, executed=false; explain returns scope, expansion, requiresRawSource, operation=overview, executed=false. normalize/combine return expression AST, scope, optional fingerprint; convert additionally returns dsl. Preserve scope when reusing the expression. Validation is for overview, not every possible operation.",
+      "validate returns valid, validated, scope, executed=false; explain returns scope, expansion, requiresRawSource, operation=overview, executed=false. normalize/combine return expression AST, scope, optional fingerprint; convert additionally returns dsl. If scope_required is returned, choose from allowedScopes and retry explicitly; no data was queried. Preserve the selected scope when reusing the expression. For other operations use query mode=validate with the real parameters.",
     limitations: [
       "Saved filters require analysis:read and actual resource visibility. For Explore-specific event.key/source fields use query(type=explore,mode=validate) instead of the overview-based process_filter.",
     ],

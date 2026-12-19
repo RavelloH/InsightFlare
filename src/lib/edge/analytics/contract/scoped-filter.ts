@@ -386,6 +386,19 @@ export function createScopedFilterPlan(
   };
 }
 
+export function validateScopedFilterSemantics(
+  filters: FilterDocument,
+  scope: FilterScope,
+) {
+  const semanticAnalysis = analyzeFilterDocument(
+    filters,
+    analyticsFilterRegistry,
+  );
+  validateFilterConditionDomains(filters, scope, analyticsFilterRegistry);
+  validateFilterRelationDomains(filters, scope, semanticAnalysis);
+  return semanticAnalysis;
+}
+
 export function prepareScopedQuery<T extends QueryInput>(
   operation: QueryOperation,
   query: T,
@@ -422,12 +435,7 @@ export function prepareScopedQuery(
   );
   if (!plan) return { ...query, scopePreference: requestedScope };
   const filters = query.filters ?? { version: 1, root: null };
-  const semanticAnalysis = analyzeFilterDocument(
-    filters,
-    analyticsFilterRegistry,
-  );
-  validateFilterConditionDomains(filters, plan.scope, analyticsFilterRegistry);
-  validateFilterRelationDomains(filters, plan.scope, semanticAnalysis);
+  const semanticAnalysis = validateScopedFilterSemantics(filters, plan.scope);
   const time =
     "time" in query && query.time ? (query.time as QueryTime) : undefined;
   if (!time) {
@@ -558,16 +566,10 @@ function prepareScopedComparisonQuery(
     throw new Error("unsupported_filter_scope");
   const prepareResolvedSide = (side: ComparisonSideInput) => {
     const filters = side.filters ?? { version: 1, root: null };
-    const semanticAnalysis = analyzeFilterDocument(
-      filters,
-      analyticsFilterRegistry,
-    );
-    validateFilterConditionDomains(
+    const semanticAnalysis = validateScopedFilterSemantics(
       filters,
       resolvedScope,
-      analyticsFilterRegistry,
     );
-    validateFilterRelationDomains(filters, resolvedScope, semanticAnalysis);
     const filterTime = analyzeFilterTimeRange(
       semanticAnalysis,
       side.time.range,

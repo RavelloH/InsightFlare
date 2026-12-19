@@ -34,6 +34,7 @@ import {
   savedFilterScopePreferenceFromDocument,
   siteQueryContext,
   teamQueryContext,
+  validateScopedFilterSemantics,
 } from "@/lib/edge/analytics/contract";
 import {
   analyticsFilterFieldsForPrincipal,
@@ -484,7 +485,10 @@ export function toolsFor(
     );
     if (comparison)
       createScopedFilterPlan(op, referenceDocument, referenceScope);
-    if (input.mode !== "execute")
+    if (input.mode !== "execute") {
+      // Standard preflight and the scoped runtime share relation/domain checks.
+      if (plan && !comparison)
+        validateScopedFilterSemantics(document, plan.scope);
       return {
         operation: op,
         validation: "site, scope, parameters, time and filter plan only",
@@ -522,6 +526,7 @@ export function toolsFor(
               dataExecution: "not_run",
             }),
       };
+    }
     const base = team
       ? teamQueryContext(teamId, "api-v1", allowedSiteIds)
       : siteQueryContext(siteId, "api-v1");
@@ -1126,7 +1131,11 @@ export function toolsFor(
       case "process_filter": {
         const input = schemas.process_filter.parse(args);
         let document = await filters(input.subject.id, input.filter, signal);
-        let scope = savedFilterScopePreferenceFromDocument(document) ?? "auto";
+        const requestedScope = input.scope ?? "auto";
+        let scope = reconcileFilterScopePreferences(
+          requestedScope,
+          savedFilterScopePreferenceFromDocument(document) ?? "auto",
+        );
         if (input.action === "combine") {
           if (!input.other || !input.operator || !document.root)
             throw Error("invalid_input");
@@ -1144,27 +1153,58 @@ export function toolsFor(
             },
           });
         } else if (input.other || input.operator) throw Error("invalid_input");
-        if (input.action === "explain") {
-          const plan = createScopedFilterPlan("overview", document, scope);
+        if (input.action === "explain" || input.action === "validate") {
+          const operation = "overview";
+          const plan = createScopedFilterPlan(operation, document, scope);
+          try {
+            if (plan) validateScopedFilterSemantics(document, plan.scope);
+          } catch (error) {
+            if (scope !== "auto") throw error;
+            const allowedScopes = (["session", "visitor"] as const).filter(
+              (candidate) => {
+                try {
+                  const candidatePlan = createScopedFilterPlan(
+                    operation,
+                    document,
+                    candidate,
+                  );
+                  if (!candidatePlan) return false;
+                  validateScopedFilterSemantics(document, candidatePlan.scope);
+                  return true;
+                } catch {
+                  return false;
+                }
+              },
+            );
+            if (!allowedScopes.length) throw error;
+            return {
+              valid: false,
+              status: "scope_required",
+              requestedScope,
+              allowedScopes,
+              operation,
+              executed: false,
+            };
+          }
           return {
-            scope: plan?.scope,
-            expansion: plan?.expansion,
-            requiresRawSource: plan?.requiresRawSource,
-            operation: "overview",
-            executed: false,
-          };
-        }
-        if (input.action === "validate") {
-          const plan = createScopedFilterPlan("overview", document, scope);
-          return {
-            valid: true,
-            validated: "syntax, permitted fields and overview scope plan",
+            ...(input.action === "validate"
+              ? {
+                  valid: true,
+                  validated: "syntax, permitted fields and overview scope plan",
+                }
+              : {
+                  expansion: plan?.expansion,
+                  requiresRawSource: plan?.requiresRawSource,
+                }),
+            operation,
+            requestedScope,
             scope: plan?.scope,
             executed: false,
           };
         }
         return {
           expression: document.root,
+          requestedScope,
           scope,
           fingerprint: fingerprints.get(document),
           dsl:
