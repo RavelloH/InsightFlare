@@ -1,28 +1,13 @@
 import { useMemo } from "react";
-import { ChartContainer, ChartTooltip } from "@insightflare/ui/chart";
 import {
-  Bar,
-  CartesianGrid,
-  ComposedChart,
-  Line,
-  XAxis,
-  YAxis,
-} from "recharts";
+  CanvasPairsChart,
+  type CanvasPairsRow,
+  type CanvasPairsScene,
+} from "@insightflare/product-ui/canvas-charts";
 
 import { createDatasetKey, type DatasetRow } from "@/lib/analytics/dataset";
 
-import {
-  CHART_GRID,
-  CHART_MAX_BAR_SIZE,
-  CHART_MIN_TICK_GAP,
-  CHART_STROKE_WIDTH,
-  CHART_TICK,
-  chartActiveDot,
-  chartPlotMargin,
-  chartShowsAxes,
-  ChartTooltipBox,
-  useChartAnimation,
-} from "./canvas-chart-chrome";
+import { chartShowsAxes } from "./canvas-chart-chrome";
 import { canvasMetricPolarity } from "./canvas-metric-presentation";
 import {
   canvasCategoryAppearance,
@@ -45,18 +30,12 @@ import {
   unit,
 } from "./canvas-plot-fields";
 import {
-  plotAxisWidth,
-  plotCategoryTick,
   PlotEmpty,
-  PlotFrame,
   plotLegend,
-  plotPick as pick,
-  type PlotSelection as Selection,
+  plotSelect,
   type PlotTip,
-  PlotTipBox,
   plotValueAxis,
 } from "./canvas-plot-recharts-kit";
-import { SVG_MARK_GAP } from "./canvas-plot-svg-kit";
 import type { CanvasPlotProps } from "./canvas-render";
 import {
   type CanvasBoundField,
@@ -65,50 +44,13 @@ import {
   sameCanvasDataset,
 } from "./canvas-view-model";
 
-const PRIMARY = resolveCanvasColor();
+export type { CanvasPairsRow, CanvasPairsScene };
+
 // Gold stays reserved for the header's period comparison, so a card's own
 // "before" end starts grey.
 const NEUTRAL = resolveCanvasColor({ kind: "semanticRole", role: "neutral" });
 /** The header comparison's previous period: the middle gold. */
 const COMPARISON = canvasComparisonColor(0, 1);
-const DOT = 3;
-
-export interface CanvasPairsRow {
-  readonly key: string;
-  readonly label: string;
-  /** First measure: the value, the lower end or the "before" side. */
-  readonly a: number;
-  /** Second measure: the upper end or the "after" side; 0 for a lollipop. */
-  readonly b: number;
-  /** [a, b] sorted, for the range bar that carries each row. */
-  readonly range: readonly [number, number];
-  /**
-   * The previous period under the header comparison: a lollipop's value as
-   * [value, value], or a range bar's [lower, upper].
-   */
-  readonly reference?: readonly [number, number];
-  readonly color: string;
-  readonly tip: PlotTip;
-  readonly select: Selection;
-}
-
-export interface CanvasPairsScene {
-  readonly mode: "slope" | "dumbbell" | "lollipop" | "range-bar";
-  /** The measure's colour: its field colour override, else the primary. */
-  readonly primary: string;
-  readonly rows: readonly CanvasPairsRow[];
-  readonly axis: {
-    readonly domain: [number, number];
-    readonly ticks: number[];
-  };
-  readonly format: (value: number) => string;
-  /** Slope's two sides: the before and after column names. */
-  readonly sides: readonly [string, string];
-  /** Whether a second measure is bound (dumbbell and slope). */
-  readonly paired: boolean;
-  readonly unitName?: string;
-  readonly shown: readonly [number, number];
-}
 
 function tipOf(
   props: CanvasPlotProps,
@@ -221,6 +163,8 @@ export function canvasPairsScene(
   return {
     mode,
     primary,
+    neutral: NEUTRAL,
+    comparison: COMPARISON,
     // Nice-rounded only, as before: latency ranges should not dip below 0.
     // Four steps fit beside the category labels without thinning.
     axis: plotValueAxis(domain, 4, false),
@@ -270,292 +214,6 @@ export function canvasPairsScene(
   };
 }
 
-interface BarShapeProps {
-  readonly x?: number;
-  readonly y?: number;
-  readonly width?: number;
-  readonly height?: number;
-  readonly payload?: CanvasPairsRow;
-  readonly background?: { readonly x?: number; readonly width?: number };
-}
-
-/**
- * Marks drawn over each row's bar slot: a plain bar for the range bar, a
- * stem with end dots for the lollipop and dumbbell. Under the header
- * comparison a range bar gains a thin gold bar beneath for the previous
- * period, and a lollipop a hollow gold dot at its previous value.
- */
-function pairShape(
-  mode: CanvasPairsScene["mode"],
-  paired: boolean,
-  domain: readonly [number, number],
-) {
-  return function PairMark(raw: unknown) {
-    const {
-      x = 0,
-      y = 0,
-      width = 0,
-      height = 0,
-      payload,
-      background,
-    } = raw as BarShapeProps;
-    if (!payload) return <g />;
-    const span = domain[1] - domain[0] || 1;
-    const previous =
-      payload.reference &&
-      background?.x !== undefined &&
-      background.width !== undefined
-        ? payload.reference.map(
-            (value) =>
-              (background.x ?? 0) +
-              ((value - domain[0]) / span) * (background.width ?? 0),
-          )
-        : null;
-    if (mode === "range-bar") {
-      // The current bar keeps two thirds of its band; the gold one sits under.
-      const current = previous
-        ? Math.max(2, Math.round(height * 0.64))
-        : height;
-      return (
-        <g>
-          <rect
-            x={x}
-            y={y}
-            width={Math.max(1, width)}
-            height={current}
-            fill={payload.color}
-          />
-          {previous ? (
-            <rect
-              x={previous[0]}
-              y={y + current + 1}
-              width={Math.max(1, (previous[1] ?? 0) - (previous[0] ?? 0))}
-              height={Math.max(2, height - current - 1)}
-              fill={COMPARISON}
-            />
-          ) : null}
-        </g>
-      );
-    }
-    const at = (value: number) => (value === payload.range[0] ? x : x + width);
-    const cy = y + height / 2;
-    const ax = at(payload.a),
-      bx = payload.a === payload.b ? ax : at(payload.b);
-    const stem = paired ? NEUTRAL : payload.color;
-    return (
-      <g>
-        <line
-          x1={x}
-          x2={x + width}
-          y1={cy}
-          y2={cy}
-          stroke={stem}
-          strokeWidth={CHART_STROKE_WIDTH}
-        />
-        {previous && mode === "lollipop" ? (
-          <circle
-            cx={previous[0]}
-            cy={cy}
-            r={DOT}
-            fill={SVG_MARK_GAP}
-            stroke={COMPARISON}
-            strokeWidth={CHART_STROKE_WIDTH}
-          />
-        ) : null}
-        <circle cx={ax} cy={cy} r={DOT} fill={stem} />
-        {paired ? (
-          <circle cx={bx} cy={cy} r={DOT} fill={payload.color} />
-        ) : null}
-      </g>
-    );
-  };
-}
-
-function SlopeChart({
-  props,
-  scene,
-}: {
-  readonly props: CanvasPlotProps;
-  readonly scene: CanvasPairsScene;
-}) {
-  const animation = useChartAnimation();
-  const data = useMemo(
-    () =>
-      [0, 1].map((side) =>
-        Object.fromEntries([
-          ["side", side],
-          ...scene.rows.map((row, index) => [
-            `v${index}`,
-            side ? row.b : row.a,
-          ]),
-        ]),
-      ),
-    [scene],
-  );
-  const width = plotAxisWidth(scene.axis.ticks.map(scene.format));
-  // The value axis and grid only on big cards; the two side names always.
-  const showAxes = chartShowsAxes(props.size, props.focus);
-  return (
-    <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
-      <ComposedChart data={data} margin={chartPlotMargin(showAxes, 8)}>
-        {showAxes ? <CartesianGrid {...CHART_GRID} /> : null}
-        <XAxis
-          type="number"
-          dataKey="side"
-          domain={[0, 1]}
-          ticks={[0, 1]}
-          tickFormatter={(side: number) => scene.sides[side] ?? ""}
-          padding={{ left: 24, right: 24 }}
-          tick={CHART_TICK}
-          tickLine={false}
-          axisLine={false}
-        />
-        <YAxis
-          type="number"
-          hide={!showAxes}
-          domain={scene.axis.domain}
-          ticks={scene.axis.ticks}
-          tickFormatter={scene.format}
-          tick={CHART_TICK}
-          tickLine={false}
-          axisLine={false}
-          width={width}
-        />
-        <ChartTooltip
-          cursor={false}
-          content={({ active, payload, label: side }) =>
-            active && payload?.length ? (
-              <ChartTooltipBox
-                title={scene.sides[Number(side)] ?? ""}
-                rows={scene.rows
-                  .map((row) => ({
-                    key: row.key,
-                    label: row.label,
-                    color: row.color,
-                    sort: Number(side) ? row.b : row.a,
-                    value:
-                      row.tip.rows[Number(side) ? 1 : 0]?.value ??
-                      scene.format(Number(side) ? row.b : row.a),
-                  }))
-                  .sort((x, y) => y.sort - x.sort)}
-              />
-            ) : null
-          }
-        />
-        {scene.rows.map((row, index) => (
-          <Line
-            key={row.key}
-            dataKey={`v${index}`}
-            name={row.label}
-            type="linear"
-            stroke={row.color}
-            strokeWidth={CHART_STROKE_WIDTH}
-            dot={{ r: DOT, fill: row.color, stroke: row.color }}
-            activeDot={chartActiveDot(row.color)}
-            onClick={pick(props, row.select)}
-            className={row.select && props.onSelect ? "cursor-pointer" : ""}
-            {...animation}
-          />
-        ))}
-      </ComposedChart>
-    </ChartContainer>
-  );
-}
-
-function BandChart({
-  props,
-  scene,
-}: {
-  readonly props: CanvasPlotProps;
-  readonly scene: CanvasPairsScene;
-}) {
-  const animation = useChartAnimation();
-  const labels = useMemo(
-    () => new Map(scene.rows.map((row) => [row.key, row.label])),
-    [scene],
-  );
-  const categoryWidth = plotAxisWidth(
-    scene.rows.map((row) => row.label),
-    120,
-  );
-  const tick = useMemo(
-    () =>
-      plotCategoryTick(categoryWidth, (key) => labels.get(String(key)) ?? ""),
-    [categoryWidth, labels],
-  );
-  const shape = useMemo(
-    () => pairShape(scene.mode, scene.paired, scene.axis.domain),
-    [scene.mode, scene.paired, scene.axis.domain],
-  );
-  const bar = scene.mode === "range-bar";
-  // The value axis and grid only on big cards; row names always show.
-  const showAxes = chartShowsAxes(props.size, props.focus);
-  return (
-    <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
-      <ComposedChart
-        layout="vertical"
-        data={scene.rows as CanvasPairsRow[]}
-        margin={chartPlotMargin(showAxes, 8)}
-        // The gap applies to both sides, so 25% leaves the range bar half
-        // of its band, as on the hand-drawn plot before.
-        barCategoryGap={bar ? "25%" : "20%"}
-        onClick={(state) => {
-          const row = state?.activePayload?.[0]?.payload as
-            CanvasPairsRow | undefined;
-          if (row) pick(props, row.select)?.();
-        }}
-        className={props.onSelect ? "cursor-pointer" : undefined}
-      >
-        {showAxes ? (
-          <CartesianGrid {...CHART_GRID} vertical horizontal={false} />
-        ) : null}
-        <XAxis
-          type="number"
-          hide={!showAxes}
-          domain={scene.axis.domain}
-          ticks={scene.axis.ticks}
-          tickFormatter={scene.format}
-          tick={CHART_TICK}
-          tickLine={false}
-          axisLine={false}
-          // Keep every n-th tick so the kept ones stay evenly spaced.
-          interval="equidistantPreserveStart"
-          minTickGap={CHART_MIN_TICK_GAP}
-        />
-        <YAxis
-          type="category"
-          dataKey="key"
-          tick={tick}
-          tickLine={false}
-          axisLine={false}
-          width={categoryWidth}
-          // Thin labels on short cards instead of stacking them.
-          interval="preserveStart"
-          minTickGap={2}
-        />
-        <ChartTooltip
-          cursor={false}
-          content={({ active, payload }) =>
-            active ? (
-              <PlotTipBox
-                tip={(payload?.[0]?.payload as CanvasPairsRow | undefined)?.tip}
-              />
-            ) : null
-          }
-        />
-        <Bar
-          dataKey="range"
-          fill={PRIMARY}
-          maxBarSize={CHART_MAX_BAR_SIZE}
-          shape={shape}
-          activeBar={false}
-          {...animation}
-        />
-      </ComposedChart>
-    </ChartContainer>
-  );
-}
-
 /**
  * What each colour means: one entry per slope line, the two dumbbell ends,
  * or the current and previous period once a bar mode shows the comparison.
@@ -566,7 +224,7 @@ function pairsLegend(props: CanvasPlotProps, scene: CanvasPairsScene) {
     return scene.rows.map(({ key, label, color }) => ({ key, label, color }));
   if (scene.mode === "dumbbell" && scene.paired)
     return [
-      { key: "before", label: scene.sides[0], color: NEUTRAL },
+      { key: "before", label: scene.sides[0], color: scene.neutral },
       { key: "after", label: scene.sides[1], color: scene.primary },
     ];
   const previous = props.messages.dashboardHeader?.previousPeriod;
@@ -577,32 +235,25 @@ function pairsLegend(props: CanvasPlotProps, scene: CanvasPairsScene) {
       label: scene.sides.filter(Boolean).join(" – "),
       color: scene.primary,
     },
-    { key: "previous", label: previous, color: COMPARISON },
+    { key: "previous", label: previous, color: scene.comparison },
   ];
 }
 
-/** Slope, dumbbell, lollipop and range bar on the shared Recharts chrome. */
+/**
+ * Slope, dumbbell, lollipop and range bar: the card's data as a pairs
+ * scene, drawn by product-ui's CanvasPairsChart.
+ */
 export function CanvasPairsPlot(props: CanvasPlotProps) {
   const scene = useMemo(() => canvasPairsScene(props), [props]);
   if (!scene || !scene.rows.length) return <PlotEmpty props={props} />;
   const { legend, more } = plotLegend(props, pairsLegend(props, scene));
-  return scene.mode === "slope" ? (
-    <PlotFrame
-      yName={scene.unitName}
+  return (
+    <CanvasPairsChart
+      scene={scene}
+      showAxes={chartShowsAxes(props.size, props.focus)}
       legend={legend}
       more={more}
-      shown={scene.shown}
-    >
-      <SlopeChart props={props} scene={scene} />
-    </PlotFrame>
-  ) : (
-    <PlotFrame
-      xName={scene.unitName}
-      legend={legend}
-      more={more}
-      shown={scene.shown}
-    >
-      <BandChart props={props} scene={scene} />
-    </PlotFrame>
+      onSelect={plotSelect(props)}
+    />
   );
 }

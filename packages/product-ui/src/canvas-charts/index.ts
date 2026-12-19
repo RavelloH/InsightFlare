@@ -1,0 +1,10 @@
+/**
+ * Canvas card charts: the visual layer of the dashboard Canvas, props only.
+ * The app binds data, formats values and resolves colours, then renders
+ * these components.
+ *
+ * Unstable: this entry point may change in any release until it is declared
+ * stable; it is not covered by semver.
+ */
+export * from "./pairs-chart";
+export * from "./plot-kit";
