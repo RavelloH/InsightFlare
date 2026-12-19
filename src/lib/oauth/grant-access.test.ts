@@ -1398,6 +1398,18 @@ describe("V2 user-owned token exchange", () => {
       isError: true,
       structuredContent: { code: "invalid_cursor", retryable: false },
     });
+    db.exec(
+      "UPDATE oauth_grants SET revision=revision+1 WHERE id='everything'",
+    );
+    const staleRevision = await call("discover", {
+      type: "site",
+      limit: 1,
+      cursor,
+    });
+    expect(staleRevision.body.result).toMatchObject({
+      isError: true,
+      structuredContent: { code: "invalid_cursor" },
+    });
     const sites = await call("discover", { type: "site", search: "B1" });
     expect(sites.body.result?.structuredContent).toMatchObject({
       sites: [
@@ -1491,6 +1503,29 @@ describe("V2 user-owned token exchange", () => {
         issues: [{ path: ["params", "metrics", 0] }],
       },
     });
+    const dashboardInvalid = await call("discover", {
+      type: "resource",
+      resourceType: "dashboard",
+      limit: "invalid",
+    });
+    expect(dashboardInvalid.body.result?.isError).toBe(true);
+    expect(dashboardInvalid.body.result).not.toHaveProperty(
+      "structuredContent",
+    );
+    const dashboardWithoutSubject = await call("discover", {
+      type: "resource",
+      resourceType: "dashboard",
+    });
+    expect(dashboardWithoutSubject.body.result?.isError).toBe(true);
+    expect(dashboardWithoutSubject.body.result).not.toHaveProperty(
+      "structuredContent",
+    );
+    expect(JSON.stringify(dashboardWithoutSubject.body.result)).toContain(
+      "unsupported_subject",
+    );
+    expect(JSON.stringify(dashboardWithoutSubject.body.result)).not.toContain(
+      "retryable",
+    );
     const invalidOuter = await call("query", {
       ...query("a1"),
       mode: "not_a_mode",

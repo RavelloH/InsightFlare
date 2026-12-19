@@ -33,6 +33,16 @@ import {
 } from "./operations";
 import { toolsForUser } from "./user-dispatch";
 const limit = 65536;
+function isDashboardResourceCall(tool: unknown, args: unknown) {
+  if (!args || typeof args !== "object") return false;
+  const input = args as { type?: unknown; resourceType?: unknown };
+  return tool === "discover"
+    ? input.type === "resource" && input.resourceType === "dashboard"
+    : (tool === "get_resource" ||
+        tool === "save_resource" ||
+        tool === "delete_resource") &&
+        input.type === "dashboard";
+}
 export async function mcp(
   request: Request,
   env: Env,
@@ -235,6 +245,20 @@ export async function mcp(
               return output;
             } catch (error) {
               const diagnostic = describeMcpError(error, name, args);
+              if (isDashboardResourceCall(name, args)) {
+                const {
+                  message: _message,
+                  retryable: _retryable,
+                  ...legacy
+                } = diagnostic;
+                if (legacy.code === "data_unavailable") delete legacy.recovery;
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text" as const, text: JSON.stringify(legacy) },
+                  ],
+                };
+              }
               return {
                 isError: true,
                 structuredContent: diagnostic,
@@ -311,7 +335,8 @@ export async function mcp(
       call?.method === "tools/call" &&
       typeof tool === "string" &&
       Object.hasOwn(schemas, tool) &&
-      visible(tool as Tool, ceiling)
+      visible(tool as Tool, ceiling) &&
+      !isDashboardResourceCall(tool, call.params?.arguments)
     ) {
       const args = call.params?.arguments ?? {};
       const validation = schemas[tool as Tool].safeParse(args);
