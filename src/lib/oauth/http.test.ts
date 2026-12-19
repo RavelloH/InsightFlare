@@ -2865,13 +2865,24 @@ for (const method of ["none", "client_secret_post"]) {
           expect
             .soft(await tool("query", { subject, type, params }), type)
             .toContain("resolvedRange");
-          expect(
-            await tool("query", {
-              subject,
-              type,
-              params: { ...params, dimension: "page.path" },
-            }),
-          ).toContain("isError");
+          const byPath = await tool("query", {
+            subject,
+            type,
+            params: { ...params, dimension: "page.path" },
+          });
+          if (type === "performance_breakdown") {
+            expect(byPath).toContain("resolvedRange");
+            expect(byPath).not.toContain("isError");
+            expect(
+              await tool("query", {
+                subject,
+                type,
+                params: { ...params, dimension: "client.browser" },
+              }),
+            ).toContain("isError");
+          } else {
+            expect(byPath).toContain("isError");
+          }
         }
         const team = { type: "team", id: "t" };
         for (const type of [
