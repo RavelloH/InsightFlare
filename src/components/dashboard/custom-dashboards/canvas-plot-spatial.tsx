@@ -1,4 +1,14 @@
-import { type ReactNode, useId, useMemo } from "react";
+import { useMemo } from "react";
+import {
+  CanvasAccessibleTable,
+  type CanvasSpatialBox,
+  type CanvasSpatialCell,
+  CanvasSpatialChart,
+  type CanvasSpatialDrawing,
+  type CanvasSpatialLegend,
+  type CanvasSpatialMark,
+  type CanvasSpatialText,
+} from "@insightflare/product-ui/canvas-charts";
 
 import {
   createDatasetKey,
@@ -10,7 +20,10 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 import { canvasChartLabel } from "./canvas-editor-copy";
-import { canvasMetricPolarity } from "./canvas-metric-presentation";
+import {
+  CanvasChangeBadge,
+  canvasMetricPolarity,
+} from "./canvas-metric-presentation";
 import {
   canvasCategoryAppearance,
   canvasCategoryPalette,
@@ -28,20 +41,13 @@ import {
   type HierarchyScene,
 } from "./canvas-plot-hierarchy";
 import {
-  SVG_AXIS_FILL,
   SVG_AXIS_FONT,
-  SVG_LEGEND_CLASS,
-  SvgFadeIn,
   svgFit,
   svgHeatColor,
-  SvgLegend,
   svgNiceTicks,
   svgTextWidth,
   type SvgTip,
   svgTipFromText,
-  SvgTooltipLayer,
-  useSvgBox,
-  useSvgMotion,
 } from "./canvas-plot-svg-kit";
 import {
   type CanvasBoundField,
@@ -52,7 +58,6 @@ import {
   formatCanvasCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
-import { HoverHint } from "./hover-hint";
 
 interface CanvasSpatialProps {
   readonly model: CanvasViewModel;
@@ -62,34 +67,24 @@ interface CanvasSpatialProps {
   readonly focus?: boolean;
 }
 
-/** Real pixel size of the plot box (the design size before layout and in SSR). */
-interface Box {
-  readonly width: number;
-  readonly height: number;
-}
-
-const DESIGN: Box = { width: 480, height: 252 };
+/** The design size, used before layout and in SSR. */
+const DESIGN: CanvasSpatialBox = { width: 480, height: 252 };
 const PAD = 8;
 const DAY = 86_400_000;
-const TEXT_ON_MARK = "white";
 
-type LabeledCell = {
-  readonly key: string;
-  readonly label: string;
-  readonly exact: string;
-};
+type LabeledCell = CanvasSpatialCell;
 type ValueRow = LabeledCell & {
   readonly row: DatasetRow;
   readonly value: number | null;
 };
 
-/** What a spatial plot draws; the host adds the measured frame, tooltip and data table. */
+/** What a spatial plot draws: the product-ui drawing for one box, plus what is
+ * independent of the box. */
 interface SpatialScene {
   readonly name: string;
   readonly cells: readonly LabeledCell[];
-  readonly marks: ReactNode;
-  readonly tips: readonly SvgTip[];
-  readonly legend?: ReactNode;
+  readonly drawing: CanvasSpatialDrawing;
+  readonly legend?: CanvasSpatialLegend;
 }
 
 /** Collects V1 tooltip content for marks; each mark carries its index. */
@@ -153,33 +148,6 @@ function coordinate(values: readonly number[], value: number): number {
   return max > min ? (value - min) / (max - min) : 0.5;
 }
 
-/** The same rows as a screen-reader table; the visible "View data" lives in Focus. */
-function AccessibleTable({
-  title,
-  rows,
-  limit,
-}: {
-  readonly title: string;
-  readonly rows: readonly LabeledCell[];
-  readonly limit: number;
-}) {
-  return (
-    <table className="sr-only">
-      <caption>
-        {title} ({Math.min(limit, rows.length)}/{rows.length})
-      </caption>
-      <tbody>
-        {rows.slice(0, limit).map((row) => (
-          <tr key={row.key}>
-            <th scope="row">{row.label}</th>
-            <td>{row.exact}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
 function mappedColor(field: CanvasBoundField | undefined, locale: Locale) {
   if (!field) return undefined;
   const quantitative = ["integer", "number", "decimal"].includes(
@@ -239,90 +207,12 @@ function strokeDash(pattern: string | undefined) {
         : undefined;
 }
 
-function LayoutRect({
-  x,
-  y,
-  width,
-  height,
-  color,
-  text,
-  tip,
-  hatch,
-  appearance,
-  gap = 1,
-}: {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-  readonly color: string;
-  readonly text: string;
-  readonly tip?: number;
-  readonly hatch?: boolean;
-  readonly appearance?: ReturnType<NonNullable<ReturnType<typeof mappedColor>>>;
-  /** Visual gutter between neighbouring cells (V1 heatmap: 2px). */
-  readonly gap?: number;
-}) {
-  const pattern = useId();
-  const inset = Math.min(gap / 2, width / 4, height / 4);
-  if (!(width > 0 && height > 0)) return null;
-  return (
-    <g data-canvas-tip={tip}>
-      {hatch && (
-        <defs>
-          <pattern
-            id={pattern}
-            width="5"
-            height="5"
-            patternUnits="userSpaceOnUse"
-          >
-            <path d="M0 5L5 0" stroke="var(--color-border)" />
-          </pattern>
-        </defs>
-      )}
-      <rect
-        role="img"
-        aria-label={text}
-        x={x + inset}
-        y={y + inset}
-        width={Math.max(0.5, width - inset * 2)}
-        height={Math.max(0.5, height - inset * 2)}
-        fill={hatch ? `url(#${pattern})` : color}
-        fillOpacity={appearance?.opacity}
-        strokeDasharray={strokeDash(appearance?.pattern)}
-        stroke={
-          appearance?.pattern || hatch ? "var(--color-border)" : undefined
-        }
-        strokeWidth={appearance?.pattern || hatch ? 0.8 : undefined}
-        className="transition-[opacity] hover:opacity-80"
-      />
-    </g>
-  );
-}
-
-function ramp(min: string, max: string) {
-  return (
-    <>
-      <span className="font-mono tabular-nums">{min}</span>
-      {Array.from({ length: 5 }, (_, i) => (
-        <span
-          key={i}
-          aria-hidden="true"
-          className="inline-block size-2"
-          style={{ background: svgHeatColor(i / 4) }}
-        />
-      ))}
-      <span className="font-mono tabular-nums">{max}</span>
-    </>
-  );
-}
-
 const WEEK_ORIGIN = Date.UTC(2024, 0, 1); // A Monday, like the V1 active-hours card.
 
 function matrixPlot(
   props: CanvasSpatialProps,
   name: string,
-  box: Box,
+  box: CanvasSpatialBox,
 ): SpatialScene | null {
   const { model, size, focus, locale } = props;
   const x = model.roles[model.presetId === "histogram-2d" ? "binX" : "x"]?.[0];
@@ -513,225 +403,184 @@ function matrixPlot(
     svgHeatColor(max > min ? (value - min) / (max - min) : value > 0 ? 1 : 0);
   const gap = xs.length || ys.length ? 1 : 2;
   const legendLabel = axisLabel(colorField ?? v);
-  const matrixLegend = (
-    <div
-      data-canvas-spatial-legend={model.presetId}
-      aria-label={legendLabel}
-      className={SVG_LEGEND_CLASS + (activeHours ? " sr-only" : "")}
-    >
-      <span className="inline-flex min-w-0 items-center gap-1.5">
-        <span className="truncate">{legendLabel}</span>
-        {mapping
-          ? null
-          : Number.isFinite(min) &&
-            Number.isFinite(max) &&
-            ramp(number.format(min), number.format(max))}
-      </span>
-      {mapping
-        ? uniqueColors.slice(0, focus ? 12 : 4).map((appearance) => (
-            <span
-              key={appearance.text}
-              className="inline-flex min-w-0 items-center gap-1.5"
-            >
-              <span
-                aria-hidden="true"
-                className="inline-block size-2 shrink-0"
-                style={{
-                  background: appearance.color,
-                  opacity: appearance.opacity,
-                }}
-              />
-              <span className="truncate">{appearance.text}</span>
-            </span>
-          ))
-        : null}
-      {all.length > cap && (
-        <span>
-          {visible.length}/{all.length}
-        </span>
-      )}
-      {values.length < all.length && (
-        <span>
-          {all.length - values.length} ×{" "}
-          {formatCanvasCell({ kind: "missing" }, locale, v.column)}
-        </span>
-      )}
-    </div>
-  );
-  const marks = (
-    <>
-      <g
-        data-canvas-spatial-axes={model.presetId}
-        fill={SVG_AXIS_FILL}
-        fontSize={tickFont}
-      >
-        {titled ? (
-          <>
-            <text
-              x={left + matrixWidth / 2}
-              y={box.height - 3}
-              textAnchor="middle"
-            >
-              {svgFit(axisLabel(across), matrixWidth)}
-            </text>
-            <text
-              transform={`translate(10 ${top + matrixHeight / 2}) rotate(-90)`}
-              textAnchor="middle"
-            >
-              {svgFit(axisLabel(down), matrixHeight)}
-            </text>
-          </>
-        ) : null}
-        {ticks(across, xs, xKeys, true).map(([f, t, tick]) => (
-          <HoverHint key={f} content={t !== tick ? t : null}>
-            <text
-              x={left + f * matrixWidth}
-              y={bottom + tickFont + 3}
-              textAnchor="middle"
-              aria-label={t !== tick ? t : undefined}
-              className={activeHours ? "font-mono" : undefined}
-            >
-              {tick}
-            </text>
-          </HoverHint>
-        ))}
-        {ticks(down, ys, yKeys, false).map(([f, t, tick]) => (
-          <HoverHint key={f} content={t !== tick ? t : null}>
-            <text
-              x={left - 6}
-              y={
-                top + (ys.length ? 1 - f : f) * matrixHeight + tickFont / 2 - 1
-              }
-              textAnchor="end"
-              aria-label={t !== tick ? t : undefined}
-            >
-              {tick}
-            </text>
-          </HoverHint>
-        ))}
-      </g>
-      {visible.map(({ row, key, label: title, exact, value }) => {
-        const xb = canvasInterval(canvasFieldValue(across, row));
-        const yb = canvasInterval(canvasFieldValue(down, row));
-        const posX =
-          left +
-          matrixWidth *
-            (xb
-              ? coordinate(xs, xb.lower)
-              : (axisX.get(fieldKey(across, row)) ?? 0) / xKeys.length);
-        const posY =
-          top +
-          matrixHeight *
-            (yb
-              ? 1 - coordinate(ys, yb.upper)
-              : (axisY.get(fieldKey(down, row)) ?? 0) / yKeys.length);
-        const width =
-          matrixWidth *
+  const matrixLegend: CanvasSpatialLegend = {
+    kind: "ramp",
+    label: legendLabel,
+    scope: model.presetId ?? undefined,
+    srOnly: activeHours,
+    ramp:
+      !mapping && Number.isFinite(min) && Number.isFinite(max)
+        ? { min: number.format(min), max: number.format(max) }
+        : undefined,
+    swatches: mapping
+      ? uniqueColors.slice(0, focus ? 12 : 4).map((appearance) => ({
+          text: appearance.text,
+          color: appearance.color,
+          opacity: appearance.opacity,
+        }))
+      : undefined,
+    notes: [
+      ...(all.length > cap ? [`${visible.length}/${all.length}`] : []),
+      ...(values.length < all.length
+        ? [
+            `${all.length - values.length} × ${formatCanvasCell({ kind: "missing" }, locale, v.column)}`,
+          ]
+        : []),
+    ],
+  };
+  const axisTexts: CanvasSpatialText[] = [];
+  if (titled) {
+    axisTexts.push(
+      {
+        key: "title-x",
+        x: left + matrixWidth / 2,
+        y: box.height - 3,
+        anchor: "middle",
+        text: svgFit(axisLabel(across), matrixWidth),
+      },
+      {
+        key: "title-y",
+        transform: `translate(10 ${top + matrixHeight / 2}) rotate(-90)`,
+        anchor: "middle",
+        text: svgFit(axisLabel(down), matrixHeight),
+      },
+    );
+  }
+  for (const [f, t, tick] of ticks(across, xs, xKeys, true))
+    axisTexts.push({
+      key: `x:${f}`,
+      x: left + f * matrixWidth,
+      y: bottom + tickFont + 3,
+      anchor: "middle",
+      hint: t !== tick ? t : null,
+      mono: activeHours,
+      text: tick,
+    });
+  for (const [f, t, tick] of ticks(down, ys, yKeys, false))
+    axisTexts.push({
+      key: `y:${f}`,
+      x: left - 6,
+      y: top + (ys.length ? 1 - f : f) * matrixHeight + tickFont / 2 - 1,
+      anchor: "end",
+      hint: t !== tick ? t : null,
+      text: tick,
+    });
+  const marks: CanvasSpatialMark[] = visible.map(
+    ({ row, key, label: title, exact, value }): CanvasSpatialMark => {
+      const xb = canvasInterval(canvasFieldValue(across, row));
+      const yb = canvasInterval(canvasFieldValue(down, row));
+      const posX =
+        left +
+        matrixWidth *
           (xb
-            ? coordinate(xs, xb.upper) - coordinate(xs, xb.lower)
-            : 1 / xKeys.length);
-        const height =
-          matrixHeight *
+            ? coordinate(xs, xb.lower)
+            : (axisX.get(fieldKey(across, row)) ?? 0) / xKeys.length);
+      const posY =
+        top +
+        matrixHeight *
           (yb
-            ? coordinate(ys, yb.upper) - coordinate(ys, yb.lower)
-            : 1 / yKeys.length);
-        const appearance = mapping?.(row);
-        const text = `${title}: ${exact}${appearance ? `; ${appearance.text}` : ""}`;
-        const day = activeHours ? rowValue(x, row) : null;
-        const hour = activeHours ? rowValue(y, row) : null;
-        const hh = (n: number) => `${String(n).padStart(2, "0")}:00`;
-        const priorRows =
-          previous && value != null
-            ? previous.rows(key, value, previous.get(row))
-            : [];
-        const tip = tips.add(
-          day != null && hour != null
-            ? {
-                title: `${weekdayLong.format(WEEK_ORIGIN + day * DAY)} ${hh(hour)}–${hh(hour + 1)}`,
-                rows: [{ label: v.column.label, value: exact }, ...priorRows],
-              }
-            : {
-                title,
-                rows: [
-                  {
-                    label: v.column.label,
-                    value: exact,
-                    color: appearance?.color,
-                  },
-                  ...priorRows,
-                  ...(appearance && colorField
-                    ? [
-                        {
-                          label: colorField.column.label,
-                          value: label(colorField, row, locale),
-                        },
-                      ]
-                    : []),
-                ],
-              },
-        );
-        if (model.presetId === "bubble-matrix" && value != null && value >= 0) {
-          const radius =
-            maxSize > 0
-              ? Math.max(0, Math.min(width, height) / 2 - 4) *
-                Math.sqrt(value / maxSize)
-              : 0;
-          return (
-            <g key={key} data-canvas-tip={tip}>
-              <LayoutRect
-                x={posX}
-                y={posY}
-                width={width}
-                height={height}
-                color="var(--color-muted)"
-                appearance={{
-                  color: "var(--color-muted)",
-                  opacity: 0.5,
-                  missing: false,
-                  pattern: undefined,
-                  text: "",
-                }}
-                gap={2}
-                text={text}
-              />
-              <circle
-                cx={posX + width / 2}
-                cy={posY + height / 2}
-                r={Math.max(0, radius)}
-                fill={appearance?.color ?? "var(--color-chart-3)"}
-                fillOpacity={appearance?.opacity}
-                // A dash pattern on a small filled circle reads as a jagged
-                // edge; a missing colour value gets one thin solid ring.
-                stroke={
-                  appearance?.missing ? "var(--muted-foreground)" : undefined
-                }
-                strokeWidth={appearance?.missing ? 1 : undefined}
-              />
-            </g>
-          );
-        }
-        return (
-          <LayoutRect
-            key={key}
-            x={posX}
-            y={posY}
-            width={width}
-            height={height}
-            color={value == null ? "var(--color-muted)" : ramped(value)}
-            hatch={value == null}
-            gap={gap}
-            tip={tip}
-            text={text}
-          />
-        );
-      })}
-    </>
+            ? 1 - coordinate(ys, yb.upper)
+            : (axisY.get(fieldKey(down, row)) ?? 0) / yKeys.length);
+      const width =
+        matrixWidth *
+        (xb
+          ? coordinate(xs, xb.upper) - coordinate(xs, xb.lower)
+          : 1 / xKeys.length);
+      const height =
+        matrixHeight *
+        (yb
+          ? coordinate(ys, yb.upper) - coordinate(ys, yb.lower)
+          : 1 / yKeys.length);
+      const appearance = mapping?.(row);
+      const text = `${title}: ${exact}${appearance ? `; ${appearance.text}` : ""}`;
+      const day = activeHours ? rowValue(x, row) : null;
+      const hour = activeHours ? rowValue(y, row) : null;
+      const hh = (n: number) => `${String(n).padStart(2, "0")}:00`;
+      const priorRows =
+        previous && value != null
+          ? previous.rows(key, value, previous.get(row))
+          : [];
+      const tip = tips.add(
+        day != null && hour != null
+          ? {
+              title: `${weekdayLong.format(WEEK_ORIGIN + day * DAY)} ${hh(hour)}–${hh(hour + 1)}`,
+              rows: [{ label: v.column.label, value: exact }, ...priorRows],
+            }
+          : {
+              title,
+              rows: [
+                {
+                  label: v.column.label,
+                  value: exact,
+                  color: appearance?.color,
+                },
+                ...priorRows,
+                ...(appearance && colorField
+                  ? [
+                      {
+                        label: colorField.column.label,
+                        value: label(colorField, row, locale),
+                      },
+                    ]
+                  : []),
+              ],
+            },
+      );
+      if (model.presetId === "bubble-matrix" && value != null && value >= 0) {
+        const radius =
+          maxSize > 0
+            ? Math.max(0, Math.min(width, height) / 2 - 4) *
+              Math.sqrt(value / maxSize)
+            : 0;
+        return {
+          kind: "bubble",
+          key,
+          tip,
+          cell: {
+            x: posX,
+            y: posY,
+            width,
+            height,
+            color: "var(--color-muted)",
+            opacity: 0.5,
+            gap: 2,
+            text,
+          },
+          cx: posX + width / 2,
+          cy: posY + height / 2,
+          r: Math.max(0, radius),
+          fill: appearance?.color ?? "var(--color-chart-3)",
+          fillOpacity: appearance?.opacity,
+          ring: Boolean(appearance?.missing),
+        };
+      }
+      return {
+        kind: "rect",
+        key,
+        x: posX,
+        y: posY,
+        width,
+        height,
+        color: value == null ? "var(--color-muted)" : ramped(value),
+        hatch: value == null,
+        gap,
+        tip,
+        text,
+      };
+    },
   );
   return {
     name,
     cells: all,
-    marks,
-    tips: tips.list,
+    drawing: {
+      axes: {
+        scope: model.presetId ?? undefined,
+        fontSize: tickFont,
+        texts: axisTexts,
+      },
+      marks,
+      tips: tips.list,
+    },
     legend: matrixLegend,
   };
 }
@@ -760,7 +609,7 @@ function calendarIndex(epoch: number, zone: string): number | null {
 function calendarPlot(
   { model, focus, locale }: CanvasSpatialProps,
   name: string,
-  box: Box,
+  box: CanvasSpatialBox,
 ): SpatialScene | null {
   const time = model.roles.date?.[0];
   const value = model.roles.value?.[0];
@@ -840,72 +689,69 @@ function calendarPlot(
     const column = Math.floor((index + dayOffset) / 7);
     return [{ day, column, text: monthName.format(date) }];
   });
-  const marks = (
-    <>
-      <g fill={SVG_AXIS_FILL} fontSize={SVG_AXIS_FONT}>
-        {[0, 2, 4].map((day) => (
-          <text
-            key={day}
-            x={originX - 6}
-            y={originY + (day + 0.5) * cellSize + 4}
-            textAnchor="end"
-          >
-            {weekday.format(WEEK_ORIGIN + day * DAY)}
-          </text>
-        ))}
-        {months
-          .filter(
-            ({ column }, i, list) =>
-              i === 0 || column - (list[i - 1]?.column ?? 0) >= 3,
-          )
-          .map(({ day, column, text }) => (
-            <text key={day} x={originX + column * cellSize} y={originY - 5}>
-              {text}
-            </text>
-          ))}
-      </g>
-      {days.map((day, index) => {
-        const found = rows.get(day);
-        const position = index + dayOffset;
-        const text = `${nameDate.format(day * DAY)}: ${found?.exact ?? "—"}`;
-        return (
-          <LayoutRect
-            key={day}
-            x={originX + Math.floor(position / 7) * cellSize}
-            y={originY + (position % 7) * cellSize}
-            width={cellSize}
-            height={cellSize}
-            gap={2}
-            color={
-              found?.value == null
-                ? "var(--color-muted)"
-                : svgHeatColor(coordinate(stats, found.value))
-            }
-            hatch={found?.value == null}
-            tip={tips.add({
-              title: nameDate.format(day * DAY),
-              rows: [{ label: value.column.label, value: found?.exact ?? "—" }],
-            })}
-            text={text}
-          />
-        );
-      })}
-    </>
+  const axisTexts: CanvasSpatialText[] = [
+    ...[0, 2, 4].map((day) => ({
+      key: `day:${day}`,
+      x: originX - 6,
+      y: originY + (day + 0.5) * cellSize + 4,
+      anchor: "end" as const,
+      text: weekday.format(WEEK_ORIGIN + day * DAY),
+    })),
+    ...months
+      .filter(
+        ({ column }, i, list) =>
+          i === 0 || column - (list[i - 1]?.column ?? 0) >= 3,
+      )
+      .map(({ day, column, text }) => ({
+        key: `month:${day}`,
+        x: originX + column * cellSize,
+        y: originY - 5,
+        text,
+      })),
+  ];
+  const marks: CanvasSpatialMark[] = days.map(
+    (day, index): CanvasSpatialMark => {
+      const found = rows.get(day);
+      const position = index + dayOffset;
+      const text = `${nameDate.format(day * DAY)}: ${found?.exact ?? "—"}`;
+      return {
+        kind: "rect",
+        key: String(day),
+        x: originX + Math.floor(position / 7) * cellSize,
+        y: originY + (position % 7) * cellSize,
+        width: cellSize,
+        height: cellSize,
+        gap: 2,
+        color:
+          found?.value == null
+            ? "var(--color-muted)"
+            : svgHeatColor(coordinate(stats, found.value)),
+        hatch: found?.value == null,
+        tip: tips.add({
+          title: nameDate.format(day * DAY),
+          rows: [{ label: value.column.label, value: found?.exact ?? "—" }],
+        }),
+        text,
+      };
+    },
   );
   return {
     name: shownLabel,
     cells: [...rows.values()],
-    marks,
-    tips: tips.list,
+    drawing: {
+      axes: { fontSize: SVG_AXIS_FONT, texts: axisTexts },
+      marks,
+      tips: tips.list,
+    },
     legend:
-      stats.length > 0 ? (
-        <div className={SVG_LEGEND_CLASS} aria-label={value.column.label}>
-          <span className="inline-flex items-center gap-1.5">
-            <span>{value.column.label}</span>
-            {ramp(number.format(low), number.format(high))}
-          </span>
-        </div>
-      ) : undefined,
+      stats.length > 0
+        ? {
+            kind: "ramp",
+            label: value.column.label,
+            plain: true,
+            ramp: { min: number.format(low), max: number.format(high) },
+          }
+        : undefined,
   };
 }
 
@@ -945,7 +791,7 @@ function weightedRows(
 function wafflePlot(
   props: CanvasSpatialProps,
   name: string,
-  box: Box,
+  box: CanvasSpatialBox,
 ): SpatialScene | null {
   const { model, locale, focus } = props;
   const weight = model.roles.weight?.[0];
@@ -1015,29 +861,29 @@ function wafflePlot(
   return {
     name,
     cells: rows,
-    tips: tips.list,
-    marks: fill.map((item, index) => (
-      <LayoutRect
-        key={index}
-        x={marginX + (index % cols) * length}
-        y={marginY + Math.floor(index / cols) * length}
-        width={length}
-        height={length}
-        gap={Math.min(2, length / 5)}
-        color={layerColor(item.keyParts)}
-        tip={tipFor.get(item.key)}
-        text={`${item.label}: ${item.exact}`}
-      />
-    )),
-    legend: (
-      <SvgLegend
-        items={rows.slice(0, focus ? 20 : 6).map((row) => ({
-          key: row.key,
-          label: row.label,
-          color: layerColor(row.keyParts),
-        }))}
-      />
-    ),
+    drawing: {
+      tips: tips.list,
+      marks: fill.map((item, index): CanvasSpatialMark => ({
+        kind: "rect",
+        key: String(index),
+        x: marginX + (index % cols) * length,
+        y: marginY + Math.floor(index / cols) * length,
+        width: length,
+        height: length,
+        gap: Math.min(2, length / 5),
+        color: layerColor(item.keyParts),
+        tip: tipFor.get(item.key),
+        text: `${item.label}: ${item.exact}`,
+      })),
+    },
+    legend: {
+      kind: "items",
+      items: rows.slice(0, focus ? 20 : 6).map((row) => ({
+        key: row.key,
+        label: row.label,
+        color: layerColor(row.keyParts),
+      })),
+    },
   };
 }
 
@@ -1121,47 +967,10 @@ function previousNodes(
   };
 }
 
-/** Name and value printed inside a block when it has room, like a V1 card list. */
-function BlockLabel({
-  x,
-  y,
-  width,
-  height,
-  name,
-  value,
-}: {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-  readonly name: string;
-  readonly value: string;
-}) {
-  if (width < 36 || height < 18) return null;
-  const budget = width - 10;
-  return (
-    <text
-      aria-hidden="true"
-      x={x + 5}
-      y={y + 14}
-      fill={TEXT_ON_MARK}
-      fontSize={SVG_AXIS_FONT}
-      pointerEvents="none"
-    >
-      <tspan fontWeight={500}>{svgFit(name, budget)}</tspan>
-      {height >= 34 ? (
-        <tspan x={x + 5} dy={14} fillOpacity={0.85} className="font-mono">
-          {svgFit(value, budget)}
-        </tspan>
-      ) : null}
-    </text>
-  );
-}
-
 function hierarchyPlot(
   props: CanvasSpatialProps,
   name: string,
-  box: Box,
+  box: CanvasSpatialBox,
 ): SpatialScene | null {
   const { model, locale, focus } = props;
   const fields =
@@ -1184,8 +993,8 @@ function hierarchyPlot(
   );
   const tree = treeOf(rows);
   if (!(tree.sum > 0) || !Number.isFinite(tree.sum)) return null;
-  const marks: ReactNode[] = [];
-  const labels: ReactNode[] = [];
+  const marks: CanvasSpatialMark[] = [];
+  const labels: CanvasSpatialMark[] = [];
   const kind = model.presetId ?? "treemap";
   const depthLimit = Math.max(1, dimensions.length);
   const scope = dimensions[0]?.column.dimensionIdentity ?? "hierarchy";
@@ -1253,30 +1062,28 @@ function hierarchyPlot(
           width * fraction,
           rowHeight,
         ] as const;
-        marks.push(
-          <LayoutRect
-            key={item.key}
-            x={at[0]}
-            y={at[1]}
-            width={at[2]}
-            height={at[3]}
-            color={color}
-            gap={2}
-            tip={tip}
-            text={text}
-          />,
-        );
-        labels.push(
-          <BlockLabel
-            key={item.key}
-            x={at[0]}
-            y={at[1]}
-            width={at[2]}
-            height={at[3]}
-            name={item.label}
-            value={shown}
-          />,
-        );
+        marks.push({
+          kind: "rect",
+          key: item.key,
+          x: at[0],
+          y: at[1],
+          width: at[2],
+          height: at[3],
+          color,
+          gap: 2,
+          tip,
+          text,
+        });
+        labels.push({
+          kind: "label",
+          key: item.key,
+          x: at[0],
+          y: at[1],
+          width: at[2],
+          height: at[3],
+          name: item.label,
+          value: shown,
+        });
         draw(
           item,
           depth + 1,
@@ -1293,37 +1100,35 @@ function hierarchyPlot(
           ? ([x + width * portion, y, width * fraction, height] as const)
           : ([x, y + height * portion, width, height * fraction] as const);
         if (item.children.size === 0) {
-          marks.push(
-            <LayoutRect
-              key={item.key}
-              x={next[0]}
-              y={next[1]}
-              width={next[2]}
-              height={next[3]}
-              color={
-                appearance?.color ??
-                (kind === "mosaic"
-                  ? leafColor(item.path.slice(-1)).color
-                  : topColor(item.path.slice(0, 1)).color)
-              }
-              appearance={appearance}
-              hatch={appearance?.missing}
-              gap={2}
-              tip={tip}
-              text={text}
-            />,
-          );
-          labels.push(
-            <BlockLabel
-              key={item.key}
-              x={next[0]}
-              y={next[1]}
-              width={next[2]}
-              height={next[3]}
-              name={item.label}
-              value={shown}
-            />,
-          );
+          marks.push({
+            kind: "rect",
+            key: item.key,
+            x: next[0],
+            y: next[1],
+            width: next[2],
+            height: next[3],
+            color:
+              appearance?.color ??
+              (kind === "mosaic"
+                ? leafColor(item.path.slice(-1)).color
+                : topColor(item.path.slice(0, 1)).color),
+            opacity: appearance?.opacity,
+            pattern: appearance?.pattern,
+            hatch: appearance?.missing,
+            gap: 2,
+            tip,
+            text,
+          });
+          labels.push({
+            kind: "label",
+            key: item.key,
+            x: next[0],
+            y: next[1],
+            width: next[2],
+            height: next[3],
+            name: item.label,
+            value: shown,
+          });
         }
         draw(item, depth + 1, ...next, a, b);
       }
@@ -1351,23 +1156,19 @@ function hierarchyPlot(
   return {
     name,
     cells: rows,
-    tips: tips.list,
-    marks: (
-      <>
-        {marks}
-        {labels}
-      </>
-    ),
+    drawing: {
+      tips: tips.list,
+      marks: [...marks, ...labels],
+    },
     // The mosaic colours its columns by the first level too, so it keeps the
     // legend as well; its cells carry values, not names.
-    legend: [...tree.children.values()].some(
-      (item) => item.children.size > 0,
-    ) ? (
-      <SvgLegend
-        items={legendItems}
-        attributes={{ "data-canvas-hierarchy-legend": kind }}
-      />
-    ) : undefined,
+    legend: [...tree.children.values()].some((item) => item.children.size > 0)
+      ? {
+          kind: "items",
+          items: legendItems,
+          attributes: { "data-canvas-hierarchy-legend": kind },
+        }
+      : undefined,
   };
 }
 
@@ -1472,14 +1273,14 @@ export function canvasHierarchyScene(
     depth: Math.max(1, dimensions.length),
     // The sunburst's hole carries the change of the whole.
     center:
-      kind === "sunburst" && previous && priorTotal
-        ? {
-            change: (tree.sum - priorTotal) / Math.abs(priorTotal),
-            polarity: previous.polarity,
-            label:
-              `${props.messages.dashboardHeader?.previousPeriod ?? ""} ${number.format(priorTotal)}`.trim(),
-          }
-        : undefined,
+      kind === "sunburst" && previous && priorTotal ? (
+        <CanvasChangeBadge
+          change={(tree.sum - priorTotal) / Math.abs(priorTotal)}
+          polarity={previous.polarity}
+          label={`${props.messages.dashboardHeader?.previousPeriod ?? ""} ${number.format(priorTotal)}`.trim()}
+          small
+        />
+      ) : undefined,
     legend:
       kind === "sunburst" || nested
         ? tops.slice(0, focus ? 20 : 5).map((item) => ({
@@ -1492,11 +1293,23 @@ export function canvasHierarchyScene(
   };
 }
 
+/** The host's plain text for a plot that cannot be drawn. */
+function Unsupported() {
+  return (
+    <p className="p-3 text-sm text-muted-foreground" role="status">
+      —
+    </p>
+  );
+}
+
+/**
+ * Matrix, calendar, waffle and icicle / mosaic plots as a product-ui scene.
+ * What does not depend on the box (cells, legend) comes from the design-size
+ * build; `layout` rebuilds the marks for the measured box.
+ */
 function SpatialHost(props: CanvasSpatialProps & { readonly name: string }) {
-  const { ref, box } = useSvgBox(DESIGN);
-  const motion = useSvgMotion();
   const { model, name, focus } = props;
-  const scene =
+  const build = (box: CanvasSpatialBox) =>
     model.presetId === "waffle"
       ? wafflePlot(props, name, box)
       : model.family === "calendar"
@@ -1504,38 +1317,18 @@ function SpatialHost(props: CanvasSpatialProps & { readonly name: string }) {
         : model.family === "hierarchy"
           ? hierarchyPlot(props, name, box)
           : matrixPlot(props, name, box);
-  if (!scene)
-    return (
-      <p className="p-3 text-sm text-muted-foreground" role="status">
-        —
-      </p>
-    );
+  const first = build(DESIGN);
+  if (!first) return <Unsupported />;
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col px-2 pb-2">
-      <SvgTooltipLayer tips={scene.tips} className="min-h-0 flex-1">
-        <div ref={ref} className="absolute inset-0">
-          <svg
-            role="img"
-            aria-label={scene.name}
-            viewBox={`0 0 ${box.width} ${box.height}`}
-            width="100%"
-            height="100%"
-            className="block"
-          >
-            <g>
-              <SvgFadeIn active={motion} />
-              {scene.marks}
-            </g>
-          </svg>
-        </div>
-      </SvgTooltipLayer>
-      {scene.legend}
-      <AccessibleTable
-        title={scene.name}
-        rows={scene.cells}
-        limit={focus ? 1000 : 20}
-      />
-    </div>
+    <CanvasSpatialChart
+      scene={{
+        name: first.name,
+        cells: first.cells,
+        legend: first.legend,
+        layout: (box) => (build(box) ?? first).drawing,
+      }}
+      tableLimit={focus ? 1000 : 20}
+    />
   );
 }
 
@@ -1550,16 +1343,11 @@ export function CanvasSpatialPlot(props: CanvasSpatialProps) {
 
 function HierarchyHost(props: CanvasSpatialProps & { readonly name: string }) {
   const scene = useMemo(() => canvasHierarchyScene(props), [props]);
-  if (!scene)
-    return (
-      <p className="p-3 text-sm text-muted-foreground" role="status">
-        —
-      </p>
-    );
+  if (!scene) return <Unsupported />;
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <CanvasHierarchyPlot scene={scene} />
-      <AccessibleTable
+      <CanvasAccessibleTable
         title={props.name}
         rows={scene.cells}
         limit={props.focus ? 1000 : 20}
