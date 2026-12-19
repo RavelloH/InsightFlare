@@ -1,34 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@insightflare/ui/alert-dialog";
-import { AutoTransition } from "@insightflare/ui/auto-transition";
+import { useMemo, useState } from "react";
 import { Button } from "@insightflare/ui/button";
-import { Disclosure } from "@insightflare/ui/disclosure";
-import { Input } from "@insightflare/ui/input";
-import { Label } from "@insightflare/ui/label";
 import {
   RiAddLine,
-  RiAlertLine,
-  RiArrowGoBackLine,
-  RiArrowGoForwardLine,
   RiBarChartBoxLine,
   RiCheckLine,
   RiCloseLine,
-  RiRefreshLine,
 } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
 import type { DatasetColumn } from "@/lib/analytics/dataset";
 import type { CanvasCardSelection } from "@/lib/custom-dashboards/client/api";
-import { canvasCardReadIdentity } from "@/lib/custom-dashboards/contract/canvas-http";
 import {
   type DashboardCardV2,
   dashboardCardV2Schema,
@@ -47,7 +28,6 @@ import {
 import {
   canvasCardSizes,
   projectLegacyCanvasCard,
-  putCanvasCard,
 } from "@/lib/custom-dashboards/editor/canvas-draft";
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
 import {
@@ -61,7 +41,6 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
-import { useCanvasCardData } from "./canvas-card";
 import {
   legacyCanvasDefaultTitle,
   legacyCanvasSourceLabels,
@@ -79,12 +58,7 @@ import {
   type DiagnosticRead,
   type HintAction,
 } from "./canvas-editor-diagnostics";
-import {
-  type Copy,
-  FieldMapping,
-  PreviewHints,
-  SizeChoice,
-} from "./canvas-editor-fields";
+import { type Copy, FieldMapping, PreviewHints } from "./canvas-editor-fields";
 import {
   type EditorIssue,
   EditorIssueList,
@@ -101,39 +75,38 @@ import {
   type RecipeFact,
   removeCanvasDataset,
 } from "./canvas-editor-model";
-import { Growing, Reveal, Row } from "./canvas-editor-motion";
 import {
   preferredSite,
   recommendedPresets,
   suggestedTitle,
 } from "./canvas-editor-parts";
 import {
+  EditorPreviewPane,
+  EditorSizeChoice,
+  useCanvasEditorPreview,
+} from "./canvas-editor-preview";
+import {
   hasCanvasScaffold,
   scaffoldCanvasCard,
 } from "./canvas-editor-scaffold";
-import { FieldDisplay } from "./canvas-field-display";
-import { projectCanvasPresentation } from "./canvas-legacy-history";
+import {
+  BasicsSection,
+  DataSection,
+  DiscardChangesDialog,
+  EditorHistoryBar,
+  editorSectionOf,
+  focusEditorSection,
+  StyleSections,
+  useEditorShortcuts,
+} from "./canvas-editor-sections";
 import { CanvasQueryEditor } from "./canvas-query-editor";
 import type { CanvasReadHost } from "./canvas-read-host";
-import { CanvasRender } from "./canvas-render";
-import { CanvasTransformControls } from "./canvas-transform-controls";
-import {
-  CanvasPresetControls,
-  CanvasSpecControls,
-  makeCanvasSpec,
-} from "./canvas-visual-controls";
-import {
-  CardEditorFrame,
-  CardEditorPreview,
-  FormSection,
-} from "./card-editor-frame";
+import { CardEditorFrame } from "./card-editor-frame";
 import type { SourceCatalog } from "./source-catalog";
 import { useEditorHistory } from "./use-editor-history";
 
 export { changeCanvasPreset, makeCanvasQuery } from "./canvas-editor-model";
-
-/** How long the preview waits after the last edit before reading again. */
-export const CANVAS_PREVIEW_DELAY_MS = 450;
+export { CANVAS_PREVIEW_DELAY_MS } from "./canvas-editor-preview";
 
 export function CanvasEditorDialog({
   open,
@@ -212,10 +185,6 @@ export function CanvasEditorDialog({
       : (sizes[0] ?? "cube");
   });
   const [openedSize] = useState(size);
-  const [preview, setPreview] = useState<{
-    config: DashboardConfigV2;
-    card: DashboardCardV2;
-  } | null>(null);
   // Problems from the last press of Done. They stay up only while the card
   // and size are the ones that were checked; `attempt` refocuses the list.
   const [submitted, setSubmitted] = useState<{
@@ -224,32 +193,28 @@ export function CanvasEditorDialog({
     issues: readonly EditorIssue[];
     attempt: number;
   } | null>(null);
-  // True while the latest edit does not validate; the preview then keeps the
-  // last version that did.
-  const [previewIssue, setPreviewIssue] = useState(false);
-  const previewStarted = useRef(false);
-  // The layout is only context for the read; its identity must not restart
-  // the pause after every parent render.
-  const layout = useRef({ config, columns });
-  layout.current = { config, columns };
 
   const currentPreset =
     card.visualization.mode === "preset"
       ? card.visualization.presetId
       : card.visualization.presetHint;
   const allowed = canvasCardSizes(card);
-  const read = useCanvasCardData({
+  const legacyCard = useMemo(() => projectLegacyCanvasCard(card), [card]);
+  const legacy = Boolean(legacyCard);
+  const shown = useCanvasEditorPreview({
+    open,
+    card,
+    size,
+    config,
+    columns,
     host,
-    card: preview?.card ?? card,
     selection,
-    draftConfig: preview?.config,
-    enabled: Boolean(preview && open),
-    forcePreview: true,
+    locale,
+    legacy,
+    copy,
   });
-  const changedPreview = Boolean(
-    preview &&
-    canvasCardReadIdentity(preview.card) !== canvasCardReadIdentity(card),
-  );
+  const { read } = shown;
+  const changedPreview = shown.changed;
   // Fields come from the card's static schema (the same column builders the
   // read uses), so they are known before any read and follow every edit at
   // once; a pivot's data-named columns join when its read arrives.
@@ -379,36 +344,6 @@ export function CanvasEditorDialog({
     });
   };
 
-  // The preview follows the form: a short pause after the last edit, then the
-  // card reads again. The first preview after opening starts at once.
-  useEffect(() => {
-    if (!open) {
-      previewStarted.current = false;
-      return;
-    }
-    const timer = window.setTimeout(
-      () => {
-        previewStarted.current = true;
-        const result = dashboardCardV2Schema.safeParse(card);
-        if (!result.success) return setPreviewIssue(true);
-        setPreviewIssue(false);
-        setPreview({
-          config: putCanvasCard(
-            layout.current.config,
-            result.data,
-            size,
-            layout.current.columns,
-          ),
-          card: result.data,
-        });
-      },
-      previewStarted.current ? CANVAS_PREVIEW_DELAY_MS : 0,
-    );
-    return () => window.clearTimeout(timer);
-  }, [open, card, size]);
-
-  const legacyCard = useMemo(() => projectLegacyCanvasCard(card), [card]);
-  const legacy = Boolean(legacyCard);
   const legacySourceLabels = useMemo(
     () =>
       legacyCanvasSourceLabels(card, legacyCard, catalog.label, {
@@ -422,43 +357,6 @@ export function CanvasEditorDialog({
     [datasets],
   );
   const canApply = allowed.includes(size);
-  // Until a changed query reads again, the preview keeps showing the version
-  // its data belongs to; style and mapping edits show at once.
-  const previewCard = changedPreview && preview ? preview.card : card;
-  const previewChart = useMemo(
-    () =>
-      projectCanvasPresentation(
-        previewCard,
-        relabelCanvasDatasets(previewCard, read.data?.datasets ?? [], locale),
-        relabelCanvasDatasets(
-          previewCard,
-          read.data?.referenceDatasets ?? [],
-          locale,
-        ),
-        read.data?.legacyTrendDatasets ?? [],
-        read.data?.legacyReferenceTrendDatasets ?? [],
-        legacy,
-      ),
-    [previewCard, read.data, legacy, locale],
-  );
-  const previewPending =
-    changedPreview || (read.isFetching && Boolean(read.data));
-  const previewStatus = !previewCard.queries.length
-    ? "ready"
-    : read.isError
-      ? "error"
-      : !read.data
-        ? "loading"
-        : read.data.status === "unavailable"
-          ? "unavailable"
-          : "ready";
-  const previewNote = read.data?.queries.some(
-    (query) =>
-      query.status === "partial" &&
-      query.referenceReason === "query_budget_exceeded",
-  )
-    ? copy("referenceBudgetNote")
-    : undefined;
   // Failed queries are explained by the hints; only calculations remain here.
   const dataIssues = read.data
     ? readIssues({ ...read.data, queries: [] }, labelOf, locale)
@@ -484,8 +382,8 @@ export function CanvasEditorDialog({
     preset: currentPreset ? getCanvasPreset(currentPreset) : undefined,
     read: read.data as DiagnosticRead | undefined,
     readFailed: read.isError,
-    pending: previewPending,
-    stale: previewIssue || cardIssue,
+    pending: shown.pending,
+    stale: shown.invalid || cardIssue,
     visual: compiledVisual.ok
       ? []
       : visualIssues(compiledVisual.issues, locale).map((issue, index) => ({
@@ -534,33 +432,9 @@ export function CanvasEditorDialog({
   );
   /** Brings the control a problem is about into view and focus. */
   const locate = (path: readonly PropertyKey[]) => {
-    const at = path[0] === "visualization" ? path.slice(1) : path;
-    const section =
-      at[0] === "queries"
-        ? at[1] === 0
-          ? "data"
-          : "pipeline"
-        : at[0] === "transforms"
-          ? "pipeline"
-          : at[0] === "bindings" || at[0] === "layers"
-            ? "mapping"
-            : at[0] === "options" || at[0] === "overrides"
-              ? "style"
-              : at[0] === "size"
-                ? "size"
-                : "basics";
+    const section = editorSectionOf(path);
     if (section === "pipeline") setPipelineOpen(true);
-    window.requestAnimationFrame(() => {
-      const target = document.querySelector<HTMLElement>(
-        `[data-editor-section="${section}"]`,
-      );
-      target?.scrollIntoView?.({ block: "start", behavior: "smooth" });
-      target
-        ?.querySelector<HTMLElement>(
-          "input, textarea, button[role=combobox], [role=radio], button",
-        )
-        ?.focus({ preventScroll: true });
-    });
+    focusEditorSection(section);
   };
   /** Removes data and what reads it, saying what went with it. */
   const removeData = (ids: readonly string[], base = card) => {
@@ -662,33 +536,7 @@ export function CanvasEditorDialog({
     if (dirty) setConfirmClose(true);
     else onOpenChange(false);
   };
-  // Ctrl/Cmd+Enter applies; Ctrl/Cmd+Z and Shift+Z (or Y) undo and redo
-  // outside text fields, which keep their own undo.
-  const submitRef = useRef(submit);
-  submitRef.current = submit;
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
-      const target = event.target as HTMLElement | null;
-      const typing = Boolean(
-        target?.closest("input, textarea, [contenteditable=true]"),
-      );
-      if (event.key === "Enter") {
-        event.preventDefault();
-        submitRef.current();
-      } else if (!typing && event.key.toLowerCase() === "z") {
-        event.preventDefault();
-        if (event.shiftKey) redo();
-        else undo();
-      } else if (!typing && event.key.toLowerCase() === "y") {
-        event.preventDefault();
-        redo();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, undo, redo]);
+  useEditorShortcuts(open, { submit, undo, redo });
   const visual = card.visualization;
   const family = currentPreset
     ? getCanvasPreset(currentPreset)?.family
@@ -710,41 +558,17 @@ export function CanvasEditorDialog({
           />
         }
         footerStart={
-          <div className="flex min-w-0 items-center gap-1">
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              disabled={!history.canUndo}
-              aria-label={copy("undo")}
-              title={`${copy("undo")} (Ctrl+Z)`}
-              onClick={() => {
-                setRemoval(null);
-                history.undo();
-              }}
-            >
-              <RiArrowGoBackLine />
-            </Button>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              disabled={!history.canRedo}
-              aria-label={copy("redo")}
-              title={`${copy("redo")} (Ctrl+Shift+Z)`}
-              onClick={history.redo}
-            >
-              <RiArrowGoForwardLine />
-            </Button>
-            {removal ? (
-              <p
-                role="status"
-                className="ml-2 min-w-0 truncate text-xs text-muted-foreground"
-              >
-                {removal}
-              </p>
-            ) : null}
-          </div>
+          <EditorHistoryBar
+            canUndo={history.canUndo}
+            canRedo={history.canRedo}
+            onUndo={() => {
+              setRemoval(null);
+              history.undo();
+            }}
+            onRedo={history.redo}
+            status={removal}
+            copy={copy}
+          />
         }
         icon={RiBarChartBoxLine}
         title={
@@ -757,87 +581,22 @@ export function CanvasEditorDialog({
         }}
         configure={
           <>
-            <FormSection title={copy("sources")} divided={false} section="data">
-              <Reveal
-                id={card.queries.length ? "has-data" : "no-data"}
-                empty={card.queries.length > 0}
-                pull="-mt-4"
-              >
-                {card.queries.length ? null : (
-                  <p className="text-xs text-muted-foreground">
-                    {currentPreset === "text"
-                      ? copy("textNeedsNoData")
-                      : copy("previewNeedsQuery")}
-                  </p>
-                )}
-              </Reveal>
-              {card.queries[0] ? renderQuery(card.queries[0], 0) : null}
-              {/* Everything past the main query: more queries and the steps
-                that combine them. Collapsed until wanted; the title says
-                what is inside. */}
-              <div data-editor-section="pipeline" className="scroll-mt-4">
-                <Disclosure
-                  title={
-                    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                      <span>{copy("pipeline")}</span>
-                      <span className="font-normal text-muted-foreground">
-                        {formatI18nTemplate(copy("pipelineSummary"), {
-                          queries: card.queries.length,
-                          steps: card.transforms.length,
-                        })}
-                      </span>
-                    </span>
-                  }
-                  open={pipelineOpen}
-                  onOpenChange={setPipelineOpen}
-                  contentClassName="grid gap-4 text-sm text-foreground"
-                >
-                  <Growing
-                    className="grid gap-4"
-                    empty={card.queries.length < 2}
-                    pull="-mt-4"
-                  >
-                    {card.queries.slice(1).map((query, index) => (
-                      <Row key={query.id} id={query.id}>
-                        {renderQuery(query, index + 1)}
-                      </Row>
-                    ))}
-                  </Growing>
-                  {site && card.queries.length < 32 ? (
-                    <div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={addQuery}
-                      >
-                        <RiAddLine data-icon="inline-start" />
-                        {copy("addQuery")}
-                      </Button>
-                    </div>
-                  ) : null}
-                  {card.queries.length ? (
-                    <div className="grid gap-3">
-                      <h4 className="text-sm font-medium">
-                        {copy("transforms")}
-                      </h4>
-                      <p className="-mt-2 text-xs text-muted-foreground">
-                        {copy("transformsHint")}
-                      </p>
-                      <CanvasTransformControls
-                        card={card}
-                        fields={fields}
-                        locale={locale}
-                        datasetLabel={labelOf}
-                        catalog={catalog}
-                        onChange={changeTransforms}
-                        onCardChange={setCard}
-                      />
-                    </div>
-                  ) : null}
-                </Disclosure>
-              </div>
-            </FormSection>
+            <DataSection
+              card={card}
+              presetId={currentPreset}
+              canAddQuery={Boolean(site)}
+              pipelineOpen={pipelineOpen}
+              onPipelineOpenChange={setPipelineOpen}
+              renderQuery={renderQuery}
+              onAddQuery={addQuery}
+              fields={fields}
+              locale={locale}
+              catalog={catalog}
+              datasetLabel={labelOf}
+              onTransformsChange={changeTransforms}
+              onCardChange={setCard}
+              copy={copy}
+            />
             {visual.mode === "preset" ? (
               <FieldMapping
                 visual={visual}
@@ -858,257 +617,72 @@ export function CanvasEditorDialog({
                 }
               />
             ) : null}
-            <Reveal
-              id={
-                visual.mode === "preset" && visual.presetId !== "text"
-                  ? visual.presetId
-                  : "no-style"
+            <StyleSections
+              visual={visual}
+              family={family}
+              fields={fields}
+              locale={locale}
+              datasetLabel={labelOf}
+              onChange={changeVisual}
+              copy={copy}
+            />
+            <BasicsSection
+              card={card}
+              titlePlaceholder={
+                (legacy ? "" : suggestedTitle(card, messages, locale)) ||
+                legacyCopy.editor.titlePlaceholder
               }
-              empty={!(visual.mode === "preset" && visual.presetId !== "text")}
-              pull="-mt-5"
-            >
-              {visual.mode === "preset" && visual.presetId !== "text" ? (
-                <FormSection title={copy("style")} section="style">
-                  <CanvasPresetControls
-                    visual={visual}
-                    locale={locale}
-                    onChange={changeVisual}
-                  />
-                  <FieldDisplay
-                    visual={visual}
-                    fields={fields}
-                    datasetLabel={labelOf}
-                    locale={locale}
-                    onChange={changeVisual}
-                  />
-                </FormSection>
-              ) : null}
-            </Reveal>
-            <Reveal
-              id={family === "cartesian" ? "layers-on" : "layers-off"}
-              empty={family !== "cartesian"}
-              pull="-mt-5"
-            >
-              {family === "cartesian" ? (
-                <Disclosure
-                  title={copy("customLayers")}
-                  defaultOpen={visual.mode === "spec"}
-                  contentClassName="grid gap-3 text-sm text-foreground"
-                >
-                  {visual.mode === "spec" ? (
-                    <>
-                      <CanvasSpecControls
-                        visual={visual}
-                        fields={fields}
-                        datasetLabel={labelOf}
-                        locale={locale}
-                        onChange={changeVisual}
-                      />
-                      <div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            changeVisual(
-                              autoBindVisual(
-                                changeCanvasPreset(
-                                  visual,
-                                  visual.presetHint ?? "line",
-                                ),
-                                fields,
-                                "all",
-                              ),
-                            )
-                          }
-                        >
-                          {copy("backToPreset")}
-                        </Button>
-                      </div>
-                    </>
-                  ) : visual.mode === "preset" ? (
-                    <>
-                      <p className="text-xs text-muted-foreground">
-                        {copy("customLayersHint")}
-                      </p>
-                      <div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            const spec = makeCanvasSpec(visual);
-                            if (spec) changeVisual(spec);
-                          }}
-                        >
-                          {copy("showType")}
-                        </Button>
-                      </div>
-                    </>
-                  ) : null}
-                </Disclosure>
-              ) : null}
-            </Reveal>
-            <FormSection
-              title={legacyCopy.editor.sectionBasics}
-              section="basics"
-            >
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Label className="grid gap-1.5">
-                  <span>{legacyCopy.editor.titleLabel}</span>
-                  <Input
-                    value={card.title}
-                    maxLength={120}
-                    placeholder={
-                      (legacy ? "" : suggestedTitle(card, messages, locale)) ||
-                      legacyCopy.editor.titlePlaceholder
-                    }
-                    onChange={(event) =>
-                      setCard({ ...card, title: event.target.value })
-                    }
-                  />
-                </Label>
-                <Label className="grid gap-1.5">
-                  <span>{copy("descriptionLabel")}</span>
-                  <Input
-                    value={card.description}
-                    maxLength={500}
-                    onChange={(event) =>
-                      setCard({ ...card, description: event.target.value })
-                    }
-                  />
-                </Label>
-              </div>
-              <Reveal
-                id={
-                  visual.mode === "preset" && visual.presetId === "text"
-                    ? "text"
-                    : "no-text"
-                }
-                empty={
-                  !(visual.mode === "preset" && visual.presetId === "text")
-                }
-                pull="-mt-4"
-              >
-                {visual.mode === "preset" && visual.presetId === "text" ? (
-                  <Label className="grid gap-1.5">
-                    <span>{copy("text")}</span>
-                    <textarea
-                      className="min-h-28 w-full min-w-0 resize-y border border-input bg-transparent px-2.5 py-2 text-sm placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none dark:bg-input/30"
-                      value={visual.options.text ?? ""}
-                      onChange={(event) =>
-                        changeVisual({
-                          ...visual,
-                          options: {
-                            ...visual.options,
-                            text: event.target.value,
-                          },
-                        })
-                      }
-                    />
-                  </Label>
-                ) : null}
-              </Reveal>
-            </FormSection>
+              labels={{
+                section: legacyCopy.editor.sectionBasics,
+                title: legacyCopy.editor.titleLabel,
+              }}
+              onCardChange={setCard}
+              copy={copy}
+            />
           </>
         }
         preview={
-          <>
-            <CardEditorPreview
-              label={legacyCopy.editor.preview}
-              meta={legacyCopy.sizes[size]}
-              action={
-                previewCard.queries.length ? (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    disabled={!preview || read.isFetching}
-                    onClick={() => void read.refetch()}
-                  >
-                    <RiRefreshLine data-icon="inline-start" />
-                    {copy("refreshData")}
-                  </Button>
-                ) : null
-              }
-              size={size}
-              dimmed={previewPending}
-              notes={
-                <>
-                  <PreviewHints
-                    hints={hints}
-                    label={messages.customDashboards.canvas.hints.listLabel}
-                    onAction={runHint}
-                  />
-                  <div data-editor-section="size" className="scroll-mt-4">
-                    <SizeChoice
-                      sizes={
-                        allowed.includes(size) ? allowed : [...allowed, size]
-                      }
-                      value={size}
-                      labels={legacyCopy.sizes}
-                      label={legacyCopy.editor.size}
-                      onChange={setSize}
-                    />
-                  </div>
-                  <Reveal
-                    id={allowed.includes(size) ? "fits" : "no-fit"}
-                    empty={allowed.includes(size)}
-                    pull="-mt-2"
-                  >
-                    {!allowed.includes(size) ? (
-                      <p className="text-xs text-muted-foreground">
-                        {copy("replaceSize")}
-                      </p>
-                    ) : null}
-                  </Reveal>
-                  <EditorIssueList
-                    issues={dataIssues}
-                    locale={locale}
-                    showDetail
-                    onLocate={locate}
-                  />
-                </>
-              }
-            >
-              <AutoTransition
-                transitionKey={
-                  previewChart.visual.mode === "preset"
-                    ? previewChart.visual.presetId
-                    : "spec"
-                }
-                initial={false}
-                duration={0.16}
-                type="fade"
-                presenceMode="wait"
-                className="h-full"
-              >
-                <CanvasRender
-                  visual={previewChart.visual}
-                  datasets={previewChart.datasets}
-                  reference={previewChart.reference}
-                  title={
-                    previewCard.title ||
-                    (legacy
-                      ? ""
-                      : suggestedTitle(previewCard, messages, locale)) ||
-                    legacyCanvasDefaultTitle(
-                      legacyCard,
-                      messages,
-                      previewChart.datasets,
-                    )
-                  }
-                  size={size}
-                  locale={locale}
-                  messages={messages}
-                  legacy={legacy}
-                  legacySourceLabels={legacySourceLabels}
-                  status={previewStatus}
-                  note={previewNote}
+          <EditorPreviewPane
+            state={shown}
+            size={size}
+            title={
+              shown.card.title ||
+              (legacy ? "" : suggestedTitle(shown.card, messages, locale)) ||
+              legacyCanvasDefaultTitle(
+                legacyCard,
+                messages,
+                shown.chart.datasets,
+              )
+            }
+            locale={locale}
+            messages={messages}
+            legacy={legacy}
+            legacySourceLabels={legacySourceLabels}
+            copy={copy}
+            notes={
+              <>
+                <PreviewHints
+                  hints={hints}
+                  label={messages.customDashboards.canvas.hints.listLabel}
+                  onAction={runHint}
                 />
-              </AutoTransition>
-            </CardEditorPreview>
-          </>
+                <EditorSizeChoice
+                  size={size}
+                  allowed={allowed}
+                  labels={legacyCopy.sizes}
+                  label={legacyCopy.editor.size}
+                  onChange={setSize}
+                  copy={copy}
+                />
+                <EditorIssueList
+                  issues={dataIssues}
+                  locale={locale}
+                  showDetail
+                  onLocate={locate}
+                />
+              </>
+            }
+          />
         }
         notice={
           submitIssues.length ? (
@@ -1143,32 +717,12 @@ export function CanvasEditorDialog({
           </>
         }
       />
-      <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle icon={RiAlertLine}>
-              {copy("discardTitle")}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {copy("discardDescription")}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>
-              <span>{copy("keepEditing")}</span>
-            </AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                setConfirmClose(false);
-                onOpenChange(false);
-              }}
-            >
-              <span>{copy("discardChanges")}</span>
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DiscardChangesDialog
+        open={confirmClose}
+        onOpenChange={setConfirmClose}
+        onDiscard={() => onOpenChange(false)}
+        copy={copy}
+      />
     </>
   );
 }
