@@ -257,13 +257,53 @@ type CollectionDecision =
       payload: TrackerClientPayload;
       scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
     };
+type CollectionPolicy = {
+  readonly blockingRules: ReturnType<typeof parseBlockingRules>;
+  readonly scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
+};
+
+type ReadCollectionPolicy = (
+  siteId: string,
+) => Promise<CollectionPolicy | null>;
+
+async function readCollectionPolicy(
+  env: Env,
+  siteId: string,
+  logger?: InvocationLogger,
+): Promise<CollectionPolicy | null> {
+  const settings = await readSiteTrackingConfig(env, siteId).catch(() => {
+    logger?.warn("collect.settings_read_failed");
+    return null;
+  });
+  if (!settings?.siteDomain) return null;
+  const blockingRules = parseBlockingRules(settings);
+  if (!blockingRules.ok) logger?.warn("collect.blocking_rules_invalid");
+  return {
+    blockingRules,
+    scriptSettings: normalizeSiteScriptSettings(settings),
+  };
+}
+
+/** Batch policies are lazy, bound to the verified site and never shared
+ * across requests. Block decisions still use each record's own context. */
+export function collectRequestPolicy(
+  env: Env,
+  siteId: string,
+  logger?: InvocationLogger,
+): ReadCollectionPolicy {
+  let policy: Promise<CollectionPolicy | null> | undefined;
+  return (requested) =>
+    requested === siteId
+      ? (policy ??= readCollectionPolicy(env, siteId, logger))
+      : Promise.resolve(null);
+}
+
 async function decideCollectionPolicy(
   request: Request,
-  env: Env,
   payload: TrackerClientPayload | null,
   requestUrl: URL,
-  logger: InvocationLogger | undefined,
   supportedKinds: ReadonlySet<TrackerPayloadKind>,
+  policyFor: ReadCollectionPolicy,
 ): Promise<CollectionDecision> {
   const origin = parseOrigin(request);
   const originHostname = parseOriginHostname(origin);
@@ -302,16 +342,8 @@ async function decideCollectionPolicy(
     };
   }
 
-  let settings = null;
-  try {
-    // `readSiteTrackingConfig` already caches KV results for 1 hour.
-    settings = await readSiteTrackingConfig(env, siteId);
-  } catch {
-    logger?.warn("collect.settings_read_failed");
-    settings = null;
-  }
-
-  if (!settings?.siteDomain) {
+  const policy = await policyFor(siteId);
+  if (!policy) {
     return {
       shouldForward: false,
       allowOrigin: origin,
@@ -337,10 +369,7 @@ async function decideCollectionPolicy(
     };
   }
 
-  const parsedBlockingRules = parseBlockingRules(settings);
-  if (!parsedBlockingRules.ok) {
-    logger?.warn("collect.blocking_rules_invalid");
-  }
+  const parsedBlockingRules = policy.blockingRules;
   const legacyDomainRules = parsedBlockingRules.fields.domains;
   if (
     legacyDomainRules.sourceVersion === 1 &&
@@ -391,7 +420,7 @@ async function decideCollectionPolicy(
     allowOrigin: origin,
     siteId,
     payload: normalizedPayloadResult.payload,
-    scriptSettings: normalizeSiteScriptSettings(settings),
+    scriptSettings: policy.scriptSettings,
   };
 }
 function normalizeForwardPayload(
@@ -529,16 +558,17 @@ export async function prepareCollectForward(
   trace: IngestTracePayload,
   logger?: InvocationLogger,
   supportedKinds: ReadonlySet<TrackerPayloadKind> = SUPPORTED_KINDS,
+  policyFor: ReadCollectionPolicy = (siteId) =>
+    readCollectionPolicy(env, siteId, logger),
 ): Promise<PreparedCollectForward> {
   const origin = parseOrigin(requestWithCf);
   const decide = () =>
     decideCollectionPolicy(
       requestWithCf,
-      env,
       payload,
       url,
-      logger,
       supportedKinds,
+      policyFor,
     );
   const decision = logger
     ? await logger.measure("collect.policy", decide)

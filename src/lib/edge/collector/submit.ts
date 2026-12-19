@@ -3,6 +3,7 @@ import { requestIp, verifyCollectToken } from "@/lib/edge/auth/collect-token";
 import {
   collectCorsHeaders,
   collectNoContent,
+  collectRequestPolicy,
   prepareCollectForward,
 } from "@/lib/edge/collector/collect";
 import { expandCustomEventData } from "@/lib/edge/ingest/custom-event-json";
@@ -262,16 +263,27 @@ async function standaloneEnvelope(
       secret,
     });
   }
-  const resolution = resolveEventName(record.name, "browser");
+  // Both destinations consume the fact returned by private preparation.
+  // The original record remains the source of immutable transport identity.
+  const eventName = client.eventName;
+  const eventData = client.eventData;
+  if (
+    !eventName ||
+    !eventData ||
+    typeof eventData !== "object" ||
+    Array.isArray(eventData)
+  )
+    throw new Error("missing_prepared_event");
+  const resolution = resolveEventName(eventName, "browser");
   if (!resolution.ok) throw new Error("unvalidated_event_name");
-  const properties = JSON.stringify(record.properties);
+  const properties = JSON.stringify(eventData);
   return {
     v: 1,
     eventId: record.recordId,
-    name: resolution.definition?.name ?? record.name,
+    name: resolution.definition?.name ?? eventName,
     systemId: resolution.systemId,
     properties,
-    nodeCount: jsonNodeCount(record.properties),
+    nodeCount: jsonNodeCount(eventData),
     payloadBytes: new TextEncoder().encode(properties).byteLength,
     occurredAt,
     receivedAt,
@@ -390,6 +402,7 @@ export async function handleSubmitRequest(
         a.index - b.index,
     );
   const stub = () => env.INGEST_DO.get(env.INGEST_DO.idFromName(siteId));
+  const policy = collectRequestPolicy(env, siteId, logger);
   for (const { record } of ordered) {
     // The captured hostname is only trusted when the browser-asserted Origin
     // agrees with it; a mismatch is dropped like any other private filter.
@@ -407,6 +420,7 @@ export async function handleSubmitRequest(
         trace,
         logger,
         SUBMIT_KINDS,
+        policy,
       );
       if (!prepared.forward) continue;
       const standalone =

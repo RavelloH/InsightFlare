@@ -545,6 +545,65 @@ describe("POST /submit private stage is invisible to the client", () => {
     expect(response.status).toBe(204);
   }
 
+  it("reads one site policy per request and checks attached and standalone context independently", async () => {
+    const attached = records()[1];
+    const standalone = {
+      ...attached,
+      recordId: "standalone-policy",
+      identity: { kind: "standalone", visitorId: "client-visitor" },
+    };
+    const onPath = (record: Rec, pathname: string, recordId: string) => ({
+      ...record,
+      context: { ...context, pathname },
+      recordId,
+    });
+    const recs = [
+      onPath(attached, "/pricing", "blocked-attached"),
+      onPath(standalone, "/pricing", "blocked-standalone"),
+      onPath(attached, "/docs", "allowed-attached"),
+      onPath(standalone, "/docs", "allowed-standalone"),
+    ];
+    readSettings
+      .mockResolvedValueOnce({ ...settings, pathBlacklist: ["/pricing"] })
+      .mockResolvedValue({ ...settings, pathBlacklist: ["/docs"] });
+
+    const first = await submit(req(await batch(recs)));
+    expect(first.status).toBe(204);
+    expect(await first.text()).toBe("");
+    expect(readSettings).toHaveBeenCalledTimes(1);
+    expect(sent().map((call) => call.url)).toEqual([
+      "https://ingest.internal/ingest",
+      "https://ingest.internal/events",
+    ]);
+    expect(sent()[0].body.client.eventId).toBe("allowed-attached");
+    expect(sent()[1].body.events[0].eventId).toBe("allowed-standalone");
+    expect(sent()[1].body.events[0].name).toBe(sent()[0].body.client.eventName);
+    expect(JSON.parse(sent()[1].body.events[0].properties)).toEqual(
+      sent()[0].body.client.eventData,
+    );
+
+    fetchMock.mockClear();
+    const second = await submit(req(await batch(recs)));
+    expect(second.status).toBe(204);
+    expect(await second.text()).toBe("");
+    expect(readSettings).toHaveBeenCalledTimes(2);
+    expect(sent()[0].body.client.eventId).toBe("blocked-attached");
+    expect(sent()[1].body.events[0].eventId).toBe("blocked-standalone");
+  });
+
+  it("does not reread a missing policy during the same batch", async () => {
+    readSettings.mockRejectedValueOnce(new Error("unavailable"));
+    const first = await submit(req(await batch()));
+    expect(first.status).toBe(204);
+    expect(await first.text()).toBe("");
+    expect(readSettings).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    expect((await submit(req(await batch()))).status).toBe(204);
+    expect(readSettings).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
   it("drops blocked paths with an identical 204", async () => {
     await silent(() =>
       readSettings.mockResolvedValue({
