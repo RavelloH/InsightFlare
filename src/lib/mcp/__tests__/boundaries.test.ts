@@ -89,7 +89,6 @@ describe("MCP boundary errors", () => {
         to: new Date(now).toISOString(),
       },
       filter: { type: "dsl", expression: 'event.name eq "news_error"' },
-      eventKey: "custom:news_error",
       page: { limit: 1 },
     };
     const run = (args: unknown) =>
