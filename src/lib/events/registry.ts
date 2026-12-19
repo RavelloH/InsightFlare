@@ -89,6 +89,44 @@ function minorAmount(
   );
 }
 
+export const NOT_FOUND_EVENT_NAME = "#404";
+export const NOT_FOUND_EVENT_ID = -102;
+
+/** Canonical, absolute local path without query, fragment or encoded data. */
+export function isObservationPath(path: unknown): path is string {
+  return (
+    typeof path === "string" &&
+    path.length <= 512 &&
+    path === path.trim() &&
+    /^\/(?:[A-Za-z0-9._~:-]+\/)*[A-Za-z0-9._~:-]*$/u.test(path) &&
+    !path.split("/").some((part) => part === "." || part === "..")
+  );
+}
+
+function notFoundProperties(properties: Record<string, unknown>): boolean {
+  const { status, detection, requestedPath } = properties;
+  if (
+    !Object.keys(properties).every(
+      (key) =>
+        key === "status" || key === "detection" || key === "requestedPath",
+    )
+  )
+    return false;
+  return (
+    Object.hasOwn(properties, "status") &&
+    status === 404 &&
+    Object.hasOwn(properties, "detection") &&
+    (detection === "http_status" ||
+      detection === "router" ||
+      detection === "marker" ||
+      detection === "configured_path") &&
+    (!Object.hasOwn(properties, "requestedPath") ||
+      ((detection === "router" || detection === "marker") &&
+        isObservationPath(requestedPath) &&
+        requestedPath.length <= 500))
+  );
+}
+
 export const OUTBOUND_EVENT_NAME = "#outbound_click";
 export const OUTBOUND_EVENT_ID = -100;
 
@@ -123,6 +161,14 @@ export const SYSTEM_EVENTS = [
     allowedSources: ["browser", "server"],
     schemaVersion: 1,
     validate: outboundProperties,
+  },
+  {
+    name: NOT_FOUND_EVENT_NAME,
+    id: NOT_FOUND_EVENT_ID,
+    kind: "observation",
+    allowedSources: ["browser"],
+    schemaVersion: 1,
+    validate: notFoundProperties,
   },
   {
     name: "@purchase",

@@ -3,7 +3,11 @@
  * Zod or package-runtime dependency. This does not authorize collection.
  * The authoritative server validates each public /submit batch atomically.
  */
-import { resolveEventName } from "./registry";
+import {
+  isObservationPath,
+  NOT_FOUND_EVENT_NAME,
+  resolveEventName,
+} from "./registry";
 
 export const COLLECT_BATCH_VERSION = 1 as const;
 export const COLLECT_BATCH_LIMITS = {
@@ -439,6 +443,13 @@ export function validateCollectBatchV1(
         )
           issue("properties", "invalid_properties");
       }
+      if (
+        r.name === NOT_FOUND_EVENT_NAME &&
+        (!object(r.context) ||
+          !only(r.context, ["hostname", "pathname"]) ||
+          !isObservationPath(r.context.pathname))
+      )
+        issue("context");
       if (!identity(r.identity)) issue("identity");
       return;
     }

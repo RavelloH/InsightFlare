@@ -27,6 +27,7 @@ import type {
 } from "@/lib/edge/types";
 import type { TrackerPayloadKind } from "@/lib/edge/types";
 import { jsonCloneRecord } from "@/lib/edge/utils";
+import { NOT_FOUND_EVENT_NAME } from "@/lib/events/registry";
 import { assertContentSize, BODY_SIZE_LIMITS } from "@/lib/form-helpers";
 import { jsonResponse } from "@/lib/response";
 import {
@@ -261,6 +262,7 @@ type CollectionDecision =
       scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
     };
 type CollectionPolicy = {
+  readonly notFoundEnabled: boolean;
   readonly blockingRules: ReturnType<typeof parseBlockingRules>;
   readonly scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
 };
@@ -284,6 +286,7 @@ async function readCollectionPolicy(
   return {
     blockingRules,
     scriptSettings: normalizeSiteScriptSettings(settings),
+    notFoundEnabled: Boolean(settings.trackerFeatures?.notFound),
   };
 }
 
@@ -307,6 +310,7 @@ async function decideCollectionPolicy(
   requestUrl: URL,
   supportedKinds: ReadonlySet<TrackerPayloadKind>,
   policyFor: ReadCollectionPolicy,
+  source: IngestTracePayload["source"],
 ): Promise<CollectionDecision> {
   const origin = parseOrigin(request);
   const originHostname = parseOriginHostname(origin);
@@ -372,6 +376,25 @@ async function decideCollectionPolicy(
     };
   }
 
+  const candidate = normalizedPayloadResult.payload;
+  const isNotFound =
+    kind === "custom_event" && candidate.eventName === NOT_FOUND_EVENT_NAME;
+  if (
+    isNotFound &&
+    (source !== "submit" ||
+      !policy.notFoundEnabled ||
+      request.headers.get("sec-gpc") === "1" ||
+      request.headers.get("dnt") === "1")
+  ) {
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  }
+
   const parsedBlockingRules = policy.blockingRules;
   const legacyDomainRules = parsedBlockingRules.fields.domains;
   if (
@@ -390,16 +413,28 @@ async function decideCollectionPolicy(
       detail: { origin, originHostname },
     };
   }
-  const blocking = matchBlockingRules(
-    parsedBlockingRules,
-    blockingContext(
-      request,
-      payload,
-      normalizedPayloadResult.payload,
-      originHostname,
-      kind,
-    ),
+  const requestContext = blockingContext(
+    request,
+    payload,
+    candidate,
+    originHostname,
+    kind,
   );
+  const eventData = candidate.eventData;
+  const alternatePath =
+    isNotFound &&
+    eventData !== null &&
+    typeof eventData === "object" &&
+    "requestedPath" in eventData
+      ? eventData.requestedPath
+      : undefined;
+  let blocking = matchBlockingRules(parsedBlockingRules, requestContext);
+  if (blocking.allowed && typeof alternatePath === "string") {
+    blocking = matchBlockingRules(parsedBlockingRules, {
+      ...requestContext,
+      pathname: alternatePath,
+    });
+  }
   if (!blocking.allowed) {
     const firstBlock = blocking.blockedBy[0];
     return {
@@ -586,6 +621,7 @@ export async function prepareCollectForward(
       url,
       supportedKinds,
       policyFor,
+      trace.source,
     );
   const decision = logger
     ? await logger.measure("collect.policy", decide)

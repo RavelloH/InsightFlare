@@ -11,6 +11,7 @@ import type * as SiteSettingsStoreModule from "@/lib/edge/sites/settings-store";
 import { readSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
 import { COLLECT_BATCH_LIMITS } from "@/lib/events/collect-batch-v1";
 import type { SiteTrackingConfig } from "@/lib/site-settings";
+import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@/lib/tracker-settings";
 
 vi.mock("@/lib/edge/sites/settings-store", async () => {
   const actual = await vi.importActual<typeof SiteSettingsStoreModule>(
@@ -547,6 +548,72 @@ describe("POST /submit private stage is invisible to the client", () => {
     expect(await response.text()).toBe(baselineBody);
     expect(response.status).toBe(204);
   }
+
+  it("accepts only minimal registered 404 observations for an opted-in site", async () => {
+    const marker = {
+      ...records()[1],
+      name: "#404",
+      properties: {
+        status: 404,
+        detection: "router",
+        requestedPath: "/docs/moved",
+      },
+    };
+    const enabled = {
+      ...settings,
+      trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, notFound: true },
+    };
+    const send = async (record: Rec, headers?: Record<string, string>) =>
+      submit(req(await batch([record]), { headers }));
+    // As with other private policy, disabled and opt-out both stay empty 204.
+    expect((await send(marker)).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue(enabled);
+    expect((await send(marker, { "sec-gpc": "1" })).status).toBe(204);
+    expect((await send(marker, { dnt: "1" })).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue({
+      ...enabled,
+      pathBlacklist: ["/docs/moved"],
+    });
+    expect((await send(marker)).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue(enabled);
+    await expectPublic(
+      await send({
+        ...marker,
+        context: { ...context, title: "private title" },
+      }),
+      422,
+      "invalid_records",
+    );
+    await expectPublic(
+      await send({
+        ...marker,
+        properties: { ...marker.properties, privateValue: "hidden" },
+      }),
+      422,
+      "invalid_records",
+    );
+    expect((await send(marker)).status).toBe(204);
+    const direct = {
+      ...marker,
+      recordId: "no-parent",
+      identity: { kind: "standalone" },
+    };
+    expect((await send(direct)).status).toBe(204);
+    expect(sent().map((call) => call.url)).toEqual([
+      "https://ingest.internal/ingest",
+      "https://ingest.internal/events",
+    ]);
+    expect(sent()[0].body.client.eventName).toBe("#404");
+    expect(sent()[1].body.events[0]).toMatchObject({
+      name: "#404",
+      systemId: -102,
+      source: "browser",
+      visitId: null,
+    });
+  });
 
   it("writes transport-only diagnostics for admitted and blocked event records", async () => {
     const source = records()[1];

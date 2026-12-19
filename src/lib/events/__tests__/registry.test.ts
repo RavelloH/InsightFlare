@@ -169,6 +169,40 @@ describe("system event registry", () => {
     expect(businessKeyPath(-100, registry)).toBeNull();
   });
 
+  it("resolves 404 only for the browser ingress, with a closed observation schema", () => {
+    const resolution = resolveEventName("#404", "browser");
+    expect(resolution).toMatchObject({ ok: true, systemId: -102 });
+    expect(resolveEventName("#404", "server")).toEqual({
+      ok: false,
+      error: "system_event_source_forbidden",
+    });
+    if (!resolution.ok || !resolution.definition)
+      throw Error("404 definition missing");
+    const validate = (properties: Record<string, unknown>) =>
+      resolution.definition!.validate(properties, () => undefined);
+    expect(
+      validate({ status: 404, detection: "marker", requestedPath: "/missing" }),
+    ).toBe(true);
+    expect(
+      validate({
+        status: 404,
+        detection: "configured_path",
+        requestedPath: "/invented",
+      }),
+    ).toBe(false);
+    expect(
+      validate({
+        status: 404,
+        detection: "router",
+        requestedPath: "/docs?token=secret",
+      }),
+    ).toBe(false);
+    expect(
+      validate({ status: 404, detection: "router", field: "not-declared" }),
+    ).toBe(false);
+    expect(validate({ status: 200, detection: "router" })).toBe(false);
+  });
+
   it("describes registered events for catalogs and SDKs", () => {
     expect(describeSystemEvents()).toEqual([
       {
@@ -176,6 +210,14 @@ describe("system event registry", () => {
         id: -100,
         kind: "observation",
         allowedSources: ["browser", "server"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      },
+      {
+        name: "#404",
+        id: -102,
+        kind: "observation",
+        allowedSources: ["browser"],
         schemaVersion: 1,
         writeScope: "events:write",
       },

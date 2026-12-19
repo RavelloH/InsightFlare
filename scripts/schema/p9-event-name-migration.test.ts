@@ -49,6 +49,40 @@ describe("P9 general negative event identity migration", () => {
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 
+  it("adds a browser 404 identity without rewriting any existing event facts", () => {
+    using db = fixture();
+    db.exec(migration);
+    const before = db.prepare("SELECT * FROM events ORDER BY event_pk").all();
+    const seed = readFileSync(
+      new URL(
+        "../../migrations/0064_seed_not_found_observation.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    db.exec(seed);
+    expect(
+      db
+        .prepare(
+          "SELECT id, site_pk, name FROM event_names WHERE id < 0 ORDER BY id",
+        )
+        .all(),
+    ).toEqual([
+      { id: -102, site_pk: null, name: "#404" },
+      { id: -100, site_pk: null, name: "#outbound_click" },
+      { id: -2, site_pk: null, name: "@refund" },
+      { id: -1, site_pk: null, name: "@purchase" },
+    ]);
+    expect(db.prepare("SELECT * FROM events ORDER BY event_pk").all()).toEqual(
+      before,
+    );
+    const browserFact = db.prepare(
+      "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,node_count,payload_bytes) VALUES (1,'404',-102,1,1,'browser',1,2)",
+    );
+    expect(() => browserFact.run()).not.toThrow();
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
   it("refuses to silently discard existing table-owned triggers", () => {
     using db = fixture();
     db.exec(`

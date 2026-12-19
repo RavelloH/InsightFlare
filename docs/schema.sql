@@ -833,7 +833,7 @@ CREATE TABLE widgets (
 
 CREATE INDEX idx_widgets_site_type ON widgets(site_id, type);
 
-INSERT INTO event_names (id, site_pk, name, created_at) VALUES (-100, NULL, '#outbound_click', 0), (-2, NULL, '@refund', 0), (-1, NULL, '@purchase', 0);
+INSERT INTO event_names (id, site_pk, name, created_at) VALUES (-102, NULL, '#404', 0), (-100, NULL, '#outbound_click', 0), (-2, NULL, '@refund', 0), (-1, NULL, '@purchase', 0);
 
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('background_upgrade', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
 
@@ -910,4 +910,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0060_mcp_site_onboarding.sql'),
   ('0061_oauth_dynamic_authorization.sql'),
   ('0062_project_model.sql'),
-  ('0063_generic_negative_event_ids.sql');
+  ('0063_generic_negative_event_ids.sql'),
+  ('0064_seed_not_found_observation.sql');
