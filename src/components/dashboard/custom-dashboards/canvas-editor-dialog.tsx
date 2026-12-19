@@ -527,6 +527,41 @@ export function CanvasEditorDialog({
       attempt: (previous?.attempt ?? 0) + 1,
     }));
   const [removal, setRemoval] = useState<string | null>(null);
+  // The pipeline opens on its own for cards that use it, and for a problem
+  // located inside it.
+  const [pipelineOpen, setPipelineOpen] = useState(
+    () => card.queries.length > 1 || card.transforms.length > 0,
+  );
+  /** Brings the control a problem is about into view and focus. */
+  const locate = (path: readonly PropertyKey[]) => {
+    const at = path[0] === "visualization" ? path.slice(1) : path;
+    const section =
+      at[0] === "queries"
+        ? at[1] === 0
+          ? "data"
+          : "pipeline"
+        : at[0] === "transforms"
+          ? "pipeline"
+          : at[0] === "bindings" || at[0] === "layers"
+            ? "mapping"
+            : at[0] === "options" || at[0] === "overrides"
+              ? "style"
+              : at[0] === "size"
+                ? "size"
+                : "basics";
+    if (section === "pipeline") setPipelineOpen(true);
+    window.requestAnimationFrame(() => {
+      const target = document.querySelector<HTMLElement>(
+        `[data-editor-section="${section}"]`,
+      );
+      target?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+      target
+        ?.querySelector<HTMLElement>(
+          "input, textarea, button[role=combobox], [role=radio], button",
+        )
+        ?.focus({ preventScroll: true });
+    });
+  };
   /** Removes data and what reads it, saying what went with it. */
   const removeData = (ids: readonly string[], base = card) => {
     let next = base;
@@ -722,7 +757,7 @@ export function CanvasEditorDialog({
         }}
         configure={
           <>
-            <FormSection title={copy("sources")} divided={false}>
+            <FormSection title={copy("sources")} divided={false} section="data">
               <Reveal
                 id={card.queries.length ? "has-data" : "no-data"}
                 empty={card.queries.length > 0}
@@ -740,67 +775,68 @@ export function CanvasEditorDialog({
               {/* Everything past the main query: more queries and the steps
                 that combine them. Collapsed until wanted; the title says
                 what is inside. */}
-              <Disclosure
-                title={
-                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                    <span>{copy("pipeline")}</span>
-                    <span className="font-normal text-muted-foreground">
-                      {formatI18nTemplate(copy("pipelineSummary"), {
-                        queries: card.queries.length,
-                        steps: card.transforms.length,
-                      })}
+              <div data-editor-section="pipeline" className="scroll-mt-4">
+                <Disclosure
+                  title={
+                    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                      <span>{copy("pipeline")}</span>
+                      <span className="font-normal text-muted-foreground">
+                        {formatI18nTemplate(copy("pipelineSummary"), {
+                          queries: card.queries.length,
+                          steps: card.transforms.length,
+                        })}
+                      </span>
                     </span>
-                  </span>
-                }
-                defaultOpen={
-                  card.queries.length > 1 || card.transforms.length > 0
-                }
-                contentClassName="grid gap-4 text-sm text-foreground"
-              >
-                <Growing
-                  className="grid gap-4"
-                  empty={card.queries.length < 2}
-                  pull="-mt-4"
+                  }
+                  open={pipelineOpen}
+                  onOpenChange={setPipelineOpen}
+                  contentClassName="grid gap-4 text-sm text-foreground"
                 >
-                  {card.queries.slice(1).map((query, index) => (
-                    <Row key={query.id} id={query.id}>
-                      {renderQuery(query, index + 1)}
-                    </Row>
-                  ))}
-                </Growing>
-                {site && card.queries.length < 32 ? (
-                  <div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={addQuery}
-                    >
-                      <RiAddLine data-icon="inline-start" />
-                      {copy("addQuery")}
-                    </Button>
-                  </div>
-                ) : null}
-                {card.queries.length ? (
-                  <div className="grid gap-3">
-                    <h4 className="text-sm font-medium">
-                      {copy("transforms")}
-                    </h4>
-                    <p className="-mt-2 text-xs text-muted-foreground">
-                      {copy("transformsHint")}
-                    </p>
-                    <CanvasTransformControls
-                      card={card}
-                      fields={fields}
-                      locale={locale}
-                      datasetLabel={labelOf}
-                      catalog={catalog}
-                      onChange={changeTransforms}
-                      onCardChange={setCard}
-                    />
-                  </div>
-                ) : null}
-              </Disclosure>
+                  <Growing
+                    className="grid gap-4"
+                    empty={card.queries.length < 2}
+                    pull="-mt-4"
+                  >
+                    {card.queries.slice(1).map((query, index) => (
+                      <Row key={query.id} id={query.id}>
+                        {renderQuery(query, index + 1)}
+                      </Row>
+                    ))}
+                  </Growing>
+                  {site && card.queries.length < 32 ? (
+                    <div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={addQuery}
+                      >
+                        <RiAddLine data-icon="inline-start" />
+                        {copy("addQuery")}
+                      </Button>
+                    </div>
+                  ) : null}
+                  {card.queries.length ? (
+                    <div className="grid gap-3">
+                      <h4 className="text-sm font-medium">
+                        {copy("transforms")}
+                      </h4>
+                      <p className="-mt-2 text-xs text-muted-foreground">
+                        {copy("transformsHint")}
+                      </p>
+                      <CanvasTransformControls
+                        card={card}
+                        fields={fields}
+                        locale={locale}
+                        datasetLabel={labelOf}
+                        catalog={catalog}
+                        onChange={changeTransforms}
+                        onCardChange={setCard}
+                      />
+                    </div>
+                  ) : null}
+                </Disclosure>
+              </div>
             </FormSection>
             {visual.mode === "preset" ? (
               <FieldMapping
@@ -832,7 +868,7 @@ export function CanvasEditorDialog({
               pull="-mt-5"
             >
               {visual.mode === "preset" && visual.presetId !== "text" ? (
-                <FormSection title={copy("style")}>
+                <FormSection title={copy("style")} section="style">
                   <CanvasPresetControls
                     visual={visual}
                     locale={locale}
@@ -913,7 +949,10 @@ export function CanvasEditorDialog({
                 </Disclosure>
               ) : null}
             </Reveal>
-            <FormSection title={legacyCopy.editor.sectionBasics}>
+            <FormSection
+              title={legacyCopy.editor.sectionBasics}
+              section="basics"
+            >
               <div className="grid gap-3 sm:grid-cols-2">
                 <Label className="grid gap-1.5">
                   <span>{legacyCopy.editor.titleLabel}</span>
@@ -1001,15 +1040,17 @@ export function CanvasEditorDialog({
                     label={messages.customDashboards.canvas.hints.listLabel}
                     onAction={runHint}
                   />
-                  <SizeChoice
-                    sizes={
-                      allowed.includes(size) ? allowed : [...allowed, size]
-                    }
-                    value={size}
-                    labels={legacyCopy.sizes}
-                    label={legacyCopy.editor.size}
-                    onChange={setSize}
-                  />
+                  <div data-editor-section="size" className="scroll-mt-4">
+                    <SizeChoice
+                      sizes={
+                        allowed.includes(size) ? allowed : [...allowed, size]
+                      }
+                      value={size}
+                      labels={legacyCopy.sizes}
+                      label={legacyCopy.editor.size}
+                      onChange={setSize}
+                    />
+                  </div>
                   <Reveal
                     id={allowed.includes(size) ? "fits" : "no-fit"}
                     empty={allowed.includes(size)}
@@ -1025,6 +1066,7 @@ export function CanvasEditorDialog({
                     issues={dataIssues}
                     locale={locale}
                     showDetail
+                    onLocate={locate}
                   />
                 </>
               }
@@ -1076,6 +1118,7 @@ export function CanvasEditorDialog({
               issues={submitIssues}
               locale={locale}
               showDetail
+              onLocate={locate}
             />
           ) : null
         }

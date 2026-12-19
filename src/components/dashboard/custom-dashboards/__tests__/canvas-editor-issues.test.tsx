@@ -102,7 +102,7 @@ it("explains chart and data problems without codes", () => {
 
 it("lists problems with a count, hides details unless asked, and takes focus", () => {
   const host = document.createElement("div");
-  document.body.append(host);
+  document.body.appendChild(host);
   const root = createRoot(host);
   cleanup = () => {
     act(() => root.unmount());

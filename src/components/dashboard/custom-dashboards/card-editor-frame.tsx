@@ -34,15 +34,18 @@ export function FormSection({
   title,
   divided = true,
   action,
+  section,
   children,
 }: {
   readonly title: string;
   readonly divided?: boolean;
   readonly action?: ReactNode;
+  /** Lets the editor bring this section into view for a located problem. */
+  readonly section?: string;
   readonly children: ReactNode;
 }) {
   return (
-    <section className="space-y-4">
+    <section className="scroll-mt-4 space-y-4" data-editor-section={section}>
       {divided ? <hr className="border-border" /> : null}
       {action ? (
         <div className="flex min-w-0 items-center justify-between gap-3">

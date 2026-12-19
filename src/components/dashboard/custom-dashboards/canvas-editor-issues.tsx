@@ -21,6 +21,8 @@ export interface EditorIssue {
   readonly where?: string;
   readonly what: string;
   readonly detail?: string;
+  /** Where in the card the problem is, so the editor can show that control. */
+  readonly path?: readonly PropertyKey[];
 }
 
 /** The parts of a zod issue the editor reads. */
@@ -111,6 +113,7 @@ export function schemaIssues(
     where: issuePlace([...prefix, ...issue.path], locale),
     what: schemaWhat(issue, copy),
     detail: issue.message,
+    path: [...prefix, ...issue.path],
   }));
 }
 
@@ -138,6 +141,7 @@ export function visualIssues(
     where: issuePlace(issue.path, locale),
     what: copy.visual[VISUAL_COPY[issue.code]],
     detail: issue.suggestion,
+    path: ["visualization", ...issue.path],
   }));
 }
 
@@ -218,6 +222,7 @@ export function EditorIssueList({
   id,
   className,
   autoFocus = false,
+  onLocate,
 }: {
   readonly issues: readonly EditorIssue[];
   readonly locale: Locale;
@@ -227,6 +232,8 @@ export function EditorIssueList({
   readonly className?: string;
   /** Moves focus to the list when it appears, so it is read out at once. */
   readonly autoFocus?: boolean;
+  /** Shows the control a located problem is about. */
+  readonly onLocate?: (path: readonly PropertyKey[]) => void;
 }) {
   if (!issues.length) return null;
   const copy = issueCopy(locale);
@@ -249,7 +256,15 @@ export function EditorIssueList({
       <ul className="grid gap-1">
         {issues.map((issue, index) => (
           <li key={index} className="break-words">
-            {issue.where ? (
+            {issue.where && onLocate && issue.path ? (
+              <button
+                type="button"
+                className="font-medium underline underline-offset-2 hover:no-underline focus-visible:outline-1 focus-visible:outline-ring"
+                onClick={() => onLocate(issue.path!)}
+              >
+                {formatI18nTemplate(copy.where, { where: issue.where })}
+              </button>
+            ) : issue.where ? (
               <span className="font-medium">
                 {formatI18nTemplate(copy.where, { where: issue.where })}
               </span>
