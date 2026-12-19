@@ -192,37 +192,11 @@ async function openAndApply(
 }
 
 /**
- * Known lossy cards at the E0 baseline (55de07eb). Each entry is the card
- * case id and the config paths the editor rewrote or the reason it blocked.
- * The list may only shrink: a fixed card must be removed from here.
+ * Cards the editor rewrites when applied without edits. Empty since the
+ * editor binds fields only after the user's own data edits (E2); it must
+ * stay empty.
  */
-const brokenBinding = (role: string, extra: string[] = []) => [
-  `.visualization.bindings.${role}.0.fieldId`,
-  ...extra,
-];
-const KNOWN_ROUNDTRIP_GAPS: Record<string, string[]> = {
-  // Auto-binding fills `target` although the card uses options.target.
-  bullet: [".visualization.bindings.target"],
-  bullet_empty: [".visualization.bindings.target"],
-  bullet_threshold: [".visualization.bindings.target"],
-  // Auto-binding replaces a deliberately missing field with another one.
-  "category-bar_error": brokenBinding("category"),
-  funnel_error: brokenBinding("step"),
-  "geo-map_error": brokenBinding("location"),
-  heatmap_error: brokenBinding("x"),
-  line_error: brokenBinding("time"),
-  metric_error: brokenBinding("value"),
-  pie_error: brokenBinding("category"),
-  ranking_error: brokenBinding("category"),
-  retention_error: brokenBinding("cohort"),
-  scatter_error: brokenBinding("x"),
-  table_error: brokenBinding("dimensions", [
-    ".visualization.bindings.dimensions.1",
-  ]),
-  treemap_error: brokenBinding("hierarchy", [
-    ".visualization.bindings.hierarchy.1",
-  ]),
-};
+const KNOWN_ROUNDTRIP_GAPS: Record<string, string[]> = {};
 
 it("opening a showcase card and saving it unchanged keeps its config", async () => {
   const outcomes: Record<string, string[]> = {};

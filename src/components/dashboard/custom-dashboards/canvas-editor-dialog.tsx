@@ -50,6 +50,12 @@ import {
   putCanvasCard,
 } from "@/lib/custom-dashboards/editor/canvas-draft";
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
+import {
+  canvasSchemaKey,
+  canvasSchemaResolvers,
+  canvasSchemaTables,
+  inferCanvasCardSchema,
+} from "@/lib/custom-dashboards/query/canvas-card-schema";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
@@ -104,7 +110,6 @@ import { CanvasQueryEditor } from "./canvas-query-editor";
 import type { CanvasReadHost } from "./canvas-read-host";
 import { CanvasRender } from "./canvas-render";
 import { CanvasTransformControls } from "./canvas-transform-controls";
-import { boundCanvasField } from "./canvas-view-model";
 import {
   CanvasPresetControls,
   CanvasSpecControls,
@@ -764,15 +769,28 @@ export function CanvasEditorDialog({
     preview &&
     canvasCardReadIdentity(preview.card) !== canvasCardReadIdentity(card),
   );
+  // Fields come from the card's static schema (the same column builders the
+  // read uses), so they are known before any read and follow every edit at
+  // once; a pivot's data-named columns join when its read arrives.
+  const schema = useMemo(
+    () => inferCanvasCardSchema(card),
+    // Only the data definition decides the schema.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [card.queries, card.transforms, card.legacy],
+  );
+  const schemaKey = useMemo(() => canvasSchemaKey(schema), [schema]);
   // Columns are named in words, from the form's own settings and the query.
   const datasets = useMemo(
     () =>
-      changedPreview
-        ? undefined
-        : read.data
-          ? relabelCanvasDatasets(card, read.data.datasets, locale)
-          : undefined,
-    [changedPreview, read.data, card, locale],
+      relabelCanvasDatasets(
+        card,
+        canvasSchemaTables(
+          schema,
+          changedPreview ? [] : (read.data?.datasets ?? []),
+        ),
+        locale,
+      ),
+    [schema, changedPreview, read.data, card, locale],
   );
   const fields = useMemo<{ datasetId: string; column: DatasetColumn }[]>(
     () =>
@@ -784,20 +802,23 @@ export function CanvasEditorDialog({
       ),
     [datasets, locale],
   );
-  const loaded = Boolean(datasets) && !read.isFetching;
+  const loaded = Boolean(read.data) && !changedPreview && !read.isFetching;
 
-  // Fresh data fills the chart's required places that are still empty and
-  // drops fields the data no longer has. It runs once per read.
-  const [boundFor, setBoundFor] = useState<unknown>();
-  const rawDatasets = changedPreview ? undefined : read.data?.datasets;
-  if (datasets && rawDatasets && boundFor !== rawDatasets) {
-    setBoundFor(rawDatasets);
+  // When an edit changes what the data provides, the chart's required places
+  // that are still empty are filled and fields the data no longer has are
+  // dropped. Opening a card or reading its data never rebinds anything, so a
+  // card saved without edits stays exactly as it was.
+  const [boundSchema, setBoundSchema] = useState(schemaKey);
+  if (boundSchema !== schemaKey) {
+    setBoundSchema(schemaKey);
     if (card.visualization.mode === "preset") {
       const next = autoBindVisual(
         card.visualization,
         fields,
         "required",
-        datasets.map((dataset) => dataset.id),
+        [...schema.values()]
+          .filter((item) => item.status === "known")
+          .map((item) => item.id),
       );
       if (next !== card.visualization)
         setCard({ ...card, visualization: next });
@@ -955,25 +976,17 @@ export function CanvasEditorDialog({
     () => !dashboardCardV2Schema.safeParse(card).success,
     [card],
   );
+  // The same static resolvers the server uses when saving.
+  const resolvers = useMemo(() => canvasSchemaResolvers(schema), [schema]);
   const compiledVisual = useMemo(
     () =>
       compileCanvasVisualization(
         card.visualization,
         size,
-        datasets?.length && card.visualization.mode === "spec"
-          ? (ref) => {
-              const field = boundCanvasField(datasets, ref);
-              return (
-                field && {
-                  ...field.column,
-                  grain: field.dataset.metadata.grain,
-                  timeZone: field.dataset.metadata.window?.timeZone,
-                }
-              );
-            }
-          : undefined,
+        resolvers.field,
+        resolvers.kind,
       ),
-    [card.visualization, size, datasets],
+    [card.visualization, size, resolvers],
   );
   const hints = diagnoseEditor({
     card,
@@ -1448,22 +1461,20 @@ export function CanvasEditorDialog({
               );
               if (!result.success)
                 return reject(schemaIssues(result.error.issues, locale));
-              const compiled = compileCanvasVisualization(
-                result.data.visualization,
-                size,
-                datasets?.length && result.data.visualization.mode === "spec"
-                  ? (ref) => {
-                      const field = boundCanvasField(datasets, ref);
-                      return (
-                        field && {
-                          ...field.column,
-                          grain: field.dataset.metadata.grain,
-                          timeZone: field.dataset.metadata.window?.timeZone,
-                        }
-                      );
-                    }
-                  : undefined,
-              );
+              // As on the server, a saved card applied without changes is
+              // kept as it is, even when its data has since moved on.
+              const unchanged =
+                initialCard !== undefined &&
+                JSON.stringify(result.data) === JSON.stringify(initialCard) &&
+                size === initialSize;
+              const compiled = unchanged
+                ? ({ ok: true } as const)
+                : compileCanvasVisualization(
+                    result.data.visualization,
+                    size,
+                    resolvers.field,
+                    resolvers.kind,
+                  );
               if (!compiled.ok)
                 return reject(visualIssues(compiled.issues, locale));
               onSubmit(result.data, size);

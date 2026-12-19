@@ -1,4 +1,3 @@
-import type { ColumnRef } from "@/lib/analytics/dataset";
 import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
 import { calculatedParamsSchema } from "@/lib/custom-dashboards/calc/formula";
 import {
@@ -19,7 +18,6 @@ import {
 import {
   CANVAS_CONFIG_LIMITS,
   DASHBOARD_CONFIG_VERSION_V2,
-  type DashboardCardV2,
   type DashboardConfigV2,
   isDashboardConfigV2,
   migrateDashboardConfigV1,
@@ -46,14 +44,16 @@ import {
 } from "@/lib/custom-dashboards/contract/resource-v2";
 import {
   compileCanvasVisualization,
-  type ResolvedVisualField,
   type VisualIssue,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
   incompleteCardIds,
   unsupportedSizeCardIds,
 } from "@/lib/custom-dashboards/contract/visualizations";
-import { canvasExploreColumns } from "@/lib/custom-dashboards/query/canvas-explore-dataset";
+import {
+  canvasSchemaResolvers,
+  inferCanvasCardSchema,
+} from "@/lib/custom-dashboards/query/canvas-card-schema";
 import { parseCanvasFactBrushSelection } from "@/lib/custom-dashboards/query/canvas-fact-brush";
 import { dimensionsFor } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
@@ -82,11 +82,6 @@ import {
   update,
 } from "@/lib/db";
 import { D1_MAX_BOUND_PARAMETERS } from "@/lib/db/d1-budget";
-import {
-  eventExploreColumns,
-  visitExploreColumns,
-} from "@/lib/edge/analytics/contract/event-explore-presentation";
-import { normalizeExploreEventTarget } from "@/lib/edge/analytics/contract/operations/explore";
 import { canAccessMemberSite } from "@/lib/edge/auth/member-site-access";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
 import { readTeamAccessForIdentity } from "@/lib/edge/auth/site-access";
@@ -490,42 +485,6 @@ export function configProblem(
   return null;
 }
 
-/** Resolve fields known from Explore's authoritative column presenter without
- * executing queries or guessing dynamic Fixed/transform column contracts. */
-function declaredExploreFields(card: DashboardCardV2) {
-  const maps = new Map<string, Map<string, ResolvedVisualField>>();
-  for (const query of card.queries) {
-    if (query.kind !== "explore") continue;
-    const definition = query.definition;
-    const columns =
-      definition.source === "visit"
-        ? visitExploreColumns(definition)
-        : eventExploreColumns({
-            ...definition,
-            eventTargets: definition.eventTargets?.flatMap((value) => {
-              const target = normalizeExploreEventTarget(value);
-              return target === null ? [] : [target];
-            }),
-          });
-    maps.set(
-      query.id,
-      new Map(
-        canvasExploreColumns(definition, columns).all.map((column) => [
-          column.id,
-          { ...column, grain: definition.interval ?? definition.grain },
-        ]),
-      ),
-    );
-  }
-  return ({
-    datasetId,
-    fieldId,
-  }: ColumnRef): ResolvedVisualField | undefined => {
-    const fields = maps.get(datasetId);
-    return fields ? fields.get(fieldId) : { type: "unknown" };
-  };
-}
-
 /** Match the old checks for unchanged migrated cards. The native Canvas
  * path validates every editable query and available visualization role. */
 export function canvasConfigProblem(
@@ -615,26 +574,16 @@ export function canvasConfigProblem(
         return "invalid_dashboard";
     }
     if (options.preview) continue;
-    let resolve: ReturnType<typeof declaredExploreFields> | undefined;
-    if (card.visualization.mode === "spec") {
-      try {
-        resolve = declaredExploreFields(card);
-      } catch {
-        return "invalid_dashboard";
-      }
-    }
+    // Fields resolve from the card's static schema (the same column
+    // builders reads use), so preset and spec cards alike cannot save a
+    // mapping to a field their data will not have.
+    const resolvers = canvasSchemaResolvers(inferCanvasCardSchema(card));
     for (const { size } of layouts.filter((item) => item.cardId === card.id)) {
       const compiled = compileCanvasVisualization(
         card.visualization,
         size,
-        resolve,
-        (id) => {
-          const query = card.queries.find((candidate) => candidate.id === id);
-          if (!query) return undefined;
-          if (query.kind !== "fixed") return "table";
-          if (query.shape === "ordered-steps") return "funnel";
-          return query.shape === "cohort-matrix" ? "cohort" : "table";
-        },
+        resolvers.field,
+        resolvers.kind,
       );
       if (!compiled.ok) {
         options.visualIssues?.push(

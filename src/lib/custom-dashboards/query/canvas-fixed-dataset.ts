@@ -119,6 +119,74 @@ function measure(
   };
 }
 
+/**
+ * The columns a fixed query produces, from its definition and shape alone.
+ * Reads and the editor's static schema share this, so both name, type and
+ * describe the same fields. Only the read can upgrade a member-site breakdown
+ * to an additive value (it needs the complete returned partition), and only
+ * migrated V1 tables add their extra count columns.
+ */
+export function fixedDatasetColumns(
+  definitionId: string,
+  shape: string,
+  options: {
+    readonly dimension?: string;
+    readonly sitePartition?: boolean;
+    readonly legacyTable?: boolean;
+  } = {},
+): DatasetColumn[] {
+  const value = measure(
+    "value",
+    definitionId,
+    dataDefinition(definitionId)?.unit,
+  );
+  switch (shape) {
+    case "scalar":
+      return [value];
+    case "time-series":
+      return [dimension("time", "instant", "time-bucket"), value];
+    case "category-series":
+    case "geo-series": {
+      const field = shape === "geo-series" ? "location" : "category";
+      return [
+        dimension(
+          field,
+          "string",
+          field,
+          shape === "geo-series" ? "geo.country" : (options.dimension ?? field),
+        ),
+        dimension("label", "string", "display-label"),
+        options.sitePartition ? { ...value, additivity: "additive" } : value,
+        ...(options.legacyTable
+          ? legacyTableFields.map((name) =>
+              measure(name, "traffic." + name, "count"),
+            )
+          : []),
+      ];
+    }
+    case "matrix":
+      return [
+        dimension("x", "integer", "day-of-week"),
+        dimension("y", "integer", "hour-of-day"),
+        value,
+      ];
+    case "ordered-steps":
+      return [
+        dimension("step", "string", "funnel-step"),
+        measure("count", "funnel.step-count", "count"),
+        measure("conversion", "funnel.step-conversion", "ratio"),
+      ];
+    case "cohort-matrix":
+      return [
+        dimension("cohort", "instant", "cohort-start"),
+        dimension("age", "integer", "cohort-age"),
+        measure("retention", "retention.cohort-rate", "ratio"),
+      ];
+    default:
+      throw new Error("unsupported_fixed_dataset_shape");
+  }
+}
+
 export interface FixedDatasetRead {
   readonly definitionId: string;
   readonly shape: string;
@@ -144,7 +212,6 @@ export function adaptFixedDataset(
   grain?: string,
 ): TypedDataset {
   const definition = dataDefinition(input.definitionId);
-  const value = measure("value", input.definitionId, definition?.unit);
   const storedRange = range.safeParse(
     reference ? input.referenceRange : input.range,
   );
@@ -189,7 +256,7 @@ export function adaptFixedDataset(
       return {
         ...facts,
         kind: "table",
-        columns: [value],
+        columns: fixedDatasetColumns(input.definitionId, input.shape),
         rows: [row([], content)],
         totals: content,
         metadata: { ...facts.metadata, totalBasis: "scalar" },
@@ -199,7 +266,7 @@ export function adaptFixedDataset(
       return {
         ...facts,
         kind: "table",
-        columns: [dimension("time", "instant", "time-bucket"), value],
+        columns: fixedDatasetColumns(input.definitionId, input.shape),
         rows: trend
           .parse(reference ? input.referencePoints : input.points)
           .map((point) => {
@@ -294,18 +361,11 @@ export function adaptFixedDataset(
           ...(points ? { legacyGeoPoints: points } : {}),
           provider: { data: provider, shareBasis },
         },
-        columns: [
-          dimension(field, "string", field, data.dimension),
-          dimension("label", "string", "display-label"),
-          ...(sitePartition
-            ? [{ ...value, additivity: "additive" as const }]
-            : [value]),
-          ...(legacyTable
-            ? legacyTableFields.map((field) =>
-                measure(field, "traffic." + field, "count"),
-              )
-            : []),
-        ],
+        columns: fixedDatasetColumns(input.definitionId, input.shape, {
+          dimension: data.dimension,
+          sitePartition,
+          legacyTable,
+        }),
         rows: data.items.map((entry) => {
           const key = datasetValue(entry.key);
           const counts = legacyTable
@@ -335,11 +395,7 @@ export function adaptFixedDataset(
           grain: "day-of-week/hour",
           provider: { data: provider, dayIndex: input.dayIndex },
         },
-        columns: [
-          dimension("x", "integer", "day-of-week"),
-          dimension("y", "integer", "hour-of-day"),
-          value,
-        ],
+        columns: fixedDatasetColumns(input.definitionId, input.shape),
         rows: z
           .object({
             day: z.number().int(),
@@ -360,11 +416,7 @@ export function adaptFixedDataset(
         ...facts,
         kind: "funnel",
         business,
-        columns: [
-          dimension("step", "string", "funnel-step"),
-          measure("count", "funnel.step-count", "count"),
-          measure("conversion", "funnel.step-conversion", "ratio"),
-        ],
+        columns: fixedDatasetColumns(input.definitionId, input.shape),
         rows: business.steps.map((next) => {
           const step = datasetValue(next.stepId);
           return row([step], {
@@ -382,11 +434,7 @@ export function adaptFixedDataset(
         kind: "cohort",
         business,
         metadata: { ...facts.metadata, grain: business.granularity },
-        columns: [
-          dimension("cohort", "instant", "cohort-start"),
-          dimension("age", "integer", "cohort-age"),
-          measure("retention", "retention.cohort-rate", "ratio"),
-        ],
+        columns: fixedDatasetColumns(input.definitionId, input.shape),
         rows: business.cohorts.flatMap((group) =>
           group.periods.map((period) => {
             const cohort = datasetValue(group.bucket);
