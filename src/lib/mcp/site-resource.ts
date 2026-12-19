@@ -31,7 +31,17 @@ import { createProjectSlug } from "@/lib/project-slug";
 import { previewChanges } from "@/lib/resources/mutation/preview";
 import { createWithReceipt } from "@/lib/resources/mutation/receipts";
 import { assertExpectedVersion } from "@/lib/resources/mutation/version";
-import { normalizeSiteScriptSettings } from "@/lib/site-settings";
+import {
+  normalizeSiteDomain,
+  normalizeSiteScriptSettings,
+} from "@/lib/site-settings";
+
+const previewMetadata = {
+  validation: "configuration_only",
+  versionReserved: false,
+  analyticsExecuted: false,
+  testTrafficSent: false,
+} as const;
 
 function siteContext(principal: ResolvedGrantAccess, siteId: string) {
   if (!principal.siteIds.includes(siteId)) throw Error("denied");
@@ -108,10 +118,11 @@ export async function createManagedSite(
           type: data.type ?? "web",
           name: data.name,
           domain: data.domain,
+          effectiveTrackingHost: normalizeSiteDomain(data.domain),
           publicEnabled: data.publicEnabled,
           publicSlug,
         },
-        versionReserved: false,
+        ...previewMetadata,
       },
     };
   }
@@ -259,7 +270,8 @@ export async function updateManagedSite(
       version: current.version,
       preview: {
         changes: previewChanges(before, after),
-        versionReserved: false,
+        effectiveTrackingHost: normalizeSiteDomain(after.domain),
+        ...previewMetadata,
       },
     };
   }
@@ -355,8 +367,16 @@ export async function updateTrackingSettings(
       version: current.version,
       preview: {
         changes: previewChanges(publicSettings(before), publicSettings(after)),
-        versionReserved: false,
+        ...previewMetadata,
         consistency: "best_effort",
+        effectiveSettings: publicSettings(after),
+        application: "after_successful_save_and_script_refresh",
+        ...(input.type === "privacy" &&
+        patch.settings &&
+        typeof patch.settings === "object" &&
+        "trackingStrength" in patch.settings
+          ? { relatedChanges: ["eu_mode_selects_tracking_strength"] }
+          : {}),
       },
     };
   }

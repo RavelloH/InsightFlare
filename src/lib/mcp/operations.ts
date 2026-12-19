@@ -1,7 +1,10 @@
 import { z } from "zod";
 
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
-import { AnalyticsTimeRangeInputDtoSchema } from "@/lib/api-v1/contract/dto/analytics";
+import {
+  AnalyticsTimeRangeInputDtoSchema,
+  SiteQueryFilterDtoSchema,
+} from "@/lib/api-v1/contract/dto/analytics";
 import {
   CreateAnnotationBodySchema,
   CreateFunnelBodySchema,
@@ -29,12 +32,20 @@ import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition
 import { validateD1FunnelConfigForWrite } from "@/lib/edge/analytics/composition/d1";
 import {
   createQueryTime,
+  funnelSemanticFingerprint,
+  type JourneyAnalysisContext,
+  parseFunnelStepFilter,
   siteQueryContext,
   validateGoalConfigForWrite,
 } from "@/lib/edge/analytics/contract";
+import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity";
+import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filter-access";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
+import { reportWindow } from "@/lib/edge/performance-report/ae";
 import { collectScheduledTaskPerformance } from "@/lib/edge/performance-report/tasks";
+import { SCHEDULED_TASKS } from "@/lib/edge/scheduled-tasks/registry";
 import type { Env } from "@/lib/edge/types";
+import type { FilterDocument } from "@/lib/filter-contract/filters";
 import {
   decodePageCursor,
   encodePageCursor,
@@ -198,6 +209,21 @@ export const extra = {
       "List events for up to seven days. With journey:read list visitors, sessions or related events using relatedTo.",
     schema: z.strictObject({
       ...event,
+      filter: SiteQueryFilterDtoSchema.optional(),
+      eventKey: z
+        .string()
+        .min(1)
+        .max(132)
+        .refine((key) => eventTargetFromKey(key) !== null)
+        .optional(),
+      includeRelated: z.boolean().optional(),
+      funnelStage: z
+        .strictObject({
+          funnelId: id,
+          stepId: z.string().min(1).max(128),
+          outcome: z.enum(["reached", "unconverted_in_range"]),
+        })
+        .optional(),
       relatedTo: z
         .strictObject({ type: z.enum(["visitor", "session"]), id })
         .optional(),
@@ -213,7 +239,11 @@ export const extra = {
     scope: "analytics_detail:read",
     description:
       "Read one event, or a visitor or session summary with journey:read. Excludes location, name, URLs and payload.",
-    schema: z.strictObject({ ...event, id }),
+    schema: z.strictObject({
+      ...event,
+      id,
+      includeRelated: z.boolean().optional(),
+    }),
   },
   query_system: {
     scope: "system:read",
@@ -271,7 +301,13 @@ export function requiredScopes(scope: string) {
 }
 export type Extra = keyof typeof extra;
 export function resourceOperationScope(name: Extra, args: unknown): string {
-  const input = args as { type?: unknown; includeConfig?: unknown } | null;
+  const input = args as {
+    type?: unknown;
+    includeConfig?: unknown;
+    funnelStage?: unknown;
+  } | null;
+  if (name === "search_records" && input?.funnelStage !== undefined)
+    return "analysis:read";
   if (name === "get_resource") {
     if (input?.type === "tracking_settings") return "tracking:read";
     if (input?.type === "site" && input.includeConfig === true)
@@ -305,6 +341,11 @@ export async function runExtra(
   scopes: readonly string[] = [],
   actorUserId?: string,
   keyId?: string,
+  resolveRecordFilters?: (
+    siteId: string,
+    filter: z.infer<typeof SiteQueryFilterDtoSchema>,
+    signal: AbortSignal,
+  ) => Promise<FilterDocument>,
 ) {
   if (name === "query_system") {
     const input = extra.query_system.schema.parse(args);
@@ -368,12 +409,43 @@ export async function runExtra(
     }
     const data = await collectScheduledTaskPerformance(env, now);
     if (data.status === "failed") throw Error("unavailable");
-    return { data };
+    const { from, to } = reportWindow(now);
+    const { results } = await createDatabaseRuntime(env.DB).all<{
+      taskKey: string;
+      status: string;
+      runs: number;
+    }>({
+      sql: "SELECT task_key AS taskKey,status,COUNT(*) AS runs FROM scheduled_task_runs WHERE scope_type='system' AND started_at_ms >= ? AND started_at_ms < ? GROUP BY task_key,status",
+      bindings: [from, to],
+    });
+    return {
+      data: {
+        ...data,
+        window: { fromMs: from, toExclusiveMs: to, timeZone: "UTC" },
+        configuredTasks: SCHEDULED_TASKS.map((task) => {
+          const runs = results
+            .filter((row) => row.taskKey === task.key)
+            .map(({ status, runs }) => ({ status, runs }));
+          return {
+            taskKey: task.key,
+            schedule: task.schedule,
+            observations: runs.length ? "recorded" : "no_runs_in_window",
+            runs,
+          };
+        }),
+      },
+    };
   }
   if (name === "get_system_detail") {
     const { id } = extra.get_system_detail.schema.parse(args);
     const data = await createDatabaseRuntime(env.DB).first({
-      sql: "SELECT id,task_key,status,started_at_ms,finished_at_ms,duration_ms FROM scheduled_task_runs WHERE id=? AND scope_type='system'",
+      sql: `SELECT id,task_key,status,started_at_ms,finished_at_ms,duration_ms,
+        CASE WHEN status NOT IN ('failed','partial','skipped') THEN NULL
+          WHEN error_name = 'StaleRun' THEN 'stale_run'
+          WHEN error_name = 'TimeoutError' THEN 'timeout'
+          ELSE 'not_reported'
+        END AS reason_category
+        FROM scheduled_task_runs WHERE id=? AND scope_type='system'`,
       bindings: [id],
     });
     if (!data) throw Error("unavailable");
@@ -402,6 +474,67 @@ export async function runExtra(
   await authorize(siteId);
   if ("timeRange" in parsed && !("view" in parsed)) {
     const related = "relatedTo" in parsed ? parsed.relatedTo : undefined;
+    const filter = "filter" in parsed ? parsed.filter : undefined;
+    const eventKey = "eventKey" in parsed ? parsed.eventKey : undefined;
+    const includeRelated =
+      "includeRelated" in parsed && parsed.includeRelated === true;
+    if (includeRelated && !scopes.includes("journey:read"))
+      throw Error("denied");
+    if ((filter || eventKey) && (parsed.type !== "event" || related))
+      throw Error("invalid_input");
+    const recordFilter =
+      filter && resolveRecordFilters
+        ? await resolveRecordFilters(siteId, filter, signal)
+        : undefined;
+    if (filter && !recordFilter) throw Error("invalid_filter");
+    const funnelStage =
+      "funnelStage" in parsed ? parsed.funnelStage : undefined;
+    let analysisContext: JourneyAnalysisContext | undefined;
+    if (funnelStage) {
+      if (parsed.type === "event" || related || includeRelated)
+        throw Error("invalid_input");
+      if (
+        !["analysis:read", "journey:read", "analytics_detail:read"].every(
+          (scope) => scopes.includes(scope),
+        )
+      )
+        throw Error("denied");
+      const service = createResourceApplicationService(env, {
+        validateFunnelConfigForStorage: validateD1FunnelConfigForWrite,
+      });
+      const result = await service.execute(
+        { teamId, siteIds: [siteId] },
+        "funnels.get",
+        { siteId, funnelId: funnelStage.funnelId },
+        { signal },
+      );
+      if (!result.ok) throw Error("unavailable");
+      const funnel = result.value;
+      const index = funnel.steps.findIndex(
+        ({ id }) => id === funnelStage.stepId,
+      );
+      if (index < 0 || funnel.progressionScope !== parsed.type)
+        throw Error("invalid_input");
+      if (index === 0 && funnelStage.outcome === "unconverted_in_range")
+        throw Error("invalid_input");
+      try {
+        for (const step of funnel.steps) {
+          assertAnalyticsFilterAccess(parseFunnelStepFilter(step), {
+            kind: actorUserId ? "oauth" : "apiKey",
+            scopes,
+          });
+        }
+      } catch {
+        throw Error("denied");
+      }
+      analysisContext = {
+        type: "funnel",
+        funnelId: funnelStage.funnelId,
+        stepId: funnelStage.stepId,
+        outcome: funnelStage.outcome === "reached" ? "converted" : "dropoff",
+        expectedSemanticFingerprint: await funnelSemanticFingerprint(funnel),
+      };
+    }
     const requestedPage = "page" in parsed ? parsed.page : undefined;
     const snapshot = await analyticsPageSnapshot(
       env,
@@ -416,6 +549,10 @@ export async function runExtra(
         related,
         grantId ?? keyId ?? "apiKey",
         [...scopes].sort(),
+        ...(analysisContext ? [analysisContext] : []),
+        ...(filter || eventKey || includeRelated
+          ? [filter, recordFilter, eventKey, includeRelated]
+          : []),
       ],
       "mcp-record-page-v2",
       true,
@@ -482,6 +619,7 @@ export async function runExtra(
       }) => ({ visitorId, firstSeenAt, lastSeenAt, sessions, views });
       const session = ({
         sessionId,
+        visitorId,
         startedAt,
         endedAt,
         durationMs,
@@ -489,12 +627,21 @@ export async function runExtra(
         events,
       }: {
         sessionId: string;
+        visitorId: string;
         startedAt: number;
         endedAt: number;
         durationMs: number;
         views: number;
         events: number;
-      }) => ({ sessionId, startedAt, endedAt, durationMs, views, events });
+      }) => ({
+        sessionId,
+        startedAt,
+        endedAt,
+        durationMs,
+        views,
+        events,
+        ...(includeRelated ? { visitorId: visitorId || null } : {}),
+      });
       if ("id" in parsed) {
         if (parsed.type === "visitor") {
           const r = await runtime.execute(
@@ -515,7 +662,12 @@ export async function runExtra(
         if (!r.data) throw Error("unavailable");
         return { data: session(r.data.session), range };
       }
-      const query = { context, time, page: pageRequest };
+      const query = {
+        context,
+        time,
+        page: pageRequest,
+        ...(analysisContext ? { analysisContext } : {}),
+      };
       if (parsed.type === "visitor" && !related) {
         const r = await runtime.execute("visitors", query, execution);
         if (!r.ok) throwMcpAnalyticsError(r.error);
@@ -555,11 +707,29 @@ export async function runExtra(
             );
       if (!r.ok) throwMcpAnalyticsError(r.error);
       return {
-        data: r.data.items.map(({ id, kind, occurredAt }) => ({
-          id,
-          kind,
-          occurredAt,
-        })),
+        data: r.data.items.map(
+          ({
+            id,
+            kind,
+            occurredAt,
+            eventType,
+            visitId,
+            sessionId,
+            visitorId,
+          }) => ({
+            id,
+            kind,
+            occurredAt,
+            ...(includeRelated
+              ? {
+                  eventName: eventType,
+                  visitId: visitId || null,
+                  sessionId: sessionId || null,
+                  visitorId: visitorId || null,
+                }
+              : {}),
+          }),
+        ),
         pagination: (await wrapAnalyticsPage(r.data, snapshot)).pagination,
         range,
       };
@@ -568,11 +738,31 @@ export async function runExtra(
       eventId,
       eventName,
       occurredAt,
+      eventKey: key,
+      sessionId,
+      visitorId,
+      visitId,
     }: {
       eventId: string;
       eventName: string;
       occurredAt: number;
-    }) => ({ eventId, eventName, occurredAt });
+      eventKey: string;
+      sessionId: string;
+      visitorId: string;
+      visitId: string | null;
+    }) => ({
+      eventId,
+      eventName,
+      occurredAt,
+      ...(includeRelated
+        ? {
+            eventKey: key,
+            sessionId: sessionId || null,
+            visitorId: visitorId || null,
+            visitId: visitId || null,
+          }
+        : {}),
+    });
     if ("id" in parsed) {
       const detail = await runtime.execute(
         "event-record-detail",
@@ -585,7 +775,13 @@ export async function runExtra(
     }
     const page = await runtime.execute(
       "event-records",
-      { context, time, page: pageRequest },
+      {
+        context,
+        time,
+        page: pageRequest,
+        ...(eventKey ? { eventKey } : {}),
+        ...(recordFilter ? { filters: recordFilter } : {}),
+      },
       execution,
     );
     if (!page.ok) throwMcpAnalyticsError(page.error);

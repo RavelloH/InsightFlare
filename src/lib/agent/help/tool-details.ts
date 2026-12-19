@@ -112,9 +112,11 @@ export const toolDetails = {
         "Use the exact filter union: dsl with expression string, inline with expression AST, or saved with id.",
       other: "Second filter only for combine.",
       operator: "and/or only for combine.",
+      scope:
+        "Optional auto, event, session, or visitor. Choose an explicit scope if validation returns scope_required.",
     },
     result:
-      "validate returns valid, validated, scope, executed=false; explain returns scope, expansion, requiresRawSource, operation=overview, executed=false. normalize/combine return expression AST, scope, optional fingerprint; convert additionally returns dsl. Preserve scope when reusing the expression. Validation is for overview, not every possible operation.",
+      "validate returns valid, validated, scope, executed=false; explain returns scope, expansion, requiresRawSource, operation=overview, executed=false. normalize/combine return expression AST, scope, optional fingerprint; convert additionally returns dsl. If scope_required is returned, choose from allowedScopes and retry explicitly; no data was queried. Preserve the selected scope when reusing the expression. For other operations use query mode=validate with the real parameters.",
     limitations: [
       "Saved filters require analysis:read and actual resource visibility. For Explore-specific event.key/source fields use query(type=explore,mode=validate) instead of the overview-based process_filter.",
     ],
@@ -243,6 +245,14 @@ export const toolDetails = {
     parameters: {
       subject: "Authorized site.",
       type: "event, visitor or session.",
+      filter:
+        "Optional shared DSL, inline or saved filter for standalone event search. Applied before pagination. Saved filters require analysis:read; payload predicates require event_schema:read as well as analytics_detail:read.",
+      eventKey:
+        "Optional stable custom:<name> or system:<name> selector for standalone event search.",
+      includeRelated:
+        "Optional. With journey:read, return authorized anonymous relationship IDs; absent relationships are null.",
+      funnelStage:
+        "For a visitor or session list, use {funnelId, stepId, outcome: reached|unconverted_in_range}. Requires analysis:read, journey:read and analytics_detail:read. The record type must match the funnel progression scope.",
       timeRange: "Required; maximum seven days.",
       relatedTo:
         "Optional {type:visitor|session,id}. Use only visitor→session, visitor→event, or session→event; other combinations are rejected.",
@@ -251,7 +261,7 @@ export const toolDetails = {
     result:
       "data array, pagination and range. Standalone event rows expose eventId/eventName/occurredAt; related events expose id/kind/occurredAt. Visitors expose visitorId/firstSeenAt/lastSeenAt/sessions/views; sessions expose sessionId/startedAt/endedAt/durationMs/views/events. Use actual returned IDs and range.",
     limitations: [
-      "Visitor/session/related activity requires journey:read. Record identities are pseudonymous.",
+      "Visitor/session/related activity requires journey:read. Record identities are pseudonymous. Funnel stages use ordered progression. unconverted_in_range means the preceding step was reached but this step was not reached in the report; it does not distinguish expired from still-pending journeys.",
     ],
   },
   get_record: {
@@ -259,11 +269,13 @@ export const toolDetails = {
     parameters: {
       subject: "Authorized site.",
       type: "Match the searched record type.",
+      includeRelated:
+        "Optional; requires journey:read. Includes anonymous session and visitor IDs for an event or visitor ID for a session when present.",
       id: "Returned record ID.",
       timeRange: "Use the same resolved range, maximum seven days.",
     },
     result:
-      "data record summary and resolved range; no visitor identity, URLs or payload detail. Event name is included for standalone event records.",
+      "data record summary and resolved range. Event details include the event name; includeRelated adds anonymous IDs only, never real identity, URLs or payload.",
     limitations: ["Do not identify pseudonymous visitors."],
   },
   query_system: {
