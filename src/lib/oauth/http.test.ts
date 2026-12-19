@@ -2567,6 +2567,7 @@ for (const method of ["none", "client_secret_post"]) {
             started_at_ms: 1,
             finished_at_ms: null,
             duration_ms: null,
+            reason_category: "not_reported",
           });
           db.exec(
             "UPDATE scheduled_task_runs SET scope_type='team',scope_id='t'",

@@ -563,7 +563,7 @@ describe("MCP resource validation", () => {
     ).run("TimeoutError", "private diagnostic text", "a");
     const detail = await runExtra(
       "get_system_detail",
-      { id: "a" },
+      { type: "task_run", id: "a" },
       env,
       "t",
       async () => {},
