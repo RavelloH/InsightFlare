@@ -1,0 +1,979 @@
+import { useId, useMemo, useState } from "react";
+import { ChartContainer, ChartTooltip } from "@insightflare/ui/chart";
+import {
+  Area,
+  Bar,
+  Brush,
+  CartesianGrid,
+  Cell,
+  ComposedChart,
+  LabelList,
+  Line,
+  Rectangle,
+  ReferenceLine,
+  Scatter,
+  XAxis,
+  YAxis,
+} from "recharts";
+
+import {
+  CHART_FLUSH_MARGIN,
+  CHART_GRID,
+  CHART_MARGIN,
+  CHART_MAX_BAR_SIZE,
+  CHART_MIN_TICK_GAP,
+  CHART_STROKE_WIDTH,
+  CHART_TICK,
+  CHART_Y_AXIS_WIDTH,
+  chartActiveDot,
+  chartDurationScale,
+  chartFitDomain,
+  chartGradientDefs,
+  chartGradientId,
+  ChartLegend,
+  type ChartPolarity,
+  type ChartReferenceLabels,
+  chartReferenceRows,
+  ChartTooltipBox,
+  chartTrendMark,
+  type ChartValueUnit,
+  chartZeroBaseline,
+  formatChartTick,
+  useChartAnimation,
+} from "../charts/chart-chrome";
+import { canvasLegend } from "./plot-kit";
+
+/**
+ * The Canvas "layer" plot (lines, areas, bars, steps, streams, combos, bands,
+ * ranks and authored cartesian specs) drawn with Recharts. Props only: the
+ * app builds the plane (layers, rows, axes, reference lines, formatted
+ * tooltip values) and the copy; this file draws it.
+ *
+ * Unstable: part of the canvas-charts entry point, not covered by semver yet.
+ */
+
+export type CanvasLayerMark =
+  | "bar"
+  | "line"
+  | "area"
+  | "point"
+  | "band"
+  | "rect"
+  | "rule"
+  | "tick"
+  | "text"
+  | "symbol";
+export type CanvasLayerScalar = number | string;
+export type CanvasLayerPoint = number | [number, number];
+/** One x position: `x` plus a value (or [low, high] pair) per layer key. */
+export type CanvasLayerRow = Record<
+  string,
+  CanvasLayerScalar | CanvasLayerPoint | null
+>;
+/** How an axis scales its values; log, symlog and sqrt are projected. */
+export type CanvasLayerScale =
+  | "linear"
+  | "log"
+  | "symlog"
+  | "sqrt"
+  | "time"
+  | "band"
+  | "point"
+  | "ordinal"
+  | "threshold"
+  | "quantize"
+  | "quantile";
+
+export interface CanvasLayer {
+  readonly key: string;
+  readonly label: string;
+  readonly color: string;
+  readonly axis: "left" | "right";
+  readonly unit: string | null;
+  /** How the layer's axis formats ticks (V1 unit-aware ticks). */
+  readonly valueUnit?: ChartValueUnit;
+  readonly mark: CanvasLayerMark;
+  readonly dash?: string;
+  readonly step?: boolean;
+  /** Monotone curve through the points (interpolation "monotone"). */
+  readonly smooth?: boolean;
+  readonly overlay?: boolean;
+  /** A category bar's previous period, read through its own layer's tooltip. */
+  readonly referenceOf?: string;
+  readonly dynamic?: ReadonlyMap<
+    CanvasLayerScalar,
+    {
+      readonly color: string;
+      readonly size: number;
+      readonly opacity: number;
+      readonly shape?: string;
+    }
+  >;
+}
+
+export interface CanvasLayerReferenceMark {
+  readonly cell?: { readonly value: number; readonly text: string };
+  readonly color: string;
+  readonly tick: boolean;
+  readonly below: number;
+  readonly mark: number;
+  readonly scale: number;
+}
+
+export interface CanvasLayerPlane {
+  readonly layers: readonly CanvasLayer[];
+  readonly rows: readonly CanvasLayerRow[];
+  /** Tooltip values by JSON [x, layer key], already formatted. */
+  readonly exact: ReadonlyMap<string, string>;
+  readonly temporal?: boolean;
+  readonly referenceLines?: readonly {
+    value: number;
+    axis: "left" | "right";
+    color: string;
+    label?: string;
+  }[];
+  readonly xTicks?: readonly CanvasLayerScalar[];
+  readonly sharedDomain?: Readonly<
+    Partial<Record<"x" | "left" | "right", [number, number]>>
+  >;
+  readonly reverse?: boolean;
+  readonly stack?: "expand" | "wiggle" | "none";
+  /**
+   * Previous-period values of category bars by JSON [x, layer]. `tick` bars
+   * carry a gold tick at `mark`, measured like the bar: `below` and `mark` in
+   * the bar's own units, `scale` turning its raw value into them.
+   */
+  readonly referenceMarks?: ReadonlyMap<string, CanvasLayerReferenceMark>;
+  readonly axisOptions?: Readonly<
+    Partial<
+      Record<
+        "x" | "left" | "right",
+        {
+          type: CanvasLayerScale;
+          domain?: { min: number; max: number };
+        }
+      >
+    >
+  >;
+}
+
+/** A category chip under the plot; picking it reports its `select` token. */
+export interface CanvasLayerCategory {
+  readonly key: string;
+  readonly label: string;
+  readonly select: unknown;
+}
+
+export interface CanvasLayerChartProps {
+  readonly plane: CanvasLayerPlane;
+  readonly locale: string;
+  /** The x tick/label text of a (raw, unprojected) x value. */
+  readonly formatX: (value: CanvasLayerScalar) => string;
+  readonly showAxes: boolean;
+  /** An authored preset (V1 domains) rather than a spec. */
+  readonly preset: boolean;
+  /** A line or area preset trend that follows the axes (stacks excepted). */
+  readonly trend: boolean;
+  readonly zeroBaseline?: boolean;
+  /** Value labels on every mark ("always"). */
+  readonly valueLabels?: boolean;
+  readonly legend: boolean;
+  readonly tooltip: boolean;
+  readonly compact: boolean;
+  readonly focus: boolean;
+  readonly polarity: ChartPolarity;
+  readonly referenceLabels: ChartReferenceLabels;
+  /** Shown instead of the plot when a scale cannot draw its values. */
+  readonly unsupported: string;
+  /** Stroke of the range brush. */
+  readonly brushColor: string;
+  /** With a label and onRange, a brush over time picks a range. */
+  readonly rangeLabel?: string;
+  readonly onRange?: (lower: number, upper: number) => void;
+  /** Category chips shown under a category axis. */
+  readonly categories?: readonly CanvasLayerCategory[];
+  readonly onSelect?: (token: unknown) => void;
+}
+
+function project(
+  scale: CanvasLayerScale | undefined,
+  original: number,
+): number | null {
+  if (!Number.isFinite(original)) return null;
+  switch (scale) {
+    case "log":
+      return original > 0 ? Math.log10(original) : null;
+    case "symlog":
+      return Math.sign(original) * Math.log1p(Math.abs(original));
+    case "sqrt":
+      return Math.sign(original) * Math.sqrt(Math.abs(original));
+    default:
+      return original;
+  }
+}
+
+function unproject(
+  scale: CanvasLayerScale | undefined,
+  coordinate: number,
+): number | null {
+  const raw =
+    scale === "log"
+      ? 10 ** coordinate
+      : scale === "symlog"
+        ? Math.sign(coordinate) * Math.expm1(Math.abs(coordinate))
+        : scale === "sqrt"
+          ? Math.sign(coordinate) * coordinate ** 2
+          : coordinate;
+  return Number.isFinite(raw) ? raw : null;
+}
+
+/** A bar that also carries a gold tick at its previous period. */
+function tickedBar(
+  marks: ReadonlyMap<string, CanvasLayerReferenceMark>,
+  layer: string,
+) {
+  return function TickedBar(raw: unknown) {
+    const shape = raw as {
+      x?: number;
+      y?: number;
+      width?: number;
+      height?: number;
+      payload?: Record<string, unknown>;
+    };
+    const { x = 0, y = 0, width = 0, height = 0, payload } = shape;
+    const original = payload?.__canvasOriginalX;
+    const value = payload?.[layer];
+    const entry =
+      typeof original === "number" || typeof original === "string"
+        ? marks.get(JSON.stringify([original, layer]))
+        : undefined;
+    const size = typeof value === "number" ? value * (entry?.scale ?? 1) : 0;
+    if (!entry?.tick || !(size > 0) || !(height > 0))
+      return <Rectangle {...(raw as object)} />;
+    const unit = height / size;
+    const at = y + height + entry.below * unit - entry.mark * unit;
+    return (
+      <g>
+        <Rectangle {...(raw as object)} />
+        <line
+          x1={x - 2}
+          x2={x + width + 2}
+          y1={at}
+          y2={at}
+          stroke={entry.color}
+          strokeWidth={CHART_STROKE_WIDTH}
+          strokeLinecap="round"
+        />
+      </g>
+    );
+  };
+}
+
+export function CanvasLayerChart({
+  plane,
+  locale,
+  formatX,
+  showAxes,
+  preset,
+  trend: isTrend,
+  zeroBaseline,
+  valueLabels = false,
+  legend: shouldLegend,
+  tooltip: showTooltip,
+  compact,
+  focus,
+  polarity,
+  referenceLabels,
+  unsupported,
+  brushColor,
+  rangeLabel,
+  onRange,
+  categories,
+  onSelect,
+}: CanvasLayerChartProps) {
+  const id = useId();
+  const animation = useChartAnimation();
+  const xScale = plane.axisOptions?.x?.type;
+  const hasProjection = (type: CanvasLayerScale | undefined) =>
+    type === "log" || type === "symlog" || type === "sqrt";
+  const { rows, layers } = plane;
+  const leftScale = plane.axisOptions?.left?.type;
+  const rightScale = plane.axisOptions?.right?.type;
+  const axes = { left: leftScale, right: rightScale };
+  // Recharts resets its travellers when its data array changes reference.
+  // The projected rows belong to the plane, not to legend or brush UI state.
+  const projection = useMemo(() => {
+    let invalid = false;
+    const rawX = new Map<CanvasLayerScalar, CanvasLayerScalar>();
+    const projectValue = (
+      scale: CanvasLayerScale | undefined,
+      value: number,
+    ) => {
+      const result = project(scale, value);
+      if (result === null) invalid = true;
+      return result ?? 0;
+    };
+    const chartRows = rows.map((row) => {
+      const xOriginal = row.x as CanvasLayerScalar;
+      const x =
+        typeof xOriginal === "number"
+          ? projectValue(xScale, xOriginal)
+          : xOriginal;
+      if (rawX.has(x) && rawX.get(x) !== xOriginal) invalid = true;
+      rawX.set(x, xOriginal);
+      const result: CanvasLayerRow = {
+        ...row,
+        x,
+        __canvasOriginalX: xOriginal,
+      };
+      for (const { key, axis } of layers) {
+        const val = row[key];
+        const scale = axis === "left" ? leftScale : rightScale;
+        if (scale !== "log" && scale !== "symlog" && scale !== "sqrt") continue;
+        if (typeof val === "number") result[key] = projectValue(scale, val);
+        else if (Array.isArray(val))
+          result[key] = [
+            projectValue(scale, val[0]),
+            projectValue(scale, val[1]),
+          ];
+      }
+      return result;
+    });
+    return { chartRows, rawX, invalid };
+  }, [rows, layers, xScale, leftScale, rightScale]);
+  const { chartRows, rawX } = projection;
+  let invalid = projection.invalid;
+  const projectChecked = (
+    scale: CanvasLayerScale | undefined,
+    value: number,
+  ) => {
+    const result = project(scale, value);
+    if (result === null) invalid = true;
+    return result ?? 0;
+  };
+  // Ticks read in the unit of the axis' first layer (all layers on one axis
+  // share a unit), like the V1 cards: "1分33秒", "47.2%", "1.20 s".
+  const axisUnit = (axis: "left" | "right" | "x"): ChartValueUnit => {
+    if (axis === "x") return "number";
+    if (plane.stack === "expand") return "ratio";
+    // Ranks may tie at half positions: show them as they are.
+    if (plane.reverse) return "number";
+    return layers.find((layer) => layer.axis === axis)?.valueUnit ?? "number";
+  };
+  const formatTick = (v: unknown, axis: "left" | "right" | "x") => {
+    const scale = axis === "x" ? xScale : axes[axis];
+    const raw = typeof v === "number" ? unproject(scale, v) : null;
+    if (raw === null) return String(v);
+    const unit = axisUnit(axis);
+    const durationScale =
+      axis !== "x" && (unit === "duration" || unit === "latency")
+        ? chartDurationScale(
+            layers.find((layer) => layer.axis === axis)?.unit ?? null,
+          )
+        : 1;
+    return formatChartTick(locale, unit, raw * durationScale);
+  };
+
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const [pendingBrush, setBrush] = useState<{
+    readonly data: readonly CanvasLayerRow[];
+    readonly indices: readonly [number, number];
+  } | null>(null);
+  // Never apply indices selected against a different dataset or projection.
+  const brush = pendingBrush?.data === chartRows ? pendingBrush.indices : null;
+  const canRange = Boolean(onRange && rangeLabel);
+  const isContinuous = Boolean(plane.temporal || plane.xTicks);
+  const projectedXTick = (v: CanvasLayerScalar) => {
+    const known = rawX.get(v);
+    if (known !== undefined) return formatX(known);
+    return typeof v === "number" && hasProjection(xScale)
+      ? formatTick(v, "x")
+      : formatX(v);
+  };
+  const config = Object.fromEntries(
+    plane.layers.map((l) => [l.key, { label: l.label, color: l.color }]),
+  );
+  const visible = plane.stack
+    ? plane.layers
+    : plane.layers.filter(({ key }) => !hidden.has(key));
+  // A category bar's gold twin speaks through its own bar's tooltip rows.
+  const referenceLayers = new Set(
+    plane.layers.flatMap((l) => (l.referenceOf ? [l.key] : [])),
+  );
+  const left =
+    visible.some(({ axis }) => axis === "left") ||
+    plane.referenceLines?.some(({ axis }) => axis === "left");
+  const right =
+    visible.some(({ axis }) => axis === "right") ||
+    plane.referenceLines?.some(({ axis }) => axis === "right");
+  const xDomain = plane.axisOptions?.x?.domain;
+  const hasSignedBars =
+    visible.some(({ mark }) => mark === "bar") &&
+    plane.rows.some((r) =>
+      visible.some((l) => typeof r[l.key] === "number" && Number(r[l.key]) < 0),
+    );
+  const domainFor = (
+    axis: "left" | "right",
+  ): [number | string, number | string] => {
+    const shared = plane.sharedDomain?.[axis];
+    const custom = plane.axisOptions?.[axis]?.domain;
+    if (custom)
+      return [
+        projectChecked(axes[axis], custom.min),
+        projectChecked(axes[axis], custom.max),
+      ];
+    if (plane.stack === "expand") return [0, 1];
+    if (shared)
+      return [
+        projectChecked(axes[axis], shared[0]),
+        projectChecked(axes[axis], shared[1]),
+      ];
+    if (visible.some((l) => l.axis === axis && l.mark === "bar"))
+      return [hasSignedBars ? "dataMin" : 0, "auto"];
+    if (plane.stack === "none") return [0, "auto"];
+    // Ranks: whole positions from the best to the last observed.
+    if (plane.reverse) return ["dataMin", "dataMax"];
+    // V1 domains for preset trends: counts from zero, other units fitted.
+    if (
+      preset &&
+      !plane.stack &&
+      !plane.reverse &&
+      !hasProjection(axes[axis])
+    ) {
+      const values = plane.rows.flatMap((row) =>
+        visible
+          .filter((layer) => layer.axis === axis)
+          .flatMap((layer) => {
+            const value = row[layer.key];
+            return typeof value === "number"
+              ? [value]
+              : Array.isArray(value)
+                ? value
+                : [];
+          }),
+      );
+      if (values.length) {
+        const fitted = chartFitDomain(values, axisUnit(axis));
+        return zeroBaseline ? chartZeroBaseline(fitted) : fitted;
+      }
+    }
+    return ["auto", "auto"];
+  };
+  const leftDomain = domainFor("left"),
+    rightDomain = domainFor("right");
+  const shownX = xDomain
+    ? ([
+        projectChecked(xScale, xDomain.min),
+        projectChecked(xScale, xDomain.max),
+      ] as [number, number])
+    : (plane.sharedDomain?.x?.map((v) => projectChecked(xScale, v)) as
+        [number, number] | undefined);
+  const references = (plane.referenceLines ?? []).map((r) => ({
+    ...r,
+    projected: projectChecked(axes[r.axis], r.value),
+  }));
+  const curve = (l: CanvasLayer) =>
+    l.step ? "stepAfter" : l.smooth ? "monotone" : "linear";
+  const labelsFor = (l: CanvasLayer, inside: boolean) =>
+    valueLabels && !l.overlay && l.mark !== "band" ? (
+      <LabelList
+        dataKey={l.key}
+        position={inside ? "center" : "top"}
+        fill={inside ? "var(--background)" : CHART_TICK.fill}
+        fontSize={CHART_TICK.fontSize}
+        formatter={(v: unknown) =>
+          typeof v === "number" ? formatTick(v, l.axis) : ""
+        }
+      />
+    ) : null;
+  // A line or area trend follows the axes, not its preset: an area run to
+  // the card's edges without them, lines with them. Stacks keep theirs.
+  const trend = isTrend && !plane.stack;
+  const trendMark = trend
+    ? chartTrendMark(
+        showAxes,
+        plane.layers.filter(
+          (l) => !l.overlay && (l.mark === "line" || l.mark === "area"),
+        ).length,
+      )
+    : null;
+  const markOf = (l: CanvasLayer): CanvasLayerMark =>
+    trendMark && !l.overlay && (l.mark === "line" || l.mark === "area")
+      ? trendMark
+      : l.mark;
+  const flush = trend && !showAxes;
+  const legendShown = shouldLegend && plane.layers.length > 1;
+  const colorOf = new Map(
+    plane.layers.map((layer) => [layer.key, layer.color]),
+  );
+  const gradientScope = chartGradientId(id, "fill");
+  const filled = visible.filter((l) => {
+    const mark = markOf(l);
+    return mark === "area" || mark === "band";
+  });
+  const legend = canvasLegend(
+    plane.layers.map((layer) => ({
+      key: layer.key,
+      label: layer.label,
+      color: layer.color,
+      dashed: Boolean(layer.dash),
+      pressed: !hidden.has(layer.key),
+    })),
+    compact && !focus,
+  );
+  if (invalid)
+    return (
+      <p role="status" className="px-4 text-xs text-muted-foreground">
+        {unsupported}
+      </p>
+    );
+  return (
+    <div
+      className={`flex min-h-0 flex-1 flex-col ${
+        flush ? (legendShown ? "pb-3" : "") : "px-2 pb-3"
+      }`}
+    >
+      <ChartContainer
+        config={config}
+        className="aspect-auto min-h-0 w-full min-w-0 flex-1"
+      >
+        <ComposedChart
+          data={chartRows}
+          margin={
+            flush
+              ? CHART_FLUSH_MARGIN
+              : { ...CHART_MARGIN, left: showAxes ? 0 : 12 }
+          }
+          stackOffset={plane.stack}
+        >
+          {filled.length
+            ? chartGradientDefs(
+                filled.map((layer) => ({
+                  id: chartGradientId(gradientScope, layer.key),
+                  color: layer.color,
+                })),
+                filled.filter((layer) => !layer.overlay).length,
+                Boolean(plane.stack),
+              )
+            : null}
+          {/* Recharts finds axes by element type: no fragments here. */}
+          {showAxes ? <CartesianGrid {...CHART_GRID} /> : null}
+          <XAxis
+            dataKey="x"
+            type={isContinuous ? "number" : "category"}
+            scale={
+              isContinuous ? "linear" : xScale === "point" ? "point" : "band"
+            }
+            domain={
+              shownX ?? (isContinuous ? ["dataMin", "dataMax"] : undefined)
+            }
+            hide={!showAxes}
+            // Keep the first and last bar of a time axis inside the plot.
+            padding={
+              isContinuous && !shownX && visible.some((l) => l.mark === "bar")
+                ? "gap"
+                : undefined
+            }
+            tickFormatter={projectedXTick}
+            tick={CHART_TICK}
+            tickLine={false}
+            axisLine={false}
+            minTickGap={compact ? 38 : CHART_MIN_TICK_GAP}
+          />
+          {left ? (
+            <YAxis
+              yAxisId="left"
+              hide={!showAxes}
+              domain={leftDomain}
+              tickFormatter={(v: unknown) => formatTick(v, "left")}
+              allowDecimals={axisUnit("left") !== "count"}
+              reversed={plane.reverse}
+              tick={CHART_TICK}
+              tickLine={false}
+              axisLine={false}
+              width={CHART_Y_AXIS_WIDTH}
+              scale="linear"
+            />
+          ) : null}
+          {right ? (
+            <YAxis
+              yAxisId="right"
+              orientation="right"
+              hide={!showAxes}
+              domain={rightDomain}
+              tickFormatter={(v: unknown) => formatTick(v, "right")}
+              allowDecimals={axisUnit("right") !== "count"}
+              tick={CHART_TICK}
+              tickLine={false}
+              axisLine={false}
+              width={CHART_Y_AXIS_WIDTH}
+              scale="linear"
+            />
+          ) : null}
+          {references.map((r, i) => (
+            <ReferenceLine
+              key={i}
+              yAxisId={r.axis}
+              y={r.projected}
+              stroke={r.color}
+              strokeWidth={1}
+              label={{
+                value: r.label,
+                position: "insideTopRight",
+                fontSize: 11,
+                fill: "var(--muted-foreground)",
+              }}
+            />
+          ))}
+          {showTooltip ? (
+            <ChartTooltip
+              cursor={false}
+              content={({ active, payload, label }) =>
+                active && payload?.length ? (
+                  <ChartTooltipBox
+                    title={projectedXTick(label as CanvasLayerScalar)}
+                    rows={payload.flatMap((item) => {
+                      const key = String(item.dataKey);
+                      if (
+                        item.value == null ||
+                        hidden.has(key) ||
+                        referenceLayers.has(key)
+                      )
+                        return [];
+                      const at = JSON.stringify([
+                        rawX.get(label as CanvasLayerScalar) ?? label,
+                        key,
+                      ]);
+                      const prior = plane.referenceMarks?.get(at);
+                      const current = (
+                        item.payload as Record<string, unknown> | undefined
+                      )?.[key];
+                      return [
+                        {
+                          key,
+                          label: config[key]?.label ?? key,
+                          color: colorOf.get(key) ?? String(item.color),
+                          value: plane.exact.get(at) ?? String(item.value),
+                        },
+                        ...(prior && typeof current === "number"
+                          ? chartReferenceRows(
+                              key,
+                              current,
+                              prior.cell?.value,
+                              () => prior.cell?.text ?? "",
+                              referenceLabels,
+                              prior.color,
+                              polarity,
+                            )
+                          : []),
+                      ];
+                    })}
+                  />
+                ) : null
+              }
+            />
+          ) : null}
+          {canRange ? (
+            <Brush
+              dataKey="x"
+              startIndex={brush?.[0]}
+              endIndex={brush?.[1]}
+              height={20}
+              stroke={brushColor}
+              fill="var(--card)"
+              tickFormatter={formatX}
+              onChange={({ startIndex, endIndex }) => {
+                if (
+                  typeof startIndex === "number" &&
+                  typeof endIndex === "number"
+                )
+                  setBrush((prev) =>
+                    prev?.data === chartRows &&
+                    prev.indices[0] === startIndex &&
+                    prev.indices[1] === endIndex
+                      ? prev
+                      : { data: chartRows, indices: [startIndex, endIndex] },
+                  );
+              }}
+            />
+          ) : null}
+          {visible.map((l) => {
+            const alpha = hidden.has(l.key) ? 0 : 1;
+            const key = l.key,
+              graphicId = `${id}-${key}`;
+            const stack =
+              plane.stack && !l.overlay ? `stack-${l.axis}` : undefined;
+            if (l.mark === "bar" || l.mark === "rect")
+              return (
+                <Bar
+                  key={key}
+                  id={graphicId}
+                  yAxisId={l.axis}
+                  dataKey={key}
+                  fill={l.color}
+                  opacity={alpha}
+                  stackId={stack}
+                  maxBarSize={CHART_MAX_BAR_SIZE}
+                  shape={
+                    plane.referenceMarks && !l.overlay
+                      ? tickedBar(plane.referenceMarks, key)
+                      : undefined
+                  }
+                  {...animation}
+                >
+                  {labelsFor(l, Boolean(stack))}
+                  {l.dynamic
+                    ? plane.rows.map((row, i) => {
+                        const style = l.dynamic?.get(
+                          row.x as CanvasLayerScalar,
+                        );
+                        return (
+                          <Cell
+                            key={i}
+                            fill={style?.color ?? l.color}
+                            fillOpacity={style?.opacity ?? 1}
+                          />
+                        );
+                      })
+                    : null}
+                </Bar>
+              );
+            if (markOf(l) === "area" || l.mark === "band")
+              return (
+                <Area
+                  key={key}
+                  id={graphicId}
+                  yAxisId={l.axis}
+                  dataKey={key}
+                  stroke={l.color}
+                  strokeWidth={CHART_STROKE_WIDTH}
+                  // A band's edges are context; its centre line carries it.
+                  strokeOpacity={l.mark === "band" ? 0.4 : undefined}
+                  fill={`url(#${chartGradientId(gradientScope, key)})`}
+                  opacity={alpha}
+                  stackId={stack}
+                  strokeDasharray={l.dash}
+                  type={curve(l)}
+                  dot={false}
+                  activeDot={
+                    l.mark === "band" ? false : chartActiveDot(l.color)
+                  }
+                  connectNulls={false}
+                  {...animation}
+                >
+                  {labelsFor(l, false)}
+                </Area>
+              );
+            if (l.mark === "point" || l.mark === "symbol")
+              return (
+                <Scatter
+                  key={key}
+                  id={graphicId}
+                  yAxisId={l.axis}
+                  dataKey={key}
+                  fill={l.color}
+                  shape={
+                    l.dynamic
+                      ? (glyph: unknown) => {
+                          const g = glyph as {
+                            cx?: number;
+                            cy?: number;
+                            payload?: Record<string, unknown>;
+                          };
+                          const original = g.payload?.__canvasOriginalX;
+                          const v =
+                            typeof original === "number" ||
+                            typeof original === "string"
+                              ? l.dynamic?.get(original)
+                              : undefined;
+                          const cx = g.cx,
+                            cy = g.cy,
+                            r = (v ? Math.sqrt(v.size) : 0.3) * 10;
+                          if (
+                            typeof cx !== "number" ||
+                            typeof cy !== "number" ||
+                            !Number.isFinite(cx) ||
+                            !Number.isFinite(cy) ||
+                            r <= 0
+                          )
+                            return <g />;
+                          const color = v?.color ?? l.color,
+                            opacity = v?.opacity ?? 1;
+                          if (v?.shape === "square")
+                            return (
+                              <rect
+                                x={cx - 0.886 * r}
+                                y={cy - 0.886 * r}
+                                width={1.772 * r}
+                                height={1.772 * r}
+                                fill={color}
+                                opacity={opacity}
+                              />
+                            );
+                          if (v?.shape === "diamond") {
+                            const a = Math.sqrt(Math.PI / 2) * r;
+                            return (
+                              <path
+                                d={
+                                  "M" +
+                                  cx +
+                                  "," +
+                                  (cy - a) +
+                                  "L" +
+                                  (cx + a) +
+                                  "," +
+                                  cy +
+                                  "L" +
+                                  cx +
+                                  "," +
+                                  (cy + a) +
+                                  "L" +
+                                  (cx - a) +
+                                  "," +
+                                  cy +
+                                  "Z"
+                                }
+                                fill={color}
+                                opacity={opacity}
+                              />
+                            );
+                          }
+                          if (v?.shape === "triangle") {
+                            const a = Math.sqrt(Math.PI / 2) * r;
+                            return (
+                              <path
+                                d={
+                                  "M" +
+                                  cx +
+                                  "," +
+                                  (cy - (a * 4) / 3) +
+                                  "L" +
+                                  (cx + a) +
+                                  "," +
+                                  (cy + (a * 2) / 3) +
+                                  "L" +
+                                  (cx - a) +
+                                  "," +
+                                  (cy + (a * 2) / 3) +
+                                  "Z"
+                                }
+                                fill={color}
+                                opacity={opacity}
+                              />
+                            );
+                          }
+                          return (
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={r}
+                              fill={color}
+                              opacity={opacity}
+                            />
+                          );
+                        }
+                      : undefined
+                  }
+                  isAnimationActive={false}
+                />
+              );
+            if (l.mark === "text")
+              return (
+                <Line
+                  key={key}
+                  id={graphicId}
+                  yAxisId={l.axis}
+                  dataKey={key}
+                  stroke="none"
+                  dot={false}
+                  isAnimationActive={false}
+                >
+                  <LabelList
+                    dataKey={key}
+                    fill={l.color}
+                    fontSize={CHART_TICK.fontSize}
+                  />
+                </Line>
+              );
+            if (l.mark === "tick")
+              return (
+                <Bar
+                  key={key}
+                  id={graphicId}
+                  yAxisId={l.axis}
+                  dataKey={key}
+                  fill={l.color}
+                  barSize={1}
+                  isAnimationActive={false}
+                />
+              );
+            return (
+              <Line
+                key={key}
+                id={graphicId}
+                yAxisId={l.axis}
+                dataKey={key}
+                stroke={l.color}
+                strokeDasharray={l.dash}
+                type={curve(l)}
+                dot={false}
+                activeDot={chartActiveDot(l.color)}
+                strokeWidth={CHART_STROKE_WIDTH}
+                connectNulls={false}
+                {...animation}
+              >
+                {labelsFor(l, false)}
+              </Line>
+            );
+          })}
+        </ComposedChart>
+      </ChartContainer>
+      {canRange && brush && brush[0] < brush[1] ? (
+        <button
+          type="button"
+          className="mb-1 self-end px-2 text-xs text-muted-foreground underline"
+          onClick={() => {
+            const lower = plane.rows[brush[0]]?.x,
+              upper = plane.rows[brush[1]]?.x;
+            if (
+              typeof lower === "number" &&
+              typeof upper === "number" &&
+              lower < upper
+            )
+              onRange?.(lower, upper);
+          }}
+        >
+          {rangeLabel}
+        </button>
+      ) : null}
+      {legendShown ? (
+        <ChartLegend
+          items={legend.legend}
+          more={legend.more}
+          onToggle={(key) =>
+            setHidden((prev) => {
+              const next = new Set(prev);
+              if (next.has(key)) next.delete(key);
+              else next.add(key);
+              return next;
+            })
+          }
+        />
+      ) : null}
+      {onSelect && categories?.length ? (
+        <div className="flex max-h-8 shrink-0 gap-1 overflow-auto px-1 text-xs">
+          {categories.map((cell) => (
+            <button
+              key={cell.key}
+              type="button"
+              className="truncate text-muted-foreground underline"
+              onClick={() => onSelect(cell.select)}
+            >
+              {cell.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
