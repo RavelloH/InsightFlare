@@ -46,6 +46,12 @@ export interface CanvasPreset {
   readonly allowedSizes: readonly CardSize[];
   readonly defaultSize: CardSize;
   readonly roles: Readonly<Record<string, PresetRole>>;
+  /**
+   * The options this preset's renderer reads, and for enum options the
+   * values it draws. The compiler rejects anything else and the editor only
+   * offers these, so an option is never set without effect.
+   */
+  readonly options: PresetOptionSupport;
   readonly legacy?: true;
   readonly requiresAdditivePartition?: true;
   readonly statistical?: true;
@@ -59,6 +65,7 @@ export const P3_PRESETS = [
     family: "metric",
     allowedSizes: ["cube", "fat", "bigCube"],
     defaultSize: "cube",
+    options: { trend: true, legacyPalette: true },
     roles: {
       value: { min: 1, max: 1, kind: "numeric" },
       trend: { min: 0, max: 1, kind: "any" },
@@ -73,6 +80,7 @@ export const P3_PRESETS = [
     family: "metric",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "fat",
+    options: { legacyPalette: true },
     roles: { values: { min: 1, max: 6, kind: "numeric" } },
     legacy: true,
   },
@@ -83,6 +91,7 @@ export const P3_PRESETS = [
     family: "radial",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "cube",
+    options: { range: true, target: true, threshold: true },
     roles: {
       value: { min: 1, max: 1, kind: "numeric" },
       target: { min: 0, max: 1, kind: "numeric" },
@@ -95,6 +104,7 @@ export const P3_PRESETS = [
     family: "metric",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "fat",
+    options: { range: true, target: true, threshold: true },
     roles: {
       actual: { min: 1, max: 1, kind: "numeric" },
       target: { min: 1, max: 1, kind: "numeric" },
@@ -107,6 +117,7 @@ export const P3_PRESETS = [
     family: "metric",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "cube",
+    options: { range: true, target: true, threshold: true },
     roles: {
       actual: { min: 1, max: 1, kind: "numeric" },
       target: { min: 1, max: 1, kind: "numeric" },
@@ -119,6 +130,14 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "fat",
+    options: {
+      legacyPalette: true,
+      stack: ["none", "stacked", "percent"],
+      labels: true,
+      legend: true,
+      zeroBaseline: true,
+      interpolation: true,
+    },
     roles: {
       time: { min: 1, max: 1, kind: "instant" },
       value: { min: 1, max: 8, kind: "numeric" },
@@ -133,6 +152,14 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "fat",
+    options: {
+      legacyPalette: true,
+      stack: ["none", "stacked", "percent", "stream"],
+      labels: true,
+      legend: true,
+      zeroBaseline: true,
+      interpolation: true,
+    },
     roles: {
       time: { min: 1, max: 1, kind: "instant" },
       value: { min: 1, max: 8, kind: "numeric" },
@@ -147,6 +174,13 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "fat",
+    options: {
+      legacyPalette: true,
+      stack: ["none", "grouped", "stacked", "percent"],
+      labels: true,
+      legend: true,
+      zeroBaseline: true,
+    },
     roles: {
       time: { min: 1, max: 1, kind: "instant" },
       value: { min: 1, max: 8, kind: "numeric" },
@@ -161,6 +195,12 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    options: {
+      labels: true,
+      legend: true,
+      zeroBaseline: true,
+      interpolation: true,
+    },
     roles: {
       time: { min: 1, max: 1, kind: "instant" },
       value: { min: 1, max: 8, kind: "numeric" },
@@ -173,6 +213,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "fat",
+    options: { legend: true, zeroBaseline: true, interpolation: true },
     roles: {
       time: { min: 1, max: 1, kind: "instant" },
       lower: { min: 1, max: 1, kind: "numeric" },
@@ -187,6 +228,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    options: { legend: true, interpolation: true },
     roles: {
       time: { min: 1, max: 1, kind: "instant" },
       rank: { min: 1, max: 1, kind: "numeric" },
@@ -200,6 +242,15 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "fat",
+    options: {
+      legacyPalette: true,
+      orientation: true,
+      stack: ["none", "grouped", "stacked", "percent"],
+      labels: true,
+      legend: true,
+      zeroBaseline: true,
+      displayLimit: true,
+    },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
       value: { min: 1, max: 8, kind: "numeric" },
@@ -214,6 +265,7 @@ export const P3_PRESETS = [
     family: "table",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "tall",
+    options: { legacyPalette: true, displayLimit: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
       value: { min: 1, max: 1, kind: "numeric" },
@@ -227,6 +279,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "tall",
+    options: { pairLayout: true, displayLimit: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
       before: { min: 1, max: 1, kind: "numeric" },
@@ -240,6 +293,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "tall",
+    options: { displayLimit: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
       value: { min: 1, max: 1, kind: "numeric" },
@@ -252,6 +306,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "fat",
+    options: { displayLimit: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
       signedValue: { min: 1, max: 1, kind: "numeric" },
@@ -264,6 +319,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "fat",
+    options: { displayLimit: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
       lower: { min: 1, max: 1, kind: "numeric" },
@@ -277,6 +333,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    options: { displayLimit: true },
     roles: {
       order: { min: 1, max: 1, kind: "any" },
       delta: { min: 1, max: 1, kind: "numeric" },
@@ -291,6 +348,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    options: { displayLimit: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
       weight: { min: 1, max: 1, kind: "numeric" },
@@ -304,6 +362,7 @@ export const P3_PRESETS = [
     family: "radial",
     allowedSizes: ["cube", "bigCube"],
     defaultSize: "cube",
+    options: { legacyPalette: true },
     roles: {
       dimension: { min: 1, max: 1, kind: "dimension" },
       value: { min: 1, max: 1, kind: "numeric" },
@@ -318,6 +377,7 @@ export const P3_PRESETS = [
     family: "radial",
     allowedSizes: ["cube", "fat", "bigCube"],
     defaultSize: "cube",
+    options: {},
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
       weight: { min: 1, max: 1, kind: "numeric" },
@@ -331,6 +391,7 @@ export const P3_PRESETS = [
     family: "radial",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "cube",
+    options: { legacyPalette: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
       weight: { min: 1, max: 1, kind: "numeric" },
@@ -345,6 +406,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "fat",
+    options: { legacyPalette: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
       weight: { min: 1, max: 1, kind: "numeric" },
@@ -359,6 +421,7 @@ export const P3_PRESETS = [
     family: "matrix",
     allowedSizes: ["cube", "bigCube"],
     defaultSize: "cube",
+    options: { waffleCells: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
       weight: { min: 1, max: 1, kind: "numeric" },
@@ -372,6 +435,7 @@ export const P3_PRESETS = [
     family: "hierarchy",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "bigCube",
+    options: {},
     roles: {
       hierarchy: { min: 1, max: 3, kind: "dimension" },
       weight: { min: 1, max: 1, kind: "numeric" },
@@ -386,6 +450,7 @@ export const P3_PRESETS = [
     family: "hierarchy",
     allowedSizes: ["cube", "bigCube"],
     defaultSize: "bigCube",
+    options: {},
     roles: {
       hierarchy: { min: 1, max: 3, kind: "dimension" },
       weight: { min: 1, max: 1, kind: "numeric" },
@@ -399,6 +464,7 @@ export const P3_PRESETS = [
     family: "hierarchy",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    options: {},
     roles: {
       hierarchy: { min: 1, max: 3, kind: "dimension" },
       weight: { min: 1, max: 1, kind: "numeric" },
@@ -412,6 +478,7 @@ export const P3_PRESETS = [
     family: "hierarchy",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    options: {},
     roles: {
       categoryX: { min: 1, max: 1, kind: "dimension" },
       categoryY: { min: 1, max: 1, kind: "dimension" },
@@ -426,6 +493,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    options: {},
     roles: {
       bin: { min: 1, max: 1, kind: "interval" },
       frequency: { min: 1, max: 1, kind: "numeric" },
@@ -440,6 +508,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    options: { displayLimit: true },
     roles: {
       group: { min: 0, max: 1, kind: "dimension" },
       q1: { min: 1, max: 1, kind: "numeric" },
@@ -458,6 +527,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "fat",
+    options: {},
     roles: {
       value: { min: 1, max: 1, kind: "numeric" },
       cumulativeRatio: { min: 1, max: 1, kind: "numeric" },
@@ -471,6 +541,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "fat",
+    options: { densityLayout: true },
     roles: {
       value: { min: 1, max: 1, kind: "numeric" },
       density: { min: 1, max: 1, kind: "numeric" },
@@ -485,6 +556,7 @@ export const P3_PRESETS = [
     family: "matrix",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    options: {},
     roles: {
       binX: { min: 1, max: 1, kind: "interval" },
       binY: { min: 1, max: 1, kind: "interval" },
@@ -499,6 +571,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    options: { displayLimit: true },
     roles: {
       x: { min: 1, max: 1, kind: "numeric" },
       y: { min: 1, max: 1, kind: "numeric" },
@@ -513,6 +586,7 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    options: { displayLimit: true },
     roles: {
       x: { min: 1, max: 1, kind: "numeric" },
       y: { min: 1, max: 1, kind: "numeric" },
@@ -528,6 +602,7 @@ export const P3_PRESETS = [
     family: "matrix",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    options: { legacyPalette: true },
     roles: {
       x: { min: 1, max: 1, kind: "dimension" },
       y: { min: 1, max: 1, kind: "dimension" },
@@ -542,6 +617,7 @@ export const P3_PRESETS = [
     family: "matrix",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    options: {},
     roles: {
       x: { min: 1, max: 1, kind: "dimension" },
       y: { min: 1, max: 1, kind: "dimension" },
@@ -556,6 +632,7 @@ export const P3_PRESETS = [
     family: "calendar",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    options: {},
     roles: {
       date: { min: 1, max: 1, kind: "instant" },
       value: { min: 1, max: 1, kind: "numeric" },
@@ -568,6 +645,7 @@ export const P3_PRESETS = [
     family: "geographic",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    options: { legacyPalette: true },
     roles: {
       location: { min: 1, max: 1, kind: "geo" },
       value: { min: 1, max: 1, kind: "numeric" },
@@ -581,6 +659,7 @@ export const P3_PRESETS = [
     family: "funnel",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "bigCube",
+    options: { legacyPalette: true },
     roles: {
       step: { min: 1, max: 1, kind: "any" },
       count: { min: 1, max: 1, kind: "numeric" },
@@ -595,6 +674,7 @@ export const P3_PRESETS = [
     family: "cohort",
     allowedSizes: ["bigCube"],
     defaultSize: "bigCube",
+    options: { legacyPalette: true },
     roles: {
       cohort: { min: 1, max: 1, kind: "any" },
       age: { min: 1, max: 1, kind: "any" },
@@ -609,6 +689,7 @@ export const P3_PRESETS = [
     family: "table",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "bigCube",
+    options: { legacyPalette: true, displayLimit: true },
     roles: {
       dimensions: { min: 0, max: 12, kind: "dimension" },
       measures: { min: 0, max: 12, kind: "numeric" },
@@ -622,6 +703,7 @@ export const P3_PRESETS = [
     family: "table",
     allowedSizes: ["bigCube"],
     defaultSize: "bigCube",
+    options: {},
     roles: {
       rows: { min: 1, max: 3, kind: "dimension" },
       columns: { min: 1, max: 3, kind: "dimension" },
@@ -635,6 +717,7 @@ export const P3_PRESETS = [
     family: "content",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "fat",
+    options: { text: true },
     roles: {},
     legacy: true,
   },
@@ -777,6 +860,46 @@ const optionsSchema = z.strictObject({
     .max(8)
     .optional(),
 });
+
+export type CanvasPresetOptions = z.infer<typeof optionsSchema>;
+export type CanvasOptionKey = keyof CanvasPresetOptions;
+type EnumOptionValue<K extends CanvasOptionKey> = Extract<
+  NonNullable<CanvasPresetOptions[K]>,
+  string
+>;
+export type PresetOptionSupport = {
+  readonly [K in CanvasOptionKey]?: true | readonly EnumOptionValue<K>[];
+};
+export const CANVAS_OPTION_KEYS = Object.keys(
+  optionsSchema.shape,
+) as CanvasOptionKey[];
+
+/** Options declared by the preset, in declaration order. */
+export function presetOptionKeys(preset: CanvasPreset): CanvasOptionKey[] {
+  return CANVAS_OPTION_KEYS.filter((key) => preset.options[key] !== undefined);
+}
+
+/** Enum values the preset draws for `key`, or null when every value is. */
+export function presetOptionValues<K extends CanvasOptionKey>(
+  preset: CanvasPreset,
+  key: K,
+): readonly EnumOptionValue<K>[] | null {
+  const support = preset.options[key];
+  return Array.isArray(support)
+    ? (support as readonly EnumOptionValue<K>[])
+    : null;
+}
+
+export function presetSupportsOption(
+  preset: CanvasPreset,
+  key: CanvasOptionKey,
+  value: unknown,
+): boolean {
+  const support = preset.options[key];
+  if (support === undefined) return false;
+  if (support === true) return true;
+  return (support as readonly unknown[]).includes(value);
+}
 
 export const presetVisualizationSchema = z.strictObject({
   mode: z.literal("preset"),
@@ -956,7 +1079,15 @@ export type CompiledVisualization =
     }
   | { readonly ok: false; readonly issues: readonly VisualIssue[] };
 
-function roleAccepts(kind: RoleKind, field: ResolvedVisualField): boolean {
+/**
+ * Whether a field can fill a role of `kind`. The compiler and the editor's
+ * field pickers share this rule, so the editor never hides a field the
+ * compiler accepts nor offers one it rejects.
+ */
+export function canvasRoleAccepts(
+  kind: RoleKind,
+  field: ResolvedVisualField,
+): boolean {
   if (field.type === "unknown") return true;
   switch (kind) {
     case "any":
@@ -1215,7 +1346,7 @@ function checkCartesianSpec(
         "FIELD_UNKNOWN",
         "Select an available field.",
       );
-    else if (!roleAccepts("dimension", field))
+    else if (!canvasRoleAccepts("dimension", field))
       issue(
         ["composition", "by"],
         "FIELD_TYPE",
@@ -1226,7 +1357,8 @@ function checkCartesianSpec(
   const axes = new Map<string, string | null>();
   let horizontal: string | undefined;
   const xScale = input.scales.find((scale) => scale.axis === "x");
-  const numeric = (field: ResolvedVisualField) => roleAccepts("numeric", field);
+  const numeric = (field: ResolvedVisualField) =>
+    canvasRoleAccepts("numeric", field);
   for (const [index, layer] of input.layers.entries()) {
     const path = ["layers", index] as const;
     const c = layer.channels;
@@ -1541,34 +1673,29 @@ export function compileCanvasVisualization(
     const stacked = ["stacked", "percent", "stream"].includes(
       input.options.stack ?? "none",
     );
+    for (const key of CANVAS_OPTION_KEYS) {
+      const value = input.options[key];
+      if (value === undefined || presetSupportsOption(preset, key, value))
+        continue;
+      issue(
+        ["options", key],
+        "INVALID_LAYOUT",
+        preset.options[key] === undefined
+          ? "This chart does not use this option."
+          : "This chart does not draw this value.",
+      );
+    }
+    // Renderers stack one value split by a series; anything else draws as
+    // unsupported, so it must not compile.
     if (
       stacked &&
-      !["line", "area", "time-bar", "combo", "category-bar"].includes(
-        input.presetId,
-      )
+      (!input.bindings.series?.length ||
+        (input.bindings.value?.length ?? 0) > 1)
     )
       issue(
         ["options", "stack"],
         "INVALID_LAYOUT",
-        "This chart does not support stacking.",
-      );
-    if (input.options.stack === "stream" && input.presetId !== "area")
-      issue(
-        ["options", "stack"],
-        "INVALID_LAYOUT",
-        "Only area charts can stream.",
-      );
-    if (input.options.densityLayout && input.presetId !== "density")
-      issue(
-        ["options", "densityLayout"],
-        "INVALID_LAYOUT",
-        "Only density charts have this layout.",
-      );
-    if (input.options.pairLayout && input.presetId !== "dumbbell")
-      issue(
-        ["options", "pairLayout"],
-        "INVALID_LAYOUT",
-        "Only dumbbell charts have this layout.",
+        "Stack one value split by a series field.",
       );
     for (const [role, rule] of Object.entries(preset.roles)) {
       const refs = input.bindings[role] ?? [];
@@ -1591,7 +1718,7 @@ export function compileCanvasVisualization(
             "FIELD_UNKNOWN",
             "Select an available field.",
           );
-        else if (!roleAccepts(rule.kind, field))
+        else if (!canvasRoleAccepts(rule.kind, field))
           issue(
             ["bindings", role, index],
             "FIELD_TYPE",

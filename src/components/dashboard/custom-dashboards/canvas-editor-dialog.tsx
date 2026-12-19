@@ -38,6 +38,7 @@ import type {
   LayoutColumnCount,
 } from "@/lib/custom-dashboards/contract/sizes";
 import {
+  canvasRoleAccepts,
   compileCanvasVisualization,
   getCanvasPreset,
   P3_PRESETS,
@@ -425,7 +426,7 @@ function FieldMapping({
             const selected = visual.bindings[role] ?? [];
             const roleLabel = canvasRoleLabel(role, locale);
             const eligible = fields
-              .filter(({ column }) => isEligible(rule, column))
+              .filter(({ column }) => canvasRoleAccepts(rule.kind, column))
               .map(({ datasetId, column }) => ({
                 id: encode({ datasetId, fieldId: column.id }),
                 ref: { datasetId, fieldId: column.id },

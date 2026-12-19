@@ -6,6 +6,7 @@ import {
 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
   type CanvasPreset,
+  canvasRoleAccepts,
   getCanvasPreset,
   type PresetId,
   type PresetRole,
@@ -108,17 +109,16 @@ export function makeCanvasQuery(
   );
 }
 
+/**
+ * Whether auto-binding may pick this column for the role: the compiler's
+ * rule, and for category-like roles only real dimensions (a measure is a
+ * legal but unlikely category, so it is offered, never chosen).
+ */
 export function isEligible(
   rule: PresetRole,
   column: BindableField["column"],
 ): boolean {
-  if (rule.kind === "numeric") return NUMERIC_TYPES.has(column.type);
-  if (rule.kind === "instant") return column.type === "instant";
-  if (rule.kind === "interval") return column.type === "interval";
-  if (rule.kind === "geo")
-    return ["geo", "country", "region", "city", "location"].includes(
-      column.semanticType ?? "",
-    );
+  if (!canvasRoleAccepts(rule.kind, column)) return false;
   if (rule.kind === "dimension") return column.role === "dimension";
   return true;
 }

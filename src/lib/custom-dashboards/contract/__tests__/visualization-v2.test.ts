@@ -16,6 +16,7 @@ import {
   getCanvasPreset,
   mapLegacyPreset,
   P3_PRESETS,
+  presetOptionKeys,
   visualizationV2Schema,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
@@ -302,6 +303,80 @@ describe("Canvas editor validation gates", () => {
         issue(["options", "range"], "ROLE_REQUIRED"),
       ],
     );
+  });
+
+  it("accepts only the options a preset declares, and only declared values", () => {
+    const line = {
+      time: [ref("time")],
+      value: [ref("views")],
+      series: [ref("device")],
+    };
+    // An option the renderer never reads.
+    codes(
+      compileCanvasVisualization(
+        preset(
+          "pie",
+          { category: [ref("c")], weight: [ref("w")] },
+          {
+            legend: "hide",
+          },
+        ),
+        "cube",
+      ),
+      [issue(["options", "legend"], "INVALID_LAYOUT")],
+    );
+    // A declared option with an undeclared value.
+    codes(
+      compileCanvasVisualization(
+        preset("line", line, { stack: "stream" }),
+        "fat",
+      ),
+      [issue(["options", "stack"], "INVALID_LAYOUT")],
+    );
+    expect(
+      compileCanvasVisualization(
+        preset("area", line, { stack: "stream" }),
+        "fat",
+      ).ok,
+    ).toBe(true);
+    // Stacking draws one value split by a series, nothing else.
+    codes(
+      compileCanvasVisualization(
+        preset(
+          "area",
+          { time: line.time, value: line.value },
+          {
+            stack: "stacked",
+          },
+        ),
+        "fat",
+      ),
+      [issue(["options", "stack"], "INVALID_LAYOUT")],
+    );
+    codes(
+      compileCanvasVisualization(
+        preset(
+          "area",
+          { ...line, value: [ref("views"), ref("visitors")] },
+          { stack: "percent" },
+        ),
+        "fat",
+      ),
+      [issue(["options", "stack"], "INVALID_LAYOUT")],
+    );
+    // Every preset declares legacyPalette exactly when V1 can migrate to it.
+    const migrated = new Set(
+      VISUALIZATION_TYPES.filter((type) => type !== "text").flatMap((type) =>
+        type === "time-series"
+          ? ["line", "area", "time-bar"]
+          : [mapLegacyPreset(type, {})],
+      ),
+    );
+    for (const item of P3_PRESETS)
+      expect([
+        item.id,
+        presetOptionKeys(item).includes("legacyPalette"),
+      ]).toEqual([item.id, migrated.has(item.id)]);
   });
 
   it("requires comparable paired measures and nonnegative Bubble size, but permits constant targets", () => {

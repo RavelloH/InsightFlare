@@ -13,7 +13,10 @@ import { RiAddLine, RiCloseLine } from "@remixicon/react";
 import type { ColumnRef, DatasetColumn } from "@/lib/analytics/dataset";
 import {
   CANVAS_RENDER_LIMITS,
+  type CanvasOptionKey,
   getCanvasPreset,
+  presetOptionKeys,
+  presetOptionValues,
   presetVisualizationSchema,
   specVisualizationSchema,
   type VisualizationV2,
@@ -95,6 +98,76 @@ function Picker({
   );
 }
 
+const ENUM_OPTION_VALUES = {
+  trend: ["area", "sparkline", "off"],
+  orientation: ["vertical", "horizontal"],
+  stack: ["none", "grouped", "stacked", "percent", "stream"],
+  labels: ["auto", "always", "never"],
+  legend: ["auto", "show", "hide"],
+  interpolation: ["linear", "step", "monotone"],
+  densityLayout: ["curve", "violin"],
+  pairLayout: ["dumbbell", "slope"],
+} as const satisfies Partial<Record<CanvasOptionKey, readonly CanvasChoice[]>>;
+type EnumOption = keyof typeof ENUM_OPTION_VALUES;
+const isEnumOption = (key: CanvasOptionKey): key is EnumOption =>
+  Object.hasOwn(ENUM_OPTION_VALUES, key);
+/** Options the editor never shows: set by migration or by another section. */
+const UNLISTED_OPTIONS: ReadonlySet<CanvasOptionKey> = new Set([
+  "legacyPalette",
+  "text",
+]);
+const THRESHOLD_ROLES = [
+  "threshold-good",
+  "threshold-warn",
+  "threshold-bad",
+] as const;
+const THRESHOLD_CHOICES = {
+  "threshold-good": "thresholdGood",
+  "threshold-warn": "thresholdWarn",
+  "threshold-bad": "thresholdBad",
+} as const satisfies Record<(typeof THRESHOLD_ROLES)[number], CanvasChoice>;
+
+function NumberOption({
+  label,
+  value,
+  min,
+  max,
+  placeholder,
+  onChange,
+}: {
+  readonly label: string;
+  readonly value: number | undefined;
+  readonly min?: number;
+  readonly max?: number;
+  readonly placeholder?: string;
+  readonly onChange: (value: number | undefined) => void;
+}) {
+  return (
+    <Label className="grid gap-1.5">
+      <span>{label}</span>
+      <Input
+        type="number"
+        inputMode="decimal"
+        min={min}
+        max={max}
+        placeholder={placeholder}
+        value={value ?? ""}
+        onChange={(event) => {
+          const raw = event.target.value;
+          if (raw === "") return onChange(undefined);
+          const next = Number(raw);
+          if (Number.isFinite(next)) onChange(next);
+        }}
+      />
+    </Label>
+  );
+}
+
+/**
+ * Style options of a preset, generated from the options the preset declares
+ * (visualization-v2 `CanvasPreset.options`): every control shown changes the
+ * chart, and every option the chart draws has a control.
+ */
 export function CanvasPresetControls({
   visual,
   locale,
@@ -106,7 +179,7 @@ export function CanvasPresetControls({
 }) {
   const options = visual.options;
   const preset = getCanvasPreset(visual.presetId);
-  const cartesian = preset?.family === "cartesian";
+  if (!preset) return null;
   const set = (patch: Partial<Preset["options"]>) => {
     const result = presetVisualizationSchema.safeParse({
       ...visual,
@@ -114,191 +187,239 @@ export function CanvasPresetControls({
     });
     if (result.success) onChange(result.data);
   };
-  const stackable = [
-    "line",
-    "area",
-    "time-bar",
-    "combo",
-    "category-bar",
-  ].includes(visual.presetId);
-  const curved = ["line", "area", "combo"].includes(visual.presetId);
-  // Value labels render on the chart-library plots only.
-  const labelled =
-    ["line", "area", "time-bar", "combo"].includes(visual.presetId) ||
-    (visual.presetId === "category-bar" &&
-      options.orientation !== "horizontal");
-  // Charts of many categories can show just the first few: with the query
-  // sorted, those are the biggest.
-  const limited =
-    visual.presetId !== "text" &&
-    ["comparison", "composition", "content"].includes(preset?.category ?? "");
-  const mentionsTarget = ["gauge", "bullet", "progress"].includes(
-    visual.presetId,
-  );
   const choices = (values: readonly CanvasChoice[]) =>
     values.map((value) => ({
       value,
       label: canvasChoiceLabel(value, locale),
     }));
+  const keys = presetOptionKeys(preset).filter(
+    (key) => !UNLISTED_OPTIONS.has(key),
+  );
+  if (!keys.length) return null;
   return (
     <div className="grid gap-3 sm:grid-cols-2">
-      <Picker
-        label={canvasCopy(locale, "legend")}
-        value={options.legend ?? "auto"}
-        choices={choices(["auto", "show", "hide"])}
-        onChange={(legend) => {
-          if (legend === "auto" || legend === "show" || legend === "hide")
-            set({ legend });
-        }}
-      />
-      {labelled ? (
-        <Picker
-          label={canvasCopy(locale, "labels")}
-          value={options.labels ?? "auto"}
-          choices={choices(["auto", "always", "never"])}
-          onChange={(labels) => {
-            if (labels === "auto" || labels === "always" || labels === "never")
-              set({ labels });
-          }}
-        />
-      ) : null}
-      {cartesian ? (
-        <Picker
-          label={canvasCopy(locale, "orientation")}
-          value={options.orientation ?? "vertical"}
-          choices={choices(["horizontal", "vertical"])}
-          onChange={(orientation) => {
-            if (orientation === "horizontal" || orientation === "vertical")
-              set({ orientation });
-          }}
-        />
-      ) : null}
-      {stackable ? (
-        <Picker
-          label={canvasCopy(locale, "stack")}
-          value={options.stack ?? "none"}
-          choices={choices([
-            "none",
-            "grouped",
-            "stacked",
-            "percent",
-            ...(visual.presetId === "area" ? (["stream"] as const) : []),
-          ])}
-          onChange={(stack) => {
-            if (
-              stack === "none" ||
-              stack === "grouped" ||
-              stack === "stacked" ||
-              stack === "percent" ||
-              stack === "stream"
-            )
-              set({ stack });
-          }}
-        />
-      ) : null}
-      {curved ? (
-        <Picker
-          label={canvasCopy(locale, "interpolation")}
-          value={options.interpolation ?? "linear"}
-          choices={choices(["linear", "step", "monotone"])}
-          onChange={(interpolation) => {
-            if (
-              interpolation === "linear" ||
-              interpolation === "step" ||
-              interpolation === "monotone"
-            )
-              set({ interpolation });
-          }}
-        />
-      ) : null}
-      {visual.presetId === "density" ? (
-        <Picker
-          label={canvasCopy(locale, "densityLayout")}
-          value={options.densityLayout ?? "curve"}
-          choices={choices(["curve", "violin"])}
-          onChange={(densityLayout) => {
-            if (densityLayout === "curve" || densityLayout === "violin")
-              set({ densityLayout });
-          }}
-        />
-      ) : null}
-      {visual.presetId === "dumbbell" ? (
-        <Picker
-          label={canvasCopy(locale, "pairLayout")}
-          value={options.pairLayout ?? "dumbbell"}
-          choices={choices(["dumbbell", "slope"])}
-          onChange={(pairLayout) => {
-            if (pairLayout === "dumbbell" || pairLayout === "slope")
-              set({ pairLayout });
-          }}
-        />
-      ) : null}
-      {limited ? (
-        <Picker
-          label={canvasCopy(locale, "displayLimit")}
-          value={options.displayLimit ? String(options.displayLimit) : "none"}
-          choices={[
-            { value: "none", label: canvasCopy(locale, "unlimited") },
-            ...[5, 10, 20, 50, 100].map((value) => ({
-              value: String(value),
-              label: String(value),
-            })),
-          ]}
-          onChange={(value) =>
-            set({ displayLimit: value === "none" ? undefined : Number(value) })
+      {keys.map((key) => {
+        if (isEnumOption(key)) {
+          const allowed = (presetOptionValues(preset, key) ??
+            ENUM_OPTION_VALUES[key]) as readonly CanvasChoice[];
+          const fallback = allowed[0]!;
+          return (
+            <Picker
+              key={key}
+              label={canvasCopy(locale, key)}
+              value={(options[key] as string | undefined) ?? fallback}
+              choices={choices(allowed)}
+              onChange={(value) => {
+                if ((allowed as readonly string[]).includes(value))
+                  set({ [key]: value === fallback ? undefined : value });
+              }}
+            />
+          );
+        }
+        switch (key) {
+          case "zeroBaseline":
+            return (
+              <Picker
+                key={key}
+                label={canvasCopy(locale, "zeroBaseline")}
+                value={options.zeroBaseline ? "zeroOn" : "auto"}
+                choices={choices(["auto", "zeroOn"])}
+                onChange={(value) =>
+                  set({ zeroBaseline: value === "zeroOn" ? true : undefined })
+                }
+              />
+            );
+          case "displayLimit":
+            return (
+              <NumberOption
+                key={key}
+                label={canvasCopy(locale, "displayLimit")}
+                value={options.displayLimit}
+                min={1}
+                max={1000}
+                placeholder={canvasCopy(locale, "unlimited")}
+                onChange={(displayLimit) =>
+                  set({
+                    displayLimit:
+                      displayLimit === undefined
+                        ? undefined
+                        : Math.min(1000, Math.max(1, Math.round(displayLimit))),
+                  })
+                }
+              />
+            );
+          case "waffleCells":
+            return (
+              <NumberOption
+                key={key}
+                label={canvasCopy(locale, "waffleCells")}
+                value={options.waffleCells}
+                min={10}
+                max={100}
+                placeholder="100"
+                onChange={(waffleCells) =>
+                  set({
+                    waffleCells:
+                      waffleCells === undefined
+                        ? undefined
+                        : Math.min(100, Math.max(10, Math.round(waffleCells))),
+                  })
+                }
+              />
+            );
+          case "target":
+            return (
+              <NumberOption
+                key={key}
+                label={canvasCopy(locale, "target")}
+                value={options.target}
+                onChange={(target) => set({ target })}
+              />
+            );
+          case "range":
+            return (
+              <div key={key} className="grid grid-cols-2 gap-2">
+                <NumberOption
+                  label={canvasCopy(locale, "minimum")}
+                  value={options.range?.min}
+                  onChange={(min) =>
+                    set({
+                      range:
+                        min === undefined
+                          ? undefined
+                          : {
+                              min,
+                              max: Math.max(
+                                options.range?.max ?? min + 1,
+                                min + Number.EPSILON,
+                              ),
+                            },
+                    })
+                  }
+                />
+                <NumberOption
+                  label={canvasCopy(locale, "maximum")}
+                  value={options.range?.max}
+                  onChange={(max) =>
+                    set({
+                      range:
+                        max === undefined
+                          ? undefined
+                          : {
+                              min: Math.min(
+                                options.range?.min ?? Math.min(0, max - 1),
+                                max - Number.EPSILON,
+                              ),
+                              max,
+                            },
+                    })
+                  }
+                />
+              </div>
+            );
+          case "threshold": {
+            const bands = options.threshold ?? [];
+            const update = (next: typeof bands) =>
+              set({ threshold: next.length ? next : undefined });
+            return (
+              <div key={key} className="grid gap-2 sm:col-span-2">
+                <span className="text-sm">
+                  {canvasCopy(locale, "threshold")}
+                </span>
+                {bands.map((band, index) => (
+                  <div
+                    key={index}
+                    className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2"
+                  >
+                    <NumberOption
+                      label={canvasCopy(locale, "thresholdValue")}
+                      value={band.value}
+                      onChange={(value) =>
+                        value !== undefined &&
+                        update(
+                          bands.map((item, at) =>
+                            at === index ? { ...item, value } : item,
+                          ),
+                        )
+                      }
+                    />
+                    <Picker
+                      label={canvasCopy(locale, "thresholdColor")}
+                      value={
+                        band.color.kind === "semanticRole"
+                          ? band.color.role
+                          : "threshold-good"
+                      }
+                      choices={THRESHOLD_ROLES.map((role) => ({
+                        value: role,
+                        label: canvasChoiceLabel(
+                          THRESHOLD_CHOICES[role],
+                          locale,
+                        ),
+                      }))}
+                      onChange={(role) => {
+                        const selected = THRESHOLD_ROLES.find(
+                          (item) => item === role,
+                        );
+                        if (selected)
+                          update(
+                            bands.map((item, at) =>
+                              at === index
+                                ? {
+                                    ...item,
+                                    color: {
+                                      kind: "semanticRole",
+                                      role: selected,
+                                    },
+                                  }
+                                : item,
+                            ),
+                          );
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={canvasCopy(locale, "thresholdRemove")}
+                      onClick={() =>
+                        update(bands.filter((_, at) => at !== index))
+                      }
+                    >
+                      <RiCloseLine />
+                    </Button>
+                  </div>
+                ))}
+                {bands.length < 8 ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="justify-self-start"
+                    onClick={() =>
+                      update([
+                        ...bands,
+                        {
+                          value: options.target ?? options.range?.max ?? 0,
+                          color: {
+                            kind: "semanticRole",
+                            role: "threshold-warn",
+                          },
+                        },
+                      ])
+                    }
+                  >
+                    <RiAddLine data-icon="inline-start" />
+                    {canvasCopy(locale, "thresholdAdd")}
+                  </Button>
+                ) : null}
+              </div>
+            );
           }
-        />
-      ) : null}
-      {mentionsTarget ? (
-        <Label className="grid gap-1.5">
-          <span>{canvasCopy(locale, "target")}</span>
-          <Input
-            type="number"
-            inputMode="decimal"
-            value={options.target ?? ""}
-            onChange={(event) => {
-              set({
-                target:
-                  event.target.value === ""
-                    ? undefined
-                    : Number(event.target.value),
-              });
-            }}
-          />
-        </Label>
-      ) : null}
-      {visual.presetId === "gauge" || visual.presetId === "bullet" ? (
-        <div className="grid grid-cols-2 gap-2">
-          <Label className="grid gap-1.5">
-            <span>{canvasCopy(locale, "minimum")}</span>
-            <Input
-              type="number"
-              inputMode="decimal"
-              defaultValue={options.range?.min ?? ""}
-              onBlur={(event) => {
-                if (event.target.value !== "") {
-                  const min = Number(event.target.value);
-                  set({ range: { min, max: options.range?.max ?? min + 1 } });
-                }
-              }}
-            />
-          </Label>
-          <Label className="grid gap-1.5">
-            <span>{canvasCopy(locale, "maximum")}</span>
-            <Input
-              type="number"
-              inputMode="decimal"
-              defaultValue={options.range?.max ?? ""}
-              onBlur={(event) => {
-                if (event.target.value !== "") {
-                  const max = Number(event.target.value);
-                  set({ range: { min: options.range?.min ?? max - 1, max } });
-                }
-              }}
-            />
-          </Label>
-        </div>
-      ) : null}
+          default:
+            return null;
+        }
+      })}
     </div>
   );
 }
