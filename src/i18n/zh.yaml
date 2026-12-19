@@ -1404,7 +1404,7 @@ sessionDetail:
 events:
   outbound:
     title: "外链分析"
-    subtitle: "查看外部链接点击情况。关闭跟踪不会隐藏历史数据。?? outbound_click ??????????????"
+    subtitle: "查看外部链接点击情况。关闭跟踪不会隐藏历史数据。旧版 outbound_click 记录仍可在自定义事件中查看。"
     domains: "目标域名"
     urls: "目标网址"
     empty: "此时间段内无外链点击。"
@@ -1855,39 +1855,130 @@ performance:
 share: {}
 siteSettings:
   plugins:
+    sizeHint: "仅统计所选插件的未压缩体积，实际脚本大小可能不同。"
     title: 插件
-    description: 配置此站点的浏览器采集。缓存刷新后，下次加载脚本时生效。
-    unavailable: 浏览器插件仅适用于配置了域名的项目。
+    description: "选择此网站需要的统计功能，保存后将在统计脚本更新时生效。"
+    unavailable: "为项目设置域名后，即可使用浏览器插件。"
     save: 保存插件
-    invalid: 投递设置无效，请输入有效范围内的整数。
+    invalid: "请检查插件设置，填写允许范围内的整数。"
     fields:
       max: 最大记录数
       ttlSeconds: 有效期（秒）
       batch: 批量大小
       waitMs: 等待时间（毫秒）
       retries: 重试次数
+    selectedCount: "已选插件"
+    selectedSize: "插件体积合计"
+    changes: "有 {count} 个插件的修改尚未保存"
+    sampleRate: "性能采样率"
+    sampleHint: "按采样率记录 TTFB、FCP、LCP、CLS 和 INP。关闭插件后不再采集网页性能数据。"
+    groups:
+      collection: "基础采集"
+      events: "访问行为与事件"
+      performance: "性能与诊断"
+      advanced: "数据发送"
+    status:
+      pendingEnable: "待启用"
+      pendingDisable: "待停用"
+      modified: "配置已修改"
+      invalid: "配置无效"
+      privacyBlocked: "隐私模式下不加载"
+    metadata:
+      size: "插件体积"
+      category: "功能类别"
+      usage: "工作方式"
+      runtime: "页面级停用"
+      supported: "支持"
+      projectOnly: "仅项目设置"
+    usage:
+      automatic: "自动采集"
+      declarative: "HTML 声明式采集"
+      onDemand: "主动调用"
+      consent: "等待同意"
+      delivery: "自动发送"
+    documentation:
+      show: "插件文档"
+      hide: "收起文档"
+      behavior: "工作原理"
+      impact: "启用与关闭的影响"
+      usage: "使用方法"
+      example: "使用示例"
+      runtimeHint: "如需对特定页面停用该插件，可在加载 SDK 前配置 insightflareOptions.disable。此设置只能停用已装入的模块，不能启用项目未安装的插件。"
     descriptions:
-      visitor: "在隐私策略允许时分配浏览器访客 ID。"
-      hints: "补充浏览器支持的设备和客户端信息。"
-      pageview: "记录页面首次访问。"
-      spa: "在不重新加载页面时记录路由变化。"
-      lifecycle: "记录当前自动或手动访问的可见性、离开和恢复。"
-      click: "采集显式标记的点击。"
-      form: "采集显式标记的表单提交。"
-      debug: "允许主动开启控制台诊断，不记录数据载荷。"
-      deferred: "许可待定时暂存可采集记录，过期后丢弃。"
-      queue: "在内存中批量发送可采集记录，临时发送失败时重试。"
+      visitor: "在隐私策略允许时，为同一浏览器提供匿名访客标识，用于识别回访和关联不同页面的访问。此插件受“跟踪强度”影响。"
+      hints: "补充浏览器、系统版本和设备型号等信息，让设备与浏览器统计更准确。可获取的信息取决于浏览器。"
+      pageview: "自动记录页面加载时的首次访问，用于统计浏览量、访客和来源，无需在每个页面单独调用统计接口。"
+      spa: "适用于 React、Vue、Svelte 等单页应用。即使页面没有刷新，也能自动记录路由切换后的访问。"
+      lifecycle: "记录访客何时切换标签页、返回或离开页面，帮助区分暂时离开和结束访问，更准确地统计停留时间。"
+      click: "记录带有事件标记的按钮、链接等元素点击，例如注册、下载。不记录未标记的普通点击，也不会生成热力图。"
+      form: "记录已标记表单的提交，例如注册、订阅和搜索。不读取用户输入的内容或密码。"
+      outbound: "自动记录访客点击外部网站链接的行为，了解他们去了哪些外部站点，无需逐一标记链接。"
+      vitals: "根据真实访问测量页面加载速度、交互响应和布局稳定性，通过采样率控制收集量。"
+      debug: "提供开发者排查 SDK 采集和发送问题的诊断功能。启用插件后仍需主动开启日志。"
+      deferred: "在等待访客同意时，暂存符合条件的记录；得到许可后再发送尚未过期的记录。"
+      queue: "将多条记录合并发送，并在临时发送失败时重试，减少高频事件产生的网络请求。"
+    details:
+      visitor:
+        behavior: "采集处于 active 状态时，SDK 从站点专属 localStorage 读取或生成随机访客 ID。存储不可用时不会强行创建；退出 active 时清除本页持有的 ID。弱跟踪或请求采用隐私模式时不装入此模块。"
+        impact: "关闭后，SDK 不再提供持久浏览器访客 ID，跨页面和回访的匿名关联能力将受到影响。但页面访问与手动事件仍可采集，历史数据不会被删除。"
+        usage: "无需额外代码。核心 reset() 会清除已识别用户并轮换当前持有的访客 ID（若存在），如果存在当前访问，还会结束并重开访问。identify() 是独立的核心 API，不要求启用本插件。"
+      hints:
+        behavior: "仅在采集处于 active 状态且浏览器支持 navigator.userAgentData 时读取数据；首次自动访问最多等待高级提示约 200 毫秒。无法取得的字段不会被强行填充。"
+        impact: "关闭后不再补充 Client Hints，服务端仍可利用原有请求信息识别设备和浏览器，但可识别的细节可能减少。"
+        usage: "无需调用 API。字段的可用性取决于浏览器，并非所有设备都会提供型号、平台版本等信息。"
+      pageview:
+        behavior: "初始化、文档就绪及许可状态变化时检查条件，每次采集生命周期自动开启一次初始访问，记录当前 URL 和来源信息。"
+        impact: "关闭后不再自动记录初始访问，可能使页面流量统计缺失。SPA 导航和显式 page() 仍可开启访问；其他采集功能不因此全部停止。"
+        usage: "适合传统多页面网站及 SPA 首次加载。若由应用管理访问，可关闭自动访问，在页面准备好时调用 SDK 核心 page()；不要重复记录同一次访问。"
+      spa:
+        behavior: "侦听 History API、前进后退以及 Hash 变化。路由通常等待约 300 毫秒稳定后提交，下一条记录需要时可提前提交；按照 URL 追踪设置处理后的地址相同，则不重复创建访问。"
+        impact: "关闭后不再自动识别客户端路由变化，但初始访问、完整页面刷新及主动 page() 不受影响。"
+        usage: "无需绑定特定前端框架。若应用已自行管理路由采集，可关闭自动跟踪并在真实路由变化后调用核心 page()，避免重复上报。"
+      lifecycle:
+        behavior: "监听页面可见性、pagehide 和前进后退缓存恢复。隐藏超过站点恢复窗口时，返回会开启新访问，否则记录恢复可见；离开时尽力提交访问时长。"
+        impact: "关闭后不再自动采集隐藏、恢复、离开等生命周期修订，停留时长可能不完整，但首次访问和事件仍能记录。"
+        usage: "通常无需 API。浏览器被强制关闭时无法保证收到最终离开事件，离开记录属于尽力采集。"
+      click:
+        behavior: "通过事件委托查找最近的 data-insightflare-event 元素，缺省触发方式为 click。可使用 data-insightflare-event-data JSON 或 data-insightflare-event-* 声明属性；单属性值以字符串读取。"
+        impact: "关闭后，HTML 中的点击声明不再自动产生自定义事件；核心 track(eventName, eventData) 仍可主动上报。"
+        usage: "给元素添加 data-insightflare-event，值为自定义事件名称；例如再添加 data-insightflare-event-section 区分元素位置，在事件分析中查询这些属性。"
+      form:
+        behavior: "监听 submit 事件，仅匹配同时声明 data-insightflare-event 与 data-insightflare-event-trigger=submit 的元素。属性机制与点击插件相同；表单提交动作不等于后端成功。"
+        impact: "关闭后，已声明的表单提交不再自动上报；手动 track() 不受影响。若要统计真实注册或订单成功，应在业务确认成功后手动记录。"
+        usage: "在 form 元素声明名称和 submit 触发器；不要把用户输入、邮箱、密码或其他不必要的个人资料放入事件属性中。"
+      outbound:
+        behavior: "解析被点击的 HTML 超链接，仅处理 HTTP(S) 且目标 hostname 与当前页面不同的链接。上报 #outbound_click 系统事件，包含清理后的目标 URL 和目标域名；遵循项目 URL 追踪设置。"
+        impact: "关闭后不会自动产生新外链事件，内部链接与手动事件不受影响，历史记录仍可分析。"
+        usage: "启用即可，无须调用专用 API。点击不代表目标站点加载或转化成功；同一主域名下不同 hostname 也按外链判定。"
+      vitals:
+        behavior: "对每个页面首次符合条件的访问采样，通过 Performance Timeline 观测 TTFB、FCP、LCP、CLS 和 INP 相关数据；隐藏或结束访问时发送快照，浏览器不支持的指标保持未测量。"
+        impact: "关闭后不再发送新的性能快照，访问、事件等分析不受影响。采样率越低数据量越少，小流量项目的性能分位数可能更不稳定。"
+        usage: "启用后配置采样率，无需 API。100% 表示所有符合条件的页面都尝试测量，不保证每个浏览器均返回全部指标；关闭插件即可停用测量。"
+      debug:
+        behavior: "仅输出记录类型、HTTP 状态等诊断信息，不记录身份、令牌或事件属性值。启用插件只是装入能力，并不会自动打开控制台日志。"
+        impact: "关闭后不再提供调试输出，正常采集和投递不受影响。未装入插件时核心 debug() 不执行诊断。"
+        usage: "启用后在浏览器控制台调用 debug()，或在初始化之前设置 insightflareOptions.debug = true。日志用于本地排障，不等同于服务器确认接收全部数据。"
+      deferred:
+        behavior: "pending 期间暂存而不发送。切换 active 释放有效记录，切换 disabled 则丢弃；超出数量上限移除较早记录，页面关闭后不保留。"
+        impact: "关闭后 pending 模式不接受记录，active 模式仍可采集。缓冲只是技术能力，不能替代许可管理；待定阶段能否暂存数据须由项目隐私政策决定。"
+        usage: "加载 SDK 前设置 mode 为 pending。确认许可后调用 window.insightflare.setMode('active')，拒绝后调用 setMode('disabled')。以下示例为加载前配置。"
+      queue:
+        behavior: "按每批记录数与最长等待时间发送；对网络错误、429 或 503 按配置重试。达到容量上限时移除较早的待发记录；页面隐藏或离开时受 keepalive 配额和请求体大小限制，尽力发送。"
+        impact: "关闭后默认直接发送，移除此插件的批量与重试策略。开启可能增加提交延迟；内存队列不是持久存储，离线或强制关闭时可能丢失记录。"
+        usage: "按事件频率设置批量大小、等待时间、重试次数和容量。可调用 flush() 尝试立即发送当前队列，不返回服务器确认，也不绕过许可限制。"
     labels:
-      visitor: 访客标识
-      hints: 浏览器客户端提示
-      pageview: 页面访问
-      spa: 单页应用导航
-      lifecycle: 页面生命周期
-      click: 点击采集
-      form: 表单采集
-      debug: 调试
-      deferred: 延迟采集
-      queue: 内存队列
+      visitor: "访客标识"
+      hints: "设备与浏览器信息"
+      pageview: "页面访问"
+      spa: "单页应用导航"
+      lifecycle: "页面生命周期"
+      click: "点击事件"
+      form: "表单事件"
+      outbound: "外链点击"
+      vitals: "Web 性能监测"
+      debug: "调试工具"
+      deferred: "延迟采集"
+      queue: "批量投递"
   title: "项目设置"
   subtitle: "管理项目信息、数据采集和公开分享。"
   sections:
@@ -1935,8 +2026,10 @@ siteSettings:
   botProtectionEnabledHint: 开启后拦截高置信度机器人请求；关闭后这类请求仍会计入统计。
   hostingProxyBlockingEnabledLabel: 拦截托管/代理网络请求
   hostingProxyBlockingEnabledHint: 开启后拦截来自托管或代理网络的疑似机器人请求，默认关闭。
-  queryHashGroupTitle: 查询参数与 Hash 跟踪
-  queryHashGroupDescription: 控制 URL 查询参数、Hash 与 Do Not Track 的处理方式。
+  queryHashGroupTitle: "URL 追踪"
+  queryHashGroupDescription: "设置记录页面 URL 时是否保留查询参数和 Hash 片段。"
+  queryHashPreviewOriginal: "原始路径"
+  queryHashPreviewResult: "实际记录路径"
   trackQueryParamsLabel: 开启查询参数跟踪
   trackHashLabel: 开启 Hash 跟踪
   blockingRulesSave: 保存屏蔽规则

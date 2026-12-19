@@ -51,6 +51,7 @@
   --color-event-custom-text: var(--event-custom-text);
   --color-event-custom-surface: var(--event-custom-surface);
   --color-syntax-keyword: var(--syntax-keyword);
+  --color-syntax-name: var(--syntax-name);
   --color-syntax-literal: var(--syntax-literal);
   --color-syntax-comment: var(--syntax-comment);
   --color-overlay-scrim: var(--overlay-scrim);

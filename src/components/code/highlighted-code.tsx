@@ -2,12 +2,22 @@ import {
   createHighlighter,
   type HighlightTokenClass,
 } from "@tanstack/highlight/core";
+import { html } from "@tanstack/highlight/languages/html";
+import { js } from "@tanstack/highlight/languages/js";
 import { jsx } from "@tanstack/highlight/languages/jsx";
 
-const highlighter = createHighlighter({ languages: [jsx] });
+const highlighter = createHighlighter({ languages: [jsx, js, html] });
+
+const LANGUAGES = {
+  jsx: "jsx",
+  javascript: "js",
+  html: "html",
+} as const;
+
+export type HighlightedCodeLanguage = keyof typeof LANGUAGES;
 
 const TOKEN_CLASSES: Partial<Record<HighlightTokenClass, string>> = {
-  attr: "text-foreground",
+  attr: "text-syntax-name",
   comment: "text-syntax-comment",
   deleted: "text-danger-text",
   function: "text-syntax-keyword",
@@ -17,7 +27,7 @@ const TOKEN_CLASSES: Partial<Record<HighlightTokenClass, string>> = {
   meta: "text-muted-foreground",
   number: "text-syntax-literal",
   operator: "text-muted-foreground",
-  property: "text-foreground",
+  property: "text-syntax-name",
   selector: "text-foreground",
   string: "text-syntax-literal",
   tag: "text-syntax-keyword",
@@ -27,15 +37,19 @@ const TOKEN_CLASSES: Partial<Record<HighlightTokenClass, string>> = {
 
 export function HighlightedCode({
   source,
+  language = "jsx",
   className,
 }: {
   source: string;
+  language?: HighlightedCodeLanguage;
   className?: string;
 }) {
-  const tokens = highlighter.highlight(source, { lang: "jsx" }).tokens;
+  const tokens = highlighter.highlight(source, {
+    lang: LANGUAGES[language],
+  }).tokens;
 
   return (
-    <code className={className}>
+    <code className={className} data-language={language}>
       {tokens.map((token, index) => {
         const tokenClass = token.className
           ? TOKEN_CLASSES[token.className]

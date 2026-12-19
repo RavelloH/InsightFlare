@@ -1887,39 +1887,130 @@ performance:
 share: {}
 siteSettings:
   plugins:
+    sizeHint: "Includes only the uncompressed size of selected plugins. The actual script size may differ."
     title: Plugins
-    description: Configure browser collection for this site. Changes apply on the next script load after caches refresh.
-    unavailable: Browser plugins need a project with a domain.
+    description: "Choose the features you need for this site. Saved changes take effect when the tracking script is updated."
+    unavailable: "Set a domain for this project to use browser plugins."
     save: Save plugins
-    invalid: Invalid delivery settings. Enter whole numbers within the supported ranges.
+    invalid: "Check the plugin settings and enter whole numbers within the allowed ranges."
     fields:
       max: Maximum records
       ttlSeconds: Expiry (seconds)
       batch: Batch size
       waitMs: Wait (ms)
       retries: Retries
+    selectedCount: "Selected plugins"
+    selectedSize: "Total plugin size"
+    changes: "{count} plugins have unsaved changes"
+    sampleRate: "Performance sample rate"
+    sampleHint: "Sample TTFB, FCP, LCP, CLS and INP at the chosen rate. Disable the plugin to stop collecting web performance data."
+    groups:
+      collection: "Core collection"
+      events: "Visit behavior and events"
+      performance: "Performance and diagnostics"
+      advanced: "Data delivery"
+    status:
+      pendingEnable: "Pending enable"
+      pendingDisable: "Pending disable"
+      modified: "Configuration changed"
+      invalid: "Invalid configuration"
+      privacyBlocked: "Not loaded in privacy mode"
+    metadata:
+      size: "Plugin size"
+      category: "Category"
+      usage: "Operation"
+      runtime: "Page-level disable"
+      supported: "Supported"
+      projectOnly: "Project settings only"
+    usage:
+      automatic: "Automatic collection"
+      declarative: "Declarative HTML"
+      onDemand: "Opt-in API"
+      consent: "Wait for consent"
+      delivery: "Automatic delivery"
+    documentation:
+      show: "Plugin documentation"
+      hide: "Hide documentation"
+      behavior: "How it works"
+      impact: "Effect of enabling or disabling"
+      usage: "How to use"
+      example: "Example"
+      runtimeHint: "To suppress this installed plugin on a specific page, set insightflareOptions.disable before loading the SDK. This setting cannot install a plugin that is disabled in project settings."
     descriptions:
-      visitor: "Assign a browser visitor ID when the privacy policy permits."
-      hints: "Add supported browser and device hints."
-      pageview: "Record the initial page visit."
-      spa: "Record route changes without a full page load."
-      lifecycle: "Track visibility, exit, and restore for an active automatic or manual visit."
-      click: "Capture explicitly annotated clicks."
-      form: "Capture explicitly annotated form submissions."
-      debug: "Enable opt-in console diagnostics without logging payloads."
-      deferred: "Hold eligible records while consent is pending, then discard expired records."
-      queue: "Batch eligible records in memory and retry transient delivery failures."
+      visitor: "Assign an anonymous ID to the same browser when privacy settings allow, so you can recognize returning visitors and connect visits across pages. This plugin depends on the tracking strength setting."
+      hints: "Fill in details such as browser, system version and device model for more accurate device and browser statistics. Available details depend on the browser."
+      pageview: "Automatically record the first visit when a page loads for pageviews, visitors and traffic sources. No per-page tracking calls are needed."
+      spa: "For single-page apps such as React, Vue and Svelte. Automatically record navigation to a new route even when the page does not reload."
+      lifecycle: "Track when visitors switch tabs, return or leave the page to distinguish temporary absences from the end of a visit and improve duration statistics."
+      click: "Record clicks on buttons, links and other elements marked with an event, such as sign-up or download buttons. Unmarked clicks are not recorded, and this is not a heatmap."
+      form: "Record submissions of marked forms, such as sign-up, subscription and search forms. Does not read user-entered values or passwords."
+      outbound: "Automatically record clicks on links to external websites to see where visitors go, without tagging each link."
+      vitals: "Measure page loading, interaction responsiveness and layout stability from real visits. Adjust the sampling rate to manage how much data is collected."
+      debug: "Give developers tools to troubleshoot SDK collection and delivery. Logs still need to be turned on explicitly."
+      deferred: "Temporarily hold eligible records while waiting for visitor consent. Send records that have not expired once consent is granted."
+      queue: "Send records in batches and retry temporary delivery failures to reduce network requests from frequent events."
+    details:
+      visitor:
+        behavior: "In active mode the SDK reads or creates a random ID in site-specific localStorage. If storage is unavailable, no ID is forced. Leaving active mode clears the ID held by the page. The module is omitted for weak tracking or a request in privacy mode."
+        impact: "Disabling removes persistent browser identity from new records, reducing anonymous cross-page and returning-visit association. Pageviews and manual events remain available; historical data is not deleted."
+        usage: "No extra integration is required. Core reset() clears identified user state, rotates the visitor ID if held, and ends and reopens an existing visit. Core identify() does not require this plugin."
+      hints:
+        behavior: "Read navigator.userAgentData only while active and when the browser supports it. The initial automatic visit waits up to about 200 ms for high-entropy hints. Unavailable fields stay missing."
+        impact: "Disabling stops extra Client Hints collection. Server-side request information remains available, but some device or browser details may be less precise."
+        usage: "No API call is required. Browser support determines field availability; model and platform version are not guaranteed."
+      pageview:
+        behavior: "Check readiness and consent at initialization and mode changes, opening one automatic initial visit per collection lifetime with the current URL and referrer."
+        impact: "Disabling stops automatic initial visits and may reduce traffic counts. SPA navigation and explicit page() can still start visits; other collection capabilities are not all disabled."
+        usage: "Use for multipage sites and SPA first loads. If your app must control visits explicitly, disable automatic pageviews and call core page() when the page is ready. Avoid recording the same visit twice."
+      spa:
+        behavior: "Observe History API changes, back/forward navigation and hash changes. Routes settle for about 300 ms, or commit earlier when the next record needs them. URLs identical after the site's cleaning policy do not open duplicate visits."
+        impact: "Disabling stops automatic client-side routes. Initial visits, full reloads and explicit page() calls remain possible."
+        usage: "No framework hookup is required. If the app manages route tracking, disable SPA tracking and call core page() on genuine route changes to avoid duplicate reporting."
+      lifecycle:
+        behavior: "Observe visibility changes, pagehide and back/forward-cache restores. Returning after the site's resume window starts a new visit; otherwise visibility is restored. On exit the SDK attempts to report visit duration."
+        impact: "Disabling stops automatic visibility, restore and leave revisions, so duration and lifecycle data may be incomplete. Initial visits and events can still be recorded."
+        usage: "No application code is needed. Abrupt browser termination can prevent the final leave event; exit reporting is best effort."
+      click:
+        behavior: "Event delegation finds the nearest element with data-insightflare-event; the default trigger is click. Supply JSON via data-insightflare-event-data or individual data-insightflare-event-* properties; individual values are strings."
+        impact: "Disabling stops declarative click events. The core track(eventName, eventData) API remains available for manual events."
+        usage: "Add data-insightflare-event with your event name and optional properties such as data-insightflare-event-section to distinguish where it occurred."
+      form:
+        behavior: "Listen to submit events and match elements with both data-insightflare-event and data-insightflare-event-trigger=submit. Properties use the same mechanism as click events. Submission does not imply backend success."
+        impact: "Disabling removes automatic declared form events; manual track() remains available. Record confirmed registrations or purchases manually after your business flow succeeds."
+        usage: "Declare the event name and submit trigger on the form. Do not include user-entered details, passwords, email addresses or other unnecessary personal data in event properties."
+      outbound:
+        behavior: "Resolve clicked HTML anchors with HTTP(S) URLs whose hostname differs from the current page. Send the #outbound_click system event with cleaned URL and destination domain, respecting URL query and hash policy."
+        impact: "Disabling stops new automatic outbound-click events; internal links and manual events are unaffected. Historical data remains available."
+        usage: "Enable the plugin; no special API call is required. A click is not confirmation of destination load or conversion. Different hostnames, even under one parent domain, qualify."
+      vitals:
+        behavior: "Sample the first eligible visit on a page. Observe TTFB, FCP, LCP, CLS and INP-related measurements via the Performance Timeline, reporting snapshots on hide or visit end. Unsupported metrics remain unmeasured."
+        impact: "Disabling stops new performance snapshots without stopping traffic or event collection. Lower sampling means fewer observations and potentially less stable percentiles for low-traffic projects."
+        usage: "Set the sample rate; no extra API is needed. At 100%, every eligible page attempts measurement, although browser support can limit individual metrics. Disable the plugin to stop sampling."
+      debug:
+        behavior: "Diagnostics log record kinds and HTTP statuses, not tokens, identities or property values. Activate logging explicitly or through the debug option."
+        impact: "Disabling removes debug output without stopping ordinary collection or delivery. Core debug() is a no-op if the plugin is absent."
+        usage: "Call debug() in the browser console or set insightflareOptions.debug = true before initialization. Logs diagnose local behavior; they are not proof that every record was accepted by the server."
+      deferred:
+        behavior: "In pending mode, records are held in bounded memory and never delivered. Switching to active releases fresh records; disabled discards them. Older records are removed on overflow and memory is lost on page close."
+        impact: "Without this module, pending mode admits no records; active mode still collects. The buffer is a technical option, not consent management or permission to collect before consent."
+        usage: "Set insightflareOptions.mode to pending before loading the SDK. Once consent is known, call window.insightflare.setMode('active') for approval or setMode('disabled') for denial. The example is pre-load configuration."
+      queue:
+        behavior: "Send when batch size or wait deadline is reached. Retry network errors, 429 or 503 according to configuration; discard older queued records on overflow. Hide and exit flush best effort within browser keepalive and request size limits."
+        impact: "Disabling uses direct delivery without this plugin's batching and retry behavior. Enabled batching may delay shipment; memory is not durable, so offline or abrupt exit can lose records."
+        usage: "Choose batch size, wait, retries and capacity based on event volume. Call flush() to attempt immediate delivery; it returns no server acknowledgement and does not bypass consent."
     labels:
-      visitor: Visitor identity
-      hints: User-Agent Client Hints
-      pageview: Pageviews
-      spa: SPA navigation
-      lifecycle: Page lifecycle
-      click: Click collection
-      form: Form collection
-      debug: Debug
-      deferred: Deferred collection
-      queue: Memory queue
+      visitor: "Visitor identity"
+      hints: "Device and browser information"
+      pageview: "Pageviews"
+      spa: "SPA navigation"
+      lifecycle: "Page lifecycle"
+      click: "Click events"
+      form: "Form events"
+      outbound: "Outbound clicks"
+      vitals: "Web performance"
+      debug: "Debug tools"
+      deferred: "Deferred collection"
+      queue: "Batch delivery"
   title: "Project settings"
   subtitle: "Configure project details, tracking, and sharing."
   sections:
@@ -1975,8 +2066,10 @@ siteSettings:
   hostingProxyBlockingEnabledLabel: Block hosting and proxy traffic
   hostingProxyBlockingEnabledHint: Block suspected bot requests from hosting or
     proxy networks. This is disabled by default.
-  queryHashGroupTitle: Query and Hash Tracking
-  queryHashGroupDescription: Control how query strings, URL hashes, and Do Not Track are handled.
+  queryHashGroupTitle: "URL Tracking"
+  queryHashGroupDescription: "Choose whether recorded page URLs include query parameters and hash fragments."
+  queryHashPreviewOriginal: "Original path"
+  queryHashPreviewResult: "Recorded path"
   trackQueryParamsLabel: Track Query Parameters
   trackHashLabel: Track URL Hash
   blockingRulesSave: Save Blocking Rules

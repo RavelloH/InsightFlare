@@ -182,6 +182,7 @@
   --event-custom-text: #0369a1;
   --event-custom-surface: #e7eef6;
   --syntax-keyword: #03724f;
+  --syntax-name: #0369a1;
   --syntax-literal: #825600;
   --syntax-comment: #696969;
   --overlay-scrim: rgb(0 0 0 / 50%);
@@ -239,6 +240,7 @@
   --event-custom-text: #7dd3fc;
   --event-custom-surface: #1c2a36;
   --syntax-keyword: #3ad198;
+  --syntax-name: #7dd3fc;
   --syntax-literal: #f2af48;
   --syntax-comment: #a1a1a1;
   --overlay-scrim: rgb(0 0 0 / 50%);
@@ -303,6 +305,7 @@
   --color-event-custom-text: var(--event-custom-text);
   --color-event-custom-surface: var(--event-custom-surface);
   --color-syntax-keyword: var(--syntax-keyword);
+  --color-syntax-name: var(--syntax-name);
   --color-syntax-literal: var(--syntax-literal);
   --color-syntax-comment: var(--syntax-comment);
   --color-overlay-scrim: var(--overlay-scrim);
@@ -422,6 +425,7 @@
   --warning-text: #684600;
   --danger-text: #991b23;
   --syntax-keyword: #065638;
+  --syntax-name: #004b77;
   --syntax-literal: #684600;
   --syntax-comment: #404040;
   --scrollbar-thumb: #737373;
@@ -454,6 +458,7 @@
   --warning-text: #ffe08b;
   --danger-text: #ffb3ad;
   --syntax-keyword: #a0f0c9;
+  --syntax-name: #a7d9f6;
   --syntax-literal: #ffe08b;
   --syntax-comment: #e5e5e5;
   --scrollbar-thumb: #a3a3a3;
@@ -505,6 +510,7 @@
     --warning-text: #684600;
     --danger-text: #991b23;
     --syntax-keyword: #065638;
+    --syntax-name: #004b77;
     --syntax-literal: #684600;
     --syntax-comment: #404040;
     --scrollbar-thumb: #737373;
@@ -537,6 +543,7 @@
     --warning-text: #ffe08b;
     --danger-text: #ffb3ad;
     --syntax-keyword: #a0f0c9;
+    --syntax-name: #a7d9f6;
     --syntax-literal: #ffe08b;
     --syntax-comment: #e5e5e5;
     --scrollbar-thumb: #a3a3a3;

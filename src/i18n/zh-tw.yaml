@@ -1407,7 +1407,7 @@ sessionDetail:
 events:
   outbound:
     title: "外部連結分析"
-    subtitle: "查看外部連結的點擊情況。關閉追蹤不會隱藏歷史資料。?? outbound_click ?????????????"
+    subtitle: "查看外部連結的點擊情況。關閉追蹤不會隱藏歷史資料。舊版 outbound_click 記錄仍可在自訂事件中查看。"
     domains: "目標網域"
     urls: "目標網址"
     empty: "此期間沒有外部連結點擊。"
@@ -1858,39 +1858,130 @@ performance:
 share: {}
 siteSettings:
   plugins:
+    sizeHint: "僅統計所選外掛的未壓縮大小，實際指令碼大小可能不同。"
     title: 外掛
-    description: 設定此網站的瀏覽器資料收集。快取更新後，下次載入指令碼時生效。
-    unavailable: 瀏覽器外掛僅適用於已設定網域的專案。
+    description: "選擇此網站需要的統計功能，儲存後將於統計指令碼更新時生效。"
+    unavailable: "為專案設定網域後，即可使用瀏覽器外掛。"
     save: 儲存外掛
-    invalid: 傳送設定無效，請輸入有效範圍內的整數。
+    invalid: "請檢查外掛設定，填寫允許範圍內的整數。"
     fields:
       max: 記錄數上限
       ttlSeconds: 有效期限（秒）
       batch: 批次大小
       waitMs: 等待時間（毫秒）
       retries: 重試次數
+    selectedCount: "已選外掛"
+    selectedSize: "外掛大小合計"
+    changes: "有 {count} 個外掛的變更尚未儲存"
+    sampleRate: "效能取樣率"
+    sampleHint: "按取樣率記錄 TTFB、FCP、LCP、CLS 和 INP。停用外掛後將不再收集網頁效能資料。"
+    groups:
+      collection: "基礎收集"
+      events: "瀏覽行為與事件"
+      performance: "效能與診斷"
+      advanced: "資料傳送"
+    status:
+      pendingEnable: "待啟用"
+      pendingDisable: "待停用"
+      modified: "設定已變更"
+      invalid: "設定無效"
+      privacyBlocked: "隱私模式下不載入"
+    metadata:
+      size: "外掛大小"
+      category: "功能類別"
+      usage: "運作方式"
+      runtime: "頁面層級停用"
+      supported: "支援"
+      projectOnly: "僅專案設定"
+    usage:
+      automatic: "自動收集"
+      declarative: "HTML 宣告式收集"
+      onDemand: "主動呼叫"
+      consent: "等待同意"
+      delivery: "自動傳送"
+    documentation:
+      show: "外掛文件"
+      hide: "收合文件"
+      behavior: "運作原理"
+      impact: "啟用與停用的影響"
+      usage: "使用方式"
+      example: "使用範例"
+      runtimeHint: "若要在特定頁面停用已載入的外掛，可在 SDK 載入前設定 insightflareOptions.disable；無法藉此啟用專案未安裝的外掛。"
     descriptions:
-      visitor: "隱私權政策允許時分配瀏覽器訪客 ID。"
-      hints: "補充瀏覽器支援的裝置與用戶端資訊。"
-      pageview: "記錄初次頁面瀏覽。"
-      spa: "無須重新載入頁面即可記錄路由變更。"
-      lifecycle: "記錄目前自動或手動造訪的可見性、離開與還原。"
-      click: "收集明確標記的點擊。"
-      form: "收集明確標記的表單提交。"
-      debug: "允許自行開啟主控台診斷，不記錄資料內容。"
-      deferred: "許可待定時暫存可收集記錄，過期後捨棄。"
-      queue: "在記憶體中批次傳送可收集記錄，暫時性失敗時重試。"
+      visitor: "隱私政策允許時，為同一瀏覽器提供匿名訪客識別碼，用於辨識回訪和關聯不同頁面的瀏覽。此外掛受「追蹤強度」影響。"
+      hints: "補充瀏覽器、系統版本和裝置型號等資訊，提升裝置及瀏覽器統計的精確度。可取得的資訊取決於瀏覽器。"
+      pageview: "自動記錄頁面載入時的首次瀏覽，用於統計瀏覽量、訪客和來源，不必在每個頁面單獨呼叫統計介面。"
+      spa: "適用於 React、Vue、Svelte 等單頁應用程式。即使頁面未重新載入，也能自動記錄路由切換後的瀏覽。"
+      lifecycle: "記錄訪客何時切換分頁、返回或離開頁面，協助區分暫時離開和結束瀏覽，更準確地統計停留時間。"
+      click: "記錄帶有事件標記的按鈕、連結等元素點擊，例如註冊、下載。不記錄未標記的普通點擊，也不會產生熱圖。"
+      form: "記錄已標記表單的提交，例如註冊、訂閱和搜尋。不讀取使用者輸入的內容或密碼。"
+      outbound: "自動記錄訪客點擊外部網站連結的行為，瞭解他們前往哪些外部網站，無需逐一標記連結。"
+      vitals: "根據實際瀏覽量測頁面載入速度、互動回應及版面穩定性，透過取樣率控制收集量。"
+      debug: "提供開發者排查 SDK 收集和傳送問題的診斷功能。啟用外掛後仍需主動開啟日誌。"
+      deferred: "等待訪客同意時，暫存符合條件的記錄；取得許可後再傳送尚未過期的記錄。"
+      queue: "將多筆記錄合併傳送，遇到暫時性傳送錯誤時重試，減少高頻事件產生的網路請求。"
+    details:
+      visitor:
+        behavior: "在 active 狀態從站點專屬 localStorage 讀取或建立隨機識別碼。儲存空間不可用時不強制建立；離開 active 時清除本頁持有的識別碼。弱追蹤或請求採用隱私模式時不載入模組。"
+        impact: "停用後不再補充持久瀏覽器識別碼，跨頁面與回訪的匿名關聯能力會減弱，頁面與手動事件仍可記錄，已上報資料不會刪除。"
+        usage: "不需額外程式碼。核心 reset() 會清除已識別使用者、輪換現有訪客識別碼，並結束及重新開啟目前瀏覽（若有）。identify() 不依賴此外掛。"
+      hints:
+        behavior: "僅在 active 且支援 navigator.userAgentData 時讀取。首次自動瀏覽最多等待進階提示約 200 毫秒。無法取得的欄位不會強制填入。"
+        impact: "停用後不再補充 Client Hints；伺服器仍可利用原有請求資訊辨識裝置，但細節可能減少。"
+        usage: "無需 API。欄位可用性取決於瀏覽器，並非每個裝置都提供型號或平台版本。"
+      pageview:
+        behavior: "初始化、文件就緒與許可狀態變化時判斷條件；每個收集生命週期自動開啟一次初始瀏覽，記錄 URL 及來源。"
+        impact: "停用後不再自動記錄初始瀏覽。SPA 導覽與核心 page() 仍可建立瀏覽，其他功能不會全部停止。"
+        usage: "適合多頁網站和 SPA 首次載入。若由應用程式管理瀏覽，可停用自動記錄並呼叫核心 page()，避免重複上報。"
+      spa:
+        behavior: "監聽 History API、上一頁下一頁與 Hash 變化。路由通常等待約 300 毫秒穩定，必要時提前提交；清理後 URL 相同不會建立重複瀏覽。"
+        impact: "停用後不再自動識別用戶端路由，但初始瀏覽、完整重新載入與主動 page() 仍可使用。"
+        usage: "無需綁定前端框架。自行管理路由追蹤時可停用此外掛，在真實路由變化後呼叫核心 page()。"
+      lifecycle:
+        behavior: "監聽可見性、pagehide 和往返快取恢復。隱藏超過站點恢復視窗後會開啟新瀏覽，否則記錄恢復；離開時盡力提交停留時間。"
+        impact: "停用後不再自動記錄可見性、恢復與離開修訂，停留時間可能不完整；頁面瀏覽和事件仍可記錄。"
+        usage: "無需 API。瀏覽器被強制關閉時，最終離開事件不一定能送出。"
+      click:
+        behavior: "以事件委派尋找最近的 data-insightflare-event 元素，預設 click 觸發。可用 data-insightflare-event-data JSON 或 data-insightflare-event-* 屬性提供資料，單屬性值為字串。"
+        impact: "停用後不再自動產生宣告式點擊事件；核心 track(eventName, eventData) 仍可手動上報。"
+        usage: "在元素上宣告事件名稱及可選屬性，例如 data-insightflare-event-section，用以區分發生位置。"
+      form:
+        behavior: "監聽 submit，匹配同時含 data-insightflare-event 和 data-insightflare-event-trigger=submit 的元素。事件屬性與點擊外掛相同；提交不等於後端成功。"
+        impact: "停用後不再自動上報已宣告表單事件，手動 track() 仍可使用。真實註冊或訂單成功應在業務確認後記錄。"
+        usage: "在 form 上宣告事件名稱和 submit 觸發器，不要將使用者輸入、密碼、電子郵件或其他不必要的個資放進事件屬性。"
+      outbound:
+        behavior: "解析 HTTP(S) HTML 超連結，當目標 hostname 不同於目前頁面時，上報 #outbound_click 系統事件及清理後的 URL、目標網域，遵循 URL 追蹤設定。"
+        impact: "停用後不會產生新的自動外部連結事件；內部連結和手動事件不受影響，歷史資料仍可分析。"
+        usage: "無專用 API，啟用即可。點擊不代表目標網站載入或轉換成功；同一主要網域下不同 hostname 亦視為外部連結。"
+      vitals:
+        behavior: "對頁面首次符合條件的瀏覽取樣，透過 Performance Timeline 觀測 TTFB、FCP、LCP、CLS、INP 相關資料，於隱藏或結束時提交快照。不支援的指標維持未量測。"
+        impact: "停用後不再送出新的效能快照，流量和事件仍可收集。較低的取樣率會減少資料量，小流量網站分位數可能較不穩定。"
+        usage: "設定取樣率即可，無需 API。100% 表示所有符合條件的頁面嘗試量測，不保證各瀏覽器回傳全部指標。"
+      debug:
+        behavior: "僅記錄資料類型及 HTTP 狀態等診斷資訊，不記錄令牌、訪客識別或事件屬性值。由開發者主動呼叫或透過 debug 設定啟用。"
+        impact: "停用後沒有診斷輸出，正常收集與傳送不受影響。核心 debug() 在未載入時不執行診斷。"
+        usage: "在瀏覽器主控台呼叫 debug()，或在 SDK 初始化前設定 insightflareOptions.debug = true。日誌不代表伺服器已接受每筆記錄。"
+      deferred:
+        behavior: "pending 時暫存、不傳送；切換 active 釋放有效記錄，disabled 丟棄。超過容量時移除舊記錄，關閉頁面後不保留。"
+        impact: "停用後 pending 模式不接受記錄，active 模式仍可收集。緩衝是技術能力，不能替代許可管理或隱私政策。"
+        usage: "載入 SDK 前設定 mode 為 pending。確認許可後呼叫 window.insightflare.setMode('active')，拒絕時呼叫 setMode('disabled')。以下為載入前設定。"
+      queue:
+        behavior: "依批次大小和等待期限傳送，對網路錯誤、429 或 503 重試。超過容量時移除較早的待傳記錄；隱藏和離開時受 keepalive 與請求大小限制，盡力傳送。"
+        impact: "停用後使用直接傳送，不採用此外掛的批次與重試機制。開啟可能增加延遲；記憶體不是持久儲存，離線或強制關閉可能遺失資料。"
+        usage: "依事件頻率調整批次大小、等待時間、重試與容量。flush() 可嘗試立即傳送目前佇列，不回傳伺服器確認，也不繞過許可。"
     labels:
-      visitor: 訪客識別
-      hints: 瀏覽器用戶端提示
-      pageview: 頁面瀏覽
-      spa: 單頁應用程式導覽
-      lifecycle: 頁面生命週期
-      click: 點擊收集
-      form: 表單收集
-      debug: 除錯
-      deferred: 延遲收集
-      queue: 記憶體佇列
+      visitor: "訪客識別"
+      hints: "裝置與瀏覽器資訊"
+      pageview: "頁面瀏覽"
+      spa: "單頁應用導覽"
+      lifecycle: "頁面生命週期"
+      click: "點擊事件"
+      form: "表單事件"
+      outbound: "外部連結點擊"
+      vitals: "Web 效能監測"
+      debug: "除錯工具"
+      deferred: "延遲收集"
+      queue: "批次傳送"
   title: "專案設定"
   subtitle: "管理專案資訊、資料蒐集和公開分享。"
   sections:
@@ -1938,8 +2029,10 @@ siteSettings:
   botProtectionEnabledHint: 開啟後攔截高置信度機器人請求；關閉後這類請求仍會計入統計。
   hostingProxyBlockingEnabledLabel: 攔截託管/代理網路請求
   hostingProxyBlockingEnabledHint: 開啟後攔截來自託管或代理網路的疑似機器人請求，預設關閉。
-  queryHashGroupTitle: 查詢參數與 Hash 追蹤
-  queryHashGroupDescription: 控制 URL 查詢參數、Hash 與 Do Not Track 的處理方式。
+  queryHashGroupTitle: "URL 追蹤"
+  queryHashGroupDescription: "設定記錄頁面 URL 時是否保留查詢參數與 Hash 片段。"
+  queryHashPreviewOriginal: "原始路徑"
+  queryHashPreviewResult: "實際記錄路徑"
   trackQueryParamsLabel: 開啟查詢參數追蹤
   trackHashLabel: 開啟 Hash 追蹤
   blockingRulesSave: 儲存遮蔽規則

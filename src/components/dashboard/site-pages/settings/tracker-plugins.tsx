@@ -1,156 +1,786 @@
+import type { ReactNode } from "react";
+import { useRef, useState } from "react";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
+import { Badge } from "@insightflare/ui/badge";
 import { Button } from "@insightflare/ui/button";
-import { Card, CardContent } from "@insightflare/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@insightflare/ui/card";
+import { Disclosure } from "@insightflare/ui/disclosure";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
+import { OverlayScrollbar } from "@insightflare/ui/overlay-scrollbar";
+import { Slider } from "@insightflare/ui/slider";
 import { Spinner } from "@insightflare/ui/spinner";
 import { Switch } from "@insightflare/ui/switch";
+import {
+  RiBugLine,
+  RiCursorLine,
+  RiExternalLinkLine,
+  RiFileList3Line,
+  RiFingerprintLine,
+  RiPagesLine,
+  RiRouteLine,
+  RiSave3Line,
+  RiSpeedUpLine,
+  RiStackLine,
+  RiTimeLine,
+  RiTimerFlashLine,
+  RiWindowLine,
+} from "@remixicon/react";
 
+import {
+  HighlightedCode,
+  type HighlightedCodeLanguage,
+} from "@/components/code/highlighted-code";
+import type { TrackingStrength } from "@/lib/site-settings";
 import {
   DEFAULT_DEFERRED,
   DEFAULT_QUEUE,
   isTrackerFeatureSettings,
-  TRACKER_BOOLEAN_FEATURES,
   type TrackerFeatureSettings,
 } from "@/lib/tracker-settings";
+import {
+  TRACKER_RUNTIME_DISABLEABLE,
+  type TrackerFeature,
+} from "@/tracker/next/config";
+import { TRACKER_PLUGIN_BYTES } from "@/tracker/next/plugin-sizes.generated";
+
+const pluginIcons = {
+  visitor: RiFingerprintLine,
+  hints: RiWindowLine,
+  pageview: RiPagesLine,
+  spa: RiRouteLine,
+  lifecycle: RiTimerFlashLine,
+  click: RiCursorLine,
+  form: RiFileList3Line,
+  outbound: RiExternalLinkLine,
+  vitals: RiSpeedUpLine,
+  debug: RiBugLine,
+  deferred: RiTimeLine,
+  queue: RiStackLine,
+} satisfies Record<TrackerFeature, typeof RiBugLine>;
+
+const pluginGroups = {
+  collection: ["visitor", "hints", "pageview", "spa"],
+  events: ["lifecycle", "click", "form", "outbound"],
+  performance: ["vitals", "debug"],
+  advanced: ["deferred", "queue"],
+} as const satisfies Record<string, readonly TrackerFeature[]>;
+
+const pluginUsage = {
+  visitor: "automatic",
+  hints: "automatic",
+  pageview: "automatic",
+  spa: "automatic",
+  lifecycle: "automatic",
+  click: "declarative",
+  form: "declarative",
+  outbound: "automatic",
+  vitals: "automatic",
+  debug: "onDemand",
+  deferred: "consent",
+  queue: "delivery",
+} as const satisfies Record<TrackerFeature, string>;
+
+const pluginExamples: Partial<
+  Record<
+    TrackerFeature,
+    {
+      source: string;
+      language: HighlightedCodeLanguage;
+    }
+  >
+> = {
+  visitor: { source: "window.insightflare.reset();", language: "javascript" },
+  pageview: { source: "window.insightflare.page();", language: "javascript" },
+  spa: { source: "window.insightflare.page();", language: "javascript" },
+  click: {
+    source:
+      '<button data-insightflare-event="cta_click"\n  data-insightflare-event-section="header">\n  Get started\n</button>',
+    language: "html",
+  },
+  form: {
+    source:
+      '<form data-insightflare-event="signup_submit"\n  data-insightflare-event-trigger="submit">\n  <button type="submit">Submit</button>\n</form>',
+    language: "html",
+  },
+  debug: { source: "window.insightflare.debug();", language: "javascript" },
+  deferred: {
+    source:
+      'window.insightflareOptions = {\n  ...window.insightflareOptions,\n  mode: "pending",\n};',
+    language: "javascript",
+  },
+  queue: { source: "window.insightflare.flush();", language: "javascript" },
+};
+
+const pluginCategory = Object.fromEntries(
+  Object.entries(pluginGroups).flatMap(([group, features]) =>
+    features.map((feature) => [feature, group]),
+  ),
+) as Record<TrackerFeature, keyof typeof pluginGroups>;
 
 type DeliveryField = keyof typeof DEFAULT_DEFERRED | keyof typeof DEFAULT_QUEUE;
+type Status = "pendingEnable" | "pendingDisable" | "modified" | "invalid";
+type PluginsCopy = {
+  labels: Record<TrackerFeature, string>;
+  descriptions: Record<TrackerFeature, string>;
+  groups: Record<keyof typeof pluginGroups, string>;
+  status: Record<Status | "privacyBlocked", string>;
+  fields: Record<DeliveryField, string>;
+  usage: Record<(typeof pluginUsage)[TrackerFeature], string>;
+  metadata: {
+    size: string;
+    category: string;
+    usage: string;
+    runtime: string;
+    supported: string;
+    projectOnly: string;
+  };
+  documentation: {
+    show: string;
+    hide: string;
+    behavior: string;
+    impact: string;
+    usage: string;
+    example: string;
+    runtimeHint: string;
+  };
+  details: Record<
+    TrackerFeature,
+    { behavior: string; impact: string; usage: string }
+  >;
+  sizeHint: string;
+  selectedCount: string;
+  selectedSize: string;
+  changes: string;
+  save: string;
+  invalid: string;
+  unavailable: string;
+  sampleRate: string;
+  sampleHint: string;
+};
+
+function isChanged(value: unknown, saved: unknown) {
+  return JSON.stringify(value) !== JSON.stringify(saved);
+}
+
+function TrackerPluginCard({
+  feature,
+  copy,
+  enabled,
+  previousEnabled,
+  changed,
+  valid,
+  privacy,
+  locked,
+  onToggle,
+  expanded,
+  onExpand,
+  children,
+}: {
+  feature: TrackerFeature;
+  copy: PluginsCopy;
+  enabled: boolean;
+  previousEnabled: boolean;
+  changed: boolean;
+  valid: boolean;
+  privacy?: "privacyBlocked";
+  locked: boolean;
+  onToggle: (enabled: boolean) => void;
+  expanded: boolean;
+  onExpand: (open: boolean) => void;
+  children?: ReactNode;
+}) {
+  const id = `tracker-plugin-${feature}`;
+  const Icon = pluginIcons[feature];
+  const supportsRuntimeDisable = TRACKER_RUNTIME_DISABLEABLE.includes(feature);
+  const status: Status | undefined = !valid
+    ? "invalid"
+    : enabled !== previousEnabled
+      ? enabled
+        ? "pendingEnable"
+        : "pendingDisable"
+      : changed
+        ? "modified"
+        : undefined;
+  const hasPrivacy = Boolean(privacy && enabled);
+  return (
+    <Card
+      role="group"
+      aria-labelledby={`${id}-title`}
+      data-tracker-plugin={feature}
+      className="h-full min-w-0 gap-0 pb-0"
+    >
+      <CardHeader className="gap-3 pb-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              className="grid size-9 shrink-0 place-items-center bg-muted text-foreground"
+              aria-hidden="true"
+            >
+              <Icon className="size-5" />
+            </span>
+            <div className="min-w-0 space-y-1">
+              <CardTitle id={`${id}-title`}>
+                <Label htmlFor={id} className="text-sm leading-snug">
+                  {copy.labels[feature]}
+                </Label>
+              </CardTitle>
+              <p
+                data-plugin-name
+                className="font-mono text-xs text-muted-foreground"
+              >
+                {feature}
+              </p>
+            </div>
+          </div>
+          <Switch
+            id={id}
+            className="mt-1"
+            aria-describedby={`${id}-help${status || hasPrivacy ? ` ${id}-status` : ""}`}
+            checked={enabled}
+            disabled={locked}
+            onCheckedChange={onToggle}
+          />
+        </div>
+        <CardDescription id={`${id}-help`} className="text-sm leading-relaxed">
+          {copy.descriptions[feature]}
+        </CardDescription>
+        <div className="min-w-0">
+          <dl
+            className="grid grid-cols-1 gap-x-6 gap-y-2 border-t pt-3 text-xs sm:grid-cols-2"
+            data-plugin-metadata
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+              <dt className="text-muted-foreground">{copy.metadata.size}</dt>
+              <dd
+                data-plugin-bytes={TRACKER_PLUGIN_BYTES[feature]}
+                className="font-medium tabular-nums"
+              >
+                {TRACKER_PLUGIN_BYTES[feature].toLocaleString()} B
+              </dd>
+            </div>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+              <dt className="text-muted-foreground">
+                {copy.metadata.category}
+              </dt>
+              <dd className="font-medium">
+                {copy.groups[pluginCategory[feature]]}
+              </dd>
+            </div>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+              <dt className="text-muted-foreground">{copy.metadata.usage}</dt>
+              <dd className="font-medium">
+                {copy.usage[pluginUsage[feature]]}
+              </dd>
+            </div>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+              <dt className="text-muted-foreground">{copy.metadata.runtime}</dt>
+              <dd className="font-medium">
+                {supportsRuntimeDisable
+                  ? copy.metadata.supported
+                  : copy.metadata.projectOnly}
+              </dd>
+            </div>
+          </dl>
+          <div id={`${id}-status`} data-plugin-status-region aria-live="polite">
+            <AutoResizer initial={false} duration={0.2}>
+              <AutoTransition
+                initial={false}
+                transitionKey={`${status ?? "none"}:${hasPrivacy}`}
+                duration={0.14}
+                type="fade"
+              >
+                {(status || hasPrivacy) && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-3">
+                    {status && (
+                      <Badge
+                        data-plugin-status={status}
+                        variant={
+                          status === "invalid" ? "destructive" : "outline"
+                        }
+                        className={
+                          status !== "invalid"
+                            ? "border-warning-border bg-warning-surface text-warning-text"
+                            : undefined
+                        }
+                      >
+                        {copy.status[status]}
+                      </Badge>
+                    )}
+                    {privacy && enabled && (
+                      <Badge
+                        variant="outline"
+                        className="border-warning-border bg-warning-surface text-warning-text"
+                      >
+                        {copy.status[privacy]}
+                      </Badge>
+                    )}
+                  </div>
+                )}
+              </AutoTransition>
+            </AutoResizer>
+          </div>
+        </div>
+      </CardHeader>
+      {children !== undefined && (
+        <AutoResizer initial={false}>
+          <AutoTransition
+            initial={false}
+            duration={0.2}
+            transitionKey={enabled ? "enabled" : "disabled"}
+          >
+            {enabled && (
+              <CardContent className="border-t py-4">{children}</CardContent>
+            )}
+          </AutoTransition>
+        </AutoResizer>
+      )}
+      <Disclosure
+        title={
+          <AutoTransition
+            as="span"
+            initial={false}
+            transitionKey={expanded ? "expanded" : "collapsed"}
+            type="fade"
+            duration={0.14}
+            className="inline-block"
+          >
+            {expanded ? copy.documentation.hide : copy.documentation.show}
+          </AutoTransition>
+        }
+        open={expanded}
+        onOpenChange={onExpand}
+        className="mt-auto"
+        triggerClassName="px-4"
+        contentClassName="px-4"
+      >
+        <PluginDocumentation feature={feature} copy={copy} />
+      </Disclosure>
+    </Card>
+  );
+}
+
+function PluginCodeExample({
+  source,
+  language,
+}: {
+  source: string;
+  language: HighlightedCodeLanguage;
+}) {
+  return (
+    <div className="min-w-0 border bg-muted/30 p-3">
+      <OverlayScrollbar
+        axis="horizontal"
+        showEdgeMasks
+        className="min-w-0 w-full text-xs leading-relaxed text-foreground"
+        contentClassName="w-max min-w-full"
+      >
+        <pre>
+          <HighlightedCode
+            source={source}
+            language={language}
+            className="font-mono whitespace-pre"
+          />
+        </pre>
+      </OverlayScrollbar>
+    </div>
+  );
+}
+
+function PluginDocumentation({
+  feature,
+  copy,
+}: {
+  feature: TrackerFeature;
+  copy: PluginsCopy;
+}) {
+  const details = copy.details[feature];
+  const example = pluginExamples[feature];
+  const supportsRuntimeDisable = TRACKER_RUNTIME_DISABLEABLE.includes(feature);
+  return (
+    <div
+      id={`tracker-plugin-${feature}-documentation`}
+      className="min-w-0 space-y-4 text-sm leading-relaxed"
+    >
+      <div className="space-y-1">
+        <h4 className="font-medium text-foreground">
+          {copy.documentation.behavior}
+        </h4>
+        <p>{details.behavior}</p>
+      </div>
+      <div className="space-y-1">
+        <h4 className="font-medium text-foreground">
+          {copy.documentation.impact}
+        </h4>
+        <p>{details.impact}</p>
+      </div>
+      <div className="space-y-1">
+        <h4 className="font-medium text-foreground">
+          {copy.documentation.usage}
+        </h4>
+        <p>{details.usage}</p>
+      </div>
+      {example && (
+        <div className="space-y-2">
+          <h4 className="font-medium text-foreground">
+            {copy.documentation.example}
+          </h4>
+          <PluginCodeExample {...example} />
+        </div>
+      )}
+      {supportsRuntimeDisable && (
+        <div className="space-y-2">
+          <h4 className="font-medium text-foreground">
+            {copy.metadata.runtime}
+          </h4>
+          <p className="text-xs">{copy.documentation.runtimeHint}</p>
+          <PluginCodeExample
+            language="javascript"
+            source={`window.insightflareOptions = {\n  ...window.insightflareOptions,\n  disable: [\n    ...(window.insightflareOptions?.disable ?? []),\n    "${feature}",\n  ],\n};`}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function TrackerPlugins({
   value,
+  saved,
   onChange,
+  outbound,
+  savedOutbound,
+  onOutboundChange,
+  sampleRate,
+  savedSampleRate,
+  onSampleRateChange,
+  trackingStrength,
   onSave,
-  disabled,
-  dirty,
-  saving,
-  saveLabel,
   unavailable,
+  locked,
+  saving,
   ready,
-  labels,
-  descriptions,
-  fields,
-  invalid,
+  copy,
+  loading,
 }: {
   value: TrackerFeatureSettings;
+  saved: TrackerFeatureSettings;
   onChange: (settings: TrackerFeatureSettings) => void;
+  outbound: boolean;
+  savedOutbound: boolean;
+  onOutboundChange: (value: boolean) => void;
+  sampleRate: number;
+  savedSampleRate: number;
+  onSampleRateChange: (value: number) => void;
+  trackingStrength: TrackingStrength;
   onSave: () => void;
-  disabled: boolean;
-  dirty: boolean;
+  unavailable: boolean;
+  locked: boolean;
   saving: boolean;
-  saveLabel: string;
-  unavailable: string;
   ready: boolean;
-  fields: Record<DeliveryField, string>;
-  invalid: string;
-  descriptions: Record<
-    (typeof TRACKER_BOOLEAN_FEATURES)[number] | "deferred" | "queue",
-    string
-  >;
-  labels: Record<
-    (typeof TRACKER_BOOLEAN_FEATURES)[number] | "deferred" | "queue",
-    string
-  >;
+  copy: PluginsCopy;
+  loading: ReactNode;
 }) {
+  const deferredDraft = useRef<typeof value.deferred>(false);
+  const queueDraft = useRef<typeof value.queue>(false);
+  const positiveSampleRate = useRef(100);
+  const [expandedFeature, setExpandedFeature] = useState<TrackerFeature | null>(
+    null,
+  );
+
+  function pluginValue(feature: TrackerFeature, persisted: boolean) {
+    if (feature === "outbound") return persisted ? savedOutbound : outbound;
+    if (feature === "vitals") return persisted ? savedSampleRate : sampleRate;
+    return (persisted ? saved : value)[feature];
+  }
+  const features = Object.values(pluginGroups).flat();
+  const selected = features.filter((feature) =>
+    Boolean(pluginValue(feature, false)),
+  );
+  const bytes = selected.reduce(
+    (sum, feature) => sum + TRACKER_PLUGIN_BYTES[feature],
+    0,
+  );
+  const changes = features.filter((feature) =>
+    isChanged(pluginValue(feature, false), pluginValue(feature, true)),
+  ).length;
   const valid = isTrackerFeatureSettings(value);
-  return (
-    <Card className="lg:col-span-2">
-      <CardContent className="space-y-4">
-        {disabled ? (
-          <p className="text-muted-foreground">{unavailable}</p>
-        ) : !ready ? null : (
-          <fieldset className="space-y-4" disabled={saving}>
+
+  function renderPlugin(feature: TrackerFeature) {
+    const current = pluginValue(feature, false);
+    const previous = pluginValue(feature, true);
+    const enabled = Boolean(current);
+    const privacy =
+      feature === "visitor" && trackingStrength === "weak"
+        ? "privacyBlocked"
+        : undefined;
+    const cardProps = {
+      feature,
+      copy,
+      enabled,
+      previousEnabled: Boolean(previous),
+      changed: isChanged(current, previous),
+      privacy,
+      valid: true,
+      locked: locked || saving,
+      expanded: expandedFeature === feature,
+      onExpand: (open: boolean) =>
+        setExpandedFeature((previous) =>
+          open ? feature : previous === feature ? null : previous,
+        ),
+    } as const;
+
+    if (feature === "outbound") {
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          onToggle={onOutboundChange}
+        />
+      );
+    }
+    if (feature === "vitals") {
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          onToggle={(checked) => {
+            if (!checked && sampleRate > 0)
+              positiveSampleRate.current = sampleRate;
+            onSampleRateChange(checked ? positiveSampleRate.current : 0);
+          }}
+        >
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <Label htmlFor="site-settings-performance-sample-rate">
+                {copy.sampleRate}
+              </Label>
+              <span className="text-sm tabular-nums font-medium">
+                {sampleRate}%
+              </span>
+            </div>
+            <Slider
+              id="site-settings-performance-sample-rate"
+              min={1}
+              max={100}
+              disabled={locked || saving}
+              step={1}
+              value={[Math.max(1, sampleRate)]}
+              aria-label={copy.sampleRate}
+              onValueChange={(next) => onSampleRateChange(next[0] ?? 1)}
+            />
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>1%</span>
+              <span>100%</span>
+            </div>
+            <p className="text-xs text-muted-foreground">{copy.sampleHint}</p>
+          </div>
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "deferred" || feature === "queue") {
+      const config = value[feature];
+      const valid = isTrackerFeatureSettings({ ...saved, [feature]: config });
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={valid}
+          onToggle={(checked) => {
+            if (feature === "deferred") {
+              if (!checked && value.deferred)
+                deferredDraft.current = value.deferred;
+              onChange({
+                ...value,
+                deferred: checked
+                  ? deferredDraft.current || DEFAULT_DEFERRED
+                  : false,
+              });
+            } else {
+              if (!checked && value.queue) queueDraft.current = value.queue;
+              onChange({
+                ...value,
+                queue: checked ? queueDraft.current || DEFAULT_QUEUE : false,
+              });
+            }
+          }}
+        >
+          {config && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {TRACKER_BOOLEAN_FEATURES.map((feature) => (
-                <div
-                  className="flex items-center justify-between gap-3 border p-3"
-                  key={feature}
-                >
-                  <div className="min-w-0 space-y-1">
-                    <Label htmlFor={`tracker-plugin-${feature}`}>
-                      {labels[feature]}
-                    </Label>
-                    <p
-                      id={`tracker-plugin-${feature}-help`}
-                      className="text-sm text-muted-foreground"
-                    >
-                      {descriptions[feature]}
-                    </p>
-                  </div>
-                  <Switch
-                    id={`tracker-plugin-${feature}`}
-                    aria-describedby={`tracker-plugin-${feature}-help`}
-                    checked={value[feature]}
-                    onCheckedChange={(checked) =>
-                      onChange({ ...value, [feature]: checked })
+              {Object.entries(config).map(([key, current]) => (
+                <Label className="grid gap-2" key={key}>
+                  {copy.fields[key as DeliveryField]}
+                  <Input
+                    type="number"
+                    step={1}
+                    value={Number.isNaN(current) ? "" : current}
+                    onChange={(event) =>
+                      onChange({
+                        ...value,
+                        [feature]: {
+                          ...config,
+                          [key]: event.currentTarget.valueAsNumber,
+                        },
+                      })
                     }
                   />
-                </div>
+                </Label>
               ))}
             </div>
-            {(["deferred", "queue"] as const).map((feature) => {
-              const config = value[feature];
-              const defaults =
-                feature === "deferred" ? DEFAULT_DEFERRED : DEFAULT_QUEUE;
-              return (
-                <div className="space-y-3 border p-3" key={feature}>
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
-                      <Label htmlFor={`tracker-plugin-${feature}`}>
-                        {labels[feature]}
-                      </Label>
-                      <p
-                        id={`tracker-plugin-${feature}-help`}
-                        className="text-sm text-muted-foreground"
-                      >
-                        {descriptions[feature]}
-                      </p>
-                    </div>
-                    <Switch
-                      id={`tracker-plugin-${feature}`}
-                      aria-describedby={`tracker-plugin-${feature}-help`}
-                      checked={config !== false}
-                      onCheckedChange={(checked) =>
-                        onChange({
-                          ...value,
-                          [feature]: checked ? defaults : false,
-                        })
-                      }
-                    />
-                  </div>
-                  {config && (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      {Object.entries(config).map(([key, current]) => (
-                        <Label className="grid gap-2" key={key}>
-                          {fields[key as DeliveryField]}
-                          <Input
-                            type="number"
-                            step={1}
-                            value={Number.isNaN(current) ? "" : current}
-                            onChange={(event) =>
-                              onChange({
-                                ...value,
-                                [feature]: {
-                                  ...config,
-                                  [key]: event.currentTarget.valueAsNumber,
-                                },
-                              })
-                            }
-                          />
-                        </Label>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            {!valid && (
-              <p role="alert" className="text-sm text-destructive">
-                {invalid}
+          )}
+        </TrackerPluginCard>
+      );
+    }
+    return (
+      <TrackerPluginCard
+        key={feature}
+        {...cardProps}
+        onToggle={(checked) => onChange({ ...value, [feature]: checked })}
+      />
+    );
+  }
+
+  return (
+    <Card className="lg:col-span-2">
+      <CardContent className="space-y-5">
+        {unavailable ? (
+          <p className="text-muted-foreground">{copy.unavailable}</p>
+        ) : !ready ? (
+          loading
+        ) : (
+          <fieldset disabled={locked || saving} className="space-y-5">
+            <div className="flex flex-wrap items-start gap-x-8 gap-y-3 border-b pb-4">
+              <div className="space-y-1">
+                <p className="text-xs text-muted-foreground">
+                  {copy.selectedCount}
+                </p>
+                <p className="text-xl font-semibold tabular-nums leading-tight">
+                  <AutoTransition
+                    as="span"
+                    initial={false}
+                    transitionKey={selected.length}
+                    duration={0.14}
+                    type="fade"
+                    className="inline-block"
+                  >
+                    {selected.length}
+                  </AutoTransition>{" "}
+                  <span className="text-sm font-normal text-muted-foreground">
+                    / {features.length}
+                  </span>
+                </p>
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs text-muted-foreground">
+                  {copy.selectedSize}
+                </p>
+                <p className="text-xl font-semibold tabular-nums leading-tight">
+                  <AutoTransition
+                    as="span"
+                    initial={false}
+                    transitionKey={bytes}
+                    duration={0.14}
+                    type="fade"
+                    className="inline-block"
+                  >
+                    {bytes.toLocaleString()}
+                  </AutoTransition>{" "}
+                  <span className="text-sm font-normal text-muted-foreground">
+                    B
+                  </span>
+                </p>
+              </div>
+              <p
+                data-plugin-size-hint
+                className="min-w-0 flex-[1_1_16rem] self-center text-xs text-muted-foreground"
+              >
+                {copy.sizeHint}
               </p>
-            )}
-            <Button type="button" disabled={!dirty || !valid} onClick={onSave}>
-              {saving && <Spinner aria-hidden="true" />}
-              {saveLabel}
-            </Button>
+            </div>
+            <div className="space-y-7" data-plugin-grid>
+              {Object.entries(pluginGroups).map(([group, groupFeatures]) => (
+                <section
+                  key={group}
+                  aria-labelledby={`tracker-plugin-group-${group}`}
+                  data-plugin-group={group}
+                  className="space-y-3"
+                >
+                  <h3
+                    id={`tracker-plugin-group-${group}`}
+                    className="text-sm font-medium"
+                  >
+                    {copy.groups[group as keyof typeof pluginGroups]}
+                  </h3>
+                  <div className="space-y-4">
+                    {Array.from(
+                      { length: Math.ceil(groupFeatures.length / 2) },
+                      (_, index) =>
+                        groupFeatures.slice(index * 2, index * 2 + 2),
+                    ).map((pair) => (
+                      <div
+                        key={pair[0]}
+                        className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2"
+                        data-plugin-row
+                      >
+                        {pair.map((feature) => (
+                          <div key={feature} className="min-w-0">
+                            {renderPlugin(feature)}
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+              <Button
+                type="button"
+                disabled={locked || saving || !changes || !valid}
+                onClick={onSave}
+              >
+                <AutoTransition
+                  initial={false}
+                  className="inline-flex items-center gap-[var(--button-content-gap)]"
+                >
+                  {saving ? (
+                    <Spinner key="saving" data-icon="inline-start" />
+                  ) : (
+                    <RiSave3Line key="save" data-icon="inline-start" />
+                  )}
+                </AutoTransition>
+                {copy.save}
+              </Button>
+              <div
+                aria-live="polite"
+                data-plugin-save-feedback
+                className="min-w-0 text-xs text-muted-foreground"
+              >
+                <AutoResizer initial={false} duration={0.2}>
+                  <AutoTransition
+                    initial={false}
+                    transitionKey={!valid ? "invalid" : changes}
+                    duration={0.14}
+                    type="fade"
+                  >
+                    {!valid ? (
+                      <span role="alert" className="text-destructive">
+                        {copy.invalid}
+                      </span>
+                    ) : changes > 0 ? (
+                      copy.changes.replace("{count}", String(changes))
+                    ) : null}
+                  </AutoTransition>
+                </AutoResizer>
+              </div>
+            </div>
           </fieldset>
         )}
       </CardContent>

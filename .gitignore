@@ -14,6 +14,7 @@ dist
 src/tracker/sdk.min.ts
 src/tracker/sdk.no-perf.min.ts
 src/tracker/next/fragments.generated.ts
+src/tracker/next/plugin-sizes.generated.ts
 coverage
 logs/
 plan/

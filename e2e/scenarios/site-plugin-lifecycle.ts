@@ -248,6 +248,82 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         name: "Plugins",
         exact: true,
       });
+      const cards = plugins.locator("[data-tracker-plugin]");
+      await expect(cards).toHaveCount(12);
+      await expect(plugins.locator("[data-plugin-group]")).toHaveCount(4);
+      await expect(plugins.locator("[data-plugin-row]")).toHaveCount(6);
+      for (const card of await cards.all()) {
+        await expect(card.locator("[data-slot=card-title]")).not.toBeEmpty();
+        await expect(card.locator("[data-plugin-name]")).toHaveText(
+          (await card.getAttribute("data-tracker-plugin"))!,
+        );
+        await expect(
+          card.locator("[data-slot=disclosure-trigger]"),
+        ).toBeVisible();
+        await expect(
+          card.locator("[data-slot=card-description]"),
+        ).not.toBeEmpty();
+        await expect(card.locator("[data-plugin-bytes]")).toHaveText(
+          /^[\d,]+ B$/,
+        );
+        await expect(card.locator("[data-plugin-status]")).toHaveCount(0);
+        await expect(card.locator("[data-plugin-metadata]")).toBeVisible();
+        await expect(
+          card.getByRole("button", {
+            name: "Plugin documentation",
+            exact: true,
+          }),
+        ).toBeVisible();
+      }
+      const clickDocs = plugins.locator('[data-tracker-plugin="click"]');
+      const collapsedHeight = await clickDocs.evaluate(
+        (element) => element.getBoundingClientRect().height,
+      );
+      const documentation = clickDocs.locator(
+        "[data-slot=disclosure-content] #tracker-plugin-click-documentation",
+      );
+      await clickDocs
+        .getByRole("button", { name: "Plugin documentation", exact: true })
+        .click();
+      await expect(documentation.locator("pre").first()).toContainText(
+        'data-insightflare-event="cta_click"',
+      );
+      await expect(
+        documentation
+          .locator('code[data-language="html"] .text-syntax-name')
+          .first(),
+      ).toBeVisible();
+      await expect(
+        documentation
+          .locator('code[data-language="javascript"] .text-syntax-name')
+          .first(),
+      ).toBeVisible();
+      await expect
+        .poll(() =>
+          clickDocs.evaluate(
+            (element) => element.getBoundingClientRect().height,
+          ),
+        )
+        .toBeGreaterThan(collapsedHeight + 100);
+      await clickDocs
+        .getByRole("button", { name: "Hide documentation", exact: true })
+        .click();
+      await expect(documentation).toHaveCount(0);
+      await expect
+        .poll(() =>
+          clickDocs.evaluate(
+            (element) => element.getBoundingClientRect().height,
+          ),
+        )
+        .toBeCloseTo(collapsedHeight, 0);
+      await expect(
+        plugins.getByRole("switch", { name: "Outbound clicks", exact: true }),
+      ).toBeVisible();
+      await expect(
+        plugins
+          .getByRole("group", { name: "Web performance" })
+          .getByRole("slider"),
+      ).toBeVisible();
       await expect(
         plugins.getByRole("switch", { name: "Pageviews", exact: true }),
       ).toBeChecked({ timeout: 30_000 });
@@ -263,8 +339,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         (r) => r.url().includes(endpoint) && r.request().method() === "POST",
       );
       await plugins
-        .locator("fieldset button")
-        .filter({ hasText: /save/i })
+        .getByRole("button", { name: "Save plugins", exact: true })
         .click();
       expect((await saved).status()).toBe(200);
       await page.reload();
@@ -275,17 +350,44 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         plugins.getByLabel("Expiry (seconds)", { exact: true }),
       ).toHaveValue("90");
 
-      const outboundTrigger = plugins.locator(
-        "#site-settings-auto-track-outbound",
-      );
+      const outboundTrigger = plugins.locator("#tracker-plugin-outbound");
+      await expect(outboundTrigger).toBeChecked();
       await outboundTrigger.click();
-      await page.getByRole("option", { name: "Off", exact: true }).click();
+      await expect(
+        plugins.locator(
+          '[data-tracker-plugin="outbound"] [data-plugin-status]',
+        ),
+      ).toHaveAttribute("data-plugin-status", "pendingDisable");
+      const outboundStatus = plugins.locator(
+        '[data-tracker-plugin="outbound"] [data-plugin-status-region]',
+      );
+      await expect
+        .poll(() =>
+          outboundStatus.evaluate(
+            (element) => element.getBoundingClientRect().height,
+          ),
+        )
+        .toBeGreaterThan(0);
+      await outboundTrigger.click();
+      await expect(outboundStatus.locator("[data-plugin-status]")).toHaveCount(
+        0,
+      );
+      await expect
+        .poll(() =>
+          outboundStatus.evaluate(
+            (element) => element.getBoundingClientRect().height,
+          ),
+        )
+        .toBeCloseTo(0, 0);
+      await outboundTrigger.click();
+      await expect(
+        outboundStatus.locator("[data-plugin-status]"),
+      ).toHaveAttribute("data-plugin-status", "pendingDisable");
       const toggled = page.waitForResponse(
         (r) => r.url().includes(endpoint) && r.request().method() === "POST",
       );
-      await outboundTrigger
-        .locator("xpath=../..")
-        .getByRole("button", { name: "Save Tracking Settings", exact: true })
+      await plugins
+        .getByRole("button", { name: "Save plugins", exact: true })
         .click();
       expect((await toggled).status()).toBe(200);
       await clickLink(siteB, true);
