@@ -3,11 +3,13 @@ import { z } from "zod";
 import {
   AnalyticsTimeRangeInputDtoSchema,
   FilterScopePreferenceDtoSchema,
+  SiteComparisonBreakdownV2QueryDtoSchema,
   SiteEventFieldValuesQueryDtoSchema,
   SiteQueryFilterDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
 import { ExploreParamsSchema } from "@/lib/edge/analytics/contract/operations/explore";
+import { SitePerformanceBreakdownDimensionSchema } from "@/lib/edge/analytics/contract/performance-dimensions";
 import { aggregateFields } from "@/lib/edge/auth/principal";
 
 import { MCP_BATCH_POLICY } from "./batch-policy";
@@ -126,10 +128,13 @@ export const options = {
       .max(3)
       .default(["views", "sessions", "visitors"]),
     dimension,
+    sort: SiteComparisonBreakdownV2QueryDtoSchema.shape.sort.describe(
+      "Sort by current/reference counts, absolute/relative change, or key. Keep the same sort when continuing a cursor.",
+    ),
     ...list,
   }),
   performance_breakdown: z.strictObject({
-    dimension: z.literal("geo.country"),
+    dimension: SitePerformanceBreakdownDimensionSchema,
     metric: performanceMetric,
     ...list,
   }),

@@ -696,9 +696,9 @@ describe("runtime capability discovery", () => {
     expect(
       ids("dimension", { queryType: "explore", source: "visit" }),
     ).not.toContain("geo.country");
-    expect(ids("dimension", { queryType: "performance_breakdown" })).toEqual([
-      "geo.country",
-    ]);
+    expect(
+      ids("dimension", { queryType: "performance_breakdown" }).sort(),
+    ).toEqual(["geo.country", "page.path"]);
     expect(ids("metric", { subject: { type: "team", id: "t" } })).not.toContain(
       "lcp",
     );

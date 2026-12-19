@@ -81,7 +81,12 @@ import {
   resourceOperationScope,
   runExtra,
 } from "./operations";
-import { projectComparisonBreakdown, projectQueryResult } from "./query-result";
+import {
+  projectComparisonBreakdown,
+  projectComparisonTrendBounds,
+  projectQueryResult,
+  projectRetentionObservation,
+} from "./query-result";
 
 export {
   type Principal,
@@ -607,7 +612,7 @@ export function toolsFor(
               : {}),
           };
           if (op === "comparison-breakdown") {
-            const { dimension, limit, cursor, metrics } =
+            const { dimension, limit, cursor, metrics, sort } =
               options.comparison_breakdown.parse(params);
             const result = await runtime.execute(
               op,
@@ -615,7 +620,7 @@ export function toolsFor(
                 ...baseComparison,
                 dimension,
                 limit,
-                sort: { by: "current.views", direction: "desc" },
+                sort,
                 page: { limit, cursor },
               },
               execution,
@@ -627,7 +632,17 @@ export function toolsFor(
                 }
               : result;
           }
-          return runtime.execute(op, baseComparison, execution);
+          const result = await runtime.execute(op, baseComparison, execution);
+          return result.ok
+            ? {
+                ...result,
+                data: projectComparisonTrendBounds(
+                  result.data,
+                  time.range,
+                  baseComparison.reference.time.range,
+                ),
+              }
+            : result;
         }
         case "team-sites": {
           const { interval, limit, cursor } = options.team_sites.parse(params);
@@ -788,12 +803,19 @@ export function toolsFor(
             { ...baseQuery, mode: "list", ...options.channels.parse(params) },
             execution,
           );
-        case "retention":
-          return runtime.execute(
+        case "retention": {
+          const result = await runtime.execute(
             op,
             { ...baseQuery, ...options.retention.parse(params) },
             execution,
           );
+          return result.ok
+            ? {
+                ...result,
+                data: projectRetentionObservation(result.data, time),
+              }
+            : result;
+        }
         case "performance":
           if (input.type === "performance_breakdown") {
             const { limit, cursor, ...other } =
