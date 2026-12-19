@@ -105,6 +105,7 @@ export async function mcp(
       arguments?: {
         type?: unknown;
         relatedTo?: unknown;
+        includeRelated?: unknown;
         filter?: { type?: unknown };
         other?: { type?: unknown };
         queries?: unknown;
