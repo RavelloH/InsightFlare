@@ -23,7 +23,10 @@ import type {
   FilterExpression,
   FilterTargetExpression,
 } from "@/lib/filter-contract/filters";
-import { isLegacyFilterTarget } from "@/lib/filter-contract/filters";
+import {
+  FilterValidationError,
+  isLegacyFilterTarget,
+} from "@/lib/filter-contract/filters";
 import {
   copyFilterScopePreferenceMetadata,
   type FilterScope,
@@ -293,6 +296,36 @@ export function filterScopeCapabilityFor(
   return capability;
 }
 
+/** Safe input-issue location for a known failure during scoped planning. */
+export class ScopedFilterPlanningError extends Error {
+  constructor(
+    readonly code: string,
+    readonly path:
+      "scope" | "filters" | "current.filters" | "reference.filters",
+    message = code,
+  ) {
+    super(message);
+    this.name = "ScopedFilterPlanningError";
+  }
+}
+
+function atFilterSide<T>(
+  path: ScopedFilterPlanningError["path"],
+  run: () => T,
+): T {
+  try {
+    return run();
+  } catch (error) {
+    if (
+      error instanceof FilterValidationError ||
+      error instanceof ScopedFilterPlanningError
+    ) {
+      throw new ScopedFilterPlanningError(error.code, path, error.message);
+    }
+    throw error;
+  }
+}
+
 export function reconcileFilterScopePreferences(
   caller: FilterScopePreference,
   saved: FilterScopePreference,
@@ -300,7 +333,7 @@ export function reconcileFilterScopePreferences(
   if (caller === "auto") return saved;
   if (saved === "auto") return caller;
   if (caller === saved) return caller;
-  throw new Error("scope_conflict");
+  throw new ScopedFilterPlanningError("scope_conflict", "scope");
 }
 
 /**
@@ -314,7 +347,8 @@ export function reconcileComparisonFilterScopePreferences(
   const concrete = new Set(
     preferences.filter((preference) => preference !== "auto"),
   );
-  if (concrete.size > 1) throw new Error("scope_conflict");
+  if (concrete.size > 1)
+    throw new ScopedFilterPlanningError("scope_conflict", "scope");
   return [...concrete][0] ?? "auto";
 }
 
@@ -324,12 +358,13 @@ export function resolveFilterScope(
 ): FilterScope | null {
   const capability = filterScopeCapabilityFor(operation);
   if (capability.kind === "none") {
-    if (preference !== "auto") throw new Error("unsupported_filter_scope");
+    if (preference !== "auto")
+      throw new ScopedFilterPlanningError("unsupported_filter_scope", "scope");
     return null;
   }
   const resolved = preference === "auto" ? capability.autoScope : preference;
   if (!capability.supportedScopes.includes(resolved)) {
-    throw new Error("unsupported_filter_scope");
+    throw new ScopedFilterPlanningError("unsupported_filter_scope", "scope");
   }
   return resolved;
 }
@@ -435,7 +470,9 @@ export function prepareScopedQuery(
   );
   if (!plan) return { ...query, scopePreference: requestedScope };
   const filters = query.filters ?? { version: 1, root: null };
-  const semanticAnalysis = validateScopedFilterSemantics(filters, plan.scope);
+  const semanticAnalysis = atFilterSide("filters", () =>
+    validateScopedFilterSemantics(filters, plan.scope),
+  );
   const time =
     "time" in query && query.time ? (query.time as QueryTime) : undefined;
   if (!time) {
@@ -542,11 +579,15 @@ function prepareScopedComparisonQuery(
     };
   };
   const current = prepareSide(query.current);
-  const reference = prepareSide(query.reference);
-  const comparisonPreference = reconcileComparisonFilterScopePreferences([
-    current.preference,
-    reference.preference,
-  ]);
+  const reference = atFilterSide("reference.filters", () =>
+    prepareSide(query.reference),
+  );
+  const comparisonPreference = atFilterSide("reference.filters", () =>
+    reconcileComparisonFilterScopePreferences([
+      current.preference,
+      reference.preference,
+    ]),
+  );
   const resolvedScope = resolveFilterScope(operation, comparisonPreference);
   if (!resolvedScope) throw new Error("scope_conflict");
   const subject = query.context.subject;
@@ -591,8 +632,11 @@ function prepareScopedComparisonQuery(
     side: ComparisonSideInput;
     plan: ScopedFilterPlan;
     callerScope: FilterScopePreference;
+    path: "current.filters" | "reference.filters";
   }): ComparisonSideInput => {
-    const resolvedSide = prepareResolvedSide(prepared.side);
+    const resolvedSide = atFilterSide(prepared.path, () =>
+      prepareResolvedSide(prepared.side),
+    );
     return {
       ...resolvedSide,
       scopePreference: resolvedScope,
@@ -611,6 +655,7 @@ function prepareScopedComparisonQuery(
     scopePlan: currentPlan,
     current: scopedSide({
       ...current,
+      path: "current.filters",
       plan: currentPlan,
       callerScope: normalizeFilterScopePreference(
         current.side.scopePreference ?? requestedScope,
@@ -618,6 +663,7 @@ function prepareScopedComparisonQuery(
     }),
     reference: scopedSide({
       ...reference,
+      path: "reference.filters",
       plan: referencePlan,
       callerScope: normalizeFilterScopePreference(
         reference.side.scopePreference ?? requestedScope,
