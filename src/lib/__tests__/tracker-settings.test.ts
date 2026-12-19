@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { previewSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
 import { normalizeSiteTrackingConfig } from "@/lib/site-settings";
 import {
   DEFAULT_TRACKER_FEATURE_SETTINGS,
@@ -49,6 +50,78 @@ describe("tracker feature settings", () => {
     expect(isTrackerFeatureSettings({ ...base, spa: "false" })).toBe(false);
     expect(isTrackerFeatureSettings({ ...base, flag: true })).toBe(false);
     expect(isTrackerFeatureSettings({ ...base, click: undefined })).toBe(false);
+  });
+
+  it("validates only bounded exact local error routes without enabling 404 on old sites", () => {
+    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
+    for (const notFound of [
+      false,
+      true,
+      { configuredPaths: ["/404", "/docs/not-found"] },
+    ]) {
+      const submitted = { ...base, notFound };
+      expect(isTrackerFeatureSettings(submitted)).toBe(true);
+      expect(normalizeTrackerFeatureSettings(submitted).notFound).toEqual(
+        notFound,
+      );
+    }
+    expect(normalizeTrackerFeatureSettings(base)).not.toHaveProperty(
+      "notFound",
+    );
+    for (const notFound of [
+      { configuredPaths: ["//elsewhere.test/404"] },
+      { configuredPaths: ["/404?person=name"] },
+      { configuredPaths: ["/404#private"] },
+      { configuredPaths: ["/docs/../404"] },
+      { configuredPaths: ["/%2Fprivate"] },
+      { configuredPaths: ["/404", "/404"] },
+      { configuredPaths: Array.from({ length: 33 }, (_, i) => "/route-" + i) },
+      { configuredPaths: ["/" + "a".repeat(512)] },
+      { configuredPaths: [], script: "not-allowed" },
+      { configuredPaths: "not-an-array" },
+    ]) {
+      const submitted = { ...base, notFound };
+      expect(isTrackerFeatureSettings(submitted)).toBe(false);
+      expect(normalizeTrackerFeatureSettings(submitted)).not.toHaveProperty(
+        "notFound",
+      );
+    }
+  });
+
+  it("preserves optional site plugin settings for old editors and does not ship unimplemented 404 config", () => {
+    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
+    const existing = normalizeSiteTrackingConfig({
+      siteId: "one",
+      siteDomain: "one.example",
+      trackerFeatures: { ...base, notFound: { configuredPaths: ["/404"] } },
+    });
+    const edited = previewSiteTrackingConfig("one", existing, {
+      settings: { trackerFeatures: { ...base, click: false } },
+    });
+    expect(edited.trackerFeatures?.notFound).toEqual({
+      configuredPaths: ["/404"],
+    });
+    expect(edited.trackerFeatures?.click).toBe(false);
+    expect(
+      previewSiteTrackingConfig("one", existing, {
+        settings: { trackerFeatures: { ...base, notFound: false } },
+      }).trackerFeatures?.notFound,
+    ).toBe(false);
+    expect(
+      previewSiteTrackingConfig("two", null, {
+        settings: { trackerFeatures: base },
+      }).trackerFeatures,
+    ).not.toHaveProperty("notFound");
+    const planInput = {
+      siteId: "one",
+      collectToken: "t",
+      settings,
+      euMode: false,
+      sessionWindowMs: 1_000,
+    };
+    expect(
+      planTrackerBuild({ ...planInput, features: existing.trackerFeatures! }),
+    ).toEqual(planTrackerBuild({ ...planInput, features: base }));
   });
 
   it("keeps explicit false and clamps delivery options", () => {

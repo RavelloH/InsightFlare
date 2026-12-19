@@ -226,6 +226,22 @@ export function previewSiteTrackingConfig(
     siteId: normalizedSiteId,
     siteDomain: input.siteDomain ?? existing?.siteDomain ?? "",
   };
+  // Legacy plugin editors write the old object shape as a whole. Omission of a
+  // newer plugin is not a request to disable it; explicit false still is.
+  const previousNotFound = existing?.trackerFeatures?.notFound;
+  const submittedFeatures = source.trackerFeatures;
+  if (
+    previousNotFound !== undefined &&
+    submittedFeatures &&
+    typeof submittedFeatures === "object" &&
+    !Array.isArray(submittedFeatures) &&
+    !Object.hasOwn(submittedFeatures, "notFound")
+  ) {
+    source.trackerFeatures = {
+      ...submittedFeatures,
+      notFound: previousNotFound,
+    };
+  }
   if (input.blockingPatch !== undefined) {
     source = applyBlockingRulesPatch(source, input.blockingPatch);
   }

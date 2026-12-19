@@ -13,6 +13,11 @@ import type {
   TrackerFeature,
 } from "@/tracker/next/config";
 
+/** Exact, site-local routes that itself render a known error page. */
+export interface TrackerNotFoundConfig {
+  configuredPaths: string[];
+}
+
 export interface TrackerFeatureSettings {
   visitor: boolean;
   hints: boolean;
@@ -22,6 +27,8 @@ export interface TrackerFeatureSettings {
   click: boolean;
   form: boolean;
   debug: boolean;
+  /** Omitted on legacy sites, also disabled. No runtime activation here. */
+  notFound?: boolean | TrackerNotFoundConfig;
   deferred: false | { max: number; ttlSeconds: number };
   queue:
     false | { batch: number; waitMs: number; retries: number; max: number };
@@ -84,6 +91,31 @@ function option<T extends Record<string, number>>(
   return clamp(source);
 }
 
+function isNotFoundSetting(
+  value: unknown,
+): value is boolean | TrackerNotFoundConfig {
+  if (typeof value === "boolean") return true;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length !== 1 || keys[0] !== "configuredPaths") return false;
+  const paths = (value as Record<string, unknown>).configuredPaths;
+  if (!Array.isArray(paths) || paths.length > 32) return false;
+  const seen = new Set<string>();
+  for (const path of paths) {
+    if (
+      typeof path !== "string" ||
+      path.length > 512 ||
+      !/^\/(?:[A-Za-z0-9._~:-]+\/)*[A-Za-z0-9._~:-]*$/u.test(path) ||
+      path !== path.trim() ||
+      path.split("/").some((segment) => segment === "." || segment === "..") ||
+      seen.has(path)
+    )
+      return false;
+    seen.add(path);
+  }
+  return true;
+}
+
 export function normalizeTrackerFeatureSettings(
   input: unknown,
 ): TrackerFeatureSettings {
@@ -94,6 +126,12 @@ export function normalizeTrackerFeatureSettings(
   const result = { ...DEFAULT_TRACKER_FEATURE_SETTINGS };
   for (const feature of TRACKER_BOOLEAN_FEATURES) {
     result[feature] = bool(source[feature], result[feature]);
+  }
+  if (Object.hasOwn(source, "notFound") && isNotFoundSetting(source.notFound)) {
+    result.notFound =
+      typeof source.notFound === "boolean"
+        ? source.notFound
+        : { configuredPaths: [...source.notFound.configuredPaths] };
   }
   result.deferred = option(source.deferred, DEFAULT_DEFERRED, (value) => ({
     max: int(value.max, DEFAULT_DEFERRED.max, 1, 500),
@@ -123,8 +161,10 @@ export function isTrackerFeatureSettings(
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const source = input as Record<string, unknown>;
   const normalized = normalizeTrackerFeatureSettings(source);
-  if (Object.keys(source).length !== TRACKER_BOOLEAN_FEATURES.length + 2)
-    return false;
+  const hasNotFound = Object.hasOwn(source, "notFound");
+  if (hasNotFound && !isNotFoundSetting(source.notFound)) return false;
+  const fieldCount = TRACKER_BOOLEAN_FEATURES.length + 2 + Number(hasNotFound);
+  if (Object.keys(source).length !== fieldCount) return false;
   if (
     !TRACKER_BOOLEAN_FEATURES.every(
       (feature) => typeof source[feature] === "boolean",
