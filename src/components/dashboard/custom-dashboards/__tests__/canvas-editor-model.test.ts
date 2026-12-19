@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  applyCanvasRecipe,
   autoBindVisual,
   type BindableField,
   blankCanvasCard,
   changeCanvasPreset,
-  hasCanvasRecipe,
   isEligible,
   makeCanvasQuery,
   missingRoles,
@@ -119,73 +117,5 @@ describe("canvas editor model", () => {
     expect(changeCanvasPreset(line, "donut").bindings).toEqual({});
     const spec = { mode: "spec" } as never;
     expect(changeCanvasPreset(spec, "line")).toEqual(newVisual("line"));
-  });
-
-  it("gives charts that visits can describe a working example", () => {
-    const card = blankCanvasCard();
-    let covered = 0;
-    for (const id of P3_PRESET_IDS) {
-      const next = applyCanvasRecipe(card, "site", id);
-      expect(Boolean(next)).toBe(hasCanvasRecipe(id));
-      if (!next) continue;
-      covered += 1;
-      expect(dashboardCardV2Schema.safeParse(next).success, id).toBe(true);
-      const preset = getCanvasPreset(id)!;
-      for (const [role, rule] of Object.entries(preset.roles))
-        if (rule.min)
-          expect(
-            next.visualization.mode === "preset" &&
-              next.visualization.bindings[role]?.length,
-            `${id} ${role}`,
-          ).toBeGreaterThanOrEqual(rule.min);
-    }
-    expect(covered).toBeGreaterThan(20);
-    // The same examples exist for custom events, with the same bindings.
-    for (const id of P3_PRESET_IDS) {
-      const visits = applyCanvasRecipe(card, "site", id, "visit");
-      const events = applyCanvasRecipe(card, "site", id, "event");
-      expect(Boolean(events), id).toBe(Boolean(visits));
-      if (!events) continue;
-      expect(dashboardCardV2Schema.safeParse(events).success, id).toBe(true);
-      expect(events.queries[0]).toMatchObject({
-        kind: "explore",
-        definition: { source: "event" },
-      });
-      expect(
-        events.visualization.mode === "preset" &&
-          Object.keys(events.visualization.bindings).sort(),
-      ).toEqual(
-        visits?.visualization.mode === "preset" &&
-          Object.keys(visits.visualization.bindings).sort(),
-      );
-    }
-    expect(
-      applyCanvasRecipe(card, "site", "line", "event")?.queries[0],
-    ).toMatchObject({
-      definition: {
-        measures: [{ operation: "count", entity: "event" }],
-        dimensions: [{ field: { kind: "event", field: "occurredAt" } }],
-        interval: "day",
-      },
-    });
-    // A share chart starts on a count that adds up, not on visitors.
-    expect(applyCanvasRecipe(card, "site", "donut")?.queries[0]).toMatchObject({
-      definition: { measures: [{ metric: "views" }] },
-    });
-    expect(applyCanvasRecipe(card, "site", "funnel")).toBeNull();
-    // A ranked list is sorted by its first metric.
-    expect(
-      applyCanvasRecipe(card, "site", "ranking")?.queries[0],
-    ).toMatchObject({
-      definition: { sort: { id: "views", direction: "desc" } },
-    });
-    // Re-applying keeps the chart and its options.
-    const styled = {
-      ...card,
-      visualization: { ...newVisual("line"), options: { legend: "hide" } },
-    } as typeof card;
-    expect(
-      applyCanvasRecipe(styled, "site", "line")?.visualization,
-    ).toMatchObject({ options: { legend: "hide" } });
   });
 });

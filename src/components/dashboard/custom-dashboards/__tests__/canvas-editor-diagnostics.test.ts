@@ -7,11 +7,11 @@ import {
   queryFailureReason,
 } from "@/components/dashboard/custom-dashboards/canvas-editor-diagnostics";
 import {
-  applyCanvasRecipe,
   type BindableField,
   blankCanvasCard,
   newVisual,
 } from "@/components/dashboard/custom-dashboards/canvas-editor-model";
+import { scaffoldCanvasCard } from "@/components/dashboard/custom-dashboards/canvas-editor-scaffold";
 import type { DatasetTable } from "@/lib/analytics/dataset";
 import { getCanvasPreset } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { getMessages } from "@/lib/i18n/messages";
@@ -59,7 +59,7 @@ const field = (
 });
 
 const withData = blankCanvasCard();
-const card = applyCanvasRecipe(withData, "site", "line")!;
+const card = scaffoldCanvasCard(withData, "line", { siteId: "site" })!;
 function input(patch: Partial<DiagnosticInput> = {}): DiagnosticInput {
   return {
     card,

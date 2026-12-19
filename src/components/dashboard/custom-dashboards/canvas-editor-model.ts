@@ -5,11 +5,13 @@ import {
   dashboardQueryV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
+  type CanvasOptionKey,
   type CanvasPreset,
   canvasRoleAccepts,
   getCanvasPreset,
   type PresetId,
   type PresetRole,
+  presetSupportsOption,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
 import type {
@@ -126,6 +128,46 @@ export function isEligible(
 const sameRef = (a: ColumnRef, b: ColumnRef) =>
   a.datasetId === b.datasetId && a.fieldId === b.fieldId;
 
+/** Semantic types each role is meant for, best first. */
+const ROLE_SEMANTICS: Readonly<Record<string, readonly string[]>> = {
+  time: ["time-bucket"],
+  date: ["time-bucket"],
+  location: ["country", "region", "city"],
+  x: ["day-of-week"],
+  y: ["hour-of-day"],
+  cohort: ["cohort-start"],
+  age: ["cohort-age"],
+  step: ["funnel-step"],
+  bin: ["distribution-bin"],
+  binX: ["distribution-bin"],
+  binY: ["distribution-bin"],
+};
+const snake = (id: string) =>
+  id.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase());
+
+/**
+ * How well a field suits a role: a field named for the role (as statistics
+ * are: `duration_q1` for q1, `duration_bin_x` for binX) first, then one of
+ * the role's semantic type, then fields of the preferred dataset (the last
+ * transform's output). Display labels never stand in for a category key.
+ */
+function roleScore(
+  role: string,
+  field: BindableField,
+  preferDataset: string | undefined,
+): number {
+  const id = field.column.id;
+  let score = 0;
+  if (id === role) score += 100;
+  else if (id.endsWith("_" + snake(role))) score += 90;
+  const semantics = ROLE_SEMANTICS[role];
+  const semantic = field.column.semanticType ?? "";
+  if (semantics?.includes(semantic)) score += 50 - semantics.indexOf(semantic);
+  if (semantic === "display-label") score -= 30;
+  if (preferDataset && field.datasetId === preferDataset) score += 20;
+  return score;
+}
+
 /**
  * Fills a preset's field roles from the available fields. Refs to fields a
  * fresh read no longer has are dropped first. `required` fills each role up
@@ -138,6 +180,7 @@ export function autoBindVisual(
   fields: readonly BindableField[],
   fill: "required" | "all",
   freshDatasets: readonly string[] = [],
+  preferDataset?: string,
 ): PresetVisual {
   const preset = getCanvasPreset(visual.presetId);
   if (!preset) return visual;
@@ -158,7 +201,15 @@ export function autoBindVisual(
   const used = () => Object.values(bindings).flat();
   const take = (role: string, rule: PresetRole, limit: number) => {
     const current = bindings[role] ?? [];
-    for (const field of fields) {
+    const ranked = fields
+      .map((field, index) => ({
+        field,
+        index,
+        score: roleScore(role, field, preferDataset),
+      }))
+      .sort((a, b) => b.score - a.score || a.index - b.index)
+      .map(({ field }) => field);
+    for (const field of ranked) {
       if (current.length >= limit) break;
       const ref = { datasetId: field.datasetId, fieldId: field.column.id };
       if (!isEligible(rule, field.column)) continue;
@@ -218,180 +269,21 @@ export function changeCanvasPreset(
         refs.slice(0, preset.roles[role]?.max ?? 0),
       ]),
   );
-  return { ...next, bindings, overrides: visual.overrides };
+  // Options both charts draw carry over (legend, labels, display limit...);
+  // the rest belong to the chart being left.
+  const options = Object.fromEntries(
+    Object.entries(visual.options).filter(
+      ([key, value]) =>
+        value !== undefined &&
+        presetSupportsOption(preset, key as CanvasOptionKey, value),
+    ),
+  );
+  return { ...next, bindings, options, overrides: visual.overrides };
 }
 
-type Recipe = {
-  readonly dimensions: readonly VisitDimension[];
-  readonly metrics: readonly VisitMetric[];
-};
-const trend: Recipe = { dimensions: ["visitedAt"], metrics: ["views"] };
-const pages: Recipe = { dimensions: ["pathname"], metrics: ["views"] };
-// Share charts are fed counts that add up; a visitor can use several devices,
-// so visitors would not sum to the total.
-const devices: Recipe = { dimensions: ["deviceType"], metrics: ["views"] };
-const matrix: Recipe = {
-  dimensions: ["deviceType", "browser"],
-  metrics: ["views"],
-};
-/**
- * Example data for each chart that site visits can describe, so a chart
- * picked before any data still previews. Charts that need funnels, cohorts
- * or distributions have no recipe and keep the data the user sets up.
- */
-const RECIPES: Partial<Record<PresetId, Recipe>> = {
-  metric: { dimensions: [], metrics: ["views"] },
-  "metric-list": { dimensions: [], metrics: ["views", "visitors", "sessions"] },
-  line: trend,
-  area: trend,
-  "time-bar": trend,
-  combo: { dimensions: ["visitedAt"], metrics: ["views", "visitors"] },
-  "calendar-heatmap": trend,
-  "category-bar": pages,
-  ranking: pages,
-  lollipop: pages,
-  pareto: pages,
-  dumbbell: { dimensions: ["pathname"], metrics: ["visitors", "sessions"] },
-  pie: devices,
-  donut: devices,
-  "ratio-bar": devices,
-  waffle: devices,
-  radar: { dimensions: ["browser"], metrics: ["views"] },
-  treemap: matrix,
-  sunburst: matrix,
-  icicle: matrix,
-  mosaic: matrix,
-  heatmap: matrix,
-  "bubble-matrix": matrix,
-  scatter: { dimensions: ["pathname"], metrics: ["views", "visitors"] },
-  bubble: {
-    dimensions: ["pathname"],
-    metrics: ["views", "visitors", "sessions"],
-  },
-  "geo-map": { dimensions: ["country"], metrics: ["visitors"] },
-  table: { dimensions: ["pathname"], metrics: ["views", "visitors"] },
-  "pivot-table": {
-    dimensions: ["country", "deviceType"],
-    metrics: ["visitors"],
-  },
-};
-
-export function hasCanvasRecipe(preset: PresetId) {
-  return Boolean(RECIPES[preset]);
-}
-
-/**
- * Replaces the card's data with the chart's example query on one site and
- * binds its fields, keeping the title, description and chart options.
- */
 export type RecipeFact = "visit" | "event";
 
 /** Which kind of data an explore query reads, for picking its example. */
 export function queryFact(query: DashboardQueryV2): RecipeFact | undefined {
   return query.kind === "explore" ? query.definition.source : undefined;
-}
-
-const EVENT_ENTITY = {
-  views: "event",
-  visitors: "visitor",
-  sessions: "session",
-} as const;
-
-/** The same example, read from custom events instead of page visits. */
-function eventDefinition(recipe: Recipe) {
-  return {
-    source: "event",
-    grain: "event",
-    measures: recipe.metrics.map((metric) => ({
-      id: metric,
-      operation: "count",
-      entity: EVENT_ENTITY[metric as keyof typeof EVENT_ENTITY] ?? "event",
-    })),
-    dimensions: recipe.dimensions.map((field) => ({
-      id: field,
-      field:
-        field === "visitedAt"
-          ? { kind: "event", field: "occurredAt" }
-          : field === "pathname" || field === "title"
-            ? { kind: "event", field: "key" }
-            : { kind: "visit", field },
-    })),
-  };
-}
-
-export function applyCanvasRecipe(
-  card: DashboardCardV2,
-  siteId: string,
-  presetId: PresetId,
-  fact: RecipeFact = "visit",
-): DashboardCardV2 | null {
-  const recipe = RECIPES[presetId];
-  if (!recipe) return null;
-  const id = newEditorId("q");
-  const time = recipe.dimensions.includes("visitedAt");
-  const base =
-    fact === "event"
-      ? eventDefinition(recipe)
-      : {
-          source: "visit",
-          grain: "visit",
-          measures: recipe.metrics.map((metric) => ({
-            id: metric,
-            operation: "metric",
-            metric,
-          })),
-          dimensions: recipe.dimensions.map((field) => ({
-            id: field,
-            field: { kind: "visit", field },
-          })),
-        };
-  const parsed = dashboardQueryV2Schema.safeParse({
-    id,
-    kind: "explore",
-    source: { type: "site", siteId },
-    context: queryContext,
-    definition: {
-      ...base,
-      ...(time ? { interval: "day" } : {}),
-      ...(!time && recipe.dimensions.length
-        ? { sort: { id: recipe.metrics[0], direction: "desc" } }
-        : {}),
-    },
-  });
-  if (!parsed.success) return null;
-  const planned: BindableField[] = [
-    ...recipe.dimensions.map((field) => ({
-      datasetId: id,
-      column: {
-        id: field,
-        label: field,
-        role: "dimension" as const,
-        type:
-          field === "visitedAt" ? ("instant" as const) : ("string" as const),
-        semanticType: field === "country" ? "country" : null,
-      },
-    })),
-    ...recipe.metrics.map((metric) => ({
-      datasetId: id,
-      column: {
-        id: metric,
-        label: metric,
-        role: "measure" as const,
-        type: "integer" as const,
-        semanticType: null,
-      },
-    })),
-  ];
-  // The overrides name fields of the data being replaced, so they go with it.
-  const start =
-    card.visualization.mode === "preset" &&
-    card.visualization.presetId === presetId
-      ? { ...card.visualization, bindings: {}, overrides: [] }
-      : newVisual(presetId);
-  return {
-    ...card,
-    queries: [parsed.data],
-    transforms: [],
-    visualization: autoBindVisual(start, planned, "all"),
-  };
 }

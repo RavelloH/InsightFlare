@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { hasCanvasRecipe } from "@/components/dashboard/custom-dashboards/canvas-editor-model";
+import { hasCanvasScaffold } from "@/components/dashboard/custom-dashboards/canvas-editor-scaffold";
 import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
   compileCanvasVisualization,
@@ -131,29 +131,15 @@ it("every showcase card uses only features the editor can set", () => {
   expect(gaps).toEqual(KNOWN_CONSTRUCTION_GAPS);
 });
 
-/** Presets the editor cannot start with fitting example data (E0 baseline). */
-const KNOWN_PRESETS_WITHOUT_START: string[] = [
-  "gauge",
-  "bullet",
-  "progress",
-  "range-band",
-  "bump",
-  "diverging-bar",
-  "range-bar",
-  "waterfall",
-  "histogram",
-  "box-plot",
-  "cdf",
-  "density",
-  "histogram-2d",
-  "funnel",
-  "retention",
-  "text",
-];
+/** Presets without starting data: their data is something only the user can
+ * name (two numeric event properties; a funnel, given once the site has one). */
+const KNOWN_PRESETS_WITHOUT_START: string[] = ["histogram-2d", "funnel"];
 
 it("every preset can start from example data that fits it", () => {
   expect(
-    P3_PRESETS.map((preset) => preset.id).filter((id) => !hasCanvasRecipe(id)),
+    P3_PRESETS.map((preset) => preset.id).filter(
+      (id) => !hasCanvasScaffold(id),
+    ),
   ).toEqual(KNOWN_PRESETS_WITHOUT_START);
 });
 

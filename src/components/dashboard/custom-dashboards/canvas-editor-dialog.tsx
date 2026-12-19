@@ -24,6 +24,7 @@ import {
   RiInformationLine,
   RiRefreshLine,
 } from "@remixicon/react";
+import { useQuery } from "@tanstack/react-query";
 
 import type { ColumnRef, DatasetColumn } from "@/lib/analytics/dataset";
 import type { CanvasCardSelection } from "@/lib/custom-dashboards/client/api";
@@ -56,6 +57,7 @@ import {
   canvasSchemaTables,
   inferCanvasCardSchema,
 } from "@/lib/custom-dashboards/query/canvas-card-schema";
+import { fetchFunnels } from "@/lib/dashboard/client/data";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
@@ -88,12 +90,10 @@ import {
   visualIssues,
 } from "./canvas-editor-issues";
 import {
-  applyCanvasRecipe,
   autoBindVisual,
   type BindableField,
   blankCanvasCard,
   changeCanvasPreset,
-  hasCanvasRecipe,
   isEligible,
   makeCanvasQuery,
   missingRoles,
@@ -103,6 +103,10 @@ import {
   type RecipeFact,
 } from "./canvas-editor-model";
 import { Growing, Reveal, Row } from "./canvas-editor-motion";
+import {
+  hasCanvasScaffold,
+  scaffoldCanvasCard,
+} from "./canvas-editor-scaffold";
 import { FieldDisplay } from "./canvas-field-display";
 import { projectCanvasPresentation } from "./canvas-legacy-history";
 import { CanvasPresetGlyph } from "./canvas-preset-glyph";
@@ -705,13 +709,24 @@ export function CanvasEditorDialog({
   const copy: Copy = (key) => canvasCopy(locale, key);
   const legacyCopy = messages.customDashboards;
   const site = preferredSite(config, catalog);
+  // The funnel chart starts from one of the site's funnels.
+  const siteFunnels = useQuery({
+    queryKey: ["custom-dashboard", "editor-funnels", site ?? ""],
+    queryFn: ({ signal }) => fetchFunnels(site ?? "", { signal }),
+    enabled: open && Boolean(site),
+    staleTime: 60_000,
+  });
+  const funnelId = siteFunnels.data?.data.items[0]?.id;
   // A new card starts with a working example on the dashboard's site, so the
   // preview shows a real chart from the first frame.
   const [card, setCard] = useState<DashboardCardV2>(
     () =>
       initialCard ??
       (site
-        ? applyCanvasRecipe(blankCanvasCard(), site, "line", initialFact)
+        ? scaffoldCanvasCard(blankCanvasCard(), "line", {
+            siteId: site,
+            fact: initialFact,
+          })
         : null) ??
       blankCanvasCard(),
   );
@@ -854,7 +869,13 @@ export function CanvasEditorDialog({
     const untouched =
       !card.queries.length || example === JSON.stringify(card.queries);
     const withExample =
-      untouched && site ? applyCanvasRecipe(next, site, id, currentFact) : null;
+      untouched && site
+        ? scaffoldCanvasCard(next, id, {
+            siteId: site,
+            fact: currentFact,
+            funnelId,
+          })
+        : null;
     if (withExample) next = withExample;
     if (withExample) setExample(JSON.stringify(withExample.queries));
     const sizes = canvasCardSizes(next);
@@ -870,7 +891,11 @@ export function CanvasEditorDialog({
   };
   const applyExample = () => {
     if (!currentPreset || !site) return;
-    const next = applyCanvasRecipe(card, site, currentPreset, currentFact);
+    const next = scaffoldCanvasCard(card, currentPreset, {
+      siteId: site,
+      fact: currentFact,
+      funnelId,
+    });
     if (!next) return;
     setExample(JSON.stringify(next.queries));
     setCard(next);
@@ -1006,7 +1031,9 @@ export function CanvasEditorDialog({
     allowedSizes: allowed,
     recommended,
     hasExample: Boolean(
-      site && currentPreset && hasCanvasRecipe(currentPreset),
+      site &&
+      currentPreset &&
+      hasCanvasScaffold(currentPreset, { fact: currentFact, funnelId }),
     ),
     copy: messages.customDashboards.canvas.hints,
     labels: {
@@ -1107,14 +1134,13 @@ export function CanvasEditorDialog({
                         now &&
                         now !== was &&
                         currentPreset
-                          ? applyCanvasRecipe(
-                              card,
-                              next.source.type === "site"
-                                ? next.source.siteId
-                                : site,
-                              currentPreset,
-                              now,
-                            )
+                          ? scaffoldCanvasCard(card, currentPreset, {
+                              siteId:
+                                next.source.type === "site"
+                                  ? next.source.siteId
+                                  : site,
+                              fact: now,
+                            })
                           : null;
                       if (swapped) {
                         setExample(JSON.stringify(swapped.queries));
@@ -1172,7 +1198,11 @@ export function CanvasEditorDialog({
               copy={copy}
               onChange={changeVisual}
               onExample={
-                site && hasCanvasRecipe(visual.presetId)
+                site &&
+                hasCanvasScaffold(visual.presetId, {
+                  fact: currentFact,
+                  funnelId,
+                })
                   ? applyExample
                   : undefined
               }
