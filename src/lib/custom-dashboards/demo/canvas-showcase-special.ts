@@ -144,13 +144,12 @@ function pairedMeasures() {
   });
 }
 
-/** The density preset drawn as violins, one lane per model. */
+/** Violins: the density of run duration, one lane per model. */
 export const CANVAS_VIOLIN_CARD: DashboardCardV2 = make(
-  "density",
+  "violin",
   "Run duration density by model / violins",
   distribution("density", { edges }, [model]),
   { group: "model", value: "stat_value", density: "stat_density" },
-  { densityLayout: "violin" },
 );
 
 /** Seed configuration only: every chart fetches existing Demo facts through
@@ -271,4 +270,5 @@ export const SPECIAL_CANVAS_CARDS: readonly DashboardCardV2[] = [
       text: "These dashboards query seeded Demo facts. Server runs are independent events; browser runs link to existing visits. Displayed density and cumulative results identify their approximation.",
     },
   ),
+  CANVAS_VIOLIN_CARD,
 ];

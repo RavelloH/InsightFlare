@@ -81,3 +81,48 @@ describe("editor history", () => {
     expect(api().canRedo).toBe(false);
   });
 });
+
+describe("switching charts within a family", () => {
+  it("keeps the data, compatible fields and shared options", async () => {
+    const { changeCanvasPreset } =
+      await import("@/components/dashboard/custom-dashboards/canvas-editor-model");
+    const { compileCanvasVisualization, getCanvasPreset } =
+      await import("@/lib/custom-dashboards/contract/visualization-v2");
+    const line = scaffoldCanvasCard(blankCanvasCard(), "line", {
+      siteId: "site",
+    })!;
+    const visual = {
+      ...line.visualization,
+      options: { legend: "hide", interpolation: "monotone" },
+    } as typeof line.visualization;
+    const step = changeCanvasPreset(visual, "step");
+    expect(step.presetId).toBe("step");
+    expect(step.bindings).toEqual(
+      line.visualization.mode === "preset" ? line.visualization.bindings : {},
+    );
+    // Legend is shared; the curve shape is what step replaces.
+    expect(step.options).toEqual({ legend: "hide" });
+    // Scatter to bubble keeps x and y and names the missing size.
+    const scatter = scaffoldCanvasCard(blankCanvasCard(), "scatter", {
+      siteId: "site",
+    })!;
+    const bubble = changeCanvasPreset(scatter.visualization, "bubble");
+    expect(Object.keys(bubble.bindings).sort()).toEqual(
+      expect.arrayContaining(["x", "y"]),
+    );
+    // The size it adds is named as required, not filled silently.
+    expect(bubble.bindings.size).toBeUndefined();
+    expect(
+      compileCanvasVisualization(bubble, "fat").ok ||
+        compileCanvasVisualization(bubble, "fat"),
+    ).toMatchObject({
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: ["bindings", "size"],
+          code: "ROLE_REQUIRED",
+        }),
+      ]),
+    });
+    expect(getCanvasPreset("bubble")?.roles.size?.min).toBe(1);
+  });
+});

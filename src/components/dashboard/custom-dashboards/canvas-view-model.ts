@@ -18,6 +18,7 @@ import {
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import {
   type CanvasNativeSpecProjection,
+  canvasRenderVisual,
   compileCanvasVisualization,
   type PresetId,
   projectNativeCanvasSpec,
@@ -278,12 +279,15 @@ export function canvasFieldExtent(
 }
 
 export function buildCanvasViewModel(
-  visual: VisualizationV2,
+  saved: VisualizationV2,
   datasets: readonly TypedDataset[],
   reference: readonly TypedDataset[],
   size: CardSize,
   legacy = false,
 ): CanvasViewModel {
+  // Compile against the chart as saved (its own roles, sizes and options);
+  // render the form it is of (step as a line, violin as a density...).
+  const visual = canvasRenderVisual(saved);
   const issues: VisualIssue[] = [];
   const resolve = (ref: ColumnRef) => {
     const field = boundCanvasField(datasets, ref);
@@ -310,7 +314,7 @@ export function buildCanvasViewModel(
     );
   };
   const check = compileCanvasVisualization(
-    visual,
+    saved,
     size,
     resolve,
     (id) => datasets.find((dataset) => dataset.id === id)?.kind,

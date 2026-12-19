@@ -19,10 +19,7 @@ import {
   canvasProperty,
   canvasTime,
 } from "./canvas-showcase-helpers";
-import {
-  CANVAS_VIOLIN_CARD,
-  SPECIAL_CANVAS_CARDS,
-} from "./canvas-showcase-special";
+import { SPECIAL_CANVAS_CARDS } from "./canvas-showcase-special";
 
 const model = canvasProperty("model", "/model", "string");
 const version = canvasProperty("version", "/version", "string");
@@ -229,6 +226,15 @@ export const BASE_CANVAS_CARDS: readonly DashboardCardV2[] = [
     time: ["time"],
     value: ["count"],
   }),
+  canvasCard("step", "Model runs by day / step line", [fromRange], {
+    time: ["time"],
+    value: ["count"],
+  }),
+  canvasCard("streamgraph", "Daily runs by model / stream", [timeModel], {
+    time: ["time"],
+    value: ["count"],
+    series: ["model"],
+  }),
   canvasCard(
     "combo",
     "Daily runs and models observed",
@@ -286,6 +292,13 @@ export const BASE_CANVAS_CARDS: readonly DashboardCardV2[] = [
   canvasCard(
     "dumbbell",
     "Model count change since yesterday",
+    [before, after],
+    pairMembers,
+    { transforms: [pair], overrides: pairNames },
+  ),
+  canvasCard(
+    "slope",
+    "Model run counts / yesterday and today",
     [before, after],
     pairMembers,
     { transforms: [pair], overrides: pairNames },
@@ -416,6 +429,8 @@ const GALLERY_LAYOUT = [
   ["metric-list", "fat"],
   ["line", "fat"],
   ["area", "fat"],
+  ["step", "fat"],
+  ["streamgraph", "bigCube"],
   ["time-bar", "fat"],
   ["combo", "bigCube"],
   ["range-band", "fat"],
@@ -423,6 +438,7 @@ const GALLERY_LAYOUT = [
   ["category-bar", "tall"],
   ["ranking", "tall"],
   ["dumbbell", "tall"],
+  ["slope", "bigCube"],
   ["lollipop", "tall"],
   ["diverging-bar", "tall"],
   ["range-bar", "tall"],
@@ -444,6 +460,7 @@ const GALLERY_LAYOUT = [
   ["bubble", "bigCube"],
   ["cdf", "fat"],
   ["density", "fat"],
+  ["violin", "fat"],
   ["heatmap", "bigCube"],
   ["bubble-matrix", "bigCube"],
   ["calendar-heatmap", "bigCube"],
@@ -561,19 +578,6 @@ function optionVariants(cards: readonly DashboardCardV2[]): DashboardCardV2[] {
     vary("line", "zero-baseline", "Daily runs / axis from zero", {
       zeroBaseline: true,
     }),
-    vary("line", "step", "Daily runs / step line", {
-      interpolation: "step",
-    }),
-    byModel("area", "stream", "Daily runs by model / stream", {
-      stack: "stream",
-    }),
-    vary("dumbbell", "slope", "Model run counts / yesterday and today", {
-      pairLayout: "slope",
-    }),
-    named(CANVAS_VIOLIN_CARD, "violin"),
-    vary("density", "violin-single", "Run duration density / one violin", {
-      densityLayout: "violin",
-    }),
     vary("time-bar", "labels", "Daily runs / value labels", {
       labels: "always",
     }),
@@ -647,6 +651,8 @@ const OPTION_PAGES = [
   [
     "Trends",
     [
+      ["streamgraph--fat", "fat"],
+      ["step--bigCube", "bigCube"],
       ["line--fat", "fat"],
       ["line--bigCube", "bigCube"],
       ["line_series", "fat"],
@@ -660,8 +666,8 @@ const OPTION_PAGES = [
       ["time-bar_stacked", "bigCube"],
       ["time-bar--bigCube", "bigCube"],
       ["time-bar_percent", "fat"],
-      ["line_step", "fat"],
-      ["area_stream", "bigCube"],
+      ["step--fat", "fat"],
+      ["streamgraph--bigCube", "bigCube"],
       ["combo--fat", "fat"],
       ["combo--bigCube", "bigCube"],
       ["range-band--bigCube", "bigCube"],
@@ -676,6 +682,8 @@ const OPTION_PAGES = [
   [
     "Comparisons and rankings",
     [
+      ["slope--bigCube", "bigCube"],
+      ["slope--fat", "fat"],
       ["lollipop--fat", "fat"],
       ["lollipop--bigCube", "bigCube"],
       ["lollipop--tall", "tall"],
@@ -694,7 +702,7 @@ const OPTION_PAGES = [
       ["ranking--bigCube", "bigCube"],
       ["ranking--cube", "cube"],
       ["ranking--fat", "fat"],
-      ["dumbbell_slope", "tall"],
+      ["slope--tall", "tall"],
       ["range-bar--tall", "tall"],
       ["range-bar--bigCube", "bigCube"],
       ["range-bar--fat", "fat"],
@@ -745,14 +753,14 @@ const OPTION_PAGES = [
       ["histogram--bigCube", "bigCube"],
       ["box-plot--fat", "fat"],
       ["box-plot--bigCube", "bigCube"],
-      ["density_violin", "bigCube"],
+      ["violin--bigCube", "bigCube"],
       ["cdf--bigCube", "bigCube"],
       ["cdf--fat", "fat"],
       ["density--fat", "fat"],
       ["density--bigCube", "bigCube"],
       ["histogram-2d--bigCube", "bigCube"],
       ["histogram-2d--fat", "fat"],
-      ["density_violin-single", "fat"],
+      ["violin--fat", "fat"],
     ],
   ],
   [

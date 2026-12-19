@@ -55,6 +55,11 @@ const paths = {
   table: "M3 4h14v12H3zM3 8h14M3 12h14M7 4v12m5-12v12",
   "pivot-table": "M3 4h14v12H3zM3 8h14M7 4v12m2-5h6m-2-2 2 2-2 2",
   text: "M4 5h12M10 5v12M7 17h6",
+  step: "M3 16h14M4 13h4V8h4v3h5V6",
+  streamgraph:
+    "M3 9c5-1 4-4 8-3s3 3 6 2M3 12c4-2 6 1 10 0s3-2 4-2M3 14c5-2 6 2 10 0l4-1",
+  slope: "M4 14l12-8M4 7l12 6M4 5v10m12-10v10",
+  violin: "M10 3v14M10 3c-1 3-5 4-5 8 0 2 3 3 5 6m0-14c1 3 5 4 5 8 0 2-3 3-5 6",
 } as const satisfies Record<PresetId, string>;
 
 const headers = new Map(

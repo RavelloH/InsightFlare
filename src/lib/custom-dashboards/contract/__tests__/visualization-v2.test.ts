@@ -24,9 +24,9 @@ import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations"
 const ref = (fieldId: string) => ({ datasetId: "query", fieldId });
 
 describe("Canvas preset contract", () => {
-  it("declares exactly 44 versioned presets with coherent role and size metadata", () => {
-    expect(P3_PRESETS).toHaveLength(44);
-    expect(new Set(P3_PRESETS.map((preset) => preset.id)).size).toBe(44);
+  it("declares exactly 48 versioned presets with coherent role and size metadata", () => {
+    expect(P3_PRESETS).toHaveLength(48);
+    expect(new Set(P3_PRESETS.map((preset) => preset.id)).size).toBe(48);
     for (const preset of P3_PRESETS) {
       expect(preset.allowedSizes).toContain(preset.defaultSize);
       for (const size of preset.allowedSizes)
@@ -333,11 +333,16 @@ describe("Canvas editor validation gates", () => {
       ),
       [issue(["options", "stack"], "INVALID_LAYOUT")],
     );
-    expect(
+    // Streaming is the streamgraph chart, not an area option.
+    codes(
       compileCanvasVisualization(
         preset("area", line, { stack: "stream" }),
         "fat",
-      ).ok,
+      ),
+      [issue(["options", "stack"], "INVALID_LAYOUT")],
+    );
+    expect(
+      compileCanvasVisualization(preset("streamgraph", line), "fat").ok,
     ).toBe(true);
     // Stacking draws one value split by a series, nothing else.
     codes(

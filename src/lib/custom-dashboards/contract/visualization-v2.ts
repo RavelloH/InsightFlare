@@ -39,10 +39,56 @@ export interface PresetRole {
   readonly max: number;
   readonly kind: RoleKind;
 }
+/**
+ * Chart families: charts that share one data meaning and the controls built
+ * on it, shown together in the editor's chart list. Ordered as listed.
+ */
+export const CANVAS_GROUPS = [
+  { id: "metric", category: "metric" },
+  { id: "metric-list", category: "metric" },
+  { id: "target-indicator", category: "metric" },
+  { id: "time-series", category: "trend" },
+  { id: "range-band", category: "trend" },
+  { id: "bump", category: "trend" },
+  { id: "category-comparison", category: "comparison" },
+  { id: "paired-comparison", category: "comparison" },
+  { id: "ranking", category: "comparison" },
+  { id: "range-bar", category: "comparison" },
+  { id: "waterfall", category: "comparison" },
+  { id: "pareto", category: "comparison" },
+  { id: "radar", category: "comparison" },
+  { id: "part-to-whole", category: "composition" },
+  { id: "hierarchical-composition", category: "composition" },
+  { id: "mosaic", category: "composition" },
+  { id: "histogram", category: "distribution" },
+  { id: "box-plot", category: "distribution" },
+  { id: "density", category: "distribution" },
+  { id: "cdf", category: "distribution" },
+  { id: "histogram-2d", category: "distribution" },
+  { id: "xy", category: "multivariate" },
+  { id: "matrix", category: "multivariate" },
+  { id: "calendar", category: "multivariate" },
+  { id: "geographic", category: "multivariate" },
+  { id: "funnel", category: "business" },
+  { id: "retention", category: "business" },
+  { id: "table", category: "content" },
+  { id: "pivot-table", category: "content" },
+  { id: "text", category: "content" },
+] as const satisfies readonly {
+  readonly id: string;
+  readonly category: PresetCategory;
+}[];
+export type CanvasGroupId = (typeof CANVAS_GROUPS)[number]["id"];
+export const CANVAS_CATEGORIES: readonly PresetCategory[] = [
+  ...new Set(CANVAS_GROUPS.map((group) => group.category)),
+];
+
 export interface CanvasPreset {
   readonly id: string;
   readonly version: 1;
   readonly category: PresetCategory;
+  /** The chart family it belongs to; its category is the family's. */
+  readonly group: CanvasGroupId;
   readonly family: RenderFamily;
   readonly allowedSizes: readonly CardSize[];
   readonly defaultSize: CardSize;
@@ -58,6 +104,15 @@ export interface CanvasPreset {
    * draws: which axis a value uses, its line style, its colour.
    */
   readonly fieldStyles?: readonly CanvasFieldStyle[];
+  /**
+   * A chart that is a fixed form of another one: drawn by that preset's
+   * renderer with these options set. Its own declaration still decides its
+   * roles, sizes and the options a user may change.
+   */
+  readonly drawAs?: {
+    readonly preset: string;
+    readonly options: Partial<CanvasPresetOptions>;
+  };
   readonly legacy?: true;
   readonly requiresAdditivePartition?: true;
   readonly statistical?: true;
@@ -68,6 +123,7 @@ export const P3_PRESETS = [
     id: "metric",
     version: 1,
     category: "metric",
+    group: "metric",
     family: "metric",
     allowedSizes: ["cube", "fat", "bigCube"],
     defaultSize: "cube",
@@ -83,6 +139,7 @@ export const P3_PRESETS = [
     id: "metric-list",
     version: 1,
     category: "metric",
+    group: "metric-list",
     family: "metric",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "fat",
@@ -94,6 +151,7 @@ export const P3_PRESETS = [
     id: "gauge",
     version: 1,
     category: "metric",
+    group: "target-indicator",
     family: "radial",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "cube",
@@ -107,6 +165,7 @@ export const P3_PRESETS = [
     id: "bullet",
     version: 1,
     category: "metric",
+    group: "target-indicator",
     family: "metric",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "fat",
@@ -120,6 +179,7 @@ export const P3_PRESETS = [
     id: "progress",
     version: 1,
     category: "metric",
+    group: "target-indicator",
     family: "metric",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "cube",
@@ -133,6 +193,48 @@ export const P3_PRESETS = [
     id: "line",
     version: 1,
     category: "trend",
+    group: "time-series",
+    family: "cartesian",
+    allowedSizes: ["fat", "bigCube"],
+    defaultSize: "fat",
+    fieldStyles: ["axis", "lineStyle", "color"],
+    options: {
+      legacyPalette: true,
+      stack: ["none", "stacked", "percent"],
+      labels: true,
+      legend: true,
+      zeroBaseline: true,
+      interpolation: ["linear", "monotone"],
+    },
+    roles: {
+      time: { min: 1, max: 1, kind: "instant" },
+      value: { min: 1, max: 8, kind: "numeric" },
+      series: { min: 0, max: 1, kind: "dimension" },
+    },
+    legacy: true,
+  },
+  {
+    id: "step",
+    version: 1,
+    category: "trend",
+    group: "time-series",
+    family: "cartesian",
+    allowedSizes: ["fat", "bigCube"],
+    defaultSize: "fat",
+    drawAs: { preset: "line", options: { interpolation: "step" } },
+    fieldStyles: ["axis", "lineStyle", "color"],
+    options: { labels: true, legend: true, zeroBaseline: true },
+    roles: {
+      time: { min: 1, max: 1, kind: "instant" },
+      value: { min: 1, max: 8, kind: "numeric" },
+      series: { min: 0, max: 1, kind: "dimension" },
+    },
+  },
+  {
+    id: "area",
+    version: 1,
+    category: "trend",
+    group: "time-series",
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "fat",
@@ -153,32 +255,28 @@ export const P3_PRESETS = [
     legacy: true,
   },
   {
-    id: "area",
+    id: "streamgraph",
     version: 1,
     category: "trend",
+    group: "time-series",
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
-    defaultSize: "fat",
+    defaultSize: "bigCube",
+    drawAs: { preset: "area", options: { stack: "stream" } },
     fieldStyles: ["axis", "lineStyle", "color"],
-    options: {
-      legacyPalette: true,
-      stack: ["none", "stacked", "percent", "stream"],
-      labels: true,
-      legend: true,
-      zeroBaseline: true,
-      interpolation: true,
-    },
+    options: { legend: true, interpolation: true },
     roles: {
       time: { min: 1, max: 1, kind: "instant" },
-      value: { min: 1, max: 8, kind: "numeric" },
-      series: { min: 0, max: 1, kind: "dimension" },
+      value: { min: 1, max: 1, kind: "numeric" },
+      series: { min: 1, max: 1, kind: "dimension" },
     },
-    legacy: true,
+    requiresAdditivePartition: true,
   },
   {
     id: "time-bar",
     version: 1,
     category: "trend",
+    group: "time-series",
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "fat",
@@ -201,6 +299,7 @@ export const P3_PRESETS = [
     id: "combo",
     version: 1,
     category: "trend",
+    group: "time-series",
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
@@ -220,6 +319,7 @@ export const P3_PRESETS = [
     id: "range-band",
     version: 1,
     category: "trend",
+    group: "range-band",
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "fat",
@@ -236,6 +336,7 @@ export const P3_PRESETS = [
     id: "bump",
     version: 1,
     category: "trend",
+    group: "bump",
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
@@ -251,6 +352,7 @@ export const P3_PRESETS = [
     id: "category-bar",
     version: 1,
     category: "comparison",
+    group: "category-comparison",
     family: "cartesian",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "fat",
@@ -275,6 +377,7 @@ export const P3_PRESETS = [
     id: "ranking",
     version: 1,
     category: "comparison",
+    group: "ranking",
     family: "table",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "tall",
@@ -289,11 +392,29 @@ export const P3_PRESETS = [
     id: "dumbbell",
     version: 1,
     category: "comparison",
+    group: "paired-comparison",
     family: "cartesian",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "tall",
     fieldStyles: ["color"],
-    options: { pairLayout: true, displayLimit: true },
+    options: { displayLimit: true },
+    roles: {
+      category: { min: 1, max: 1, kind: "dimension" },
+      before: { min: 1, max: 1, kind: "numeric" },
+      after: { min: 1, max: 1, kind: "numeric" },
+    },
+  },
+  {
+    id: "slope",
+    version: 1,
+    category: "comparison",
+    group: "paired-comparison",
+    family: "cartesian",
+    allowedSizes: ["fat", "tall", "bigCube"],
+    defaultSize: "bigCube",
+    drawAs: { preset: "dumbbell", options: { pairLayout: "slope" } },
+    fieldStyles: ["color"],
+    options: { displayLimit: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
       before: { min: 1, max: 1, kind: "numeric" },
@@ -304,6 +425,7 @@ export const P3_PRESETS = [
     id: "lollipop",
     version: 1,
     category: "comparison",
+    group: "category-comparison",
     family: "cartesian",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "tall",
@@ -318,6 +440,7 @@ export const P3_PRESETS = [
     id: "diverging-bar",
     version: 1,
     category: "comparison",
+    group: "category-comparison",
     family: "cartesian",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "fat",
@@ -331,6 +454,7 @@ export const P3_PRESETS = [
     id: "range-bar",
     version: 1,
     category: "comparison",
+    group: "range-bar",
     family: "cartesian",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "fat",
@@ -346,6 +470,7 @@ export const P3_PRESETS = [
     id: "waterfall",
     version: 1,
     category: "comparison",
+    group: "waterfall",
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
@@ -361,6 +486,7 @@ export const P3_PRESETS = [
     id: "pareto",
     version: 1,
     category: "comparison",
+    group: "pareto",
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
@@ -375,6 +501,7 @@ export const P3_PRESETS = [
     id: "radar",
     version: 1,
     category: "comparison",
+    group: "radar",
     family: "radial",
     allowedSizes: ["cube", "bigCube"],
     defaultSize: "cube",
@@ -390,6 +517,7 @@ export const P3_PRESETS = [
     id: "pie",
     version: 1,
     category: "composition",
+    group: "part-to-whole",
     family: "radial",
     allowedSizes: ["cube", "fat", "bigCube"],
     defaultSize: "cube",
@@ -404,6 +532,7 @@ export const P3_PRESETS = [
     id: "donut",
     version: 1,
     category: "composition",
+    group: "part-to-whole",
     family: "radial",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "cube",
@@ -419,6 +548,7 @@ export const P3_PRESETS = [
     id: "ratio-bar",
     version: 1,
     category: "composition",
+    group: "part-to-whole",
     family: "cartesian",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "fat",
@@ -434,6 +564,7 @@ export const P3_PRESETS = [
     id: "waffle",
     version: 1,
     category: "composition",
+    group: "part-to-whole",
     family: "matrix",
     allowedSizes: ["cube", "bigCube"],
     defaultSize: "cube",
@@ -448,6 +579,7 @@ export const P3_PRESETS = [
     id: "treemap",
     version: 1,
     category: "composition",
+    group: "hierarchical-composition",
     family: "hierarchy",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "bigCube",
@@ -463,6 +595,7 @@ export const P3_PRESETS = [
     id: "sunburst",
     version: 1,
     category: "composition",
+    group: "hierarchical-composition",
     family: "hierarchy",
     allowedSizes: ["cube", "bigCube"],
     defaultSize: "bigCube",
@@ -477,6 +610,7 @@ export const P3_PRESETS = [
     id: "icicle",
     version: 1,
     category: "composition",
+    group: "hierarchical-composition",
     family: "hierarchy",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
@@ -491,6 +625,7 @@ export const P3_PRESETS = [
     id: "mosaic",
     version: 1,
     category: "composition",
+    group: "mosaic",
     family: "hierarchy",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
@@ -506,6 +641,7 @@ export const P3_PRESETS = [
     id: "histogram",
     version: 1,
     category: "distribution",
+    group: "histogram",
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
@@ -521,6 +657,7 @@ export const P3_PRESETS = [
     id: "box-plot",
     version: 1,
     category: "distribution",
+    group: "box-plot",
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
@@ -540,6 +677,7 @@ export const P3_PRESETS = [
     id: "cdf",
     version: 1,
     category: "distribution",
+    group: "cdf",
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "fat",
@@ -554,10 +692,11 @@ export const P3_PRESETS = [
     id: "density",
     version: 1,
     category: "distribution",
+    group: "density",
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "fat",
-    options: { densityLayout: true },
+    options: {},
     roles: {
       value: { min: 1, max: 1, kind: "numeric" },
       density: { min: 1, max: 1, kind: "numeric" },
@@ -566,9 +705,27 @@ export const P3_PRESETS = [
     statistical: true,
   },
   {
+    id: "violin",
+    version: 1,
+    category: "distribution",
+    group: "density",
+    family: "cartesian",
+    allowedSizes: ["fat", "bigCube"],
+    defaultSize: "bigCube",
+    drawAs: { preset: "density", options: { densityLayout: "violin" } },
+    options: {},
+    roles: {
+      group: { min: 0, max: 1, kind: "dimension" },
+      value: { min: 1, max: 1, kind: "numeric" },
+      density: { min: 1, max: 1, kind: "numeric" },
+    },
+    statistical: true,
+  },
+  {
     id: "histogram-2d",
     version: 1,
     category: "distribution",
+    group: "histogram-2d",
     family: "matrix",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
@@ -584,6 +741,7 @@ export const P3_PRESETS = [
     id: "scatter",
     version: 1,
     category: "multivariate",
+    group: "xy",
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
@@ -599,6 +757,7 @@ export const P3_PRESETS = [
     id: "bubble",
     version: 1,
     category: "multivariate",
+    group: "xy",
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
@@ -615,6 +774,7 @@ export const P3_PRESETS = [
     id: "heatmap",
     version: 1,
     category: "multivariate",
+    group: "matrix",
     family: "matrix",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
@@ -630,6 +790,7 @@ export const P3_PRESETS = [
     id: "bubble-matrix",
     version: 1,
     category: "multivariate",
+    group: "matrix",
     family: "matrix",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
@@ -645,6 +806,7 @@ export const P3_PRESETS = [
     id: "calendar-heatmap",
     version: 1,
     category: "multivariate",
+    group: "calendar",
     family: "calendar",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
@@ -658,6 +820,7 @@ export const P3_PRESETS = [
     id: "geo-map",
     version: 1,
     category: "multivariate",
+    group: "geographic",
     family: "geographic",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
@@ -672,6 +835,7 @@ export const P3_PRESETS = [
     id: "funnel",
     version: 1,
     category: "business",
+    group: "funnel",
     family: "funnel",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "bigCube",
@@ -687,6 +851,7 @@ export const P3_PRESETS = [
     id: "retention",
     version: 1,
     category: "business",
+    group: "retention",
     family: "cohort",
     allowedSizes: ["bigCube"],
     defaultSize: "bigCube",
@@ -702,6 +867,7 @@ export const P3_PRESETS = [
     id: "table",
     version: 1,
     category: "content",
+    group: "table",
     family: "table",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "bigCube",
@@ -716,6 +882,7 @@ export const P3_PRESETS = [
     id: "pivot-table",
     version: 1,
     category: "content",
+    group: "pivot-table",
     family: "table",
     allowedSizes: ["bigCube"],
     defaultSize: "bigCube",
@@ -730,6 +897,7 @@ export const P3_PRESETS = [
     id: "text",
     version: 1,
     category: "content",
+    group: "text",
     family: "content",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "fat",
@@ -749,8 +917,42 @@ export function getCanvasPreset(id: string): CanvasPreset | undefined {
 }
 
 /**
+ * The chart list as the editor shows it: categories, their families, and
+ * each family's charts, all derived from the presets and CANVAS_GROUPS.
+ */
+export function canvasChartTree() {
+  return CANVAS_CATEGORIES.map((category) => ({
+    category,
+    groups: CANVAS_GROUPS.filter((group) => group.category === category).map(
+      (group) => ({
+        id: group.id,
+        presets: P3_PRESETS.filter((preset) => preset.group === group.id).map(
+          (preset) => preset.id,
+        ),
+      }),
+    ),
+  }));
+}
+
+/**
+ * The visualization a renderer draws: a chart that is a fixed form of
+ * another (step, streamgraph, violin, slope) becomes that preset with its
+ * options. For rendering only; saved cards keep their own chart.
+ */
+export function canvasRenderVisual(visual: VisualizationV2): VisualizationV2 {
+  if (visual.mode !== "preset") return visual;
+  const drawAs = presetsById.get(visual.presetId)?.drawAs;
+  if (!drawAs) return visual;
+  return {
+    ...visual,
+    presetId: drawAs.preset as PresetId,
+    options: { ...visual.options, ...drawAs.options },
+  };
+}
+
+/**
  * What a renderer draws. Violin and slope are layouts of density and
- * dumbbell, chosen by an option, so they have no preset of their own.
+ * dumbbell (see canvasRenderVisual), drawn by those renderers.
  */
 export type CanvasDrawMode = PresetId | "violin" | "slope";
 export function canvasDrawMode(
@@ -1699,7 +1901,7 @@ export function compileCanvasVisualization(
     if (!preset.allowedSizes.includes(size))
       issue(["size"], "SIZE_NOT_SUPPORTED", "Choose an allowed card size.");
     const stacked = ["stacked", "percent", "stream"].includes(
-      input.options.stack ?? "none",
+      input.options.stack ?? preset.drawAs?.options.stack ?? "none",
     );
     for (const key of CANVAS_OPTION_KEYS) {
       const value = input.options[key];

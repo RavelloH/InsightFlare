@@ -5267,7 +5267,9 @@ paths:
                                                 - bullet
                                                 - progress
                                                 - line
+                                                - step
                                                 - area
+                                                - streamgraph
                                                 - time-bar
                                                 - combo
                                                 - range-band
@@ -5275,6 +5277,7 @@ paths:
                                                 - category-bar
                                                 - ranking
                                                 - dumbbell
+                                                - slope
                                                 - lollipop
                                                 - diverging-bar
                                                 - range-bar
@@ -5293,6 +5296,7 @@ paths:
                                                 - box-plot
                                                 - cdf
                                                 - density
+                                                - violin
                                                 - histogram-2d
                                                 - scatter
                                                 - bubble
@@ -6093,7 +6097,9 @@ paths:
                                                 - bullet
                                                 - progress
                                                 - line
+                                                - step
                                                 - area
+                                                - streamgraph
                                                 - time-bar
                                                 - combo
                                                 - range-band
@@ -6101,6 +6107,7 @@ paths:
                                                 - category-bar
                                                 - ranking
                                                 - dumbbell
+                                                - slope
                                                 - lollipop
                                                 - diverging-bar
                                                 - range-bar
@@ -6119,6 +6126,7 @@ paths:
                                                 - box-plot
                                                 - cdf
                                                 - density
+                                                - violin
                                                 - histogram-2d
                                                 - scatter
                                                 - bubble
@@ -55429,7 +55437,9 @@ components:
         - bullet
         - progress
         - line
+        - step
         - area
+        - streamgraph
         - time-bar
         - combo
         - range-band
@@ -55437,6 +55447,7 @@ components:
         - category-bar
         - ranking
         - dumbbell
+        - slope
         - lollipop
         - diverging-bar
         - range-bar
@@ -55455,6 +55466,7 @@ components:
         - box-plot
         - cdf
         - density
+        - violin
         - histogram-2d
         - scatter
         - bubble

@@ -219,6 +219,16 @@ const SCAFFOLDS: Record<
   line: { visit: { queries: [trend] }, event: trendRecipe },
   area: { visit: { queries: [trend] }, event: trendRecipe },
   "time-bar": { visit: { queries: [trend] }, event: trendRecipe },
+  step: { visit: { queries: [trend] }, event: trendRecipe },
+  // Views split by device: a complete, additive partition to stream.
+  streamgraph: {
+    visit: {
+      queries: [
+        visit({ dimensions: ["visitedAt", "deviceType"], measures: ["views"] }),
+      ],
+    },
+    event: { dimensions: ["visitedAt", "deviceType"], measures: ["views"] },
+  },
   "calendar-heatmap": { visit: { queries: [trend] }, event: trendRecipe },
   combo: {
     visit: {
@@ -258,6 +268,14 @@ const SCAFFOLDS: Record<
   lollipop: { visit: { queries: [category("page.path")] }, event: pagesRecipe },
   pareto: { visit: { queries: [category("page.path")] }, event: pagesRecipe },
   dumbbell: {
+    visit: {
+      queries: [
+        visit({ dimensions: ["pathname"], measures: ["visitors", "sessions"] }),
+      ],
+    },
+    event: { dimensions: ["pathname"], measures: ["visitors", "sessions"] },
+  },
+  slope: {
     visit: {
       queries: [
         visit({ dimensions: ["pathname"], measures: ["visitors", "sessions"] }),
@@ -349,6 +367,17 @@ const SCAFFOLDS: Record<
       queries: [
         visit({
           dimensions: [],
+          measures: [],
+          statistics: [distribution("density")],
+        }),
+      ],
+    },
+  },
+  violin: {
+    visit: {
+      queries: [
+        visit({
+          dimensions: ["deviceType"],
           measures: [],
           statistics: [distribution("density")],
         }),

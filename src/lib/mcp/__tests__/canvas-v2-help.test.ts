@@ -156,7 +156,7 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
       cursor = guide.presets.cursor ?? undefined;
       expect(guide.presets.hasMore).toBe(i < 2);
     }
-    expect(collected).toHaveLength(44);
+    expect(collected).toHaveLength(48);
     expect(collected).toEqual(P3_PRESETS);
     expect(read({ search: "histogram-2d" })).toMatchObject({
       presets: {

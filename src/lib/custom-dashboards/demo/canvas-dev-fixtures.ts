@@ -396,9 +396,7 @@ export function canvasDevFixtures(
 
   const options = page("303", "TEMP · Remaining options", [
     [
-      variant(card("line"), "line_step", "Daily runs / step line", {
-        interpolation: "step",
-      }),
+      variant(card("step"), "step_large", "Daily runs / step line", {}),
       "bigCube",
     ],
     [
@@ -804,11 +802,10 @@ export function canvasDevFixtures(
     [
       {
         ...canvasCard(
-          "line",
+          "step",
           "Daily runs / one step line per source",
           [byDimension(source)],
           { time: ["time"], value: ["count"], series: ["source"] },
-          { options: { interpolation: "step" } },
         ),
         id: "step_series",
       },
