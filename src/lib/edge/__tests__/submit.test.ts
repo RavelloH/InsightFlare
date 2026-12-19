@@ -37,7 +37,9 @@ const settings: SiteTrackingConfig = {
 const fetchMock = vi.fn();
 const env = {
   INGEST_DO: { idFromName: vi.fn(), get: vi.fn() },
-  REQUEST_ANALYTICS: { writeDataPoint: vi.fn() },
+  REQUEST_ANALYTICS: {
+    writeDataPoint: vi.fn<(point: { blobs: string[] }) => void>(),
+  },
   SITE_SETTINGS_KV: {},
   MAIN_SECRET: "main-secret",
   TRACKER_SDK: "v7",
@@ -120,6 +122,7 @@ function req(
   body: unknown,
   init: {
     origin?: string;
+    collectorUrl?: string;
     headers?: Record<string, string>;
     raw?: BodyInit;
   } = {},
@@ -131,7 +134,7 @@ function req(
     ...init.headers,
   });
   if (init.origin) headers.set("origin", init.origin);
-  return new Request("https://collector.test/submit", {
+  return new Request(init.collectorUrl ?? "https://collector.test/submit", {
     method: "POST",
     headers,
     body: init.raw ?? (typeof body === "string" ? body : JSON.stringify(body)),
@@ -544,6 +547,56 @@ describe("POST /submit private stage is invisible to the client", () => {
     expect(await response.text()).toBe(baselineBody);
     expect(response.status).toBe(204);
   }
+
+  it("writes transport-only diagnostics for admitted and blocked event records", async () => {
+    const source = records()[1];
+    readSettings.mockResolvedValue({
+      ...settings,
+      pathBlacklist: ["/local-blocked"],
+    });
+    const recs = [
+      {
+        ...source,
+        recordId: "private-id-admitted",
+        name: "private-event-admitted",
+        context: {
+          ...context,
+          pathname: "/local-admitted/secret?personal=hidden#secret",
+        },
+      },
+      {
+        ...source,
+        recordId: "private-id-blocked",
+        name: "private-event-blocked",
+        context: { ...context, pathname: "/local-blocked" },
+        identity: { kind: "standalone", visitorId: "client-visitor" },
+      },
+    ];
+    const response = await submit(
+      req(await batch(recs), {
+        collectorUrl: "https://collector.test/submit?transport-secret=hidden",
+        headers: {
+          referer: "https://example.com/referer-secret?personal=hidden",
+        },
+      }),
+    );
+    expect(response.status).toBe(204);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const points = env.REQUEST_ANALYTICS.writeDataPoint.mock.calls.map(
+      ([point]) => point,
+    );
+    expect(points).toHaveLength(2);
+    expect(points.map((point) => point.blobs[7])).toEqual(["", ""]);
+    expect(
+      points.map(
+        (point) => (JSON.parse(point.blobs[19]) as Rec).requestPathname,
+      ),
+    ).toEqual(["/submit", "/submit"]);
+    expect(points[1].blobs[1]).toBe("custom_block");
+    expect(JSON.stringify(points)).not.toMatch(
+      /local-(admitted|blocked)|transport-secret|referer-secret|private-(id|event)|visit-1|personal/,
+    );
+  });
 
   it("reads one site policy per request and checks attached and standalone context independently", async () => {
     const attached = records()[1];

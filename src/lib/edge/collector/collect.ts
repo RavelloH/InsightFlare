@@ -5,7 +5,10 @@ import {
   matchBlockingRules,
   parseBlockingRules,
 } from "@/lib/blocking";
-import { writeRequestAnalyticsPoint } from "@/lib/edge/analytics-engine/request-writer";
+import {
+  type RequestAnalyticsInput,
+  writeRequestAnalyticsPoint,
+} from "@/lib/edge/analytics-engine/request-writer";
 import { requestIp, verifyCollectToken } from "@/lib/edge/auth/collect-token";
 import { classifyCollectBotTraffic } from "@/lib/edge/collector/bot-protection";
 import { normalizeTrackerUaClientHints } from "@/lib/edge/collector/client-hints";
@@ -558,10 +561,24 @@ export async function prepareCollectForward(
   trace: IngestTracePayload,
   logger?: InvocationLogger,
   supportedKinds: ReadonlySet<TrackerPayloadKind> = SUPPORTED_KINDS,
-  policyFor: ReadCollectionPolicy = (siteId) =>
-    readCollectionPolicy(env, siteId, logger),
+  options: {
+    policyFor?: ReadCollectionPolicy;
+    diagnostics?: "transport-only";
+  } = {},
 ): Promise<PreparedCollectForward> {
   const origin = parseOrigin(requestWithCf);
+  const policyFor =
+    options.policyFor ??
+    ((siteId) => readCollectionPolicy(env, siteId, logger));
+  const writeDiagnostic = (
+    input: Omit<RequestAnalyticsInput, "projection">,
+  ) => {
+    writeRequestAnalyticsPoint(
+      env,
+      { ...input, projection: options.diagnostics },
+      logger,
+    );
+  };
   const decide = () =>
     decideCollectionPolicy(
       requestWithCf,
@@ -580,21 +597,17 @@ export async function prepareCollectForward(
       decision.blockedFields.length > 0
     ) {
       logger?.info("collect.custom_blocked");
-      writeRequestAnalyticsPoint(
-        env,
-        {
-          request: requestWithCf,
-          payload: decision.normalizedPayload,
-          siteId: decision.siteId,
-          origin: decision.allowOrigin,
-          traceId: trace.id,
-          receivedAt: trace.acceptedAt,
-          category: "custom_block",
-          disposition: "blocked",
-          reasons: customBlockReasons(decision.blockedFields),
-        },
-        logger,
-      );
+      writeDiagnostic({
+        request: requestWithCf,
+        payload: decision.normalizedPayload,
+        siteId: decision.siteId,
+        origin: decision.allowOrigin,
+        traceId: trace.id,
+        receivedAt: trace.acceptedAt,
+        category: "custom_block",
+        disposition: "blocked",
+        reasons: customBlockReasons(decision.blockedFields),
+      });
     }
     logger?.warn(`collect.rejected.${decision.reason}`);
     return { forward: false, allowOrigin: decision.allowOrigin };
@@ -611,21 +624,17 @@ export async function prepareCollectForward(
     decision.scriptSettings.botProtectionEnabled !== false
   ) {
     logger?.info("collect.bot_diverted");
-    writeRequestAnalyticsPoint(
-      env,
-      {
-        request: requestWithCf,
-        payload: decision.payload,
-        siteId: decision.siteId,
-        origin: decision.allowOrigin,
-        traceId: trace.id,
-        receivedAt: trace.acceptedAt,
-        category: "bot",
-        disposition: "blocked",
-        reasons: classification.reasons,
-      },
-      logger,
-    );
+    writeDiagnostic({
+      request: requestWithCf,
+      payload: decision.payload,
+      siteId: decision.siteId,
+      origin: decision.allowOrigin,
+      traceId: trace.id,
+      receivedAt: trace.acceptedAt,
+      category: "bot",
+      disposition: "blocked",
+      reasons: classification.reasons,
+    });
     return { forward: false, allowOrigin: decision.allowOrigin };
   }
 
@@ -636,21 +645,17 @@ export async function prepareCollectForward(
       classification.reasons.includes("network_service_asn"))
   ) {
     logger?.info("collect.bot_diverted");
-    writeRequestAnalyticsPoint(
-      env,
-      {
-        request: requestWithCf,
-        payload: decision.payload,
-        siteId: decision.siteId,
-        origin: decision.allowOrigin,
-        traceId: trace.id,
-        receivedAt: trace.acceptedAt,
-        category: "suspected_bot",
-        disposition: "blocked",
-        reasons: classification.reasons,
-      },
-      logger,
-    );
+    writeDiagnostic({
+      request: requestWithCf,
+      payload: decision.payload,
+      siteId: decision.siteId,
+      origin: decision.allowOrigin,
+      traceId: trace.id,
+      receivedAt: trace.acceptedAt,
+      category: "suspected_bot",
+      disposition: "blocked",
+      reasons: classification.reasons,
+    });
     return { forward: false, allowOrigin: decision.allowOrigin };
   }
 
@@ -671,21 +676,17 @@ export async function prepareCollectForward(
     trace,
   };
 
-  writeRequestAnalyticsPoint(
-    env,
-    {
-      request: requestWithCf,
-      payload: decision.payload,
-      siteId: decision.siteId,
-      origin: decision.allowOrigin,
-      traceId: trace.id,
-      receivedAt: trace.acceptedAt,
-      category: classification.category,
-      disposition: "included",
-      reasons: classification.reasons,
-    },
-    logger,
-  );
+  writeDiagnostic({
+    request: requestWithCf,
+    payload: decision.payload,
+    siteId: decision.siteId,
+    origin: decision.allowOrigin,
+    traceId: trace.id,
+    receivedAt: trace.acceptedAt,
+    category: classification.category,
+    disposition: "included",
+    reasons: classification.reasons,
+  });
 
   return {
     forward: true,

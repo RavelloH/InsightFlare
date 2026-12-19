@@ -420,7 +420,7 @@ export async function handleSubmitRequest(
         trace,
         logger,
         SUBMIT_KINDS,
-        policy,
+        { policyFor: policy, diagnostics: "transport-only" },
       );
       if (!prepared.forward) continue;
       const standalone =
