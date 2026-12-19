@@ -94,6 +94,87 @@ it("requires an explicit relation scope without breaking filter conversion", asy
     await expect(
       call("query", { ...query, scope: "session" }),
     ).resolves.toMatchObject({ scope: "session", executed: false });
+    const now = Date.parse("2026-01-02T00:00:00Z");
+    const funnel = {
+      filterDslVersion: 1,
+      progressionScope: "session",
+      conversionWindowMs: null,
+      steps: [
+        { id: "first", filterDsl: 'event.name eq "failure"' },
+        { id: "second", filterDsl: 'event.name eq "success"' },
+      ],
+    };
+    db.prepare(
+      "INSERT INTO analysis_definitions(id, site_id, kind, name, config_json, config_version) VALUES ('f','s','funnel','Example',?,2)",
+    ).run(JSON.stringify(funnel));
+    db.exec("INSERT OR IGNORE INTO site_identities(site_id) VALUES ('s')");
+    const identity = db
+      .prepare("SELECT site_pk FROM site_identities WHERE site_id='s'")
+      .get()?.site_pk;
+    if (typeof identity !== "number") throw Error("fixture site missing");
+    db.prepare(
+      "INSERT INTO event_names(id,site_pk,name) VALUES (1,?,'failure'),(2,?,'success')",
+    ).run(identity, identity);
+    const insert = db.prepare(
+      "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,session_id,visitor_id,node_count,payload_bytes) VALUES (?,?,?,?,?,'browser',?,?,1,2)",
+    );
+    const recent = now - 600_000;
+    for (const [key, name, session, offset] of [
+      ["a1", 1, "reached", 1],
+      ["a2", 2, "reached", 2],
+      ["b1", 2, "backwards", 1],
+      ["b2", 1, "backwards", 2],
+      ["c1", 2, "no-first", 1],
+    ] as const)
+      insert.run(
+        identity,
+        key,
+        name,
+        recent + offset,
+        recent + offset,
+        session,
+        session,
+      );
+    const authorized = toolsFor(
+      {
+        DB: createSqliteD1Database(db),
+        MAIN_SECRET: "local-test-secret",
+      } as Env,
+      {
+        kind: "oauth",
+        teamId: "t",
+        siteIds: ["s"],
+        userId: "u",
+        grantId: "g",
+        scopes: [
+          "analytics:read",
+          "analysis:read",
+          "analytics_detail:read",
+          "journey:read",
+        ],
+      },
+      new AbortController().signal,
+      now,
+    );
+    const args = {
+      type: "session",
+      subject,
+      timeRange: {
+        kind: "absolute",
+        from: "2026-01-01T00:00:00Z",
+        to: "2026-01-02T00:00:00Z",
+      },
+    };
+    for (const [outcome, sessionId] of [
+      ["reached", "reached"],
+      ["unconverted_in_range", "backwards"],
+    ]) {
+      const list = await authorized("search_records", {
+        ...args,
+        funnelStage: { funnelId: "f", stepId: "second", outcome },
+      });
+      expect(list).toMatchObject({ data: [{ sessionId }] });
+    }
   } finally {
     db.close();
   }

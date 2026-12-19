@@ -301,7 +301,13 @@ export function requiredScopes(scope: string) {
 }
 export type Extra = keyof typeof extra;
 export function resourceOperationScope(name: Extra, args: unknown): string {
-  const input = args as { type?: unknown; includeConfig?: unknown } | null;
+  const input = args as {
+    type?: unknown;
+    includeConfig?: unknown;
+    funnelStage?: unknown;
+  } | null;
+  if (name === "search_records" && input?.funnelStage !== undefined)
+    return "analysis:read";
   if (name === "get_resource") {
     if (input?.type === "tracking_settings") return "tracking:read";
     if (input?.type === "site" && input.includeConfig === true)
