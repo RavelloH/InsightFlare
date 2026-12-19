@@ -6,6 +6,7 @@ import {
   type FilterDocument,
   filterFingerprint,
   type FunnelConfigV2,
+  funnelSemanticFingerprint,
   type JourneyAnalysisContext,
   parseGoalFilter,
   type QueryAudience,
@@ -120,6 +121,12 @@ async function resolveJourneyListAnalysis(
     conversionWindowMs: funnel.conversionWindowMs,
     steps: funnel.steps,
   };
+  if (
+    context.expectedSemanticFingerprint !== undefined &&
+    (await funnelSemanticFingerprint(config)) !==
+      context.expectedSemanticFingerprint
+  )
+    throw new Error("resource-not-found");
   return {
     type: "funnel",
     config,

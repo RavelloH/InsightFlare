@@ -12,5 +12,6 @@ export type JourneyAnalysisContext =
       readonly type: "funnel";
       readonly funnelId: string;
       readonly stepId: string;
+      readonly expectedSemanticFingerprint?: string;
       readonly outcome?: "converted" | "dropoff";
     };

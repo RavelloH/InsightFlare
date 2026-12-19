@@ -75,6 +75,14 @@ it("requires an explicit relation scope without breaking filter conversion", asy
         scope: "event",
       }),
     ).rejects.toThrow(/session scope/);
+    await expect(
+      call("search_records", {
+        type: "visitor",
+        subject,
+        timeRange: { kind: "preset", preset: "last_7_days" },
+        funnelStage: { funnelId: "f", stepId: "step", outcome: "reached" },
+      }),
+    ).rejects.toThrow("denied");
     const query = {
       type: "overview",
       mode: "validate",

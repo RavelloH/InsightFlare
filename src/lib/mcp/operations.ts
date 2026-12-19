@@ -32,10 +32,14 @@ import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition
 import { validateD1FunnelConfigForWrite } from "@/lib/edge/analytics/composition/d1";
 import {
   createQueryTime,
+  funnelSemanticFingerprint,
+  type JourneyAnalysisContext,
+  parseFunnelStepFilter,
   siteQueryContext,
   validateGoalConfigForWrite,
 } from "@/lib/edge/analytics/contract";
 import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity";
+import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filter-access";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
 import { reportWindow } from "@/lib/edge/performance-report/ae";
 import { collectScheduledTaskPerformance } from "@/lib/edge/performance-report/tasks";
@@ -213,6 +217,13 @@ export const extra = {
         .refine((key) => eventTargetFromKey(key) !== null)
         .optional(),
       includeRelated: z.boolean().optional(),
+      funnelStage: z
+        .strictObject({
+          funnelId: id,
+          stepId: z.string().min(1).max(128),
+          outcome: z.enum(["reached", "unconverted_in_range"]),
+        })
+        .optional(),
       relatedTo: z
         .strictObject({ type: z.enum(["visitor", "session"]), id })
         .optional(),
@@ -470,6 +481,54 @@ export async function runExtra(
         ? await resolveRecordFilters(siteId, filter, signal)
         : undefined;
     if (filter && !recordFilter) throw Error("invalid_filter");
+    const funnelStage =
+      "funnelStage" in parsed ? parsed.funnelStage : undefined;
+    let analysisContext: JourneyAnalysisContext | undefined;
+    if (funnelStage) {
+      if (parsed.type === "event" || related || includeRelated)
+        throw Error("invalid_input");
+      if (
+        !["analysis:read", "journey:read", "analytics_detail:read"].every(
+          (scope) => scopes.includes(scope),
+        )
+      )
+        throw Error("denied");
+      const service = createResourceApplicationService(env, {
+        validateFunnelConfigForStorage: validateD1FunnelConfigForWrite,
+      });
+      const result = await service.execute(
+        { teamId, siteIds: [siteId] },
+        "funnels.get",
+        { siteId, funnelId: funnelStage.funnelId },
+        { signal },
+      );
+      if (!result.ok) throw Error("unavailable");
+      const funnel = result.value;
+      const index = funnel.steps.findIndex(
+        ({ id }) => id === funnelStage.stepId,
+      );
+      if (index < 0 || funnel.progressionScope !== parsed.type)
+        throw Error("invalid_input");
+      if (index === 0 && funnelStage.outcome === "unconverted_in_range")
+        throw Error("invalid_input");
+      try {
+        for (const step of funnel.steps) {
+          assertAnalyticsFilterAccess(parseFunnelStepFilter(step), {
+            kind: actorUserId ? "oauth" : "apiKey",
+            scopes,
+          });
+        }
+      } catch {
+        throw Error("denied");
+      }
+      analysisContext = {
+        type: "funnel",
+        funnelId: funnelStage.funnelId,
+        stepId: funnelStage.stepId,
+        outcome: funnelStage.outcome === "reached" ? "converted" : "dropoff",
+        expectedSemanticFingerprint: await funnelSemanticFingerprint(funnel),
+      };
+    }
     const requestedPage = "page" in parsed ? parsed.page : undefined;
     const snapshot = await analyticsPageSnapshot(
       env,
@@ -484,6 +543,7 @@ export async function runExtra(
         related,
         grantId ?? keyId ?? "apiKey",
         [...scopes].sort(),
+        ...(analysisContext ? [analysisContext] : []),
         ...(filter || eventKey || includeRelated
           ? [filter, recordFilter, eventKey, includeRelated]
           : []),
@@ -596,7 +656,12 @@ export async function runExtra(
         if (!r.data) throw Error("unavailable");
         return { data: session(r.data.session), range };
       }
-      const query = { context, time, page: pageRequest };
+      const query = {
+        context,
+        time,
+        page: pageRequest,
+        ...(analysisContext ? { analysisContext } : {}),
+      };
       if (parsed.type === "visitor" && !related) {
         const r = await runtime.execute("visitors", query, execution);
         if (!r.ok) throwMcpAnalyticsError(r.error);

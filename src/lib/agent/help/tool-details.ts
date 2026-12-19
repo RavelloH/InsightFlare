@@ -251,6 +251,8 @@ export const toolDetails = {
         "Optional stable custom:<name> or system:<name> selector for standalone event search.",
       includeRelated:
         "Optional. With journey:read, return authorized anonymous relationship IDs; absent relationships are null.",
+      funnelStage:
+        "For a visitor or session list, use {funnelId, stepId, outcome: reached|unconverted_in_range}. Requires analysis:read, journey:read and analytics_detail:read. The record type must match the funnel progression scope.",
       timeRange: "Required; maximum seven days.",
       relatedTo:
         "Optional {type:visitor|session,id}. Use only visitor→session, visitor→event, or session→event; other combinations are rejected.",
@@ -259,7 +261,7 @@ export const toolDetails = {
     result:
       "data array, pagination and range. Standalone event rows expose eventId/eventName/occurredAt; related events expose id/kind/occurredAt. Visitors expose visitorId/firstSeenAt/lastSeenAt/sessions/views; sessions expose sessionId/startedAt/endedAt/durationMs/views/events. Use actual returned IDs and range.",
     limitations: [
-      "Visitor/session/related activity requires journey:read. Record identities are pseudonymous.",
+      "Visitor/session/related activity requires journey:read. Record identities are pseudonymous. Funnel stages use ordered progression. unconverted_in_range means the preceding step was reached but this step was not reached in the report; it does not distinguish expired from still-pending journeys.",
     ],
   },
   get_record: {
