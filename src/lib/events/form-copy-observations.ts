@@ -35,6 +35,7 @@ export const FIELD_TYPES = [
 export const FORM_COPY_EVENTS = [
   {
     name: "#form_field",
+    browserProducers: ["formField"],
     id: -124,
     kind: "observation",
     allowedSources: ["browser"],
@@ -66,6 +67,7 @@ export const FORM_COPY_EVENTS = [
   },
   {
     name: "#form_start",
+    browserProducers: ["formInteraction"],
     id: -106,
     kind: "observation",
     allowedSources: ["browser"],
@@ -77,6 +79,7 @@ export const FORM_COPY_EVENTS = [
   },
   {
     name: "#form_submit",
+    browserProducers: ["formInteraction"],
     id: -107,
     kind: "observation",
     allowedSources: ["browser"],
@@ -106,6 +109,7 @@ export const FORM_COPY_EVENTS = [
   },
   {
     name: "#copy",
+    browserProducers: ["clipboard"],
     id: -108,
     kind: "observation",
     allowedSources: ["browser"],

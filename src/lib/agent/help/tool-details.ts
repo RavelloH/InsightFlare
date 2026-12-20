@@ -23,6 +23,8 @@ export const toolDetails = {
       "Find IDs and effective permissions; select a valid metric, dimension or dashboard definition.",
     ],
     parameters: {
+      includeConfiguration:
+        "system_event only: opt into effective site OAuth analytics:read + tracking:read to return browserCollection.configured. on/off describes selection of a browser producer, not effective collection, a server writer, or observed data; unavailable settings are unknown, and server-only events are not_applicable.",
       type: "Select site/project/team/resource for concrete objects, or metric/dimension/filter_field/capability/dashboard_definition/visualization for capability catalogs. system_event lists registered event identities.",
       subject:
         "Select a site or team for target-resolved discovery; system_event requires an accessible site and analytics:read, and dashboard resources require personal or team ownership.",

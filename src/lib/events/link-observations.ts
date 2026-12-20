@@ -110,6 +110,7 @@ export function permitsLinkEvent(
 export const LINK_EVENTS: SystemEventDefinition[] = LINK_PLUGINS.map(
   (f, i) => ({
     name: names[i],
+    browserProducers: [f],
     id: -121 - i,
     kind: "observation",
     schemaVersion: 1,

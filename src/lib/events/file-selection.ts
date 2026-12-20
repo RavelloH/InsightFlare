@@ -101,6 +101,7 @@ export function acceptsFileSelection(
 }
 export const FILE_SELECTION_EVENT: SystemEventDefinition = {
   name: FILE_SELECTION_NAME,
+  browserProducers: ["fileSelection"],
   id: FILE_SELECTION_ID,
   kind: "observation",
   allowedSources: ["browser"],

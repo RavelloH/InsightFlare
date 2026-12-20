@@ -2,6 +2,7 @@ import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
 import { describeCardDefinition } from "@/lib/custom-dashboards/server/card-data-capabilities";
 import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
+import type { BrowserProducerState } from "@/lib/edge/sites/event-producer-selection";
 import { describeSystemEvents } from "@/lib/events/registry";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
 
@@ -36,6 +37,7 @@ type DiscoveryPaging = {
   subject?: { type: string; id?: string };
   queryType?: QueryType;
   resourceType?: string;
+  includeConfiguration?: boolean;
   source?: "visit" | "event";
 };
 function discoveryPage<T extends { id: string }>(
@@ -55,6 +57,8 @@ function discoveryPage<T extends { id: string }>(
   return { items, hasMore, cursor: hasMore ? items.at(-1)?.id : null };
 }
 export function validateDiscoveryContext(type: string, input: DiscoveryPaging) {
+  if (input.includeConfiguration !== undefined && type !== "system_event")
+    throw Error("invalid_input");
   if (
     type === "system_event" &&
     (input.subject?.type !== "site" || !input.subject.id || input.resourceType)
@@ -73,6 +77,7 @@ export function describeMcpDiscovery(
   type: string,
   principal: ScopePrincipal,
   input: DiscoveryPaging = {},
+  configured?: ReadonlyMap<string, BrowserProducerState>,
 ) {
   validateDiscoveryContext(type, input);
   const subject = input.subject?.type;
@@ -136,6 +141,13 @@ export function describeMcpDiscovery(
         allowedSources: definition.allowedSources,
         schemaVersion: definition.schemaVersion,
         target: { system: true as const, name: definition.name },
+        ...(configured
+          ? {
+              browserCollection: {
+                configured: configured.get(definition.name) ?? "unknown",
+              },
+            }
+          : {}),
         siteAvailability: "unknown" as const,
         observation: "not_checked" as const,
       };
@@ -143,8 +155,9 @@ export function describeMcpDiscovery(
     return {
       ...discoveryPage(entries, input),
       subject: input.subject,
-      availability:
-        "Registry identifiers only. Site configuration and actual delivery are not read. Use query(type=event_types) for observed identities in a time window.",
+      availability: configured
+        ? "Browser producer selection only, not effective collection, observed data, or server enablement. Use query(type=event_types) for observations in a time window."
+        : "Registry identifiers only. Site configuration and actual delivery are not read. Use query(type=event_types) for observed identities in a time window.",
       help: { topic: "query", item: "explore" },
     };
   }

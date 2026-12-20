@@ -99,6 +99,7 @@ export function permitsElementObservation(
 export const elementDefinitions = [
   {
     name: ELEMENT_CLICK,
+    browserProducers: ["elementClick"],
     id: -104,
     kind: "observation",
     allowedSources: ["browser"],
@@ -114,6 +115,7 @@ export const elementDefinitions = [
   },
   {
     name: ELEMENT_IMPRESSION,
+    browserProducers: ["elementImpression"],
     id: -105,
     kind: "observation",
     allowedSources: ["browser"],

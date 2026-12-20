@@ -1,3 +1,5 @@
+import type { TrackerFeatureSettings } from "@/lib/tracker-settings";
+
 import { anchorUiDefinitions } from "./anchor-ui";
 /**
  * System event registry — the single source of truth for event names with
@@ -33,7 +35,12 @@ import {
 import { FILE_SELECTION_EVENT } from "./file-selection";
 import { FORM_COPY_EVENTS } from "./form-copy-observations";
 import { LINK_EVENTS } from "./link-observations";
-import { MEDIA_EVENT_IDS, type MediaEventName, mediaProperties } from "./media";
+import {
+  MEDIA_EVENT_IDS,
+  type MediaEventName,
+  mediaProperties,
+  REMOTE_MEDIA,
+} from "./media";
 import { printNetworkDefinitions } from "./print-network";
 import { pwaDefinitions } from "./pwa";
 import {
@@ -70,6 +77,10 @@ export interface SystemEventDefinition {
   readonly id: number;
   readonly kind: SystemEventKind;
   readonly allowedSources: readonly SystemEventSource[];
+  /** First-party browser producers; selection is not proof of collection. */
+  readonly browserProducers?: readonly (
+    keyof TrackerFeatureSettings | "outbound"
+  )[];
   readonly schemaVersion: number;
   /**
    * Business idempotency: the property holding the business key and the
@@ -181,6 +192,7 @@ const MEDIA_EVENTS = (Object.keys(MEDIA_EVENT_IDS) as MediaEventName[]).map(
     ({
       name,
       id: MEDIA_EVENT_IDS[name],
+      browserProducers: ["htmlMedia", ...REMOTE_MEDIA],
       kind: "observation",
       allowedSources: ["browser"],
       schemaVersion: 1,
@@ -195,6 +207,7 @@ export const SYSTEM_EVENTS = [
   ...printNetworkDefinitions,
   {
     name: ENGAGEMENT_EVENT_NAME,
+    browserProducers: ["engagement"],
     id: ENGAGEMENT_EVENT_ID,
     kind: "observation",
     allowedSources: ["browser"],
@@ -203,6 +216,7 @@ export const SYSTEM_EVENTS = [
   },
   {
     name: WEBMCP_EVENT_NAME,
+    browserProducers: ["webMcp"],
     id: WEBMCP_EVENT_ID,
     kind: "observation",
     allowedSources: ["browser"],
@@ -211,6 +225,7 @@ export const SYSTEM_EVENTS = [
   },
   {
     name: SITE_SEARCH_EVENT_NAME,
+    browserProducers: ["siteSearch"],
     id: SITE_SEARCH_EVENT_ID,
     kind: "observation",
     allowedSources: ["browser"],
@@ -219,6 +234,7 @@ export const SYSTEM_EVENTS = [
   },
   {
     name: OUTBOUND_EVENT_NAME,
+    browserProducers: ["outbound"],
     id: OUTBOUND_EVENT_ID,
     kind: "observation",
     allowedSources: ["browser", "server"],
@@ -227,6 +243,7 @@ export const SYSTEM_EVENTS = [
   },
   {
     name: FILE_DOWNLOAD_NAME,
+    browserProducers: ["fileDownloads"],
     id: FILE_DOWNLOAD_ID,
     kind: "observation",
     allowedSources: ["browser"],
@@ -235,6 +252,7 @@ export const SYSTEM_EVENTS = [
   },
   {
     name: NOT_FOUND_EVENT_NAME,
+    browserProducers: ["notFound"],
     id: NOT_FOUND_EVENT_ID,
     kind: "observation",
     allowedSources: ["browser"],

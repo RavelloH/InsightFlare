@@ -237,6 +237,12 @@ export const schemas = {
         "Filter site discovery to this team; required for OAuth project discovery.",
       ),
     subject: resourceSubject.optional(),
+    includeConfiguration: z
+      .boolean()
+      .optional()
+      .describe(
+        "system_event only. Include browser producer selection; requires site OAuth analytics:read and tracking:read.",
+      ),
     queryType: queryTypes
       .optional()
       .describe(

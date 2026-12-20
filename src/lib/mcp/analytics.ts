@@ -49,6 +49,7 @@ import {
   siteAccess,
 } from "@/lib/edge/auth/principal";
 import { ACTIVE_NOW_WINDOW_MS } from "@/lib/edge/ingest/constants";
+import type { readEventProducerSelection } from "@/lib/edge/sites/event-producer-selection";
 import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
 
@@ -182,6 +183,7 @@ export function toolsFor(
   principal: Principal,
   signal: AbortSignal,
   capturedAtMs = Date.now(),
+  readEventSelection?: typeof readEventProducerSelection,
 ) {
   const { teamId, siteIds } = principal;
   const access = siteAccess(principal);
@@ -1067,10 +1069,12 @@ export function toolsFor(
           subject: target,
           resourceType,
           teamId: requestedTeamId,
+          includeConfiguration,
           queryType,
           source,
         } = schemas.discover.parse(args);
         validateDiscoveryContext(type, {
+          includeConfiguration,
           queryType,
           source,
           subject: target,
@@ -1119,17 +1123,32 @@ export function toolsFor(
           };
         if (staticDiscoveryTypes.has(type)) {
           if (target?.type === "personal") throw Error("unsupported_subject");
+          if (
+            includeConfiguration &&
+            (!readEventSelection ||
+              principal.kind !== "oauth" ||
+              !principal.scopes.includes("tracking:read") ||
+              !principal.scopes.includes("analytics:read"))
+          )
+            throw Error("denied");
           if (target?.type === "site") await authorize(target.id);
           if (target?.type === "team" && target.id !== teamId)
             throw Error("denied");
-          return describeMcpDiscovery(type, principal, {
-            cursor,
-            limit,
-            search,
-            subject: target,
-            queryType,
-            source,
-          });
+          return describeMcpDiscovery(
+            type,
+            principal,
+            {
+              cursor,
+              limit,
+              search,
+              subject: target,
+              queryType,
+              source,
+            },
+            includeConfiguration && target?.type === "site"
+              ? await readEventSelection!(env, target.id)
+              : undefined,
+          );
         }
         if (type === "resource") {
           if (

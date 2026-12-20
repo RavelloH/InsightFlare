@@ -18,6 +18,7 @@ import { integrations } from "@/lib/hono/routes/integrations";
 import { v1Routes } from "@/lib/hono/routes/v1";
 
 import { runAgentKnowledgeWorkflow } from "./__tests__/agent-knowledge-smoke";
+import { checkConfiguredSystemEvents } from "./__tests__/configured-system-events";
 import { digest, opaque } from "./core";
 import { callback, oauthEndpoint, registered, registration } from "./http";
 import { connectionScope, supported } from "./scopes";
@@ -982,6 +983,22 @@ for (const method of ["none", "client_secret_post"]) {
         ).not.toContain("team_sites");
         expect(targetCapabilities.effectiveScopes).toContain("analytics:read");
         const systemDiscovery = { type: "system_event", subject };
+        await checkConfiguredSystemEvents({
+          tool,
+          keyCall: async (args) =>
+            (
+              await rpc(
+                "tools/call",
+                { name: "discover", arguments: args },
+                "2026-07-28",
+                "tools/call",
+                key.apiKey,
+              )
+            ).text(),
+          elevated,
+          env,
+          settings,
+        });
         const registered = await callResult("discover", {
           ...systemDiscovery,
           limit: 100,

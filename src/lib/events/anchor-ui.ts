@@ -127,6 +127,7 @@ export function permitsAnchorUi(
 export const anchorUiDefinitions = [
   {
     name: ANCHOR_NAVIGATION,
+    browserProducers: ["anchorNavigation"],
     id: -128,
     kind: "observation",
     allowedSources: ["browser"],
@@ -135,6 +136,7 @@ export const anchorUiDefinitions = [
   },
   {
     name: UI_INTERACTION,
+    browserProducers: ["uiInteraction"],
     id: -129,
     kind: "observation",
     allowedSources: ["browser"],

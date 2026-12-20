@@ -72,6 +72,7 @@ function validNetwork(p: Record<string, unknown>) {
 export const printNetworkDefinitions = [
   {
     name: PRINT,
+    browserProducers: ["printTracking"],
     id: -125,
     kind: "observation",
     allowedSources: ["browser"],
@@ -80,6 +81,7 @@ export const printNetworkDefinitions = [
   },
   {
     name: NETWORK,
+    browserProducers: ["networkConnectivity"],
     id: -126,
     kind: "observation",
     allowedSources: ["browser"],

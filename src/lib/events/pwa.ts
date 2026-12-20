@@ -7,6 +7,7 @@ export const isPwaEvent = (name: unknown) => pwaNames.some((n) => n === name);
 export const pwaDefinitions = pwaNames.map((name, i) => ({
   name,
   id: -116 - i,
+  browserProducers: ["pwa"] as const,
   kind: "observation" as const,
   allowedSources: ["browser"] as const,
   schemaVersion: 1 as const,
