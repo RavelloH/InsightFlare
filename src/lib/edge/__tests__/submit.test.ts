@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createMigratedDatabase } from "@/../scripts/schema/database";
+import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { issueCollectToken } from "@/lib/edge/auth/collect-token";
 import { handleCollectRequest } from "@/lib/edge/collector/collect";
 import {
@@ -172,6 +174,111 @@ beforeEach(() => {
 });
 
 describe("/submit version-independent contract", () => {
+  it("limits opted-in ordinary event projection to Visit-linked v7 input", async () => {
+    // A real migrated SQLite D1 handles the replay preflight. Inspect the
+    // forwarded facts: the public empty 204 is deliberately not a receipt.
+    const db = createMigratedDatabase();
+    try {
+      const configured = { ...env, DB: createSqliteD1Database(db) } as never;
+      const rules = {
+        rules: [
+          {
+            from: "signup",
+            to: "signup_public",
+            fields: [
+              {
+                from: "plan",
+                to: "tier",
+                values: [{ from: "pro", to: "paid" }],
+              },
+            ],
+          },
+        ],
+      };
+      readSettings.mockResolvedValue({
+        ...settings,
+        autoTrackOutboundLinks: true,
+        ingestEventRules: rules,
+      });
+      const at = Date.now();
+      const properties = { plan: "pro", channel: "newsletter" };
+      const observation = {
+        domain: "docs.example",
+        url: "https://docs.example/guide",
+      };
+      const base = { ...records()[1], occurredAt: at, properties };
+      const payload = await batch([
+        { ...base, recordId: "linked" },
+        { ...base, recordId: "standalone", identity: { kind: "standalone" } },
+        {
+          ...base,
+          recordId: "observed",
+          name: "#outbound_click",
+          properties: observation,
+          identity: { kind: "standalone" },
+        },
+      ]);
+      const modern = req(payload, { origin: "https://example.com" });
+      const submitted = await handleSubmitRequest(modern, configured);
+      expect(submitted.status).toBe(204);
+      expect(sent()).toHaveLength(3);
+      expect(sent()[0]).toMatchObject({
+        url: "https://ingest.internal/ingest",
+        body: {
+          client: {
+            eventName: "signup_public",
+            eventData: { tier: "paid" },
+            eventId: "linked",
+            visitId: "visit-1",
+          },
+        },
+      });
+      expect(sent()[0].body.client.eventData).toEqual({ tier: "paid" });
+      for (const [index, eventId, name, systemId, data] of [
+        [1, "standalone", "signup", null, properties],
+        [2, "observed", "#outbound_click", -100, observation],
+      ] as const) {
+        const forwarded = sent()[index];
+        expect(forwarded.url).toBe("https://ingest.internal/events");
+        const [fact] = forwarded.body.events;
+        expect(fact).toMatchObject({
+          eventId,
+          name,
+          systemId,
+          source: "browser",
+          visitId: null,
+        });
+        expect(JSON.parse(fact.properties)).toEqual(data);
+      }
+      fetchMock.mockClear();
+      const legacy = req(
+        {
+          kind: "custom_event",
+          siteId: "site-1",
+          collectToken: payload.collectToken,
+          visitId: "legacy-visit",
+          eventName: "signup",
+          eventData: properties,
+          ...context,
+        },
+        {
+          origin: "https://example.com",
+          collectorUrl: "https://collector.test/collect",
+        },
+      );
+      const forwarded = await handleCollectRequest(legacy, configured, {
+        waitUntil: vi.fn(),
+      } as never);
+      expect(forwarded.status).toBe(204);
+      expect(sent()).toHaveLength(1);
+      expect(sent()[0].url).toBe("https://ingest.internal/ingest");
+      expect(sent()[0].body.client.eventName).toBe("signup");
+      expect(sent()[0].body.client.eventData).toEqual(properties);
+    } finally {
+      db.close();
+    }
+  });
+
   it("snapshots rules, checks both sides, and only normalizes attributable v7 context", async () => {
     readSettings.mockResolvedValue({
       ...settings,
