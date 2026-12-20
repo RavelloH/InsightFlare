@@ -78,7 +78,7 @@ describe("per-plugin form and copy settings", () => {
         downloads.dispatchEvent(new Event("input", { bubbles: true }));
       });
       expect(selections.value).toBe("attachment form=intake size");
-      const save = [...container.querySelectorAll("button")].find(
+      const save = Array.from(container.querySelectorAll("button")).find(
         (b) => b.textContent?.trim() === copy.save,
       )!;
       expect(save.disabled).toBe(false);

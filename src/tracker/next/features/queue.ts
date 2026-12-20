@@ -2,7 +2,7 @@
 // records. A 204 or an accepted Beacon means "handed off", not "counted".
 import type { RuntimeConfig } from "../config";
 import { api, body, type CaptureRecord, live, post, S } from "../kernel";
-import { hideHooks } from "./hide";
+import { setHideDrain } from "./hide";
 
 declare const cfg: RuntimeConfig;
 
@@ -75,6 +75,9 @@ S.deliver_ = (record) => {
     buffer.shift();
     if (solo) solo--;
   }
+  // The hide drain takes every capture in order, with keepalive. Do not
+  // start a separate pump as the capture phase reaches a batch boundary.
+  if (S.hiding_) return;
   if (buffer.length >= batch) pump();
   // The first waiting record sets the deadline; later arrivals never move it.
   else if (!sending && !timer) arm(pump, wait);
@@ -93,8 +96,7 @@ const drop = () => {
 S.modes_.push((mode) => {
   if (mode != "active") drop();
 });
-// Queue is assembled after lifecycle and vitals, so this runs last and the
-// buffer already holds what the hide produced, in capture order. Send it with
+// The hide drain runs after all capture hooks, in capture order. Send with
 // keepalive. A pending fetch might have reached the collector; its immutable
 // record IDs keep the resend safe.
 //
@@ -104,7 +106,7 @@ S.modes_.push((mode) => {
 // quota stays queued while the page lives (hidden) and is skipped at unload,
 // where a later, smaller record may still fit.
 let inflight = 0;
-hideHooks.push((unload) => {
+setHideDrain((unload) => {
   if (S.mode_ != "active") return;
   const base = bytes(body([])) - 1; // see fit()
   let chunk: CaptureRecord[] = [];

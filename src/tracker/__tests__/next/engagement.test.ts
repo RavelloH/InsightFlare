@@ -144,3 +144,71 @@ it("does not observe editable/private targets, old consent epochs, or extra piec
     t.win.close();
   }
 });
+
+it.each([false, true])(
+  "drains a completed engagement segment on the same hide, without a second request (%s visibility-first)",
+  async (visibilityFirst) => {
+    let now = 0;
+    const t = load(["pageview", "engagement", "queue"], {
+      config: {
+        ...settings({ minSegmentMs: 100 }),
+        // Engagement reaches the batch threshold inside the close callback.
+        queue: { batch: 2, wait: 30_000, retries: 0, max: 10 },
+      },
+      monotonicNow: () => now,
+    });
+    try {
+      const key = new t.win.Event("keydown");
+      Object.defineProperty(key, "isTrusted", { value: true });
+      t.win.dispatchEvent(key);
+      now = 2500;
+      expect(t.sent).toHaveLength(0);
+      if (visibilityFirst) t.hide();
+      t.pagehide();
+      await t.settle();
+      expect(t.sent).toHaveLength(1);
+      expect(t.sent[0].init?.keepalive).toBe(true);
+      expect(t.sent[0].init?.referrerPolicy).toBe("no-referrer");
+      expect(t.sent[0].body.records).toEqual([
+        expect.objectContaining({ kind: "pageview" }),
+        expect.objectContaining({
+          name: "#engagement",
+          properties: expect.objectContaining({
+            activeMs: 2500,
+            endReason: visibilityFirst ? "hidden" : "leave",
+          }),
+        }),
+      ]);
+      t.api().flush();
+      await t.settle();
+      expect(t.sent).toHaveLength(1);
+    } finally {
+      t.win.close();
+    }
+  },
+);
+it("clears queued engagement and Visit before hide when the live mode revokes permission", async () => {
+  let now = 0;
+  const options: Record<string, unknown> = { mode: "active" };
+  const t = load(["pageview", "engagement", "queue"], {
+    options,
+    config: {
+      ...settings({ minSegmentMs: 100 }),
+      queue: { batch: 4, wait: 30000, max: 10, retries: 0 },
+    },
+    monotonicNow: () => now,
+  });
+  try {
+    const key = new t.win.Event("keydown");
+    Object.defineProperty(key, "isTrusted", { value: true });
+    t.win.dispatchEvent(key);
+    now = 2500;
+    options.mode = "disabled";
+    t.pagehide();
+    await t.settle();
+    t.api().flush();
+    expect(t.sent).toEqual([]);
+  } finally {
+    t.win.close();
+  }
+});
