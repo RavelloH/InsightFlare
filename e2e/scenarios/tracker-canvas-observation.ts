@@ -49,7 +49,7 @@ export function registerTrackerCanvasObservation(x: E2eContext) {
       "clock",
     );
     expect(clock.status).toBe(200);
-    const previous = clock.payload.data?.nowMs;
+    const previous = clock.payload?.data?.nowMs;
     if (previous === undefined) throw Error("No fixture clock");
     const now = Date.now(),
       from = now - 60_000,
