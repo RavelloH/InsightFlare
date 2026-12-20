@@ -72,6 +72,33 @@ describe("explicit element observations", () => {
     }
   });
 
+  it.each([false, true])(
+    "queues captured clicks across navigation without ignoring live opt-out (%s)",
+    async (revoked) => {
+      const options = { disable: [] as string[] };
+      const t = load(["elementClick", "queue"], { config, options });
+      try {
+        t.doc.body.innerHTML =
+          '<button data-insightflare-click="enroll">Enroll</button>';
+        const event = new t.win.MouseEvent("click", { bubbles: true });
+        Object.defineProperty(event, "isTrusted", { value: true });
+        t.doc.querySelector("button")!.dispatchEvent(event);
+        expect(t.sent).toHaveLength(0);
+        t.doc.body.replaceChildren();
+        t.win.history.pushState(null, "", "/finished");
+        if (revoked) options.disable = ["elementClick"];
+        t.api().track("ordinary");
+        t.api().flush();
+        expect((await t.records()).map((r) => r.name)).toEqual(
+          revoked ? ["ordinary"] : ["#element_click", "ordinary"],
+        );
+        expect(t.sent[0].init?.referrerPolicy).toBe("no-referrer");
+      } finally {
+        t.win.close();
+      }
+    },
+  );
+
   it("observes explicitly dynamic regions without multiplying the per-view budget or reporting a removed target", async () => {
     let latest:
       { emit: (el: Element) => void; seen: () => Element[] } | undefined;

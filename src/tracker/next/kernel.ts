@@ -262,7 +262,14 @@ export function capture(
   fields: Facts,
   visit = S.visit_,
   at = Date.now(),
-  projection?: { context: CollectContextV1; permitted: () => boolean },
+  projection?: {
+    context: CollectContextV1;
+    /** Validate the source observation before and after page-owned hooks. */
+    permitted: () => boolean;
+    /** Recheck only live privacy once the record is immutable. By default,
+     * conservatively retain the complete capture predicate. */
+    deliveryPermitted_?: () => boolean;
+  },
 ) {
   // Live consent is reread before any page data or developer hook is touched.
   syncMode();
@@ -294,7 +301,11 @@ export function capture(
       }
     }
     if (!admits(epoch) || (projection && !projection.permitted())) return;
-    if (projection) S.observation_!.remember_(record, projection.permitted);
+    if (projection)
+      S.observation_!.remember_(
+        record,
+        projection.deliveryPermitted_ ?? projection.permitted,
+      );
     S.log_?.(record.kind);
     (S.mode_ == "active" ? S.deliver_ : S.defer_!)(record);
     return record;

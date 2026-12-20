@@ -31,11 +31,9 @@ export function emitElement(
   settle();
   const href = location.href,
     startVisit = S.visit_;
+  const deliveryPermitted = () => live(epoch) && elementAllowed(feature);
   const check = () =>
-    live(epoch) &&
-    elementAllowed(feature) &&
-    location.href === href &&
-    S.visit_ === startVisit;
+    deliveryPermitted() && location.href === href && S.visit_ === startVisit;
   if (!check()) return;
   const visit = S.visit_?.href_ === location.href ? S.visit_ : null;
   return capture(
@@ -55,6 +53,7 @@ export function emitElement(
         pathname: "/__insightflare_path_withheld__",
       },
       permitted: check,
+      deliveryPermitted_: deliveryPermitted,
     },
   );
 }

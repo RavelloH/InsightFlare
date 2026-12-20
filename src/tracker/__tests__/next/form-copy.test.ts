@@ -118,6 +118,60 @@ describe("opt-in form and clipboard observations", () => {
       t.win.close();
     }
   });
+  it.each([false, true])(
+    "queues captured form/copy facts beyond their DOM snapshot without ignoring GPC (%s)",
+    async (revoked) => {
+      const t = load(["formInteraction", "clipboard", "queue"], { config });
+      try {
+        const { form, field, region, button } = page(t);
+        dispatch(t, field, "input");
+        const result = t.api().beginFormAttempt(form);
+        dispatch(t, region, "copy");
+        const copy = t.api().beginCopy(button);
+        expect(t.sent).toHaveLength(0);
+        t.doc.body.replaceChildren();
+        t.win.history.pushState(null, "", "/finished");
+        expect(result("success")).toBe(false);
+        expect(copy("confirmed")).toBe(false);
+        if (revoked)
+          Object.defineProperty(t.win.navigator, "globalPrivacyControl", {
+            value: true,
+          });
+        t.api().track("ordinary");
+        t.api().flush();
+        expect((await t.records()).map((r) => r.name)).toEqual(
+          revoked
+            ? ["ordinary"]
+            : ["#form_start", "#form_submit", "#copy", "ordinary"],
+        );
+        expect(t.sent[0].init?.referrerPolicy).toBe("no-referrer");
+      } finally {
+        t.win.close();
+      }
+    },
+  );
+  it("still invalidates the original DOM snapshot when beforeSend changes it", async () => {
+    const t = load(["clipboard", "queue"], {
+      config,
+      options: {
+        beforeSend(record: { name?: string }) {
+          if (record.name === "#copy")
+            t.doc
+              .querySelector("pre")!
+              .setAttribute("data-insightflare-ignore", "");
+          return record;
+        },
+      },
+    });
+    try {
+      const { region } = page(t);
+      dispatch(t, region, "copy");
+      t.api().flush();
+      expect(await t.records()).toEqual([]);
+    } finally {
+      t.win.close();
+    }
+  });
   it("does not read clipboard/selection; rejects synthetic, ignored and editable targets", async () => {
     const t = setup();
     try {

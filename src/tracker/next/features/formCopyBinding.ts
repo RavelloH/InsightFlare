@@ -34,6 +34,11 @@ export const activeBinding = (feature: BindingFeature) =>
   (navigator as Navigator & { globalPrivacyControl?: boolean })
     .globalPrivacyControl !== true;
 
+// This callback outlives the capture view. Create it outside bindInteraction
+// so delayed delivery need not retain its DOM/marker capture scope.
+const deliveryGate = (feature: BindingFeature, epoch: number) => () =>
+  live(epoch) && activeBinding(feature);
+
 export function bindInteraction(
   feature: BindingFeature,
   target: EventTarget | null,
@@ -78,11 +83,9 @@ export function bindInteraction(
   const epoch = S.epoch_,
     visit = S.visit_,
     href = location.href;
+  const deliveryPermitted = deliveryGate(feature, epoch);
   const sameView = () =>
-    live(epoch) &&
-    activeBinding(feature) &&
-    visit === S.visit_ &&
-    href === location.href;
+    deliveryPermitted() && visit === S.visit_ && href === location.href;
   const permit = () =>
     sameView() &&
     el!.isConnected &&
@@ -130,6 +133,7 @@ export function bindInteraction(
             pathname: "/__insightflare_path_withheld__",
           },
           permitted: permit,
+          deliveryPermitted_: deliveryPermitted,
         },
       );
       if (emitted) counter[0]++;
