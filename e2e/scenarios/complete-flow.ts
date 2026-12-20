@@ -13,6 +13,7 @@ import { registerPlatformIntegrationScenarios } from "./platform-integrations";
 import { registerSitePluginLifecycle } from "./site-plugin-lifecycle";
 import { registerSystemLifecycleScenarios } from "./system-lifecycle";
 import { registerTeamSiteManagementScenarios } from "./team-site-management";
+import { registerTrackerExpansionBatchOne } from "./tracker-expansion-batch-one";
 import {
   registerOverviewPreviewScenario,
   registerRealtimeRevocationScenario,
@@ -44,6 +45,7 @@ test.describe.serial("InsightFlare E2E", () => {
 // A failing shared-data scenario must not prevent their diagnostics.
 test.describe("InsightFlare independent E2E", () => {
   registerSitePluginLifecycle(context);
+  registerTrackerExpansionBatchOne(context);
   registerUiGalleryScenarios();
   registerOverviewPreviewScenario(context);
   registerRealtimeRevocationScenario(context);
