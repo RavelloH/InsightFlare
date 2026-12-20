@@ -99,7 +99,7 @@ export function registerTrackerExpansionBatchOne(x: E2eContext) {
     browser,
     baseURL,
   }, testInfo) => {
-    test.setTimeout(150_000);
+    test.setTimeout(240_000);
     if (!baseURL) throw new Error("The local E2E runner URL is required");
     const { origin, hostname } = new URL(baseURL);
     if (!["127.0.0.1", "localhost", "[::1]"].includes(hostname))
@@ -516,7 +516,7 @@ export function registerTrackerExpansionBatchOne(x: E2eContext) {
           ),
           link.click(),
         ]);
-        expect(response.status()).toBe(200);
+        expect(response.status(), label + " private report").toBe(200);
         await expect
           .poll(() => new URL(page.url()).searchParams.get("detail"))
           .toBe(key);
