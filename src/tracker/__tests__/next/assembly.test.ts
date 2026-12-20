@@ -6,13 +6,59 @@ import {
   TrackerAssemblyFailure,
   trackerModules,
 } from "../../next/assemble";
-import { TRACKER_FEATURES, type TrackerFeature } from "../../next/config";
+import {
+  TRACKER_FEATURE_DEPENDENCIES,
+  TRACKER_FEATURES,
+  TRACKER_MODULES,
+  type TrackerFeature,
+  type TrackerModule,
+} from "../../next/config";
 import { TRACKER_FRAGMENTS } from "../../next/fragments.generated";
 import { BASE_CONFIG, defaultConfig, load } from "./harness";
 
+// Preserve all deployed combinations without making the gate exponential
+// in future features. This list is intentionally frozen, not a prefix slice.
+const LEGACY_FEATURES = [
+  "visitor",
+  "hints",
+  "pageview",
+  "spa",
+  "lifecycle",
+  "vitals",
+  "click",
+  "form",
+  "outbound",
+  "debug",
+  "deferred",
+  "queue",
+  "notFound",
+] as const satisfies readonly TrackerFeature[];
+
 function* combinations(): Generator<TrackerFeature[]> {
-  for (let mask = 0; mask < 1 << TRACKER_FEATURES.length; mask += 1) {
-    yield TRACKER_FEATURES.filter((_, index) => mask & (1 << index));
+  const n = 2 ** LEGACY_FEATURES.length;
+  for (let mask = 0; mask < n; mask += 1) {
+    yield LEGACY_FEATURES.filter(
+      (_, index) => Math.floor(mask / 2 ** index) % 2 === 1,
+    );
+  }
+}
+
+function* expandedCases<T>(features: readonly T[]): Generator<readonly T[]> {
+  yield [];
+  yield features;
+  for (const [i, feature] of features.entries()) {
+    yield [feature];
+    yield features.filter((_, index) => index !== i);
+    for (const peer of features.slice(i + 1)) yield [feature, peer];
+  }
+  // Repeatable varied densities, not a bit mask truncated at 32 features.
+  let state = 0x869f6b31;
+  for (let sample = 0; sample < 64; sample++) {
+    const threshold = 1 + (sample % 15);
+    yield features.filter(() => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state >>> 28 < threshold;
+    });
   }
 }
 
@@ -58,6 +104,62 @@ describe("assembly", () => {
       }
     }
   }, 30_000);
+
+  it("checks the expanded dependency closure and pruning without a feature-count limit", () => {
+    const features = [...TRACKER_FEATURES];
+    const order = [...TRACKER_MODULES];
+    expect(new Set(order).size).toBe(order.length);
+    for (const feature of features) {
+      for (const dependency of TRACKER_FEATURE_DEPENDENCIES[feature]) {
+        expect(order.indexOf(dependency), dependency).toBeGreaterThanOrEqual(0);
+        expect(order.indexOf(dependency), feature).toBeLessThan(
+          order.indexOf(feature),
+        );
+      }
+    }
+    const cases = [...expandedCases(features)];
+    expect(cases).toHaveLength(
+      2 +
+        2 * features.length +
+        (features.length * (features.length - 1)) / 2 +
+        64,
+    );
+    for (const selection of cases) {
+      for (const respectDnt of [true, false]) {
+        // Independent fixed-point traversal; the production assembler scans
+        // feature order in reverse. Compare the complete admitted module set.
+        const closure = new Set<TrackerModule>([
+          "kernel",
+          "boot",
+          ...selection,
+        ]);
+        if (respectDnt) closure.add("dnt");
+        let previous = -1;
+        while (previous !== closure.size) {
+          previous = closure.size;
+          for (const feature of features) {
+            if (!closure.has(feature)) continue;
+            for (const child of TRACKER_FEATURE_DEPENDENCIES[feature])
+              closure.add(child);
+          }
+        }
+        const actual = trackerModules([...selection].reverse(), respectDnt);
+        expect(actual, `${selection} (respectDnt=${respectDnt})`).toEqual(
+          order.filter((module) => closure.has(module)),
+        );
+      }
+    }
+  });
+
+  it("exercises all high-index singles and pairs above a 32-bit count", () => {
+    const catalog = Array.from({ length: 38 }, (_, index) => index);
+    const cases = [...expandedCases(catalog)];
+    expect(cases).toContainEqual([35, 37]);
+    expect(cases).toContainEqual([37]);
+    expect(cases).toContainEqual(catalog.filter((value) => value !== 37));
+    expect(cases).toHaveLength(845);
+    expect([...combinations()]).toHaveLength(8192);
+  });
 
   it("the minimal SDK registers no listeners, timers or storage access", () => {
     const code = assembleTracker(TRACKER_FRAGMENTS, [], BASE_CONFIG);
@@ -218,7 +320,7 @@ describe("assembly", () => {
   });
 });
 
-describe("every legal combination runs", () => {
+describe("every legacy legal combination runs", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   });
