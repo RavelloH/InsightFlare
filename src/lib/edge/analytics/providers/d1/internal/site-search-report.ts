@@ -1,6 +1,6 @@
-import { SITE_SEARCH_REPORT_NAME } from "@/lib/dashboard/site-search-report-key";
 import type { SiteSearchReport } from "@/lib/edge/analytics/contract/operation-results";
 import type { Env } from "@/lib/edge/types";
+import { SITE_SEARCH_EVENT_NAME } from "@/lib/events/site-search-identifiers";
 
 import { buildEventFilteredSourceCte, queryD1All } from "./core-sources";
 import type { FilterDocument, QueryWindow } from "./core-types";
@@ -15,7 +15,7 @@ export async function readSiteSearchReport(
     siteId,
     window,
     filters,
-    { system: true, name: SITE_SEARCH_REPORT_NAME },
+    { system: true, name: SITE_SEARCH_EVENT_NAME },
     { materialize: true },
   );
   const rows = await queryD1All<{

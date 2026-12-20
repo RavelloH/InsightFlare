@@ -1,4 +1,3 @@
-import { SITE_SEARCH_REPORT_KEY } from "@/lib/dashboard/site-search-report-key";
 import type { AnalyticsProviderRegistry } from "@/lib/edge/analytics/application/provider-registry";
 import { typedQueryProviderFor } from "@/lib/edge/analytics/application/provider-registry";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
@@ -48,6 +47,7 @@ import { readSiteSearchReport } from "@/lib/edge/analytics/providers/d1/internal
 import { readSupplementalEventReport } from "@/lib/edge/analytics/providers/d1/internal/supplemental-report";
 import { readWebMcpReport } from "@/lib/edge/analytics/providers/d1/internal/webmcp-report";
 import { readSiteEventRecords } from "@/lib/edge/analytics/providers/d1/operations/site-event-records";
+import { SITE_SEARCH_REPORT_KEY } from "@/lib/events/site-search-identifiers";
 import { WEBMCP_EVENT_KEY } from "@/lib/events/webmcp";
 import { InvalidCursorError } from "@/lib/pagination";
 

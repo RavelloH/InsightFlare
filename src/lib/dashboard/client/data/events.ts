@@ -32,7 +32,6 @@ import {
   parseFilterDocumentFromSearchParams,
   type TimeWindow,
 } from "@/lib/dashboard/query-state";
-import { SITE_SEARCH_REPORT_KEY } from "@/lib/dashboard/site-search-report-key";
 import { stage3ReportKind } from "@/lib/dashboard/stage3-report-keys";
 import type {
   EventField,
@@ -56,6 +55,7 @@ import {
   NOT_FOUND_EVENT_KEY,
   OUTBOUND_EVENT_KEY,
 } from "@/lib/edge/analytics/contract/event-identity";
+import { SITE_SEARCH_REPORT_KEY } from "@/lib/events/site-search-identifiers";
 import { WEBMCP_EVENT_KEY } from "@/lib/events/webmcp";
 import type { FilterDocument, FilterScope } from "@/lib/filter-contract";
 export { eventDisplayLabel };

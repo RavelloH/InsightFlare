@@ -1,6 +1,6 @@
 import type { SiteSearchConfig } from "@/tracker/next/config";
 
-export const SITE_SEARCH_EVENT_NAME = "#site_search";
+export { SITE_SEARCH_EVENT_NAME } from "./site-search-identifiers";
 export const SITE_SEARCH_EVENT_ID = -115;
 export const SITE_SEARCH_WITHHELD_PATH = "/__insightflare_path_withheld__";
 

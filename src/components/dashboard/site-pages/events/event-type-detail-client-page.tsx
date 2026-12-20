@@ -46,7 +46,6 @@ import {
   isFormReportKey,
 } from "@/lib/dashboard/observation-report-keys";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
-import { SITE_SEARCH_REPORT_KEY } from "@/lib/dashboard/site-search-report-key";
 import { stage3ReportKind } from "@/lib/dashboard/stage3-report-keys";
 import type { EventTypeDetailData } from "@/lib/dashboard-api/client/edge";
 import {
@@ -61,6 +60,7 @@ import {
   OUTBOUND_EVENT_KEY,
 } from "@/lib/edge/analytics/contract/event-identity";
 import { supplementalReportKind } from "@/lib/edge/analytics/contract/supplemental-event-report";
+import { SITE_SEARCH_REPORT_KEY } from "@/lib/events/site-search-identifiers";
 import { WEBMCP_EVENT_KEY } from "@/lib/events/webmcp";
 import type { FilterDocument, FilterScope } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";

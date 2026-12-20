@@ -56,7 +56,6 @@ import {
   FORM_SUBMIT_EVENT_KEY,
 } from "@/lib/dashboard/observation-report-keys";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
-import { SITE_SEARCH_REPORT_KEY } from "@/lib/dashboard/site-search-report-key";
 import { STAGE3_REPORT_KEYS } from "@/lib/dashboard/stage3-report-keys";
 import type {
   EventsSummaryData,
@@ -73,6 +72,7 @@ import {
   OUTBOUND_EVENT_KEY,
 } from "@/lib/edge/analytics/contract/event-identity";
 import { SUPPLEMENTAL_EVENT_REPORTS } from "@/lib/edge/analytics/contract/supplemental-event-report";
+import { SITE_SEARCH_REPORT_KEY } from "@/lib/events/site-search-identifiers";
 import { WEBMCP_EVENT_KEY } from "@/lib/events/webmcp";
 import type { FilterDocument } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
