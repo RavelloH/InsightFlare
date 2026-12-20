@@ -25,6 +25,16 @@ export interface InsightFlareV7Client extends Omit<
   reportNotFound?(viewKey?: string): boolean;
   /** Records intent for a configured stable file key, never a completed transfer. */
   reportFileDownload?(fileKey: string): boolean;
+  /** Explicit, optional observation at an application-owned tool handler boundary. */
+  beginWebMcpCall?(
+    toolKey: string,
+  ):
+    | ((
+        outcome: "success" | "failure" | "cancelled" | "unknown",
+        errorCode?:
+          "validation" | "permission" | "timeout" | "execution" | "unknown",
+      ) => boolean)
+    | undefined;
   flush(): void;
   setMode(mode: TrackerMode): void;
   getMode(): TrackerMode;

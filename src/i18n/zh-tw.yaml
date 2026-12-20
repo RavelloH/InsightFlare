@@ -1883,6 +1883,12 @@ siteSettings:
       allowedPaths: "可公開的站內目的路徑"
       excludedPaths: "排除的目的路徑"
       fileKeys: "允許的檔案識別碼"
+    webMcpFields:
+      toolKeys: "允許的工具識別碼"
+      hint: "每行一個公開工具識別碼，共 1 至 32 個。使用固定名稱，不要填寫使用者輸入。"
+      maxConcurrent: "同時呼叫上限（1–32）"
+      maxPerMinute: "每分鐘啟動上限（1–120）"
+      recordErrors: "記錄失敗原因類別"
     notFoundPaths: "精確錯誤頁路徑"
     notFoundPathsHint: "可留空，每行一個路徑，例如 /404。"
     sizeHint: "僅統計所選外掛的未壓縮大小，實際指令碼大小可能不同。"
@@ -1936,6 +1942,7 @@ siteSettings:
       runtimeHint: "若要在特定頁面停用已載入的外掛，可在 SDK 載入前設定 insightflareOptions.disable；無法藉此啟用專案未安裝的外掛。"
     descriptions:
       fileDownloads: "記錄下載連結的點擊，不代表檔案已成功下載。"
+      webMcp: "統計已接入工具的呼叫結果與耗時，不讀取參數或回傳值。"
       notFound: "統計顯示找不到頁面的檢視。"
       visitor: "隱私政策允許時，為同一瀏覽器提供匿名訪客識別碼，用於辨識回訪和關聯不同頁面的瀏覽。此外掛受「追蹤強度」影響。"
       hints: "補充瀏覽器、系統版本和裝置型號等資訊，提升裝置及瀏覽器統計的精確度。可取得的資訊取決於瀏覽器。"
@@ -1954,6 +1961,10 @@ siteSettings:
         behavior: "依連結副檔名、download 屬性或設定的檔案識別碼判斷下載意圖。不讀取下載屬性中的檔名，不回報站外路徑。"
         impact: "關閉後不會載入監聽器或外掛設定。外連追蹤獨立運作。"
         usage: "每行一項。允許路徑須完全相符；排除路徑以斜線結尾時也排除其子路徑。只加入公開路徑及非個人識別碼。應用程式可呼叫 reportFileDownload(key)。"
+      webMcp:
+        behavior: "只統計網站自己的工具處理函式回報的結果，不掃描瀏覽器工具，也不判定呼叫者是否為 AI。"
+        impact: "預設關閉。五分鐘未結束的呼叫不列入統計，也不算失敗。網站的隱私規則優先。"
+        usage: "先列出工具的公開識別碼，再於註冊的處理函式中呼叫 beginWebMcpCall。完成時只傳入結果類別和選填的錯誤類別。"
       notFound:
         behavior: "使用文件狀態、頁面標記或路由明確回報。"
         impact: "不上傳未設定的網址。排除規則優先。"
@@ -2008,6 +2019,7 @@ siteSettings:
         usage: "依事件頻率調整批次大小、等待時間、重試與容量。flush() 可嘗試立即傳送目前佇列，不回傳伺服器確認，也不繞過許可。"
     labels:
       fileDownloads: "檔案下載意圖"
+      webMcp: "WebMCP 工具呼叫（實驗性）"
       notFound: "404 頁面追蹤"
       visitor: "訪客識別"
       hints: "裝置與瀏覽器資訊"

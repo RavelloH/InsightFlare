@@ -1912,6 +1912,12 @@ siteSettings:
       allowedPaths: "Public local target paths"
       excludedPaths: "Excluded target paths"
       fileKeys: "Approved file keys"
+    webMcpFields:
+      toolKeys: "Allowed tool keys"
+      hint: "One public tool key per line (1–32). Use stable identifiers, not user input."
+      maxConcurrent: "Concurrent calls (1–32)"
+      maxPerMinute: "Starts per minute (1–120)"
+      recordErrors: "Include classified failure reasons"
     notFoundPaths: "Exact error-page paths"
     notFoundPathsHint: "Optional. One path per line, for example /404."
     sizeHint: "Includes only the uncompressed size of selected plugins. The actual script size may differ."
@@ -1965,6 +1971,7 @@ siteSettings:
       runtimeHint: "To suppress this installed plugin on a specific page, set insightflareOptions.disable before loading the SDK. This setting cannot install a plugin that is disabled in project settings."
     descriptions:
       fileDownloads: "Record clicks on download links, not completed transfers."
+      webMcp: "Measure outcomes and duration of explicitly instrumented tool handlers, without reading their arguments or results."
       notFound: "Track views that show a not-found page."
       visitor: "Assign an anonymous ID to the same browser when privacy settings allow, so you can recognize returning visitors and connect visits across pages. This plugin depends on the tracking strength setting."
       hints: "Fill in details such as browser, system version and device model for more accurate device and browser statistics. Available details depend on the browser."
@@ -1983,6 +1990,10 @@ siteSettings:
         behavior: "Links qualify by their suffix, download attribute or a registered file key. The download filename and external path are never sent."
         impact: "When disabled, the listener and its settings are absent. Outbound click tracking is independent."
         usage: "Enter one value per line. Paths are exact; a trailing slash in an exclusion also covers descendants. Only list public paths and non-personal keys. For app-triggered intent use reportFileDownload(key)."
+      webMcp:
+        behavior: "Counts completions reported by your own handler. Browser tool discovery, AI identity and native invocations are not monitored."
+        impact: "Disabled by default. Incomplete calls expire after five minutes and are not counted. Site privacy rules take priority."
+        usage: "List your public tool keys and call beginWebMcpCall inside the registered handler. Only pass the outcome and optionally a predefined error category to its completion function."
       notFound:
         behavior: "Uses the document status, a marker, or an explicit router report."
         impact: "Unconfigured URLs are not sent. Exclusions take precedence."
@@ -2037,6 +2048,7 @@ siteSettings:
         usage: "Choose batch size, wait, retries and capacity based on event volume. Call flush() to attempt immediate delivery; it returns no server acknowledgement and does not bypass consent."
     labels:
       fileDownloads: "File download intent"
+      webMcp: "WebMCP calls (experimental)"
       notFound: "404 Tracking"
       visitor: "Visitor identity"
       hints: "Device and browser information"

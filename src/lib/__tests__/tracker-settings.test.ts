@@ -18,6 +18,60 @@ const settings = {
 };
 
 describe("tracker feature settings", () => {
+  it("strictly validates WebMCP opt-in, preserves old-editor writes and omits it for incompatible path rules", () => {
+    const cfg = {
+      toolKeys: ["search_docs"],
+      maxConcurrent: 4,
+      maxPerMinute: 20,
+      recordErrors: false,
+    };
+    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
+    for (const invalid of [
+      true,
+      { ...cfg, toolKeys: [] },
+      { ...cfg, toolKeys: ["email@host.tld"] },
+      { ...cfg, toolKeys: ["a", "a"] },
+      { ...cfg, maxConcurrent: 64 },
+      { ...cfg, maxPerMinute: 121 },
+      { ...cfg, recordErrors: "yes" },
+      { ...cfg, unexpected: "secret" },
+    ]) {
+      expect(isTrackerFeatureSettings({ ...base, webMcp: invalid })).toBe(
+        false,
+      );
+      expect(
+        normalizeTrackerFeatureSettings({ ...base, webMcp: invalid }),
+      ).not.toHaveProperty("webMcp");
+    }
+    expect(isTrackerFeatureSettings({ ...base, webMcp: cfg })).toBe(true);
+    const existing = normalizeSiteTrackingConfig({
+      siteId: "one",
+      siteDomain: "one.example",
+      trackerFeatures: { ...base, webMcp: cfg },
+    });
+    expect(
+      previewSiteTrackingConfig("one", existing, {
+        settings: { trackerFeatures: base },
+      }).trackerFeatures?.webMcp,
+    ).toEqual(cfg);
+    expect(
+      previewSiteTrackingConfig("one", existing, {
+        settings: { trackerFeatures: { ...base, webMcp: false } },
+      }).trackerFeatures?.webMcp,
+    ).toBe(false);
+    const input = {
+      siteId: "one",
+      collectToken: "t",
+      settings,
+      features: { ...base, webMcp: cfg },
+      euMode: false,
+      sessionWindowMs: 100,
+    };
+    expect(planTrackerBuild(input).config).not.toHaveProperty("webMcp");
+    expect(
+      planTrackerBuild({ ...input, pathless404: true }).config.webMcp,
+    ).toEqual(cfg);
+  });
   it("defaults to the v6 collection set", () => {
     expect(normalizeTrackerFeatureSettings(undefined)).toEqual(
       DEFAULT_TRACKER_FEATURE_SETTINGS,

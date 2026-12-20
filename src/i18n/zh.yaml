@@ -1880,6 +1880,12 @@ siteSettings:
       allowedPaths: "允许公开的站内目标路径"
       excludedPaths: "排除的目标路径"
       fileKeys: "允许的文件标识"
+    webMcpFields:
+      toolKeys: "允许的工具标识"
+      hint: "每行一个公开工具标识，共 1 至 32 个。使用固定名称，不要填写用户输入。"
+      maxConcurrent: "并发调用上限（1–32）"
+      maxPerMinute: "每分钟启动上限（1–120）"
+      recordErrors: "记录失败原因分类"
     notFoundPaths: "精确错误页路径"
     notFoundPathsHint: "可留空，每行一个路径，例如 /404。"
     sizeHint: "仅统计所选插件的未压缩体积，实际脚本大小可能不同。"
@@ -1933,6 +1939,7 @@ siteSettings:
       runtimeHint: "如需对特定页面停用该插件，可在加载 SDK 前配置 insightflareOptions.disable。此设置只能停用已装入的模块，不能启用项目未安装的插件。"
     descriptions:
       fileDownloads: "记录下载链接的点击，不代表文件已成功下载。"
+      webMcp: "统计已接入工具的调用结果与耗时，不读取参数或返回值。"
       notFound: "统计呈现找不到页面的视图。"
       visitor: "在隐私策略允许时，为同一浏览器提供匿名访客标识，用于识别回访和关联不同页面的访问。此插件受“跟踪强度”影响。"
       hints: "补充浏览器、系统版本和设备型号等信息，让设备与浏览器统计更准确。可获取的信息取决于浏览器。"
@@ -1951,6 +1958,10 @@ siteSettings:
         behavior: "根据链接后缀、download 属性或配置的文件标识识别下载意图。不读取下载属性中的文件名，不上报站外路径。"
         impact: "关闭后不加载监听器或插件配置。外链追踪独立工作。"
         usage: "每行一项。允许路径精确匹配；排除路径以斜杠结尾时也排除其子路径。只添加公开路径和不含个人信息的标识。应用主动上报可调用 reportFileDownload(key)。"
+      webMcp:
+        behavior: "只统计网站自己的工具处理函数回报的结果，不扫描浏览器工具，也不判断调用者是不是 AI。"
+        impact: "默认关闭。五分钟未结束的调用会被丢弃，不算作失败。站点隐私规则优先。"
+        usage: "先列出工具的公开标识，再在注册的处理函数中调用 beginWebMcpCall。在结束时，只传结果类别和可选的错误类别。"
       notFound:
         behavior: "使用文档状态、页面标记或路由显式上报。"
         impact: "不上传未配置的 URL。排除规则优先。"
@@ -2005,6 +2016,7 @@ siteSettings:
         usage: "按事件频率设置批量大小、等待时间、重试次数和容量。可调用 flush() 尝试立即发送当前队列，不返回服务器确认，也不绕过许可限制。"
     labels:
       fileDownloads: "文件下载意图"
+      webMcp: "WebMCP 工具调用（实验性）"
       notFound: "404 页面追踪"
       visitor: "访客标识"
       hints: "设备与浏览器信息"

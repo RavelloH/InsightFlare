@@ -746,6 +746,201 @@ describe("POST /submit private stage is invisible to the client", () => {
     });
   });
 
+  it("admits only enabled, allowlisted standalone WebMCP observations with a closed projection", async () => {
+    const marker = {
+      ...records()[1],
+      name: "#webmcp_call",
+      identity: { kind: "standalone" },
+      context: {
+        hostname: "example.com",
+        pathname: "/__insightflare_path_withheld__",
+      },
+      properties: {
+        toolKey: "search_docs",
+        outcome: "success",
+        invocation: "app_adapter",
+      },
+    };
+    const webMcp = {
+      toolKeys: ["search_docs"],
+      recordErrors: false,
+      maxConcurrent: 2,
+      maxPerMinute: 10,
+    };
+    const enabled = {
+      ...settings,
+      trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, webMcp },
+    };
+    const send = async (record: Rec, headers?: Record<string, string>) =>
+      submit(req(await batch([record]), { headers }));
+    expect((await send(marker)).status).toBe(204);
+    readSettings.mockResolvedValue(enabled);
+    expect((await send(marker, { "sec-gpc": "1" })).status).toBe(204);
+    expect((await send(marker, { dnt: "1" })).status).toBe(204);
+    expect(
+      (
+        await send({
+          ...marker,
+          properties: { ...marker.properties, toolKey: "other" },
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await send({
+          ...marker,
+          properties: {
+            ...marker.properties,
+            outcome: "failure",
+            errorCode: "execution",
+          },
+        })
+      ).status,
+    ).toBe(204);
+    readSettings.mockResolvedValue({ ...enabled, pathBlacklist: ["/private"] });
+    expect((await send(marker)).status).toBe(204);
+    readSettings.mockResolvedValue(enabled);
+    for (const forged of [
+      { ...marker, properties: { ...marker.properties, arguments: "private" } },
+      { ...marker, properties: { ...marker.properties, errorCode: "private" } },
+      {
+        ...marker,
+        properties: { ...marker.properties, durationMs: 86_400_001 },
+      },
+      { ...marker, context: { ...marker.context, title: "private" } },
+      { ...marker, context: { ...marker.context, pathname: "/private" } },
+      { ...marker, identity: { kind: "visit", visitId: "private" } },
+      { ...marker, identity: { kind: "standalone", userId: "private" } },
+    ])
+      await expectPublic(await send(forged), 422, "invalid_records");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await send(marker)).status).toBe(204);
+    expect(sent()[0].body.events[0]).toMatchObject({
+      name: "#webmcp_call",
+      systemId: -109,
+      source: "browser",
+      visitId: null,
+    });
+  });
+
+  it("accepts only minimal registered 404 observations for an opted-in site", async () => {
+    const marker = {
+      ...records()[1],
+      name: "#404",
+      properties: {
+        status: 404,
+        detection: "router",
+        requestedPath: "/docs/moved",
+      },
+    };
+    const enabled = {
+      ...settings,
+      trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, notFound: true },
+    };
+    const send = async (record: Rec, headers?: Record<string, string>) =>
+      submit(req(await batch([record]), { headers }));
+    // As with other private policy, disabled and opt-out both stay empty 204.
+    expect((await send(marker)).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue(enabled);
+    expect((await send(marker, { "sec-gpc": "1" })).status).toBe(204);
+    expect((await send(marker, { dnt: "1" })).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue({
+      ...enabled,
+      pathBlacklist: ["/docs/moved"],
+    });
+    expect((await send(marker)).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue(enabled);
+    await expectPublic(
+      await send({
+        ...marker,
+        context: { ...context, title: "private title" },
+      }),
+      422,
+      "invalid_records",
+    );
+    await expectPublic(
+      await send({
+        ...marker,
+        properties: { ...marker.properties, privateValue: "hidden" },
+      }),
+      422,
+      "invalid_records",
+    );
+    expect((await send(marker)).status).toBe(204);
+    const direct = {
+      ...marker,
+      recordId: "no-parent",
+      identity: { kind: "standalone" },
+    };
+    expect((await send(direct)).status).toBe(204);
+    expect(sent().map((call) => call.url)).toEqual([
+      "https://ingest.internal/ingest",
+      "https://ingest.internal/events",
+    ]);
+    expect(sent()[0].body.client.eventName).toBe("#404");
+    expect(sent()[1].body.events[0]).toMatchObject({
+      name: "#404",
+      systemId: -102,
+      source: "browser",
+      visitId: null,
+    });
+  });
+
+  it("requires configured-path 404s to match the current site setting", async () => {
+    const observation = {
+      ...records()[1],
+      name: "#404",
+      context: { hostname: "example.com", pathname: "/404" },
+      properties: { status: 404, detection: "configured_path" },
+    };
+    const settingsWithPaths = (configuredPaths: string[]) => ({
+      ...settings,
+      trackerFeatures: {
+        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+        notFound: { configuredPaths },
+      },
+    });
+    const send = async () => submit(req(await batch([observation])));
+    readSettings.mockResolvedValue(settingsWithPaths(["/missing"]));
+    expect((await send()).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue(settingsWithPaths(["/404"]));
+    expect((await send()).status).toBe(204);
+    expect(sent()[0].body.client.eventName).toBe("#404");
+  });
+
+  it("drops withheld-path 404 observations when updated site rules need the original path", async () => {
+    const observation = {
+      ...records()[1],
+      name: "#404",
+      recordId: "hidden-path-observation",
+      identity: { kind: "standalone" },
+      context: {
+        hostname: "example.com",
+        pathname: "/__insightflare_path_withheld__",
+      },
+      properties: { status: 404, detection: "router" },
+    } as Rec;
+    const enabled = {
+      ...settings,
+      trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, notFound: true },
+    };
+    const send = async () => submit(req(await batch([observation])));
+    readSettings.mockResolvedValue({ ...enabled, pathBlacklist: ["/private"] });
+    expect((await send()).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue(enabled);
+    expect((await send()).status).toBe(204);
+    expect(sent()[0].body.events[0]).toMatchObject({
+      name: "#404",
+      systemId: -102,
+      visitId: null,
+    });
+  });
+
   it("writes transport-only diagnostics for admitted and blocked event records", async () => {
     const source = records()[1];
     readSettings.mockResolvedValue({

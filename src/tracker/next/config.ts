@@ -17,6 +17,7 @@ export const TRACKER_FEATURES = [
   "queue",
   "notFound",
   "fileDownloads",
+  "webMcp",
 ] as const;
 
 export type TrackerFeature = (typeof TRACKER_FEATURES)[number];
@@ -60,6 +61,7 @@ export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
   queue: ["hide"],
   notFound: ["observation"],
   fileDownloads: ["listen", "observation"],
+  webMcp: ["observation"],
 };
 
 /**
@@ -79,6 +81,7 @@ export const TRACKER_RUNTIME_DISABLEABLE: readonly TrackerFeature[] = [
   "outbound",
   "notFound",
   "fileDownloads",
+  "webMcp",
 ];
 
 export interface FileDownloadConfig {
@@ -121,6 +124,12 @@ export interface RuntimeConfig {
   vitals?: number;
   queue?: QueueConfig;
   deferred?: DeferredConfig;
+  webMcp?: {
+    toolKeys: readonly string[];
+    maxConcurrent: number;
+    maxPerMinute: number;
+    recordErrors: boolean;
+  };
   notFound?: readonly string[];
   fileDownloads?: FileDownloadConfig;
   /** Reserved report bucket, never an observed URL. */

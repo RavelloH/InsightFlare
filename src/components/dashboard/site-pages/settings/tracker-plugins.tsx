@@ -22,6 +22,7 @@ import {
   RiBugLine,
   RiCursorLine,
   RiDownloadLine,
+  RiTerminalBoxLine,
   RiExternalLinkLine,
   RiFileList3Line,
   RiFileWarningLine,
@@ -71,6 +72,7 @@ const pluginIcons = {
   outbound: RiExternalLinkLine,
   notFound: RiFileWarningLine,
   fileDownloads: RiDownloadLine,
+  webMcp: RiTerminalBoxLine,
   vitals: RiSpeedUpLine,
   debug: RiBugLine,
   deferred: RiTimeLine,
@@ -86,6 +88,7 @@ const pluginGroups = {
     "outbound",
     "notFound",
     "fileDownloads",
+    "webMcp",
   ],
   performance: ["vitals", "debug"],
   advanced: ["deferred", "queue"],
@@ -102,6 +105,7 @@ const pluginUsage = {
   outbound: "automatic",
   notFound: "automatic",
   fileDownloads: "automatic",
+  webMcp: "onDemand",
   vitals: "automatic",
   debug: "onDemand",
   deferred: "consent",
@@ -134,6 +138,11 @@ const pluginExamples: Partial<
     source:
       '<a download data-insightflare-file-key="handbook" href="/docs/manual.pdf">PDF</a>',
     language: "html",
+  },
+  webMcp: {
+    source:
+      'const finish = window.insightflare?.beginWebMcpCall?.("search_docs");\ntry {\n  const result = await searchDocs(input);\n  finish?.("success");\n  return result;\n} catch (error) {\n  finish?.("failure");\n  throw error;\n}',
+    language: "javascript",
   },
   notFound: {
     source: "window.insightflare?.reportNotFound?.();",
@@ -194,6 +203,13 @@ type PluginsCopy = {
   sampleRate: string;
   sampleHint: string;
   downloadFields: Record<keyof FileDownloadConfig, string>;
+  webMcpFields: {
+    toolKeys: string;
+    hint: string;
+    maxConcurrent: string;
+    maxPerMinute: string;
+    recordErrors: string;
+  };
   notFoundPaths: string;
   notFoundPathsHint: string;
 };
@@ -522,6 +538,8 @@ export function TrackerPlugins({
 }) {
   const deferredDraft = useRef<typeof value.deferred>(false);
   const queueDraft = useRef<typeof value.queue>(false);
+  const webMcpDraft = useRef<typeof value.webMcp>(false);
+  const [webMcpKeysDraft, setWebMcpKeysDraft] = useState<string>();
   const positiveSampleRate = useRef(100);
   const [downloadDraft, setDownloadDraft] = useState<
     Partial<Record<keyof FileDownloadConfig, string>>
@@ -689,6 +707,102 @@ export function TrackerPlugins({
               </div>
             );
           })}
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "webMcp") {
+      const cfg = value.webMcp;
+      const fields = copy.webMcpFields;
+      const keyId = "site-settings-webmcp-keys";
+      const valid = !cfg || isTrackerFeatureSettings({ ...saved, webMcp: cfg });
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={valid}
+          onToggle={(checked) => {
+            if (checked) {
+              onChange({
+                ...value,
+                webMcp: webMcpDraft.current || {
+                  toolKeys: [],
+                  recordErrors: false,
+                  maxConcurrent: 4,
+                  maxPerMinute: 20,
+                },
+              });
+            } else {
+              if (cfg) webMcpDraft.current = cfg;
+              const next = { ...value };
+              if (saved.webMcp === undefined) delete next.webMcp;
+              else next.webMcp = false;
+              onChange(next);
+            }
+          }}
+        >
+          {cfg && (
+            <div className="grid gap-3">
+              <Label htmlFor={keyId}>{fields.toolKeys}</Label>
+              <textarea
+                id={keyId}
+                rows={3}
+                value={webMcpKeysDraft ?? cfg.toolKeys.join("\n")}
+                aria-describedby={keyId + "-hint"}
+                placeholder="search_docs"
+                className="border-input bg-transparent w-full border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onChange={(e) => {
+                  const text = e.currentTarget.value;
+                  setWebMcpKeysDraft(text);
+                  onChange({
+                    ...value,
+                    webMcp: {
+                      ...cfg,
+                      toolKeys: text
+                        .split(/\r?\n/)
+                        .map((k) => k.trim())
+                        .filter(Boolean),
+                    },
+                  });
+                }}
+              />
+              <p id={keyId + "-hint"} className="text-xs text-muted-foreground">
+                {fields.hint}
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {(["maxConcurrent", "maxPerMinute"] as const).map((key) => (
+                  <Label key={key} className="grid gap-2">
+                    {fields[key]}
+                    <Input
+                      type="number"
+                      min={1}
+                      max={key === "maxConcurrent" ? 32 : 120}
+                      step={1}
+                      value={Number.isNaN(cfg[key]) ? "" : cfg[key]}
+                      onChange={(e) =>
+                        onChange({
+                          ...value,
+                          webMcp: {
+                            ...cfg,
+                            [key]: e.currentTarget.valueAsNumber,
+                          },
+                        })
+                      }
+                    />
+                  </Label>
+                ))}
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor={keyId + "-errors"}>{fields.recordErrors}</Label>
+                <Switch
+                  id={keyId + "-errors"}
+                  checked={cfg.recordErrors}
+                  onCheckedChange={(recordErrors) =>
+                    onChange({ ...value, webMcp: { ...cfg, recordErrors } })
+                  }
+                />
+              </div>
+            </div>
+          )}
         </TrackerPluginCard>
       );
     }

@@ -10,6 +10,7 @@ import {
   DEFAULT_FILE_DOWNLOADS,
   isFileDownloadConfig,
 } from "@/lib/events/file-download";
+import { isWebMcpConfig, type WebMcpConfig } from "@/lib/events/webmcp";
 import type { SiteScriptSettings } from "@/lib/site-settings";
 import type {
   DeferredConfig,
@@ -46,6 +47,7 @@ export interface TrackerFeatureSettings {
   form: boolean;
   debug: boolean;
   /** Omitted on legacy sites, also disabled. No runtime activation here. */
+  webMcp?: false | WebMcpConfig;
   notFound?: boolean | TrackerNotFoundConfig;
   fileDownloads?: boolean | FileDownloadConfig;
   deferred: false | { max: number; ttlSeconds: number };
@@ -158,6 +160,9 @@ export function normalizeTrackerFeatureSettings(
     isFileDownloadConfig(source.fileDownloads)
   )
     result.fileDownloads = source.fileDownloads;
+  if (source.webMcp === false) result.webMcp = false;
+  if (isWebMcpConfig(source.webMcp))
+    result.webMcp = { ...source.webMcp, toolKeys: [...source.webMcp.toolKeys] };
   result.deferred = option(source.deferred, DEFAULT_DEFERRED, (value) => ({
     max: int(value.max, DEFAULT_DEFERRED.max, 1, 500),
     ttlSeconds: int(
@@ -195,11 +200,15 @@ export function isTrackerFeatureSettings(
     !isFileDownloadConfig(source.fileDownloads)
   )
     return false;
+  const hasWebMcp = Object.hasOwn(source, "webMcp");
+  if (hasWebMcp && source.webMcp !== false && !isWebMcpConfig(source.webMcp))
+    return false;
   const fieldCount =
     TRACKER_BOOLEAN_FEATURES.length +
     2 +
     Number(hasNotFound) +
-    Number(hasDownloads);
+    Number(hasDownloads) +
+    Number(hasWebMcp);
   if (Object.keys(source).length !== fieldCount) return false;
   if (
     !TRACKER_BOOLEAN_FEATURES.every(
@@ -299,6 +308,9 @@ export function planTrackerBuild(input: {
       ? DEFAULT_FILE_DOWNLOADS
       : selected.fileDownloads);
   if (downloads) features.push("fileDownloads");
+  const webMcp =
+    selected.webMcp && input.pathless404 ? selected.webMcp : undefined;
+  if (webMcp) features.push("webMcp");
   return {
     features,
     config: {
@@ -313,6 +325,7 @@ export function planTrackerBuild(input: {
       ...(deferred ? { deferred } : {}),
       ...(downloads ? { fileDownloads: downloads } : {}),
       ...(notFound ? { notFound } : {}),
+      ...(webMcp ? { webMcp } : {}),
       ...(notFound && input.pathless404
         ? { pathless404: TRACKER_404_WITHHELD_PATH }
         : {}),

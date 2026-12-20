@@ -228,19 +228,19 @@ export function previewSiteTrackingConfig(
   };
   // Legacy plugin editors write the old object shape as a whole. Omission of a
   // newer plugin is not a request to disable it; explicit false still is.
-  const previousNotFound = existing?.trackerFeatures?.notFound;
   const submittedFeatures = source.trackerFeatures;
   if (
-    previousNotFound !== undefined &&
     submittedFeatures &&
     typeof submittedFeatures === "object" &&
-    !Array.isArray(submittedFeatures) &&
-    !Object.hasOwn(submittedFeatures, "notFound")
+    !Array.isArray(submittedFeatures)
   ) {
-    source.trackerFeatures = {
-      ...submittedFeatures,
-      notFound: previousNotFound,
-    };
+    const preserved = { ...submittedFeatures } as Record<string, unknown>;
+    for (const feature of ["notFound", "webMcp"] as const) {
+      const previous = existing?.trackerFeatures?.[feature];
+      if (previous !== undefined && !Object.hasOwn(submittedFeatures, feature))
+        preserved[feature] = previous;
+    }
+    source.trackerFeatures = preserved;
   }
   const previousDownloads = existing?.trackerFeatures?.fileDownloads;
   const updated = source.trackerFeatures;

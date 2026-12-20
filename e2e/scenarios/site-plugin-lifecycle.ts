@@ -352,7 +352,9 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         exact: true,
       });
       const cards = plugins.locator("[data-tracker-plugin]");
-      await expect(cards).toHaveCount(13);
+      await expect(cards).toHaveCount(14);
+      const webMcpCard = plugins.locator('[data-tracker-plugin="webMcp"]');
+      await expect(webMcpCard.getByRole("switch")).not.toBeChecked();
       await expect(plugins.locator("[data-plugin-group]")).toHaveCount(4);
       await expect(plugins.locator("[data-plugin-row]")).toHaveCount(7);
       for (const card of await cards.all()) {
@@ -378,6 +380,24 @@ export function registerSitePluginLifecycle(x: E2eContext) {
           }),
         ).toBeVisible();
       }
+      // An empty tool list must not make an experimental adapter operational.
+      const webToggle = webMcpCard.locator("#tracker-plugin-webMcp");
+      await webToggle.click();
+      await expect(
+        webMcpCard.locator('[data-plugin-status="invalid"]'),
+      ).toBeVisible();
+      await webMcpCard.getByLabel("Allowed tool keys").fill("search_docs");
+      await expect(
+        webMcpCard.locator('[data-plugin-status="pendingEnable"]'),
+      ).toBeVisible();
+      await expect(
+        webMcpCard.getByLabel("Concurrent calls (1–32)"),
+      ).toHaveValue("4");
+      await expect(
+        webMcpCard.getByLabel("Include classified failure reasons"),
+      ).not.toBeChecked();
+      await webToggle.click();
+      await expect(webMcpCard.locator("[data-plugin-status]")).toHaveCount(0);
       const clickDocs = plugins.locator('[data-tracker-plugin="click"]');
       const collapsedHeight = await clickDocs.evaluate(
         (element) => element.getBoundingClientRect().height,

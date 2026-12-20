@@ -18,6 +18,7 @@
  * ordinary meaning; they are never converted into system facts.
  */
 
+import { WEBMCP_EVENT_NAME, WEBMCP_EVENT_ID, webMcpProperties } from "./webmcp";
 import { isRevenueCurrency } from "./currencies";
 import {
   FILE_DOWNLOAD_ID,
@@ -159,6 +160,14 @@ function outboundProperties(properties: Record<string, unknown>): boolean {
 }
 
 export const SYSTEM_EVENTS = [
+  {
+    name: WEBMCP_EVENT_NAME,
+    id: WEBMCP_EVENT_ID,
+    kind: "observation",
+    allowedSources: ["browser"],
+    schemaVersion: 1,
+    validate: webMcpProperties,
+  },
   {
     name: OUTBOUND_EVENT_NAME,
     id: OUTBOUND_EVENT_ID,

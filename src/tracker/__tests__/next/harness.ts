@@ -187,6 +187,7 @@ export function load(
     disconnect() {}
   }
   const performance = {
+    now: () => win.performance.now(),
     getEntriesByType: () =>
       opts.performance && opts.performance !== "supported"
         ? []

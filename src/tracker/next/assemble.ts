@@ -96,6 +96,7 @@ export function assembleTracker(
     ignoreDnt: undefined,
     window: features.includes("lifecycle") ? config.window : undefined,
     vitals: features.includes("vitals") ? config.vitals : undefined,
+    webMcp: features.includes("webMcp") ? config.webMcp : undefined,
     notFound: features.includes("notFound") ? config.notFound : undefined,
     fileDownloads: features.includes("fileDownloads")
       ? config.fileDownloads

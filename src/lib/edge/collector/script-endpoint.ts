@@ -221,7 +221,7 @@ export async function handleTrackerScriptRequest(
   const notFound = trackerFeatures.notFound;
   let allowed404Paths: string[] | undefined;
   let pathless404 = false;
-  if (notFound) {
+  if (notFound || trackerFeatures.webMcp) {
     const rule = parseBlockingRules(settings);
     pathless404 = allowsPathless404(rule);
     if (rule.ok && typeof notFound === "object") {

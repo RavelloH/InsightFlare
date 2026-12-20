@@ -33,6 +33,7 @@ import {
   DOWNLOAD_WITHHELD_PATH,
   FILE_DOWNLOAD_NAME,
 } from "@/lib/events/file-download";
+import { WEBMCP_EVENT_NAME, type WebMcpConfig } from "@/lib/events/webmcp";
 import { NOT_FOUND_EVENT_NAME } from "@/lib/events/registry";
 import { assertContentSize, BODY_SIZE_LIMITS } from "@/lib/form-helpers";
 import { jsonResponse } from "@/lib/response";
@@ -274,6 +275,7 @@ type CollectionDecision =
     };
 type CollectionPolicy = {
   readonly fileDownloads?: FileDownloadConfig;
+  readonly webMcp?: false | WebMcpConfig;
   readonly notFoundEnabled: boolean;
   readonly notFoundPaths: readonly string[];
   readonly blockingRules: ReturnType<typeof parseBlockingRules>;
@@ -303,6 +305,7 @@ async function readCollectionPolicy(
       settings.trackerFeatures?.fileDownloads === true
         ? DEFAULT_FILE_DOWNLOADS
         : settings.trackerFeatures?.fileDownloads || undefined,
+    webMcp: settings.trackerFeatures?.webMcp,
     notFoundEnabled: Boolean(settings.trackerFeatures?.notFound),
     notFoundPaths:
       typeof settings.trackerFeatures?.notFound === "object"
@@ -444,17 +447,30 @@ async function decideCollectionPolicy(
   const eventData = candidate.eventData;
   if (
     kind === "custom_event" &&
-    candidate.eventName === FILE_DOWNLOAD_NAME &&
-    (source !== "submit" ||
-      request.headers.get("sec-gpc") === "1" ||
-      request.headers.get("dnt") === "1" ||
-      requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
-      !allowsPathless404(parsedBlockingRules) ||
-      !acceptsFileDownload(
-        policy.fileDownloads,
-        eventData,
-        requestContext.hostname,
-      ))
+    ((candidate.eventName === FILE_DOWNLOAD_NAME &&
+      (source !== "submit" ||
+        request.headers.get("sec-gpc") === "1" ||
+        request.headers.get("dnt") === "1" ||
+        requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
+        !allowsPathless404(parsedBlockingRules) ||
+        !acceptsFileDownload(
+          policy.fileDownloads,
+          eventData,
+          requestContext.hostname,
+        ))) ||
+      (candidate.eventName === WEBMCP_EVENT_NAME &&
+        (source !== "submit" ||
+          !policy.webMcp ||
+          !allowsPathless404(parsedBlockingRules) ||
+          requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
+          request.headers.get("sec-gpc") === "1" ||
+          request.headers.get("dnt") === "1" ||
+          !eventData ||
+          typeof eventData !== "object" ||
+          !("toolKey" in eventData) ||
+          typeof eventData.toolKey !== "string" ||
+          !policy.webMcp.toolKeys.includes(eventData.toolKey) ||
+          ("errorCode" in eventData && !policy.webMcp.recordErrors))))
   ) {
     return {
       shouldForward: false,

@@ -214,6 +214,14 @@ describe("system event registry", () => {
   it("describes registered events for catalogs and SDKs", () => {
     expect(describeSystemEvents()).toEqual([
       {
+        name: "#webmcp_call",
+        id: -109,
+        kind: "observation",
+        allowedSources: ["browser"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      },
+      {
         name: "#outbound_click",
         id: -100,
         kind: "observation",
