@@ -615,6 +615,29 @@ describe("POST /submit private stage is invisible to the client", () => {
     });
   });
 
+  it("requires configured-path 404s to match the current site setting", async () => {
+    const observation = {
+      ...records()[1],
+      name: "#404",
+      context: { hostname: "example.com", pathname: "/404" },
+      properties: { status: 404, detection: "configured_path" },
+    };
+    const settingsWithPaths = (configuredPaths: string[]) => ({
+      ...settings,
+      trackerFeatures: {
+        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+        notFound: { configuredPaths },
+      },
+    });
+    const send = async () => submit(req(await batch([observation])));
+    readSettings.mockResolvedValue(settingsWithPaths(["/missing"]));
+    expect((await send()).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue(settingsWithPaths(["/404"]));
+    expect((await send()).status).toBe(204);
+    expect(sent()[0].body.client.eventName).toBe("#404");
+  });
+
   it("writes transport-only diagnostics for admitted and blocked event records", async () => {
     const source = records()[1];
     readSettings.mockResolvedValue({

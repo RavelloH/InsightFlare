@@ -263,6 +263,7 @@ type CollectionDecision =
     };
 type CollectionPolicy = {
   readonly notFoundEnabled: boolean;
+  readonly notFoundPaths: readonly string[];
   readonly blockingRules: ReturnType<typeof parseBlockingRules>;
   readonly scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
 };
@@ -287,6 +288,10 @@ async function readCollectionPolicy(
     blockingRules,
     scriptSettings: normalizeSiteScriptSettings(settings),
     notFoundEnabled: Boolean(settings.trackerFeatures?.notFound),
+    notFoundPaths:
+      typeof settings.trackerFeatures?.notFound === "object"
+        ? settings.trackerFeatures.notFound.configuredPaths
+        : [],
   };
 }
 
@@ -421,6 +426,23 @@ async function decideCollectionPolicy(
     kind,
   );
   const eventData = candidate.eventData;
+  if (
+    isNotFound &&
+    eventData !== null &&
+    typeof eventData === "object" &&
+    "detection" in eventData &&
+    eventData.detection === "configured_path" &&
+    (typeof requestContext.pathname !== "string" ||
+      !policy.notFoundPaths.includes(requestContext.pathname))
+  ) {
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  }
   const alternatePath =
     isNotFound &&
     eventData !== null &&
