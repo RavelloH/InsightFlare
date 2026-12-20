@@ -18,8 +18,10 @@ import { registerTrackerExpansionBatchOne } from "./tracker-expansion-batch-one"
 import { registerTrackerExpansionBatchThree } from "./tracker-expansion-batch-three";
 import { registerTrackerExpansionBatchTwo } from "./tracker-expansion-batch-two";
 import { registerTrackerExpansionSupplemental } from "./tracker-expansion-supplemental";
+import { registerTrackerF0EventProjection } from "./tracker-f0-event-projection";
 import { registerTrackerF0ExactAliases } from "./tracker-f0-path-aliases";
 import { registerTrackerPageUrlHook } from "./tracker-page-url-hook";
+import { registerTrackerUrlTargetHook } from "./tracker-url-target-hook";
 import {
   registerOverviewPreviewScenario,
   registerRealtimeRevocationScenario,
@@ -55,7 +57,9 @@ test.describe("InsightFlare independent E2E", () => {
   registerTrackerExpansionBatchTwo(context);
   registerTrackerExpansionBatchThree(context);
   registerTrackerF0ExactAliases(context);
+  registerTrackerF0EventProjection(context);
   registerTrackerPageUrlHook(context);
+  registerTrackerUrlTargetHook(context);
   registerTrackerExpansionSupplemental(context);
   registerTrackerCanvasObservation(context);
   registerUiGalleryScenarios();

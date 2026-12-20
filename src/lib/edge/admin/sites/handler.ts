@@ -51,6 +51,7 @@ import {
 import { siteDeletionMutations } from "@/lib/edge/sites/site-deletion";
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
+import { OrdinaryEventRulesValidationError } from "@/lib/ordinary-event-rules";
 import {
   createProjectSlug,
   getProjectSlug,
@@ -534,7 +535,8 @@ export async function handleSiteConfigAdmin(
         { ok: false, error: message },
         error instanceof BlockingRulesValidationError ||
           error instanceof ConflictingBridgeMappingsError ||
-          error instanceof IngestPathRulesValidationError
+          error instanceof IngestPathRulesValidationError ||
+          error instanceof OrdinaryEventRulesValidationError
           ? 422
           : 500,
       );

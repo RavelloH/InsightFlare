@@ -7,6 +7,7 @@ import {
   TRACKER_MODULES,
   type TrackerFeature,
   type TrackerModule,
+  urlTargetConsumer,
 } from "./config";
 
 export type TrackerAssemblyError =
@@ -86,12 +87,18 @@ export function assembleTracker(
   ) {
     throw new TrackerAssemblyFailure("not_found_config_mismatch");
   }
+  const useTargetHook =
+    config.allowPageUrlHook === true && features.some(urlTargetConsumer);
   const body = trackerModules(features, !config.ignoreDnt).map((name) => {
     const fragment =
       fragments[
         name === "kernel" && config.allowPageUrlHook === true
-          ? "kernelUrlHook"
-          : name
+          ? useTargetHook
+            ? "kernelUrlTargets"
+            : "kernelUrlHook"
+          : useTargetHook && urlTargetConsumer(name)
+            ? name + "UrlHook"
+            : name
       ];
     if (!fragment) throw new TrackerAssemblyFailure("missing_fragment");
     return fragment;

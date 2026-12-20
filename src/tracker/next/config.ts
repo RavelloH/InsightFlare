@@ -55,6 +55,13 @@ export const TRACKER_FEATURES = [
 
 export type TrackerFeature = (typeof TRACKER_FEATURES)[number];
 
+/** Extra compiled target variants only for URL projections with site allowlists. */
+export const URL_TARGET_CONSUMERS = ["internalLinks", "fileDownloads"] as const;
+export const urlTargetConsumer = (
+  name: string,
+): name is (typeof URL_TARGET_CONSUMERS)[number] =>
+  (URL_TARGET_CONSUMERS as readonly string[]).includes(name);
+
 /**
  * Internal shared modules. They are delivered only when at least one selected
  * feature depends on them, and never selected directly.

@@ -2138,6 +2138,23 @@ siteSettings:
     previewHint: "示例不会上传。预览只检查路径规则，其他采集规则照常生效。"
     save: "保存别名"
     saving: "正在保存别名"
+  ordinaryEvents:
+    title: "普通事件映射"
+    description: "按精确名称重命名普通事件，只保留你允许的属性值。已有记录不变。"
+    scope: "仅用于通过 /submit 上报、且关联到访问的 v7 新事件。独立事件、旧版 /collect、受信任 API 事件及其权限不受影响。"
+    destination: "在此入口直接使用映射后的目标名上报，不会收录。请使用源名称。"
+    rules: "映射规则"
+    hint: "每行一条：源名称 | 目标名称 | 属性: 新属性 (值=新值)。多个属性用 | 分隔。留空可停用，不影响已接收的事件。只使用可以公开的名称和值。"
+    invalid: "请检查名称、属性和值。规则不能有重名、串联、保留名称，也不能与电商、Data Layer 或自定义 DOM 的映射冲突。"
+    sampleName: "示例事件名称"
+    sampleProperties: "示例属性（JSON 对象）"
+    preview: "预览"
+    previewUnavailable: "修正规则后可预览。"
+    previewDropped: "不会收录：此名称是映射的目标名称。"
+    invalidSample: "请输入精确的事件名称和 JSON 对象。"
+    previewHint: "示例仅在此页面使用，不会发送。这里只预览映射，采集和隐私规则仍然有效。"
+    save: "保存事件映射"
+    saving: "正在保存事件映射"
   plugins:
     downloadFields:
       extensions: "扩展名"

@@ -10,6 +10,7 @@ export interface M3EventRecord {
   eventName: string;
   /** Negative system id only for an authorized system fact. */
   systemId: number | null;
+  ordinaryReplayProof?: string;
   /** Canonical JSON object text. */
   eventDataJson: string;
   nodeCount: number;
@@ -45,6 +46,9 @@ export function m3RecordFromWal(record: EventRecord): M3RecordConversion {
         eventId: record.eventId,
         eventName: record.eventName,
         systemId: record.systemId,
+        ...(record.ordinaryReplayProof
+          ? { ordinaryReplayProof: record.ordinaryReplayProof }
+          : {}),
         eventDataJson: record.eventDataJson,
         nodeCount: record.nodeCount,
         payloadBytes: record.payloadBytes,
@@ -90,6 +94,12 @@ function validIdentifier(value: string | null, max: number): boolean {
 export function assertM3Record(record: M3EventRecord): void {
   const limits = EVENT_IDENTIFIER_LIMITS;
   if (
+    (record.ordinaryReplayProof !== undefined &&
+      (!/^[a-f0-9]{64}$/.test(record.ordinaryReplayProof) ||
+        record.systemId !== null ||
+        record.source !== "browser" ||
+        record.visitId === null ||
+        /^[#@]/.test(record.eventName))) ||
     !record.eventId ||
     !validIdentifier(record.eventId, limits.eventId) ||
     !record.eventName ||
@@ -167,6 +177,7 @@ export class M3EventWriter {
         if (
           previous.eventName !== record.eventName ||
           previous.systemId !== record.systemId ||
+          previous.ordinaryReplayProof !== record.ordinaryReplayProof ||
           previous.occurredAt !== record.occurredAt ||
           previous.sequence !== record.sequence ||
           previous.source !== record.source ||
@@ -205,32 +216,54 @@ export class M3EventWriter {
         tag: "ingest.m3.name",
       });
     }
-    // 14 parameters per fact plus one for site = at most 99.
-    const chunks: { cte: string; bindings: (string | number | null)[] }[] = [];
+    // 14 per row + site; proof-bearing chunks use one extra group JSON
+    // binding (exactly 100 at seven rows), no extra query/statement.
+    const proofValue = "(SELECT proof FROM approved_inputs WHERE eid=i.eid)";
+    type ProofChunk = {
+      cte: string;
+      bindings: (string | number | null)[];
+      withProof: boolean;
+    };
+    const chunks: ProofChunk[] = [];
     for (let offset = 0; offset < facts.length; offset += FACTS_PER_STATEMENT) {
       const chunk = facts.slice(offset, offset + FACTS_PER_STATEMENT);
+      const proofs = chunk.flatMap((r) =>
+        r.ordinaryReplayProof ? [[r.eventId, r.ordinaryReplayProof]] : [],
+      );
+      const withProof = proofs.length > 0;
       chunks.push({
+        withProof,
         cte: `WITH incoming(eid,owner,name,t,received,seq,source,visit,session,visitor,uid,p,nodes,bytes) AS
-          (VALUES ${chunk.map(() => "(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").join(",")})`,
-        bindings: chunk.flatMap((r) => [
-          r.eventId,
-          r.systemId === null ? sitePk : 0,
-          r.eventName,
-          r.occurredAt,
-          r.receivedAt,
-          r.sequence,
-          r.source,
-          r.visitId,
-          r.sessionId,
-          r.visitorId,
-          r.userId,
-          r.eventDataJson,
-          r.nodeCount,
-          r.payloadBytes,
-        ]),
+          (VALUES ${chunk.map(() => "(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").join(",")})
+          ${
+            withProof
+              ? `, approved_inputs AS (
+            SELECT json_extract(value,'$[0]') eid,unhex(json_extract(value,'$[1]')) proof FROM json_each(?)
+          )`
+              : ""
+          }`,
+        bindings: [
+          ...chunk.flatMap((r) => [
+            r.eventId,
+            r.systemId === null ? sitePk : 0,
+            r.eventName,
+            r.occurredAt,
+            r.receivedAt,
+            r.sequence,
+            r.source,
+            r.visitId,
+            r.sessionId,
+            r.visitorId,
+            r.userId,
+            r.eventDataJson,
+            r.nodeCount,
+            r.payloadBytes,
+          ]),
+          ...(withProof ? [JSON.stringify(proofs)] : []),
+        ],
       });
     }
-    for (const { cte, bindings } of chunks) {
+    for (const { cte, bindings, withProof } of chunks) {
       statements.push({
         sql: `${cte}
           SELECT CASE WHEN EXISTS (
@@ -238,7 +271,8 @@ export class M3EventWriter {
             LEFT JOIN event_names n ON n.owner_scope=i.owner AND n.name=i.name
             WHERE NOT (e.event_name_id IS n.id AND e.occurred_at IS i.t AND e.sequence IS i.seq
             AND e.source IS i.source AND e.visit_id IS i.visit AND e.session_id IS i.session
-            AND e.visitor_id IS i.visitor AND e.user_id IS i.uid AND e.properties_json IS i.p)
+            AND e.visitor_id IS i.visitor AND e.user_id IS i.uid AND e.properties_json IS i.p
+            ${withProof ? `AND (e.ordinary_replay_proof IS NULL OR ${proofValue} IS NULL OR e.ordinary_replay_proof = ${proofValue})` : ""})
           ) THEN json('conflicting_event_id') ELSE 1 END`,
         bindings: [...bindings, sitePk],
         tag: "ingest.m3.conflict_guard",
@@ -270,13 +304,13 @@ export class M3EventWriter {
         tag: "ingest.m3.invalidate_claim",
       },
     );
-    for (const { cte, bindings } of chunks) {
+    for (const { cte, bindings, withProof } of chunks) {
       statements.push({
         sql: `${cte}
           INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,sequence,source,
-          visit_id,session_id,visitor_id,user_id,properties_json,node_count,payload_bytes)
+          visit_id,session_id,visitor_id,user_id,properties_json,node_count,payload_bytes${withProof ? ",ordinary_replay_proof" : ""})
           SELECT ?,i.eid,(SELECT id FROM event_names WHERE owner_scope=i.owner AND name=i.name),
-          i.t,i.received,i.seq,i.source,i.visit,i.session,i.visitor,i.uid,i.p,i.nodes,i.bytes
+          i.t,i.received,i.seq,i.source,i.visit,i.session,i.visitor,i.uid,i.p,i.nodes,i.bytes${withProof ? ", " + proofValue : ""}
           FROM incoming i WHERE 1 ON CONFLICT(site_pk,event_id) DO NOTHING`,
         bindings: [...bindings, sitePk],
         tag: "ingest.m3.insert",

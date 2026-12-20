@@ -40,6 +40,8 @@ export interface SiteSettingsConfig extends Omit<
   ingestPathRules?: SiteSettingsJsonValue;
   /** Explicit owner opt-in to the precompiled page URL hook. */
   pageUrlHookEnabled?: boolean;
+  /** Bounded ordinary-event projection used only by trusted /submit. */
+  ingestEventRules?: SiteSettingsJsonValue;
   /** Tracker feature selection; absent means the v6-compatible default. */
   trackerFeatures?: TrackerFeatureSettings;
 }
@@ -290,6 +292,9 @@ export function normalizeSiteTrackingConfig(
     ...settings,
     ...(source.blockingRules !== undefined
       ? { blockingRules: source.blockingRules as SiteSettingsJsonValue }
+      : {}),
+    ...(source.ingestEventRules !== undefined
+      ? { ingestEventRules: source.ingestEventRules as SiteSettingsJsonValue }
       : {}),
     ...(source.ingestPathRules !== undefined
       ? { ingestPathRules: source.ingestPathRules as SiteSettingsJsonValue }

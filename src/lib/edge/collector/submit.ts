@@ -5,9 +5,16 @@ import {
   collectNoContent,
   collectRequestPolicy,
   prepareCollectForward,
+  type PreparedCollectForward,
 } from "@/lib/edge/collector/collect";
 import { expandCustomEventData } from "@/lib/edge/ingest/custom-event-json";
 import { resolveTrustedClientTimestamp } from "@/lib/edge/ingest/normalize";
+import {
+  createOrdinaryReplayProver,
+  type OrdinaryReplayAdmission,
+  prepareOrdinaryReplayBatch,
+} from "@/lib/edge/ingest/processing/replay-proof";
+import type { M3EventRecord } from "@/lib/edge/ingest/v2/writers/event-writer";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
 import { normalizeSiteSettingsKey } from "@/lib/edge/sites/settings-store";
 import type {
@@ -21,6 +28,7 @@ import { clampString, coerceString, deriveEuVisitorId } from "@/lib/edge/utils";
 import {
   COLLECT_BATCH_LIMITS,
   type CollectBatchV1,
+  type CollectProperties,
   type CollectPublicError,
   type CollectPublicIssue,
   type CollectRecordV1,
@@ -29,8 +37,12 @@ import {
 import { COMMERCE_PATH } from "@/lib/events/commerce-bridge";
 import { CUSTOM_DOM_PATH } from "@/lib/events/custom-dom";
 import { DATA_LAYER_PATH } from "@/lib/events/data-layer";
-import { type EventEnvelopeV1, jsonNodeCount } from "@/lib/events/protocol";
-import { resolveEventName } from "@/lib/events/registry";
+import {
+  canonicalEventPayload,
+  type EventEnvelopeV1,
+  jsonNodeCount,
+} from "@/lib/events/protocol";
+import { isReservedEventName, resolveEventName } from "@/lib/events/registry";
 import { parseStrictJsonObject } from "@/lib/events/strict-json";
 import { jsonResponse } from "@/lib/response";
 import { visitorDailySaltSecret } from "@/lib/secrets";
@@ -406,12 +418,27 @@ export async function handleSubmitRequest(
     );
   const stub = () => env.INGEST_DO.get(env.INGEST_DO.idFromName(siteId));
   const policy = collectRequestPolicy(env, siteId, logger);
-  for (const { record } of ordered) {
-    // The captured hostname is only trusted when the browser-asserted Origin
-    // agrees with it; a mismatch is dropped like any other private filter.
-    if (originHostname && originHostname !== record.context.hostname) {
+  type Ready = Extract<PreparedCollectForward, { forward: true }>;
+  type OrdinaryLinked = Extract<CollectRecordV1, { kind: "event" }> & {
+    identity: { kind: "visit"; visitId: string };
+  };
+  const eligible = (record: CollectRecordV1): record is OrdinaryLinked =>
+    record.kind === "event" &&
+    record.identity.kind === "visit" &&
+    !isReservedEventName(record.name) &&
+    !record.bridge;
+  const matchesOrigin = (record: CollectRecordV1) =>
+    !originHostname || originHostname === record.context.hostname;
+  const role = ordered.some(
+    ({ record }) => eligible(record) && matchesOrigin(record),
+  )
+    ? (await policy(siteId))?.ordinaryEventRules
+    : undefined;
+
+  async function prepare(record: CollectRecordV1) {
+    if (!matchesOrigin(record)) {
       logger?.warn("submit.filtered.origin_mismatch");
-      continue;
+      return;
     }
     if (
       record.kind === "event" &&
@@ -428,55 +455,177 @@ export async function handleSubmitRequest(
           (k) => k !== "hostname" && k !== "pathname",
         ))
     )
-      continue;
+      return;
+    const prepared = await prepareCollectForward(
+      request,
+      env,
+      toLegacyPayload(batch, record),
+      url,
+      trace,
+      logger,
+      SUBMIT_KINDS,
+      {
+        policyFor: policy,
+        diagnostics: "transport-only",
+        bridge: record.kind === "event" ? record.bridge : undefined,
+        attachedEvent:
+          record.kind === "event" && record.identity.kind === "visit",
+      },
+    );
+    return prepared.forward ? prepared : undefined;
+  }
+
+  async function deliver(record: CollectRecordV1, prepared: Ready) {
+    const standalone =
+      record.kind === "event" && record.identity.kind === "standalone";
+    const delivered = standalone
+      ? await stub().fetch("https://ingest.internal/events", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            siteId: prepared.siteId,
+            events: [
+              await standaloneEnvelope(
+                request,
+                env,
+                record,
+                prepared.envelope.client,
+                receivedAt,
+                trace.id,
+              ),
+            ],
+          }),
+        })
+      : await stub().fetch("https://ingest.internal/ingest", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(prepared.envelope),
+        });
+    if (!delivered.ok) logger?.warn("submit.downstream_unavailable");
+  }
+
+  // Older sites and independent record kinds preserve their original
+  // order, admission and D1-free ingress path.
+  if (role === undefined) {
+    for (const { record } of ordered) {
+      try {
+        const prepared = await prepare(record);
+        if (prepared) await deliver(record, prepared);
+      } catch {
+        logger?.warn("submit.private_processing_failed");
+      }
+    }
+    return collectNoContent(origin);
+  }
+
+  type Routed = {
+    record: CollectRecordV1;
+    prepared: Ready;
+    needsAdmission?: boolean;
+    admission?: OrdinaryReplayAdmission;
+  };
+  const ready: Routed[] = [];
+  let prove: ReturnType<typeof createOrdinaryReplayProver> | undefined;
+  const assignments: {
+    routed: Routed;
+    prepared: M3EventRecord;
+    proof: string;
+  }[] = [];
+  for (const { record } of ordered) {
     try {
-      const payload = toLegacyPayload(batch, record);
-      const prepared = await prepareCollectForward(
-        request,
-        env,
-        payload,
-        url,
-        trace,
-        logger,
-        SUBMIT_KINDS,
-        {
-          policyFor: policy,
-          diagnostics: "transport-only",
-          bridge: record.kind === "event" ? record.bridge : undefined,
-          attachedEvent:
-            record.kind === "event" && record.identity.kind === "visit",
-        },
+      const prepared = await prepare(record);
+      if (!prepared) continue;
+      if (!eligible(record)) {
+        ready.push({ record, prepared });
+        continue;
+      }
+      if (!role) continue; // invalid configured rule cannot re-emit accepted input
+      const client = prepared.envelope.client;
+      const original = client.eventData;
+      if (
+        !client.eventName ||
+        isReservedEventName(client.eventName) ||
+        !original ||
+        typeof original !== "object" ||
+        Array.isArray(original)
+      )
+        continue;
+      const approved = original as CollectProperties;
+      const projection = role.project(client.eventName, approved);
+      if (
+        !projection ||
+        isReservedEventName(projection.name) ||
+        !expandCustomEventData(projection.properties).ok
+      )
+        continue;
+
+      const marker = await (
+        await (prove ??= createOrdinaryReplayProver(env, siteId))
+      )({
+        recordId: record.recordId,
+        visitId: record.identity.visitId,
+        occurredAt: record.occurredAt,
+        name: client.eventName,
+        properties: approved,
+      });
+      const payload = canonicalEventPayload(
+        JSON.stringify(projection.properties),
       );
-      if (!prepared.forward) continue;
-      const standalone =
-        record.kind === "event" && record.identity.kind === "standalone";
-      const delivered = standalone
-        ? await stub().fetch("https://ingest.internal/events", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              siteId: prepared.siteId,
-              events: [
-                await standaloneEnvelope(
-                  request,
-                  env,
-                  record,
-                  prepared.envelope.client,
-                  receivedAt,
-                  trace.id,
-                ),
-              ],
-            }),
-          })
-        : await stub().fetch("https://ingest.internal/ingest", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(prepared.envelope),
-          });
-      if (!delivered.ok) logger?.warn("submit.downstream_unavailable");
+      const fact: M3EventRecord = {
+        eventId: record.recordId,
+        eventName: projection.name,
+        systemId: null,
+        eventDataJson: payload.json,
+        nodeCount: payload.nodeCount,
+        payloadBytes: payload.payloadBytes,
+        occurredAt: resolveTrustedClientTimestamp(
+          record.occurredAt,
+          prepared.envelope.request.receivedAt,
+        ),
+        receivedAt: prepared.envelope.request.receivedAt,
+        sequence: null,
+        source: "browser",
+        visitId: record.identity.visitId,
+        sessionId: null,
+        visitorId: null,
+        userId: null,
+      };
+      Object.assign(client, {
+        eventName: projection.name,
+        eventData: projection.properties,
+      });
+      prepared.envelope.request.body = JSON.stringify(client);
+      const routed = { record, prepared, needsAdmission: true };
+      ready.push(routed);
+      assignments.push({ routed, prepared: fact, proof: marker });
     } catch {
-      // This is after the public boundary. Do not turn a private failure
-      // into a public status or stop independent records in this batch.
+      logger?.warn("submit.private_processing_failed");
+    }
+  }
+  try {
+    const decisions = await prepareOrdinaryReplayBatch(
+      env,
+      siteId,
+      assignments,
+    );
+    for (const [index, decision] of decisions.entries()) {
+      const target = assignments[index]!.routed;
+      if (decision.kind === "append") target.admission = decision.admission;
+      else if (decision.kind !== "replay")
+        logger?.warn("submit.ordinary_replay_" + decision.kind);
+    }
+  } catch {
+    // Without a trusted lookup, don't admit candidate mapped facts. The
+    // lifecycle, other namespaces and legacy routes are not affected.
+    logger?.warn("submit.ordinary_replay_lookup_failed");
+  }
+  for (const item of ready) {
+    if (item.needsAdmission && !item.admission) continue;
+    try {
+      if (item.admission)
+        item.prepared.envelope.ordinaryReplay = item.admission;
+      await deliver(item.record, item.prepared);
+    } catch {
       logger?.warn("submit.private_processing_failed");
     }
   }

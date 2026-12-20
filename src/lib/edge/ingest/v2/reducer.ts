@@ -647,6 +647,9 @@ export function applyCoreLine(
           seq: line.s,
           waitingForVisit: false,
           presenceLeave: r.eventName === WS_PRESENCE_LEAVE_EVENT,
+          ...(r.ordinaryReplayProof
+            ? { ordinaryReplayProof: r.ordinaryReplayProof }
+            : {}),
           ...(r.systemId === null ? {} : { system: true as const }),
         });
         if (

@@ -1,10 +1,28 @@
-import { api, capture, live, off, S, settle } from "../kernel";
+import {
+  api,
+  approvedTargetPath,
+  capture,
+  hasUrlHook,
+  live,
+  off,
+  S,
+  settle,
+} from "../kernel";
 import type { RuntimeConfig } from "../config";
 import { listen } from "./listen";
 import "./observation";
 
 declare const cfg: RuntimeConfig;
+declare const IF_TARGET_URL_HOOK: boolean;
 const policy = cfg.fileDownloads!;
+const pathExcluded = (pathname: string) =>
+  policy.excludedPaths.some(
+    (p) => pathname === p || (p.endsWith("/") && pathname.startsWith(p)),
+  );
+const safeExtension = (pathname: string) => {
+  const suffix = /\.([a-z0-9]{1,12})$/i.exec(pathname)?.[1].toLowerCase();
+  return suffix && policy.extensions.includes(suffix) ? suffix : undefined;
+};
 const permitted = () =>
   S.mode_ === "active" &&
   !off("fileDownloads") &&
@@ -66,17 +84,10 @@ listen("click", "fileDownloads", (event) => {
   const host = anchor.hostname;
   const external = host !== location.hostname;
   const pathname = anchor.pathname;
-  if (
-    policy.excludedPaths.some(
-      (p) => pathname === p || (p.endsWith("/") && pathname.startsWith(p)),
-    )
-  )
-    return;
+  if (pathExcluded(pathname)) return;
   const approved = !external && policy.allowedPaths.includes(pathname);
   if (!external && policy.allowedPaths.length && !approved && !fileKey) return;
-  const suffix = /\.([a-z0-9]{1,12})$/i.exec(pathname)?.[1].toLowerCase();
-  const extension =
-    suffix && policy.extensions.includes(suffix) ? suffix : undefined;
+  const extension = safeExtension(pathname);
   if (method === "link" && !extension && !fileKey) return;
   const properties: Record<string, string | boolean> = {
     host,
@@ -85,6 +96,33 @@ listen("click", "fileDownloads", (event) => {
   };
   if (extension) properties.extension = extension;
   if (fileKey) properties.fileKey = fileKey;
-  else if (approved) properties.path = pathname;
+  else if (approved) {
+    // File keys and external targets never disclose a pathname to the hook.
+    // A configured path can change only to another allowed path of the same
+    // approved extension; classifying a different file is not a rewrite.
+    if (
+      IF_TARGET_URL_HOOK &&
+      (!event.isTrusted ||
+        anchor.origin !== location.origin ||
+        anchor.username ||
+        anchor.password) &&
+      hasUrlHook()
+    )
+      return;
+    const path = IF_TARGET_URL_HOOK
+      ? approvedTargetPath!(anchor.origin, pathname, "download")
+      : hasUrlHook()
+        ? undefined
+        : pathname;
+    if (
+      !path ||
+      (IF_TARGET_URL_HOOK &&
+        (!policy.allowedPaths.includes(path) ||
+          pathExcluded(path) ||
+          safeExtension(path) !== extension))
+    )
+      return;
+    properties.path = path;
+  }
   report(properties);
 });

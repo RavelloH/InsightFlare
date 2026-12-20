@@ -2141,6 +2141,23 @@ siteSettings:
     previewHint: "範例不會上傳。預覽只檢查路徑規則，其他收集規則照常生效。"
     save: "儲存別名"
     saving: "正在儲存別名"
+  ordinaryEvents:
+    title: "一般事件對應"
+    description: "依精確名稱重新命名一般事件，只保留你允許的屬性值。既有紀錄不變。"
+    scope: "僅適用於透過 /submit 回報且關聯至造訪的 v7 新事件。獨立事件、舊版 /collect、受信任 API 事件及其權限均不受影響。"
+    destination: "在此入口直接使用對應後的目標名稱回報，不會收錄。請使用來源名稱。"
+    rules: "對應規則"
+    hint: "每行一條：來源名稱 | 目標名稱 | 屬性: 新屬性 (值=新值)。多個屬性以 | 分隔。留空可停用，不影響已接收的事件。請只使用可公開的名稱和值。"
+    invalid: "請檢查名稱、屬性和值。規則不得有重名、串聯、保留名稱，也不得與電子商務、Data Layer 或自訂 DOM 的對應衝突。"
+    sampleName: "範例事件名稱"
+    sampleProperties: "範例屬性（JSON 物件）"
+    preview: "預覽"
+    previewUnavailable: "修正規則後即可預覽。"
+    previewDropped: "不會收錄：此名稱是對應的目標名稱。"
+    invalidSample: "請輸入精確的事件名稱及 JSON 物件。"
+    previewHint: "範例僅在此頁面使用，不會傳送。此處只預覽對應，收集與隱私權規則仍然生效。"
+    save: "儲存事件對應"
+    saving: "正在儲存事件對應"
   plugins:
     downloadFields:
       extensions: "副檔名"

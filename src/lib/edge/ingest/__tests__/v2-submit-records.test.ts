@@ -2,6 +2,10 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it, vi } from "vitest";
 
+import {
+  createMigratedDatabase,
+  loadMigrations,
+} from "@/../scripts/schema/database";
 import { createDatabaseRuntime } from "@/lib/db";
 import { issueCollectToken } from "@/lib/edge/auth/collect-token";
 import { handleSubmitRequest } from "@/lib/edge/collector/submit";
@@ -9,11 +13,19 @@ import {
   compileIngestPathRules,
   prepareIngestPath,
 } from "@/lib/edge/ingest/processing/path-rules";
+import {
+  prepareOrdinaryReplayBatch,
+  proveOrdinaryReplayInput,
+} from "@/lib/edge/ingest/processing/replay-proof";
 import { LogDoEngine, type LogDoHost } from "@/lib/edge/ingest/v2/engine";
 import {
   initializeWalMeta,
   initializeWalSchema,
 } from "@/lib/edge/ingest/v2/wal";
+import {
+  type M3EventRecord,
+  M3EventWriter,
+} from "@/lib/edge/ingest/v2/writers/event-writer";
 import type { Env } from "@/lib/edge/types";
 import type { EventEnvelopeV1 } from "@/lib/events/protocol";
 
@@ -54,15 +66,27 @@ const pv = (visitId: string, at = now, source = "submit") =>
     at,
     source,
   );
-function fixture() {
+function fixture(realtime = false, migrated = false) {
+  const socketSend = vi.fn<(message: string) => void>();
+  const socket = {
+    readyState: 1,
+    send: socketSend,
+    close: vi.fn(),
+    deserializeAttachment: () => ({
+      version: 2,
+      userId: "viewer",
+      connectedAtMs: now,
+      leaseUntilMs: Number.MAX_SAFE_INTEGER,
+    }),
+  } as unknown as WebSocket;
   const storage = new DurableSqlHarness();
   initializeWalSchema(storage);
   initializeWalMeta(storage);
-  const d1 = new D1Harness();
-  d1.db.exec(readFileSync("docs/schema.sql", "utf8"));
+  const d1 = new D1Harness(migrated ? createMigratedDatabase() : undefined);
+  if (!migrated) d1.db.exec(readFileSync("docs/schema.sql", "utf8"));
   d1.db.exec("INSERT INTO site_identities(site_pk,site_id) VALUES (1,'site')");
   const db = createDatabaseRuntime(d1 as unknown as D1Database);
-  const writeDataPoint = vi.fn();
+  const writeDataPoint = vi.fn<(point: { blobs?: string[] }) => void>();
   const env = {
     DAILY_SALT_SECRET: "test-secret",
     SESSION_WINDOW_MINUTES: "30",
@@ -82,7 +106,7 @@ function fixture() {
     abort: vi.fn(),
     report: vi.fn(),
     resolveDatabase: vi.fn(async () => ({ db, sitePk: 1 })),
-    sockets: () => [],
+    sockets: () => (realtime ? [socket] : []),
   };
   let engine = new LogDoEngine(host);
   return {
@@ -93,6 +117,8 @@ function fixture() {
       engine = new LogDoEngine(host);
     },
     report: host.report,
+    writeDataPoint,
+    socketSend,
     env,
     d1,
     state: () => engine.storageEngine.state,
@@ -118,6 +144,206 @@ const perf = (
 ) => request({ kind: "performance", visitId, revision, performance }, at);
 
 describe("submit records in the LogDO engine", () => {
+  it("retains an opaque approved-input proof across rules, checkpoint and D1, and never repeats effects", async () => {
+    const f = fixture(true);
+    try {
+      await f.engine.ingest(pv("linked"));
+      const input = {
+        recordId: "proof-event",
+        visitId: "linked",
+        name: "original_event",
+        occurredAt: now,
+        properties: { plan: "docs", code: 1 },
+      };
+      const original = await proveOrdinaryReplayInput(f.env, "site", input);
+      expect(
+        await proveOrdinaryReplayInput(f.env, "site", {
+          ...input,
+          properties: { code: 1, plan: "docs" },
+        }),
+      ).toBe(original);
+      const changed = await proveOrdinaryReplayInput(f.env, "site", {
+        ...input,
+        properties: { plan: "other", code: 1 },
+      });
+      expect(changed).not.toBe(original);
+      expect(
+        await proveOrdinaryReplayInput(f.env, "site", {
+          ...input,
+          visitId: "elsewhere",
+        }),
+      ).not.toBe(original);
+      const prepared = (name: string): M3EventRecord => ({
+        eventId: input.recordId,
+        eventName: name,
+        systemId: null,
+        eventDataJson: '{"group":"public"}',
+        nodeCount: 2,
+        payloadBytes: 18,
+        occurredAt: now,
+        receivedAt: now,
+        sequence: null,
+        source: "browser",
+        visitId: input.visitId,
+        sessionId: null,
+        visitorId: null,
+        userId: null,
+      });
+      const first = prepared("alias_one"),
+        edited = prepared("alias_two");
+      const decide = (event: M3EventRecord, proof: string, siteId = "site") =>
+        prepareOrdinaryReplayBatch(f.env, siteId, [{ proof, prepared: event }]);
+      const deliver = async (
+        event: M3EventRecord,
+        ordinaryReplay: { proof: string; checkedAt: number },
+      ) => {
+        const incoming = request({
+          kind: "custom_event",
+          eventId: event.eventId,
+          eventName: event.eventName,
+          eventData: JSON.parse(event.eventDataJson),
+          visitId: event.visitId,
+        });
+        const envelope = (await incoming.json()) as object;
+        return f.engine.ingest(
+          new Request(incoming.url, {
+            method: "POST",
+            body: JSON.stringify({ ...envelope, ordinaryReplay }),
+          }),
+        );
+      };
+      const effects = () =>
+        f.writeDataPoint.mock.calls.flatMap(([row]) =>
+          row?.blobs?.[1] === input.recordId ? [row.blobs[0]] : [],
+        );
+      const [firstDecision] = await decide(first, original);
+      if (firstDecision.kind !== "append")
+        throw Error("missing fresh decision");
+      expect((await deliver(first, firstDecision.admission)).status).toBe(202);
+      expect(effects()).toEqual(["alias_one"]);
+      const [hot] = await decide(edited, original);
+      if (hot.kind !== "append")
+        throw Error(
+          "hot facts should be protected by the serialized DO before D1",
+        );
+      expect((await deliver(edited, hot.admission)).status).toBe(202);
+      expect(
+        await (
+          await deliver(first, { ...hot.admission, proof: changed })
+        ).text(),
+      ).toBe("ignored:replay_conflict");
+      expect(effects()).toEqual(["alias_one"]);
+      await f.engine.forceFlush();
+      const persisted = f.d1.db.prepare(
+        "SELECT n.name,e.properties_json,length(e.ordinary_replay_proof) AS proofBytes FROM events e JOIN event_names n ON n.id=e.event_name_id WHERE e.site_pk=1 AND e.event_id=?",
+      );
+      const expected = {
+        name: "alias_one",
+        properties_json: '{"group":"public"}',
+        proofBytes: 32,
+      };
+      expect(persisted.all(input.recordId)).toEqual([expected]);
+
+      // Standard migrations never manufacture a witness for older data.
+      f.d1.db.exec(
+        "INSERT INTO event_names(id,site_pk,name) VALUES(700,1,'old_event');",
+      );
+      f.d1.db
+        .prepare(
+          "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,properties_json,node_count,payload_bytes) VALUES(1,'historic',700,?,?,'browser','linked','{}',1,2)",
+        )
+        .run(now, now);
+      expect(
+        await decide(
+          {
+            ...first,
+            eventId: "historic",
+            eventName: "old_event",
+            eventDataJson: "{}",
+          },
+          original,
+        ),
+      ).toEqual([{ kind: "replay" }]);
+      expect(
+        await decide({ ...edited, eventId: "historic" }, original),
+      ).toEqual([{ kind: "unverifiable" }]);
+
+      f.setTime(now + 31 * 60_000);
+      await f.engine.alarm();
+      f.engine.storageEngine.checkpoint();
+      f.restart();
+      expect(f.state().events.has(input.recordId)).toBe(false);
+      expect(await decide(edited, original)).toEqual([{ kind: "replay" }]);
+      expect(await decide(prepared(input.name), original)).toEqual([
+        { kind: "replay" },
+      ]); // rule removed
+      expect(await decide(first, changed)).toEqual([{ kind: "conflict" }]);
+      expect(effects()).toEqual(["alias_one"]);
+      expect(persisted.all(input.recordId)).toEqual([expected]);
+
+      // Same transport ID at a different site is independent, including the
+      // canonical proof and one bounded D1 lookup for a 20-ID request.
+      f.d1.db.exec(
+        "INSERT INTO site_identities(site_pk,site_id) VALUES(2,'second')",
+      );
+      const peer = await proveOrdinaryReplayInput(f.env, "second", input);
+      expect(peer).not.toBe(original);
+      const reads = vi.spyOn(f.d1, "prepare");
+      const decisions = await prepareOrdinaryReplayBatch(
+        f.env,
+        "second",
+        Array.from({ length: 20 }, (_, i) => ({
+          prepared: {
+            ...first,
+            eventId: i === 0 ? first.eventId : "unused-" + i,
+          },
+          proof: peer,
+        })),
+      );
+      expect(decisions).toHaveLength(20);
+      expect(decisions.every((d) => d.kind === "append")).toBe(true);
+      expect(reads).toHaveBeenCalledTimes(1);
+      reads.mockRestore();
+
+      // Existing writer stays inside the site's D1 per-statement bind limit.
+      const plan = new M3EventWriter().planBatch(
+        Array.from({ length: 7 }, (_, i) => ({
+          ...first,
+          eventId: "group-" + i,
+          ordinaryReplayProof: peer,
+        })),
+        { sitePk: 2 },
+      );
+      expect(Math.max(...plan.map((s) => s.bindings?.length ?? 0))).toBe(100);
+      const writerDb = createDatabaseRuntime(f.d1 as unknown as D1Database);
+      await writerDb.batch(plan);
+      expect(
+        f.d1.db
+          .prepare(
+            "SELECT count(*) AS n FROM events WHERE site_pk=2 AND length(ordinary_replay_proof)=32",
+          )
+          .get(),
+      ).toEqual({ n: 7 });
+
+      const stale = await deliver(
+        { ...first, eventId: "stale" },
+        {
+          proof: original,
+          checkedAt: now,
+        },
+      );
+      expect(await stale.text()).toBe("ignored:replay_admission_expired");
+      expect(f.state().events.has("stale")).toBe(false);
+      expect(effects()).toEqual(["alias_one"]);
+      expect(
+        f.socketSend.mock.calls.filter(([msg]) =>
+          msg.includes('"proof-event"'),
+        ),
+      ).toHaveLength(1);
+    } finally {
+      f.close();
+    }
+  });
   it("normalizes first acceptance through /submit and preserves fact identity across rule edits, WAL recovery and D1 flush", async () => {
     const f = fixture();
     try {
@@ -288,6 +514,280 @@ describe("submit records in the LogDO engine", () => {
         ),
       ]);
       expect(visit(f, "future")?.status).toBe("open");
+    } finally {
+      f.close();
+    }
+  });
+
+  it("adds optional proof storage without rewriting a historical ordinary event during migration", () => {
+    const db = new D1Harness();
+    try {
+      const migrations = loadMigrations();
+      const last = migrations.at(-1);
+      expect(last?.file).toBe("0069_ordinary_event_replay_proof_research.sql");
+      for (const migration of migrations.slice(0, -1))
+        db.db.exec(migration.sql);
+      db.db.exec(
+        "INSERT INTO site_identities(site_pk,site_id) VALUES (1, 'pre-migration')",
+      );
+      db.db.exec(
+        "INSERT INTO event_names(id,site_pk,name) VALUES (775,1,'legacy_fixture')",
+      );
+      db.db.exec(
+        "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,properties_json,node_count,payload_bytes) VALUES (1,'held',775,1,1,'unknown','{}',1,2)",
+      );
+      db.db.exec(last!.sql);
+      expect(
+        db.db
+          .prepare(
+            "SELECT site_pk,event_id,event_name_id,properties_json,ordinary_replay_proof FROM events",
+          )
+          .all(),
+      ).toEqual([
+        {
+          site_pk: 1,
+          event_id: "held",
+          event_name_id: 775,
+          properties_json: "{}",
+          ordinary_replay_proof: null,
+        },
+      ]);
+      expect(db.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("projects opt-in linked ordinary input once through real /submit, WAL and D1, including changed and removed rules", async () => {
+    const f = fixture(true, true);
+    const query = (sql: string) =>
+      sql.includes("AS replay_input_proof") &&
+      sql.includes(
+        "WHERE e.site_pk=(SELECT site_pk FROM site_identities WHERE site_id=?)",
+      );
+    try {
+      const prepare = f.d1.prepare.bind(f.d1);
+      let unavailable = false;
+      let proofReads = 0;
+      const statements = vi.spyOn(f.d1, "prepare").mockImplementation((sql) => {
+        if (query(sql)) {
+          ++proofReads;
+          if (unavailable) throw new Error("test db temporarily unavailable");
+        }
+        return prepare(sql);
+      });
+      let rules: object | undefined;
+      let blockedPaths: string[] = [];
+      const logical = "ordinary-visit";
+      const forwarded: string[] = [];
+      const env = {
+        ...f.env,
+        SITE_SETTINGS_KV: {
+          get: async () =>
+            JSON.stringify({
+              siteDomain: "example.com",
+              trackingStrength: "strong",
+              botProtectionEnabled: false,
+              ingestEventRules: rules,
+              pathBlacklist: blockedPaths,
+            }),
+        },
+        INGEST_DO: {
+          idFromName: (id: string) => id,
+          get: () => ({
+            fetch: (url: string, init: RequestInit) => {
+              forwarded.push(String(init.body));
+              return f.engine.ingest(new Request(url, init));
+            },
+          }),
+        },
+      } as unknown as Env;
+      const ip = "203.0.113.5";
+      const collectToken = await issueCollectToken({ env, siteId: "site", ip });
+      const send = async (records: Record<string, unknown>[]) => {
+        forwarded.length = 0;
+        const request = new Request("https://collector.example/submit", {
+          method: "POST",
+          headers: { origin: "https://example.com", "cf-connecting-ip": ip },
+          body: JSON.stringify({
+            version: 1,
+            siteId: "site",
+            collectToken,
+            records,
+          }),
+        });
+        const response = await handleSubmitRequest(request, env);
+        expect(response.status).toBe(204);
+        expect(await response.text()).toBe("");
+      };
+      const page = (visitId: string) => ({
+        kind: "pageview",
+        recordId: "page-" + visitId,
+        occurredAt: Date.now(),
+        visitId,
+        startedAt: Date.now(),
+        navigation: "initial",
+        visitorId: "visitor",
+        context: { hostname: "example.com", pathname: "/form" },
+      });
+      const event = (
+        recordId: string,
+        name = "cta",
+        pathname = "/form",
+        plan = "pro",
+        occurredAt = now,
+        visitId = logical,
+      ) => ({
+        kind: "event",
+        recordId,
+        occurredAt,
+        name,
+        properties: { plan, text: "fixture-private-unlisted" },
+        identity: { kind: "visit", visitId },
+        context: { hostname: "example.com", pathname },
+      });
+      const setProjection = (to: string) => {
+        rules = {
+          rules: [
+            {
+              from: "cta",
+              to,
+              fields: [
+                {
+                  from: "plan",
+                  to: "tier",
+                  values: [
+                    { from: "pro", to: "public_paid" },
+                    { from: "free", to: "public_free" },
+                  ],
+                },
+              ],
+            },
+          ],
+        };
+      };
+      const fact = (id: string) =>
+        f.d1.db
+          .prepare(
+            "SELECT n.name,e.properties_json,length(e.ordinary_replay_proof) AS proofBytes FROM events e JOIN event_names n ON n.id=e.event_name_id WHERE e.site_pk=1 AND e.event_id=?",
+          )
+          .get(id);
+      const effects = (id: string) =>
+        f.writeDataPoint.mock.calls.flatMap(([row]) =>
+          row?.blobs?.[1] === id ? [row.blobs[0]] : [],
+        );
+      // Existing unconfigured site retains the ordinary event and skips the D1 preflight.
+      await send([page(logical), event("legacy-off", "cta_before_opt_in")]);
+      expect(proofReads).toBe(0);
+      await f.engine.forceFlush();
+      expect(fact("legacy-off")).toEqual({
+        name: "cta_before_opt_in",
+        properties_json: '{"plan":"pro","text":"fixture-private-unlisted"}',
+        proofBytes: null,
+      });
+
+      setProjection("cta_public");
+      blockedPaths = ["/private"];
+      const accepted = event("mapped-once");
+      await send([
+        accepted,
+        event("unknown-name", "unmatched"),
+        event("raw-blocked", "cta", "/private"),
+        event("unmatched-blocked", "unmatched", "/private"),
+        event("target-direct", "cta_public"),
+      ]);
+      expect(proofReads).toBe(1);
+      expect(forwarded).toHaveLength(2);
+      const mapped = forwarded.find((body) => body.includes("mapped-once"))!;
+      expect(mapped).toContain("public_paid");
+      expect(mapped).not.toMatch(/fixture-private-unlisted|"plan"|private/);
+      await f.engine.forceFlush();
+      expect(fact("mapped-once")).toEqual({
+        name: "cta_public",
+        properties_json: '{"tier":"public_paid"}',
+        proofBytes: 32,
+      });
+      expect(fact("unknown-name")).toEqual({
+        name: "unmatched",
+        properties_json: '{"plan":"pro","text":"fixture-private-unlisted"}',
+        proofBytes: 32,
+      });
+      for (const id of ["raw-blocked", "unmatched-blocked", "target-direct"])
+        expect(fact(id)).toBeUndefined();
+
+      setProjection("cta_second");
+      await send([accepted]);
+      expect(forwarded).toEqual([]);
+      await send([event("mapped-once", "cta", "/form", "free")]);
+      expect(proofReads).toBe(3);
+      expect(forwarded).toEqual([]);
+      f.setTime(now + 31 * 60_000);
+      await f.engine.alarm();
+      f.engine.storageEngine.checkpoint();
+      f.restart();
+      expect(f.state().events.has("mapped-once")).toBe(false);
+      await send([accepted]);
+      expect(proofReads).toBe(4);
+      expect(forwarded).toEqual([]);
+
+      blockedPaths = ["/form"];
+      await send([accepted, event("privacy-revoked", "unmatched")]);
+      expect(proofReads).toBe(4);
+      expect(forwarded).toEqual([]);
+      blockedPaths = [];
+      const nextLogical = "fresh-ordinary-visit";
+      await send([
+        page(nextLogical),
+        event("new-mapping", "cta", "/form", "free", Date.now(), nextLogical),
+      ]);
+      expect(proofReads).toBe(5);
+      await f.engine.forceFlush();
+      expect(fact("new-mapping")).toEqual({
+        name: "cta_second",
+        properties_json: '{"tier":"public_free"}',
+        proofBytes: 32,
+      });
+
+      rules = { rules: [] }; // off for new events, but preserve prior admission proof.
+      await send([
+        accepted,
+        event("after-disable", "cta", "/form", "free", Date.now(), nextLogical),
+      ]);
+      expect(proofReads).toBe(6);
+      expect(forwarded).toHaveLength(1);
+      await f.engine.forceFlush();
+      expect(fact("after-disable")).toEqual({
+        name: "cta",
+        properties_json: '{"plan":"free","text":"fixture-private-unlisted"}',
+        proofBytes: 32,
+      });
+      expect(effects("mapped-once")).toEqual(["cta_public"]);
+      expect(
+        f.socketSend.mock.calls.filter(([msg]) => msg.includes("mapped-once")),
+      ).toHaveLength(1);
+
+      setProjection("cta_second");
+      await send(
+        Array.from({ length: 20 }, (_, i) =>
+          event("budget-" + i, "cta", "/form", "pro", Date.now(), nextLogical),
+        ),
+      );
+      expect(proofReads).toBe(7);
+      const last = statements.mock.calls
+        .filter(([sql]) => query(sql))
+        .at(-1)?.[0];
+      expect(last?.match(/\?/g)).toHaveLength(21);
+      expect(forwarded).toHaveLength(20);
+
+      unavailable = true;
+      await send([
+        page("independent-after-failure"),
+        event("unavailable", "cta", "/form", "pro", Date.now(), nextLogical),
+      ]);
+      expect(proofReads).toBe(8);
+      expect(forwarded).toHaveLength(1);
+      expect(forwarded[0]).toContain("independent-after-failure");
+      expect(f.state().events.has("unavailable")).toBe(false);
     } finally {
       f.close();
     }

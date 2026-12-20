@@ -18,6 +18,7 @@ import {
   TRACKER_FEATURES,
   TRACKER_MODULES,
   type TrackerFeature,
+  URL_TARGET_CONSUMERS,
 } from "../src/tracker/next/config";
 import { createScriptLogger } from "./shared/logger";
 
@@ -246,47 +247,58 @@ async function build() {
   const raw = splitBundle(bundle.outputFiles[0].text);
   const nameCache: Record<string, unknown> = {};
   const fragments = {} as Record<Fragment, string>;
-  for (const [i, name] of TRACKER_MODULES.entries()) {
-    const result = await minify(raw[i], {
+  async function compile(
+    name: Fragment,
+    allowPage = false,
+    allowTarget = false,
+    cache = nameCache,
+  ) {
+    const result = await minify(raw[TRACKER_MODULES.indexOf(name)], {
       ecma: 2020,
       module: false,
       compress: {
         passes: 3,
         toplevel: false,
         unsafe_arrows: true,
-        global_defs: { IF_PAGE_URL_HOOK: false },
+        global_defs: {
+          IF_PAGE_URL_HOOK: allowPage,
+          IF_TARGET_URL_HOOK: allowTarget,
+        },
       },
       mangle: { toplevel: true, reserved: ["cfg"] },
-      nameCache,
+      nameCache: cache,
       format: { comments: false },
     });
     if (!result.code) throw Error(`terser failed: ${name}`);
-    fragments[name] = result.code;
+    if (/IF_(?:PAGE|TARGET)_URL_HOOK/.test(result.code))
+      throw Error(`unresolved URL hook build constant in ${name}`);
+    return result.code;
   }
-  // Compile both kernels against the same other fragments and global name
-  // allocation. Only the explicitly selected build contains the URL hook.
-  const enhanced = await minify(raw[0], {
-    ecma: 2020,
-    module: false,
-    compress: {
-      passes: 3,
-      toplevel: false,
-      unsafe_arrows: true,
-      global_defs: { IF_PAGE_URL_HOOK: true },
-    },
-    mangle: { toplevel: true, reserved: ["cfg"] },
-    nameCache: structuredClone(nameCache),
-    format: { comments: false },
-  });
-  if (!enhanced.code) throw Error("terser failed: kernelUrlHook");
-  if (
-    fragments.kernel.includes("IF_PAGE_URL_HOOK") ||
-    enhanced.code.includes("IF_PAGE_URL_HOOK")
-  )
-    throw Error("unresolved build constant in tracker kernel");
+  for (const name of TRACKER_MODULES) fragments[name] = await compile(name);
   checkFragments(fragments);
-  checkFragments({ ...fragments, kernel: enhanced.code });
-  const variants = { ...fragments, kernelUrlHook: enhanced.code };
+
+  // Reuse the base scope's exported short names. A page-only build pays no
+  // target hook glue, and only selected target consumers get their variant.
+  const kernelUrlHook = await compile(
+    "kernel",
+    true,
+    false,
+    structuredClone(nameCache),
+  );
+  checkFragments({ ...fragments, kernel: kernelUrlHook });
+  const targetCache = structuredClone(nameCache);
+  const kernelUrlTargets = await compile("kernel", true, true, targetCache);
+  const targets = {} as Record<(typeof URL_TARGET_CONSUMERS)[number], string>;
+  const variants: Record<string, string> = {
+    ...fragments,
+    kernelUrlHook,
+    kernelUrlTargets,
+  };
+  for (const name of URL_TARGET_CONSUMERS) {
+    targets[name] = await compile(name, true, true, targetCache);
+    variants[name + "UrlHook"] = targets[name];
+  }
+  checkFragments({ ...fragments, ...targets, kernel: kernelUrlTargets });
 
   const wrapper = assembleTracker(fragments, [], {
     site: "",

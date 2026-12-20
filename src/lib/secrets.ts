@@ -11,6 +11,7 @@ export const SECRET_PURPOSES = {
     "insightflare:analytics-engine-secret-encryption:v1",
   legacyBotAnalyticsSecretEncryption:
     "insightflare:bot-analytics-secret-encryption:v1",
+  ordinaryReplayProof: "insightflare:ordinary-event-replay-proof:v1",
   collectTokenSigning: "insightflare:collect-token-signing:v1",
   teamInviteTokenEncryption: "insightflare:team-invite-token-encryption:v1",
 } as const;
@@ -127,5 +128,15 @@ export async function collectTokenSigningSecret(
   const root = rootSecret(source);
   return root
     ? cachedDerivedSecret(root, SECRET_PURPOSES.collectTokenSigning)
+    : null;
+}
+
+/** Separate purpose: this value never signs or validates access tokens. */
+export async function ordinaryEventReplaySecret(
+  source: SecretSource,
+): Promise<string | null> {
+  const root = rootSecret(source);
+  return root
+    ? cachedDerivedSecret(root, SECRET_PURPOSES.ordinaryReplayProof)
     : null;
 }

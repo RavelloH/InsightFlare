@@ -319,6 +319,9 @@ CREATE TABLE "events" (
   purchase_amount_minor_gen INTEGER GENERATED ALWAYS AS
     (CASE WHEN event_name_id = -1 AND json_type(properties_json, '$.amountMinor') = 'integer'
       THEN json_extract(properties_json, '$.amountMinor') END) VIRTUAL,
+  ordinary_replay_proof BLOB
+  CHECK (ordinary_replay_proof IS NULL OR
+    (typeof(ordinary_replay_proof) = 'blob' AND length(ordinary_replay_proof) = 32)),
   UNIQUE (site_pk, event_id),
   FOREIGN KEY (name_owner_scope, event_name_id) REFERENCES event_names(owner_scope, id),
   CHECK (visit_id IS NULL OR (session_id IS NULL AND visitor_id IS NULL AND user_id IS NULL))
@@ -915,4 +918,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0065_seed_tracker_expansion_batch1.sql'),
   ('0066_seed_tracker_expansion_batch2.sql'),
   ('0067_seed_tracker_expansion_batch3.sql'),
-  ('0068_seed_tracker_supplemental_observations.sql');
+  ('0068_seed_tracker_supplemental_observations.sql'),
+  ('0069_ordinary_event_replay_proof_research.sql');

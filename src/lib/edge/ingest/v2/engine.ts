@@ -2,6 +2,10 @@ import type { DatabaseRuntime } from "@/lib/db";
 import { ACTIVE_NOW_WINDOW_MS } from "@/lib/edge/ingest/constants";
 import { jsonResponse } from "@/lib/edge/ingest/normalize";
 import {
+  isOrdinaryReplayProof,
+  ORDINARY_REPLAY_NEGATIVE_MAX_AGE_MS,
+} from "@/lib/edge/ingest/processing/replay-proof";
+import {
   pushInitialRealtimeSnapshotFromSource,
   snapshotQueryParams,
 } from "@/lib/edge/ingest/realtime";
@@ -21,7 +25,7 @@ import {
   isEventEnvelopeV1,
   SERVER_EVENT_LIMITS,
 } from "@/lib/events/protocol";
-import { resolveEventName } from "@/lib/events/registry";
+import { isReservedEventName, resolveEventName } from "@/lib/events/registry";
 import type { RealtimeSnapshotProtocol } from "@/lib/realtime/snapshot-codec";
 
 import { handleLogDoDiagnostic, readLogDoDiagnostic } from "./diagnostic";
@@ -61,6 +65,7 @@ function browserEvent(
     eventName: string;
     eventDataJson: string;
     traceId?: string;
+    ordinaryReplayProof?: string;
     occurredAt: number;
     receivedAt: number;
   },
@@ -90,6 +95,9 @@ function browserEvent(
       siteId: event.siteId,
       eventId: event.eventId,
       eventName: resolution.definition?.name ?? event.eventName,
+      ...(event.ordinaryReplayProof
+        ? { ordinaryReplayProof: event.ordinaryReplayProof }
+        : {}),
       eventDataJson: payload.json,
       nodeCount: payload.nodeCount,
       payloadBytes: payload.payloadBytes,
@@ -274,6 +282,19 @@ export class LogDoEngine {
     logger?.info("do.ingest.received");
     const siteId = clampString(coerceString(envelope.client?.siteId), 120);
     if (siteId && siteId !== this.host.siteId) return badRequest();
+    const proof = envelope.ordinaryReplay;
+    if (
+      proof &&
+      (envelope.trace?.source !== "submit" ||
+        envelope.client.kind !== "custom_event" ||
+        !envelope.client.visitId ||
+        !envelope.client.eventName ||
+        isReservedEventName(envelope.client.eventName) ||
+        !isOrdinaryReplayProof(proof.proof) ||
+        !Number.isSafeInteger(proof.checkedAt) ||
+        proof.checkedAt < 1)
+    )
+      return badRequest();
 
     // Normalization performs asynchronous identity derivation. Serialize
     // normalization and the synchronous append boundary, not network
@@ -343,6 +364,7 @@ export class LogDoEngine {
               visitId: record.visitId,
               eventId: record.eventId,
               eventName: record.eventName,
+              ordinaryReplayProof: proof?.proof,
               eventDataJson: record.eventDataJson,
               traceId: record.traceId,
               occurredAt: record.eventAt,
@@ -355,6 +377,7 @@ export class LogDoEngine {
         // means the event has no realtime context.
         input = browserEvent(t, {
           ...waiting,
+          ordinaryReplayProof: proof?.proof,
           traceId: envelope.trace?.id,
         });
       }
@@ -386,6 +409,43 @@ export class LogDoEngine {
               ? this.reconcile().then(response)
               : Promise.resolve(response()),
         };
+      }
+      if (proof && input.k === "ev") {
+        const prior = engine.state.events.get(input.r.eventId);
+        if (prior && prior.ordinaryReplayProof !== proof.proof) {
+          logger?.warn(
+            prior.ordinaryReplayProof
+              ? "do.ingest.ordinary_replay_conflict"
+              : "do.ingest.ordinary_replay_unverifiable",
+          );
+          return {
+            completion: this.reconcile().then(
+              () =>
+                new Response(
+                  prior.ordinaryReplayProof
+                    ? "ignored:replay_conflict"
+                    : "ignored:replay_unverifiable",
+                  { status: 202 },
+                ),
+            ),
+          };
+        }
+        // A stale negative from the Worker must never create new effects.
+        // Existing matching hot facts are already suppressed regardless.
+        const admissionNow = this.host.now();
+        const fresh = (at: number) =>
+          Number.isSafeInteger(at) &&
+          admissionNow >= at &&
+          admissionNow - at <= ORDINARY_REPLAY_NEGATIVE_MAX_AGE_MS;
+        if (
+          !prior &&
+          (!fresh(proof.checkedAt) || !fresh(envelope.request.receivedAt))
+        )
+          return {
+            completion: Promise.resolve(
+              new Response("ignored:replay_admission_expired", { status: 202 }),
+            ),
+          };
       }
       // These two duplicate classes have no business/state/effect changes.
       // Check before cold promotion or index mutation. Preserve the V1

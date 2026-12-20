@@ -1,4 +1,4 @@
-import { S, settle } from "../kernel";
+import { approvedTargetPath, hasUrlHook, S, settle } from "../kernel";
 import { listen } from "./listen";
 import "./observation";
 import type { RuntimeConfig } from "../config";
@@ -9,6 +9,7 @@ import {
   markedKey,
 } from "./linkActivation";
 declare const cfg: RuntimeConfig;
+declare const IF_TARGET_URL_HOOK: boolean;
 const p = cfg.internalLinks!;
 const feature = "internalLinks";
 let enter:
@@ -89,7 +90,7 @@ onActivation(listen, "internalLinks", (el, e) => {
       a.protocol !== "https:")
   )
     return;
-  if (
+  const downloadPath = (path: string) =>
     (
       cfg.fileDownloads?.extensions ?? [
         "pdf",
@@ -101,12 +102,21 @@ onActivation(listen, "internalLinks", (el, e) => {
         "tar",
         "gz",
       ]
-    ).includes(a.pathname.split(".").pop()!.toLowerCase())
+    ).includes(path.split(".").pop()!.toLowerCase());
+  if (downloadPath(a.pathname)) return;
+  const path = IF_TARGET_URL_HOOK
+    ? approvedTargetPath!(a.origin, a.pathname, "internal")
+    : hasUrlHook()
+      ? undefined
+      : a.pathname;
+  if (
+    !path ||
+    (IF_TARGET_URL_HOOK && (!p.paths.includes(path) || downloadPath(path)))
   )
     return;
   const target = a.target.toLowerCase();
   const properties: Record<string, string> = {
-    path: a.pathname,
+    path,
     target:
       e.button === 1 ||
       e.ctrlKey ||

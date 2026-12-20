@@ -43,10 +43,13 @@ export interface Visit {
 // The Worker chooses one precompiled kernel; this constant is removed
 // during each build. It is not a page-owned option or a wire field.
 declare const IF_PAGE_URL_HOOK: boolean;
+declare const IF_TARGET_URL_HOOK: boolean;
+
+type UrlHookType = "page" | "internal" | "download";
 
 export type TransformUrlHook = (
   url: URL,
-  context: Readonly<{ type: "page" }>,
+  context: Readonly<{ type: UrlHookType }>,
 ) => URL | string | null;
 
 export interface RuntimeOptions {
@@ -247,7 +250,12 @@ function cleanPath(value: unknown) {
 const pageUrlHook = IF_PAGE_URL_HOOK
   ? (() => {
       const rewritten_ = new WeakSet<CaptureRecord>();
-      function rewrittenUrl(input: URL, hook: TransformUrlHook, epoch: number) {
+      function rewrittenUrl(
+        input: URL,
+        hook: TransformUrlHook,
+        epoch: number,
+        type: UrlHookType,
+      ) {
         const { origin, search, hash } = input;
         if (
           !/^https?:$/.test(input.protocol) ||
@@ -257,7 +265,7 @@ const pageUrlHook = IF_PAGE_URL_HOOK
           hash.length > 1024
         )
           throw 0;
-        const result = hook(input, Object.freeze({ type: "page" }));
+        const result = hook(input, Object.freeze({ type }));
         if (!admits(epoch)) throw 0;
         const href = result instanceof URL ? result.href : result;
         if (
@@ -298,11 +306,15 @@ const pageUrlHook = IF_PAGE_URL_HOOK
         if (visit && opening) visit.excludedUrl_ = true;
         const url = new URL(visit?.href_ ?? location.href);
         cleanUrl(url);
-        const display = rewrittenUrl(url, hook, epoch);
+        const display = rewrittenUrl(url, hook, epoch, "page");
         if (visit && opening) visit.excludedUrl_ = false;
         return display;
       }
-      return { rewritten_, prepare_ };
+      return {
+        rewritten_,
+        prepare_,
+        ...(IF_TARGET_URL_HOOK ? { target_: rewrittenUrl } : {}),
+      };
     })()
   : undefined;
 
@@ -314,7 +326,7 @@ function context(visit?: Visit | null, display?: URL): CollectContextV1 {
   const runtime = options();
   // A site that requested a rewrite but has not enabled the capability
   // must not silently transmit the raw URL. The validator is not shipped.
-  if (!IF_PAGE_URL_HOOK && runtime.transformUrl !== undefined) throw 0;
+  if (!IF_PAGE_URL_HOOK && hasUrlHook(runtime)) throw 0;
   const transform =
     IF_PAGE_URL_HOOK && display ? undefined : runtime.transformPathname;
   cleanUrl(url);
@@ -344,6 +356,36 @@ type RevisionFacts<T = Facts> = T extends { revision: number }
 
 // Developer hooks must not re-enter capture.
 let hooking = false;
+
+/** Capability absence must not silently transmit an unrewritten URL. */
+export function hasUrlHook(runtime?: RuntimeOptions) {
+  try {
+    return (runtime ?? options()).transformUrl !== undefined;
+  } catch {
+    return true;
+  }
+}
+
+/** Called only after the feature checked its authoritative received target
+ * allowlists. Only the approved origin/path is passed to page-owned code. */
+export const approvedTargetPath = IF_TARGET_URL_HOOK
+  ? (origin: string, pathname: string, type: "internal" | "download") => {
+      const epoch = S.epoch_;
+      if (hooking || !live(epoch)) return;
+      hooking = true;
+      try {
+        const hook = options().transformUrl;
+        if (!live(epoch)) return;
+        if (hook === undefined) return pathname;
+        const projected = new URL(origin + pathname);
+        return pageUrlHook!.target_!(projected, hook, epoch, type).pathname;
+      } catch {
+        syncMode();
+      } finally {
+        hooking = false;
+      }
+    }
+  : undefined;
 
 /** Build one immutable record, apply hooks once, then route it. The deep
  * copy also takes page data (and runs its getters) inside this generation.

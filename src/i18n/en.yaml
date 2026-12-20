@@ -2170,6 +2170,23 @@ siteSettings:
     previewHint: "The sample stays here. This preview checks path rules only; other collection rules still apply."
     save: "Save aliases"
     saving: "Saving aliases"
+  ordinaryEvents:
+    title: "Ordinary event mapping"
+    description: "Rename exact ordinary events and keep only the property values you allow. Existing records do not change."
+    scope: "Only applies to new v7 events linked to a visit through /submit. Standalone events, legacy /collect, trusted API events and their permissions are unchanged."
+    destination: "On that route, events sent directly under a mapped destination name are not collected. Send the source name instead."
+    rules: "Mapping rules"
+    hint: "One per line: source | destination | field: renamed_field (value=new_value). Add more fields with |. Leave blank to stop mapping without changing previously accepted events. Use public names and values only."
+    invalid: "Check the exact names, fields and allowed values. Duplicate names, chains, reserved names and overlap with Commerce, Data Layer or Custom DOM are not allowed."
+    sampleName: "Sample event name"
+    sampleProperties: "Sample properties (JSON object)"
+    preview: "Preview"
+    previewUnavailable: "Correct the rules to see a preview."
+    previewDropped: "Not collected: this name is reserved as a mapping destination."
+    invalidSample: "Enter an exact event name and a JSON object."
+    previewHint: "The sample stays on this page and is not sent. This preview checks mapping only; collection and privacy rules still apply."
+    save: "Save event mappings"
+    saving: "Saving event mappings"
   plugins:
     downloadFields:
       extensions: "Extensions"

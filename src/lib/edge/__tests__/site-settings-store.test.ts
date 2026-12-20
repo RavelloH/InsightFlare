@@ -90,6 +90,128 @@ describe("edge site settings store", () => {
     ).toEqual({ pathAliases: [] });
   });
 
+  it("persists opt-in event projection privately and preserves proof-aware removal and legacy writes", async () => {
+    const original = JSON.stringify({ siteDomain: "example.com" });
+    const data = new Map([
+      ["one", original],
+      ["two", original],
+    ]);
+    const put = vi.fn(async (key: string, value: string) => {
+      data.set(key, value);
+    });
+    const env = envWithKv({
+      get: vi.fn(
+        async (key: string) => data.get(key) ?? null,
+      ) as unknown as KVNamespace["get"],
+      put,
+    });
+    const rules = { rules: [{ from: "cta", to: "public_cta", fields: [] }] };
+    const before = await readSiteTrackingConfigVersioned(env, "one");
+    await upsertSiteTrackingConfig(env, "one", {
+      settings: { ingestEventRules: rules },
+    });
+    const after = await readSiteTrackingConfigVersioned(env, "one");
+    expect(after).not.toEqual(before);
+    expect(
+      (await readSiteTrackingConfig(env, "one"))?.ingestEventRules,
+    ).toEqual(rules);
+    expect(await readSiteTrackingConfig(env, "two")).not.toHaveProperty(
+      "ingestEventRules",
+    );
+    expect(await readSiteScriptSettings(env, "one")).not.toHaveProperty(
+      "ingestEventRules",
+    );
+    await upsertSiteScriptSettings(env, "one", {
+      siteDomain: "example.com",
+      settings: { trackHash: false },
+    });
+    expect(
+      (await readSiteTrackingConfig(env, "one"))?.ingestEventRules,
+    ).toEqual(rules);
+    await expect(
+      upsertSiteTrackingConfig(env, "one", {
+        settings: {
+          ingestEventRules: {
+            rules: [{ from: "cta", to: "#private", fields: [] }],
+          },
+        },
+      }),
+    ).rejects.toThrow(/^Invalid ordinary event rules$/);
+    expect(put).toHaveBeenCalledTimes(2);
+    await upsertSiteTrackingConfig(env, "one", {
+      settings: { ingestEventRules: { rules: [] } },
+    });
+    expect(
+      (await readSiteTrackingConfig(env, "one"))?.ingestEventRules,
+    ).toEqual({ rules: [] });
+  });
+
+  it("rejects overlaps in both save orders using the effective normalized bridge settings", async () => {
+    const initial = JSON.stringify({ siteDomain: "example.com" });
+    const data = new Map([
+      ["a", initial],
+      ["b", initial],
+    ]);
+    const put = vi.fn(async (key: string, value: string) => {
+      data.set(key, value);
+    });
+    const env = envWithKv({
+      get: vi.fn(
+        async (key: string) => data.get(key) ?? null,
+      ) as unknown as KVNamespace["get"],
+      put,
+    });
+    const mapping = {
+      rules: [{ from: "cta", to: "already_bridge", fields: [] }],
+    };
+    const customDom = {
+      maxPerMinute: 10,
+      rules: [
+        {
+          source: "if:analytics:bookmark",
+          target: "already_bridge",
+          fields: [],
+        },
+      ],
+    };
+    await upsertSiteTrackingConfig(env, "a", {
+      settings: { trackerFeatures: { customDom } },
+    });
+    expect(
+      (await readSiteTrackingConfig(env, "a"))?.trackerFeatures?.customDom,
+    ).toEqual(customDom);
+    await expect(
+      upsertSiteTrackingConfig(env, "a", {
+        settings: {
+          ingestEventRules: mapping,
+          trackerFeatures: { click: false },
+        },
+      }),
+    ).rejects.toThrow(/^Invalid ordinary event rules$/);
+    await upsertSiteTrackingConfig(env, "b", {
+      settings: { ingestEventRules: mapping },
+    });
+    await expect(
+      upsertSiteTrackingConfig(env, "b", {
+        settings: { trackerFeatures: { customDom } },
+      }),
+    ).rejects.toThrow(/^Invalid ordinary event rules$/);
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(
+      (await readSiteTrackingConfig(env, "b"))?.trackerFeatures?.customDom,
+    ).toBeUndefined();
+    // An explicit disabled adapter is not an owner; omitting it is not the same as disabling.
+    await upsertSiteTrackingConfig(env, "a", {
+      settings: {
+        trackerFeatures: { customDom: false },
+        ingestEventRules: mapping,
+      },
+    });
+    expect((await readSiteTrackingConfig(env, "a"))?.ingestEventRules).toEqual(
+      mapping,
+    );
+  });
+
   beforeEach(() => {
     vi.unstubAllGlobals();
   });

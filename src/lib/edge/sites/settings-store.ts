@@ -1,6 +1,7 @@
 import { applyBlockingRulesPatch, parseBlockingRules } from "@/lib/blocking";
 import { assertIngestPathRules } from "@/lib/edge/ingest/processing/path-rules";
 import type { Env } from "@/lib/edge/types";
+import { compileOrdinaryEventRules } from "@/lib/ordinary-event-rules";
 import {
   assertExpectedVersion,
   contentVersion,
@@ -123,6 +124,8 @@ function serializeSiteTrackingConfig(
   if (settings.blockingRules !== undefined) {
     payload.blockingRules = settings.blockingRules;
   }
+  if (settings.ingestEventRules !== undefined)
+    payload.ingestEventRules = settings.ingestEventRules;
   if (settings.ingestPathRules !== undefined) {
     payload.ingestPathRules = settings.ingestPathRules;
   }
@@ -316,6 +319,12 @@ export function previewSiteTrackingConfig(
   // Preserve historic records missing a domain until repaired. Collection and
   // script endpoints retain their fail-closed domain guards.
   const normalized = normalizeSiteTrackingConfig(source);
+  if (normalized.ingestEventRules !== undefined)
+    compileOrdinaryEventRules(
+      normalized.ingestEventRules,
+      normalized.trackerFeatures,
+    );
+
   const submitted =
     input.settings && typeof input.settings === "object"
       ? (input.settings as Record<string, unknown>).trackerFeatures

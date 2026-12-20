@@ -96,6 +96,10 @@ import {
 import { WEBMCP_EVENT_NAME, type WebMcpConfig } from "@/lib/events/webmcp";
 import { allowsFormCopyEvent } from "@/lib/form-copy-settings";
 import { assertContentSize, BODY_SIZE_LIMITS } from "@/lib/form-helpers";
+import {
+  compileOrdinaryEventRules,
+  type PreparedOrdinaryRules,
+} from "@/lib/ordinary-event-rules";
 import { jsonResponse } from "@/lib/response";
 import {
   normalizeSiteScriptSettings,
@@ -369,6 +373,7 @@ type CollectionPolicy = {
   readonly notFoundEnabled: boolean;
   readonly notFoundPaths: readonly string[];
   readonly pathAliases?: CompiledIngestPathRules;
+  readonly ordinaryEventRules?: PreparedOrdinaryRules | false;
   readonly blockingRules: ReturnType<typeof parseBlockingRules>;
   readonly scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
 };
@@ -401,8 +406,23 @@ async function readCollectionPolicy(
       logger?.warn("submit.ingest_path_rules_invalid");
     }
   }
+  let ordinaryEventRules: PreparedOrdinaryRules | false | undefined;
+  if (enableAliases && settings.ingestEventRules !== undefined) {
+    try {
+      // Empty rules disable transformation without dropping retained
+      // proof checks for facts accepted under earlier configuration.
+      ordinaryEventRules = compileOrdinaryEventRules(
+        settings.ingestEventRules,
+        settings.trackerFeatures,
+      );
+    } catch {
+      ordinaryEventRules = false;
+      logger?.warn("submit.ingest_event_rules_invalid");
+    }
+  }
   return {
     pathAliases,
+    ordinaryEventRules,
     blockingRules,
     scriptSettings: normalizeSiteScriptSettings(settings),
     fileDownloads:

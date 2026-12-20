@@ -72,6 +72,7 @@ import {
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { SiteData } from "@/lib/dashboard-api/client/edge";
 import type { ExactPathRules } from "@/lib/ingest-path-rules";
+import type { OrdinaryEventRuleConfig } from "@/lib/ordinary-event-rules";
 import { navigateWithTransition } from "@/lib/page-transition";
 import { normalizeWebDomain } from "@/lib/project-type";
 import { useRouter } from "@/lib/router";
@@ -84,6 +85,10 @@ import { normalizeTrackerFeatureSettings } from "@/lib/tracker-settings";
 import { cn } from "@/lib/utils";
 
 import { BlockingRuleEditorCard } from "./blocking-rule-controls";
+import {
+  formatOrdinaryEventRules,
+  OrdinaryEventProjectionSettings,
+} from "./ordinary-event-projection-settings";
 import {
   PageUrlHookOption,
   pageUrlHookPatch,
@@ -230,6 +235,7 @@ export function SettingsClientPage({
   const [savingQueryHash, setSavingQueryHash] = useState(false);
   const [savingPlugins, setSavingPlugins] = useState(false);
   const [savingPathAliases, setSavingPathAliases] = useState(false);
+  const [savingOrdinaryEvents, setSavingOrdinaryEvents] = useState(false);
   const [savingBlockingField, setSavingBlockingField] =
     useState<BlockingFieldId | null>(null);
   const [transferring, setTransferring] = useState(false);
@@ -276,6 +282,12 @@ export function SettingsClientPage({
   );
   const [savedPathAliases, setSavedPathAliases] = useState(pathAliases);
   const savedPathAliasesRef = useRef(pathAliases);
+  const [ordinaryEvents, setOrdinaryEvents] = useState(() =>
+    formatOrdinaryEventRules(initialData?.config?.ingestEventRules),
+  );
+  const [savedOrdinaryEvents, setSavedOrdinaryEvents] =
+    useState(ordinaryEvents);
+  const savedOrdinaryEventsRef = useRef(ordinaryEvents);
   const [pathAliasPolicy, setPathAliasPolicy] =
     useState<SiteSettingsConfig | null>(initialData?.config ?? null);
   const [origin, setOrigin] = useState(initialData?.origin ?? "");
@@ -289,6 +301,7 @@ export function SettingsClientPage({
     savingQueryHash ||
     savingPlugins ||
     savingPathAliases ||
+    savingOrdinaryEvents ||
     savingBlockingField !== null;
 
   const hasDomainChanges = domain.trim() !== persistedDomain.trim();
@@ -370,11 +383,28 @@ export function SettingsClientPage({
     [],
   );
 
+  const applyOrdinaryEventSettings = useCallback(
+    (raw: SiteSettingsConfig | null, wroteRules = false) => {
+      const next = formatOrdinaryEventRules(raw?.ingestEventRules);
+      const previous = savedOrdinaryEventsRef.current;
+      savedOrdinaryEventsRef.current = next;
+      setSavedOrdinaryEvents(next);
+      setOrdinaryEvents((draft) =>
+        wroteRules || draft === previous ? next : draft,
+      );
+    },
+    [],
+  );
+
   const applyTrackerSettings = useCallback(
     (raw: unknown, written: Record<string, unknown> = {}) => {
       applyPathAliasSettings(
         raw as SiteSettingsConfig | null,
         written.ingestPathRules !== undefined,
+      );
+      applyOrdinaryEventSettings(
+        raw as SiteSettingsConfig | null,
+        written.ingestEventRules !== undefined,
       );
       const plugins = normalizeTrackerFeatureSettings(
         (raw as SiteSettingsConfig | null)?.trackerFeatures,
@@ -442,7 +472,7 @@ export function SettingsClientPage({
       setBlockingInputs(nextBlockingInputs);
       setPersistedBlockingInputs(nextBlockingInputs);
     },
-    [applyPathAliasSettings],
+    [applyOrdinaryEventSettings, applyPathAliasSettings],
   );
 
   const siteConfigQuery = useQuery({
@@ -639,6 +669,26 @@ export function SettingsClientPage({
       toast.error(copy.toasts.saveFailed);
     } finally {
       setSavingPathAliases(false);
+    }
+  }
+
+  async function handleSaveOrdinaryEvents(
+    ingestEventRules: OrdinaryEventRuleConfig,
+  ) {
+    if (settingsLocked || browserTrackingDisabled || trackingSaving) return;
+    setSavingOrdinaryEvents(true);
+    try {
+      const response = await postJson<SiteSettingsConfig>("site-config", {
+        siteId: site.id,
+        config: { ingestEventRules },
+      });
+      // Do not update unrelated unsaved tracker or plugin fields.
+      applyOrdinaryEventSettings(response, true);
+      toast.success(copy.toasts.saved);
+    } catch {
+      toast.error(copy.toasts.saveFailed);
+    } finally {
+      setSavingOrdinaryEvents(false);
     }
   }
 
@@ -1599,6 +1649,19 @@ export function SettingsClientPage({
             saving={savingPathAliases}
             onChange={setPathAliases}
             onSave={(config) => void handleSavePathAliases(config)}
+          />
+        )}
+        {!settingsLocked && !browserTrackingDisabled && (
+          <OrdinaryEventProjectionSettings
+            key={site.id}
+            copy={copy.ordinaryEvents}
+            value={ordinaryEvents}
+            saved={savedOrdinaryEvents}
+            features={savedPlugins}
+            disabled={saving || trackingSaving || transferring || deleting}
+            saving={savingOrdinaryEvents}
+            onChange={setOrdinaryEvents}
+            onSave={(config) => void handleSaveOrdinaryEvents(config)}
           />
         )}
       </SettingsSection>
