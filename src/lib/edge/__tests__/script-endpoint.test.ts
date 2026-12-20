@@ -340,6 +340,41 @@ describe("edge script endpoint", () => {
       expect(script).not.toContain("doNotTrack");
     });
 
+    it("only ships the page URL validator for an explicitly enabled site without raw URL requirements", async () => {
+      const { script: defaultScript } = await serve();
+      expect(defaultScript).toContain("transformUrl"); // tiny fail-closed no-feature guard
+      expect(defaultScript).not.toContain("5500"); // validation is statically absent
+      expect(configOf(defaultScript)).not.toHaveProperty("allowPageUrlHook");
+      const chosen = await serve({ pageUrlHookEnabled: true });
+      expect(chosen.script).toContain("5500");
+      expect(configOf(chosen.script)).not.toHaveProperty("allowPageUrlHook");
+      const disabled = await serve({ pageUrlHookEnabled: false });
+      expect(disabled.script).not.toContain("5500");
+      expect(
+        (await serve({ pageUrlHookEnabled: true, pathBlacklist: ["/private"] }))
+          .script,
+      ).not.toContain("5500");
+      for (const data of [
+        { paths: ["/private"] },
+        { queryParameters: ["token"] },
+        { referrers: ["private.example.com"] },
+        { queryParameters: ["bad value"] },
+      ]) {
+        const r = await serve({
+          pageUrlHookEnabled: true,
+          blockingRules: [{ version: 2, data }],
+        });
+        expect(r.response.status).toBe(200);
+        expect(r.script).not.toContain("5500");
+        expect(r.script).not.toContain("private.example.com");
+      }
+      const allowed = await serve({
+        pageUrlHookEnabled: true,
+        blockingRules: [{ version: 2, data: { domains: ["example.com"] } }],
+      });
+      expect(allowed.script).toContain("5500");
+    });
+
     it("includes the browser DNT probe only for sites that respect it", async () => {
       const request = { ip: "203.0.113.10" };
       const ignored = await serve({}, request);

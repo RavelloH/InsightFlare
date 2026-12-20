@@ -243,6 +243,8 @@ export interface RuntimeConfig {
   policy?: string;
   query: boolean;
   hash: boolean;
+  /** Worker-only selector. The assembler omits this from browser config. */
+  allowPageUrlHook?: true;
   /** visit resume window after the page was hidden (ms) */
   window: number;
   ignoreDnt: boolean;

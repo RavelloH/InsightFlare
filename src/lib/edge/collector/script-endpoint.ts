@@ -175,6 +175,7 @@ export async function handleTrackerScriptRequest(
       settings.allowedHostnames,
       settings.domainWhitelist,
       settings.pathBlacklist,
+      settings.pageUrlHookEnabled === true,
       settings.blockingRules,
       settings.botProtectionEnabled,
       settings.hostingProxyBlockingEnabled,
@@ -220,6 +221,12 @@ export async function handleTrackerScriptRequest(
   let policy: string;
   const notFound = trackerFeatures.notFound;
   let allowed404Paths: string[] | undefined;
+  const rule = parseBlockingRules(settings);
+  // A URL rewrite can hide a pathname, query or prior page/referrer from a
+  // blocking rule just as a pathless observation can. Reuse that check.
+  const allowsWithheldUrl = allowsPathless404(rule);
+  const allowPageUrlHook =
+    settings.pageUrlHookEnabled === true && allowsWithheldUrl;
   let pathless404 = false;
   if (
     notFound ||
@@ -245,8 +252,7 @@ export async function handleTrackerScriptRequest(
     trackerFeatures.youtube ||
     trackerFeatures.vimeo
   ) {
-    const rule = parseBlockingRules(settings);
-    pathless404 = allowsPathless404(rule);
+    pathless404 = allowsWithheldUrl;
     if (rule.ok && typeof notFound === "object") {
       allowed404Paths = notFound.configuredPaths.filter(
         (pathname) =>
@@ -264,6 +270,7 @@ export async function handleTrackerScriptRequest(
     sessionWindowMs,
     ...(allowed404Paths ? { allowed404Paths } : {}),
     pathless404,
+    allowPageUrlHook,
     allowPathlessDownloads: !!trackerFeatures.fileDownloads && pathless404,
   });
   try {

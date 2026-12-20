@@ -87,7 +87,12 @@ export function assembleTracker(
     throw new TrackerAssemblyFailure("not_found_config_mismatch");
   }
   const body = trackerModules(features, !config.ignoreDnt).map((name) => {
-    const fragment = fragments[name];
+    const fragment =
+      fragments[
+        name === "kernel" && config.allowPageUrlHook === true
+          ? "kernelUrlHook"
+          : name
+      ];
     if (!fragment) throw new TrackerAssemblyFailure("missing_fragment");
     return fragment;
   });
@@ -114,6 +119,7 @@ export function assembleTracker(
     formField: features.includes("formField") ? config.formField : undefined,
     clipboard: features.includes("clipboard") ? config.clipboard : undefined,
     ignoreDnt: undefined,
+    allowPageUrlHook: undefined,
     elementClick: features.includes("elementClick")
       ? config.elementClick
       : undefined,

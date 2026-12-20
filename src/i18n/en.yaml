@@ -2511,6 +2511,10 @@ siteSettings:
   queryHashGroupDescription: "Choose whether recorded page URLs include query parameters and hash fragments."
   queryHashPreviewOriginal: "Original path"
   queryHashPreviewResult: "Recorded path"
+  pageUrlHookLabel: "Page URL hook"
+  pageUrlHookDescription: "Let your site use transformUrl to change the page URL in analytics without changing where visitors go. Enable this setting before adding the hook to your site."
+  pageUrlHookPolicy: "Blocking rules for paths, query parameters, or referrers disable this hook for the whole site."
+  pageUrlHookBlocked: "The current blocking rules prevent this hook from running. If your page still supplies a hook, URL-dependent records are skipped rather than sending the original URL."
   trackQueryParamsLabel: Track Query Parameters
   trackHashLabel: Track URL Hash
   blockingRulesSave: Save Blocking Rules

@@ -2474,6 +2474,10 @@ siteSettings:
   queryHashGroupDescription: "設定記錄頁面 URL 時是否保留查詢參數與 Hash 片段。"
   queryHashPreviewOriginal: "原始路徑"
   queryHashPreviewResult: "實際記錄路徑"
+  pageUrlHookLabel: "頁面網址掛鉤"
+  pageUrlHookDescription: "允許網站以 transformUrl 改寫統計中的頁面網址，不改變訪客實際開啟的網址。請先啟用此設定，再在網站程式碼中加入掛鉤。"
+  pageUrlHookPolicy: "網站只要設定了路徑、查詢參數或來源網址的封鎖規則，就不會執行這個掛鉤。"
+  pageUrlHookBlocked: "目前的封鎖規則阻止此掛鉤執行。如果頁面仍設定掛鉤，系統會略過依賴網址的記錄，不會傳送原始網址。"
   trackQueryParamsLabel: 開啟查詢參數追蹤
   trackHashLabel: 開啟 Hash 追蹤
   blockingRulesSave: 儲存遮蔽規則

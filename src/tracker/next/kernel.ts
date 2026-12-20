@@ -27,6 +27,9 @@ export interface Visit {
   /** visit start (ms) */
   at_: number;
   href_: string;
+  /** Approved URL for analytics; navigation always uses href_. */
+  displayHref_?: string;
+  excludedUrl_?: boolean;
   /** referrer recorded on the pageview */
   ref_: string;
   /** per-visit revision for visibility / leave / identify / performance */
@@ -37,7 +40,21 @@ export interface Visit {
   left_?: boolean;
 }
 
+// The Worker chooses one precompiled kernel; this constant is removed
+// during each build. It is not a page-owned option or a wire field.
+declare const IF_PAGE_URL_HOOK: boolean;
+
+export type TransformUrlHook = (
+  url: URL,
+  context: Readonly<{ type: "page" }>,
+) => URL | string | null;
+
 export interface RuntimeOptions {
+  /** Opt-in page URL rewrite. If the issued site policy cannot permit a
+   * rewritten context, or the hook returns null/invalid data, drop the
+   * URL-dependent record instead of falling back to the raw URL. */
+  transformUrl?: TransformUrlHook;
+  /** Legacy fallback, used only when transformUrl is absent. */
   mode?: Mode;
   /** installed ordinary collection features to keep off on this page */
   disable?: string[];
@@ -141,7 +158,6 @@ export const body = (records: CaptureRecord[]) =>
 /** At most one renewal per consent generation; an old generation's renewal
  * can neither install its credential nor hold back a newer one. */
 const renewals: Record<number, Promise<void>> = {};
-
 /** One POST; an observed 401 may renew the credential once and resend the
  * same immutable records still permitted. Resolves false for a terminal
  * privacy drop or undefined on network failure. Requests started while the
@@ -153,7 +169,11 @@ export async function post(records: CaptureRecord[]) {
     // Never send the page's cookies or HTTP credentials, even same-origin.
     credentials: "omit",
     // Keep the stricter policy for renewals and filtered resends of this batch.
-    referrerPolicy: S.observation_?.referrer_(records),
+    referrerPolicy:
+      IF_PAGE_URL_HOOK &&
+      records.some((record) => pageUrlHook!.rewritten_.has(record))
+        ? "no-referrer"
+        : S.observation_?.referrer_(records),
   } as const;
   const canSend = () => {
     if (!live(epoch)) return false;
@@ -222,11 +242,81 @@ function cleanPath(value: unknown) {
   return value.slice(0, 2048).split(/[?#]/, 1)[0];
 }
 
+/** Validate again after a page-owned hook. Only page paths within the
+ * original origin can change; query and hash may only be removed. */
+const pageUrlHook = IF_PAGE_URL_HOOK
+  ? (() => {
+      const rewritten_ = new WeakSet<CaptureRecord>();
+      function rewrittenUrl(input: URL, hook: TransformUrlHook, epoch: number) {
+        const { origin, search, hash } = input;
+        if (
+          !/^https?:$/.test(input.protocol) ||
+          !live(epoch) ||
+          input.pathname.length > 2048 ||
+          search.length > 2048 ||
+          hash.length > 1024
+        )
+          throw 0;
+        const result = hook(input, Object.freeze({ type: "page" }));
+        if (!admits(epoch)) throw 0;
+        const href = result instanceof URL ? result.href : result;
+        if (
+          typeof href !== "string" ||
+          href.length > 5500 ||
+          /[\s\\]/.test(href) ||
+          !/^(?:\/(?!\/)|https?:\/\/)/i.test(href)
+        )
+          throw 0;
+        const parsed = new URL(href, origin);
+        if (
+          parsed.origin !== origin ||
+          parsed.username ||
+          parsed.password ||
+          parsed.pathname.startsWith("//") ||
+          parsed.pathname.length > 2048
+        )
+          throw 0;
+        cleanUrl(parsed);
+        if (
+          (parsed.search && parsed.search !== search) ||
+          (parsed.hash && parsed.hash !== hash)
+        )
+          throw 0;
+        return parsed;
+      }
+
+      /** Frozen display URL for Visit-bound snapshots. Standalone records still
+       * require their own current page hook decision. */
+      function prepare_(
+        visit: Visit | null | undefined,
+        epoch: number,
+        opening: boolean,
+      ) {
+        if (visit?.displayHref_) return new URL(visit.displayHref_);
+        const hook = options().transformUrl;
+        if (hook === undefined) return;
+        if (visit && opening) visit.excludedUrl_ = true;
+        const url = new URL(visit?.href_ ?? location.href);
+        cleanUrl(url);
+        const display = rewrittenUrl(url, hook, epoch);
+        if (visit && opening) visit.excludedUrl_ = false;
+        return display;
+      }
+      return { rewritten_, prepare_ };
+    })()
+  : undefined;
+
 /** Page context of `visit`, or of the current page outside a visit. */
-function context(visit?: Visit | null): CollectContextV1 {
-  const url = new URL(visit?.href_ ?? location.href);
+function context(visit?: Visit | null, display?: URL): CollectContextV1 {
+  const url =
+    (IF_PAGE_URL_HOOK && display) || new URL(visit?.href_ ?? location.href);
   const referrer = visit?.ref_;
-  const transform = options().transformPathname;
+  const runtime = options();
+  // A site that requested a rewrite but has not enabled the capability
+  // must not silently transmit the raw URL. The validator is not shipped.
+  if (!IF_PAGE_URL_HOOK && runtime.transformUrl !== undefined) throw 0;
+  const transform =
+    IF_PAGE_URL_HOOK && display ? undefined : runtime.transformPathname;
   cleanUrl(url);
   return {
     hostname: url.hostname,
@@ -281,12 +371,17 @@ export function capture(
     // A projected observation requires the statically selected gate. A
     // hand-assembled build with missing wiring fails closed before hooks.
     if (projection && (!S.observation_ || !projection.permitted())) return;
+    const display =
+      IF_PAGE_URL_HOOK && !projection
+        ? pageUrlHook!.prepare_(visit, epoch, fields.kind === "pageview")
+        : undefined;
     const record = clone({
       ...fields,
       recordId: uuid(),
       occurredAt: at,
-      context: projection?.context ?? context(visit),
+      context: projection?.context ?? context(visit, display),
     } as CaptureRecord);
+    if (IF_PAGE_URL_HOOK && display && !admits(epoch)) return;
     const hook = options().beforeSend;
     if (hook) {
       // The hook edits a copy; only page-owned content is taken back.
@@ -307,6 +402,15 @@ export function capture(
         record,
         projection.deliveryPermitted_ ?? projection.permitted,
       );
+    if (IF_PAGE_URL_HOOK && display) {
+      display.pathname = record.context.pathname;
+      if (display.pathname.startsWith("//") || display.pathname.length > 2048)
+        return;
+      record.context.pathname = display.pathname;
+      if (visit && record.kind === "pageview")
+        visit.displayHref_ = display.href;
+      pageUrlHook!.rewritten_.add(record);
+    }
     S.log_?.(record.kind);
     (S.mode_ == "active" ? S.deliver_ : S.defer_!)(record);
     return record;
@@ -326,7 +430,9 @@ export const visitRecord = (visit: Visit, fields: RevisionFacts) =>
 
 export function startVisit(
   navigation?: "initial" | "route" | "restore",
-  referrer = S.visit_?.href_ ?? document.referrer,
+  referrer = (IF_PAGE_URL_HOOK ? S.visit_?.displayHref_ : undefined) ??
+    S.visit_?.href_ ??
+    document.referrer,
   at = Date.now(),
   href = location.href,
 ) {
@@ -356,6 +462,11 @@ export function startVisit(
     S.visit_ = visit;
     S.hadVisit_ = true;
     S.onVisit_?.(visit);
+  } else if (IF_PAGE_URL_HOOK && visit.excludedUrl_ && S.mode_ === "active") {
+    // A suppressed route must not give subsequent events the previous
+    // Visit's URL/identity. Observe later routes without inventing a Visit.
+    S.visit_ = null;
+    S.hadVisit_ = true;
   }
 }
 

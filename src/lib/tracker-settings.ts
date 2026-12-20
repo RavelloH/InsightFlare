@@ -477,6 +477,7 @@ export function planTrackerBuild(input: {
   /** Site-local 404 paths already checked against the authoritative path rules. */
   allowed404Paths?: readonly string[];
   pathless404?: boolean;
+  allowPageUrlHook?: boolean;
   allowPathlessDownloads?: boolean;
 }): TrackerBuildPlan {
   const { settings, features: selected } = input;
@@ -587,6 +588,7 @@ export function planTrackerBuild(input: {
       token: input.collectToken,
       query: settings.trackQueryParams,
       hash: settings.trackHash,
+      ...(input.allowPageUrlHook ? { allowPageUrlHook: true } : {}),
       window: input.sessionWindowMs,
       ignoreDnt: settings.ignoreDoNotTrack,
       ...(vitals > 0 ? { vitals } : {}),

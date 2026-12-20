@@ -38,6 +38,8 @@ export interface SiteSettingsConfig extends Omit<
   blockingRules?: SiteSettingsJsonValue;
   /** Server-only exact aliases; never included in script settings. */
   ingestPathRules?: SiteSettingsJsonValue;
+  /** Explicit owner opt-in to the precompiled page URL hook. */
+  pageUrlHookEnabled?: boolean;
   /** Tracker feature selection; absent means the v6-compatible default. */
   trackerFeatures?: TrackerFeatureSettings;
 }
@@ -291,6 +293,9 @@ export function normalizeSiteTrackingConfig(
       : {}),
     ...(source.ingestPathRules !== undefined
       ? { ingestPathRules: source.ingestPathRules as SiteSettingsJsonValue }
+      : {}),
+    ...(typeof source.pageUrlHookEnabled === "boolean"
+      ? { pageUrlHookEnabled: source.pageUrlHookEnabled }
       : {}),
     ...(source.trackerFeatures !== undefined
       ? {

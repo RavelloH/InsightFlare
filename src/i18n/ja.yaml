@@ -2476,6 +2476,10 @@ siteSettings:
   queryHashGroupDescription: "記録するページ URL にクエリ文字列とハッシュを含めるか設定します。"
   queryHashPreviewOriginal: "元のパス"
   queryHashPreviewResult: "記録されるパス"
+  pageUrlHookLabel: "ページ URL フック"
+  pageUrlHookDescription: "transformUrl を使うと、訪問者の移動先を変えずに、分析に使うページ URL を書き換えられます。サイトにフックを追加する前に、この設定を有効にしてください。"
+  pageUrlHookPolicy: "パス、クエリパラメータ、参照元 URL のブロックルールがある場合、サイト全体でこのフックは実行されません。"
+  pageUrlHookBlocked: "現在のブロックルールではこのフックは実行されません。ページ側でフックを指定している場合、元の URL は送信されず、URL に依存するレコードはスキップされます。"
   trackQueryParamsLabel: クエリパラメータを追跡
   trackHashLabel: URL ハッシュを追跡
   blockingRulesSave: ブロックルールを保存

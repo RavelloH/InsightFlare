@@ -335,6 +335,174 @@ describe("developer hooks", () => {
     expect(records[0].identity.kind).toBe("standalone");
   });
 
+  it("passes a cleaned page URL copy and prioritizes transformUrl once per accepted Visit", async () => {
+    const legacy = vi.fn(() => "/legacy");
+    const hook = vi.fn((url: URL, ctx: Readonly<{ type: string }>) => {
+      expect(Object.isFrozen(ctx)).toBe(true);
+      expect(ctx).toEqual({ type: "page" });
+      expect(url.href).toBe("https://example.com/account");
+      url.pathname = "/account/:id";
+      url.search = "?private=injected";
+      url.hash = "#never";
+      return url;
+    });
+    const t = load([], {
+      url: "https://credentials:secret@example.com/account?secret=42#secret",
+      config: { query: false, hash: false, allowPageUrlHook: true },
+      options: { transformUrl: hook, transformPathname: legacy },
+    });
+    expect(t.api().page()).toBeUndefined();
+    t.api().track("cta");
+    const [page, event] = await t.records();
+    expect(hook).toHaveBeenCalledTimes(1);
+    expect(legacy).not.toHaveBeenCalled();
+    expect(page.context).toMatchObject({
+      pathname: "/account/:id",
+      query: "",
+      hash: "",
+    });
+    expect(event.context).toMatchObject({
+      pathname: "/account/:id",
+      query: "",
+      hash: "",
+    });
+    expect(t.win.location.href).toContain("/account?secret=42#secret");
+    expect(t.sent.map((x) => x.init?.referrerPolicy)).toEqual([
+      "no-referrer",
+      "no-referrer",
+    ]);
+  });
+
+  it.each([
+    null,
+    undefined,
+    1,
+    "",
+    "relative",
+    "//evil.test/x",
+    "javascript:alert(1)",
+    "https://evil.test/x",
+    "https://someuser@example.com/path",
+    "/prefix\\evil",
+    "/" + "x".repeat(2049),
+    "/start?added=secret",
+    "/start#new",
+  ] as const)(
+    "fails closed for unsafe transformUrl output %s",
+    async (value) => {
+      const hook = vi.fn(() => value);
+      const before = vi.fn((r) => r);
+      const legacy = vi.fn(() => "/fallback");
+      const t = load([], {
+        config: { allowPageUrlHook: true },
+        options: {
+          transformUrl: hook,
+          transformPathname: legacy,
+          beforeSend: before,
+        },
+      });
+      t.api().page();
+      t.api().track("cta");
+      expect(await t.records()).toEqual([]);
+      expect(before).not.toHaveBeenCalled();
+      expect(legacy).not.toHaveBeenCalled();
+    },
+  );
+
+  it("drops stale visits on SPA exclusions and can later record a new accepted route without a fake previous visit", async () => {
+    const hook = vi.fn((url: URL) =>
+      url.pathname === "/excluded" ? null : "/bucket" + url.pathname,
+    );
+    const t = load(["pageview", "spa"], {
+      config: { allowPageUrlHook: true },
+      options: { transformUrl: hook },
+    });
+    t.win.history.pushState({}, "", "/excluded");
+    t.api().track("should-not-be-on-start");
+    t.win.history.pushState({}, "", "/allowed");
+    t.api().track("allowed");
+    const records = await t.records();
+    expect(records.map((r) => [r.kind, r.context.pathname])).toEqual([
+      ["pageview", "/bucket/start"],
+      ["pageview", "/bucket/allowed"],
+      ["event", "/bucket/allowed"],
+    ]);
+    expect(records[1].previousVisitId).toBeUndefined();
+    expect(records[2].identity).toMatchObject({
+      kind: "visit",
+      visitId: records[1].visitId,
+    });
+    expect(t.win.location.pathname).toBe("/allowed");
+  });
+
+  it("operates synchronously under consent, and capture cannot re-enter from transformUrl", async () => {
+    const options = {
+      mode: "active",
+      transformUrl: vi.fn(),
+      beforeSend: vi.fn((r) => r),
+    };
+    const t = load([], { options, config: { allowPageUrlHook: true } });
+    options.transformUrl.mockImplementationOnce(() => {
+      t.api().track("reentrant");
+      options.mode = "disabled";
+      return "/approved";
+    });
+    t.api().page();
+    expect(options.transformUrl).toHaveBeenCalledTimes(1);
+    expect(options.beforeSend).not.toHaveBeenCalled();
+    expect(await t.records()).toEqual([]);
+  });
+
+  it("does not disclose URL to a hook after a page options getter revoked consent", async () => {
+    const hook = vi.fn(() => "/new");
+    const options = {
+      mode: "active",
+      get transformUrl() {
+        this.mode = "disabled";
+        return hook;
+      },
+    };
+    const t = load([], { options, config: { allowPageUrlHook: true } });
+    t.api().page();
+    expect(hook).not.toHaveBeenCalled();
+    expect(await t.records()).toEqual([]);
+  });
+
+  it("uses the accepted rewritten internal referrer, never a raw previous Visit URL", async () => {
+    const t = load(["pageview", "spa"], {
+      config: { allowPageUrlHook: true },
+      options: {
+        transformUrl: (url: URL) =>
+          "/b" + (url.pathname === "/start" ? "/alias" : url.pathname),
+      },
+    });
+    t.win.history.pushState({}, "", "/next");
+    t.api().track("settle");
+    const [, next] = await t.records();
+    expect(next.context.referrerUrl).toBe("https://example.com/b/alias");
+  });
+
+  it("without issued permission never calls the URL hook or sends the raw URL while legacy remains usable", async () => {
+    const hook = vi.fn(() => "/allowed");
+    const legacy = vi.fn(() => "/legacy");
+    const options: {
+      transformUrl?: typeof hook;
+      transformPathname: typeof legacy;
+    } = { transformUrl: hook, transformPathname: legacy };
+    const t = load([], {
+      url: "https://example.com/protected?private=42",
+      options,
+    });
+    t.api().page();
+    t.api().track("drop");
+    expect(await t.records()).toEqual([]);
+    expect(hook).not.toHaveBeenCalled();
+    expect(legacy).not.toHaveBeenCalled();
+    delete options.transformUrl;
+    t.api().page();
+    expect((await t.records())[0].context.pathname).toBe("/legacy");
+  });
+
   it("transformPathname rewrites paths and fails closed on bad output", async () => {
     const options: Record<string, unknown> = {
       transformPathname: (path: string) => path.replace(/\/\d+/g, "/:id"),

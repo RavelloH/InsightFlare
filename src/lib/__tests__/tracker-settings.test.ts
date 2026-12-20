@@ -233,6 +233,37 @@ describe("tracker feature settings", () => {
     }
   });
 
+  it("keeps the optional URL hook site-owned and explicit, preserving omissions but never coercing raw settings", () => {
+    const base = { siteId: "one", siteDomain: "one.example" };
+    expect(normalizeSiteTrackingConfig(base)).not.toHaveProperty(
+      "pageUrlHookEnabled",
+    );
+    for (const value of ["true", 1, { enabled: true }, null, []])
+      expect(
+        normalizeSiteTrackingConfig({ ...base, pageUrlHookEnabled: value }),
+      ).not.toHaveProperty("pageUrlHookEnabled");
+    const active = normalizeSiteTrackingConfig({
+      ...base,
+      pageUrlHookEnabled: true,
+    });
+    expect(
+      previewSiteTrackingConfig("one", active, {
+        settings: { trackHash: false },
+      }).pageUrlHookEnabled,
+    ).toBe(true);
+    expect(
+      previewSiteTrackingConfig("one", active, {
+        settings: { pageUrlHookEnabled: false },
+      }).pageUrlHookEnabled,
+    ).toBe(false);
+    expect(
+      previewSiteTrackingConfig("two", null, {
+        siteDomain: "two.example",
+        settings: { trackHash: true },
+      }),
+    ).not.toHaveProperty("pageUrlHookEnabled");
+  });
+
   it("strictly validates WebMCP opt-in, preserves old-editor writes and omits it for incompatible path rules", () => {
     const cfg = {
       toolKeys: ["search_docs"],

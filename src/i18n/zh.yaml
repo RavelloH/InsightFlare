@@ -2471,6 +2471,10 @@ siteSettings:
   queryHashGroupDescription: "设置记录页面 URL 时是否保留查询参数和 Hash 片段。"
   queryHashPreviewOriginal: "原始路径"
   queryHashPreviewResult: "实际记录路径"
+  pageUrlHookLabel: "页面网址钩子"
+  pageUrlHookDescription: "允许网站通过 transformUrl 改写统计中的页面网址，不改变访客实际打开的地址。请先启用此设置，再在网站代码中添加钩子。"
+  pageUrlHookPolicy: "只要站点配置了路径、查询参数或来源网址的屏蔽规则，此钩子就不会运行。"
+  pageUrlHookBlocked: "当前的屏蔽规则阻止此钩子运行。如果页面仍配置了钩子，依赖网址的记录会被跳过，不会发送原始网址。"
   trackQueryParamsLabel: 开启查询参数跟踪
   trackHashLabel: 开启 Hash 跟踪
   blockingRulesSave: 保存屏蔽规则

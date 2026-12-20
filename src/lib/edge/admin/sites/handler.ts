@@ -485,6 +485,15 @@ export async function handleSiteConfigAdmin(
       body.config && typeof body.config === "object" ? body.config : {}
     ) as JsonRecord;
     if (
+      cfg.pageUrlHookEnabled !== undefined &&
+      typeof cfg.pageUrlHookEnabled !== "boolean"
+    )
+      return jsonResponseFor(
+        req,
+        { ok: false, error: "Invalid page URL hook setting" },
+        422,
+      );
+    if (
       cfg.trackerFeatures !== undefined &&
       !isTrackerFeatureSettings(cfg.trackerFeatures)
     ) {

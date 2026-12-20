@@ -84,6 +84,11 @@ import { normalizeTrackerFeatureSettings } from "@/lib/tracker-settings";
 import { cn } from "@/lib/utils";
 
 import { BlockingRuleEditorCard } from "./blocking-rule-controls";
+import {
+  PageUrlHookOption,
+  pageUrlHookPatch,
+  readPageUrlHookSettings,
+} from "./page-url-hook-option";
 import { formatPathAliases, PathAliasSettings } from "./path-alias-settings";
 import {
   BLOCKING_RULE_FIELD_DEFINITIONS,
@@ -190,8 +195,12 @@ export function SettingsClientPage({
 }: SiteSettingsClientPageProps) {
   const router = useRouter();
   const copy = messages.siteSettings;
-  const initialTrackerSettings = normalizeSiteScriptSettings(
-    initialData?.config,
+  const initialTrackerSettings = useMemo(
+    () => ({
+      ...normalizeSiteScriptSettings(initialData?.config),
+      ...readPageUrlHookSettings(initialData?.config),
+    }),
+    [initialData?.config],
   );
   const [name, setName] = useState(site.name);
   const [domain, setDomain] = useState(site.domain);
@@ -240,6 +249,9 @@ export function SettingsClientPage({
     initialTrackerSettings.trackQueryParams,
   );
   const [trackHash, setTrackHash] = useState(initialTrackerSettings.trackHash);
+  const [pageUrlHookEnabled, setPageUrlHookEnabled] = useState(
+    initialTrackerSettings.pageUrlHookEnabled,
+  );
   const [ignoreDoNotTrack, setIgnoreDoNotTrack] = useState(
     initialTrackerSettings.ignoreDoNotTrack,
   );
@@ -303,9 +315,14 @@ export function SettingsClientPage({
     hostingProxyBlockingEnabled !==
     persistedSettings.hostingProxyBlockingEnabled;
 
+  const urlHookPatch: ReturnType<typeof pageUrlHookPatch> =
+    browserTrackingDisabled
+      ? {}
+      : pageUrlHookPatch(pageUrlHookEnabled, persistedSettings);
   const hasQueryHashChanges =
     trackQueryParams !== persistedSettings.trackQueryParams ||
-    trackHash !== persistedSettings.trackHash;
+    trackHash !== persistedSettings.trackHash ||
+    urlHookPatch.pageUrlHookEnabled !== undefined;
 
   const normalizedPerformanceSampleRate = normalizeSiteScriptSettings({
     performanceSampleRate,
@@ -371,7 +388,10 @@ export function SettingsClientPage({
           : draft,
       );
       setSavedPlugins(plugins);
-      const normalized = normalizeSiteScriptSettings(raw);
+      const normalized = {
+        ...normalizeSiteScriptSettings(raw),
+        ...readPageUrlHookSettings(raw),
+      };
       const previousSettings = persistedTrackerRef.current;
       persistedTrackerRef.current = normalized;
       setPersistedSettings(normalized);
@@ -392,6 +412,12 @@ export function SettingsClientPage({
       setTrackHash((draft) =>
         written.trackHash !== undefined || draft === previousSettings.trackHash
           ? normalized.trackHash
+          : draft,
+      );
+      setPageUrlHookEnabled((draft) =>
+        written.pageUrlHookEnabled !== undefined ||
+        draft === previousSettings.pageUrlHookEnabled
+          ? normalized.pageUrlHookEnabled
           : draft,
       );
       setIgnoreDoNotTrack((draft) =>
@@ -680,6 +706,7 @@ export function SettingsClientPage({
       await persistTrackingSettings({
         trackQueryParams,
         trackHash,
+        ...urlHookPatch,
       });
     } catch (error) {
       const message =
@@ -1484,6 +1511,20 @@ export function SettingsClientPage({
                         </SelectContent>
                       </Select>
                     </div>
+                    <PageUrlHookOption
+                      checked={pageUrlHookEnabled}
+                      allowed={persistedSettings.pageUrlHookAllowed}
+                      locked={
+                        saving ||
+                        trackingSaving ||
+                        transferring ||
+                        deleting ||
+                        settingsLocked ||
+                        browserTrackingDisabled
+                      }
+                      onCheckedChange={setPageUrlHookEnabled}
+                      copy={copy}
+                    />
                     <div className="space-y-2 border bg-muted/25 p-3">
                       <div className="space-y-1">
                         <p className="text-xs text-muted-foreground">
