@@ -530,7 +530,7 @@ export function registerTrackerExpansionBatchOne(x: E2eContext) {
         .click();
       await page
         .getByRole("menuitem", { name: "Element impressions", exact: true })
-        .click();
+        .click({ timeout: 15_000 });
       await expect
         .poll(() => new URL(page.url()).searchParams.get("detail"))
         .toBe("system:#element_impression");

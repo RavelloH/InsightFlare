@@ -484,6 +484,13 @@ export function validateCollectBatchV1(
         )
           issue("identity");
       }
+      if (
+        (r.name === "#copy" ||
+          r.name === "#form_start" ||
+          r.name === "#form_submit") &&
+        (!object(r.identity) || !only(r.identity, ["kind", "visitId"]))
+      )
+        issue("identity");
       if (!identity(r.identity)) issue("identity");
       return;
     }

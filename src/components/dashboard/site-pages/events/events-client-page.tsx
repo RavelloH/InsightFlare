@@ -28,6 +28,7 @@ import { RevenueSection } from "@/components/dashboard/site-pages/events/revenue
 import { parseOverviewCardFilters } from "@/components/dashboard/site-pages/overview/overview-filter-model";
 import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview/pages-section";
 import { type OverviewPagesSectionCardData } from "@/components/dashboard/site-pages/overview/types";
+import { useHydrated } from "@/hooks/use-hydrated";
 import {
   EVENT_INITIAL_TREND_LIMIT,
   fetchEventComparisonTab,
@@ -298,6 +299,7 @@ export function EventsClientPage({
   pathname,
   deferredReads,
 }: EventsClientPageProps) {
+  const hydrated = useHydrated();
   const queryReady = useDashboardQueryReady();
   const transport = useDashboardDeferredReadTransport(deferredReads);
   const labels = messages.events;
@@ -491,7 +493,7 @@ export function EventsClientPage({
             {!siteId.startsWith("public:") && (
               <ResponsiveDropdownMenu modal={false}>
                 <ResponsiveDropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm">
+                  <Button variant="outline" size="sm" disabled={!hydrated}>
                     {labels.elementObservations.report}
                   </Button>
                 </ResponsiveDropdownMenuTrigger>
