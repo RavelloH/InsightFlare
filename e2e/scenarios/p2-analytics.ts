@@ -3,7 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { buildGoalSeed } from "../../scripts/e2e/seed-goal";
 import { apiRequest } from "../support/api";
 import { signIn } from "../support/browser";
-import type { E2eContext } from "../support/flow-context";
+import type { E2eContext, Member, Team, User } from "../support/flow-context";
 
 const EVENT_NAME = "p2_e2e";
 const EVENT_KEY = "custom:" + EVENT_NAME;
@@ -332,6 +332,317 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       await expect(metric).toHaveText("66.7%", { timeout: 20_000 });
     } finally {
       expect((await setClock(previousNow)).status).toBe(200);
+    }
+  });
+
+  test("DAG A1 private scoped Canvas: existing owner, periods and revocation", async ({
+    baseURL,
+    browser,
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const dashboardId = "34567890-1234-4234-8234-123456789abc";
+    const dashboardName = "A1 scoped visits";
+    const cardId = "scoped-visit-count";
+    const teamPath = "/en/app/a1-canvas-team";
+    const dashboardPath = teamPath + "/dashboards/" + dashboardId;
+    const detailPath = "/api/private/dashboards/" + dashboardId;
+    const password = "a1-canvas-browser-test-password";
+    const teamOwner = "a1-canvas-team-owner";
+    const dashboardOwner = "a1-canvas-dashboard-owner";
+
+    await signIn(page, "admin", context.adminPassword);
+    const createUser = async (username: string, teamSlug: string) => {
+      const created = await apiRequest<User & { team: Team }>(
+        page,
+        "POST",
+        "/api/private/admin/users",
+        {
+          email: username + "@example.test",
+          name: username,
+          password,
+          systemRole: "user",
+          teamName: teamSlug,
+          teamSlug,
+          username,
+        },
+      );
+      expect(created.status, JSON.stringify(created.payload)).toBe(200);
+      expect(created.payload.data).toMatchObject({
+        username,
+        systemRole: "user",
+      });
+      return created.payload.data!;
+    };
+    const { team } = await createUser(teamOwner, "a1-canvas-team");
+    const { id: ownerId } = await createUser(
+      dashboardOwner,
+      "a1-canvas-owner-workspace",
+    );
+    const createSite = async (suffix: string) => {
+      const result = await apiRequest<{ id: string; name: string }>(
+        page,
+        "POST",
+        "/api/private/admin/sites",
+        {
+          teamId: team.id,
+          name: "A1 Source " + suffix,
+          domain: "a1-canvas-" + suffix.toLowerCase() + ".example.test",
+          publicEnabled: false,
+        },
+      );
+      expect(result.status, JSON.stringify(result.payload)).toBe(200);
+      return result.payload.data!;
+    };
+    const a = await createSite("A");
+    const b = await createSite("B");
+    const c = await createSite("C");
+
+    // Only the currently write-disabled V3 row and its example Visit facts
+    // are seeded through the existing isolated Worker test control. Login
+    // and every membership change use the normal product surfaces.
+    const config = {
+      version: 3,
+      defaults: { range: { preset: "7d" } },
+      layout: { baseColumns: 6, items: [{ cardId, size: "cube" }] },
+      cards: [
+        {
+          id: cardId,
+          title: "A1 real visit count",
+          queries: [
+            {
+              kind: "explore",
+              id: "visit-count",
+              source: { type: "sites", siteIds: [a.id, b.id] },
+              context: { filterMode: "inherit" },
+              definition: {
+                source: "visit",
+                measures: [
+                  { id: "views", operation: "metric", metric: "views" },
+                ],
+              },
+            },
+          ],
+          transforms: [],
+          visualization: {
+            mode: "preset",
+            presetId: "metric",
+            presetVersion: 1,
+            bindings: {
+              value: [{ datasetId: "visit-count", fieldId: "views" }],
+            },
+          },
+        },
+      ],
+    };
+    const now = Date.now();
+    const day = 86400000;
+    const visit = (siteId: string, id: string, daysAgo: number) => {
+      const time = now - daysAgo * day;
+      const identity = sqlText(id);
+      return (
+        "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) " +
+        "SELECT site_pk,site_id," +
+        [
+          identity,
+          identity,
+          identity,
+          "'/a1-fixture'",
+          time,
+          time,
+          "'complete'",
+          "'a1-fixture.example.test'",
+        ].join(",") +
+        " FROM site_identities WHERE site_id=" +
+        sqlText(siteId) +
+        ";"
+      );
+    };
+    const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
+      sql: [
+        "INSERT OR IGNORE INTO site_identities(site_id) VALUES " +
+          [a.id, b.id, c.id].map((id) => "(" + sqlText(id) + ")").join(",") +
+          ";",
+        visit(a.id, "a1-current-a", 1),
+        visit(b.id, "a1-current-b", 2),
+        visit(b.id, "a1-reference-b", 10),
+        visit(c.id, "a1-excluded-c", 1),
+        "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(" +
+          [
+            sqlText(dashboardId),
+            sqlText(ownerId),
+            sqlText(team.id),
+            "'private'",
+            sqlText(dashboardName),
+            sqlText(JSON.stringify(config)),
+            3,
+            1,
+          ].join(",") +
+          ");",
+      ].join("\n"),
+    });
+    expect(seed.status, JSON.stringify(seed.payload)).toBe(200);
+
+    const teamOwnerContext = await browser.newContext({ baseURL });
+    try {
+      const managing = await teamOwnerContext.newPage();
+      await signIn(managing, teamOwner, password);
+      const setMemberSites = async (siteIds: string[]) => {
+        const result = await apiRequest<Member>(
+          managing,
+          "POST",
+          "/api/private/admin/members",
+          {
+            teamId: team.id,
+            identifier: dashboardOwner,
+            role: "member",
+            siteIds,
+          },
+        );
+        expect(result.status, JSON.stringify(result.payload)).toBe(200);
+        expect(result.payload.data).toMatchObject({
+          userId: ownerId,
+          role: "member",
+          siteIds,
+        });
+      };
+      await setMemberSites([a.id, b.id]);
+      await signIn(page, dashboardOwner, password);
+      await page.goto(teamPath, { waitUntil: "domcontentloaded" });
+
+      const scopedRequests: {
+        method: string;
+        version: string | null;
+        view: string | null;
+      }[] = [];
+      page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (url.pathname === detailPath)
+          scopedRequests.push({
+            method: request.method(),
+            version: url.searchParams.get("configVersion"),
+            view: url.searchParams.get("view"),
+          });
+      });
+      const waitForScoped = (view: string | null, compare = false) =>
+        page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            response.request().method() === "GET" &&
+            url.pathname === detailPath &&
+            url.searchParams.get("configVersion") === "3" &&
+            url.searchParams.get("view") === view &&
+            (compare ? url.searchParams.has("reference") : true)
+          );
+        });
+      const values = (value: number) => ({
+        rows: [{ values: { views: { kind: "value", value } } }],
+      });
+      const verifyBatch = async (
+        response: Awaited<ReturnType<typeof waitForScoped>>,
+        compare: boolean,
+      ) => {
+        expect(response.status()).toBe(200);
+        expect(response.headers()["cache-control"]).toBe("no-store");
+        expect(response.headers()["content-type"]).toContain(
+          "application/json",
+        );
+        const request = new URL(response.url());
+        expect(request.searchParams.getAll("cardId")).toEqual([cardId]);
+        if (compare) {
+          expect(
+            JSON.parse(request.searchParams.get("reference")!),
+          ).toMatchObject({
+            mode: "previous",
+          });
+        }
+        expect(await response.json()).toMatchObject({
+          cards: [
+            {
+              cardId,
+              data: {
+                cardId,
+                status: "ok",
+                queries: [
+                  {
+                    status: "ok",
+                    current: values(2),
+                    ...(compare ? { reference: values(1) } : {}),
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      };
+
+      const link = page.getByRole("link", { name: dashboardName, exact: true });
+      await expect(link).toHaveAttribute("href", /[?&]configVersion=3(?:&|$)/);
+      const detail = waitForScoped(null);
+      const initialBatch = waitForScoped("data-batch");
+      await link.click();
+      await expect(page).toHaveURL(
+        (url) =>
+          url.pathname === dashboardPath &&
+          url.searchParams.get("configVersion") === "3",
+      );
+      const authorized = await detail;
+      expect(authorized.status()).toBe(200);
+      expect(authorized.headers()["cache-control"]).toBe("no-store");
+      await verifyBatch(await initialBatch, false);
+      const canvas = page.locator("[data-private-scoped-canvas]");
+      const metric = canvas.locator("[data-canvas-scalar-display]");
+      await expect(
+        canvas.getByRole("heading", { name: dashboardName }),
+      ).toBeVisible();
+      await expect(canvas).toContainText("Read-only access");
+      await expect(canvas).toContainText(a.name);
+      await expect(canvas).toContainText(b.name);
+      await expect(canvas).not.toContainText(c.name);
+      await expect(metric).toHaveText("2");
+      await expect(
+        page.getByRole("button", { name: /^(Edit|Save)$/ }),
+      ).toHaveCount(0);
+
+      await page.getByRole("button", { name: "Compare", exact: true }).click();
+      await page.getByText("Previous period", { exact: true }).click();
+      const comparedBatch = waitForScoped("data-batch", true);
+      await page
+        .getByRole("button", { name: "Apply comparison", exact: true })
+        .click();
+      await verifyBatch(await comparedBatch, true);
+      await expect(metric).toHaveText("2");
+
+      const reloaded = waitForScoped("data-batch", true);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await verifyBatch(await reloaded, true);
+      await expect(metric).toHaveText("2");
+
+      await setMemberSites([a.id]);
+      const denied = waitForScoped(null);
+      const afterRevocation = scopedRequests.length;
+      await page.reload({ waitUntil: "domcontentloaded" });
+      const unauthorized = await denied;
+      expect(unauthorized.status()).toBe(404);
+      expect(await unauthorized.text()).not.toContain(b.id);
+      await expect(
+        page.getByText(
+          "This dashboard doesn't exist, or you no longer have access.",
+        ),
+      ).toBeVisible();
+      await expect(canvas).toHaveCount(0);
+      await expect(metric).toHaveCount(0);
+      await expect(page.getByText(b.name, { exact: true })).toHaveCount(0);
+      expect(scopedRequests.slice(afterRevocation)).toEqual([
+        { method: "GET", version: "3", view: null },
+      ]);
+      expect(
+        scopedRequests.every(
+          ({ method, version }) => method === "GET" && version === "3",
+        ),
+      ).toBe(true);
+    } finally {
+      await teamOwnerContext.close();
     }
   });
 }
