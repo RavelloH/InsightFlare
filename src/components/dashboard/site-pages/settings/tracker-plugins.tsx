@@ -24,9 +24,11 @@ import {
   RiDownloadLine,
   RiTerminalBoxLine,
   RiExternalLinkLine,
+  RiEyeLine,
   RiFileList3Line,
   RiFileWarningLine,
   RiFingerprintLine,
+  RiFocus3Line,
   RiPagesLine,
   RiRouteLine,
   RiSave3Line,
@@ -73,6 +75,8 @@ const pluginIcons = {
   notFound: RiFileWarningLine,
   fileDownloads: RiDownloadLine,
   webMcp: RiTerminalBoxLine,
+  elementClick: RiFocus3Line,
+  elementImpression: RiEyeLine,
   vitals: RiSpeedUpLine,
   debug: RiBugLine,
   deferred: RiTimeLine,
@@ -89,6 +93,8 @@ const pluginGroups = {
     "notFound",
     "fileDownloads",
     "webMcp",
+    "elementClick",
+    "elementImpression",
   ],
   performance: ["vitals", "debug"],
   advanced: ["deferred", "queue"],
@@ -106,6 +112,8 @@ const pluginUsage = {
   notFound: "automatic",
   fileDownloads: "automatic",
   webMcp: "onDemand",
+  elementClick: "declarative",
+  elementImpression: "declarative",
   vitals: "automatic",
   debug: "onDemand",
   deferred: "consent",
@@ -143,6 +151,15 @@ const pluginExamples: Partial<
     source:
       'const finish = window.insightflare?.beginWebMcpCall?.("search_docs");\ntry {\n  const result = await searchDocs(input);\n  finish?.("success");\n  return result;\n} catch (error) {\n  finish?.("failure");\n  throw error;\n}',
     language: "javascript",
+  },
+  elementClick: {
+    source: '<button data-insightflare-click="pricing_pro_cta">Pro</button>',
+    language: "html",
+  },
+  elementImpression: {
+    source:
+      '<button data-insightflare-impression="pricing_pro_cta">Pro</button>',
+    language: "html",
   },
   notFound: {
     source: "window.insightflare?.reportNotFound?.();",
@@ -210,6 +227,11 @@ type PluginsCopy = {
     maxPerMinute: string;
     recordErrors: string;
   };
+  elementMarkers: string;
+  elementMarkersHint: string;
+  elementThreshold: string;
+  elementVisibleMs: string;
+  elementMaxObserved: string;
   notFoundPaths: string;
   notFoundPathsHint: string;
 };
@@ -560,6 +582,9 @@ export function TrackerPlugins({
           : configured404Paths(downloadDraft[field]!),
       ]),
     ) as unknown as FileDownloadConfig;
+  const [ruleDraft, setRuleDraft] = useState<
+    Partial<Record<"elementClick" | "elementImpression", string>>
+  >({});
   const [notFoundPathsDraft, setNotFoundPaths] = useState<string>();
   const notFoundPaths =
     notFoundPathsDraft ??
@@ -801,6 +826,121 @@ export function TrackerPlugins({
                   }
                 />
               </div>
+            </div>
+          )}
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "elementClick" || feature === "elementImpression") {
+      const current = value[feature];
+      const detail = value.elementImpression || {
+        markers: [],
+        threshold: 50,
+        minVisibleMs: 1000,
+        maxObserved: 100,
+      };
+      const text =
+        ruleDraft[feature] ??
+        (current
+          ? current.markers
+              .map((m) =>
+                [m.key, m.group ?? "", m.selector ?? ""]
+                  .join("|")
+                  .replace(/\|+$/u, ""),
+              )
+              .join("\n")
+          : "");
+      const parse = (s: string) =>
+        s
+          .split(/\r?\n/u)
+          .filter((l) => l.trim())
+          .map((line) => {
+            const [key, group, ...selector] = line
+              .split("|")
+              .map((v) => v.trim());
+            return {
+              key,
+              ...(group ? { group } : {}),
+              ...(selector.length ? { selector: selector.join("|") } : {}),
+            };
+          });
+      const apply = (s: string) =>
+        onChange({
+          ...value,
+          [feature]:
+            feature === "elementClick"
+              ? { markers: parse(s) }
+              : { ...detail, markers: parse(s) },
+        });
+      const valid = isTrackerFeatureSettings({
+        ...saved,
+        [feature]: current ?? false,
+      });
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={valid}
+          onToggle={(on) =>
+            on ? apply(text) : onChange({ ...value, [feature]: false })
+          }
+        >
+          {current && (
+            <div className="grid gap-3">
+              <Label htmlFor={feature + "-markers"}>
+                {copy.elementMarkers}
+              </Label>
+              <textarea
+                id={feature + "-markers"}
+                rows={3}
+                value={text}
+                placeholder="pricing_pro_cta|plans|.pro-cta"
+                aria-invalid={!valid}
+                aria-describedby={feature + "-hint"}
+                className="border-input bg-transparent w-full border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onChange={(e) => {
+                  const s = e.currentTarget.value;
+                  setRuleDraft((prev) => ({ ...prev, [feature]: s }));
+                  apply(s);
+                }}
+              />
+              <p
+                id={feature + "-hint"}
+                className="text-xs text-muted-foreground"
+              >
+                {copy.elementMarkersHint}
+              </p>
+              {feature === "elementImpression" && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {(
+                    [
+                      ["threshold", copy.elementThreshold, 1, 100],
+                      ["minVisibleMs", copy.elementVisibleMs, 100, 10000],
+                      ["maxObserved", copy.elementMaxObserved, 1, 100],
+                    ] as const
+                  ).map(([field, label, min, max]) => (
+                    <Label key={field} className="grid gap-2">
+                      {label}
+                      <Input
+                        type="number"
+                        min={min}
+                        max={max}
+                        step={1}
+                        value={Number.isNaN(detail[field]) ? "" : detail[field]}
+                        onChange={(e) =>
+                          onChange({
+                            ...value,
+                            elementImpression: {
+                              ...detail,
+                              [field]: e.currentTarget.valueAsNumber,
+                            },
+                          })
+                        }
+                      />
+                    </Label>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </TrackerPluginCard>

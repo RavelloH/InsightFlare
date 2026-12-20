@@ -25,6 +25,7 @@ import {
   FILE_DOWNLOAD_NAME,
   fileDownloadProperties,
 } from "./file-download";
+import { elementDefinitions } from "./element-observations";
 import { isLosslessSafeIntegerToken } from "./strict-json";
 
 export type EventNamespace = "custom" | "observation" | "business";
@@ -192,6 +193,7 @@ export const SYSTEM_EVENTS = [
     schemaVersion: 1,
     validate: notFoundProperties,
   },
+  ...elementDefinitions,
   {
     name: "@purchase",
     id: -1,

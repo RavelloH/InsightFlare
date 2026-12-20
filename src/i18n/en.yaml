@@ -1919,6 +1919,11 @@ siteSettings:
       maxPerMinute: "Starts per minute (1–120)"
       recordErrors: "Include classified failure reasons"
     notFoundPaths: "Exact error-page paths"
+    elementMarkers: "Allowed element keys"
+    elementMarkersHint: "One key per line: key | optional group | optional selector (simple .class, #id or [data-attribute]). Only approved keys are recorded. Leave empty to collect nothing."
+    elementThreshold: "Visible area (%)"
+    elementVisibleMs: "Continuous visibility (ms)"
+    elementMaxObserved: "Maximum observed elements"
     notFoundPathsHint: "Optional. One path per line, for example /404."
     sizeHint: "Includes only the uncompressed size of selected plugins. The actual script size may differ."
     title: Plugins
@@ -1972,6 +1977,8 @@ siteSettings:
     descriptions:
       fileDownloads: "Record clicks on download links, not completed transfers."
       webMcp: "Measure outcomes and duration of explicitly instrumented tool handlers, without reading their arguments or results."
+      elementClick: "Count activations of approved elements without reading text, links or coordinates."
+      elementImpression: "Count marked elements that remain geometrically visible while the tab is active."
       notFound: "Track views that show a not-found page."
       visitor: "Assign an anonymous ID to the same browser when privacy settings allow, so you can recognize returning visitors and connect visits across pages. This plugin depends on the tracking strength setting."
       hints: "Fill in details such as browser, system version and device model for more accurate device and browser statistics. Available details depend on the browser."
@@ -1994,6 +2001,14 @@ siteSettings:
         behavior: "Counts completions reported by your own handler. Browser tool discovery, AI identity and native invocations are not monitored."
         impact: "Disabled by default. Incomplete calls expire after five minutes and are not counted. Site privacy rules take priority."
         usage: "List your public tool keys and call beginWebMcpCall inside the registered handler. Only pass the outcome and optionally a predefined error category to its completion function."
+      elementClick:
+        behavior: "The nearest marked ancestor wins. A native keyboard activation counts once."
+        impact: "Switching off removes this capture listener. It does not change ordinary click events."
+        usage: "Register a business key here, then add data-insightflare-click to a button or link with that key."
+      elementImpression:
+        behavior: "IntersectionObserver measures continuous geometric visibility, not attention or absence of overlays. Each key counts once per view."
+        impact: "Disabled tabs, short glimpses and unsupported browsers produce no impression. No scrolling history is collected."
+        usage: "Use data-insightflare-impression with a registered key. For dynamically inserted elements use data-insightflare-impression-root on their container."
       notFound:
         behavior: "Uses the document status, a marker, or an explicit router report."
         impact: "Unconfigured URLs are not sent. Exclusions take precedence."
@@ -2049,6 +2064,8 @@ siteSettings:
     labels:
       fileDownloads: "File download intent"
       webMcp: "WebMCP calls (experimental)"
+      elementClick: "Specified element clicks"
+      elementImpression: "Specified element impressions"
       notFound: "404 Tracking"
       visitor: "Visitor identity"
       hints: "Device and browser information"

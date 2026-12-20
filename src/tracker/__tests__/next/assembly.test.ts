@@ -78,13 +78,13 @@ describe("assembly", () => {
           ? [TRACKER_FRAGMENTS.delegate]
           : []),
         ...(features.some((f) =>
-          ["lifecycle", "click", "form", "outbound", "fileDownloads"].includes(
-            f,
-          ),
+          ["lifecycle", "click", "form", "outbound"].includes(f),
         )
           ? [TRACKER_FRAGMENTS.listen]
           : []),
-        ...(features.includes("notFound") ? [TRACKER_FRAGMENTS.observation] : []),
+        ...(features.includes("notFound")
+          ? [TRACKER_FRAGMENTS.observation]
+          : []),
         ...features.map((name) => TRACKER_FRAGMENTS[name]),
         TRACKER_FRAGMENTS.boot,
       ];

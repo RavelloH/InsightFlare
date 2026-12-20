@@ -245,6 +245,17 @@ describe("system event registry", () => {
         schemaVersion: 1,
         writeScope: "events:write",
       },
+      ...[
+        ["#element_click", -104],
+        ["#element_impression", -105],
+      ].map(([name, id]) => ({
+        name,
+        id,
+        kind: "observation",
+        allowedSources: ["browser"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      })),
       {
         name: "@purchase",
         id: -1,

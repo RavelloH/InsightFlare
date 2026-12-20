@@ -7,6 +7,10 @@
 
 import type { ParsedBlockingRules } from "@/lib/blocking/contract";
 import {
+  isElementClickConfig,
+  isElementImpressionConfig,
+} from "@/lib/events/element-observations";
+import {
   DEFAULT_FILE_DOWNLOADS,
   isFileDownloadConfig,
 } from "@/lib/events/file-download";
@@ -15,6 +19,8 @@ import type { SiteScriptSettings } from "@/lib/site-settings";
 import type {
   DeferredConfig,
   FileDownloadConfig,
+  ElementClickConfig,
+  ElementImpressionConfig,
   QueueConfig,
   RuntimeConfig,
   TrackerFeature,
@@ -50,6 +56,8 @@ export interface TrackerFeatureSettings {
   webMcp?: false | WebMcpConfig;
   notFound?: boolean | TrackerNotFoundConfig;
   fileDownloads?: boolean | FileDownloadConfig;
+  elementClick?: false | ElementClickConfig;
+  elementImpression?: false | ElementImpressionConfig;
   deferred: false | { max: number; ttlSeconds: number };
   queue:
     false | { batch: number; waitMs: number; retries: number; max: number };
@@ -163,6 +171,16 @@ export function normalizeTrackerFeatureSettings(
   if (source.webMcp === false) result.webMcp = false;
   if (isWebMcpConfig(source.webMcp))
     result.webMcp = { ...source.webMcp, toolKeys: [...source.webMcp.toolKeys] };
+  if (
+    source.elementClick === false ||
+    isElementClickConfig(source.elementClick)
+  )
+    result.elementClick = source.elementClick;
+  if (
+    source.elementImpression === false ||
+    isElementImpressionConfig(source.elementImpression)
+  )
+    result.elementImpression = source.elementImpression;
   result.deferred = option(source.deferred, DEFAULT_DEFERRED, (value) => ({
     max: int(value.max, DEFAULT_DEFERRED.max, 1, 500),
     ttlSeconds: int(
@@ -203,12 +221,17 @@ export function isTrackerFeatureSettings(
   const hasWebMcp = Object.hasOwn(source, "webMcp");
   if (hasWebMcp && source.webMcp !== false && !isWebMcpConfig(source.webMcp))
     return false;
+  for (const field of ["elementClick", "elementImpression"] as const)
+    if (Object.hasOwn(source, field) && !Object.hasOwn(normalized, field))
+      return false;
   const fieldCount =
     TRACKER_BOOLEAN_FEATURES.length +
     2 +
     Number(hasNotFound) +
     Number(hasDownloads) +
-    Number(hasWebMcp);
+    Number(hasWebMcp) +
+    Number(Object.hasOwn(normalized, "elementClick")) +
+    Number(Object.hasOwn(normalized, "elementImpression"));
   if (Object.keys(source).length !== fieldCount) return false;
   if (
     !TRACKER_BOOLEAN_FEATURES.every(
@@ -311,6 +334,11 @@ export function planTrackerBuild(input: {
   const webMcp =
     selected.webMcp && input.pathless404 ? selected.webMcp : undefined;
   if (webMcp) features.push("webMcp");
+  const click = input.pathless404 && selected.elementClick;
+  const impression = input.pathless404 && selected.elementImpression;
+  if (click && click.markers.length) features.push("elementClick");
+  if (impression && impression.markers.length)
+    features.push("elementImpression");
   return {
     features,
     config: {
@@ -326,6 +354,10 @@ export function planTrackerBuild(input: {
       ...(downloads ? { fileDownloads: downloads } : {}),
       ...(notFound ? { notFound } : {}),
       ...(webMcp ? { webMcp } : {}),
+      ...(click && click.markers.length ? { elementClick: click } : {}),
+      ...(impression && impression.markers.length
+        ? { elementImpression: impression }
+        : {}),
       ...(notFound && input.pathless404
         ? { pathless404: TRACKER_404_WITHHELD_PATH }
         : {}),

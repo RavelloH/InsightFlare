@@ -889,6 +889,92 @@ describe("POST /submit private stage is invisible to the client", () => {
     });
   });
 
+  it("forwards only opted-in element observations under current private policy", async () => {
+    const markers = [{ key: "pricing_pro", group: "plans" }];
+    const enabled = {
+      ...settings,
+      trackerFeatures: {
+        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+        elementClick: { markers },
+        elementImpression: {
+          markers,
+          threshold: 50,
+          minVisibleMs: 1000,
+          maxObserved: 100,
+        },
+      },
+    };
+    const click = {
+      ...records()[1],
+      name: "#element_click",
+      properties: {
+        elementKey: "pricing_pro",
+        group: "plans",
+        elementType: "button",
+        method: "pointer",
+      },
+      context: {
+        hostname: "example.com",
+        pathname: "/__insightflare_path_withheld__",
+      },
+    };
+    const impression = {
+      ...click,
+      name: "#element_impression",
+      properties: {
+        elementKey: "pricing_pro",
+        group: "plans",
+        visibleRatio: 60,
+        threshold: 50,
+        minVisibleMs: 1000,
+      },
+      identity: { kind: "standalone" },
+    };
+    const send = async (rec: Rec, headers?: Record<string, string>) =>
+      submit(req(await batch([rec]), { headers }));
+    expect((await send(click)).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue(enabled);
+    expect((await send(click, { dnt: "1" })).status).toBe(204);
+    expect((await send(impression, { "sec-gpc": "1" })).status).toBe(204);
+    expect(
+      (
+        await send({
+          ...click,
+          properties: { ...click.properties, group: "wrong" },
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await send({
+          ...click,
+          context: { ...click.context, title: "private" },
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await send({
+          ...impression,
+          identity: { kind: "standalone", userId: "secret" },
+        })
+      ).status,
+    ).toBe(204);
+    readSettings.mockResolvedValue({ ...enabled, pathBlacklist: ["/account"] });
+    expect((await send(click)).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue(enabled);
+    expect((await send(click)).status).toBe(204);
+    expect((await send(impression)).status).toBe(204);
+    expect(sent()[0].body.client.eventName).toBe("#element_click");
+    expect(sent()[1].body.events[0]).toMatchObject({
+      name: "#element_impression",
+      systemId: -105,
+      visitId: null,
+    });
+  });
+
   it("requires configured-path 404s to match the current site setting", async () => {
     const observation = {
       ...records()[1],

@@ -18,6 +18,8 @@ export const TRACKER_FEATURES = [
   "notFound",
   "fileDownloads",
   "webMcp",
+  "elementClick",
+  "elementImpression",
 ] as const;
 
 export type TrackerFeature = (typeof TRACKER_FEATURES)[number];
@@ -32,6 +34,7 @@ export const TRACKER_SHARED = [
   "delegate",
   "listen",
   "observation",
+  "elementMarkers",
 ] as const;
 export type TrackerShared = (typeof TRACKER_SHARED)[number];
 
@@ -62,6 +65,8 @@ export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
   notFound: ["observation"],
   fileDownloads: ["listen", "observation"],
   webMcp: ["observation"],
+  elementClick: ["listen", "observation", "elementMarkers"],
+  elementImpression: ["observation", "elementMarkers"],
 };
 
 /**
@@ -82,6 +87,8 @@ export const TRACKER_RUNTIME_DISABLEABLE: readonly TrackerFeature[] = [
   "notFound",
   "fileDownloads",
   "webMcp",
+  "elementClick",
+  "elementImpression",
 ];
 
 export interface FileDownloadConfig {
@@ -89,6 +96,19 @@ export interface FileDownloadConfig {
   allowedPaths: string[];
   excludedPaths: string[];
   fileKeys: string[];
+}
+export interface ElementMarker {
+  key: string;
+  group?: string;
+  selector?: string;
+}
+export interface ElementClickConfig {
+  markers: ElementMarker[];
+}
+export interface ElementImpressionConfig extends ElementClickConfig {
+  threshold: number;
+  minVisibleMs: number;
+  maxObserved: number;
 }
 
 export interface QueueConfig {
@@ -132,6 +152,8 @@ export interface RuntimeConfig {
   };
   notFound?: readonly string[];
   fileDownloads?: FileDownloadConfig;
+  elementClick?: ElementClickConfig;
+  elementImpression?: ElementImpressionConfig;
   /** Reserved report bucket, never an observed URL. */
   pathless404?: string;
 }

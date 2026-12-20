@@ -1887,6 +1887,11 @@ siteSettings:
       maxPerMinute: "每分钟启动上限（1–120）"
       recordErrors: "记录失败原因分类"
     notFoundPaths: "精确错误页路径"
+    elementMarkers: "允许的元素标识"
+    elementMarkersHint: "每行填写：标识 | 可选分组 | 可选选择器（简单的 .class、#id 或 [data-属性]）。仅记录已登记标识；留空不采集。"
+    elementThreshold: "可见面积（%）"
+    elementVisibleMs: "连续可见时长（毫秒）"
+    elementMaxObserved: "最多观察元素数"
     notFoundPathsHint: "可留空，每行一个路径，例如 /404。"
     sizeHint: "仅统计所选插件的未压缩体积，实际脚本大小可能不同。"
     title: 插件
@@ -1940,6 +1945,8 @@ siteSettings:
     descriptions:
       fileDownloads: "记录下载链接的点击，不代表文件已成功下载。"
       webMcp: "统计已接入工具的调用结果与耗时，不读取参数或返回值。"
+      elementClick: "统计指定元素的激活次数，不读取文字、链接或坐标。"
+      elementImpression: "统计前台页面中达到可见面积与持续时长要求的指定元素。"
       notFound: "统计呈现找不到页面的视图。"
       visitor: "在隐私策略允许时，为同一浏览器提供匿名访客标识，用于识别回访和关联不同页面的访问。此插件受“跟踪强度”影响。"
       hints: "补充浏览器、系统版本和设备型号等信息，让设备与浏览器统计更准确。可获取的信息取决于浏览器。"
@@ -1962,6 +1969,14 @@ siteSettings:
         behavior: "只统计网站自己的工具处理函数回报的结果，不扫描浏览器工具，也不判断调用者是不是 AI。"
         impact: "默认关闭。五分钟未结束的调用会被丢弃，不算作失败。站点隐私规则优先。"
         usage: "先列出工具的公开标识，再在注册的处理函数中调用 beginWebMcpCall。在结束时，只传结果类别和可选的错误类别。"
+      elementClick:
+        behavior: "取最近的已登记元素，键盘触发原生点击也只计一次。"
+        impact: "停用后不监听这类点击，不影响普通点击事件。"
+        usage: "先登记业务标识，再给按钮或链接加上同值的 data-insightflare-click。"
+      elementImpression:
+        behavior: "按几何可见面积连续计时，每个视图同一标识只记录一次。无法判断元素是否被遮挡，也不代表用户已看见。"
+        impact: "后台标签页、短暂停留和不支持观察的浏览器不会产生曝光，不记录滚动轨迹。"
+        usage: "使用 data-insightflare-impression 指定已登记标识。动态插入的元素可在外层容器设置 data-insightflare-impression-root。"
       notFound:
         behavior: "使用文档状态、页面标记或路由显式上报。"
         impact: "不上传未配置的 URL。排除规则优先。"
@@ -2017,6 +2032,8 @@ siteSettings:
     labels:
       fileDownloads: "文件下载意图"
       webMcp: "WebMCP 工具调用（实验性）"
+      elementClick: "指定元素点击"
+      elementImpression: "指定元素曝光"
       notFound: "404 页面追踪"
       visitor: "访客标识"
       hints: "设备与浏览器信息"

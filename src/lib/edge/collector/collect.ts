@@ -34,6 +34,11 @@ import {
   FILE_DOWNLOAD_NAME,
 } from "@/lib/events/file-download";
 import { WEBMCP_EVENT_NAME, type WebMcpConfig } from "@/lib/events/webmcp";
+import {
+  ELEMENT_CLICK,
+  ELEMENT_IMPRESSION,
+  permitsElementObservation,
+} from "@/lib/events/element-observations";
 import { NOT_FOUND_EVENT_NAME } from "@/lib/events/registry";
 import { assertContentSize, BODY_SIZE_LIMITS } from "@/lib/form-helpers";
 import { jsonResponse } from "@/lib/response";
@@ -41,6 +46,7 @@ import {
   normalizeSiteScriptSettings,
   type TrackingStrength,
 } from "@/lib/site-settings";
+import type { TrackerFeatureSettings } from "@/lib/tracker-settings";
 import {
   allowsPathless404,
   TRACKER_404_WITHHELD_PATH,
@@ -276,6 +282,8 @@ type CollectionDecision =
 type CollectionPolicy = {
   readonly fileDownloads?: FileDownloadConfig;
   readonly webMcp?: false | WebMcpConfig;
+  readonly elementClick: TrackerFeatureSettings["elementClick"];
+  readonly elementImpression: TrackerFeatureSettings["elementImpression"];
   readonly notFoundEnabled: boolean;
   readonly notFoundPaths: readonly string[];
   readonly blockingRules: ReturnType<typeof parseBlockingRules>;
@@ -306,6 +314,8 @@ async function readCollectionPolicy(
         ? DEFAULT_FILE_DOWNLOADS
         : settings.trackerFeatures?.fileDownloads || undefined,
     webMcp: settings.trackerFeatures?.webMcp,
+    elementClick: settings.trackerFeatures?.elementClick,
+    elementImpression: settings.trackerFeatures?.elementImpression,
     notFoundEnabled: Boolean(settings.trackerFeatures?.notFound),
     notFoundPaths:
       typeof settings.trackerFeatures?.notFound === "object"
@@ -419,6 +429,42 @@ async function decideCollectionPolicy(
     };
   }
 
+  const elementName = kind === "custom_event" ? candidate.eventName : undefined;
+  if (
+    (elementName === ELEMENT_CLICK || elementName === ELEMENT_IMPRESSION) &&
+    (source !== "submit" ||
+      payload.pathname !== TRACKER_404_WITHHELD_PATH ||
+      [
+        "query",
+        "hash",
+        "title",
+        "referrerUrl",
+        "userId",
+        "visitorId",
+        "language",
+        "timezone",
+        "uaClientHints",
+        "screenWidth",
+        "screenHeight",
+      ].some((k) => Object.prototype.hasOwnProperty.call(payload, k)) ||
+      request.headers.get("sec-gpc") === "1" ||
+      request.headers.get("dnt") === "1" ||
+      !allowsPathless404(policy.blockingRules) ||
+      !permitsElementObservation(
+        elementName,
+        candidate.eventData,
+        policy.elementClick,
+        policy.elementImpression,
+      ))
+  ) {
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  }
   const parsedBlockingRules = policy.blockingRules;
   const legacyDomainRules = parsedBlockingRules.fields.domains;
   if (

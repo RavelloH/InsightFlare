@@ -224,6 +224,9 @@ export function load(
   const globals: Record<string, unknown> = {
     window: win,
     document: doc,
+    Element: win.Element,
+    IntersectionObserver: win.IntersectionObserver,
+    MutationObserver: win.MutationObserver,
     location: win.location,
     history: win.history,
     navigator: win.navigator,

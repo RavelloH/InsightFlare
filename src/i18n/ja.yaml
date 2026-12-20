@@ -1892,6 +1892,11 @@ siteSettings:
       maxPerMinute: "1 分間の開始上限（1～120）"
       recordErrors: "失敗理由の分類を記録"
     notFoundPaths: "エラーページの正確なパス"
+    elementMarkers: "許可する要素キー"
+    elementMarkersHint: "1 行に 1 件、キー | 任意のグループ | 任意の単純セレクター（.class、#id、[data-属性]）を指定します。登録済みキーのみ記録し、空欄では記録しません。"
+    elementThreshold: "表示面積（%）"
+    elementVisibleMs: "連続表示時間（ミリ秒）"
+    elementMaxObserved: "監視する要素数の上限"
     notFoundPathsHint: "省略できます。/404 などのパスを 1 行に 1 つ入力します。"
     sizeHint: "選択したプラグインの非圧縮サイズのみを集計しています。実際のスクリプトサイズとは異なる場合があります。"
     title: プラグイン
@@ -1945,6 +1950,8 @@ siteSettings:
     descriptions:
       fileDownloads: "ダウンロードリンクのクリックを記録します。転送完了を示すものではありません。"
       webMcp: "明示的に連携したツールの結果と所要時間を計測します。引数や戻り値は読み取りません。"
+      elementClick: "登録した要素の操作を記録します。テキスト、リンク、座標は取得しません。"
+      elementImpression: "表示中のタブで登録済み要素が表示面積と継続時間の条件を満たした回数を数えます。"
       notFound: "ページが見つからなかったビューを計測します。"
       visitor: "プライバシー設定で許可される場合、同じブラウザーに匿名の訪問者 ID を付与し、再訪問やページ間の訪問を関連付けます。「トラッキング強度」の設定に左右されます。"
       hints: "ブラウザー、OS のバージョン、端末モデルなどの情報を補い、端末やブラウザーの統計精度を高めます。取得できる情報はブラウザーによって異なります。"
@@ -1967,6 +1974,14 @@ siteSettings:
         behavior: "サイトのツールハンドラーが報告した完了だけを記録します。ブラウザーのツールや AI の識別情報は監視しません。"
         impact: "初期状態は無効です。5 分以内に完了しなかった呼び出しは失敗とみなさず集計から除外します。サイトのプライバシー規則が優先されます。"
         usage: "許可した公開キーを使用し、登録したハンドラー内で beginWebMcpCall を呼び出します。完了時には結果の種類と任意のエラー分類だけを渡してください。"
+      elementClick:
+        behavior: "最も近い登録済み祖先を選び、キーボードでのネイティブクリックも一度だけ記録します。"
+        impact: "無効にしても通常のクリックイベントは変わりません。"
+        usage: "業務キーを登録し、ボタンやリンクに同じ値の data-insightflare-click を設定してください。"
+      elementImpression:
+        behavior: "連続した幾何学的な表示をビューとキーごとに一度記録します。遮蔽や注意は判定しません。"
+        impact: "非表示タブ、短時間の表示、非対応ブラウザーでは記録しません。スクロールの軌跡は取得しません。"
+        usage: "登録済みキーを data-insightflare-impression に指定します。動的な子要素は data-insightflare-impression-root を持つコンテナで監視できます。"
       notFound:
         behavior: "ドキュメントの状態、マーカー、またはルーターからの明示的な報告を使います。"
         impact: "未設定の URL は送信されません。除外ルールが優先されます。"
@@ -2022,6 +2037,8 @@ siteSettings:
     labels:
       fileDownloads: "ファイルのダウンロード意図"
       webMcp: "WebMCP ツール呼び出し（実験的）"
+      elementClick: "指定要素のクリック"
+      elementImpression: "指定要素の表示"
       notFound: "404 ページ追跡"
       visitor: "訪問者識別"
       hints: "デバイスとブラウザー情報"

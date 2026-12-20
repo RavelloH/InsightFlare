@@ -94,6 +94,12 @@ export function assembleTracker(
   const payload = {
     ...config,
     ignoreDnt: undefined,
+    elementClick: features.includes("elementClick")
+      ? config.elementClick
+      : undefined,
+    elementImpression: features.includes("elementImpression")
+      ? config.elementImpression
+      : undefined,
     window: features.includes("lifecycle") ? config.window : undefined,
     vitals: features.includes("vitals") ? config.vitals : undefined,
     webMcp: features.includes("webMcp") ? config.webMcp : undefined,
