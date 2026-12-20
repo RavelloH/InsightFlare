@@ -13,6 +13,7 @@ import { registerPlatformIntegrationScenarios } from "./platform-integrations";
 import { registerSitePluginLifecycle } from "./site-plugin-lifecycle";
 import { registerSystemLifecycleScenarios } from "./system-lifecycle";
 import { registerTeamSiteManagementScenarios } from "./team-site-management";
+import { registerTrackerCanvasObservation } from "./tracker-canvas-observation";
 import { registerTrackerExpansionBatchOne } from "./tracker-expansion-batch-one";
 import { registerTrackerExpansionBatchThree } from "./tracker-expansion-batch-three";
 import { registerTrackerExpansionBatchTwo } from "./tracker-expansion-batch-two";
@@ -56,6 +57,7 @@ test.describe("InsightFlare independent E2E", () => {
   registerTrackerF0ExactAliases(context);
   registerTrackerPageUrlHook(context);
   registerTrackerExpansionSupplemental(context);
+  registerTrackerCanvasObservation(context);
   registerUiGalleryScenarios();
   registerOverviewPreviewScenario(context);
   registerRealtimeRevocationScenario(context);
