@@ -49,11 +49,18 @@ import {
   type HighlightedCodeLanguage,
 } from "@/components/code/highlighted-code";
 import {
+  type AnchorConfig,
+  type UiConfig,
+  validAnchor,
+  validUi,
+} from "@/lib/events/anchor-ui";
+import {
   type CommerceConfig,
   validCommerce,
 } from "@/lib/events/commerce-bridge";
 import { validCustomDom } from "@/lib/events/custom-dom";
 import { validDataLayer } from "@/lib/events/data-layer";
+import { DEFAULT_ENGAGEMENT } from "@/lib/events/engagement";
 import {
   DEFAULT_FILE_DOWNLOADS,
   isFileDownloadConfig,
@@ -104,8 +111,11 @@ const pluginIcons = {
   printTracking: RiFileList3Line,
   networkConnectivity: RiWindowLine,
   fileSelection: RiFileList3Line,
+  engagement: RiTimerFlashLine,
   webMcp: RiTerminalBoxLine,
   cmp: RiShieldCheckLine,
+  anchorNavigation: RiRouteLine,
+  uiInteraction: RiFocus3Line,
   elementClick: RiFocus3Line,
   elementImpression: RiEyeLine,
   formInteraction: RiSurveyLine,
@@ -122,7 +132,7 @@ const pluginIcons = {
 } satisfies Record<PluginCardFeature, typeof RiBugLine>;
 
 const pluginGroups = {
-  collection: ["visitor", "hints", "pageview", "spa"],
+  collection: ["visitor", "hints", "pageview", "spa", "engagement"],
   events: [
     "lifecycle",
     "click",
@@ -141,6 +151,8 @@ const pluginGroups = {
     "webMcp",
     "printTracking",
     "networkConnectivity",
+    "anchorNavigation",
+    "uiInteraction",
     "elementClick",
     "elementImpression",
     "formInteraction",
@@ -176,8 +188,11 @@ const pluginUsage = {
   printTracking: "automatic",
   networkConnectivity: "automatic",
   fileSelection: "declarative",
+  engagement: "automatic",
   webMcp: "onDemand",
   cmp: "consent",
+  anchorNavigation: "declarative",
+  uiInteraction: "onDemand",
   elementClick: "declarative",
   elementImpression: "declarative",
   formInteraction: "declarative",
@@ -276,6 +291,16 @@ const pluginExamples: Partial<
   webMcp: {
     source:
       'const finish = window.insightflare?.beginWebMcpCall?.("search_docs");\ntry {\n  const result = await searchDocs(input);\n  finish?.("success");\n  return result;\n} catch (error) {\n  finish?.("failure");\n  throw error;\n}',
+    language: "javascript",
+  },
+  anchorNavigation: {
+    source:
+      '<a href="#configuration" data-insightflare-anchor="configuration">Configuration</a>',
+    language: "html",
+  },
+  uiInteraction: {
+    source:
+      'const finish = window.insightflare?.beginUiInteraction?.("faq", false);\n// The application later confirms that its panel expanded.\nfinish?.("expand", true);',
     language: "javascript",
   },
   elementClick: {
@@ -380,6 +405,15 @@ type PluginsCopy = {
     debounceMs: string;
     coarseHints: string;
   };
+  engagementFields: Record<
+    | "idleTimeoutMs"
+    | "minSegmentMs"
+    | "maxSegmentsPerView"
+    | "grace"
+    | "pointer"
+    | "keyboard",
+    string
+  >;
   webMcpFields: {
     toolKeys: string;
     hint: string;
@@ -760,6 +794,9 @@ export function TrackerPlugins({
           : configured404Paths(downloadDraft[field]!),
       ]),
     ) as unknown as FileDownloadConfig;
+  const [anchorUiDraft, setAnchorUiDraft] = useState<
+    Partial<Record<"anchorNavigation" | "uiInteraction", string>>
+  >({});
   const [ruleDraft, setRuleDraft] = useState<
     Partial<Record<"elementClick" | "elementImpression", string>>
   >({});
@@ -1589,6 +1626,84 @@ export function TrackerPlugins({
         </TrackerPluginCard>
       );
     }
+    if (feature === "anchorNavigation" || feature === "uiInteraction") {
+      const configured = value[feature];
+      const defaults: {
+        anchorNavigation: AnchorConfig;
+        uiInteraction: UiConfig;
+      } = {
+        anchorNavigation: {
+          markers: [{ key: "configuration" }],
+          allowApp: false,
+          maxPerMinute: 20,
+        },
+        uiInteraction: {
+          components: [
+            {
+              key: "faq",
+              type: "accordion",
+              actions: ["expand", "collapse"],
+              options: [],
+              maxPerMinute: 20,
+            },
+          ],
+        },
+      };
+      const onValue = (raw: unknown) => {
+        if (feature === "anchorNavigation")
+          onChange({
+            ...value,
+            anchorNavigation:
+              raw === false
+                ? false
+                : validAnchor(raw)
+                  ? raw
+                  : { ...defaults.anchorNavigation, markers: [] },
+          });
+        else
+          onChange({
+            ...value,
+            uiInteraction:
+              raw === false ? false : validUi(raw) ? raw : { components: [] },
+          });
+      };
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={
+            feature === "anchorNavigation"
+              ? !value.anchorNavigation || validAnchor(value.anchorNavigation)
+              : !value.uiInteraction || validUi(value.uiInteraction)
+          }
+          onToggle={(checked) => {
+            setAnchorUiDraft((prev) => ({ ...prev, [feature]: undefined }));
+            onValue(checked ? defaults[feature] : false);
+          }}
+        >
+          {configured && (
+            <textarea
+              rows={8}
+              aria-label={copy.labels[feature] + " JSON"}
+              className="w-full border bg-transparent p-2 font-mono text-xs"
+              disabled={locked || saving}
+              value={
+                anchorUiDraft[feature] ?? JSON.stringify(configured, null, 2)
+              }
+              onChange={(event) => {
+                const raw = event.currentTarget.value;
+                setAnchorUiDraft((prev) => ({ ...prev, [feature]: raw }));
+                try {
+                  onValue(JSON.parse(raw));
+                } catch {
+                  onValue(null);
+                }
+              }}
+            />
+          )}
+        </TrackerPluginCard>
+      );
+    }
     if (feature === "elementClick" || feature === "elementImpression") {
       const current = value[feature];
       const detail = value.elementImpression || {
@@ -1942,6 +2057,92 @@ export function TrackerPlugins({
                 />
                 {copyFields.coarseHints}
               </Label>
+            </div>
+          )}
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "engagement") {
+      const cfg = value.engagement,
+        fields = copy.engagementFields;
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={isTrackerFeatureSettings({
+            ...saved,
+            engagement: cfg ?? false,
+          })}
+          onToggle={(checked) =>
+            onChange({
+              ...value,
+              engagement: checked
+                ? saved.engagement || DEFAULT_ENGAGEMENT
+                : false,
+            })
+          }
+        >
+          {cfg && (
+            <div className="space-y-3">
+              {(
+                ["idleTimeoutMs", "minSegmentMs", "maxSegmentsPerView"] as const
+              ).map((field) => (
+                <Label key={field} className="grid gap-2">
+                  {fields[field]}
+                  <Input
+                    type="number"
+                    step={1}
+                    value={Number.isNaN(cfg[field]) ? "" : cfg[field]}
+                    onChange={(e) =>
+                      onChange({
+                        ...value,
+                        engagement: {
+                          ...cfg,
+                          [field]: e.currentTarget.valueAsNumber,
+                        },
+                      })
+                    }
+                  />
+                </Label>
+              ))}
+              <Label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={cfg.initialActivity === "grace"}
+                  onChange={(e) =>
+                    onChange({
+                      ...value,
+                      engagement: {
+                        ...cfg,
+                        initialActivity: e.currentTarget.checked
+                          ? "grace"
+                          : "require_activity",
+                      },
+                    })
+                  }
+                />
+                {fields.grace}
+              </Label>
+              {(["pointer", "keyboard"] as const).map((signal) => (
+                <Label key={signal} className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={cfg.signals.includes(signal)}
+                    onChange={(e) =>
+                      onChange({
+                        ...value,
+                        engagement: {
+                          ...cfg,
+                          signals: e.currentTarget.checked
+                            ? [...cfg.signals, signal]
+                            : cfg.signals.filter((v) => v !== signal),
+                        },
+                      })
+                    }
+                  />
+                  {fields[signal]}
+                </Label>
+              ))}
             </div>
           )}
         </TrackerPluginCard>

@@ -9,6 +9,7 @@ import {
   FORM_FIELD_EVENT_KEY,
   NOT_FOUND_EVENT_KEY,
 } from "@/lib/edge/analytics/contract/event-identity";
+import { supplementalReportKind } from "@/lib/edge/analytics/contract/supplemental-event-report";
 import {
   mapEventAnalyticsContextCards,
   mapEventField,
@@ -44,6 +45,7 @@ import { readFileDownloadReport } from "@/lib/edge/analytics/providers/d1/intern
 import { readFormFieldReport } from "@/lib/edge/analytics/providers/d1/internal/form-field-report";
 import { readNotFoundReport } from "@/lib/edge/analytics/providers/d1/internal/not-found-report";
 import { readSiteSearchReport } from "@/lib/edge/analytics/providers/d1/internal/site-search-report";
+import { readSupplementalEventReport } from "@/lib/edge/analytics/providers/d1/internal/supplemental-report";
 import { readWebMcpReport } from "@/lib/edge/analytics/providers/d1/internal/webmcp-report";
 import { readSiteEventRecords } from "@/lib/edge/analytics/providers/d1/operations/site-event-records";
 import { WEBMCP_EVENT_KEY } from "@/lib/events/webmcp";
@@ -313,8 +315,13 @@ export function registerEventProviders(
       typedQueryProviderFor("event-type-detail", async (input) => {
         const request = input;
         const eventName = eventTargetField(request) ?? "";
-        const includeContext = request.includeContext !== false;
-        const includeBreakdowns = request.includeBreakdowns !== false;
+        const reportKind =
+          request.context.policy.audience === "private-dashboard"
+            ? supplementalReportKind(eventTargetKey(eventName))
+            : undefined;
+        const includeContext = !reportKind && request.includeContext !== false;
+        const includeBreakdowns =
+          !reportKind && request.includeBreakdowns !== false;
         const showFormField =
           request.context.policy.audience === "private-dashboard" &&
           eventTargetKey(eventName) === FORM_FIELD_EVENT_KEY;
@@ -339,6 +346,7 @@ export function registerEventProviders(
           siteSearchReport,
           webMcpReport,
           formFieldReport,
+          supplementalReport,
         ] = await Promise.all([
           measured("event_type_detail.overview", () =>
             queryEventTypeOverviewFromD1(
@@ -422,11 +430,23 @@ export function registerEventProviders(
                 ),
               )
             : undefined,
+          reportKind
+            ? measured("event_type_detail.supplemental_report", () =>
+                readSupplementalEventReport(
+                  options.env,
+                  options.siteId,
+                  timeWindow(request.time),
+                  request.filters ?? EMPTY_FILTER_DOCUMENT,
+                  reportKind,
+                ),
+              )
+            : undefined,
         ]);
         return {
           value: {
             ...(showSiteSearch ? { siteSearchReport } : {}),
             ...(showFormField ? { formFieldReport } : {}),
+            ...(reportKind ? { supplementalReport } : {}),
             ...(showWebMcp ? { webMcpReport } : {}),
             ...(showNotFound ? { notFoundReport } : {}),
             ...(showDownloads ? { fileDownloadReport } : {}),

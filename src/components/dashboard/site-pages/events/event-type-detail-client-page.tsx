@@ -57,6 +57,7 @@ import {
   NOT_FOUND_EVENT_KEY,
   OUTBOUND_EVENT_KEY,
 } from "@/lib/edge/analytics/contract/event-identity";
+import { supplementalReportKind } from "@/lib/edge/analytics/contract/supplemental-event-report";
 import { WEBMCP_EVENT_KEY } from "@/lib/events/webmcp";
 import type { FilterDocument, FilterScope } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
@@ -64,6 +65,7 @@ import type { AppMessages } from "@/lib/i18n/messages";
 
 import { FormFieldReportCard } from "./form-field-report";
 import { SiteSearchReport } from "./site-search-report";
+import { SupplementalReport } from "./supplemental-report";
 import { WebMcpReport } from "./webmcp-call-report";
 interface EventTypeDetailClientPageProps {
   locale: Locale;
@@ -410,21 +412,24 @@ export const EventTypeDetailClientPage = memo(
     const isDownloads = selectedEventKey === FILE_DOWNLOAD_EVENT_KEY;
     const isMedia = isMediaReportKey(selectedEventKey);
     const isFormField = selectedEventKey === FORM_FIELD_EVENT_KEY;
-    const reportTitle = isFormField
-      ? labels.formFieldReport.title
-      : isSiteSearch
-        ? labels.siteSearchReport.title
-        : isMedia
-          ? labels.mediaReport.title
-          : isWebMcp
-            ? labels.webMcpReport.title
-            : isOutbound
-              ? labels.outbound.title
-              : isNotFound
-                ? labels.notFound.title
-                : isDownloads
-                  ? labels.fileDownloads.title
-                  : undefined;
+    const supplementalKind = supplementalReportKind(selectedEventKey);
+    const reportTitle = supplementalKind
+      ? labels.supplementalReports[supplementalKind]
+      : isFormField
+        ? labels.formFieldReport.title
+        : isSiteSearch
+          ? labels.siteSearchReport.title
+          : isMedia
+            ? labels.mediaReport.title
+            : isWebMcp
+              ? labels.webMcpReport.title
+              : isOutbound
+                ? labels.outbound.title
+                : isNotFound
+                  ? labels.notFound.title
+                  : isDownloads
+                    ? labels.fileDownloads.title
+                    : undefined;
     const observationKind = isFormReportKey(selectedEventKey)
       ? "form"
       : selectedEventKey === CLIPBOARD_EVENT_KEY
@@ -822,6 +827,16 @@ export const EventTypeDetailClientPage = memo(
               locale={locale}
             />
           )}
+          {supplementalKind && (
+            <SupplementalReport
+              kind={supplementalKind}
+              labels={labels.supplementalReports}
+              report={detail.supplementalReport}
+              loading={loading}
+              locale={locale}
+            />
+          )}
+
           {isWebMcp && (
             <WebMcpReport
               report={detail.webMcpReport}
@@ -839,7 +854,8 @@ export const EventTypeDetailClientPage = memo(
             />
           ) : null}
 
-          {!isSiteSearch &&
+          {!supplementalKind &&
+          !isSiteSearch &&
           !isWebMcp &&
           !isNotFound &&
           !isDownloads &&
@@ -860,7 +876,11 @@ export const EventTypeDetailClientPage = memo(
             />
           ) : null}
 
-          {!isDownloads && !isWebMcp && !isSiteSearch && !isMedia ? (
+          {!supplementalKind &&
+          !isDownloads &&
+          !isWebMcp &&
+          !isSiteSearch &&
+          !isMedia ? (
             <>
               <EventFieldsCard
                 locale={locale}

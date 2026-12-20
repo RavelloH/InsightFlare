@@ -2,6 +2,7 @@ import {
   eventKey,
   FORM_FIELD_EVENT_KEY,
 } from "@/lib/edge/analytics/contract/event-identity";
+import { supplementalReportKind } from "@/lib/edge/analytics/contract/supplemental-event-report";
 
 /** Exact registered identities accepted by the dashboard's dedicated report links. */
 export { FORM_FIELD_EVENT_KEY };
@@ -17,6 +18,7 @@ export function isObservationReportKey(identity: string) {
   return (
     isFormReportKey(identity) ||
     identity === CLIPBOARD_EVENT_KEY ||
-    identity === FORM_FIELD_EVENT_KEY
+    identity === FORM_FIELD_EVENT_KEY ||
+    supplementalReportKind(identity) !== undefined
   );
 }

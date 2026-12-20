@@ -1,3 +1,4 @@
+import type { SupplementalEventReport } from "@/lib/edge/analytics/contract/supplemental-event-report";
 import type { PageResult, PaginationMeta } from "@/lib/pagination";
 
 import type { GoalDefinition } from "./goal";
@@ -295,6 +296,7 @@ export interface CanonicalEventTypeDetailResult {
   readonly siteSearchReport?: SiteSearchReport;
   readonly formFieldReport?: FormFieldReport;
   readonly webMcpReport?: WebMcpCallReport;
+  readonly supplementalReport?: SupplementalEventReport;
   readonly fileDownloadReport?: CanonicalFileDownloadReport;
   readonly notFoundReport?: CanonicalNotFoundReport | null;
   readonly eventName: string;

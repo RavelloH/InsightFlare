@@ -32,6 +32,11 @@ import type {
 import type { TrackerPayloadKind } from "@/lib/edge/types";
 import { jsonCloneRecord } from "@/lib/edge/utils";
 import {
+  ANCHOR_NAVIGATION,
+  permitsAnchorUi,
+  UI_INTERACTION,
+} from "@/lib/events/anchor-ui";
+import {
   acceptsCommerce,
   type CommerceConfig,
 } from "@/lib/events/commerce-bridge";
@@ -48,6 +53,11 @@ import {
   ELEMENT_IMPRESSION,
   permitsElementObservation,
 } from "@/lib/events/element-observations";
+import {
+  acceptsEngagement,
+  ENGAGEMENT_EVENT_NAME,
+  type EngagementConfig,
+} from "@/lib/events/engagement";
 import {
   acceptsFileDownload,
   DEFAULT_FILE_DOWNLOADS,
@@ -342,7 +352,10 @@ type CollectionPolicy = {
   readonly pwa?: boolean;
   readonly printTracking?: false | PrintConfig;
   readonly networkConnectivity?: false | NetworkConfig;
+  readonly engagement?: false | EngagementConfig;
   readonly webMcp?: false | WebMcpConfig;
+  readonly anchorNavigation: TrackerFeatureSettings["anchorNavigation"];
+  readonly uiInteraction: TrackerFeatureSettings["uiInteraction"];
   readonly elementClick: TrackerFeatureSettings["elementClick"];
   readonly elementImpression: TrackerFeatureSettings["elementImpression"];
   readonly formCopyFeatures: Pick<
@@ -402,7 +415,10 @@ async function readCollectionPolicy(
     pwa: settings.trackerFeatures?.pwa,
     printTracking: settings.trackerFeatures?.printTracking,
     networkConnectivity: settings.trackerFeatures?.networkConnectivity,
+    engagement: settings.trackerFeatures?.engagement,
     webMcp: settings.trackerFeatures?.webMcp,
+    anchorNavigation: settings.trackerFeatures?.anchorNavigation,
+    uiInteraction: settings.trackerFeatures?.uiInteraction,
     elementClick: settings.trackerFeatures?.elementClick,
     elementImpression: settings.trackerFeatures?.elementImpression,
     fileSelection: settings.trackerFeatures?.fileSelection,
@@ -591,6 +607,27 @@ async function decideCollectionPolicy(
       reason: "observation_not_allowed",
     };
   }
+  if (
+    (elementName === ANCHOR_NAVIGATION || elementName === UI_INTERACTION) &&
+    (source !== "submit" ||
+      payload.pathname !== TRACKER_404_WITHHELD_PATH ||
+      request.headers.get("sec-gpc") === "1" ||
+      request.headers.get("dnt") === "1" ||
+      !allowsPathless404(policy.blockingRules) ||
+      !permitsAnchorUi(
+        elementName,
+        candidate.eventData,
+        policy.anchorNavigation,
+        policy.uiInteraction,
+      ))
+  )
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
   const parsedBlockingRules = policy.blockingRules;
   const legacyDomainRules = parsedBlockingRules.fields.domains;
   if (
@@ -705,6 +742,13 @@ async function decideCollectionPolicy(
             policy.printTracking,
             policy.networkConnectivity,
           ) ||
+          !allowsPathless404(parsedBlockingRules) ||
+          requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
+          request.headers.get("sec-gpc") === "1" ||
+          request.headers.get("dnt") === "1")) ||
+      (candidate.eventName === ENGAGEMENT_EVENT_NAME &&
+        (source !== "submit" ||
+          !acceptsEngagement(policy.engagement, eventData) ||
           !allowsPathless404(parsedBlockingRules) ||
           requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
           request.headers.get("sec-gpc") === "1" ||

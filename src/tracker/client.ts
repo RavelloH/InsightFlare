@@ -19,6 +19,7 @@ export type ObservePlayer = (
   key: string,
 ) => MediaObserver | undefined;
 
+import type { AnchorAction, UiAction, UiState } from "../lib/events/anchor-ui";
 export type TrackerMode = "active" | "pending" | "disabled";
 
 export interface InsightFlareV6Client {
@@ -53,6 +54,15 @@ export interface InsightFlareV7Client extends Omit<
   reportFileDownload?(fileKey: string): boolean;
   /** Records intent from a trusted drop on a marked, opted-in target, never an upload. */
   reportFileDrop?(target: Element, event: DragEvent): boolean;
+  /** Call only after an approved same-page navigation actually occurred. */
+  reportAnchorNavigation?(anchorKey: string, action: AnchorAction): boolean;
+  /** Snapshot the prior state at the user action; complete only on a real state change. */
+  beginUiInteraction?(
+    componentKey: string,
+    previous: UiState,
+  ):
+    | ((action: UiAction, next: UiState, optionKey?: string) => boolean)
+    | undefined;
   /** Explicit, optional observation at an application-owned tool handler boundary. */
   reportCommerce?(
     action: import("../lib/events/commerce-bridge").CommerceAction,

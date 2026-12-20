@@ -5,6 +5,7 @@ import type {
   SiteSearchReport,
   WebMcpCallReport,
 } from "@/lib/edge/analytics/contract/operation-results";
+import type { SupplementalEventReport } from "@/lib/edge/analytics/contract/supplemental-event-report";
 
 import type { PaginatedCollection } from "./pagination";
 
@@ -200,6 +201,7 @@ export interface EventTypeTrendPoint {
 export interface EventTypeDetailData {
   siteSearchReport?: SiteSearchReport;
   webMcpReport?: WebMcpCallReport;
+  readonly supplementalReport?: SupplementalEventReport;
   fileDownloadReport?: CanonicalFileDownloadReport;
   notFoundReport?: CanonicalNotFoundReport | null;
   formFieldReport?: FormFieldReport;

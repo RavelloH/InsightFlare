@@ -18,6 +18,50 @@ const settings = {
 };
 
 describe("tracker feature settings", () => {
+  it("leaves supplemental navigation and UI plugins off unless allowed by site projection rules", () => {
+    const defaults = DEFAULT_TRACKER_FEATURE_SETTINGS;
+    const anchorNavigation = {
+      markers: [{ key: "public" }],
+      allowApp: true,
+      maxPerMinute: 10,
+    };
+    const uiInteraction = {
+      components: [
+        {
+          key: "faq",
+          type: "accordion" as const,
+          actions: ["collapse" as const],
+          maxPerMinute: 3,
+          options: [],
+        },
+      ],
+    };
+    const saved = { ...defaults, anchorNavigation, uiInteraction };
+    expect(isTrackerFeatureSettings(saved)).toBe(true);
+    expect(isTrackerFeatureSettings({ ...saved, anchorNavigation: true })).toBe(
+      false,
+    );
+    expect(
+      isTrackerFeatureSettings({ ...saved, uiInteraction: { components: [] } }),
+    ).toBe(false);
+    const plan = (features: typeof defaults, pathless404: boolean) =>
+      planTrackerBuild({
+        siteId: "one",
+        collectToken: "synthetic",
+        settings,
+        features,
+        euMode: false,
+        sessionWindowMs: 1000,
+        pathless404,
+      });
+    for (const plugin of ["anchorNavigation", "uiInteraction"]) {
+      expect(plan(defaults, true).features).not.toContain(plugin);
+      expect(plan(saved, false).features).not.toContain(plugin);
+      expect(plan(saved, false).config).not.toHaveProperty(plugin);
+      expect(plan(saved, true).features).toContain(plugin);
+    }
+  });
+
   it("keeps all seven Stage 3 selections site-owned and prunes them under a private path policy", () => {
     const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
     const combo = {

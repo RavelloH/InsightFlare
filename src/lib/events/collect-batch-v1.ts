@@ -1,5 +1,7 @@
 import { isPwaEvent } from "@/lib/events/pwa";
 
+import { ANCHOR_NAVIGATION, UI_INTERACTION } from "./anchor-ui";
+import { ENGAGEMENT_EVENT_NAME } from "./engagement";
 /**
  * Browser CollectBatch V1, shared wire contract. No Worker, DOM, database,
  * Zod or package-runtime dependency. This does not authorize collection.
@@ -501,6 +503,20 @@ export function validateCollectBatchV1(
           !only(r.identity, ["kind", "visitId"]))
       )
         issue("context");
+      if (r.name === ENGAGEMENT_EVENT_NAME) {
+        if (
+          !object(r.context) ||
+          !only(r.context, ["hostname", "pathname"]) ||
+          r.context.pathname !== "/__insightflare_path_withheld__"
+        )
+          issue("context");
+        if (
+          !object(r.identity) ||
+          !only(r.identity, ["kind", "visitId"]) ||
+          r.identity.kind !== "visit"
+        )
+          issue("identity");
+      }
       if (
         r.name === SITE_SEARCH_EVENT_NAME &&
         (!object(r.context) ||
@@ -512,6 +528,8 @@ export function validateCollectBatchV1(
         issue("context");
       if (
         r.name === WEBMCP_EVENT_NAME ||
+        r.name === ANCHOR_NAVIGATION ||
+        r.name === UI_INTERACTION ||
         isPwaEvent(r.name) ||
         printNetworkEvent(r.name)
       ) {

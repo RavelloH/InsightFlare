@@ -5,6 +5,8 @@ import type {
   PrintConfig,
   NetworkConfig,
 } from "../../lib/events/print-network";
+import type { AnchorConfig, UiConfig } from "../../lib/events/anchor-ui";
+import type { EngagementConfig } from "../../lib/events/engagement";
 // Shared between the browser SDK (types only) and the Worker assembler.
 // Pure TypeScript: no DOM or Worker dependency.
 import type { HtmlMediaConfig } from "../../lib/events/media";
@@ -36,6 +38,9 @@ export const TRACKER_FEATURES = [
   "pwa",
   "printTracking",
   "networkConnectivity",
+  "anchorNavigation",
+  "uiInteraction",
+  "engagement",
   "elementClick",
   "elementImpression",
   "formInteraction",
@@ -106,7 +111,10 @@ export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
   pwa: ["listen", "observation"],
   printTracking: ["listen", "observation", "activityObservation"],
   networkConnectivity: ["listen", "observation", "activityObservation"],
+  engagement: ["hide", "listen", "observation"],
   webMcp: ["observation"],
+  anchorNavigation: ["elementMarkers", "listen", "observation"],
+  uiInteraction: ["elementMarkers", "observation"],
   elementClick: ["listen", "observation", "elementMarkers"],
   elementImpression: ["observation", "elementMarkers"],
   formInteraction: ["listen", "observation", "formCopyBinding"],
@@ -146,6 +154,9 @@ export const TRACKER_RUNTIME_DISABLEABLE: readonly TrackerFeature[] = [
   "pwa",
   "printTracking",
   "networkConnectivity",
+  "anchorNavigation",
+  "uiInteraction",
+  "engagement",
   "elementClick",
   "elementImpression",
   "formInteraction",
@@ -261,6 +272,7 @@ export interface RuntimeConfig {
   networkConnectivity?: NetworkConfig;
   youtube?: HtmlMediaConfig;
   vimeo?: HtmlMediaConfig;
+  engagement?: EngagementConfig;
   webMcp?: {
     toolKeys: readonly string[];
     maxConcurrent: number;
@@ -273,6 +285,8 @@ export interface RuntimeConfig {
   shareTracking?: { channels: string[]; keys: string[] };
   fileSelection?: FileSelectionConfig;
   fileDownloads?: FileDownloadConfig;
+  anchorNavigation?: AnchorConfig;
+  uiInteraction?: UiConfig;
   elementClick?: ElementClickConfig;
   elementImpression?: ElementImpressionConfig;
   /** Reserved report bucket, never an observed URL. */

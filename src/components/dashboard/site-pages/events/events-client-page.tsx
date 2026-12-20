@@ -67,10 +67,12 @@ import {
   ELEMENT_IMPRESSION_KEY,
 } from "@/lib/edge/analytics/contract/element-observation-report";
 import {
+  eventKey,
   FILE_DOWNLOAD_EVENT_KEY,
   NOT_FOUND_EVENT_KEY,
   OUTBOUND_EVENT_KEY,
 } from "@/lib/edge/analytics/contract/event-identity";
+import { SUPPLEMENTAL_EVENT_REPORTS } from "@/lib/edge/analytics/contract/supplemental-event-report";
 import { WEBMCP_EVENT_KEY } from "@/lib/events/webmcp";
 import type { FilterDocument } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
@@ -465,6 +467,19 @@ export function EventsClientPage({
                       SITE_SEARCH_REPORT_KEY,
                       messages.events.siteSearchReport.title,
                     ],
+                    ...(
+                      [
+                        "engagement",
+                        "anchorNavigation",
+                        "uiInteraction",
+                      ] as const
+                    ).map(
+                      (kind) =>
+                        [
+                          eventKey(SUPPLEMENTAL_EVENT_REPORTS[kind].name, true),
+                          labels.supplementalReports[kind],
+                        ] as const,
+                    ),
                     [WEBMCP_EVENT_KEY, messages.events.webMcpReport.title],
                     [MEDIA_REPORT_KEYS.start, labels.mediaReport.title],
                     [

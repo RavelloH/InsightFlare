@@ -39,6 +39,7 @@ export interface LoadOptions {
   navigationStatus?: number;
   readyState?: "loading" | "complete";
   before?: (win: Window) => void;
+  monotonicNow?: () => number;
   /** Simulate missing or changed fragment wiring after static assembly. */
   rewriteScript?: (code: string) => string;
 }
@@ -88,6 +89,17 @@ export function defaultConfig(features: readonly TrackerFeature[]) {
       : {}),
     ...(features.includes("networkConnectivity")
       ? { networkConnectivity: { coarseHints: false, debounceMs: 1000 } }
+      : {}),
+    ...(features.includes("engagement")
+      ? {
+          engagement: {
+            idleTimeoutMs: 30000,
+            initialActivity: "require_activity" as const,
+            signals: ["pointer", "keyboard"] as Array<"pointer" | "keyboard">,
+            maxSegmentsPerView: 8,
+            minSegmentMs: 1000,
+          },
+        }
       : {}),
     ...(features.includes("queue")
       ? { queue: { batch: 10, wait: 1000, retries: 2, max: 50 } }
@@ -210,7 +222,7 @@ export function load(
     disconnect() {}
   }
   const performance = {
-    now: opts.sampleClock ?? (() => win.performance.now()),
+    now: opts.monotonicNow ?? opts.sampleClock ?? (() => win.performance.now()),
     getEntriesByType: () =>
       opts.performance && opts.performance !== "supported"
         ? []

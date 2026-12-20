@@ -1,3 +1,4 @@
+import { anchorUiDefinitions } from "./anchor-ui";
 /**
  * System event registry — the single source of truth for event names with
  * product semantics. Pure TypeScript (no DOM, Worker or D1 dependency) so the
@@ -19,6 +20,11 @@
  */
 import { isRevenueCurrency } from "./currencies";
 import { elementDefinitions } from "./element-observations";
+import {
+  ENGAGEMENT_EVENT_ID,
+  ENGAGEMENT_EVENT_NAME,
+  engagementProperties,
+} from "./engagement";
 import {
   FILE_DOWNLOAD_ID,
   FILE_DOWNLOAD_NAME,
@@ -188,6 +194,14 @@ export const SYSTEM_EVENTS = [
   ...pwaDefinitions,
   ...printNetworkDefinitions,
   {
+    name: ENGAGEMENT_EVENT_NAME,
+    id: ENGAGEMENT_EVENT_ID,
+    kind: "observation",
+    allowedSources: ["browser"],
+    schemaVersion: 1,
+    validate: engagementProperties,
+  },
+  {
     name: WEBMCP_EVENT_NAME,
     id: WEBMCP_EVENT_ID,
     kind: "observation",
@@ -229,6 +243,7 @@ export const SYSTEM_EVENTS = [
   },
   ...elementDefinitions,
   ...LINK_EVENTS,
+  ...anchorUiDefinitions,
   ...FORM_COPY_EVENTS,
   FILE_SELECTION_EVENT,
   {

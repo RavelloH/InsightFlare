@@ -120,6 +120,12 @@ export function assembleTracker(
     clipboard: features.includes("clipboard") ? config.clipboard : undefined,
     ignoreDnt: undefined,
     allowPageUrlHook: undefined,
+    anchorNavigation: features.includes("anchorNavigation")
+      ? config.anchorNavigation
+      : undefined,
+    uiInteraction: features.includes("uiInteraction")
+      ? config.uiInteraction
+      : undefined,
     elementClick: features.includes("elementClick")
       ? config.elementClick
       : undefined,
@@ -141,6 +147,7 @@ export function assembleTracker(
     networkConnectivity: features.includes("networkConnectivity")
       ? config.networkConnectivity
       : undefined,
+    engagement: features.includes("engagement") ? config.engagement : undefined,
     webMcp: features.includes("webMcp") ? config.webMcp : undefined,
     notFound: features.includes("notFound") ? config.notFound : undefined,
     fileDownloads: features.includes("fileDownloads")

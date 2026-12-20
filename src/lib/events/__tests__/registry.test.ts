@@ -224,6 +224,7 @@ describe("system event registry", () => {
         ["#pwa_launch", -118],
         ["#print", -125],
         ["#network_change", -126],
+        ["#engagement", -130],
       ].map(([name, id]) => ({
         name,
         id,
@@ -278,6 +279,8 @@ describe("system event registry", () => {
         ["#internal_click", -121],
         ["#contact_click", -122],
         ["#share", -123],
+        ["#anchor_navigation", -128],
+        ["#ui_interaction", -129],
         ["#form_field", -124],
         ["#form_start", -106],
         ["#form_submit", -107],

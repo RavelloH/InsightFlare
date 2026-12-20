@@ -237,6 +237,9 @@ export async function handleTrackerScriptRequest(
     trackerFeatures.pwa ||
     trackerFeatures.printTracking ||
     trackerFeatures.networkConnectivity ||
+    trackerFeatures.anchorNavigation ||
+    trackerFeatures.uiInteraction ||
+    trackerFeatures.engagement ||
     trackerFeatures.elementClick ||
     trackerFeatures.elementImpression ||
     trackerFeatures.internalLinks ||

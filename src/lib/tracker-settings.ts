@@ -10,6 +10,10 @@ import {
   isElementImpressionConfig,
 } from "@/lib/events/element-observations";
 import {
+  type EngagementConfig,
+  validEngagementConfig,
+} from "@/lib/events/engagement";
+import {
   DEFAULT_FILE_DOWNLOADS,
   isFileDownloadConfig,
 } from "@/lib/events/file-download";
@@ -41,6 +45,12 @@ import type {
   TrackerFeature,
 } from "@/tracker/next/config";
 
+import {
+  type AnchorConfig,
+  type UiConfig,
+  validAnchor,
+  validUi,
+} from "./events/anchor-ui";
 import { type CommerceConfig, validCommerce } from "./events/commerce-bridge";
 import { type CustomDomConfig, validCustomDom } from "./events/custom-dom";
 import { type DataLayerConfig, validDataLayer } from "./events/data-layer";
@@ -84,6 +94,7 @@ export interface TrackerFeatureSettings {
   networkConnectivity?: false | NetworkConfig;
   youtube?: false | HtmlMediaConfig;
   vimeo?: false | HtmlMediaConfig;
+  engagement?: false | EngagementConfig;
   webMcp?: false | WebMcpConfig;
   formInteraction?: false | FormCopyConfig;
   clipboard?: false | FormCopyConfig;
@@ -94,6 +105,8 @@ export interface TrackerFeatureSettings {
   shareTracking?: false | NonNullable<RuntimeConfig["shareTracking"]>;
   fileSelection?: false | NonNullable<RuntimeConfig["fileSelection"]>;
   fileDownloads?: boolean | FileDownloadConfig;
+  anchorNavigation?: false | AnchorConfig;
+  uiInteraction?: false | UiConfig;
   elementClick?: false | ElementClickConfig;
   elementImpression?: false | ElementImpressionConfig;
   siteSearch?: false | SiteSearchConfig;
@@ -268,6 +281,12 @@ export function normalizeTrackerFeatureSettings(
     validNetworkConfig(source.networkConnectivity)
   )
     result.networkConnectivity = source.networkConnectivity;
+  if (source.anchorNavigation === false || validAnchor(source.anchorNavigation))
+    result.anchorNavigation = source.anchorNavigation;
+  if (source.uiInteraction === false || validUi(source.uiInteraction))
+    result.uiInteraction = source.uiInteraction;
+  if (source.engagement === false || validEngagementConfig(source.engagement))
+    result.engagement = source.engagement;
   if (source.webMcp === false) result.webMcp = false;
   if (isWebMcpConfig(source.webMcp))
     result.webMcp = { ...source.webMcp, toolKeys: [...source.webMcp.toolKeys] };
@@ -384,10 +403,20 @@ export function isTrackerFeatureSettings(
     return false;
   for (const f of ["printTracking", "networkConnectivity"] as const)
     if (Object.hasOwn(source, f) && !Object.hasOwn(normalized, f)) return false;
+  if (
+    Object.hasOwn(source, "engagement") &&
+    !Object.hasOwn(normalized, "engagement")
+  )
+    return false;
   const hasWebMcp = Object.hasOwn(source, "webMcp");
   if (hasWebMcp && source.webMcp !== false && !isWebMcpConfig(source.webMcp))
     return false;
-  for (const field of ["elementClick", "elementImpression"] as const)
+  for (const field of [
+    "elementClick",
+    "elementImpression",
+    "anchorNavigation",
+    "uiInteraction",
+  ] as const)
     if (Object.hasOwn(source, field) && !Object.hasOwn(normalized, field))
       return false;
   const hasSiteSearch = Object.hasOwn(source, "siteSearch");
@@ -422,6 +451,9 @@ export function isTrackerFeatureSettings(
     Number(typeof source.pwa === "boolean") +
     Number(Object.hasOwn(normalized, "printTracking")) +
     Number(Object.hasOwn(normalized, "networkConnectivity")) +
+    Number(Object.hasOwn(normalized, "anchorNavigation")) +
+    Number(Object.hasOwn(normalized, "uiInteraction")) +
+    Number(Object.hasOwn(normalized, "engagement")) +
     Number(Object.hasOwn(normalized, "elementClick")) +
     Number(Object.hasOwn(normalized, "elementImpression")) +
     Number(hasSiteSearch);
@@ -539,7 +571,13 @@ export function planTrackerBuild(input: {
   const networkConnectivity = input.pathless404 && selected.networkConnectivity;
   if (printTracking) features.push("printTracking");
   if (networkConnectivity) features.push("networkConnectivity");
+  const engagement = input.pathless404 && selected.engagement;
+  if (engagement) features.push("engagement");
   if (webMcp) features.push("webMcp");
+  const anchorNavigation = input.pathless404 && selected.anchorNavigation,
+    uiInteraction = input.pathless404 && selected.uiInteraction;
+  if (anchorNavigation) features.push("anchorNavigation");
+  if (uiInteraction) features.push("uiInteraction");
   const click = input.pathless404 && selected.elementClick;
   const impression = input.pathless404 && selected.elementImpression;
   if (click && click.markers.length) features.push("elementClick");
@@ -602,6 +640,9 @@ export function planTrackerBuild(input: {
       ...(dataLayer ? { dataLayer } : {}),
       ...(printTracking ? { printTracking } : {}),
       ...(networkConnectivity ? { networkConnectivity } : {}),
+      ...(anchorNavigation ? { anchorNavigation } : {}),
+      ...(uiInteraction ? { uiInteraction } : {}),
+      ...(engagement ? { engagement } : {}),
       ...(webMcp ? { webMcp } : {}),
       ...(click && click.markers.length ? { elementClick: click } : {}),
       ...(impression && impression.markers.length

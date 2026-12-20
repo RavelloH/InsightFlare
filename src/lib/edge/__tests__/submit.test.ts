@@ -318,6 +318,139 @@ describe("/submit version-independent contract", () => {
 });
 
 describe("POST /submit success and mapping", () => {
+  it("accepts only opted-in Engagement projection on an existing Visit", async () => {
+    const visit = records()[0],
+      row = {
+        ...records()[1],
+        name: "#engagement",
+        identity: { kind: "visit", visitId: visit.visitId },
+        context: {
+          hostname: "example.com",
+          pathname: "/__insightflare_path_withheld__",
+        },
+        properties: {
+          activeMs: 1234,
+          visibleMs: 2500,
+          idleMs: 1266,
+          endReason: "route",
+          method: "activity_timeout",
+        },
+      };
+    const send = async (r: Rec, headers?: Record<string, string>) =>
+      submit(req(await batch([r]), { headers }));
+    expect((await send(row)).status).toBe(204);
+    readSettings.mockResolvedValue({
+      ...settings,
+      trackerFeatures: {
+        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+        engagement: {
+          idleTimeoutMs: 30000,
+          initialActivity: "require_activity",
+          signals: ["pointer"],
+          minSegmentMs: 1000,
+          maxSegmentsPerView: 8,
+        },
+      },
+    });
+    expect((await send(row, { dnt: "1" })).status).toBe(204);
+    expect((await send(row, { "sec-gpc": "1" })).status).toBe(204);
+    for (const forged of [
+      { ...row, properties: { ...row.properties, activeMs: 2501 } },
+      { ...row, properties: { ...row.properties, idleMs: 0 } },
+      { ...row, properties: { ...row.properties, rawActivity: "private" } },
+      { ...row, identity: { kind: "standalone" } },
+      { ...row, context: { ...row.context, pathname: "/private" } },
+    ])
+      await expectPublic(await send(forged), 422, "invalid_records");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await send(row)).status).toBe(204);
+    expect(sent()[0].body.client).toMatchObject({
+      eventName: "#engagement",
+      visitId: visit.visitId,
+      eventData: row.properties,
+    });
+  });
+
+  it("accepts supplemental UI observations only with explicit site's allowlists and masked standalone facts", async () => {
+    const anchorNavigation = {
+      markers: [{ key: "configuration" }],
+      allowApp: false,
+      maxPerMinute: 10,
+    };
+    const uiInteraction = {
+      components: [
+        {
+          key: "faq",
+          type: "accordion" as const,
+          actions: ["expand" as const],
+          options: ["billing"],
+          maxPerMinute: 12,
+        },
+      ],
+    };
+    const nav = {
+      ...records()[1],
+      name: "#anchor_navigation",
+      identity: { kind: "standalone" },
+      context: {
+        hostname: "example.com",
+        pathname: "/__insightflare_path_withheld__",
+      },
+      properties: {
+        anchorKey: "configuration",
+        method: "link",
+        action: "navigate",
+      },
+    };
+    const ui = {
+      ...nav,
+      name: "#ui_interaction",
+      properties: {
+        componentKey: "faq",
+        componentType: "accordion",
+        action: "expand",
+        method: "app",
+        optionKey: "billing",
+      },
+    };
+    const send = (r: Rec, headers?: Record<string, string>) =>
+      batch([r]).then((b) => submit(req(b, { headers })));
+    await send(nav);
+    await send(ui);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue({
+      ...settings,
+      trackerFeatures: {
+        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+        anchorNavigation,
+        uiInteraction,
+      },
+    });
+    await send(nav, { dnt: "1" });
+    await send(ui, { "sec-gpc": "1" });
+    await send({
+      ...ui,
+      properties: { ...ui.properties, optionKey: "private" },
+    });
+    await send({ ...nav, properties: { ...nav.properties, method: "app" } });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(
+      (await send({ ...ui, context: { ...ui.context, query: "private" } }))
+        .status,
+    ).toBe(422);
+    expect(
+      (
+        await send({
+          ...nav,
+          identity: { kind: "standalone", visitorId: "private" },
+        })
+      ).status,
+    ).toBe(422);
+    expect((await send(nav)).status).toBe(204);
+    expect((await send(ui)).status).toBe(204);
+    expect(sent().map((x) => x.body.events[0].systemId)).toEqual([-128, -129]);
+  });
+
   it("passes verified UA hints through the existing collector and ingest contract", async () => {
     const page = records()[0];
     const uaClientHints = {
