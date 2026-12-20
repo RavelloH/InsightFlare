@@ -30,16 +30,28 @@ test("P3 R03: real duration remains readable in 1×1 and 1×2 cards", async ({
     await card.scrollIntoViewIfNeeded();
     const scalar = card.locator("[data-canvas-scalar]");
     await expect(scalar).toBeVisible({ timeout: 20000 });
-    await expect(scalar).toHaveAttribute("title", /^\d+\.\d{3,}(?: ms)?$/);
+    // The shared meter uses the app tooltip for hover and retains the full
+    // unrounded value for screen readers; a native title would duplicate it.
+    const exact = scalar.locator(".sr-only");
+    await expect(exact).toHaveText(/^\d+\.\d{3,}(?: ms)?$/);
+    const raw = (await exact.innerText()).trim();
+    await expect(scalar).toMatchAriaSnapshot(`- strong: "${raw}"`);
+    expect(await scalar.getAttribute("title")).toBeNull();
+    await scalar.hover();
+    const tip = page.getByRole("tooltip");
+    await expect(tip).toHaveText(raw);
+    await expect(tip).toBeVisible();
+    await expect(tip).toHaveAttribute("data-slot", "tooltip-content");
+    await page.keyboard.press("Escape");
+    await expect(scalar).toHaveAttribute("data-state", "closed");
     await expect(scalar.locator("[data-canvas-scalar-display]")).toHaveText(
       /^\d+(\.\d{1,2})? ms$/,
     );
-    const raw = await scalar.getAttribute("title");
     const formatted = new Intl.NumberFormat("en", {
       style: "unit",
       unit: "millisecond",
       maximumFractionDigits: 2,
-    }).format(Number(raw?.split(" ")[0]));
+    }).format(Number(raw.split(" ")[0]));
     await expect(scalar.locator("[data-canvas-scalar-display]")).toHaveText(
       formatted,
     );
