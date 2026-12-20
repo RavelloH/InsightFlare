@@ -77,11 +77,7 @@ export function canvasXyScene(props: CanvasPlotProps): CanvasXyScene | null {
       )
     : null;
   const previous = referenceByRow(props, yf);
-  const polarity = canvasMetricPolarity(
-    yf,
-    props.model.visual,
-    props.model.legacy,
-  );
+  const polarity = canvasMetricPolarity(yf, props.model.visual);
   const groups = new Map<string, CanvasXyGroup & { points: CanvasXyPoint[] }>();
   for (const { row, x, y, size } of visible) {
     const area = sf

@@ -16,18 +16,12 @@ import {
   getCanvasPreset,
   type PresetId,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
-import {
-  canvasCardSizes,
-  projectLegacyCanvasCard,
-} from "@/lib/custom-dashboards/editor/canvas-draft";
+import { canvasCardSizes } from "@/lib/custom-dashboards/editor/canvas-draft";
 import { fetchFunnels } from "@/lib/dashboard/client/data";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
-import {
-  legacyCanvasDefaultTitle,
-  legacyCanvasSourceLabels,
-} from "./canvas-card-heading";
+import { canvasDefaultTitle, canvasSeriesLabels } from "./canvas-card-heading";
 import { ChartRail } from "./canvas-chart-rail";
 import { useCanvasEditorChecks } from "./canvas-editor-checks";
 import {
@@ -57,7 +51,10 @@ import { hasCanvasScaffold } from "./canvas-editor-scaffold";
 import {
   BasicsSection,
   DataSection,
-  StyleSections,
+  FieldDisplaySection,
+  LayersSection,
+  PipelineSection,
+  StyleSection,
 } from "./canvas-editor-sections";
 import {
   canvasDatasetLabeler,
@@ -104,7 +101,7 @@ export function CanvasEditorDialog({
   readonly onSubmit: (card: DashboardCardV2, size: CardSize) => void;
 }) {
   const copy: Copy = (key) => canvasCopy(locale, key);
-  const legacyCopy = messages.customDashboards;
+  const dashboardCopy = messages.customDashboards;
   const site = preferredSite(config, catalog);
   // The funnel chart starts from one of the site's funnels.
   const siteFunnels = useQuery({
@@ -119,8 +116,6 @@ export function CanvasEditorDialog({
   );
   const { undo, redo } = history;
   const allowed = canvasCardSizes(card);
-  const legacyCard = useMemo(() => projectLegacyCanvasCard(card), [card]);
-  const legacy = Boolean(legacyCard);
   const shown = useCanvasEditorPreview({
     open,
     card,
@@ -130,7 +125,6 @@ export function CanvasEditorDialog({
     host,
     selection,
     locale,
-    legacy,
     copy,
   });
   const { read } = shown;
@@ -161,13 +155,9 @@ export function CanvasEditorDialog({
       preset &&
       hasCanvasScaffold(preset, { fact: currentFact, funnelId }),
     );
-  const legacySourceLabels = useMemo(
-    () =>
-      legacyCanvasSourceLabels(card, legacyCard, catalog.label, {
-        messages,
-        datasets,
-      }),
-    [card, legacyCard, catalog.label, messages, datasets],
+  const seriesLabels = useMemo(
+    () => canvasSeriesLabels(card, catalog.label, messages, datasets),
+    [card, catalog.label, messages, datasets],
   );
   const recommended = useMemo(() => recommendedPresets(datasets), [datasets]);
   const checks = useCanvasEditorChecks({
@@ -181,7 +171,6 @@ export function CanvasEditorDialog({
     recommended,
     resolvers,
     datasetLabel: labelOf,
-    legacy,
     initial: { card: initialCard, size: initialSize },
     locale,
     messages,
@@ -193,15 +182,14 @@ export function CanvasEditorDialog({
     else if (action.kind === "chart") actions.choosePreset(action.preset);
     else setSize(action.size);
   };
-  // The pipeline opens on its own for cards that use it, and for a problem
-  // located inside it.
-  const [pipelineOpen, setPipelineOpen] = useState(
-    () => card.queries.length > 1 || card.transforms.length > 0,
-  );
+  // The calculation steps open on their own for cards that use them, and
+  // for a problem located inside them.
+  const [stepsOpen, setStepsOpen] = useState(() => card.transforms.length > 0);
   /** Brings the control a problem is about into view and focus. */
   const locate = (path: readonly PropertyKey[]) => {
     const section = editorSectionOf(path);
-    if (section === "pipeline") setPipelineOpen(true);
+    const at = path[0] === "visualization" ? path.slice(1) : path;
+    if (at[0] === "transforms") setStepsOpen(true);
     focusEditorSection(section);
   };
   const renderQuery = (query: DashboardQueryV2, index: number) => (
@@ -259,23 +247,31 @@ export function CanvasEditorDialog({
         }
         icon={RiBarChartBoxLine}
         title={
-          initialCard ? legacyCopy.editor.editTitle : legacyCopy.editor.addTitle
+          initialCard
+            ? dashboardCopy.editor.editTitle
+            : dashboardCopy.editor.addTitle
         }
         description={copy("dialogDescription")}
         labels={{
-          configure: legacyCopy.editor.configure,
-          preview: legacyCopy.editor.preview,
+          configure: dashboardCopy.editor.configure,
+          preview: dashboardCopy.editor.preview,
         }}
         configure={
           <>
             <DataSection
               card={card}
               presetId={currentPreset}
+              renderQuery={renderQuery}
+              copy={copy}
+            />
+            <PipelineSection
+              card={card}
+              shown={currentPreset !== "text"}
               canAddQuery={Boolean(site)}
-              pipelineOpen={pipelineOpen}
-              onPipelineOpenChange={setPipelineOpen}
               renderQuery={renderQuery}
               onAddQuery={actions.addQuery}
+              advancedOpen={stepsOpen}
+              onAdvancedOpenChange={setStepsOpen}
               fields={fields}
               locale={locale}
               catalog={catalog}
@@ -298,24 +294,38 @@ export function CanvasEditorDialog({
                 }
               />
             ) : null}
-            <StyleSections
+            <StyleSection
+              visual={visual}
+              locale={locale}
+              onChange={changeVisual}
+              copy={copy}
+            />
+            <FieldDisplaySection
+              visual={visual}
+              fields={fields}
+              datasetLabel={labelOf}
+              locale={locale}
+              onChange={changeVisual}
+              copy={copy}
+            />
+            <LayersSection
               visual={visual}
               family={family}
               fields={fields}
-              locale={locale}
               datasetLabel={labelOf}
+              locale={locale}
               onChange={changeVisual}
               copy={copy}
             />
             <BasicsSection
               card={card}
               titlePlaceholder={
-                (legacy ? "" : suggestedTitle(card, messages, locale)) ||
-                legacyCopy.editor.titlePlaceholder
+                suggestedTitle(card, messages, locale) ||
+                dashboardCopy.editor.titlePlaceholder
               }
               labels={{
-                section: legacyCopy.editor.sectionBasics,
-                title: legacyCopy.editor.titleLabel,
+                section: dashboardCopy.editor.sectionBasics,
+                title: dashboardCopy.editor.titleLabel,
               }}
               onCardChange={setCard}
               copy={copy}
@@ -328,17 +338,12 @@ export function CanvasEditorDialog({
             size={size}
             title={
               shown.card.title ||
-              (legacy ? "" : suggestedTitle(shown.card, messages, locale)) ||
-              legacyCanvasDefaultTitle(
-                legacyCard,
-                messages,
-                shown.chart.datasets,
-              )
+              suggestedTitle(shown.card, messages, locale) ||
+              canvasDefaultTitle(shown.card, messages, shown.datasets)
             }
             locale={locale}
             messages={messages}
-            legacy={legacy}
-            legacySourceLabels={legacySourceLabels}
+            seriesLabels={seriesLabels}
             copy={copy}
             notes={
               <>
@@ -350,8 +355,8 @@ export function CanvasEditorDialog({
                 <EditorSizeChoice
                   size={size}
                   allowed={allowed}
-                  labels={legacyCopy.sizes}
-                  label={legacyCopy.editor.size}
+                  labels={dashboardCopy.sizes}
+                  label={dashboardCopy.editor.size}
                   onChange={setSize}
                   copy={copy}
                 />
@@ -383,7 +388,7 @@ export function CanvasEditorDialog({
             canApply={allowed.includes(size)}
             onCancel={() => requestClose(false)}
             onApply={checks.submit}
-            labels={legacyCopy.editor}
+            labels={dashboardCopy.editor}
           />
         }
       />

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Button } from "@insightflare/ui/button";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
@@ -111,11 +112,8 @@ const ENUM_OPTION_VALUES = {
 type EnumOption = keyof typeof ENUM_OPTION_VALUES;
 const isEnumOption = (key: CanvasOptionKey): key is EnumOption =>
   Object.hasOwn(ENUM_OPTION_VALUES, key);
-/** Options the editor never shows: set by migration or by another section. */
-const UNLISTED_OPTIONS: ReadonlySet<CanvasOptionKey> = new Set([
-  "legacyPalette",
-  "text",
-]);
+/** Options the editor never shows: set by another section. */
+const UNLISTED_OPTIONS: ReadonlySet<CanvasOptionKey> = new Set(["text"]);
 const THRESHOLD_ROLES = [
   "threshold-good",
   "threshold-warn",
@@ -464,12 +462,15 @@ export function CanvasSpecControls({
   locale,
   fields,
   datasetLabel = (id) => id,
+  advanced = (children) => children,
   onChange,
 }: {
   readonly visual: Spec;
   readonly locale: Locale;
   readonly fields: readonly Field[];
   readonly datasetLabel?: (datasetId: string) => string;
+  /** Wraps the chart-wide settings (facets, selection, scales). */
+  readonly advanced?: (children: ReactNode) => ReactNode;
   readonly onChange: (visual: Spec) => void;
 }) {
   const copy = (name: Parameters<typeof canvasCopy>[1]) =>
@@ -539,46 +540,6 @@ export function CanvasSpecControls({
           <RiAddLine />
           {copy("layers")}
         </Button>
-        <Picker
-          label={copy("facet")}
-          value={
-            visual.composition.kind === "facet"
-              ? token(visual.composition.by)
-              : "none"
-          }
-          choices={localChoice(
-            fields.filter(({ column }) => column.role === "dimension"),
-          )}
-          onChange={(value) => {
-            const by = refFor(value);
-            onChange({
-              ...visual,
-              composition: by
-                ? {
-                    kind: "facet",
-                    by,
-                    visible: CANVAS_RENDER_LIMITS.visibleFacets,
-                  }
-                : { kind: "single" },
-            });
-          }}
-        />
-        <Picker
-          label={copy("interaction")}
-          value={visual.interaction.selection}
-          choices={named("interaction", ["none", "category", "range"])}
-          onChange={(value) => {
-            if (value === "none" || value === "category" || value === "range")
-              onChange({
-                ...visual,
-                interaction: {
-                  ...visual.interaction,
-                  selection: value,
-                  crossFilter: value !== "none",
-                },
-              });
-          }}
-        />
       </div>
       {visual.layers.map((layer, index) => (
         <div key={layer.id} className="grid gap-2 border border-border p-2">
@@ -664,30 +625,81 @@ export function CanvasSpecControls({
           </div>
         </div>
       ))}
-      <div className="grid gap-2 sm:grid-cols-3">
-        {(["x", "left", "right"] as const).map((axis) => (
-          <Picker
-            key={axis}
-            label={`${copy("scale")} · ${named("axes", [axis])[0]!.label}`}
-            value={
-              visual.scales.find((scale) => scale.axis === axis)?.type ?? "none"
-            }
-            choices={named("scales", ["none", ...scales])}
-            onChange={(type) => {
-              const selected = scales.find((item) => item === type);
-              const remaining = visual.scales.filter(
-                (scale) => scale.axis !== axis,
-              );
-              onChange({
-                ...visual,
-                scales: selected
-                  ? [...remaining, { axis, type: selected }]
-                  : remaining,
-              });
-            }}
-          />
-        ))}
-      </div>
+      {advanced(
+        <div className="grid gap-3">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Picker
+              label={copy("facet")}
+              value={
+                visual.composition.kind === "facet"
+                  ? token(visual.composition.by)
+                  : "none"
+              }
+              choices={localChoice(
+                fields.filter(({ column }) => column.role === "dimension"),
+              )}
+              onChange={(value) => {
+                const by = refFor(value);
+                onChange({
+                  ...visual,
+                  composition: by
+                    ? {
+                        kind: "facet",
+                        by,
+                        visible: CANVAS_RENDER_LIMITS.visibleFacets,
+                      }
+                    : { kind: "single" },
+                });
+              }}
+            />
+            <Picker
+              label={copy("interaction")}
+              value={visual.interaction.selection}
+              choices={named("interaction", ["none", "category", "range"])}
+              onChange={(value) => {
+                if (
+                  value === "none" ||
+                  value === "category" ||
+                  value === "range"
+                )
+                  onChange({
+                    ...visual,
+                    interaction: {
+                      ...visual.interaction,
+                      selection: value,
+                      crossFilter: value !== "none",
+                    },
+                  });
+              }}
+            />
+          </div>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {(["x", "left", "right"] as const).map((axis) => (
+              <Picker
+                key={axis}
+                label={`${copy("scale")} · ${named("axes", [axis])[0]!.label}`}
+                value={
+                  visual.scales.find((scale) => scale.axis === axis)?.type ??
+                  "none"
+                }
+                choices={named("scales", ["none", ...scales])}
+                onChange={(type) => {
+                  const selected = scales.find((item) => item === type);
+                  const remaining = visual.scales.filter(
+                    (scale) => scale.axis !== axis,
+                  );
+                  onChange({
+                    ...visual,
+                    scales: selected
+                      ? [...remaining, { axis, type: selected }]
+                      : remaining,
+                  });
+                }}
+              />
+            ))}
+          </div>
+        </div>,
+      )}
     </div>
   );
 }

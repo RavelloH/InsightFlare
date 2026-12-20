@@ -329,15 +329,6 @@ export function readPrivateCanvasCardData(
           ),
         );
       case "breakdown": {
-        if (params.dashboardGeoPoints === true) {
-          return unwrap(
-            await runtime.execute(
-              "geo-points",
-              { ...base, limit: 5000 },
-              execution,
-            ),
-          );
-        }
         const limit = categoryLimit.parse(params.limit);
         if (params.dashboardCategory === true) {
           const tab = params.dimension;

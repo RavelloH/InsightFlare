@@ -1,6 +1,5 @@
 import { type ReactNode } from "react";
 import { Button } from "@insightflare/ui/button";
-import { Disclosure } from "@insightflare/ui/disclosure";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import { RiAddLine } from "@remixicon/react";
@@ -15,6 +14,7 @@ import type { Copy } from "./canvas-editor-fields";
 import { autoBindVisual, changeCanvasPreset } from "./canvas-editor-model";
 import { Growing, Reveal, Row } from "./canvas-editor-motion";
 import { FieldDisplay } from "./canvas-field-display";
+import { AdvancedOptions } from "./canvas-form-parts";
 import { CanvasTransformControls } from "./canvas-transform-controls";
 import {
   CanvasPresetControls,
@@ -27,41 +27,19 @@ import type { SourceCatalog } from "./source-catalog";
 type Visual = DashboardCardV2["visualization"];
 type Field = { readonly datasetId: string; readonly column: DatasetColumn };
 
-/** The card's data: the main query, then the collapsible pipeline. */
+/** The card's data: its main query. More queries follow in the pipeline. */
 export function DataSection({
   card,
   presetId,
-  canAddQuery,
-  pipelineOpen,
-  onPipelineOpenChange,
   renderQuery,
-  onAddQuery,
-  fields,
-  locale,
-  catalog,
-  datasetLabel,
-  onTransformsChange,
-  onCardChange,
   copy,
 }: {
   readonly card: DashboardCardV2;
   readonly presetId: string | undefined;
-  readonly canAddQuery: boolean;
-  readonly pipelineOpen: boolean;
-  readonly onPipelineOpenChange: (open: boolean) => void;
   readonly renderQuery: (
     query: DashboardCardV2["queries"][number],
     index: number,
   ) => ReactNode;
-  readonly onAddQuery: () => void;
-  readonly fields: readonly Field[];
-  readonly locale: Locale;
-  readonly catalog: SourceCatalog;
-  readonly datasetLabel: (id: string) => string;
-  readonly onTransformsChange: (
-    transforms: DashboardCardV2["transforms"],
-  ) => void;
-  readonly onCardChange: (card: DashboardCardV2) => void;
   readonly copy: Copy;
 }) {
   return (
@@ -80,24 +58,96 @@ export function DataSection({
         )}
       </Reveal>
       {card.queries[0] ? renderQuery(card.queries[0], 0) : null}
-      {/* Everything past the main query: more queries and the steps that
-        combine them. Collapsed until wanted; the title says what is inside. */}
-      <div data-editor-section="pipeline" className="scroll-mt-4">
-        <Disclosure
-          title={
-            <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <span>{copy("pipeline")}</span>
-              <span className="font-normal text-muted-foreground">
-                {formatI18nTemplate(copy("pipelineSummary"), {
-                  queries: card.queries.length,
-                  steps: card.transforms.length,
-                })}
-              </span>
+    </FormSection>
+  );
+}
+
+/** The chart's own options, shown directly. */
+export function StyleSection({
+  visual,
+  locale,
+  onChange,
+  copy,
+}: {
+  readonly visual: Visual;
+  readonly locale: Locale;
+  readonly onChange: (visual: Visual) => void;
+  readonly copy: Copy;
+}) {
+  const styled = visual.mode === "preset" && visual.presetId !== "text";
+  return (
+    <Reveal
+      id={styled ? visual.presetId : "no-style"}
+      empty={!styled}
+      pull="-mt-5"
+    >
+      {styled && visual.mode === "preset" ? (
+        <FormSection title={copy("style")} section="style">
+          <CanvasPresetControls
+            visual={visual}
+            locale={locale}
+            onChange={onChange}
+          />
+        </FormSection>
+      ) : null}
+    </Reveal>
+  );
+}
+
+/**
+ * More data for the card: further queries are shown directly; the steps that
+ * combine them sit under the section's advanced options.
+ */
+export function PipelineSection({
+  card,
+  shown,
+  canAddQuery,
+  renderQuery,
+  onAddQuery,
+  advancedOpen,
+  onAdvancedOpenChange,
+  fields,
+  locale,
+  catalog,
+  datasetLabel,
+  onTransformsChange,
+  onCardChange,
+  copy,
+}: {
+  readonly card: DashboardCardV2;
+  readonly shown: boolean;
+  readonly canAddQuery: boolean;
+  readonly renderQuery: (
+    query: DashboardCardV2["queries"][number],
+    index: number,
+  ) => ReactNode;
+  readonly onAddQuery: () => void;
+  readonly advancedOpen: boolean;
+  readonly onAdvancedOpenChange: (open: boolean) => void;
+  readonly fields: readonly Field[];
+  readonly locale: Locale;
+  readonly catalog: SourceCatalog;
+  readonly datasetLabel: (id: string) => string;
+  readonly onTransformsChange: (
+    transforms: DashboardCardV2["transforms"],
+  ) => void;
+  readonly onCardChange: (card: DashboardCardV2) => void;
+  readonly copy: Copy;
+}) {
+  return (
+    <Reveal id={shown ? "pipeline" : "no-pipeline"} empty={!shown} pull="-mt-5">
+      {shown ? (
+        <FormSection
+          title={copy("pipeline")}
+          section="pipeline"
+          action={
+            <span className="truncate text-xs text-muted-foreground">
+              {formatI18nTemplate(copy("pipelineSummary"), {
+                queries: card.queries.length,
+                steps: card.transforms.length,
+              })}
             </span>
           }
-          open={pipelineOpen}
-          onOpenChange={onPipelineOpenChange}
-          contentClassName="grid gap-4 text-sm text-foreground"
         >
           <Growing
             className="grid gap-4"
@@ -124,11 +174,17 @@ export function DataSection({
             </div>
           ) : null}
           {card.queries.length ? (
-            <div className="grid gap-3">
-              <h4 className="text-sm font-medium">{copy("transforms")}</h4>
-              <p className="-mt-2 text-xs text-muted-foreground">
-                {copy("transformsHint")}
-              </p>
+            <AdvancedOptions
+              label={copy("advancedOptions")}
+              open={advancedOpen}
+              onOpenChange={onAdvancedOpenChange}
+            >
+              <div className="grid gap-1">
+                <h4 className="text-xs font-medium">{copy("transforms")}</h4>
+                <p className="text-xs text-muted-foreground">
+                  {copy("transformsHint")}
+                </p>
+              </div>
               <CanvasTransformControls
                 card={card}
                 fields={fields}
@@ -138,126 +194,144 @@ export function DataSection({
                 onChange={onTransformsChange}
                 onCardChange={onCardChange}
               />
-            </div>
+            </AdvancedOptions>
           ) : null}
-        </Disclosure>
-      </div>
-    </FormSection>
+        </FormSection>
+      ) : null}
+    </Reveal>
+  );
+}
+
+/** How each bound field is named and written. */
+export function FieldDisplaySection({
+  visual,
+  fields,
+  datasetLabel,
+  locale,
+  onChange,
+  copy,
+}: {
+  readonly visual: Visual;
+  readonly fields: readonly Field[];
+  readonly datasetLabel: (id: string) => string;
+  readonly locale: Locale;
+  readonly onChange: (visual: Visual) => void;
+  readonly copy: Copy;
+}) {
+  const shown =
+    visual.mode === "preset" &&
+    visual.presetId !== "text" &&
+    Object.values(visual.bindings).some((refs) => refs.length);
+  return (
+    <Reveal
+      id={shown ? "field-display" : "no-field-display"}
+      empty={!shown}
+      pull="-mt-5"
+    >
+      {shown && visual.mode === "preset" ? (
+        <FormSection title={copy("fieldDisplay")} section="field-display">
+          <FieldDisplay
+            visual={visual}
+            fields={fields}
+            datasetLabel={datasetLabel}
+            locale={locale}
+            onChange={onChange}
+          />
+        </FormSection>
+      ) : null}
+    </Reveal>
   );
 }
 
 /**
- * The chart's style and per-field display, then, for cartesian charts, the
- * custom layers behind a disclosure.
+ * Custom layers for cartesian charts: the layers themselves are shown
+ * directly; facets, selection and scales sit under advanced options.
  */
-export function StyleSections({
+export function LayersSection({
   visual,
   family,
   fields,
-  locale,
   datasetLabel,
+  locale,
   onChange,
   copy,
 }: {
   readonly visual: Visual;
   readonly family: RenderFamily | undefined;
   readonly fields: readonly Field[];
-  readonly locale: Locale;
   readonly datasetLabel: (id: string) => string;
+  readonly locale: Locale;
   readonly onChange: (visual: Visual) => void;
   readonly copy: Copy;
 }) {
-  const styled = visual.mode === "preset" && visual.presetId !== "text";
+  const shown = family === "cartesian";
   return (
-    <>
-      <Reveal
-        id={styled ? visual.presetId : "no-style"}
-        empty={!styled}
-        pull="-mt-5"
-      >
-        {styled ? (
-          <FormSection title={copy("style")} section="style">
-            <CanvasPresetControls
-              visual={visual}
-              locale={locale}
-              onChange={onChange}
-            />
-            <FieldDisplay
-              visual={visual}
-              fields={fields}
-              datasetLabel={datasetLabel}
-              locale={locale}
-              onChange={onChange}
-            />
-          </FormSection>
-        ) : null}
-      </Reveal>
-      <Reveal
-        id={family === "cartesian" ? "layers-on" : "layers-off"}
-        empty={family !== "cartesian"}
-        pull="-mt-5"
-      >
-        {family === "cartesian" ? (
-          <Disclosure
-            title={copy("customLayers")}
-            defaultOpen={visual.mode === "spec"}
-            contentClassName="grid gap-3 text-sm text-foreground"
-          >
-            {visual.mode === "spec" ? (
-              <>
-                <CanvasSpecControls
-                  visual={visual}
-                  fields={fields}
-                  datasetLabel={datasetLabel}
-                  locale={locale}
-                  onChange={onChange}
-                />
-                <div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      onChange(
-                        autoBindVisual(
-                          changeCanvasPreset(
-                            visual,
-                            visual.presetHint ?? "line",
-                          ),
-                          fields,
-                          "all",
-                        ),
-                      )
+    <Reveal id={shown ? "layers-on" : "layers-off"} empty={!shown} pull="-mt-5">
+      {shown ? (
+        <FormSection title={copy("customLayers")} section="layers">
+          {visual.mode === "spec" ? (
+            <>
+              <CanvasSpecControls
+                visual={visual}
+                fields={fields}
+                datasetLabel={datasetLabel}
+                locale={locale}
+                onChange={onChange}
+                advanced={(children) => (
+                  <AdvancedOptions
+                    label={copy("advancedOptions")}
+                    defaultOpen={
+                      visual.composition.kind !== "single" ||
+                      visual.interaction.selection !== "none" ||
+                      visual.scales.length > 0
                     }
                   >
-                    {copy("backToPreset")}
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <>
-                <p className="text-xs text-muted-foreground">
-                  {copy("customLayersHint")}
-                </p>
-                <div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      const spec = makeCanvasSpec(visual);
-                      if (spec) onChange(spec);
-                    }}
-                  >
-                    {copy("showType")}
-                  </Button>
-                </div>
-              </>
-            )}
-          </Disclosure>
-        ) : null}
-      </Reveal>
-    </>
+                    {children}
+                  </AdvancedOptions>
+                )}
+              />
+              <div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    onChange(
+                      autoBindVisual(
+                        changeCanvasPreset(visual, visual.presetHint ?? "line"),
+                        fields,
+                        "all",
+                      ),
+                    )
+                  }
+                >
+                  {copy("backToPreset")}
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="-mt-2 text-xs text-muted-foreground">
+                {copy("customLayersHint")}
+              </p>
+              <div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const spec = makeCanvasSpec(visual);
+                    if (spec) onChange(spec);
+                  }}
+                >
+                  {copy("showType")}
+                </Button>
+              </div>
+            </>
+          )}
+        </FormSection>
+      ) : null}
+    </Reveal>
   );
 }
 

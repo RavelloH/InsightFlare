@@ -271,14 +271,12 @@ describe("Canvas query editor", () => {
     );
   });
 
-  it("keeps date range, comparison and filters folded behind one summary", async () => {
+  it("shows date range, comparison and filters directly", async () => {
     await harness(
       makeCanvasQuery("site", "fixed", "q"),
       async ({ click, choose, contents, query, removed }) => {
         const editor = messages.customDashboards.canvas.editor;
         expect(contents()).toContain(editor.rangeAndFilters);
-        expect(contents()).toContain(editor.inherit);
-        await click(editor.rangeAndFilters);
         await choose("Date range", "30d");
         expect(query().context.range).toEqual({ preset: "30d" });
         await choose("Date range", "inherit");
@@ -290,7 +288,6 @@ describe("Canvas query editor", () => {
         await click("Add filter");
         await click("apply-filter");
         expect(query().context.filterDsl).toBe('path eq "/"');
-        expect(contents()).toContain(editor.filtered);
         await click("Edit filter");
         await click("cancel-filter");
         await click("Clear");

@@ -176,7 +176,11 @@ describe("dashboard resource API", () => {
     });
     expect(
       (await call(env, "owner", "GET", { id })).json.dashboard,
-    ).toMatchObject({ configVersion: 1, config: old });
+    ).toMatchObject({
+      configVersion: 2,
+      storedConfigVersion: 1,
+      config: read.json.dashboard.config,
+    });
     const metadata = await call(env, "owner", "PATCH", {
       id,
       body: { expectedRevision: 1, name: "New title" },
@@ -212,7 +216,7 @@ describe("dashboard resource API", () => {
     expect(row()).toEqual(stored);
   });
 
-  it("keeps exact-cap V1 raw bytes when a valid V2 edit would overflow storage", async () => {
+  it("upgrades an exact-cap V1 to V2 on edit without the options V2 does not use", async () => {
     const { env, database } = fixture();
     const id = "00000000-0000-4000-8000-000000000051";
     const config = dashboardConfigSchema.parse(configFor("site-a1"));
@@ -220,17 +224,11 @@ describe("dashboard resource API", () => {
     card.visualization.options["opaque"] = "";
     const length = new TextEncoder().encode(JSON.stringify(config)).byteLength;
     card.visualization.options["opaque"] = "x".repeat(262144 - length);
-    const old = JSON.stringify(config);
     database
       .prepare(
         "INSERT INTO dashboards(id,owner_user_id,name,config_json,config_version) VALUES (?,?,?,?,1)",
       )
-      .run(id, "owner", "Boundary fixture", old);
-    const before = database
-      .prepare(
-        "SELECT config_json,config_version,revision FROM dashboards WHERE id=?",
-      )
-      .get(id);
+      .run(id, "owner", "Boundary fixture", JSON.stringify(config));
     const read = await call(env, "owner", "GET", {
       id,
       query: "?configVersion=2",
@@ -240,14 +238,12 @@ describe("dashboard resource API", () => {
       id,
       body: { expectedRevision: 1, config: read.json.dashboard.config },
     });
-    expect(response.status).toBe(413);
-    expect(
-      database
-        .prepare(
-          "SELECT config_json,config_version,revision FROM dashboards WHERE id=?",
-        )
-        .get(id),
-    ).toEqual(before);
+    expect(response.status).toBe(200);
+    const stored = database
+      .prepare("SELECT config_json,config_version FROM dashboards WHERE id=?")
+      .get(id) as { config_json: string; config_version: number };
+    expect(stored.config_version).toBe(2);
+    expect(stored.config_json).not.toContain("xxxx");
   });
   it("rehearses selective SQLite rollback of backed-up V1 config without resetting the revision", async () => {
     const { database, env } = fixture();
@@ -285,9 +281,10 @@ describe("dashboard resource API", () => {
     const original = await call(env, "owner", "GET", { id });
     expect(original.status).toBe(200);
     expect(original.json.dashboard).toMatchObject({
-      configVersion: 1,
+      configVersion: 2,
+      storedConfigVersion: 1,
       revision: 3,
-      config: legacy,
+      config: migrateDashboardConfigV1(legacy),
     });
     expect(
       (
@@ -310,7 +307,7 @@ describe("dashboard resource API", () => {
     });
   });
 
-  it("preserves the V1 binding predicate for implicit previous and replaces it for explicit custom references", async () => {
+  it("applies the header reference to inherited filters only, replacing just the global part", async () => {
     const { database, env } = fixture();
     database.exec(
       "INSERT OR IGNORE INTO site_identities(site_id) VALUES ('site-a1')",
@@ -380,14 +377,23 @@ describe("dashboard resource API", () => {
         cardId: "kpi",
         timeRange: JSON.stringify(timeRange),
       });
+      // The card's own filter always holds. A header reference filter
+      // replaces only the inherited global part, so "/reference" and
+      // "/current" together match nothing; a card with independent filters
+      // keeps to its own comparison and takes no header reference.
+      const inherited = filterMode === "inherit";
       for (const [comparison, reference, value] of [
         ["previous", undefined, 1],
-        ["off", { mode: "previous" }, 1],
-        ["off", { mode: "same", filterDsl: 'page.path eq "/reference"' }, 1],
+        ["off", { mode: "previous" }, inherited ? 1 : null],
+        [
+          "off",
+          { mode: "same", filterDsl: 'page.path eq "/reference"' },
+          inherited ? 0 : null,
+        ],
         [
           "off",
           { mode: "previous", filterDsl: 'page.path eq "/reference"' },
-          2,
+          inherited ? 0 : null,
         ],
       ] as const) {
         params.set("comparison", comparison);
@@ -405,9 +411,11 @@ describe("dashboard resource API", () => {
             queryId: "views",
             status: "ok",
             current: rows(2),
-            reference: rows(value),
+            ...(value === null ? {} : { reference: rows(value) }),
           },
         ]);
+        if (value === null)
+          expect(response.json.data.queries[0].reference).toBeUndefined();
       }
     }
   });
@@ -838,80 +846,55 @@ describe("dashboard resource API", () => {
     ).toBe(201);
   });
 
-  it("rejects new out-of-scope archived bindings on Canvas create, edit and preview", async () => {
+  it("drops retired V1 archives on create and edit instead of storing or checking them", async () => {
     const { database, env } = fixture();
-    const dashboard = await createTeamDashboard(env, "limited", "private");
     const base = migrateDashboardConfigV1(
       dashboardConfigSchema.parse(configFor("site-a1")),
     );
-    const cardId = base.cards[0]!.id;
-    const select = database.prepare(
-      "SELECT config_json,config_version,revision FROM dashboards WHERE id=?",
-    );
-    const before = select.get(dashboard.id);
-    const count = database
-      .prepare("SELECT count(*) AS n FROM dashboards")
-      .get();
-    const archiveBinding = {
-      id: "archived",
-      source: { type: "site", siteId: "site-a2" },
-      context: { filterMode: "inherit" },
-    } as const;
-    const types = [
-      { definitionId: "traffic.views", shape: "scalar", semanticParams: {} },
-      { definitionId: "calculated", shape: "scalar", semanticParams: {} },
-      null,
-    ];
-    for (const type of types) {
-      const config = structuredClone(base);
-      config.cards[0]!.legacy!.slots.archived = dashboardConfigV2Schema.parse({
-        ...base,
-        cards: base.cards.map((card) =>
-          card.id === cardId
-            ? {
-                ...card,
-                legacy: {
-                  ...card.legacy,
-                  slots: {
-                    ...card.legacy?.slots,
-                    archived: {
-                      type,
-                      bindingIds: [],
-                      unprojected: [
-                        archiveBinding,
-                        {
-                          ...archiveBinding,
-                          source: { type: "site", siteId: "site-a1" },
-                        },
-                      ],
-                    },
-                  },
+    // An earlier client may still send the V1 archive, here with a source
+    // the author cannot read. It carries no meaning and is not kept.
+    const config = {
+      ...base,
+      cards: base.cards.map((card) => ({
+        ...card,
+        legacy: {
+          slots: {
+            archived: {
+              unprojected: [
+                {
+                  id: "archived",
+                  source: { type: "site", siteId: "site-a2" },
+                  context: { filterMode: "inherit" },
                 },
-              }
-            : card,
-        ),
-      }).cards[0]!.legacy!.slots.archived!;
-      const create = await call(env, "limited", "POST", {
-        body: { teamId: "team-a", name: "Hidden residual", config },
-      });
-      const edit = await call(env, "limited", "PATCH", {
-        id: dashboard.id,
-        body: { expectedRevision: 1, config },
-      });
-      const preview = await call(env, "limited", "POST", {
-        id: dashboard.id,
-        query: "?configVersion=2&view=data&cardId=" + cardId,
-        body: { config },
-      });
-      for (const denied of [create, edit, preview]) {
-        expect(denied.status).toBe(400);
-        expect(denied.json.error.code).toBe("dashboard_source_out_of_scope");
-      }
-    }
-    expect(select.get(dashboard.id)).toEqual(before);
+              ],
+            },
+          },
+        },
+      })),
+    };
+    const select = database.prepare(
+      "SELECT config_json,config_version FROM dashboards WHERE id=?",
+    );
+    const create = await call(env, "limited", "POST", {
+      body: { teamId: "team-a", name: "Retired archive", config },
+    });
+    expect(create.status).toBe(201);
+    const id = create.json.dashboard.id as string;
+    const stored = select.get(id) as {
+      config_json: string;
+      config_version: number;
+    };
+    expect(stored.config_version).toBe(2);
+    expect(stored.config_json).not.toContain('"legacy"');
+    expect(stored.config_json).not.toContain("site-a2");
+    const edit = await call(env, "limited", "PATCH", {
+      id,
+      body: { expectedRevision: 1, config },
+    });
+    expect(edit.status).toBe(200);
     expect(
-      database.prepare("SELECT count(*) AS n FROM dashboards").get(),
-    ).toEqual(count);
+      (select.get(id) as { config_json: string }).config_json,
+    ).not.toContain('"legacy"');
   });
 
   it("keeps already-saved sources editable after access is revoked", async () => {
@@ -1309,29 +1292,34 @@ describe("shared dashboard application service", () => {
       },
     });
   }
-  it("does not read normalized V1 or persisted V2 resources containing an unauthorized archived source", async () => {
+  it("authorizes what a converted card reads and never returns V1 bindings it does not draw", async () => {
     const { database, env } = fixture();
     const config = metricConfig(["team-a"]);
     const slot = config.cards[0]!.slots.value;
     slot.bindings[0]!.source = { type: "site", siteId: "site-a1" };
+    // A metric tile drew only its first binding; the second is not carried.
     slot.bindings.push({
       ...slot.bindings[0]!,
       id: "hidden",
       source: { type: "site", siteId: "site-a2" },
     });
-    const canvas = migrateDashboardConfigV1(config);
-    expect(
-      canvas.cards[0]!.legacy?.slots.value.unprojected?.[0]?.source,
-    ).toEqual({
-      type: "site",
-      siteId: "site-a2",
-    });
+    expect(JSON.stringify(migrateDashboardConfigV1(config))).not.toContain(
+      "site-a2",
+    );
+    const denied = structuredClone(config);
+    denied.cards[0]!.slots.value.bindings = [
+      {
+        ...slot.bindings[0]!,
+        source: { type: "site", siteId: "site-a2" },
+      },
+    ];
     const insert = database.prepare(
       "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,'owner','team-a','team',?,?,?,1)",
     );
-    const named = [
-      ["stored-legacy", config, 1],
-      ["stored-canvas", canvas, 2],
+    const rows = [
+      ["a-hidden", config, 1, true],
+      ["b-denied-v1", denied, 1, false],
+      ["c-denied-v2", migrateDashboardConfigV1(denied), 2, false],
     ] as const;
     const limitedAccess: DashboardAccess = {
       ...access,
@@ -1339,78 +1327,61 @@ describe("shared dashboard application service", () => {
       resolveTeam: async (id) =>
         id === "team-a" ? { siteIds: ["site-a1"], scopes } : null,
     };
-    for (const [id, body, configVersion] of named) {
+    const read = (who: DashboardAccess, id: string) =>
+      runDashboardResource(env, who, "get_resource", {
+        subject: team,
+        id,
+        view: "definition",
+        includeConfig: true,
+      });
+    for (const [id, body, configVersion, readable] of rows) {
       insert.run(id, id, JSON.stringify(body), configVersion);
-      for (const selector of [undefined, 2] as const) {
-        await expect(
-          runDashboardResource(env, limitedAccess, "get_resource", {
-            subject: team,
-            id,
-            view: "definition",
-            includeConfig: true,
-            configVersion: selector,
-          }),
-        ).rejects.toThrow("unavailable");
-        await expect(
-          runDashboardResource(env, access, "get_resource", {
-            subject: team,
-            id,
-            view: "definition",
-            includeConfig: true,
-            configVersion: selector,
-          }),
-        ).resolves.toMatchObject({ version: "1", data: { id } });
-      }
+      if (readable) {
+        const result = await read(limitedAccess, id);
+        expect(result).toMatchObject({ version: "1", data: { id } });
+        expect(JSON.stringify(result)).not.toContain("site-a2");
+      } else
+        await expect(read(limitedAccess, id)).rejects.toThrow("unavailable");
+      await expect(read(access, id)).resolves.toMatchObject({
+        version: "1",
+        data: { id },
+      });
     }
     const list = await runDashboardResource(env, limitedAccess, "discover", {
       subject: team,
     });
-    expect(list).toMatchObject({ items: [] });
-    const count = database
-      .prepare("SELECT config_version,revision FROM dashboards ORDER BY id")
-      .all();
-    expect(count).toEqual([
-      { config_version: 2, revision: 1 },
+    expect(list).toMatchObject({ items: [{ id: "a-hidden" }] });
+    expect(
+      database
+        .prepare("SELECT config_version,revision FROM dashboards ORDER BY id")
+        .all(),
+    ).toEqual([
       { config_version: 1, revision: 1 },
+      { config_version: 1, revision: 1 },
+      { config_version: 2, revision: 1 },
     ]);
   });
 
-  it("reports recognized archived goal IDs in a mixed Canvas card, never opaque options or unlisted bindings", () => {
+  it("reports goal references of a converted card by the queries that read them", () => {
     const config = metricConfig(["team-a"]);
     const slot = config.cards[0]!.slots.value;
+    slot.type!.definitionId = "goal.converted";
     slot.bindings[0]!.source = { type: "site", siteId: "site-a1" };
+    slot.bindings[0]!.sourceParams = { goalId: "goal-test" };
+    const canvas = migrateDashboardConfigV1(config);
+    const card = canvas.cards[0]!;
     const target = {
       type: "goal",
       siteId: "site-a1",
       id: "goal-test",
     } as const;
-    config.cards[0]!.slots.archived = {
-      type: {
-        definitionId: "goal.converted",
-        shape: "scalar",
-        semanticParams: {},
-      },
-      bindings: [
-        {
-          ...slot.bindings[0]!,
-          id: "legacy-goal",
-          sourceParams: { goalId: target.id },
-        },
-      ],
-    };
-    const canvas = migrateDashboardConfigV1(config);
-    const card = canvas.cards[0]!;
-    const slotArchive = card.legacy!.slots.archived!;
-    slotArchive.unprojected!.push({
-      ...slotArchive.unprojected![0]!,
-      id: "not-listed",
-    });
-    // A user edited the real query, so the whole card cannot project to V1.
-    card.queries[0]!.context.comparison = "off";
-    card.legacy!.options = { arbitrary: { goalId: target.id } };
     expect(dashboardReferences(canvas, target)).toEqual([
-      { cardId: card.id, slotId: "archived", bindingId: "legacy-goal" },
+      { cardId: card.id, slotId: "value", bindingId: "binding-0" },
+      { cardId: card.id, slotId: "trend", bindingId: "binding-0-trend" },
     ]);
+    expect(
+      dashboardReferences(canvas, { ...target, id: "another-goal" }),
+    ).toEqual([]);
   });
 
   it("limits reference scans to visible dashboards and independently authorized sources", async () => {
@@ -1466,10 +1437,10 @@ describe("shared dashboard application service", () => {
       new AbortController().signal,
     );
     expect(result.complete).toBe(false);
-    expect(result.items.map((item) => item.dashboardId).sort()).toEqual([
-      "a-personal",
-      "c-visible-team",
-    ]);
+    // A tile reads the goal for its figure and for its history.
+    expect(
+      [...new Set(result.items.map((item) => item.dashboardId))].sort(),
+    ).toEqual(["a-personal", "c-visible-team"]);
     expect(JSON.stringify(result)).not.toMatch(
       /private-other|hidden-source|outside-card/,
     );

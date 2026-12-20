@@ -138,7 +138,7 @@ export type CanvasBarsScene =
   | {
       readonly kind: "ratio";
       readonly segments: readonly CanvasBarsSegment[];
-      /** "100%", or "100%*" when a legacy source is incomplete. */
+      /** The label at the strip's end. */
       readonly end: string;
     };
 

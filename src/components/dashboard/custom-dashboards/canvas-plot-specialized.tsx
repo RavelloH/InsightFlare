@@ -1,4 +1,3 @@
-import { useCallback, useState } from "react";
 import { FunnelVisualization } from "@insightflare/product-ui/funnel";
 import { RetentionMatrix } from "@insightflare/product-ui/retention";
 
@@ -15,15 +14,12 @@ import {
   type CohortDataset,
   createDatasetKey,
   type DatasetMetadata,
-  type LegacyGeoPoints,
 } from "@/lib/analytics/dataset";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
-import { categoryMeasure } from "@/lib/custom-dashboards/query/category";
 import {
   QUANTITATIVE_CHART_TOKENS,
   SIGNED_CHART_TOKENS,
 } from "@/lib/dashboard/chart-colors";
-import { numberFormat } from "@/lib/dashboard/format";
 import { type TimeWindow } from "@/lib/dashboard/query-state";
 import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
@@ -43,7 +39,6 @@ import {
   formatCanvasCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
-import { CategoryLabel, useCategoryPresentation } from "./category-labels";
 
 interface CanvasSpecializedProps {
   readonly model: CanvasViewModel;
@@ -177,100 +172,13 @@ function CanvasCohort({ model, locale, messages }: CanvasSpecializedProps) {
   );
 }
 
-function CanvasLegacyGeo({
-  points,
-  size,
-  definitionId,
-  locale,
-  messages,
-}: Pick<CanvasSpecializedProps, "size" | "locale" | "messages"> & {
-  readonly points: LegacyGeoPoints;
-  readonly definitionId: string;
-}) {
-  const globe = size !== "fat";
-  const [viewport, setViewport] = useState<{
-    width: number;
-    height: number;
-  } | null>(null);
-  const measure = useCallback((node: HTMLDivElement | null) => {
-    if (!node) return;
-    const { width, height } = node.getBoundingClientRect();
-    if (width > 0 && height > 0)
-      setViewport((current) => current ?? { width, height });
-  }, []);
-  const country = useCategoryPresentation("geo.country", locale, messages);
-  const key = categoryMeasure(definitionId);
-  const leaders = key
-    ? [...points.countryCounts].sort((a, b) => b[key] - a[key]).slice(0, 3)
-    : [];
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="min-h-0 flex-1 px-1 pb-1" ref={measure}>
-        {!globe || viewport ? (
-          <GeoPointsMapIsland
-            locale={locale}
-            messages={messages}
-            points={[...points.points]}
-            countryCounts={[...points.countryCounts]}
-            heightClassName="h-full"
-            bordered={false}
-            globeZoom={
-              viewport
-                ? Math.log2(
-                    (0.88 *
-                      Math.min(viewport.width, viewport.height) *
-                      Math.PI) /
-                      512,
-                  )
-                : undefined
-            }
-            projectionMode={globe ? "globe" : "mercator"}
-            autoRotate={globe}
-          />
-        ) : null}
-      </div>
-      {globe && key ? (
-        <ol className="shrink-0 border-t border-border/60 px-4 py-1.5">
-          {leaders.map((row) => (
-            <li
-              key={row.country}
-              className="flex h-7 items-center justify-between gap-3 text-xs"
-            >
-              <CategoryLabel presentation={country(row.country)} />
-              <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
-                {numberFormat(locale, row[key])}
-              </span>
-            </li>
-          ))}
-        </ol>
-      ) : null}
-    </div>
-  );
-}
-
-function CanvasGeo({
-  model,
-  size,
-  locale,
-  messages,
-  focus,
-}: CanvasSpecializedProps) {
+function CanvasGeo({ model, locale, messages, focus }: CanvasSpecializedProps) {
   const location = model.roles.location?.[0];
   const value = model.roles.value?.[0];
   if (!location || !value || !sameCanvasDataset([location, value])) return null;
-  if (value.dataset.metadata.legacyGeoPoints)
-    return (
-      <CanvasLegacyGeo
-        points={value.dataset.metadata.legacyGeoPoints}
-        definitionId={value.column.aggregation ?? ""}
-        size={size}
-        locale={locale}
-        messages={messages}
-      />
-    );
   // The header's previous period by row key, for the hover readout.
   const previous = referenceByRow({ model, locale, messages }, value);
-  const polarity = canvasMetricPolarity(value, model.visual, model.legacy);
+  const polarity = canvasMetricPolarity(value, model.visual);
   const rows = value.dataset.rows.map((row, index) => {
     const place = canvasFieldValue(location, row);
     const measure = canvasFieldValue(value, row);

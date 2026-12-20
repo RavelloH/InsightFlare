@@ -422,10 +422,10 @@ export function canvasDevFixtures(
     [
       measures(
         "line",
-        "line_legacy-palette",
-        "Runs, models and sources / old palette",
+        "line_three-measures",
+        "Runs, models and sources",
         ["count", "models", "sources"],
-        { legacyPalette: true },
+        {},
         smallOnRight,
       ),
       "bigCube",
@@ -433,10 +433,10 @@ export function canvasDevFixtures(
     [
       measures(
         "time-bar",
-        "time-bar_legacy-palette",
-        "Runs and distinct models / old palette",
+        "time-bar_grouped",
+        "Runs and distinct models / grouped",
         ["count", "models"],
-        { legacyPalette: true, stack: "grouped" },
+        { stack: "grouped" },
         smallOnRight,
       ),
       "bigCube",

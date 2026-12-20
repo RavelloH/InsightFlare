@@ -7,7 +7,6 @@ import {
 } from "@/lib/analytics/canvas-transforms";
 import {
   fixedDatasetResourceLabelSchema,
-  legacyGeoPointsSchema,
   type TypedDataset,
 } from "@/lib/analytics/dataset";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
@@ -32,7 +31,6 @@ import {
   type DashboardCardV2,
   type DashboardConfigV2,
   type DashboardQueryV2,
-  projectLegacyDashboardCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
 import {
@@ -384,8 +382,6 @@ export async function readDashboardCardData(
   now: number,
   canvasV2 = false,
   privateDashboard = false,
-  legacyGeo = false,
-  legacyTable = false,
   requestedInterval?: DashboardInterval,
 ): Promise<CardRead> {
   const requested =
@@ -461,8 +457,6 @@ export async function readDashboardCardData(
       now,
       canvasV2,
       privateDashboard,
-      legacyGeo,
-      legacyTable,
       requestedInterval,
     );
     return result.bindings[0];
@@ -849,7 +843,10 @@ export async function readDashboardCardData(
             siteCount: source.siteIds.length,
             aggregation: "sum_of_site_counts",
             visitorDeduplication: "within_site_only",
-            meta: { sources: metas },
+            // Site counts are summed: visitors are deduplicated within each
+            // site only, so a visitor total is an estimate; additive counts
+            // such as views and sessions stay exact.
+            meta: { sources: metas, approximateVisitors: true },
             ...(shape === "scalar"
               ? { value: trafficMetricValue(definitionId, merged.data) }
               : {
@@ -915,39 +912,6 @@ export async function readDashboardCardData(
                 measure,
                 window.timeZone,
               ),
-              meta: response.meta,
-            });
-          } else if (privateDashboard && legacyGeo) {
-            const measure = categoryMeasure(definitionId);
-            if (!measure) throw Error("invalid_input");
-            const response = z
-              .object({
-                data: legacyGeoPointsSchema,
-                meta: z.unknown().optional(),
-              })
-              .parse(
-                await query({
-                  ...args,
-                  type: "breakdown",
-                  params: {
-                    dimension: "geo.country",
-                    dashboardGeoPoints: true,
-                  },
-                }),
-              );
-            results.push({
-              ...identity,
-              status: "ok",
-              range: args.timeRange,
-              measure,
-              granularity: "country",
-              countries: response.data.countryCounts.map((row) => ({
-                key: row.country,
-                label: row.country,
-                value: row[measure],
-              })),
-              legacyGeoPoints: response.data,
-              truncated: false,
               meta: response.meta,
             });
           } else {
@@ -1022,15 +986,11 @@ export async function readDashboardCardData(
                 key: site.siteId,
                 label: site.name,
                 value: site.metrics[measure],
-                ...(privateDashboard && legacyTable
-                  ? {
-                      legacyTableCounts: {
-                        views: site.metrics.views,
-                        visitors: site.metrics.visitors,
-                        sessions: site.metrics.sessions,
-                      },
-                    }
-                  : {}),
+                counts: {
+                  views: site.metrics.views,
+                  visitors: site.metrics.visitors,
+                  sessions: site.metrics.sessions,
+                },
               }))
               .sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
             results.push({
@@ -1042,9 +1002,6 @@ export async function readDashboardCardData(
                 dimension: "site",
                 items,
                 truncated: team.data.pagination.hasMore,
-                ...(privateDashboard && legacyTable
-                  ? { legacyTable: true }
-                  : {}),
               },
               shareBasis: team.data.pagination.hasMore
                 ? "returned-counts"
@@ -1128,21 +1085,14 @@ export async function readDashboardCardData(
               ...identity,
               status: "ok",
               range: args.timeRange,
-              series:
-                legacyTable && series
-                  ? {
-                      ...series,
-                      items: series.items.map((item, index) => {
-                        const { views, visitors, sessions } =
-                          response.data.items[index]!;
-                        return {
-                          ...item,
-                          legacyTableCounts: { views, visitors, sessions },
-                        };
-                      }),
-                      legacyTable: true,
-                    }
-                  : series,
+              series: series && {
+                ...series,
+                items: series.items.map((item, index) => {
+                  const { views, visitors, sessions } =
+                    response.data.items[index]!;
+                  return { ...item, counts: { views, visitors, sessions } };
+                }),
+              },
               shareBasis: categoryShareBasis(series),
               meta: response.meta,
             });
@@ -1166,6 +1116,11 @@ export async function readDashboardCardData(
                   key: row.key,
                   label: row.label,
                   value: row[measure],
+                  counts: {
+                    views: row.views,
+                    visitors: row.visitors,
+                    sessions: row.sessions,
+                  },
                 })),
                 truncated: response.data.pagination.hasMore,
               },
@@ -1529,10 +1484,6 @@ export interface CanvasCardRead {
   readonly queries: readonly CanvasQueryRead[];
   readonly datasets: readonly TypedDataset[];
   readonly referenceDatasets: readonly TypedDataset[];
-  /** Supplemental real time-series reads for migrated private KPI visuals.
-   * They do not replace the scalar or its independently authorized total. */
-  readonly legacyTrendDatasets?: readonly TypedDataset[];
-  readonly legacyReferenceTrendDatasets?: readonly TypedDataset[];
   readonly transformIssues: readonly {
     readonly side: "current" | "reference";
     readonly issue: CanvasTransformIssue;
@@ -1545,26 +1496,26 @@ type CanvasExecute = <T>(
 ) => Promise<T>;
 
 function comparisonMode(config: DashboardConfigV2, query: DashboardQueryV2) {
-  return query.context.comparison === "previous" ||
-    query.context.comparison === "off"
-    ? query.context.comparison
-    : config.defaults.comparison.mode;
+  const { comparison } = query.context;
+  return comparison === "previous" || comparison === "off"
+    ? comparison
+    : comparison === "never"
+      ? "off"
+      : config.defaults.comparison.mode;
 }
 
 /** The header Compare button wins over a card that only switched its own
- * comparison off; a card that authors its own previous-period comparison keeps
- * it. Classic projections keep their exact V1 semantics. */
+ * comparison off; a card that authors its own previous-period comparison
+ * keeps it, and one set to never compare ignores the header too. */
 function headerReference(
   query: DashboardQueryV2,
   options: CanvasCardReadOptions,
-  exactLegacy = false,
 ): CanvasHeaderReference | undefined {
   const { comparison } = query.context;
   return options.privateDashboard &&
-    (query.context.filterMode === "inherit" || exactLegacy) &&
-    (comparison === undefined ||
-      comparison === "inherit" ||
-      (comparison === "off" && !exactLegacy))
+    query.context.filterMode === "inherit" &&
+    comparison !== "previous" &&
+    comparison !== "never"
     ? options.reference
     : undefined;
 }
@@ -1879,23 +1830,13 @@ async function fixedCanvasQuery(
 ): Promise<CanvasQueryRead> {
   const cardId = sourceCard.id;
   const { context } = query;
-  // The presence of an archive alone is not a compatibility marker. Native
-  // Canvas queries keep their authored per-binding comparison semantics.
-  const exactLegacy = Boolean(
-    options.privateDashboard &&
-    options.reference &&
-    projectLegacyDashboardCard(sourceCard),
-  );
-  const header = headerReference(query, options, exactLegacy);
+  const header = headerReference(query, options);
   const comparability =
     ["scalar", "time-series", "category-series"].includes(query.shape) &&
     query.kind !== "realtime";
   // The header reference is a second read of the same query in the reference
-  // window, so every non-realtime Canvas shape can take it. Classic
-  // projections keep the V1 comparable shapes.
-  const headerComparable =
-    comparability || (!exactLegacy && query.kind !== "realtime");
-  if (header && headerComparable) {
+  // window, so every non-realtime shape can take it.
+  if (header && query.kind !== "realtime") {
     const currentWindow = bindingWindow(
       canvasGlobalWindow(config, options),
       context.range,
@@ -1925,21 +1866,8 @@ async function fixedCanvasQuery(
       ...queryWithoutReference.context,
       range: undefined,
     };
-    if (exactLegacy && header.filters) {
-      // Classic replaces the whole effective reference predicate, not just
-      // the inherited global portion. Preserve the current binding's scope.
-      // Current already succeeded, so conflicting inherited scopes are out.
-      referenceContext.filterMode = "independent";
-      referenceContext.scopePreference =
-        context.filterMode === "independent" ||
-        context.scopePreference !== "auto"
-          ? context.scopePreference
-          : config.defaults.scopePreference;
-      referenceContext.filterDsl = formatFilterDsl(header.filters);
-      referenceContext.operandFilterDsl = undefined;
-    }
     const ref = await fixedCanvasQuery(
-      exactLegacy ? config : referenceConfig(config, header),
+      referenceConfig(config, header),
       { ...queryWithoutReference, context: referenceContext },
       sourceCard,
       {
@@ -1962,7 +1890,7 @@ async function fixedCanvasQuery(
   const expression = [context.filterDsl, context.operandFilterDsl].filter(
     (item) => item?.trim(),
   );
-  const legacy: DashboardConfig = {
+  const provider: DashboardConfig = {
     defaults: {
       ...config.defaults,
       comparison: { mode: canCompare ? requestedCompare : "off" },
@@ -2001,7 +1929,7 @@ async function fixedCanvasQuery(
     },
   };
   const read = await readDashboardCardData(
-    legacy,
+    provider,
     card,
     (input) =>
       run({ kind: "fixed", input }, (signal) =>
@@ -2011,8 +1939,6 @@ async function fixedCanvasQuery(
     options.nowMs,
     true,
     options.privateDashboard,
-    sourceCard.legacy?.type === "geo-map",
-    sourceCard.legacy?.type === "table",
     options.interval,
   );
   options.signal?.throwIfAborted();
@@ -2054,100 +1980,6 @@ async function fixedCanvasQuery(
       : {}),
     ...(typeof binding.referenceReason === "string"
       ? { referenceReason: binding.referenceReason }
-      : {}),
-  };
-}
-
-async function legacyMetricTrends(
-  config: DashboardConfigV2,
-  card: DashboardCardV2,
-  options: CanvasCardReadOptions,
-  run: CanvasExecute,
-  hasBudget: (reads: number) => boolean,
-  eligibleIds: ReadonlySet<string>,
-): Promise<
-  Pick<CanvasCardRead, "legacyTrendDatasets" | "legacyReferenceTrendDatasets">
-> {
-  if (
-    !options.privateDashboard ||
-    card.legacy?.type !== "metric" ||
-    card.visualization.mode !== "preset" ||
-    card.visualization.presetId !== "metric" ||
-    card.visualization.options.trend === "off" ||
-    !card.transforms.every(
-      (transform) =>
-        transform.kind === "formula" &&
-        transform.params.dialect === "legacy-af",
-    )
-  )
-    return {};
-
-  const current: TypedDataset[] = [];
-  const reference: TypedDataset[] = [];
-  let remainingRows = 1000;
-  for (const query of card.queries) {
-    if (options.signal?.aborted) break;
-    if (
-      query.kind !== "fixed" ||
-      query.shape !== "scalar" ||
-      !eligibleIds.has(query.id) ||
-      // A site set reads every site; never start a history the hard
-      // per-card budget cannot finish (it would only be discarded).
-      !hasBudget(
-        query.source.type === "sites" ? query.source.siteIds.length : 1,
-      ) ||
-      !supportsCanvasFixedCardData(
-        query.definitionId,
-        "time-series",
-        query.source.type,
-        true,
-      )
-    )
-      continue;
-    try {
-      const observed = await fixedCanvasQuery(
-        config,
-        { ...query, shape: "time-series" },
-        card,
-        options,
-        run,
-      );
-      if (observed.status !== "error") {
-        const count =
-          observed.current.rows.length + (observed.reference?.rows.length ?? 0);
-        if (count > remainingRows) break;
-        remainingRows -= count;
-        current.push(observed.current);
-        if (observed.reference) reference.push(observed.reference);
-      }
-    } catch {
-      // Supplemental history cannot fail or replace an already-read number.
-    }
-  }
-  const formulas = card.transforms.filter((formula) =>
-    formula.inputs.every((id) => current.some((table) => table.id === id)),
-  );
-  const referenceFormulas = formulas.filter((formula) =>
-    formula.inputs.every((id) => reference.some((table) => table.id === id)),
-  );
-  // No general transform may enter this additional, private-only, bounded
-  // history path. The existing legacy formula evaluator aligns real buckets.
-  function supplement(datasets: TypedDataset[], enabled: typeof formulas) {
-    if (!enabled.length) return datasets;
-    const result = executeCanvasTransforms(datasets, enabled, options.signal);
-    return result.ok ? [...result.datasets.values()] : datasets;
-  }
-  return {
-    ...(current.length
-      ? { legacyTrendDatasets: supplement(current, formulas) }
-      : {}),
-    ...(reference.length
-      ? {
-          legacyReferenceTrendDatasets: supplement(
-            reference,
-            referenceFormulas,
-          ),
-        }
       : {}),
   };
 }
@@ -2349,14 +2181,6 @@ export async function readCanvasCardData(
         ).map((issue) => ({ side: "reference" as const, issue }))
       : []),
   ];
-  const legacyTrend = await legacyMetricTrends(
-    config,
-    card,
-    options,
-    run,
-    (reads) => cache.size + reads <= DASHBOARD_CARD_QUERY_LIMIT,
-    new Set(inputs.map((dataset) => dataset.id)),
-  );
   const text =
     card.visualization.mode === "preset" &&
     card.visualization.presetId === "text";
@@ -2365,7 +2189,6 @@ export async function readCanvasCardData(
     queries,
     datasets,
     referenceDatasets,
-    ...legacyTrend,
     transformIssues,
     queriesExecuted: cache.size,
     queryLimit: DASHBOARD_CARD_QUERY_LIMIT,

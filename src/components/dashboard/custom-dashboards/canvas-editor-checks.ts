@@ -14,6 +14,7 @@ import type { canvasSchemaResolvers } from "@/lib/custom-dashboards/query/canvas
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
+import { canvasDefaultTitle } from "./canvas-card-heading";
 import { canvasChartLabel, canvasRoleLabel } from "./canvas-editor-copy";
 import {
   diagnoseEditor,
@@ -45,7 +46,6 @@ export function useCanvasEditorChecks({
   recommended,
   resolvers,
   datasetLabel,
-  legacy,
   initial,
   locale,
   messages,
@@ -62,7 +62,6 @@ export function useCanvasEditorChecks({
   readonly recommended: readonly PresetId[];
   readonly resolvers: ReturnType<typeof canvasSchemaResolvers>;
   readonly datasetLabel: (id: string) => string;
-  readonly legacy: boolean;
   /** The saved card and size being edited, if any. */
   readonly initial: {
     readonly card?: DashboardCardV2;
@@ -135,8 +134,11 @@ export function useCanvasEditorChecks({
       attempt: (previous?.attempt ?? 0) + 1,
     }));
   const submit = () => {
+    // A card whose data names it keeps an empty title, so the name follows
+    // the reader's language; one with no such name saves the suggestion.
     const result = dashboardCardV2Schema.safeParse(
-      card.title.trim() || legacy
+      card.title.trim() ||
+        canvasDefaultTitle(card, messages, read.data?.datasets)
         ? card
         : { ...card, title: suggestedTitle(card, messages, locale) },
     );

@@ -20,6 +20,7 @@ import {
   type CanvasNativeSpecProjection,
   canvasRenderVisual,
   compileCanvasVisualization,
+  getCanvasPreset,
   type PresetId,
   projectNativeCanvasSpec,
   type RenderFamily,
@@ -50,7 +51,6 @@ export interface CanvasViewModel {
   readonly approximate: boolean;
   readonly precisionUnknown: boolean;
   readonly mock: boolean;
-  readonly legacy: boolean;
   readonly contentText?: string;
 }
 
@@ -204,6 +204,34 @@ function exactNonnegativeInteger(cell: DatasetValue): bigint | null {
     : null;
 }
 
+/**
+ * What a share chart divides by. A ranked breakdown that knows its whole
+ * (every view of the site, every member site) is drawn against it, and the
+ * part its rows do not cover is the rest; otherwise the rows are the whole.
+ * Null when the rows cannot be drawn as shares at all.
+ */
+export function canvasShareWhole(
+  field: CanvasBoundField,
+  returned: number,
+): {
+  readonly whole: number;
+  readonly rest: number;
+  readonly unlisted: boolean;
+} | null {
+  const share = field.dataset.metadata.categoryShare;
+  if (!share && !hasCanvasCompletePartition(field)) return null;
+  const whole =
+    share && share.basis !== "returned-counts" && share.denominator > returned
+      ? share.denominator
+      : returned;
+  return {
+    whole,
+    rest: whole - returned,
+    // Every view of a site includes views no category names.
+    unlisted: share?.basis === "all-views",
+  };
+}
+
 export function hasCanvasCompletePartition(field: CanvasBoundField): boolean {
   const { dataset, column } = field;
   const {
@@ -278,15 +306,48 @@ export function canvasFieldExtent(
   return Number.isFinite(min) && Number.isFinite(max) ? [min, max] : undefined;
 }
 
+/**
+ * The chart without fields of optional roles whose query returned nothing,
+ * so a figure still shows when, say, its trend could not be read.
+ */
+function withoutUnreadOptionalFields(
+  visual: VisualizationV2,
+  datasets: readonly TypedDataset[],
+): VisualizationV2 {
+  if (visual.mode !== "preset" || !datasets.length) return visual;
+  const roles = getCanvasPreset(visual.presetId)?.roles;
+  if (!roles) return visual;
+  const read = new Set(datasets.map(({ id }) => id));
+  let changed = false;
+  const bindings = Object.fromEntries(
+    Object.entries(visual.bindings).map(([role, refs]) => {
+      if ((roles as Record<string, { min: number }>)[role]?.min !== 0)
+        return [role, refs];
+      const kept = refs.filter((ref) => read.has(ref.datasetId));
+      if (kept.length !== refs.length) changed = true;
+      return [role, kept];
+    }),
+  );
+  return changed ? { ...visual, bindings } : visual;
+}
+
+/** Shares are drawn over a ranked breakdown's own whole, when it has one. */
+function sharePreset(visual: VisualizationV2) {
+  return (
+    visual.mode === "preset" &&
+    ["pie", "donut", "ratio-bar"].includes(visual.presetId)
+  );
+}
+
 export function buildCanvasViewModel(
-  saved: VisualizationV2,
+  stored: VisualizationV2,
   datasets: readonly TypedDataset[],
   reference: readonly TypedDataset[],
   size: CardSize,
-  legacy = false,
 ): CanvasViewModel {
   // Compile against the chart as saved (its own roles, sizes and options);
   // render the form it is of (step as a line, violin as a density...).
+  const saved = withoutUnreadOptionalFields(stored, datasets);
   const visual = canvasRenderVisual(saved);
   const issues: VisualIssue[] = [];
   const resolve = (ref: ColumnRef) => {
@@ -297,13 +358,9 @@ export function buildCanvasViewModel(
         grain: field.dataset.metadata.grain,
         timeZone: field.dataset.metadata.window?.timeZone,
         extent: canvasFieldExtent(field),
-        ...(legacy &&
-        visual.mode === "preset" &&
-        ["donut", "ratio-bar"].includes(visual.presetId) &&
-        field.ref.fieldId === "value" &&
-        field.dataset.metadata.factSource === "fixed" &&
-        (field.dataset.metadata.legacyCategoryShare ||
-          !field.dataset.rows.length)
+        ...(sharePreset(visual) &&
+        field.column.role === "measure" &&
+        field.dataset.metadata.categoryShare
           ? { additivity: "additive", completePartition: true }
           : {
               // No rows leaves nothing to partition, so the card reads as empty rather than mis-bound.
@@ -380,7 +437,6 @@ export function buildCanvasViewModel(
     precisionUnknown: selected.some(
       ({ metadata }) => metadata.precision === "unknown",
     ),
-    legacy,
     mock: selected.some(({ metadata }) => metadata.provenance === "mock"),
   };
 }

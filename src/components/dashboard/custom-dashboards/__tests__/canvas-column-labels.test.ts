@@ -115,8 +115,11 @@ describe("column labels", () => {
       "Visitors",
       "Day",
     ]);
-    // Data of another kind of query is left as it came.
-    expect(next[1]).toBe(data[1]);
+    // A fixed read's value is named by the figure it reads.
+    expect(next[1]?.columns.map(({ label }) => label)).toEqual(["Views"]);
+    // Data no query of the card produced is left as it came.
+    const stray = dataset("other", "value");
+    expect(relabelCanvasDatasets(card, [stray], "en")[0]).toBe(stray);
   });
 
   it("applies the names the card sets on a field over everything else", () => {

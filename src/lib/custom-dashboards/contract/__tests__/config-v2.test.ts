@@ -6,12 +6,12 @@ import {
   dashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config";
 import {
+  type DashboardCardV2,
   dashboardConfigV2Schema,
   dashboardV2UnknownQueries,
+  dropRetiredCanvasFields,
   migrateDashboardConfigV1,
   normalizeDashboardConfig,
-  projectLegacyDashboardCard,
-  projectLegacyDashboardConfig,
   serializeDashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
@@ -96,29 +96,30 @@ function single(
   });
 }
 
-describe("P3 legacy dashboard migration", () => {
+describe("V1 dashboard conversion", () => {
   it("contains the frozen 38 old visualization and size pairs", () => {
     expect(pairs).toHaveLength(38);
   });
 
   it.each(pairs)(
-    "round-trips $type at $size and both responsive overrides",
+    "converts $type at $size into an ordinary V2 card, keeping the layout",
     ({ type, size }) => {
       const initial = single(type, size);
       const v2 = migrateDashboardConfigV1(initial);
       expect(v2.version).toBe(2);
       expect(v2.layout).toEqual(initial.layout);
-      expect(projectLegacyDashboardConfig(v2)).toEqual(initial);
+      expect(v2.cards[0]).not.toHaveProperty("legacy");
+      expect(dashboardConfigV2Schema.parse(v2)).toEqual(v2);
       expect(migrateDashboardConfigV1(initial)).toEqual(v2);
       expect(initial.cards[0]?.visualization.type).toBe(type);
     },
   );
 
-  it("preserves actual old personal/team/multi-site fixtures, references and A–F", () => {
+  it("converts actual old personal/team/multi-site fixtures, references and A–F", () => {
     for (const { config } of fixtures) {
-      const normalized = dashboardConfigSchema.parse(config);
-      const v2 = migrateDashboardConfigV1(normalized);
-      expect(projectLegacyDashboardConfig(v2)).toEqual(normalized);
+      const v2 = migrateDashboardConfigV1(dashboardConfigSchema.parse(config));
+      expect(JSON.stringify(v2)).not.toContain('"legacy"');
+      expect(dashboardV2UnknownQueries(v2)).toEqual([]);
     }
     const conversion = fixtures.find(({ name }) => name === "Conversions");
     if (!conversion) throw Error("Missing Conversions");
@@ -137,26 +138,18 @@ describe("P3 legacy dashboard migration", () => {
     );
   });
 
-  it("keeps opaque V1 options inert and does not let a new V2 edit masquerade as V1", () => {
+  it("drops V1 options V2 has no meaning for", () => {
     const v1 = single("metric", "cube");
     const card = v1.cards[0]!;
     card.visualization.options["futureColor"] = "url(example.org/not-a-style)";
     card.visualization.options["futureNested"] = { opaque: [true, null, 4] };
-    const v2 = migrateDashboardConfigV1(v1);
-    const migrated = v2.cards[0]!;
-    if (migrated.visualization.mode !== "preset")
-      throw Error("Invalid fixture");
-    expect(migrated.visualization.options).not.toHaveProperty("futureColor");
-    expect(migrated.legacy?.options).toMatchObject({
-      futureColor: "url(example.org/not-a-style)",
-      futureNested: { opaque: [true, null, 4] },
-    });
-    expect(projectLegacyDashboardConfig(v2)).toEqual(v1);
-    migrated.visualization.options.legacyPalette = false;
-    expect(projectLegacyDashboardConfig(v2)).toBeNull();
+    const serialized = serializeDashboardConfigV2(migrateDashboardConfigV1(v1));
+    expect(serialized).not.toBeNull();
+    expect(serialized).not.toContain("futureColor");
+    expect(serialized).not.toContain("futureNested");
   });
 
-  it("reads exact-cap V1 without truncating, rejects cap expansion on V2 write", () => {
+  it("reads exact-cap V1 without truncating and writes it back as V2", () => {
     const v1 = single("text", "cube");
     const card = v1.cards[0]!;
     card.visualization.options["opaque"] = "";
@@ -172,8 +165,9 @@ describe("P3 legacy dashboard migration", () => {
     if (!read.ok) throw Error("Valid at-cap V1 rejected");
     expect(read.storedVersion).toBe(1);
     expect(read.migrated).toBe(true);
-    expect(projectLegacyDashboardConfig(read.config)).toEqual(v1);
-    expect(serializeDashboardConfigV2(read.config)).toBeNull();
+    const written = serializeDashboardConfigV2(read.config);
+    expect(written).not.toBeNull();
+    expect(written).not.toContain("xxxx");
   });
 
   it("checks UTF-8 bytes and refuses future or mismatched stored versions", () => {
@@ -195,16 +189,20 @@ describe("P3 legacy dashboard migration", () => {
     });
   });
 
-  it("resolves pending stale old slots without fabricating their values", () => {
+  it("keeps a stale old figure as a query the reader reports, never a fabricated value", () => {
     const v1 = single("metric", "cube");
     const binding = v1.cards[0]!.slots.value!;
     binding.type!.definitionId = "legacy.no-longer-available";
     const v2 = migrateDashboardConfigV1(v1);
-    expect(v2.cards[0]!.queries[0]).toMatchObject({
+    const card = v2.cards[0]!;
+    expect(card.queries).toHaveLength(1);
+    expect(card.queries[0]).toMatchObject({
       kind: "fixed",
       definitionId: "legacy.no-longer-available",
     });
-    expect(projectLegacyDashboardConfig(v2)).toEqual(v1);
+    expect(dashboardV2UnknownQueries(v2)).toEqual([
+      card.id + "." + card.queries[0]!.id,
+    ]);
   });
 
   it("rejects cross-card data references and arbitrary provider options", () => {
@@ -218,11 +216,199 @@ describe("P3 legacy dashboard migration", () => {
   });
 });
 
+describe("V1 capabilities carried into V2", () => {
+  function metricCard(slotType: object, options: object = {}) {
+    return dashboardConfigSchema.parse({
+      defaults: {},
+      layout: { baseColumns: 6, items: [{ cardId: "tile", size: "cube" }] },
+      cards: [
+        {
+          id: "tile",
+          visualization: { type: "metric", options },
+          slots: {
+            value: {
+              type: slotType,
+              bindings: [
+                {
+                  id: "read",
+                  source: { type: "site", siteId: "s1" },
+                  context: { filterMode: "inherit" },
+                },
+              ],
+            },
+          },
+        },
+      ],
+    });
+  }
+  const preset = (card: DashboardCardV2) => {
+    if (card.visualization.mode !== "preset") throw Error("Expected preset");
+    return card.visualization;
+  };
+
+  it("reads a metric's history from a time-series twin bound to the trend", () => {
+    const card = migrateDashboardConfigV1(
+      metricCard({ definitionId: "traffic.views", shape: "scalar" }),
+    ).cards[0]!;
+    expect(
+      card.queries.map((query) => [query.id, "shape" in query && query.shape]),
+    ).toEqual([
+      ["read", "scalar"],
+      ["read-trend", "time-series"],
+    ]);
+    expect(preset(card).bindings.trend).toEqual([
+      { datasetId: "read-trend", fieldId: "value" },
+    ]);
+    const off = migrateDashboardConfigV1(
+      metricCard(
+        { definitionId: "traffic.views", shape: "scalar" },
+        { trend: "off" },
+      ),
+    ).cards[0]!;
+    expect(off.queries).toHaveLength(1);
+    expect(preset(off).bindings.trend).toBeUndefined();
+    // A figure without a per-bucket read keeps a tile without history.
+    const live = migrateDashboardConfigV1(
+      metricCard({ definitionId: "realtime.active-visitors", shape: "scalar" }),
+    ).cards[0]!;
+    expect(live.queries).toHaveLength(1);
+    expect(preset(live).bindings.trend).toBeUndefined();
+  });
+
+  it("does not start a site-set history the per-card read budget cannot finish", () => {
+    const of = (siteIds: string[]) => {
+      const v1 = metricCard({ definitionId: "traffic.views", shape: "scalar" });
+      v1.cards[0]!.slots.value!.bindings[0]!.source = {
+        type: "sites",
+        siteIds,
+      };
+      return migrateDashboardConfigV1(v1).cards[0]!;
+    };
+    // Two sites: two reads each for the figure and its history fit eight.
+    expect(of(["s1", "s2"]).queries).toHaveLength(2);
+    const three = of(["s1", "s2", "s3"]);
+    expect(three.queries).toHaveLength(1);
+    expect(preset(three).bindings.trend).toBeUndefined();
+  });
+
+  it("computes a calculated metric's history with the same formula over twin reads", () => {
+    const card = migrateDashboardConfigV1(
+      metricCard({
+        definitionId: "calculated",
+        shape: "scalar",
+        semanticParams: {
+          formula: "A / B",
+          operands: {
+            A: { definitionId: "traffic.views", source: "inherit" },
+            B: { definitionId: "traffic.sessions", source: "inherit" },
+          },
+          format: { kind: "decimal", decimals: 2 },
+          polarity: "neutral",
+        },
+      }),
+    ).cards[0]!;
+    expect(card.transforms).toHaveLength(2);
+    const [value, trend] = card.transforms;
+    expect(value?.id).toBe("read");
+    expect(trend?.id).toBe("read-trend");
+    const inputs = value!.inputs;
+    expect(trend!.inputs).toEqual(inputs.map((id) => id + "-trend"));
+    for (const id of trend!.inputs)
+      expect(card.queries.find((query) => query.id === id)).toMatchObject({
+        shape: "time-series",
+      });
+    const at = (id: string | undefined) =>
+      card.queries.findIndex((query) => query.id === id);
+    expect(at(trend!.inputs[0])).toBeGreaterThan(at(inputs.at(-1)));
+    expect(preset(card).bindings.trend).toEqual([
+      { datasetId: "read-trend", fieldId: "value" },
+    ]);
+  });
+
+  it("rates Web Vitals tiles with the performance page's bands", () => {
+    const card = migrateDashboardConfigV1(
+      metricCard({ definitionId: "performance.lcp", shape: "scalar" }),
+    ).cards[0]!;
+    expect(preset(card).options.threshold).toEqual([
+      { value: 0, color: { kind: "semanticRole", role: "threshold-good" } },
+      { value: 2500, color: { kind: "semanticRole", role: "threshold-warn" } },
+      { value: 4000, color: { kind: "semanticRole", role: "threshold-bad" } },
+    ]);
+    const views = migrateDashboardConfigV1(
+      metricCard({ definitionId: "traffic.views", shape: "scalar" }),
+    ).cards[0]!;
+    expect(preset(views).options.threshold).toBeUndefined();
+  });
+
+  it("shows all three counts of a traffic breakdown table", () => {
+    const config = dashboardConfigSchema.parse({
+      defaults: {},
+      layout: { baseColumns: 6, items: [{ cardId: "t", size: "fat" }] },
+      cards: [
+        {
+          id: "t",
+          visualization: { type: "table" },
+          slots: {
+            data: {
+              type: {
+                definitionId: "traffic.visitors",
+                shape: "category-series",
+                semanticParams: { dimension: "page.path" },
+              },
+              bindings: [
+                {
+                  id: "read",
+                  source: { type: "site", siteId: "s1" },
+                  context: { filterMode: "inherit" },
+                },
+              ],
+            },
+          },
+        },
+      ],
+    });
+    const card = migrateDashboardConfigV1(config).cards[0]!;
+    expect(
+      preset(card).bindings.measures?.map(({ fieldId }) => fieldId),
+    ).toEqual(["views", "visitors", "sessions"]);
+  });
+
+  it("drops fields earlier Canvas releases wrote before reading stored V2", () => {
+    const v2 = migrateDashboardConfigV1(single("metric", "cube"));
+    const card = v2.cards[0]!;
+    const stored = {
+      ...v2,
+      cards: [
+        {
+          ...card,
+          legacy: { options: { anything: true } },
+          visualization: {
+            ...card.visualization,
+            options: { ...preset(card).options, legacyPalette: true },
+          },
+        },
+      ],
+    };
+    expect(dashboardConfigV2Schema.safeParse(stored).success).toBe(false);
+    expect(dropRetiredCanvasFields(stored)).toEqual(v2);
+    const read = normalizeDashboardConfig(JSON.stringify(stored), 2);
+    expect(read).toMatchObject({ ok: true, config: v2 });
+    // Only the retired fields: other unknown fields still fail closed.
+    const unknown = { ...v2, cards: [{ ...card, extra: 1 }] };
+    expect(dropRetiredCanvasFields(unknown)).toBe(unknown);
+    expect(normalizeDashboardConfig(JSON.stringify(unknown), 2)).toMatchObject({
+      ok: false,
+      reason: "invalid",
+    });
+  });
+});
+
 describe("strict Canvas persistence and recovery", () => {
   function native() {
-    const v2 = migrateDashboardConfigV1(single("metric", "cube"));
-    delete v2.cards[0]!.legacy;
-    return v2;
+    // One query: the tile without a history read.
+    const v1 = single("metric", "cube");
+    v1.cards[0]!.visualization.options.trend = "off";
+    return migrateDashboardConfigV1(v1);
   }
 
   function paths(value: unknown) {
@@ -367,36 +553,23 @@ describe("strict Canvas persistence and recovery", () => {
     );
   });
 
-  it("reconstructs inert old source parameters and archives broken formulas without executing them", () => {
-    const legacy = single("metric", "cube");
-    const slot = legacy.cards[0]!.slots.value!;
+  it("keeps only the source parameters a query understands and skips broken formulas", () => {
+    const v1 = single("metric", "cube");
+    const slot = v1.cards[0]!.slots.value!;
     slot.bindings[0]!.sourceParams.futureSort = "original opaque value";
-    const reasonable = migrateDashboardConfigV1(legacy);
-    const card = reasonable.cards[0]!;
-    expect(card.legacy?.slots.value?.sourceParams).toEqual({
-      [slot.bindings[0]!.id]: { futureSort: "original opaque value" },
-    });
-    expect(projectLegacyDashboardCard(card)).toEqual(legacy.cards[0]);
-    expect(dashboardV2UnknownQueries(reasonable)).toEqual([]);
-    const fixed = card.queries[0]!;
-    if (fixed.kind !== "fixed") throw Error("Expected fixed fixture");
-    fixed.definitionId = "legacy.missing";
-    expect(dashboardV2UnknownQueries(reasonable)).toEqual([
-      card.id + "." + fixed.id,
-    ]);
-    expect(projectLegacyDashboardCard(card)).toBeNull();
-
+    const card = migrateDashboardConfigV1(v1).cards[0]!;
+    expect(card.queries[0]?.kind).toBe("fixed");
+    expect(JSON.stringify(card)).not.toContain("futureSort");
     slot.type = {
       definitionId: "calculated",
       shape: "scalar",
       semanticParams: { formula: "C +", operands: {} },
     };
-    const broken = migrateDashboardConfigV1(legacy);
+    const broken = migrateDashboardConfigV1(v1);
     expect(broken.cards[0]).toMatchObject({ queries: [], transforms: [] });
-    expect(projectLegacyDashboardConfig(broken)).toEqual(legacy);
   });
 
-  it("fails closed for invalid or non-JSON archived data without hanging on a cycle", () => {
+  it("fails closed for invalid stored JSON", () => {
     expect(normalizeDashboardConfig("invalid", 1)).toMatchObject({
       ok: false,
       reason: "invalid",
@@ -405,18 +578,5 @@ describe("strict Canvas persistence and recovery", () => {
       ok: false,
       reason: "invalid",
     });
-    const v2 = migrateDashboardConfigV1(single("metric", "cube"));
-    const archive = v2.cards[0]!.legacy!;
-    const loop: Record<string, unknown> = {};
-    loop.self = loop;
-    for (const invalid of [Number.POSITIVE_INFINITY, new Date(0), loop]) {
-      const candidate = {
-        ...v2,
-        cards: [
-          { ...v2.cards[0], legacy: { ...archive, options: { invalid } } },
-        ],
-      };
-      expect(paths(candidate)).toContain("cards.0.legacy.options.invalid");
-    }
   });
 });

@@ -3,10 +3,6 @@ import { z } from "zod";
 import type { ApiV1ErrorCode } from "@/lib/api-v1/contract/errors";
 import { apiV1SuccessEnvelopeSchema } from "@/lib/api-v1/contract/wire";
 import {
-  cardSchema,
-  dashboardConfigSchema,
-} from "@/lib/custom-dashboards/contract/config";
-import {
   dashboardCardV2Schema,
   dashboardConfigV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -125,6 +121,7 @@ export const DashboardListQuerySchema = z.strictObject({
 export const DashboardGetQuerySchema = z.strictObject({
   dashboardId: z.string().min(1).max(120),
   includeConfig: z.boolean().default(false),
+  /** Accepted for older clients; every dashboard is returned as V2. */
   configVersion: z.literal(2).optional(),
   cardId: z.string().min(1).max(64).optional(),
 });
@@ -146,8 +143,8 @@ export const TeamDashboardSummarySchema = z.strictObject({
 });
 export const TeamDashboardDetailSchema = TeamDashboardSummarySchema.extend({
   storedConfigVersion: z.number().int().optional(),
-  config: z.union([dashboardConfigSchema, dashboardConfigV2Schema]).optional(),
-  card: z.union([cardSchema, dashboardCardV2Schema]).optional(),
+  config: dashboardConfigV2Schema.optional(),
+  card: dashboardCardV2Schema.optional(),
   cards: z
     .array(
       z.strictObject({

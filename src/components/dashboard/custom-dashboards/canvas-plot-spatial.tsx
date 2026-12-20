@@ -106,11 +106,7 @@ class Tips {
 function previousOf(props: CanvasSpatialProps, field: CanvasBoundField) {
   const prior = referenceByRow(props, field);
   if (!prior) return null;
-  const polarity = canvasMetricPolarity(
-    field,
-    props.model.visual,
-    props.model.legacy,
-  );
+  const polarity = canvasMetricPolarity(field, props.model.visual);
   const color = canvasComparisonColor(0, 1);
   return {
     polarity,
@@ -235,7 +231,7 @@ function matrixPlot(
     return null;
   const mapping = mappedColor(colorField, locale);
   const previous = previousOf(props, v);
-  // A migrated V1 "active hours" card: draw it the V1 way, hours across and
+  // A weekday-by-hour heatmap reads as active hours: hours across and
   // weekdays down, without changing which value sits in which cell.
   const activeHours =
     model.presetId === "heatmap" &&

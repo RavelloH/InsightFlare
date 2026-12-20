@@ -8,6 +8,7 @@ import {
   type OperandKey,
   parseFormula,
 } from "@/lib/custom-dashboards/calc/formula";
+import { METRIC_THRESHOLDS } from "@/lib/dashboard/web-vitals-thresholds";
 import {
   ExploreEventParamsSchema,
   ExploreVisitParamsSchema,
@@ -16,7 +17,6 @@ import {
 import {
   type Binding,
   bindingContextSchema,
-  bindingSchema,
   DASHBOARD_LIMITS,
   type DashboardCard,
   type DashboardConfig,
@@ -26,9 +26,8 @@ import {
   DATA_SHAPES,
   dataSourceSchema,
   parseDashboardConfig,
-  VISUALIZATION_TYPES,
 } from "./config";
-import { dataDefinition } from "./definitions";
+import { dataDefinition, definitionsForShape } from "./definitions";
 import {
   mapLegacyPreset,
   type PresetId,
@@ -60,7 +59,12 @@ const knownSourceParams = z.strictObject({
 });
 
 const queryContextSchema = bindingContextSchema.extend({
-  comparison: z.enum(["inherit", "off", "previous"]).optional(),
+  /**
+   * `inherit` follows the dashboard; `off` reads no comparison of its own
+   * but still takes the header's Compare; `never` ignores both; `previous`
+   * always compares with the previous period.
+   */
+  comparison: z.enum(["inherit", "off", "never", "previous"]).optional(),
   operandFilterDsl: bindingContextSchema.shape.filterDsl.unwrap().optional(),
 });
 const commonQuery = {
@@ -133,105 +137,26 @@ export const dashboardQueryV2Schema = z.discriminatedUnion("kind", [
 export type DashboardQueryV2 = z.output<typeof dashboardQueryV2Schema>;
 export type DashboardQueryContextV2 = z.output<typeof queryContextSchema>;
 
-type JsonValue =
-  null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
-
-// Compatibility data is inert JSON, never converted to a renderer option,
-// query parameter, or CSS value. Walk iteratively: old JSON was bounded by
-// bytes, not by a synthetic nesting limit.
-function isInertJson(value: unknown): value is JsonValue {
-  const pending = [value];
-  const visited = new Set<object>();
-  for (let index = 0; index < pending.length; index++) {
-    const item = pending[index];
-    if (item === null || typeof item === "string" || typeof item === "boolean")
-      continue;
-    if (typeof item === "number") {
-      if (!Number.isFinite(item)) return false;
-      continue;
-    }
-    if (!item || typeof item !== "object" || visited.has(item)) return false;
-    visited.add(item);
-    const prototype: unknown = Object.getPrototypeOf(item);
-    if (
-      !Array.isArray(item) &&
-      prototype !== Object.prototype &&
-      prototype !== null
-    )
-      return false;
-    for (const child of Object.values(item)) pending.push(child);
-  }
-  return true;
-}
-// Keep the JSON Schema structural representation deliberately opaque. The
-// runtime predicate still permits finite, acyclic inert JSON only.
-const residualJson = z
-  .unknown()
-  .refine(isInertJson, "Invalid legacy JSON") as z.ZodType<JsonValue>;
-const residualRecord = z.record(z.string(), residualJson);
-const residualSlot = z.strictObject({
-  definitionId,
-  shape: z.enum(DATA_SHAPES),
-  semanticParams: residualRecord,
-});
-const legacySlot = z.strictObject({
-  type: residualSlot.nullable(),
-  bindingIds: z.array(id).max(DASHBOARD_LIMITS.bindingsPerSlot),
-  unprojected: z
-    .array(bindingSchema)
-    .max(DASHBOARD_LIMITS.bindingsPerSlot)
-    .optional(),
-  sourceParams: z
-    .record(id, z.record(z.string().max(64), fieldValue))
-    .optional(),
-});
-const legacyCardSchema = z.strictObject({
-  type: z.enum(VISUALIZATION_TYPES),
-  slots: z
-    .record(id, legacySlot)
-    .refine(
-      (slots) => Object.keys(slots).length <= DASHBOARD_LIMITS.slotsPerCard,
-      "Too many legacy slots",
-    ),
-  options: residualRecord.optional(),
-  copiedOptions: z
-    .array(z.enum(["trend", "style", "text"]))
-    .max(3)
-    .optional(),
-});
-
 export const CANVAS_CONFIG_LIMITS = {
   queriesPerCard: 32,
   transformsPerCard: 16,
+  /** Distinct provider reads one card's data request may run. */
+  readsPerCard: 8,
 } as const;
-const legacyBindingLimit =
-  DASHBOARD_LIMITS.slotsPerCard * DASHBOARD_LIMITS.bindingsPerSlot;
-const legacyOperandLimit = legacyBindingLimit * 6;
 export const dashboardCardV2Schema = z
   .strictObject({
     id,
     title: z.string().max(DASHBOARD_LIMITS.titleLength).default(""),
     description: z.string().max(DASHBOARD_LIMITS.descriptionLength).default(""),
-    queries: z.array(dashboardQueryV2Schema).max(legacyOperandLimit),
-    transforms: z.array(canvasTransformSchema).max(legacyBindingLimit),
+    queries: z
+      .array(dashboardQueryV2Schema)
+      .max(CANVAS_CONFIG_LIMITS.queriesPerCard),
+    transforms: z
+      .array(canvasTransformSchema)
+      .max(CANVAS_CONFIG_LIMITS.transformsPerCard),
     visualization: visualizationV2Schema,
-    legacy: legacyCardSchema.optional(),
   })
   .superRefine((card, ctx) => {
-    if (!card.legacy) {
-      if (card.queries.length > CANVAS_CONFIG_LIMITS.queriesPerCard)
-        ctx.addIssue({
-          code: "custom",
-          path: ["queries"],
-          message: "Too many queries",
-        });
-      if (card.transforms.length > CANVAS_CONFIG_LIMITS.transformsPerCard)
-        ctx.addIssue({
-          code: "custom",
-          path: ["transforms"],
-          message: "Too many transforms",
-        });
-    }
     const ids = new Map<string, number>();
     card.queries.forEach((query, ix) => {
       if (ids.has(query.id))
@@ -295,8 +220,6 @@ export const dashboardCardV2Schema = z
   });
 
 export type DashboardCardV2 = z.output<typeof dashboardCardV2Schema>;
-type LegacyCard = NonNullable<DashboardCardV2["legacy"]>;
-type LegacySlot = LegacyCard["slots"][string];
 type CanvasTransform = DashboardCardV2["transforms"][number];
 
 export const dashboardConfigV2Schema = z
@@ -344,6 +267,36 @@ export const dashboardCardInputSchema = z.union([
   dashboardConfigSchema.shape.cards.element,
 ]);
 
+/**
+ * Fields earlier Canvas releases wrote that no longer mean anything: the V1
+ * archive on a converted card and the V1 palette switch. Stored rows and
+ * clients that still send them are accepted; the fields are dropped before
+ * the strict schemas read the config. Returns the input when it has none.
+ */
+export function dropRetiredCanvasFields(value: unknown): unknown {
+  const isRecord = (item: unknown): item is Record<string, unknown> =>
+    typeof item === "object" && item !== null && !Array.isArray(item);
+  const card = (item: unknown): unknown => {
+    if (!isRecord(item)) return item;
+    const visual = item.visualization;
+    const options = isRecord(visual) ? visual.options : undefined;
+    const palette =
+      isRecord(options) && Object.hasOwn(options, "legacyPalette");
+    if (!Object.hasOwn(item, "legacy") && !palette) return item;
+    const { legacy: _legacy, ...rest } = item;
+    if (!palette || !isRecord(visual) || !isRecord(options)) return rest;
+    const { legacyPalette: _palette, ...kept } = options;
+    return { ...rest, visualization: { ...visual, options: kept } };
+  };
+  if (!isRecord(value)) return value;
+  const stored = value.cards;
+  if (!Array.isArray(stored)) return card(value);
+  const cards = stored.map(card);
+  return cards.every((item, index) => item === stored[index])
+    ? value
+    : { ...value, cards };
+}
+
 function fromEntries<T>(
   entries: readonly (readonly [string, T])[],
 ): Record<string, T> {
@@ -361,21 +314,15 @@ function semantics(value: Readonly<Record<string, unknown>>) {
     ),
   );
 }
-function sourceParts(value: Binding["sourceParams"]) {
-  return {
-    known: knownSourceParams.parse(
-      fromEntries(
-        Object.entries(value).filter(([key]) =>
-          Object.hasOwn(knownSourceParams.shape, key),
-        ),
+/** The source parameters a query understands; anything else is dropped. */
+function knownSources(value: Binding["sourceParams"]) {
+  return knownSourceParams.parse(
+    fromEntries(
+      Object.entries(value).filter(([key]) =>
+        Object.hasOwn(knownSourceParams.shape, key),
       ),
     ),
-    rest: fromEntries(
-      Object.entries(value).filter(
-        ([key]) => !Object.hasOwn(knownSourceParams.shape, key),
-      ),
-    ),
-  };
+  );
 }
 function fixed(
   binding: Binding,
@@ -386,7 +333,7 @@ function fixed(
     ...(binding.label === undefined ? {} : { label: binding.label }),
     source: binding.source,
     context: binding.context,
-    sourceParams: sourceParts(binding.sourceParams).known,
+    sourceParams: knownSources(binding.sourceParams),
     semanticParams: semantics(slotType.semanticParams),
   };
   if (
@@ -410,12 +357,16 @@ function reference(datasetId: string, fieldId: string): ColumnRef {
   return columnRefSchema.parse({ datasetId, fieldId });
 }
 
+/** Counts a traffic breakdown reads on every row, in V1 table order. */
+const TRAFFIC_COUNTS = ["views", "visitors", "sessions"] as const;
+
 function addRoles(
   roles: Record<string, ColumnRef[]>,
   preset: PresetId,
-  shape: (typeof DATA_SHAPES)[number],
+  slotType: NonNullable<DashboardCard["slots"][string]["type"]>,
   datasetId: string,
 ): void {
+  const { shape } = slotType;
   const add = (role: string, field: string, unique = false) => {
     if (unique && roles[role]?.length) return;
     (roles[role] ??= []).push(reference(datasetId, field));
@@ -445,7 +396,13 @@ function addRoles(
       break;
     case "table":
       add("dimensions", shape === "category-series" ? "category" : "dimension");
-      add("measures", "value");
+      // A V1 table of a traffic breakdown showed all three counts.
+      if (
+        shape === "category-series" &&
+        slotType.definitionId.startsWith("traffic.")
+      )
+        for (const field of TRAFFIC_COUNTS) add("measures", field);
+      else add("measures", "value");
       break;
     case "funnel":
       add("step", "step");
@@ -474,41 +431,38 @@ function addRoles(
   }
 }
 
-function selectLegacyOptions(card: DashboardCard, presetId: PresetId) {
+/** The V1 options that still mean something: a tile's trend and a note's text. */
+function convertedOptions(card: DashboardCard): Record<string, unknown> {
   const { options, type } = card.visualization;
-  const output: Record<string, unknown> =
-    type === "text" ? {} : { legacyPalette: true };
-  const copiedOptions: ("trend" | "style" | "text")[] = [];
+  if (type === "text")
+    return typeof options.text === "string" ? { text: options.text } : {};
   if (
     type === "metric" &&
     (options.trend === "area" ||
       options.trend === "sparkline" ||
       options.trend === "off")
-  ) {
-    output.trend = options.trend;
-    copiedOptions.push("trend");
-  }
-  if (type === "text" && typeof options.text === "string") {
-    output.text = options.text;
-    copiedOptions.push("text");
-  }
-  if (
-    type === "time-series" &&
-    ((presetId === "line" && options.style === "line") ||
-      (presetId === "area" && options.style === "area") ||
-      (presetId === "time-bar" && options.style === "bar"))
   )
-    copiedOptions.push("style");
-  const residual = fromEntries(
-    Object.entries(options).filter(
-      ([key]) => !copiedOptions.some((copied) => copied === key),
-    ),
-  );
-  return {
-    output,
-    ...(copiedOptions.length ? { copiedOptions } : {}),
-    ...(Object.keys(residual).length ? { options: residual } : {}),
-  };
+    return { trend: options.trend };
+  return {};
+}
+
+/**
+ * A Web Vitals tile is rated great, needs improvement or poor, as on the
+ * performance page: the bands start at zero, the good limit and the poor
+ * limit, and a value on a limit keeps the better rating.
+ */
+function webVitalThreshold(definitionId: string) {
+  const metric = definitionId.startsWith("performance.")
+    ? definitionId.slice("performance.".length)
+    : "";
+  if (!Object.hasOwn(METRIC_THRESHOLDS, metric)) return undefined;
+  const { good, poor } =
+    METRIC_THRESHOLDS[metric as keyof typeof METRIC_THRESHOLDS];
+  return [
+    { value: 0, color: { kind: "semanticRole", role: "threshold-good" } },
+    { value: good, color: { kind: "semanticRole", role: "threshold-warn" } },
+    { value: poor, color: { kind: "semanticRole", role: "threshold-bad" } },
+  ] as const;
 }
 
 function formulaInputs(
@@ -564,117 +518,174 @@ function formulaInputs(
   return { queries, transform };
 }
 
-/** Deterministic V1→V2 conversion; never mutates or persists the input. */
+/** Provider reads a fixed query costs for one window: one per site of a
+ * site set, otherwise one. */
+function providerReads(query: DashboardQueryV2) {
+  return query.source.type === "sites" ? query.source.siteIds.length : 1;
+}
+
+/** A query that reads the same figure per time bucket, when one exists. */
+function historyOf(query: DashboardQueryV2, id: string) {
+  if (
+    query.kind !== "fixed" ||
+    query.shape !== "scalar" ||
+    !definitionsForShape("time-series", query.source.type).some(
+      (definition) => definition.id === query.definitionId,
+    )
+  )
+    return null;
+  return { ...query, id, shape: "time-series" as const };
+}
+
+/**
+ * Deterministic V1→V2 conversion; never mutates or persists the input. The
+ * result is an ordinary V2 card: nothing records that it was converted, and
+ * it renders, reads and saves like any other.
+ */
 export function migrateDashboardCardV1(card: DashboardCard): DashboardCardV2 {
   const type = card.visualization.type;
   const presetId = mapLegacyPreset(type, card.visualization.options);
-  const { output, ...options } = selectLegacyOptions(card, presetId);
+  const options = convertedOptions(card);
   const taken = new Set(
     Object.values(card.slots).flatMap((slot) => slot.bindings.map((b) => b.id)),
   );
+  const unique = (base: string) => {
+    let index = 0;
+    let candidate: string;
+    do {
+      const suffix = index ? "-" + String(index) : "";
+      candidate = base.slice(0, 64 - suffix.length) + suffix;
+      index++;
+    } while (taken.has(candidate));
+    taken.add(candidate);
+    return candidate;
+  };
   const reserve = (bindingId: string, key: OperandKey) => {
     // Preserve the derived ID when an unrelated earlier binding is changed.
     // The collision check (including authored IDs) is exact, not hash-based.
     let hash = 2166136261;
     for (let i = 0; i < bindingId.length; i++)
       hash = Math.imul(hash ^ bindingId.charCodeAt(i), 16777619);
-    let index = 0;
-    let candidate: string;
-    do {
-      const suffix =
-        "-m-" +
-        key +
-        "-" +
-        (hash >>> 0).toString(36) +
-        (index ? "-" + String(index) : "");
-      candidate = bindingId.slice(0, 64 - suffix.length) + suffix;
-      index++;
-    } while (taken.has(candidate));
-    taken.add(candidate);
-    return candidate;
+    const suffix = "-m-" + key + "-" + (hash >>> 0).toString(36);
+    return unique(bindingId.slice(0, 60 - suffix.length) + suffix);
   };
   const queries: DashboardQueryV2[] = [];
   const transforms: CanvasTransform[] = [];
   const bindings: Record<string, ColumnRef[]> = {};
   const overrides: DashboardCardV2["visualization"]["overrides"] = [];
-  const slots: Record<string, LegacySlot> = {};
+  const fits = (more: number, moreTransforms = 0) =>
+    queries.length + more <= CANVAS_CONFIG_LIMITS.queriesPerCard &&
+    transforms.length + moreTransforms <=
+      CANVAS_CONFIG_LIMITS.transformsPerCard;
   for (const [slotId, slot] of Object.entries(card.slots)) {
-    const legacyType = slot.type ? residualSlot.parse(slot.type) : null;
-    const bindingIds = slot.bindings.map((binding) => binding.id);
-    const sourceParams: NonNullable<LegacySlot["sourceParams"]> = {};
-    const unprojected: Binding[] = [];
-    const legacySlotDefinition = VISUALIZATIONS[type].slots.find(
-      (definition) =>
-        definition.repeatable
-          ? slotId.startsWith(definition.id + "-")
-          : slotId === definition.id,
+    const definition = VISUALIZATIONS[type].slots.find((item) =>
+      item.repeatable ? slotId.startsWith(item.id + "-") : slotId === item.id,
     );
-    if (slot.type)
-      for (const [bindingIndex, binding] of slot.bindings.entries()) {
+    if (!slot.type || !definition) continue;
+    for (const [bindingIndex, binding] of slot.bindings.entries()) {
+      // Bindings V1 itself never drew are not carried over.
+      if (
+        bindingIndex >= definition.maxBindings ||
+        !definition.shapes.includes(slot.type.shape)
+      )
+        continue;
+      if (slot.type.definitionId === "calculated") {
+        const settings = calculatedParamsSchema.safeParse(
+          slot.type.semanticParams,
+        );
+        const shape = slot.type.shape;
         if (
-          !legacySlotDefinition ||
-          bindingIndex >= legacySlotDefinition.maxBindings ||
-          !legacySlotDefinition.shapes.includes(slot.type.shape)
-        ) {
-          unprojected.push(binding);
+          !settings.success ||
+          (shape !== "scalar" && shape !== "time-series")
+        )
           continue;
-        }
-        if (slot.type.definitionId === "calculated") {
-          unprojected.push(binding);
-          const settings = calculatedParamsSchema.safeParse(
-            slot.type.semanticParams,
-          );
-          const shape = slot.type.shape;
-          if (
-            !settings.success ||
-            (shape !== "scalar" && shape !== "time-series")
-          )
-            continue;
-          const compiled = formulaInputs(
-            binding,
-            shape,
-            settings.data,
-            reserve,
-          );
-          if (!compiled) continue;
-          queries.push(...compiled.queries);
-          transforms.push(compiled.transform);
-          overrides.push({
-            ref: reference(binding.id, "value"),
-            style: {
-              format:
-                settings.data.format.kind === "number"
-                  ? "integer"
-                  : settings.data.format.kind,
-              decimals: settings.data.format.decimals,
-              polarity:
-                settings.data.polarity === "higher-better"
-                  ? "positive-up"
-                  : settings.data.polarity === "lower-better"
-                    ? "negative-up"
-                    : "neutral",
+        const compiled = formulaInputs(binding, shape, settings.data, reserve);
+        if (!compiled || !fits(compiled.queries.length, 1)) continue;
+        queries.push(...compiled.queries);
+        transforms.push(compiled.transform);
+        overrides.push({
+          ref: reference(binding.id, "value"),
+          style: {
+            format:
+              settings.data.format.kind === "number"
+                ? "integer"
+                : settings.data.format.kind,
+            decimals: settings.data.format.decimals,
+            polarity:
+              settings.data.polarity === "higher-better"
+                ? "positive-up"
+                : settings.data.polarity === "lower-better"
+                  ? "negative-up"
+                  : "neutral",
+          },
+        });
+      } else {
+        if (!fits(1)) continue;
+        queries.push(fixed(binding, slot.type));
+      }
+      addRoles(bindings, presetId, slot.type, binding.id);
+    }
+  }
+  if (presetId === "metric") {
+    const value = bindings.value?.[0];
+    const lead = queries.find((query) => query.id === value?.datasetId);
+    const threshold =
+      lead && lead.kind !== "explore"
+        ? webVitalThreshold(lead.definitionId)
+        : undefined;
+    if (threshold) options.threshold = threshold;
+    // V1 drew a tile's history from a second read of the same figure per
+    // bucket. Here that read is an ordinary query bound to the trend role,
+    // after the figure's own queries so the figure is read first.
+    if (value && options.trend !== "off") {
+      const formula = transforms.find((item) => item.id === value.datasetId);
+      const sources = formula
+        ? formula.inputs.map((id) => queries.find((query) => query.id === id))
+        : [queries.find((query) => query.id === value.datasetId)];
+      const twins = sources.map((query) =>
+        query ? historyOf(query, unique(query.id + "-trend")) : null,
+      );
+      // Like V1, a history the card's read budget cannot finish for both
+      // the current and the reference window is not started at all.
+      const reads = [...queries, ...twins].reduce(
+        (total, query) => total + (query ? providerReads(query) : 0),
+        0,
+      );
+      if (
+        twins.every((twin) => twin !== null) &&
+        fits(twins.length, formula ? 1 : 0) &&
+        reads * 2 <= CANVAS_CONFIG_LIMITS.readsPerCard
+      ) {
+        const ids = new Map(
+          sources.map((query, index) => [query!.id, twins[index]!.id]),
+        );
+        queries.push(...twins);
+        let trendId = twins[0]!.id;
+        if (formula && formula.kind === "formula") {
+          trendId = unique(formula.id + "-trend");
+          transforms.push({
+            ...formula,
+            id: trendId,
+            inputs: formula.inputs.map((id) => ids.get(id) ?? id),
+            params: {
+              ...formula.params,
+              outputs: formula.params.outputs.map((output) => ({
+                ...output,
+                variables: output.variables.map((variable) => ({
+                  ...variable,
+                  ref: {
+                    ...variable.ref,
+                    datasetId:
+                      ids.get(variable.ref.datasetId) ?? variable.ref.datasetId,
+                  },
+                })),
+              })),
             },
           });
-        } else {
-          queries.push(fixed(binding, slot.type));
-          const { rest } = sourceParts(binding.sourceParams);
-          if (Object.keys(rest).length)
-            Object.defineProperty(sourceParams, binding.id, {
-              value: rest,
-              enumerable: true,
-            });
         }
-        addRoles(bindings, presetId, slot.type.shape, binding.id);
+        bindings.trend = [reference(trendId, "value")];
       }
-    Object.defineProperty(slots, slotId, {
-      value: {
-        type: legacyType,
-        bindingIds,
-        ...(Object.keys(sourceParams).length ? { sourceParams } : {}),
-        ...(unprojected.length ? { unprojected } : {}),
-      },
-      enumerable: true,
-    });
+    }
   }
   return dashboardCardV2Schema.parse({
     id: card.id,
@@ -687,10 +698,9 @@ export function migrateDashboardCardV1(card: DashboardCard): DashboardCardV2 {
       presetId,
       presetVersion: 1,
       bindings,
-      options: output,
+      options,
       overrides,
     },
-    legacy: { type, slots, ...options },
   });
 }
 
@@ -745,7 +755,9 @@ export function normalizeDashboardConfig(
     }
   }
   try {
-    const parsed = dashboardConfigV2Schema.safeParse(JSON.parse(json));
+    const parsed = dashboardConfigV2Schema.safeParse(
+      dropRetiredCanvasFields(JSON.parse(json)),
+    );
     return parsed.success
       ? { ok: true, config: parsed.data, storedVersion, migrated: false }
       : {
@@ -790,104 +802,4 @@ export function dashboardV2UnknownQueries(config: DashboardConfigV2): string[] {
         : [card.id + "." + query.id],
     ),
   );
-}
-
-/** Compatibility only. New V2 settings must never be serialized as a partial
- * V1 config. The strict round trip also rejects legacy drafts with new V2
- * visualization settings, extra queries, or edited operand programs. */
-export function projectLegacyDashboardCard(
-  card: DashboardCardV2,
-): DashboardCard | null {
-  const projected = projectLegacyDashboardConfig({
-    version: DASHBOARD_CONFIG_VERSION_V2,
-    defaults: dashboardDefaultsSchema.parse({}),
-    layout: {
-      baseColumns: 6,
-      items: [{ cardId: card.id, size: "cube" }],
-      overrides: {},
-    },
-    cards: [card],
-  });
-  return projected?.cards[0] ?? null;
-}
-
-export function projectLegacyDashboardConfig(
-  config: DashboardConfigV2,
-): DashboardConfig | null {
-  const cards: DashboardCard[] = [];
-  for (const card of config.cards) {
-    if (!card.legacy || card.visualization.mode !== "preset") return null;
-    const { legacy, visualization } = card;
-    const options: Record<string, unknown> = { ...legacy.options };
-    for (const copied of legacy.copiedOptions ?? []) {
-      if (copied === "style")
-        options.style =
-          visualization.presetId === "time-bar"
-            ? "bar"
-            : visualization.presetId;
-      else options[copied] = visualization.options[copied];
-    }
-    const queries = new Map(card.queries.map((query) => [query.id, query]));
-    const slots: DashboardCard["slots"] = {};
-    for (const [slotId, slot] of Object.entries(legacy.slots)) {
-      const bindings: Binding[] = [];
-      for (const bindingId of slot.bindingIds) {
-        const original = slot.unprojected?.find(
-          (entry) => entry.id === bindingId,
-        );
-        if (original) {
-          bindings.push(original);
-          continue;
-        }
-        const query = queries.get(bindingId);
-        if (
-          !query ||
-          query.kind === "explore" ||
-          query.context.comparison ||
-          query.context.operandFilterDsl
-        )
-          return null;
-        bindings.push({
-          id: query.id,
-          ...(query.label === undefined ? {} : { label: query.label }),
-          source: query.source,
-          sourceParams: {
-            ...query.sourceParams,
-            ...slot.sourceParams?.[bindingId],
-          },
-          context: bindingContextSchema.parse({
-            filterDsl: query.context.filterDsl,
-            filterMode: query.context.filterMode,
-            scopePreference: query.context.scopePreference,
-            ...(query.context.range ? { range: query.context.range } : {}),
-          }),
-        });
-      }
-      Object.defineProperty(slots, slotId, {
-        value: { type: slot.type, bindings },
-        enumerable: true,
-      });
-    }
-    cards.push({
-      id: card.id,
-      title: card.title,
-      description: card.description,
-      visualization: { type: legacy.type, options },
-      slots,
-    });
-  }
-  const candidate = dashboardConfigSchema.safeParse({
-    cards,
-    defaults: config.defaults,
-    layout: config.layout,
-  });
-  if (!candidate.success) return null;
-  try {
-    return JSON.stringify(migrateDashboardConfigV1(candidate.data)) ===
-      JSON.stringify(config)
-      ? candidate.data
-      : null;
-  } catch {
-    return null;
-  }
 }

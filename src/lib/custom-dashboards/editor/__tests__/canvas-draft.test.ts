@@ -13,7 +13,6 @@ import {
   freshCanvasCopy,
   moveCanvasCard,
   planCanvasCopy,
-  projectLegacyCanvasCard,
   putCanvasCard,
   removeCanvasCard,
   resetCanvasLayout,
@@ -42,10 +41,10 @@ function scenario() {
 }
 
 describe("Canvas host draft operations", () => {
-  it("projects an untouched V1 card without treating property ordering as an edit", () => {
+  it("reads a V1 card as its converted V2 card, keeping the layout", () => {
     const config = scenario();
     const card = config.cards[0]!;
-    expect(projectLegacyCanvasCard(card)?.visualization.type).toBe("ratio-bar");
+    expect(card.visualization).toMatchObject({ presetId: "ratio-bar" });
     expect(config.layout.items[0]?.size).toBe("cube");
     expect(config.layout.overrides["2"]?.sizes.legacy).toBe("fat");
   });
@@ -284,16 +283,16 @@ describe("Canvas editor draft and safe relocation", () => {
     ).toMatchObject({ complete: false, invalidSource: true });
   });
 
-  it("preserves canonical V1 compatibility only when round-trippable, including mixed copies", () => {
+  it("copies converted and mixed dashboards as ordinary V2 cards", () => {
     const old = scenario();
     const card = old.cards[0]!;
     expect(dashboardCanvasCopySources(old)).toEqual([]);
     expect(planCanvasCopy(old, {}, {}).config).toEqual(old);
     const onlyV1 = freshCanvasCopy(old);
     expect(onlyV1.cards[0]?.id).not.toBe(card.id);
-    expect(projectLegacyCanvasCard(onlyV1.cards[0]!)?.visualization.type).toBe(
-      "ratio-bar",
-    );
+    expect(onlyV1.cards[0]?.visualization).toMatchObject({
+      presetId: "ratio-bar",
+    });
     const mixed = putCanvasCard(sourceFixture(), card, "cube", 6);
     const cloned = freshCanvasCopy(mixed);
     expect(dashboardConfigV2Schema.safeParse(cloned).success).toBe(true);
@@ -318,6 +317,5 @@ describe("Canvas editor draft and safe relocation", () => {
       "tall",
       "bigCube",
     ]);
-    expect(projectLegacyCanvasCard(transientSpec)).toBeUndefined();
   });
 });

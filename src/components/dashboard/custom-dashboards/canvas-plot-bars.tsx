@@ -17,7 +17,6 @@ import {
   canvasCategoryAppearance,
   canvasCategoryPalette,
   canvasComparisonColor,
-  canvasLegacySeriesColor,
   resolveCanvasColor,
 } from "./canvas-palette";
 import {
@@ -47,9 +46,11 @@ import {
   type CanvasBoundField,
   canvasFieldOverride,
   canvasFieldValue,
+  canvasShareWhole,
   hasCanvasCompletePartition,
   sameCanvasDataset,
 } from "./canvas-view-model";
+import { OTHER_COLOR } from "./palette";
 
 export type {
   CanvasBarsColumn,
@@ -88,7 +89,7 @@ function polarityOf(
   props: CanvasPlotProps,
   field: CanvasBoundField,
 ): DataPolarity {
-  return canvasMetricPolarity(field, props.model.visual, props.model.legacy);
+  return canvasMetricPolarity(field, props.model.visual);
 }
 
 /** Where each part's previous period ends: stacked, shared or on its own. */
@@ -441,7 +442,7 @@ function columns(props: CanvasPlotProps): CanvasBarsScene | null {
   if (!base) return null;
   const { cat, value, dat, rows } = base;
   if (mode === "pareto") {
-    if (!props.model.legacy && !hasCanvasCompletePartition(value)) return null;
+    if (!hasCanvasCompletePartition(value)) return null;
     if (rows.length !== dat.rows.length || rows.some(({ count }) => count < 0))
       return null;
     rows.sort(
@@ -558,11 +559,15 @@ function ratio(props: CanvasPlotProps): CanvasBarsScene | null {
   const base = measured(props);
   if (!base) return null;
   const { cat, value, dat, rows } = base;
-  if (!props.model.legacy && !hasCanvasCompletePartition(value)) return null;
   if (rows.length !== dat.rows.length || rows.some(({ count }) => count < 0))
     return null;
-  const total = rows.reduce((sum, { count }) => sum + count, 0);
+  const returned = rows.reduce((sum, { count }) => sum + count, 0);
+  const share = canvasShareWhole(value, returned);
+  if (!share) return null;
+  const total = share.whole;
   if (!(total > 0 && Number.isFinite(total))) return null;
+  const copy = props.messages.customDashboards;
+  const restLabel = share.unlisted ? copy.fullCategoryOther : copy.other;
   const previous = referenceByRow(props, value);
   const previousTotal = previous
     ? [...previous.values()].reduce((sum, cell) => sum + cell.value, 0)
@@ -571,41 +576,65 @@ function ratio(props: CanvasPlotProps): CanvasBarsScene | null {
   let previousRunning = 0;
   return {
     kind: "ratio",
-    end:
-      props.model.legacy && dat.metadata.completeness !== "complete"
-        ? "100%*"
-        : "100%",
-    segments: rows.map(({ row, key, count }, index) => {
-      const color = props.model.legacy
-        ? canvasLegacySeriesColor(index, rows.length, true, false)
-        : canvasCategoryAppearance(
-            cat.column.dimensionIdentity ?? cat.column.id,
-            [key],
-            { index, count: rows.length },
-          ).color;
-      const refColor = canvasComparisonColor(index, rows.length);
-      const cell = previous?.get(createDatasetKey(row.key));
-      let reference: readonly [number, number] | undefined;
-      if (cell && previousTotal > 0) {
-        const from = previousRunning / previousTotal;
-        previousRunning += cell.value;
-        reference = [from, previousRunning / previousTotal];
-      }
-      return {
-        key: `s${index}`,
-        share: count / total,
-        color,
-        reference,
-        refColor,
-        tip: tipOf(props, label(props, cat, row), row, value, color, [
-          { label: "%", value: percent(props, count / total), color },
-          ...(previous
-            ? referenceTipRows(props, "value", count, cell, refColor, polarity)
-            : []),
-        ]),
-        select: selectCategory(cat, row),
-      };
-    }),
+    end: "100%",
+    segments: [
+      ...rows.map(({ row, key, count }, index) => {
+        const color = canvasCategoryAppearance(
+          cat.column.dimensionIdentity ?? cat.column.id,
+          [key],
+          { index, count: rows.length },
+        ).color;
+        const refColor = canvasComparisonColor(index, rows.length);
+        const cell = previous?.get(createDatasetKey(row.key));
+        let reference: readonly [number, number] | undefined;
+        if (cell && previousTotal > 0) {
+          const from = previousRunning / previousTotal;
+          previousRunning += cell.value;
+          reference = [from, previousRunning / previousTotal];
+        }
+        return {
+          key: `s${index}`,
+          share: count / total,
+          color,
+          reference,
+          refColor,
+          tip: tipOf(props, label(props, cat, row), row, value, color, [
+            { label: "%", value: percent(props, count / total), color },
+            ...(previous
+              ? referenceTipRows(
+                  props,
+                  "value",
+                  count,
+                  cell,
+                  refColor,
+                  polarity,
+                )
+              : []),
+          ]),
+          select: selectCategory(cat, row),
+        };
+      }),
+      ...(share.rest > 0
+        ? [
+            {
+              key: "rest",
+              share: share.rest / total,
+              color: OTHER_COLOR,
+              refColor: OTHER_COLOR,
+              tip: {
+                title: restLabel,
+                rows: [
+                  {
+                    label: "%",
+                    value: percent(props, share.rest / total),
+                    color: OTHER_COLOR,
+                  },
+                ],
+              } satisfies PlotTip,
+            },
+          ]
+        : []),
+    ],
   };
 }
 

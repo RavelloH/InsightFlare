@@ -28,36 +28,24 @@ import {
   readDatasetValue,
   type TypedDataset,
 } from "@/lib/analytics/dataset";
+import type { CanvasPresetOptions } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { percentFormatWithOneDecimal } from "@/lib/dashboard/format";
 import type { DashboardInterval } from "@/lib/dashboard/query-state";
 import { cn } from "@/lib/utils";
 
 import {
-  CANVAS_LEGACY_COMPARISON_COLOR,
   CanvasChangeBadge,
   canvasMetricDisplay,
   canvasMetricPolarity,
   CanvasReferenceBars,
   CanvasReferenceChange,
 } from "./canvas-metric-presentation";
-import {
-  canvasComparisonColor,
-  canvasLegacySeriesColor,
-  resolveCanvasColor,
-} from "./canvas-palette";
+import { canvasComparisonColor, resolveCanvasColor } from "./canvas-palette";
 import {
   referenceByRow,
   type ReferenceCell,
   referenceTwin,
 } from "./canvas-plot-fields";
-import {
-  CanvasLegacyCategoryBar,
-  CanvasLegacyCategoryRadar,
-  CanvasLegacyCategoryShare,
-  CanvasLegacyCategoryTable,
-  legacyCanvasRankingRows,
-  legacyCanvasTableRows,
-} from "./canvas-plot-legacy-category";
 import type { CanvasPlotProps } from "./canvas-render";
 import {
   boundCanvasField,
@@ -67,6 +55,7 @@ import {
   canvasNumber,
   canvasRawNumericLabel,
   canvasScalar,
+  canvasShareWhole,
   formatCanvasCell,
   formatCanvasFieldCell,
   hasCanvasCompletePartition,
@@ -74,12 +63,8 @@ import {
 } from "./canvas-view-model";
 import { CARD_TABLE_CLASS } from "./category-table";
 import { HoverHint } from "./hover-hint";
-import { comparisonColorAt } from "./palette";
-import {
-  performanceStatusColor,
-  PerformanceStatusIcon,
-  performanceStatusOf,
-} from "./performance-status";
+import { comparisonColorAt, OTHER_COLOR } from "./palette";
+import { PerformanceStatusIcon } from "./performance-status";
 
 function legend(
   props: CanvasPlotProps,
@@ -101,6 +86,37 @@ function NoPlot({ props }: { readonly props: CanvasPlotProps }) {
         : props.messages.common.noData}
     </p>
   );
+}
+
+type ThresholdBand = NonNullable<CanvasPresetOptions["threshold"]>[number];
+
+/**
+ * The band a value falls in: the last whose start is below it, or the first
+ * when the value is at or below every start.
+ */
+export function canvasThresholdBand(
+  bands: readonly ThresholdBand[] | undefined,
+  value: number | undefined,
+): ThresholdBand | undefined {
+  if (!bands?.length || value === undefined || !Number.isFinite(value))
+    return undefined;
+  const sorted = [...bands].sort((a, b) => a.value - b.value);
+  let band = sorted[0];
+  for (const item of sorted) if (item.value < value) band = item;
+  return band;
+}
+
+const THRESHOLD_RATINGS = {
+  "threshold-good": "great",
+  "threshold-warn": "needs-improvement",
+  "threshold-bad": "poor",
+} as const;
+
+function thresholdRating(color: ThresholdBand["color"]) {
+  return color.kind === "semanticRole" &&
+    Object.hasOwn(THRESHOLD_RATINGS, color.role)
+    ? THRESHOLD_RATINGS[color.role as keyof typeof THRESHOLD_RATINGS]
+    : null;
 }
 
 function MetricPlot(props: CanvasPlotProps) {
@@ -181,7 +197,7 @@ function MetricPlot(props: CanvasPlotProps) {
       prior !== undefined && prior !== 0 ? (
         <CanvasChangeBadge
           change={(a.value - prior) / Math.abs(prior)}
-          polarity={canvasMetricPolarity(lead, model.visual, model.legacy)}
+          polarity={canvasMetricPolarity(lead, model.visual)}
           label={priorLabel ?? undefined}
           small
         />
@@ -227,12 +243,17 @@ function MetricPlot(props: CanvasPlotProps) {
   const isBucket =
     interval !== undefined &&
     ["minute", "hour", "day", "week", "month"].includes(interval);
-  const color = model.legacy
-    ? resolveCanvasColor({ kind: "approvedThemeToken", token: "chart-1" })
-    : resolveCanvasColor();
-  const comparisonColor = model.legacy
-    ? CANVAS_LEGACY_COMPARISON_COLOR
-    : resolveCanvasColor({ kind: "semanticRole", role: "comparison" });
+  const color = resolveCanvasColor();
+  // A lone filled area is chart-1 everywhere, as on a single-series area
+  // chart; lines and sparklines keep the single-series colour.
+  const areaColor = resolveCanvasColor({
+    kind: "approvedThemeToken",
+    token: "chart-1",
+  });
+  const comparisonColor = resolveCanvasColor({
+    kind: "semanticRole",
+    role: "comparison",
+  });
   const allExact =
     trend.length > 1 &&
     trend.every((point) => point.value !== null && !point.approximate);
@@ -252,13 +273,7 @@ function MetricPlot(props: CanvasPlotProps) {
       model.referenceRoles[roles.values ? "values" : "value"]?.[i] ??
       roles.compare?.[i];
     const base = ref
-      ? canvasMetricDisplay(
-          canvasScalar(ref),
-          locale,
-          ref,
-          model.visual,
-          model.legacy,
-        )
+      ? canvasMetricDisplay(canvasScalar(ref), locale, ref, model.visual)
       : null;
     const curNum = canvasNumber(value, field.column)?.value,
       prevNum = ref
@@ -267,14 +282,7 @@ function MetricPlot(props: CanvasPlotProps) {
     const override = canvasFieldOverride(field, model.visual);
     const label =
       override?.label ??
-      (model.legacy && model.presetId === "metric-list"
-        ? props.legacySourceLabels?.[field.ref.datasetId]
-        : undefined) ??
-      (model.legacy && field.column.aggregation
-        ? (copy.definitions as Readonly<Record<string, string>> | undefined)?.[
-            field.column.aggregation
-          ]
-        : undefined) ??
+      props.seriesLabels?.[field.ref.datasetId] ??
       field.column.label;
     const sameUnit = ref?.column.unit === field.column.unit;
     const change =
@@ -290,26 +298,24 @@ function MetricPlot(props: CanvasPlotProps) {
         locale,
         field,
         model.visual,
-        model.legacy,
         compact ? "compact" : "normal",
       ),
       exact: canvasRawNumericLabel(value, field),
       base: base && base !== "—" && base !== "∅" ? base : null,
       change,
-      polarity: canvasMetricPolarity(field, model.visual, model.legacy),
+      polarity: canvasMetricPolarity(field, model.visual),
       current: curNum,
       reference: sameUnit ? prevNum : undefined,
     };
   });
-  // Migrated Web Vitals tiles read like V1: rated icon, rated trend colour.
-  const rating =
-    model.legacy &&
-    model.presetId !== "metric-list" &&
-    rows.length === 1 &&
-    lead?.column.aggregation
-      ? performanceStatusOf(lead.column.aggregation, rows[0]?.current ?? null)
-      : null;
-  const trendColor = rating ? performanceStatusColor(rating) : color;
+  // A tile with thresholds takes its band's colour, and a band in a
+  // good / warning / bad role shows its rating beside the figure.
+  const band =
+    model.presetId === "metric" && rows.length === 1
+      ? canvasThresholdBand(plotOptions.threshold, rows[0]?.current)
+      : undefined;
+  const rating = band ? thresholdRating(band.color) : null;
+  const trendColor = band ? resolveCanvasColor(band.color) : color;
   const showTrend = trueTrend.length > 1 && plotOptions.trend !== "off";
   // A tile's trend has no axes, so it is always a filled area (spec rule
   // 1); "sparkline" only differs by fitting the value range, which the
@@ -318,7 +324,7 @@ function MetricPlot(props: CanvasPlotProps) {
     showTrend && allExact && isBucket && trendField && lead ? (
       <MetricAreaChart
         points={trueTrend}
-        color={trendColor}
+        color={band ? trendColor : areaColor}
         locale={locale}
         label={lead.column.label}
         timeZone={trendField.dataset.metadata.window?.timeZone ?? "UTC"}
@@ -333,13 +339,7 @@ function MetricPlot(props: CanvasPlotProps) {
         comparisonColor={comparisonColor}
         comparisonLabel={props.messages.dashboardHeader?.previousPeriod}
         formatValue={(value) =>
-          canvasMetricDisplay(
-            datasetValue(value),
-            locale,
-            lead,
-            model.visual,
-            model.legacy,
-          )
+          canvasMetricDisplay(datasetValue(value), locale, lead, model.visual)
         }
       />
     ) : undefined;
@@ -414,7 +414,7 @@ function MetricPlot(props: CanvasPlotProps) {
       rows={sceneRows.slice(0, 1)}
       compact={compact}
       bigCube={props.size === "bigCube"}
-      legacy={model.legacy}
+      hideLabel={row.label === props.title}
       rating={
         rating ? (
           <PerformanceStatusIcon
@@ -493,8 +493,6 @@ function radialData(props: CanvasPlotProps, reference = false) {
   const cat = roles.category?.[0];
   const weight = roles.weight?.[0];
   if (!cat || !weight || !sameCanvasDataset([cat, weight])) return [];
-  const legacy = props.model.legacy;
-  if (!legacy && !hasCanvasCompletePartition(weight)) return [];
   const rows = weight.dataset.rows.flatMap((row) => {
     const v = canvasNumber(canvasFieldValue(weight, row), weight.column);
     if (!v || v.value < 0) return [];
@@ -509,21 +507,36 @@ function radialData(props: CanvasPlotProps, reference = false) {
     ];
   });
   if (rows.length !== weight.dataset.rows.length) return [];
-  const total = rows.reduce((n, v) => n + v.value, 0);
-  if (!(Number.isFinite(total) && total > 0)) return [];
-  return rows.map(({ key, value, label, typed }, i) => ({
-    key,
-    value,
-    label,
-    share: value / total,
-    color: legacy
-      ? canvasLegacySeriesColor(i, rows.length, true, false)
-      : resolveCanvasColor(undefined, {
-          scope: cat.column.dimensionIdentity ?? cat.column.id,
-          key: [typed],
-          order: { index: i, count: rows.length },
-        }),
-  }));
+  const returned = rows.reduce((n, v) => n + v.value, 0);
+  const share = canvasShareWhole(weight, returned);
+  const total = share?.whole ?? 0;
+  if (!share || !(Number.isFinite(total) && total > 0)) return [];
+  const copy = props.messages.customDashboards;
+  return [
+    ...rows.map(({ key, value, label, typed }, i) => ({
+      key,
+      value,
+      label,
+      share: value / total,
+      color: resolveCanvasColor(undefined, {
+        scope: cat.column.dimensionIdentity ?? cat.column.id,
+        key: [typed],
+        order: { index: i, count: rows.length },
+      }),
+    })),
+    // The part of the whole no returned row covers.
+    ...(share.rest > 0
+      ? [
+          {
+            key: "other:rest",
+            value: share.rest,
+            label: share.unlisted ? copy.fullCategoryOther : copy.other,
+            share: share.rest / total,
+            color: OTHER_COLOR,
+          },
+        ]
+      : []),
+  ];
 }
 
 /**
@@ -546,7 +559,7 @@ function ShareRing({
   );
   const weight = model.roles.weight?.[0];
   const polarity = weight
-    ? canvasMetricPolarity(weight, model.visual, model.legacy)
+    ? canvasMetricPolarity(weight, model.visual)
     : "neutral";
   return (
     <CanvasShareRingChart
@@ -578,10 +591,6 @@ function ShareRing({
 function RadialPlot(props: CanvasPlotProps) {
   const { model } = props;
   if (model.presetId === "gauge") return <MetricPlot {...props} />;
-  if (model.legacy && model.presetId === "radar")
-    return <CanvasLegacyCategoryRadar {...props} />;
-  if (model.legacy && model.presetId === "donut")
-    return <CanvasLegacyCategoryShare {...props} />;
   if (model.presetId === "pie" || model.presetId === "donut") {
     const data = radialData(props);
     if (!data.length) return <NoPlot props={props} />;
@@ -944,7 +953,7 @@ export function CanvasDataTable({
                   : undefined
               }
               fresh={messages.customDashboards.card.newInPeriod}
-              polarity={canvasMetricPolarity(f, model.visual, model.legacy)}
+              polarity={canvasMetricPolarity(f, model.visual)}
             />
           );
         },
@@ -1174,11 +1183,7 @@ function PivotPlot(props: CanvasPlotProps) {
           current={canvasNumber(cell, f.column)?.value}
           reference={prior?.value}
           fresh={props.messages.customDashboards.card.newInPeriod}
-          polarity={canvasMetricPolarity(
-            f,
-            props.model.visual,
-            props.model.legacy,
-          )}
+          polarity={canvasMetricPolarity(f, props.model.visual)}
         />
       </span>
     );
@@ -1268,14 +1273,6 @@ function PivotPlot(props: CanvasPlotProps) {
 
 export function CanvasBasicPlot(props: CanvasPlotProps) {
   const { model } = props;
-  if (model.legacy && model.presetId === "category-bar")
-    return <CanvasLegacyCategoryBar {...props} />;
-  if (model.legacy && model.presetId === "ratio-bar")
-    return <CanvasLegacyCategoryShare {...props} />;
-  const legacyTable =
-    legacyCanvasTableRows(model) ?? legacyCanvasRankingRows(model);
-  if (legacyTable)
-    return <CanvasLegacyCategoryTable {...props} projection={legacyTable} />;
   switch (model.family) {
     case "metric":
       return <MetricPlot {...props} />;

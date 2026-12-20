@@ -1,5 +1,3 @@
-import { Disclosure } from "@insightflare/ui/disclosure";
-
 import type { ColumnRef } from "@/lib/analytics/dataset";
 import {
   type ColorReference,
@@ -17,7 +15,7 @@ import {
   NUMERIC_TYPES,
   type PresetVisual,
 } from "./canvas-editor-model";
-import { Choice, TextField } from "./canvas-form-parts";
+import { AdvancedOptions, Choice, TextField } from "./canvas-form-parts";
 
 type Style = PresetVisual["overrides"][number]["style"];
 type Format = NonNullable<Style["format"]>;
@@ -139,9 +137,6 @@ export function FieldDisplay({
   if (!bound.length) return null;
   const manyDatasets =
     new Set(bound.map(({ datasetId }) => datasetId)).size > 1;
-  const styled = visual.overrides.filter(({ style }) =>
-    Object.values(style).some((entry) => entry !== undefined),
-  ).length;
 
   const setStyle = (ref: ColumnRef, patch: Partial<Style>) => {
     const current = visual.overrides.find((item) => sameRef(item.ref, ref));
@@ -166,164 +161,196 @@ export function FieldDisplay({
     if (parsed.success) onChange(parsed.data);
   };
 
-  return (
-    <Disclosure
-      title={
-        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <span>{copy("fieldDisplay")}</span>
-          {styled ? (
-            <span className="font-normal text-muted-foreground">
-              {formatI18nTemplate(copy("fieldDisplayCount"), { count: styled })}
-            </span>
-          ) : null}
-        </span>
-      }
-      contentClassName="grid gap-4 text-sm text-foreground"
-    >
-      {bound.map((ref) => {
-        const field = fields.find(
-          (item) =>
-            item.datasetId === ref.datasetId && item.column.id === ref.fieldId,
-        );
-        const style =
-          visual.overrides.find((item) => sameRef(item.ref, ref))?.style ?? {};
-        const numeric = field ? NUMERIC_TYPES.has(field.column.type) : false;
-        const name = field?.column.label ?? ref.fieldId;
-        const heading = manyDatasets
-          ? `${datasetLabel(ref.datasetId)} · ${name}`
-          : name;
-        return (
-          <fieldset
-            key={`${ref.datasetId}\u0000${ref.fieldId}`}
-            className="grid min-w-0 gap-2"
-          >
-            <legend className="mb-1.5 text-xs font-medium">{heading}</legend>
-            <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-              <TextField
-                label={`${copy("displayName")} · ${heading}`}
-                value={style.label ?? ""}
-                placeholder={name}
-                maxLength={120}
-                onChange={(label) => setStyle(ref, { label })}
-              />
-              <TextField
-                label={`${copy("displayUnit")} · ${heading}`}
-                value={style.displayUnit ?? ""}
-                maxLength={32}
-                onChange={(displayUnit) => setStyle(ref, { displayUnit })}
-              />
-              {numeric ? (
-                <>
-                  <Choice
-                    label={`${copy("displayFormat")} · ${heading}`}
-                    value={style.format ?? "auto"}
-                    options={FORMATS.map((id) => ({
-                      id,
-                      label: formats[id],
-                    }))}
-                    onChange={(format) => {
-                      const next = FORMATS.find((item) => item === format);
-                      if (next)
+  // Name and unit for every field; the rest only for numbers, folded.
+  const rows = (part: "basic" | "advanced") =>
+    bound.map((ref) => {
+      const field = fields.find(
+        (item) =>
+          item.datasetId === ref.datasetId && item.column.id === ref.fieldId,
+      );
+      const style =
+        visual.overrides.find((item) => sameRef(item.ref, ref))?.style ?? {};
+      const numeric = field ? NUMERIC_TYPES.has(field.column.type) : false;
+      const name = field?.column.label ?? ref.fieldId;
+      const heading = manyDatasets
+        ? `${datasetLabel(ref.datasetId)} · ${name}`
+        : name;
+      if (part === "advanced" && !numeric) return null;
+      return (
+        <fieldset
+          key={`${ref.datasetId}\u0000${ref.fieldId}`}
+          className="grid min-w-0 gap-2"
+        >
+          <legend className="mb-1.5 text-xs font-medium">{heading}</legend>
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+            {part === "basic" ? (
+              <>
+                <TextField
+                  label={`${copy("displayName")} · ${heading}`}
+                  shownLabel={copy("displayName")}
+                  value={style.label ?? ""}
+                  placeholder={name}
+                  maxLength={120}
+                  onChange={(label) => setStyle(ref, { label })}
+                />
+                <TextField
+                  label={`${copy("displayUnit")} · ${heading}`}
+                  shownLabel={copy("displayUnit")}
+                  value={style.displayUnit ?? ""}
+                  maxLength={32}
+                  onChange={(displayUnit) => setStyle(ref, { displayUnit })}
+                />
+              </>
+            ) : (
+              <>
+                {numeric ? (
+                  <>
+                    <Choice
+                      label={`${copy("displayFormat")} · ${heading}`}
+                      shownLabel={copy("displayFormat")}
+                      value={style.format ?? "auto"}
+                      options={FORMATS.map((id) => ({
+                        id,
+                        label: formats[id],
+                      }))}
+                      onChange={(format) => {
+                        const next = FORMATS.find((item) => item === format);
+                        if (next)
+                          setStyle(ref, {
+                            format: next === "auto" ? undefined : next,
+                          });
+                      }}
+                    />
+                    <Choice
+                      label={`${copy("displayDecimals")} · ${heading}`}
+                      shownLabel={copy("displayDecimals")}
+                      value={
+                        style.decimals === undefined
+                          ? "auto"
+                          : String(style.decimals)
+                      }
+                      options={DECIMALS.map((id) => ({
+                        id,
+                        label: id === "auto" ? formats.auto : id,
+                      }))}
+                      onChange={(decimals) =>
                         setStyle(ref, {
-                          format: next === "auto" ? undefined : next,
-                        });
-                    }}
-                  />
+                          decimals:
+                            decimals === "auto" ? undefined : Number(decimals),
+                        })
+                      }
+                    />
+                    <Choice
+                      label={`${copy("fieldPolarity")} · ${heading}`}
+                      shownLabel={copy("fieldPolarity")}
+                      value={style.polarity ?? "auto"}
+                      options={POLARITIES.map((id) => ({
+                        id,
+                        label:
+                          id === "auto"
+                            ? formats.auto
+                            : copy(
+                                id === "positive-up"
+                                  ? "polarityPositiveUp"
+                                  : id === "negative-up"
+                                    ? "polarityNegativeUp"
+                                    : "polarityNeutral",
+                              ),
+                      }))}
+                      onChange={(polarity) => {
+                        const next = POLARITIES.find(
+                          (item) => item === polarity,
+                        );
+                        if (next)
+                          setStyle(ref, {
+                            polarity: next === "auto" ? undefined : next,
+                          });
+                      }}
+                    />
+                  </>
+                ) : null}
+                {numeric && drawn.includes("axis") ? (
                   <Choice
-                    label={`${copy("displayDecimals")} · ${heading}`}
-                    value={
-                      style.decimals === undefined
-                        ? "auto"
-                        : String(style.decimals)
-                    }
-                    options={DECIMALS.map((id) => ({
+                    label={`${copy("fieldAxis")} · ${heading}`}
+                    shownLabel={copy("fieldAxis")}
+                    value={style.axis ?? "left"}
+                    options={(["left", "right"] as const).map((id) => ({
                       id,
-                      label: id === "auto" ? formats.auto : id,
+                      label: axes[id],
                     }))}
-                    onChange={(decimals) =>
+                    onChange={(axis) =>
                       setStyle(ref, {
-                        decimals:
-                          decimals === "auto" ? undefined : Number(decimals),
+                        axis: axis === "right" ? "right" : undefined,
                       })
                     }
                   />
+                ) : null}
+                {numeric && drawn.includes("lineStyle") ? (
                   <Choice
-                    label={`${copy("fieldPolarity")} · ${heading}`}
-                    value={style.polarity ?? "auto"}
-                    options={POLARITIES.map((id) => ({
+                    label={`${copy("fieldLineStyle")} · ${heading}`}
+                    shownLabel={copy("fieldLineStyle")}
+                    value={style.lineStyle ?? "solid"}
+                    options={LINE_STYLES.map((id) => ({
                       id,
-                      label:
-                        id === "auto"
-                          ? formats.auto
-                          : copy(
-                              id === "positive-up"
-                                ? "polarityPositiveUp"
-                                : id === "negative-up"
-                                  ? "polarityNegativeUp"
-                                  : "polarityNeutral",
-                            ),
+                      label: copy(
+                        id === "solid"
+                          ? "lineSolid"
+                          : id === "dash"
+                            ? "lineDash"
+                            : "lineDot",
+                      ),
                     }))}
-                    onChange={(polarity) => {
-                      const next = POLARITIES.find((item) => item === polarity);
-                      if (next)
-                        setStyle(ref, {
-                          polarity: next === "auto" ? undefined : next,
-                        });
+                    onChange={(lineStyle) => {
+                      const next = LINE_STYLES.find(
+                        (item) => item === lineStyle,
+                      );
+                      setStyle(ref, {
+                        lineStyle: next === "solid" ? undefined : next,
+                      });
                     }}
                   />
-                </>
-              ) : null}
-              {numeric && drawn.includes("axis") ? (
-                <Choice
-                  label={`${copy("fieldAxis")} · ${heading}`}
-                  value={style.axis ?? "left"}
-                  options={(["left", "right"] as const).map((id) => ({
-                    id,
-                    label: axes[id],
-                  }))}
-                  onChange={(axis) =>
-                    setStyle(ref, {
-                      axis: axis === "right" ? "right" : undefined,
-                    })
-                  }
-                />
-              ) : null}
-              {numeric && drawn.includes("lineStyle") ? (
-                <Choice
-                  label={`${copy("fieldLineStyle")} · ${heading}`}
-                  value={style.lineStyle ?? "solid"}
-                  options={LINE_STYLES.map((id) => ({
-                    id,
-                    label: copy(
-                      id === "solid"
-                        ? "lineSolid"
-                        : id === "dash"
-                          ? "lineDash"
-                          : "lineDot",
-                    ),
-                  }))}
-                  onChange={(lineStyle) => {
-                    const next = LINE_STYLES.find((item) => item === lineStyle);
-                    setStyle(ref, {
-                      lineStyle: next === "solid" ? undefined : next,
-                    });
-                  }}
-                />
-              ) : null}
-              {numeric && drawn.includes("color") ? (
-                <Choice
-                  label={`${copy("fieldColor")} · ${heading}`}
-                  value={colorKey(style.color)}
-                  options={colorOptions(style.color)}
-                  onChange={(key) =>
-                    setStyle(ref, { color: colorFromKey(key, style.color) })
-                  }
-                />
-              ) : null}
-            </div>
-          </fieldset>
-        );
-      })}
-    </Disclosure>
+                ) : null}
+                {numeric && drawn.includes("color") ? (
+                  <Choice
+                    label={`${copy("fieldColor")} · ${heading}`}
+                    shownLabel={copy("fieldColor")}
+                    value={colorKey(style.color)}
+                    options={colorOptions(style.color)}
+                    onChange={(key) =>
+                      setStyle(ref, { color: colorFromKey(key, style.color) })
+                    }
+                  />
+                ) : null}
+              </>
+            )}
+          </div>
+        </fieldset>
+      );
+    });
+  const hasAdvanced = bound.some((ref) => {
+    const field = fields.find(
+      (item) =>
+        item.datasetId === ref.datasetId && item.column.id === ref.fieldId,
+    );
+    return field ? NUMERIC_TYPES.has(field.column.type) : false;
+  });
+  // Open from the start when the card already sets any of them.
+  const advancedSet = visual.overrides.some(({ style }) =>
+    (
+      ["format", "decimals", "polarity", "axis", "lineStyle", "color"] as const
+    ).some((key) => style[key] !== undefined),
+  );
+  return (
+    <div className="grid min-w-0 gap-4">
+      {rows("basic")}
+      {hasAdvanced ? (
+        <AdvancedOptions
+          label={copy("advancedOptions")}
+          defaultOpen={advancedSet}
+        >
+          {rows("advanced")}
+        </AdvancedOptions>
+      ) : null}
+    </div>
   );
 }

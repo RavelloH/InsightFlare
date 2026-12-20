@@ -16,6 +16,7 @@ import {
 import type { DeferredPrivateReads } from "@/lib/dashboard/client/request";
 import { intlLocale, numberFormat } from "@/lib/dashboard/format";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
+import { METRIC_THRESHOLDS } from "@/lib/dashboard/web-vitals-thresholds";
 import type {
   PerformanceCountrySummary,
   PerformanceData,
@@ -118,16 +119,7 @@ const EMPTY_ROUTE_METRIC_SUMMARY: PerformanceRouteMetricSummary = {
   p95: null,
   samples: 0,
 };
-export const METRIC_THRESHOLDS: Record<
-  PerformanceMetricKey,
-  { good: number; poor: number }
-> = {
-  ttfb: { good: 800, poor: 1800 },
-  fcp: { good: 1800, poor: 3000 },
-  lcp: { good: 2500, poor: 4000 },
-  cls: { good: 0.1, poor: 0.25 },
-  inp: { good: 200, poor: 500 },
-};
+export { METRIC_THRESHOLDS };
 export const STATUS_STYLE: Record<
   PerformanceStatus,
   {

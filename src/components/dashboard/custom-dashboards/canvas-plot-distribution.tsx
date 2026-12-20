@@ -293,11 +293,7 @@ export function canvasDistributionScene(
       canvasComparisonColor(index, groups.length),
     ]),
   );
-  const polarity = canvasMetricPolarity(
-    y,
-    props.model.visual,
-    props.model.legacy,
-  );
+  const polarity = canvasMetricPolarity(y, props.model.visual);
   const labels: ChartReferenceLabels = chartReferenceLabels(props.messages);
   const hasReference = reference.size > 0;
   /** A stop's tooltip: each group's value, then its previous-period rows. */

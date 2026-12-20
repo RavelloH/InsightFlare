@@ -2,10 +2,9 @@ import { z } from "zod";
 
 import { AgentValidationError } from "@/lib/agent/validation/issues";
 import { canvasTransformSchema } from "@/lib/analytics/canvas-transforms-schema";
-import {
-  DASHBOARD_CONFIG_VERSION,
-  type DashboardConfig,
-  type DataSource,
+import type {
+  DashboardConfig,
+  DataSource,
 } from "@/lib/custom-dashboards/contract/config";
 import {
   DASHBOARD_CONFIG_VERSION_V2,
@@ -14,11 +13,11 @@ import {
   type DashboardConfigV2,
   dashboardConfigV2Schema,
   dashboardQueryV2Schema,
+  dropRetiredCanvasFields,
   isDashboardConfigV2,
   migrateDashboardCardV1,
   migrateDashboardConfigV1,
   normalizeDashboardConfig,
-  projectLegacyDashboardConfig,
   serializeDashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
@@ -40,7 +39,6 @@ import {
   type CanvasCardReadOptions,
   type DashboardQuery,
   readCanvasCardData,
-  readDashboardCardData,
 } from "@/lib/custom-dashboards/server/card-data";
 import {
   canvasConfigProblem,
@@ -393,12 +391,8 @@ export async function runDashboardResource(
   }
   function detail(row: Row, config: DashboardConfigV2) {
     const base = summarize(row, config);
-    const legacy =
-      input.configVersion !== 2 &&
-      row.configVersion === DASHBOARD_CONFIG_VERSION
-        ? projectLegacyDashboardConfig(config)
-        : null;
-    const viewConfig = legacy ?? config;
+    // Every dashboard is returned as V2; a V1 row is converted as it is read.
+    const viewConfig = config;
     const card = input.cardId
       ? viewConfig.cards.find((card) => card.id === input.cardId)
       : undefined;
@@ -406,8 +400,8 @@ export async function runDashboardResource(
     return {
       data: {
         ...base,
-        configVersion: legacy ? 1 : DASHBOARD_CONFIG_VERSION_V2,
-        ...(row.configVersion !== (legacy ? 1 : DASHBOARD_CONFIG_VERSION_V2)
+        configVersion: DASHBOARD_CONFIG_VERSION_V2,
+        ...(row.configVersion !== DASHBOARD_CONFIG_VERSION_V2
           ? { storedConfigVersion: row.configVersion }
           : {}),
         ...(input.includeConfig
@@ -564,7 +558,9 @@ export async function runDashboardResource(
     if (input.id || input.expectedVersion) throw Error("invalid_input");
     const body = z.record(z.string(), z.unknown()).parse(input.data);
     if (Object.hasOwn(body, "teamId")) throw Error("invalid_input");
-    const data = createCanvasDashboardInputSchema.parse({ ...body, teamId });
+    const data = createCanvasDashboardInputSchema.parse(
+      dropRetiredCanvasFields({ ...body, teamId }),
+    );
     const configJson = await validate(data.config);
     if (input.dryRun)
       return {
@@ -624,47 +620,30 @@ export async function runDashboardResource(
         throw Error("invalid_input");
       const card = config.cards.find((card) => card.id === input.cardId);
       if (!card) throw Error("unavailable");
-      const legacy =
-        row.configVersion === DASHBOARD_CONFIG_VERSION &&
-        input.configVersion !== 2
-          ? projectLegacyDashboardConfig(config)
-          : null;
-      const legacyCard = legacy?.cards.find(
-        (entry) => entry.id === input.cardId,
-      );
-      const data =
-        legacy && legacyCard
-          ? await readDashboardCardData(
-              legacy,
-              legacyCard,
-              executeQuery,
-              input.timeRange,
-              access.capturedAtMs ?? Date.now(),
-            )
-          : await readCanvasCardData(config, card, {
-              nowMs: access.capturedAtMs ?? Date.now(),
-              timeRange: input.timeRange,
-              signal: access.signal,
-              authorize: async (intent) => {
-                const source: DataSource =
-                  intent.kind === "explore"
-                    ? { type: "site", siteId: intent.siteId }
-                    : intent.input.subject.type === "site"
-                      ? { type: "site", siteId: intent.input.subject.id }
-                      : { type: "team", teamId: intent.input.subject.id };
-                return (await checkSourceSet([source]))
-                  ? [
-                      actor ?? null,
-                      access.grantId ?? null,
-                      teamId,
-                      "dashboard-resource",
-                      source,
-                    ]
-                  : null;
-              },
-              executeFixed: executeQuery,
-              executeExplore: access.executeCanvasExplore,
-            });
+      const data = await readCanvasCardData(config, card, {
+        nowMs: access.capturedAtMs ?? Date.now(),
+        timeRange: input.timeRange,
+        signal: access.signal,
+        authorize: async (intent) => {
+          const source: DataSource =
+            intent.kind === "explore"
+              ? { type: "site", siteId: intent.siteId }
+              : intent.input.subject.type === "site"
+                ? { type: "site", siteId: intent.input.subject.id }
+                : { type: "team", teamId: intent.input.subject.id };
+          return (await checkSourceSet([source]))
+            ? [
+                actor ?? null,
+                access.grantId ?? null,
+                teamId,
+                "dashboard-resource",
+                source,
+              ]
+            : null;
+        },
+        executeFixed: executeQuery,
+        executeExplore: access.executeCanvasExplore,
+      });
       return {
         data,
         version: revisionVersion(row.revision),
@@ -710,12 +689,23 @@ export async function runDashboardResource(
     throw Error("invalid_input");
   const patch = updateCanvasDashboardInputSchema.parse({
     ...metadata,
+    ...(metadata.config === undefined
+      ? {}
+      : { config: dropRetiredCanvasFields(metadata.config) }),
     ...(edits === undefined
       ? {}
       : {
           config: applyCardEdits(
             config,
-            cardEdits.parse(edits),
+            cardEdits.parse(
+              Array.isArray(edits)
+                ? edits.map((edit: unknown) =>
+                    typeof edit === "object" && edit !== null && "card" in edit
+                      ? { ...edit, card: dropRetiredCanvasFields(edit.card) }
+                      : edit,
+                  )
+                : edits,
+            ),
             row.configVersion,
           ),
         }),

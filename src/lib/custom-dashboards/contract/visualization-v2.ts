@@ -113,7 +113,6 @@ export interface CanvasPreset {
     readonly preset: string;
     readonly options: Partial<CanvasPresetOptions>;
   };
-  readonly legacy?: true;
   readonly requiresAdditivePartition?: true;
   readonly statistical?: true;
 }
@@ -127,13 +126,12 @@ export const P3_PRESETS = [
     family: "metric",
     allowedSizes: ["cube", "fat", "bigCube"],
     defaultSize: "cube",
-    options: { trend: true, legacyPalette: true },
+    options: { trend: true, threshold: true },
     roles: {
       value: { min: 1, max: 1, kind: "numeric" },
       trend: { min: 0, max: 1, kind: "any" },
       compare: { min: 0, max: 1, kind: "any" },
     },
-    legacy: true,
   },
   {
     id: "metric-list",
@@ -143,9 +141,8 @@ export const P3_PRESETS = [
     family: "metric",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "fat",
-    options: { legacyPalette: true },
+    options: {},
     roles: { values: { min: 1, max: 6, kind: "numeric" } },
-    legacy: true,
   },
   {
     id: "gauge",
@@ -199,7 +196,6 @@ export const P3_PRESETS = [
     defaultSize: "fat",
     fieldStyles: ["axis", "lineStyle", "color"],
     options: {
-      legacyPalette: true,
       stack: ["none", "stacked", "percent"],
       labels: true,
       legend: true,
@@ -211,7 +207,6 @@ export const P3_PRESETS = [
       value: { min: 1, max: 8, kind: "numeric" },
       series: { min: 0, max: 1, kind: "dimension" },
     },
-    legacy: true,
   },
   {
     id: "step",
@@ -240,7 +235,6 @@ export const P3_PRESETS = [
     defaultSize: "fat",
     fieldStyles: ["axis", "lineStyle", "color"],
     options: {
-      legacyPalette: true,
       stack: ["none", "stacked", "percent"],
       labels: true,
       legend: true,
@@ -252,7 +246,6 @@ export const P3_PRESETS = [
       value: { min: 1, max: 8, kind: "numeric" },
       series: { min: 0, max: 1, kind: "dimension" },
     },
-    legacy: true,
   },
   {
     id: "streamgraph",
@@ -282,7 +275,6 @@ export const P3_PRESETS = [
     defaultSize: "fat",
     fieldStyles: ["axis", "lineStyle", "color"],
     options: {
-      legacyPalette: true,
       stack: ["none", "grouped", "stacked", "percent"],
       labels: true,
       legend: true,
@@ -293,7 +285,6 @@ export const P3_PRESETS = [
       value: { min: 1, max: 8, kind: "numeric" },
       series: { min: 0, max: 1, kind: "dimension" },
     },
-    legacy: true,
   },
   {
     id: "combo",
@@ -358,7 +349,6 @@ export const P3_PRESETS = [
     defaultSize: "fat",
     fieldStyles: ["axis", "lineStyle", "color"],
     options: {
-      legacyPalette: true,
       orientation: true,
       stack: ["none", "grouped", "stacked", "percent"],
       labels: true,
@@ -371,7 +361,6 @@ export const P3_PRESETS = [
       value: { min: 1, max: 8, kind: "numeric" },
       series: { min: 0, max: 1, kind: "dimension" },
     },
-    legacy: true,
   },
   {
     id: "ranking",
@@ -381,12 +370,11 @@ export const P3_PRESETS = [
     family: "table",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "tall",
-    options: { legacyPalette: true, displayLimit: true },
+    options: { displayLimit: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
       value: { min: 1, max: 1, kind: "numeric" },
     },
-    legacy: true,
   },
   {
     id: "dumbbell",
@@ -505,13 +493,12 @@ export const P3_PRESETS = [
     family: "radial",
     allowedSizes: ["cube", "bigCube"],
     defaultSize: "cube",
-    options: { legacyPalette: true },
+    options: {},
     roles: {
       dimension: { min: 1, max: 1, kind: "dimension" },
       value: { min: 1, max: 1, kind: "numeric" },
       series: { min: 0, max: 1, kind: "dimension" },
     },
-    legacy: true,
   },
   {
     id: "pie",
@@ -536,12 +523,11 @@ export const P3_PRESETS = [
     family: "radial",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "cube",
-    options: { legacyPalette: true },
+    options: {},
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
       weight: { min: 1, max: 1, kind: "numeric" },
     },
-    legacy: true,
     requiresAdditivePartition: true,
   },
   {
@@ -552,12 +538,11 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "fat",
-    options: { legacyPalette: true },
+    options: {},
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
       weight: { min: 1, max: 1, kind: "numeric" },
     },
-    legacy: true,
     requiresAdditivePartition: true,
   },
   {
@@ -778,13 +763,12 @@ export const P3_PRESETS = [
     family: "matrix",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
-    options: { legacyPalette: true },
+    options: {},
     roles: {
       x: { min: 1, max: 1, kind: "dimension" },
       y: { min: 1, max: 1, kind: "dimension" },
       value: { min: 1, max: 1, kind: "numeric" },
     },
-    legacy: true,
   },
   {
     id: "bubble-matrix",
@@ -824,12 +808,11 @@ export const P3_PRESETS = [
     family: "geographic",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
-    options: { legacyPalette: true },
+    options: {},
     roles: {
       location: { min: 1, max: 1, kind: "geo" },
       value: { min: 1, max: 1, kind: "numeric" },
     },
-    legacy: true,
   },
   {
     id: "funnel",
@@ -839,13 +822,12 @@ export const P3_PRESETS = [
     family: "funnel",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "bigCube",
-    options: { legacyPalette: true },
+    options: {},
     roles: {
       step: { min: 1, max: 1, kind: "any" },
       count: { min: 1, max: 1, kind: "numeric" },
       conversion: { min: 1, max: 1, kind: "numeric" },
     },
-    legacy: true,
   },
   {
     id: "retention",
@@ -855,13 +837,12 @@ export const P3_PRESETS = [
     family: "cohort",
     allowedSizes: ["bigCube"],
     defaultSize: "bigCube",
-    options: { legacyPalette: true },
+    options: {},
     roles: {
       cohort: { min: 1, max: 1, kind: "any" },
       age: { min: 1, max: 1, kind: "any" },
       retention: { min: 1, max: 1, kind: "numeric" },
     },
-    legacy: true,
   },
   {
     id: "table",
@@ -871,12 +852,11 @@ export const P3_PRESETS = [
     family: "table",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "bigCube",
-    options: { legacyPalette: true, displayLimit: true },
+    options: { displayLimit: true },
     roles: {
       dimensions: { min: 0, max: 12, kind: "dimension" },
       measures: { min: 0, max: 12, kind: "numeric" },
     },
-    legacy: true,
   },
   {
     id: "pivot-table",
@@ -903,7 +883,6 @@ export const P3_PRESETS = [
     defaultSize: "fat",
     options: { text: true },
     roles: {},
-    legacy: true,
   },
 ] as const satisfies readonly CanvasPreset[];
 
@@ -1060,7 +1039,6 @@ const optionsSchema = z.strictObject({
     .string()
     .max(256 * 1024)
     .optional(),
-  legacyPalette: z.boolean().optional(),
   orientation: z.enum(["horizontal", "vertical"]).optional(),
   stack: z.enum(["none", "grouped", "stacked", "percent", "stream"]).optional(),
   labels: z.enum(["auto", "always", "never"]).optional(),
@@ -1073,6 +1051,11 @@ const optionsSchema = z.strictObject({
   pairLayout: z.enum(["dumbbell", "slope"]).optional(),
   displayLimit: z.number().int().min(1).max(1000).optional(),
   waffleCells: z.number().int().min(10).max(100).optional(),
+  /**
+   * Coloured bands, by ascending start. A meter draws them; a metric tile
+   * takes the colour of the band its value falls in: the last band whose
+   * start is below the value, or the first band at or below its start.
+   */
   threshold: z
     .array(z.strictObject({ value: numeric, color: colorReferenceSchema }))
     .max(8)

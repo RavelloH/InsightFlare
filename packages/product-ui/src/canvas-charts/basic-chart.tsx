@@ -395,8 +395,8 @@ export interface CanvasMetricTileChartProps {
   readonly stacked?: boolean;
   /** The big square card sets its figure larger. */
   readonly bigCube?: boolean;
-  /** Migrated tiles hide the field name visually. */
-  readonly legacy?: boolean;
+  /** The card's title already names the figure; the name is for readers only. */
+  readonly hideLabel?: boolean;
   /** A rated icon beside the figure (Web Vitals tiles). */
   readonly rating?: ReactNode;
   /** The trend as an area chart, in the tile's trend slot. */
@@ -447,7 +447,7 @@ export function CanvasMetricTileChart({
   compact,
   stacked = false,
   bigCube = false,
-  legacy = false,
+  hideLabel = false,
   rating,
   trendArea,
   sparkline,
@@ -511,10 +511,10 @@ export function CanvasMetricTileChart({
         </p>
         {/* The field name follows the figure, so the figure sits where the
             preset tiles put theirs. */}
-        <HoverHint content={legacy ? null : row.label} whenTruncated>
+        <HoverHint content={hideLabel ? null : row.label} whenTruncated>
           <span
             className={
-              legacy
+              hideLabel
                 ? "sr-only"
                 : "mt-1.5 block min-w-0 truncate text-xs text-muted-foreground"
             }

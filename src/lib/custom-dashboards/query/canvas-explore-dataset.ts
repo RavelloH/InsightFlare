@@ -365,11 +365,14 @@ export function adaptExploreDatasets(
         (measure.operation === "metric" && measure.metric === "visitors") ||
         (measure.operation === "count" && measure.entity === "visitor"),
     );
+    // A statistic is approximate only when it is estimated from histogram
+    // bins; a mean or quantile computed in binary64 is the exact result in
+    // floating point and is reported as such.
     const approximate =
       (meta.approximateVisitors && readsVisitors) ||
       statistics.some((row) =>
         Object.values(row.statistics).some(
-          (stat) => stat.precision !== "exact",
+          (stat) => stat.precision === "histogram-derived",
         ),
       );
     const scalarTotals =

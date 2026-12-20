@@ -3,6 +3,13 @@ import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { Disclosure } from "@insightflare/ui/disclosure";
 import { Input } from "@insightflare/ui/input";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@insightflare/ui/tooltip";
+import { VerticalScrollMask } from "@insightflare/ui/vertical-scroll-mask";
+import {
   RiArrowDownSLine,
   RiArrowRightSLine,
   RiErrorWarningLine,
@@ -57,7 +64,10 @@ function ChartTree({
   locale,
   copy,
   onChange,
+  inset = false,
 }: {
+  /** Pads the search and list for a column of their own. */
+  readonly inset?: boolean;
   readonly value: PresetId | undefined;
   readonly recommended: readonly PresetId[];
   readonly fields: readonly BindableField[];
@@ -69,12 +79,9 @@ function ChartTree({
   const [closedCategories, setClosedCategories] = useState<
     ReadonlySet<PresetCategory>
   >(new Set());
-  // Families start closed, except the one of the chart in use.
-  const [openGroups, setOpenGroups] = useState<ReadonlySet<CanvasGroupId>>(
-    () => {
-      const group = groupOf(value);
-      return new Set(group ? [group] : []);
-    },
+  // Everything starts open; the user closes what they do not need.
+  const [closedGroups, setClosedGroups] = useState<ReadonlySet<CanvasGroupId>>(
+    new Set(),
   );
   // The chart in use is always on a visible path.
   const [shownFor, setShownFor] = useState(value);
@@ -82,16 +89,41 @@ function ChartTree({
     setShownFor(value);
     const group = groupOf(value);
     const category = categoryOf(value);
-    if (group && !openGroups.has(group))
-      setOpenGroups(new Set([...openGroups, group]));
+    if (group && closedGroups.has(group))
+      setClosedGroups(
+        new Set([...closedGroups].filter((item) => item !== group)),
+      );
     if (category && closedCategories.has(category))
       setClosedCategories(
         new Set([...closedCategories].filter((item) => item !== category)),
       );
   }
   const selected = useRef<HTMLButtonElement>(null);
+  const viewport = useRef<HTMLDivElement | null>(null);
+  const placed = useRef(false);
+  // On opening, the chart in use is centred in the list; later picks only
+  // scroll as far as needed to keep it in view.
   useEffect(() => {
-    selected.current?.scrollIntoView?.({ block: "nearest" });
+    const frame = window.requestAnimationFrame(() => {
+      const view = viewport.current;
+      const item = selected.current;
+      if (!view || !item) return;
+      const box = view.getBoundingClientRect();
+      const rect = item.getBoundingClientRect();
+      if (!box.height || !view.offsetHeight) return;
+      if (placed.current) {
+        if (rect.top < box.top || rect.bottom > box.bottom)
+          item.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      placed.current = true;
+      // The dialog may still be scaling in, so measure in its own pixels.
+      const scale = box.height / view.offsetHeight;
+      view.scrollTop +=
+        (rect.top - box.top) / scale -
+        (view.clientHeight - item.offsetHeight) / 2;
+    });
+    return () => window.cancelAnimationFrame(frame);
     // Only when the chart changes, not on every render.
   }, [value]);
 
@@ -129,7 +161,8 @@ function ChartTree({
             .join(canvasCopy(locale, "listSeparator")),
         })
       : undefined;
-    return (
+    const isRecommended = recommended.includes(preset) && !isSelected;
+    const button = (
       <button
         key={preset}
         ref={isSelected ? selected : undefined}
@@ -137,7 +170,6 @@ function ChartTree({
         role="radio"
         aria-checked={isSelected}
         data-chart={preset}
-        title={needs}
         onClick={() => onChange(preset)}
         className={cn(
           "flex w-full min-w-0 items-center gap-2 border py-1.5 pr-2 text-left text-xs transition-colors focus-visible:outline-1 focus-visible:outline-ring",
@@ -157,12 +189,11 @@ function ChartTree({
         <span className="min-w-0 flex-1 truncate">
           {canvasChartLabel(preset, locale)}
         </span>
-        {recommended.includes(preset) && !isSelected ? (
-          <span
-            aria-label={copy("recommended")}
-            title={copy("recommended")}
-            className="size-1.5 shrink-0 bg-primary"
-          />
+        {isRecommended ? (
+          <>
+            <span aria-hidden className="size-1.5 shrink-0 bg-primary" />
+            <span className="sr-only">{copy("recommended")}</span>
+          </>
         ) : null}
         {needs ? (
           <>
@@ -174,6 +205,17 @@ function ChartTree({
           </>
         ) : null}
       </button>
+    );
+    if (!needs && !isRecommended) return button;
+    return (
+      <Tooltip key={preset}>
+        <TooltipTrigger asChild>{button}</TooltipTrigger>
+        <TooltipContent side="right" aria-hidden>
+          {[isRecommended ? copy("recommended") : null, needs]
+            .filter(Boolean)
+            .join(" · ")}
+        </TooltipContent>
+      </Tooltip>
     );
   };
 
@@ -200,120 +242,140 @@ function ChartTree({
   })).filter(({ groups }) => groups.length);
 
   return (
-    <div className="grid min-w-0 gap-3">
-      <label className="relative block">
-        <span className="sr-only">{copy("chartSearch")}</span>
-        <RiSearchLine
-          aria-hidden
-          className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground"
-        />
-        <Input
-          type="search"
-          value={query}
-          placeholder={copy("chartSearch")}
-          className="h-8 pl-7 text-xs"
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </label>
-      <div
-        role="radiogroup"
-        aria-label={copy("chartType")}
-        className="grid min-w-0 gap-2"
-      >
-        {visible.length ? null : (
-          <p role="status" className="px-2 text-xs text-muted-foreground">
-            {copy("chartSearchEmpty")}
-          </p>
-        )}
-        {visible.map(({ category, groups }) => {
-          const open = Boolean(matches) || !closedCategories.has(category);
-          return (
-            <section key={category} className="grid min-w-0 gap-0.5">
-              <button
-                type="button"
-                aria-expanded={open}
-                onClick={() =>
-                  toggle(closedCategories, category, setClosedCategories)
-                }
-                className="flex items-center gap-1 px-1 py-1 text-left text-[11px] font-medium tracking-wide text-muted-foreground uppercase hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring"
-              >
-                {open ? (
-                  <RiArrowDownSLine aria-hidden className="size-3.5" />
-                ) : (
-                  <RiArrowRightSLine aria-hidden className="size-3.5" />
-                )}
-                {canvasCategoryLabel(category, locale)}
-              </button>
-              <AutoResizer initial={false} duration={0.18}>
-                {open ? (
-                  <div className="grid min-w-0 gap-0.5">
-                    {groups.map((group) => {
-                      if (group.presets.length === 1 && !matches)
-                        return leaf(group.presets[0]!, false);
-                      // A family of one chart is the chart itself.
-                      const all = TREE.flatMap((item) => item.groups).find(
-                        (item) => item.id === group.id,
-                      )!;
-                      if (all.presets.length === 1)
-                        return leaf(group.presets[0]!, false);
-                      const groupOpen =
-                        Boolean(matches) || openGroups.has(group.id);
-                      const holdsSelected = value
-                        ? group.presets.includes(value)
-                        : false;
-                      return (
-                        <div key={group.id} className="grid min-w-0 gap-0.5">
-                          <button
-                            type="button"
-                            aria-expanded={groupOpen}
-                            onClick={() =>
-                              toggle(openGroups, group.id, setOpenGroups)
-                            }
-                            className={cn(
-                              "flex w-full min-w-0 items-center gap-1.5 px-2 py-1.5 text-left text-xs hover:bg-muted/50 focus-visible:outline-1 focus-visible:outline-ring",
-                              holdsSelected && !groupOpen
-                                ? "text-primary"
-                                : "text-foreground",
-                            )}
-                          >
-                            {groupOpen ? (
-                              <RiArrowDownSLine
-                                aria-hidden
-                                className="size-3.5 shrink-0"
-                              />
-                            ) : (
-                              <RiArrowRightSLine
-                                aria-hidden
-                                className="size-3.5 shrink-0"
-                              />
-                            )}
-                            <span className="min-w-0 flex-1 truncate">
-                              {groupLabel(group.id, locale)}
-                            </span>
-                            <span className="text-muted-foreground">
-                              {all.presets.length}
-                            </span>
-                          </button>
-                          <AutoResizer initial={false} duration={0.18}>
-                            {groupOpen ? (
-                              <div className="grid min-w-0 gap-0.5">
-                                {group.presets.map((preset) =>
-                                  leaf(preset, true),
+    <TooltipProvider>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className={cn("shrink-0 pb-3", inset && "px-4 pt-4")}>
+          <label className="relative block">
+            <span className="sr-only">{copy("chartSearch")}</span>
+            <RiSearchLine
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground"
+            />
+            <Input
+              type="search"
+              value={query}
+              placeholder={copy("chartSearch")}
+              className="h-8 pl-7 text-xs"
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+        </div>
+        <VerticalScrollMask
+          hostRef={(node) => {
+            viewport.current = node;
+          }}
+          // The masks reach 1px past the list; keep them off the footer rule.
+          className="min-h-0 flex-1 overflow-hidden"
+          contentClassName={inset ? "px-4 pb-4" : undefined}
+        >
+          <div
+            role="radiogroup"
+            aria-label={copy("chartType")}
+            className="grid min-w-0 gap-2"
+          >
+            {visible.length ? null : (
+              <p role="status" className="px-2 text-xs text-muted-foreground">
+                {copy("chartSearchEmpty")}
+              </p>
+            )}
+            {visible.map(({ category, groups }) => {
+              const open = Boolean(matches) || !closedCategories.has(category);
+              return (
+                <section key={category} className="grid min-w-0 gap-0.5">
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() =>
+                      toggle(closedCategories, category, setClosedCategories)
+                    }
+                    className="flex items-center gap-1 px-1 py-1 text-left text-[11px] font-medium tracking-wide text-muted-foreground uppercase hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring"
+                  >
+                    {open ? (
+                      <RiArrowDownSLine aria-hidden className="size-3.5" />
+                    ) : (
+                      <RiArrowRightSLine aria-hidden className="size-3.5" />
+                    )}
+                    {canvasCategoryLabel(category, locale)}
+                  </button>
+                  <AutoResizer initial={false} duration={0.18}>
+                    {open ? (
+                      <div className="grid min-w-0 gap-0.5">
+                        {groups.map((group) => {
+                          if (group.presets.length === 1 && !matches)
+                            return leaf(group.presets[0]!, false);
+                          // A family of one chart is the chart itself.
+                          const all = TREE.flatMap((item) => item.groups).find(
+                            (item) => item.id === group.id,
+                          )!;
+                          if (all.presets.length === 1)
+                            return leaf(group.presets[0]!, false);
+                          const groupOpen =
+                            Boolean(matches) || !closedGroups.has(group.id);
+                          const holdsSelected = value
+                            ? group.presets.includes(value)
+                            : false;
+                          return (
+                            <div
+                              key={group.id}
+                              className="grid min-w-0 gap-0.5"
+                            >
+                              <button
+                                type="button"
+                                aria-expanded={groupOpen}
+                                onClick={() =>
+                                  toggle(
+                                    closedGroups,
+                                    group.id,
+                                    setClosedGroups,
+                                  )
+                                }
+                                className={cn(
+                                  "flex w-full min-w-0 items-center gap-1.5 px-2 py-1.5 text-left text-xs hover:bg-muted/50 focus-visible:outline-1 focus-visible:outline-ring",
+                                  holdsSelected && !groupOpen
+                                    ? "text-primary"
+                                    : "text-foreground",
                                 )}
-                              </div>
-                            ) : null}
-                          </AutoResizer>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : null}
-              </AutoResizer>
-            </section>
-          );
-        })}
+                              >
+                                {groupOpen ? (
+                                  <RiArrowDownSLine
+                                    aria-hidden
+                                    className="size-3.5 shrink-0"
+                                  />
+                                ) : (
+                                  <RiArrowRightSLine
+                                    aria-hidden
+                                    className="size-3.5 shrink-0"
+                                  />
+                                )}
+                                <span className="min-w-0 flex-1 truncate">
+                                  {groupLabel(group.id, locale)}
+                                </span>
+                                <span className="text-muted-foreground">
+                                  {all.presets.length}
+                                </span>
+                              </button>
+                              <AutoResizer initial={false} duration={0.18}>
+                                {groupOpen ? (
+                                  <div className="grid min-w-0 gap-0.5">
+                                    {group.presets.map((preset) =>
+                                      leaf(preset, true),
+                                    )}
+                                  </div>
+                                ) : null}
+                              </AutoResizer>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </AutoResizer>
+                </section>
+              );
+            })}
+          </div>
+        </VerticalScrollMask>
       </div>
-    </div>
+    </TooltipProvider>
   );
 }
 
@@ -324,8 +386,8 @@ function ChartTree({
 export function ChartRail(props: Parameters<typeof ChartTree>[0]) {
   return (
     <>
-      <div className="hidden min-w-0 xl:block">
-        <ChartTree {...props} />
+      <div className="hidden h-full min-h-0 min-w-0 flex-col xl:flex">
+        <ChartTree {...props} inset />
       </div>
       <div className="min-w-0 xl:hidden">
         <Disclosure
@@ -342,7 +404,7 @@ export function ChartRail(props: Parameters<typeof ChartTree>[0]) {
               ) : null}
             </span>
           }
-          contentClassName="max-h-[60dvh] overflow-y-auto"
+          contentClassName="flex h-[min(60dvh,32rem)] min-h-0 flex-col"
         >
           <ChartTree {...props} />
         </Disclosure>

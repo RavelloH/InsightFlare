@@ -13,22 +13,19 @@ import {
   DASHBOARD_LIMITS,
   type DashboardConfig,
   type DataSource,
-  parseDashboardConfig,
 } from "@/lib/custom-dashboards/contract/config";
 import {
   CANVAS_CONFIG_LIMITS,
   DASHBOARD_CONFIG_VERSION_V2,
   type DashboardConfigV2,
+  dropRetiredCanvasFields,
   isDashboardConfigV2,
   migrateDashboardConfigV1,
   normalizeDashboardConfig,
-  projectLegacyDashboardCard,
-  projectLegacyDashboardConfig,
   serializeDashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { definitionsForShape } from "@/lib/custom-dashboards/contract/definitions";
 import {
-  type DashboardDetail,
   type DashboardErrorCode,
   type DashboardSummary,
   type DashboardVisibility,
@@ -99,8 +96,11 @@ const MAX_LIST_ITEMS = 200;
 
 type AnyDashboardConfig = DashboardConfig | DashboardConfigV2;
 
-function wantsCanvasConfig(request: Request): boolean {
-  return new URL(request.url).searchParams.get("configVersion") === "2";
+/** A request body with the config's retired Canvas fields dropped. */
+function withoutRetiredFields(body: unknown): unknown {
+  if (typeof body !== "object" || body === null || !("config" in body))
+    return body;
+  return { ...body, config: dropRetiredCanvasFields(body.config) };
 }
 
 interface TeamAccess {
@@ -287,38 +287,6 @@ export function configSources(
     for (const card of config.cards) {
       for (const query of card.queries)
         sources.set(JSON.stringify([card.id, "query", query.id]), query.source);
-      for (const [slotId, slot] of Object.entries(card.legacy?.slots ?? {})) {
-        // Residual bindings can be replaced or exposed by a compatibility
-        // projection. Check them even in a null/unknown/incompatible slot.
-        const occurrences = new Map<string, number>();
-        for (const binding of slot.unprojected ?? []) {
-          const seen = occurrences.get(binding.id) ?? 0;
-          occurrences.set(binding.id, seen + 1);
-          const key: (string | number)[] = [
-            card.id,
-            slotId,
-            "binding",
-            binding.id,
-          ];
-          // A native V2 envelope is not proof of a valid V1 binding set.
-          // Prevent duplicate archived IDs masking each other's sources.
-          if (seen > 0) key.push(seen);
-          sources.set(JSON.stringify(key), binding.source);
-        }
-        // Preserve V1 checks for every configured operand, even unused.
-        // Only canonical queries are executed at runtime.
-        if (slot.type?.definitionId !== "calculated") continue;
-        const params = calculatedParamsSchema.safeParse(
-          slot.type.semanticParams,
-        );
-        if (!params.success) continue;
-        for (const [key, operand] of Object.entries(params.data.operands))
-          if (operand && operand.source !== "inherit")
-            sources.set(
-              JSON.stringify([card.id, slotId, "operand", key]),
-              operand.source,
-            );
-      }
     }
     return sources;
   }
@@ -497,8 +465,6 @@ export function canvasConfigProblem(
 ): DashboardErrorCode | null {
   if (!parseBindingFilter(config.defaults.filterDsl))
     return "invalid_dashboard";
-  const legacy = projectLegacyDashboardConfig(config);
-  if (legacy && !previous) return configProblem(legacy);
   const previousCards = new Map(previous?.cards.map((card) => [card.id, card]));
   const layouts = [
     ...config.layout.items,
@@ -510,12 +476,9 @@ export function canvasConfigProblem(
     ),
   ];
   for (const [cardIndex, card] of config.cards.entries()) {
-    // Only a proven lossless old configuration may exceed the authored
-    // limits; a caller-authored migration hint is never a budget exemption.
     if (
-      (card.queries.length > CANVAS_CONFIG_LIMITS.queriesPerCard ||
-        card.transforms.length > CANVAS_CONFIG_LIMITS.transformsPerCard) &&
-      !projectLegacyDashboardCard(card)
+      card.queries.length > CANVAS_CONFIG_LIMITS.queriesPerCard ||
+      card.transforms.length > CANVAS_CONFIG_LIMITS.transformsPerCard
     )
       return "invalid_dashboard";
     const old = previousCards.get(card.id);
@@ -626,21 +589,12 @@ export function serializeConfig(config: DashboardConfig): string | null {
     : json;
 }
 
+/** Every dashboard is read as V2; a V1 row is converted as it is read. */
 function detail(
   row: DashboardRow,
   session: EdgeSessionClaims,
   access: TeamAccess | null,
-  canvas = false,
-): DashboardDetail | CanvasDashboardDetail | null {
-  if (!canvas && row.configVersion === DASHBOARD_CONFIG_VERSION) {
-    const parsed = parseDashboardConfig(row.configJson);
-    if (!parsed.ok) return null;
-    return {
-      ...summary(row, session, access),
-      configVersion: 1,
-      config: parsed.config,
-    };
-  }
+): CanvasDashboardDetail | null {
   const normalized = normalizeDashboardConfig(
     row.configJson,
     row.configVersion,
@@ -707,7 +661,9 @@ async function create(
 ): Promise<Response> {
   const body = await readBody(request);
   if (body instanceof Response) return body;
-  const parsed = createCanvasDashboardInputSchema.safeParse(body);
+  const parsed = createCanvasDashboardInputSchema.safeParse(
+    withoutRetiredFields(body),
+  );
   if (!parsed.success) return fail(request, 400, "invalid_dashboard");
   const input = parsed.data;
   if (input.teamId !== null) {
@@ -771,12 +727,7 @@ async function create(
   return jsonResponseFor(
     request,
     {
-      dashboard: detail(
-        row,
-        session,
-        access,
-        inputIsV2 || wantsCanvasConfig(request),
-      ),
+      dashboard: detail(row, session, access),
     },
     201,
   );
@@ -799,7 +750,9 @@ async function patch(
     return fail(request, 422, "invalid_dashboard");
   const body = await readBody(request);
   if (body instanceof Response) return body;
-  const parsed = updateCanvasDashboardInputSchema.safeParse(body);
+  const parsed = updateCanvasDashboardInputSchema.safeParse(
+    withoutRetiredFields(body),
+  );
   if (!parsed.success) return fail(request, 400, "invalid_dashboard");
   const input = parsed.data;
   // A revision-only request would bump the revision without any change.
@@ -893,7 +846,7 @@ async function patch(
     });
   }
   return jsonResponseFor(request, {
-    dashboard: detail(current, session, access, wantsCanvasConfig(request)),
+    dashboard: detail(current, session, access),
   });
 }
 
@@ -996,7 +949,9 @@ async function canvasCardData(
       return fail(request, 403, "dashboard_forbidden");
     const body = await readBody(request);
     if (body instanceof Response) return body;
-    const preview = previewCanvasCardSchema.safeParse(body);
+    const preview = previewCanvasCardSchema.safeParse(
+      withoutRetiredFields(body),
+    );
     if (!preview.success) return fail(request, 400, "invalid_dashboard");
     const { config: draft, ...draftSelection } = preview.data;
     const problem = canvasConfigProblem(draft, saved.config, { preview: true });
@@ -1106,12 +1061,7 @@ export async function handleDashboards(
   )
     return canvasCardData(request, env, session, row, url.searchParams);
   if (request.method === "GET") {
-    const dashboard = detail(
-      row,
-      session,
-      authorized.access,
-      wantsCanvasConfig(request),
-    );
+    const dashboard = detail(row, session, authorized.access);
     return dashboard
       ? jsonResponseFor(request, { dashboard })
       : fail(request, 422, "invalid_dashboard");

@@ -227,8 +227,7 @@ export function deriveCanvasTable(
   delete sourceMetadata.totalBasis;
   delete sourceMetadata.additivePartitionFields;
   // Legacy provider percentages/points describe the original rows, not this view.
-  Reflect.deleteProperty(sourceMetadata, "legacyCategoryShare");
-  Reflect.deleteProperty(sourceMetadata, "legacyGeoPoints");
+  Reflect.deleteProperty(sourceMetadata, "categoryShare");
   return {
     id,
     kind: "table",

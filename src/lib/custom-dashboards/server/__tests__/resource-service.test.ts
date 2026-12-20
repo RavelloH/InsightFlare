@@ -193,24 +193,20 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
         timeRange,
       } as const;
 
-      await expect(
-        execute("get_resource", { ...base, id: "legacy", cardId: "views" }),
-      ).resolves.toMatchObject({
-        data: { cardId: "views", bindings: [{ status: "ok", value: 2 }] },
-      });
-      await expect(
-        execute("get_resource", {
-          ...base,
-          id: "legacy",
-          cardId: "views",
-          configVersion: 2,
-        }),
-      ).resolves.toMatchObject({
-        data: {
-          cardId: "views",
-          datasets: [{ totals: { value: { kind: "value", value: 2 } } }],
-        },
-      });
+      for (const selector of [{}, { configVersion: 2 }] as const)
+        await expect(
+          execute("get_resource", {
+            ...base,
+            id: "legacy",
+            cardId: "views",
+            ...selector,
+          }),
+        ).resolves.toMatchObject({
+          data: {
+            cardId: "views",
+            datasets: [{ totals: { value: { kind: "value", value: 2 } } }],
+          },
+        });
       expect(snapshot(database, "legacy")).toEqual(baseline);
       await expect(
         execute("get_resource", { ...base, id: "legacy" }),
@@ -391,7 +387,7 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
 });
 
 describe("dashboard write and dependency guardrails", () => {
-  it("shows precise old slot and responsive-size diagnostics, and rejects a V2-overflowing legacy create", async () => {
+  it("shows precise old slot and responsive-size diagnostics, and converts an at-limit V1 create without its unused options", async () => {
     const { database, env, access } = fixture();
     try {
       const invalid = legacyMetric();
@@ -446,7 +442,7 @@ describe("dashboard write and dependency guardrails", () => {
           ...create,
           data: { name: "At original limit", config: oversized },
         }),
-      ).rejects.toThrow("response_too_large");
+      ).resolves.toMatchObject({ valid: true, executed: false });
       expect(
         database.prepare("SELECT count(*) AS n FROM dashboards").get(),
       ).toEqual({ n: 0 });
@@ -508,7 +504,7 @@ describe("dashboard write and dependency guardrails", () => {
     }
   });
 
-  it("matches actual typed goal operands without double-counting a legacy archive", () => {
+  it("matches actual typed goal operands in V1 and in its converted card", () => {
     const config = legacyMetric();
     const slot = config.cards[0]!.slots.value!;
     const target = { type: "goal", siteId: "site-a", id: "checkout" } as const;
@@ -542,10 +538,7 @@ describe("dashboard write and dependency guardrails", () => {
     ];
     expect(dashboardReferences(config, target)).toEqual(expected);
     const migrated = migrateDashboardConfigV1(config);
-    expect(dashboardReferences(migrated, target)).toEqual(expected);
-    const card = migrated.cards[0]!;
-    const goal = card.queries[0]!;
-    goal.context.comparison = "off"; // Native editing prevents exact V1 projection.
+    const goal = migrated.cards[0]!.queries[0]!;
     expect(dashboardReferences(migrated, target)).toEqual([
       { cardId: "views", slotId: "queries", bindingId: goal.id },
       {
@@ -910,7 +903,6 @@ describe("Dashboard admission coverage margin", () => {
           error: { code: "invalid_dashboard" },
         });
         const native = migrateDashboardConfigV1(legacy);
-        delete native.cards[0]!.legacy;
         const newAttempt = await createPrivate(env, native);
         expect(newAttempt.status).toBe(400);
         expect(await newAttempt.json()).toMatchObject({
@@ -921,7 +913,6 @@ describe("Dashboard admission coverage margin", () => {
       const badGoal = goal();
       badGoal.cards[0]!.slots.value!.bindings[0]!.sourceParams.goalId = " ";
       const invalid = migrateDashboardConfigV1(badGoal);
-      delete invalid.cards[0]!.legacy;
       await expect(
         runDashboardResource(env, access, "save_resource", {
           subject: team,

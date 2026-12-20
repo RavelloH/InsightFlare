@@ -58,32 +58,6 @@ export interface DatasetWindow {
   readonly timeZone: string;
 }
 
-export const legacyGeoPointsSchema = z.object({
-  points: z
-    .array(
-      z.object({
-        latitude: z.number().finite(),
-        longitude: z.number().finite(),
-        timestampMs: z.number().finite(),
-        country: z.string(),
-        region: z.string(),
-        regionCode: z.string(),
-        city: z.string(),
-        pointCount: z.number().int().positive(),
-      }),
-    )
-    .max(5000),
-  countryCounts: z.array(
-    z.object({
-      country: z.string(),
-      views: z.number().finite(),
-      sessions: z.number().finite(),
-      visitors: z.number().finite(),
-    }),
-  ),
-});
-export type LegacyGeoPoints = z.output<typeof legacyGeoPointsSchema>;
-
 export const fixedDatasetResourceLabelSchema = z.object({
   kind: z.enum(["funnel", "goal"]),
   name: z.string().min(1).max(200),
@@ -105,11 +79,12 @@ export interface DatasetMetadata {
   readonly provider?: unknown;
   readonly totalBasis?: "independent-query" | "scalar" | "computed";
   readonly additivePartitionFields?: readonly string[];
-  /** The authenticated migrated map's original bounded points read. */
-  readonly legacyGeoPoints?: LegacyGeoPoints;
-  /** Display denominator of the legacy ranked category report. Returned
-   * counts are never evidence of a whole-population partition. */
-  readonly legacyCategoryShare?: {
+  /**
+   * The whole a ranked breakdown is a share of: every view of the site
+   * (`all-views`), every member site (`site-total`), or only the returned
+   * rows (`returned-counts`), which is no evidence of a whole population.
+   */
+  readonly categoryShare?: {
     readonly basis: "returned-counts" | "all-views" | "site-total";
     readonly denominator: number;
   };

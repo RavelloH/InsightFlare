@@ -1,4 +1,4 @@
-import { lazy, type ReactNode, Suspense, useMemo } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { useDashboardComparisonQuery } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
@@ -12,19 +12,14 @@ import type {
   DashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
-import { projectLegacyCanvasCard } from "@/lib/custom-dashboards/editor/canvas-draft";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import { formatFilterDsl } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
-import {
-  legacyCanvasDefaultTitle,
-  legacyCanvasSourceLabels,
-} from "./canvas-card-heading";
+import { canvasDefaultTitle, canvasSeriesLabels } from "./canvas-card-heading";
 import { relabelCanvasDatasets } from "./canvas-column-labels";
 import { canvasCopy } from "./canvas-editor-copy";
-import { projectCanvasPresentation } from "./canvas-legacy-history";
 import type { CanvasReadHost } from "./canvas-read-host";
 import type { CanvasSelection } from "./canvas-render";
 import { scheduleCardRead } from "./card-data";
@@ -66,6 +61,9 @@ export function useCanvasCardSelection(): CanvasCardSelection {
   };
 }
 
+/** How often a card with a realtime figure reads again while it is shown. */
+export const CANVAS_REALTIME_REFRESH_MS = 30_000;
+
 export function useCanvasCardData(input: {
   host: CanvasReadHost;
   card: DashboardCardV2;
@@ -87,6 +85,9 @@ export function useCanvasCardData(input: {
   const readsFromDraft =
     Boolean(input.draftConfig) &&
     (input.forcePreview || identity !== savedIdentity);
+  const realtime = input.card.queries.some(
+    (query) => query.kind === "realtime",
+  );
   return useQuery({
     queryKey: [
       "custom-dashboard",
@@ -108,7 +109,10 @@ export function useCanvasCardData(input: {
         : scheduleCardRead(signal, read);
     },
     enabled: input.enabled && input.card.queries.length > 0,
-    staleTime: 60_000,
+    staleTime: realtime ? CANVAS_REALTIME_REFRESH_MS : 60_000,
+    // A realtime figure keeps itself current; the rest of the card reads
+    // with it, so a card is always one consistent read.
+    refetchInterval: realtime ? CANVAS_REALTIME_REFRESH_MS : false,
     retry: false,
   });
 }
@@ -124,7 +128,6 @@ export function CanvasCard({
   messages,
   focus,
   onSelect,
-  livePresentation,
   sourceLabel,
 }: {
   readonly card: DashboardCardV2;
@@ -136,8 +139,6 @@ export function CanvasCard({
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly focus?: boolean;
-  /** The host may supply the existing authorized live stream instead of a private snapshot. */
-  readonly livePresentation?: ReactNode;
   readonly sourceLabel?: (source: DataSource) => string;
   readonly onSelect?: (
     selection: CanvasSelection,
@@ -151,33 +152,22 @@ export function CanvasCard({
     draftConfig,
     host,
     selection,
-    enabled: ready && !livePresentation,
+    enabled: ready,
     transport,
   });
-  const legacyCard = useMemo(() => projectLegacyCanvasCard(card), [card]);
-  const legacy = Boolean(legacyCard);
-  const title =
-    card.title ||
-    legacyCanvasDefaultTitle(legacyCard, messages, read.data?.datasets);
-  const legacySourceLabels = useMemo(
-    () =>
-      legacyCanvasSourceLabels(card, legacyCard, sourceLabel, {
-        messages,
-        datasets: read.data?.datasets,
-      }),
-    [card, legacyCard, sourceLabel, messages, read.data?.datasets],
+  const title = canvasDefaultTitle(card, messages, read.data?.datasets);
+  const seriesLabels = useMemo(
+    () => canvasSeriesLabels(card, sourceLabel, messages, read.data?.datasets),
+    [card, sourceLabel, messages, read.data?.datasets],
   );
-  const chart = useMemo(
+  const datasets = useMemo(
+    () => relabelCanvasDatasets(card, read.data?.datasets ?? [], locale),
+    [card, read.data?.datasets, locale],
+  );
+  const reference = useMemo(
     () =>
-      projectCanvasPresentation(
-        card,
-        relabelCanvasDatasets(card, read.data?.datasets ?? [], locale),
-        relabelCanvasDatasets(card, read.data?.referenceDatasets ?? [], locale),
-        read.data?.legacyTrendDatasets ?? [],
-        read.data?.legacyReferenceTrendDatasets ?? [],
-        legacy,
-      ),
-    [card, read.data, legacy, locale],
+      relabelCanvasDatasets(card, read.data?.referenceDatasets ?? [], locale),
+    [card, read.data?.referenceDatasets, locale],
   );
   const noQuery = card.queries.length === 0;
   const issue = read.data?.queries.find((query) => query.status === "error");
@@ -196,58 +186,55 @@ export function CanvasCard({
           : card.visualization.presetHint
       }
     >
-      {livePresentation ?? (
-        <Suspense
-          fallback={
-            <CardShell title={title} messages={messages} status="loading">
-              {null}
-            </CardShell>
+      <Suspense
+        fallback={
+          <CardShell title={title} messages={messages} status="loading">
+            {null}
+          </CardShell>
+        }
+      >
+        <CanvasRender
+          visual={card.visualization}
+          datasets={datasets}
+          reference={reference}
+          size={size}
+          locale={locale}
+          messages={messages}
+          title={title}
+          status={
+            noQuery
+              ? "ready"
+              : read.isError
+                ? "error"
+                : !read.data
+                  ? "loading"
+                  : read.data.status === "unavailable"
+                    ? "unavailable"
+                    : "ready"
           }
-        >
-          <CanvasRender
-            visual={chart.visual}
-            datasets={chart.datasets}
-            reference={chart.reference}
-            size={size}
-            locale={locale}
-            messages={messages}
-            title={title}
-            status={
-              noQuery
-                ? "ready"
-                : read.isError
-                  ? "error"
-                  : !read.data
-                    ? "loading"
-                    : read.data.status === "unavailable"
-                      ? "unavailable"
-                      : "ready"
-            }
-            note={
-              [
-                referenceBudgetExceeded
-                  ? canvasCopy(locale, "referenceBudgetNote")
+          note={
+            [
+              referenceBudgetExceeded
+                ? canvasCopy(locale, "referenceBudgetNote")
+                : undefined,
+              transformIssue
+                ? `${transformIssue.side}: ${transformIssue.issue.code}`
+                : issue?.status === "error"
+                  ? issue.code
                   : undefined,
-                transformIssue
-                  ? `${transformIssue.side}: ${transformIssue.issue.code}`
-                  : issue?.status === "error"
-                    ? issue.code
-                    : undefined,
-              ]
-                .filter(Boolean)
-                .join(" \u00b7 ") || undefined
-            }
-            focus={focus}
-            legacy={legacy}
-            legacySourceLabels={legacySourceLabels}
-            onSelect={
-              onSelect && read.data?.datasets.length
-                ? (mark) => onSelect(mark, read.data.datasets)
-                : undefined
-            }
-          />
-        </Suspense>
-      )}
+            ]
+              .filter(Boolean)
+              .join(" \u00b7 ") || undefined
+          }
+          focus={focus}
+          seriesLabels={seriesLabels}
+          onSelect={
+            onSelect && read.data?.datasets.length
+              ? (mark) => onSelect(mark, read.data.datasets)
+              : undefined
+          }
+        />
+      </Suspense>
     </div>
   );
 }

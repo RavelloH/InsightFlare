@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import { Disclosure } from "@insightflare/ui/disclosure";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import {
@@ -17,6 +19,7 @@ export function Choice({
   options,
   placeholder,
   hideLabel = false,
+  shownLabel,
   onChange,
 }: {
   readonly label: string;
@@ -25,11 +28,15 @@ export function Choice({
   readonly placeholder?: string;
   /** For rows under a group heading that already names them. */
   readonly hideLabel?: boolean;
+  /** Shorter text for the visible label; assistive technology reads `label`. */
+  readonly shownLabel?: string;
   readonly onChange: (value: string) => void;
 }) {
   return (
     <Label className="grid min-w-0 gap-1.5">
-      <span className={hideLabel ? "sr-only" : undefined}>{label}</span>
+      <span className={hideLabel ? "sr-only" : undefined}>
+        {shownLabel ?? label}
+      </span>
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger aria-label={label} className="w-full">
           <SelectValue placeholder={placeholder} />
@@ -52,6 +59,7 @@ export function TextField({
   value,
   placeholder,
   hideLabel = false,
+  shownLabel,
   invalid = false,
   maxLength,
   onChange,
@@ -61,6 +69,8 @@ export function TextField({
   readonly value: string;
   readonly placeholder?: string;
   readonly hideLabel?: boolean;
+  /** Shorter text for the visible label; assistive technology reads `label`. */
+  readonly shownLabel?: string;
   readonly invalid?: boolean;
   readonly maxLength?: number;
   readonly onChange: (value: string) => void;
@@ -68,7 +78,9 @@ export function TextField({
 }) {
   return (
     <Label className="grid min-w-0 gap-1.5">
-      <span className={hideLabel ? "sr-only" : undefined}>{label}</span>
+      <span className={hideLabel ? "sr-only" : undefined}>
+        {shownLabel ?? label}
+      </span>
       <Input
         aria-label={label}
         aria-invalid={invalid || undefined}
@@ -79,5 +91,36 @@ export function TextField({
         onBlur={(event) => onBlur?.(event.target.value)}
       />
     </Label>
+  );
+}
+
+/**
+ * A section's less common settings, folded under its simple ones. Every
+ * editor section that has them uses this one disclosure.
+ */
+export function AdvancedOptions({
+  label,
+  open,
+  defaultOpen,
+  onOpenChange,
+  children,
+}: {
+  readonly label: string;
+  readonly open?: boolean;
+  readonly defaultOpen?: boolean;
+  readonly onOpenChange?: (open: boolean) => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <Disclosure
+      title={label}
+      open={open}
+      defaultOpen={defaultOpen}
+      onOpenChange={onOpenChange}
+      triggerClassName="text-xs text-muted-foreground"
+      contentClassName="grid gap-4 text-sm text-foreground"
+    >
+      {children}
+    </Disclosure>
   );
 }

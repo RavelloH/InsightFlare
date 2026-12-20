@@ -11,6 +11,12 @@ import {
 } from "@insightflare/ui/alert-dialog";
 import { Button } from "@insightflare/ui/button";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@insightflare/ui/tooltip";
+import {
   RiAddLine,
   RiAlertLine,
   RiArrowGoBackLine,
@@ -30,13 +36,17 @@ export function editorSectionOf(path: readonly PropertyKey[]) {
       : "pipeline"
     : at[0] === "transforms"
       ? "pipeline"
-      : at[0] === "bindings" || at[0] === "layers"
-        ? "mapping"
-        : at[0] === "options" || at[0] === "overrides"
-          ? "style"
-          : at[0] === "size"
-            ? "size"
-            : "basics";
+      : at[0] === "overrides"
+        ? "field-display"
+        : at[0] === "layers"
+          ? "layers"
+          : at[0] === "bindings"
+            ? "mapping"
+            : at[0] === "options"
+              ? "style"
+              : at[0] === "size"
+                ? "size"
+                : "basics";
 }
 
 /** Brings a form section into view and focuses its first control. */
@@ -111,38 +121,54 @@ export function EditorHistoryBar({
   readonly copy: Copy;
 }) {
   return (
-    <div className="flex min-w-0 items-center gap-1">
-      <Button
-        type="button"
-        size="icon-sm"
-        variant="ghost"
-        disabled={!canUndo}
-        aria-label={copy("undo")}
-        title={`${copy("undo")} (Ctrl+Z)`}
-        onClick={onUndo}
-      >
-        <RiArrowGoBackLine />
-      </Button>
-      <Button
-        type="button"
-        size="icon-sm"
-        variant="ghost"
-        disabled={!canRedo}
-        aria-label={copy("redo")}
-        title={`${copy("redo")} (Ctrl+Shift+Z)`}
-        onClick={onRedo}
-      >
-        <RiArrowGoForwardLine />
-      </Button>
-      {status ? (
-        <p
-          role="status"
-          className="ml-2 min-w-0 truncate text-xs text-muted-foreground"
-        >
-          {status}
-        </p>
-      ) : null}
-    </div>
+    <TooltipProvider>
+      <div className="flex min-w-0 items-center gap-1">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              disabled={!canUndo}
+              aria-label={copy("undo")}
+              aria-keyshortcuts="Control+Z"
+              onClick={onUndo}
+            >
+              <RiArrowGoBackLine />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent aria-hidden>
+            {copy("undo")} ({"Ctrl+Z"})
+          </TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              disabled={!canRedo}
+              aria-label={copy("redo")}
+              aria-keyshortcuts="Control+Shift+Z"
+              onClick={onRedo}
+            >
+              <RiArrowGoForwardLine />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent aria-hidden>
+            {copy("redo")} ({"Ctrl+Shift+Z"})
+          </TooltipContent>
+        </Tooltip>
+        {status ? (
+          <p
+            role="status"
+            className="ml-2 min-w-0 truncate text-xs text-muted-foreground"
+          >
+            {status}
+          </p>
+        ) : null}
+      </div>
+    </TooltipProvider>
   );
 }
 

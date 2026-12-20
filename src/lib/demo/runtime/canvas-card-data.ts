@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-import { legacyGeoPointsSchema } from "@/lib/analytics/dataset";
 import type {
   DashboardCardV2,
   DashboardConfigV2,
@@ -30,7 +29,6 @@ import { generateDemoGoals } from "@/lib/demo/realtime/goals";
 import { buildDemoTimeBuckets } from "@/lib/demo/realtime/shared";
 import { computeMetrics } from "@/lib/demo/realtime/site-curves";
 import { generateDemoTeamDashboard } from "@/lib/demo/realtime/team-dashboard";
-import { generateDemoGeoPoints } from "@/lib/demo/realtime/utm-overview";
 import { demoRequest } from "@/lib/demo/runtime";
 import {
   analyticsFilterRegistry,
@@ -349,24 +347,6 @@ function demoFixedCardRead(query: DashboardQueryInput, nowMs: number): unknown {
       };
     }
     case "breakdown": {
-      if (query.params?.dashboardGeoPoints === true) {
-        const payload = generateDemoGeoPoints(
-          siteId,
-          {
-            ...params,
-            limit: 5000,
-            applyGeoFilter: 1,
-          },
-          true,
-        );
-        return {
-          data: legacyGeoPointsSchema.parse({
-            points: payload.data,
-            countryCounts: payload.countryCounts,
-          }),
-          meta,
-        };
-      }
       const dimension = params.dimension;
       if (!isCategoryDimension(dimension))
         throw new Error("unsupported_demo_dimension");

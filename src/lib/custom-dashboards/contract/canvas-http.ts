@@ -116,18 +116,7 @@ export interface CanvasCardSelection {
 export function canvasCardReadIdentity(card: DashboardCardV2): string {
   const visual = card.visualization;
   const preset = visual.mode === "preset" ? visual.presetId : undefined;
-  const supplementalHistory =
-    preset === "metric" &&
-    visual.mode === "preset" &&
-    card.legacy?.type === "metric" &&
-    visual.options.trend !== "off";
-  return JSON.stringify([
-    card.queries,
-    card.transforms,
-    preset === "text",
-    supplementalHistory,
-    card.legacy?.type === "table",
-  ]);
+  return JSON.stringify([card.queries, card.transforms, preset === "text"]);
 }
 
 export function canvasSavedCardRequest(

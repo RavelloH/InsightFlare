@@ -47,9 +47,12 @@ function findCard(
   config: DashboardConfigV2,
   match: (query: FixedQuery) => boolean,
 ): DashboardCardV2 {
-  const card = config.cards.find((candidate) =>
-    fixedQueries(candidate).some(match),
-  );
+  // A card led by the query, before one that only reads it as a history.
+  const card =
+    config.cards.find((candidate) => {
+      const [lead] = fixedQueries(candidate);
+      return lead !== undefined && match(lead);
+    }) ?? config.cards.find((candidate) => fixedQueries(candidate).some(match));
   expect(card).toBeDefined();
   return card!;
 }

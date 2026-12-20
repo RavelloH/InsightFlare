@@ -16,10 +16,8 @@ import {
   isDashboardRefreshQuery,
   parseRefreshInterval,
   refetchUnchangedDashboardQueries,
-  refreshQueryIdentity,
   refreshSelection,
   type RefreshSnapshot,
-  withRefreshPlaceholder,
 } from "@/components/dashboard/custom-dashboards/auto-refresh-state";
 import { resolveTimeWindow } from "@/lib/dashboard/query-state";
 
@@ -154,27 +152,18 @@ describe("dashboard auto refresh timer", () => {
 });
 
 describe("dashboard refresh query scope", () => {
-  const key = (from: number, to: number, filter = "a", site = "s") =>
+  const key = (selection: string, card = "c") =>
     [
       "custom-dashboard",
-      "site-overview",
-      site,
-      from,
-      to,
-      "hour",
-      "UTC",
-      filter,
+      "canvas-card",
+      "team",
+      "t",
+      card,
+      selection,
+      null,
     ] as const;
-  it("keeps source and filter identity and excludes metadata and sockets", () => {
-    expect(refreshQueryIdentity(key(10, 20))).toBe(
-      refreshQueryIdentity(key(11, 21)),
-    );
-    expect(refreshQueryIdentity(key(10, 20))).not.toBe(
-      refreshQueryIdentity(key(11, 21, "b")),
-    );
-    expect(refreshQueryIdentity(key(10, 20))).not.toBe(
-      refreshQueryIdentity(key(11, 21, "a", "other")),
-    );
+  it("refreshes card reads only, not metadata or sockets", () => {
+    expect(isDashboardRefreshQuery({ queryKey: key("a") })).toBe(true);
     for (const queryKey of [
       ["custom-dashboard", "site-goals"],
       ["custom-dashboard", "sites"],
@@ -202,9 +191,9 @@ describe("dashboard refresh query scope", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { staleTime: Infinity, retry: false } },
     });
-    const old = key(10, 20);
-    const fixed = key(100, 200, "fixed");
-    const next = key(11, 21);
+    const old = key("a", "old");
+    const fixed = key("a", "fixed");
+    const next = key("b", "old");
     const config = ["custom-dashboards", "u", "detail", "d"];
     const reads = new Map<string, ReturnType<typeof vi.fn>>();
     function observe(queryKey: QueryKey) {
@@ -237,38 +226,5 @@ describe("dashboard refresh query scope", () => {
       stopNext();
       client.clear();
     }
-  });
-  it("uses display-only previous data without seeding changed cache keys or mixing filters", () => {
-    const client = new QueryClient();
-    const old = key(10, 20);
-    const next = key(11, 21);
-    client.setQueryData(old, { value: 42 });
-    const query = client.getQueryCache().find({ queryKey: old })!;
-    const snapshot: RefreshSnapshot = {
-      at: Date.now(),
-      selection: "a",
-      previous: new Map([[query.queryHash, query]]),
-    };
-    const options = { queryKey: next, placeholderData: undefined as unknown };
-    const wrapped = withRefreshPlaceholder(options, snapshot);
-    const placeholder = wrapped.placeholderData as (
-      data?: unknown,
-      query?: unknown,
-    ) => unknown;
-    expect(placeholder({ value: 42 }, query)).toEqual({ value: 42 });
-    expect(placeholder()).toEqual({ value: 42 });
-    expect(client.getQueryData(next)).toBeUndefined();
-    const unrelated = withRefreshPlaceholder(
-      { ...options, queryKey: key(1_000_000, 2_000_000) },
-      snapshot,
-    );
-    expect((unrelated.placeholderData as () => unknown)()).toBeUndefined();
-    expect(
-      withRefreshPlaceholder(
-        { ...options, queryKey: key(11, 21, "b") },
-        snapshot,
-      ).placeholderData,
-    ).toBeUndefined();
-    client.clear();
   });
 });

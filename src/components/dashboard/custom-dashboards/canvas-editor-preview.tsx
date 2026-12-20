@@ -1,5 +1,4 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { RiRefreshLine } from "@remixicon/react";
 
@@ -22,7 +21,6 @@ import { useCanvasCardData } from "./canvas-card";
 import { relabelCanvasDatasets } from "./canvas-column-labels";
 import { type Copy, SizeChoice } from "./canvas-editor-fields";
 import { Reveal } from "./canvas-editor-motion";
-import { projectCanvasPresentation } from "./canvas-legacy-history";
 import type { CanvasReadHost } from "./canvas-read-host";
 import { CanvasRender } from "./canvas-render";
 import { CardEditorPreview } from "./card-editor-frame";
@@ -45,7 +43,6 @@ export function useCanvasEditorPreview({
   host,
   selection,
   locale,
-  legacy,
   copy,
 }: {
   readonly open: boolean;
@@ -56,7 +53,6 @@ export function useCanvasEditorPreview({
   readonly host: CanvasReadHost;
   readonly selection: CanvasCardSelection;
   readonly locale: Locale;
-  readonly legacy: boolean;
   readonly copy: Copy;
 }) {
   const [preview, setPreview] = useState<{
@@ -112,21 +108,18 @@ export function useCanvasEditorPreview({
   }, [open, card, size]);
 
   const shownCard = changed && preview ? preview.card : card;
-  const chart = useMemo(
+  const datasets = useMemo(
+    () => relabelCanvasDatasets(shownCard, read.data?.datasets ?? [], locale),
+    [shownCard, read.data?.datasets, locale],
+  );
+  const reference = useMemo(
     () =>
-      projectCanvasPresentation(
+      relabelCanvasDatasets(
         shownCard,
-        relabelCanvasDatasets(shownCard, read.data?.datasets ?? [], locale),
-        relabelCanvasDatasets(
-          shownCard,
-          read.data?.referenceDatasets ?? [],
-          locale,
-        ),
-        read.data?.legacyTrendDatasets ?? [],
-        read.data?.legacyReferenceTrendDatasets ?? [],
-        legacy,
+        read.data?.referenceDatasets ?? [],
+        locale,
       ),
-    [shownCard, read.data, legacy, locale],
+    [shownCard, read.data?.referenceDatasets, locale],
   );
   const status = !shownCard.queries.length
     ? "ready"
@@ -153,7 +146,8 @@ export function useCanvasEditorPreview({
     invalid,
     pending: changed || (read.isFetching && Boolean(read.data)),
     card: shownCard,
-    chart,
+    datasets,
+    reference,
     status,
     note,
   } as const;
@@ -170,8 +164,7 @@ export function EditorPreviewPane({
   title,
   locale,
   messages,
-  legacy,
-  legacySourceLabels,
+  seriesLabels,
   notes,
   copy,
 }: {
@@ -180,19 +173,17 @@ export function EditorPreviewPane({
   readonly title: string;
   readonly locale: Locale;
   readonly messages: AppMessages;
-  readonly legacy: boolean;
-  readonly legacySourceLabels: Parameters<
-    typeof CanvasRender
-  >[0]["legacySourceLabels"];
+  readonly seriesLabels: Parameters<typeof CanvasRender>[0]["seriesLabels"];
   readonly notes: ReactNode;
   readonly copy: Copy;
 }) {
-  const legacyCopy = messages.customDashboards;
-  const { read, chart } = state;
+  const dashboardCopy = messages.customDashboards;
+  const { read } = state;
+  const visual = state.card.visualization;
   return (
     <CardEditorPreview
-      label={legacyCopy.editor.preview}
-      meta={legacyCopy.sizes[size]}
+      label={dashboardCopy.editor.preview}
+      meta={dashboardCopy.sizes[size]}
       action={
         state.card.queries.length ? (
           <Button
@@ -209,32 +200,25 @@ export function EditorPreviewPane({
       }
       size={size}
       dimmed={state.pending}
+      transitionKey={[
+        visual.mode === "preset" ? visual.presetId : "spec",
+        state.status,
+        size,
+      ].join(":")}
       notes={notes}
     >
-      <AutoTransition
-        transitionKey={
-          chart.visual.mode === "preset" ? chart.visual.presetId : "spec"
-        }
-        initial={false}
-        duration={0.16}
-        type="fade"
-        presenceMode="wait"
-        className="h-full"
-      >
-        <CanvasRender
-          visual={chart.visual}
-          datasets={chart.datasets}
-          reference={chart.reference}
-          title={title}
-          size={size}
-          locale={locale}
-          messages={messages}
-          legacy={legacy}
-          legacySourceLabels={legacySourceLabels}
-          status={state.status}
-          note={state.note}
-        />
-      </AutoTransition>
+      <CanvasRender
+        visual={visual}
+        datasets={state.datasets}
+        reference={state.reference}
+        title={title}
+        size={size}
+        locale={locale}
+        messages={messages}
+        seriesLabels={seriesLabels}
+        status={state.status}
+        note={state.note}
+      />
     </CardEditorPreview>
   );
 }

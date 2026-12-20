@@ -27,13 +27,16 @@ export type CanvasSelection = {
 
 export interface CanvasPlotProps {
   readonly model: CanvasViewModel;
+  /** The card's title, as shown in its header. */
+  readonly title?: string;
   readonly size: CardSize;
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly focus?: boolean;
   readonly density?: "compact" | "standard" | "detailed";
   readonly onSelect?: (selection: CanvasSelection) => void;
-  readonly legacySourceLabels?: Readonly<Record<string, string>>;
+  /** Series names by dataset, for series read from different queries. */
+  readonly seriesLabels?: Readonly<Record<string, string>>;
 }
 
 interface CanvasRenderProps {
@@ -47,9 +50,8 @@ interface CanvasRenderProps {
   readonly status?: CardStatus;
   readonly focus?: boolean;
   readonly note?: string;
-  readonly legacy?: boolean;
   readonly onSelect?: CanvasPlotProps["onSelect"];
-  readonly legacySourceLabels?: CanvasPlotProps["legacySourceLabels"];
+  readonly seriesLabels?: CanvasPlotProps["seriesLabels"];
 }
 
 const EMPTY_DATASETS: readonly TypedDataset[] = [];
@@ -120,12 +122,6 @@ const CanvasSpecializedPlot = dynamic<CanvasPlotProps>(
 );
 
 function CanvasPlot(props: CanvasPlotProps) {
-  if (
-    props.model.legacy &&
-    (props.model.presetId === "ratio-bar" ||
-      props.model.presetId === "category-bar")
-  )
-    return <CanvasBasicPlot {...props} />;
   switch (props.model.family) {
     case "cartesian":
       return <CanvasCartesianPlot {...props} />;
@@ -157,9 +153,8 @@ export function CanvasRender({
   status = "ready",
   focus,
   note,
-  legacy = false,
   onSelect,
-  legacySourceLabels,
+  seriesLabels,
 }: CanvasRenderProps) {
   const runtimeMessages: AppMessages = getRuntimeMessages(locale);
   const canvasMessages = runtimeMessages.customDashboards.canvas;
@@ -170,9 +165,8 @@ export function CanvasRender({
         localizeCanvasStatisticLabels(datasets, canvasMessages.statistics),
         localizeCanvasStatisticLabels(reference, canvasMessages.statistics),
         size,
-        legacy,
       ),
-    [visual, datasets, reference, size, legacy, canvasMessages],
+    [visual, datasets, reference, size, canvasMessages],
   );
   const [dataOpen, setDataOpen] = useState(false);
   const [width, setWidth] = useState(0);
@@ -196,11 +190,11 @@ export function CanvasRender({
         ? "detailed"
         : "standard";
   const readyStatus = canvasReadyStatus(model, datasets);
+  // Shares of only the returned rows of a breakdown, whose categories may
+  // overlap, say so.
   const returnedShare =
-    model.legacy &&
-    (model.presetId === "donut" || model.presetId === "ratio-bar") &&
-    model.roles.weight?.[0]?.dataset.metadata.legacyCategoryShare?.basis ===
-      "returned-counts";
+    model.roles.weight?.[0]?.dataset.metadata.categoryShare?.basis ===
+    "returned-counts";
   const caveats = [
     note,
     returnedShare ? messages.customDashboards.returnedCategoryShare : null,
@@ -266,13 +260,14 @@ export function CanvasRender({
           ) : (
             <CanvasPlot
               model={model}
+              title={title}
               size={size}
               locale={locale}
               messages={messages}
               focus={focus}
               density={density}
               onSelect={selection}
-              legacySourceLabels={legacySourceLabels}
+              seriesLabels={seriesLabels}
             />
           )}
         </div>

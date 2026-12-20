@@ -9,7 +9,7 @@ const paths = {
   gauge: "M3 14a7 7 0 1 1 14 0M10 12l4-4M9 14h2",
   bullet: "M3 6h14v8H3zM3 9h8v2H3zM13 5v10",
   progress: "M3 7h14v6H3zM3 7h8v6",
-  line: "M3 16h14M3 16V4M5 13l4-3 3 2 5-6",
+  line: "M3 16h14M3 12l4-3 3 2 7-6",
   area: "M3 16h14V7l-4 4-3-1-7 6Z",
   "time-bar": "M3 16h14M5 15V9h2v6m3 0V5h2v10m3 0v-4h2v4",
   combo: "M3 16h14M6 15v-3m4 3V9m4 6v-5M4 9l4-4 4 2 5-4",

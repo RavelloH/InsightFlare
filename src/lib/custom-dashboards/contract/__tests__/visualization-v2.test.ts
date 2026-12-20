@@ -5,7 +5,6 @@ import {
   canvasCategoryPalette,
   canvasComparisonColor,
   canvasContinuousColor,
-  canvasLegacySeriesColor,
   resolveCanvasColor,
 } from "@/components/dashboard/custom-dashboards/canvas-palette";
 import { VISUALIZATION_TYPES } from "@/lib/custom-dashboards/contract/config";
@@ -16,7 +15,6 @@ import {
   getCanvasPreset,
   mapLegacyPreset,
   P3_PRESETS,
-  presetOptionKeys,
   visualizationV2Schema,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
@@ -220,7 +218,7 @@ describe("Canvas native palette", () => {
     ).toBe(true);
   });
 
-  it("uses original continuous, comparison, and legacy tokens", () => {
+  it("uses the continuous and comparison tokens", () => {
     expect(resolveCanvasColor()).toBe("var(--color-chart-3)");
     expect(
       resolveCanvasColor({ kind: "semanticRole", role: "comparison" }),
@@ -231,15 +229,6 @@ describe("Canvas native palette", () => {
     );
     expect(canvasContinuousColor(1)).toBe(
       "color-mix(in srgb, var(--color-chart-4) 90%, var(--color-muted))",
-    );
-    expect(canvasLegacySeriesColor(0, 2, true, false)).toBe(
-      "var(--color-chart-1)",
-    );
-    expect(canvasLegacySeriesColor(0, 2, false, false)).toBe(
-      "var(--color-chart-4)",
-    );
-    expect(canvasLegacySeriesColor(0, 2, false, true)).toBe(
-      "var(--muted-foreground)",
     );
   });
 });
@@ -369,19 +358,13 @@ describe("Canvas editor validation gates", () => {
       ),
       [issue(["options", "stack"], "INVALID_LAYOUT")],
     );
-    // Every preset declares legacyPalette exactly when V1 can migrate to it.
-    const migrated = new Set(
-      VISUALIZATION_TYPES.filter((type) => type !== "text").flatMap((type) =>
-        type === "time-series"
-          ? ["line", "area", "time-bar"]
-          : [mapLegacyPreset(type, {})],
-      ),
-    );
-    for (const item of P3_PRESETS)
-      expect([
-        item.id,
-        presetOptionKeys(item).includes("legacyPalette"),
-      ]).toEqual([item.id, migrated.has(item.id)]);
+    // Every V1 visualization converts to a preset the catalogue offers.
+    const ids = new Set<string>(P3_PRESETS.map((item) => item.id));
+    for (const type of VISUALIZATION_TYPES)
+      for (const id of type === "time-series"
+        ? ["line", "area", "time-bar"]
+        : [mapLegacyPreset(type, {})])
+        expect(ids.has(id), type).toBe(true);
   });
 
   it("requires comparable paired measures and nonnegative Bubble size, but permits constant targets", () => {

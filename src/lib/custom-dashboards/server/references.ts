@@ -10,8 +10,8 @@ import {
 import {
   type DashboardConfigV2,
   dashboardConfigV2Schema,
+  dropRetiredCanvasFields,
   isDashboardConfigV2,
-  projectLegacyDashboardConfig,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
 import {
@@ -82,19 +82,6 @@ export function dashboardReferences(
   const matches: DashboardReference[] = [];
   if (isDashboardConfigV2(config)) {
     for (const card of config.cards) {
-      const legacy = projectLegacyDashboardConfig({
-        ...config,
-        cards: [card],
-        layout: {
-          baseColumns: 6,
-          items: [{ cardId: card.id, size: "cube" }],
-          overrides: {},
-        },
-      });
-      if (legacy) {
-        matches.push(...dashboardReferences(legacy, target));
-        continue;
-      }
       const queryIds = new Set<string>();
       for (const query of card.queries) {
         if (
@@ -115,10 +102,8 @@ export function dashboardReferences(
             : "queries";
         matches.push({ cardId: card.id, slotId, bindingId: query.id });
       }
-      const projectedFormulas = new Set<string>();
       for (const node of card.transforms) {
         if (node.kind !== "formula") continue;
-        if (node.params.dialect === "legacy-af") projectedFormulas.add(node.id);
         for (const output of node.params.outputs)
           for (const variable of output.variables)
             if (queryIds.has(variable.ref.datasetId))
@@ -128,27 +113,6 @@ export function dashboardReferences(
                 bindingId: variable.ref.datasetId,
                 operand: variable.name,
               });
-      }
-      // An edited Canvas card may no longer project as a whole to V1.
-      // Retain recognized archived dependencies without double-counting any
-      // formula that already has canonical query operands.
-      for (const [slotId, slot] of Object.entries(card.legacy?.slots ?? {})) {
-        if (!slot.type || !slot.unprojected?.length) continue;
-        const archived = [...new Set(slot.bindingIds)].flatMap((bindingId) => {
-          if (projectedFormulas.has(bindingId)) return [];
-          const binding = slot.unprojected?.find(
-            (item) => item.id === bindingId,
-          );
-          return binding ? [binding] : [];
-        });
-        addLegacySlotReferences(
-          matches,
-          target,
-          card.id,
-          slotId,
-          slot.type,
-          archived,
-        );
       }
     }
     return matches;
@@ -218,7 +182,9 @@ export async function scanVisibleDashboardReferences(
             "data" in detail && detail.data && "config" in detail.data
               ? detail.data.config
               : undefined;
-          const v2 = dashboardConfigV2Schema.safeParse(raw);
+          const v2 = dashboardConfigV2Schema.safeParse(
+            dropRetiredCanvasFields(raw),
+          );
           const parsed = v2.success ? v2 : dashboardConfigSchema.safeParse(raw);
           if (!parsed.success) continue;
           for (const match of dashboardReferences(parsed.data, target)) {

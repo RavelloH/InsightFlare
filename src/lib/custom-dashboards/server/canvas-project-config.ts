@@ -59,14 +59,6 @@ export async function validateProjectCanvasConfig(
     };
 
   const config = parsed.data;
-  const legacyIssues: HostIssue[] = config.cards.flatMap((card, index) =>
-    card.legacy
-      ? [{ path: ["cards", index, "legacy"], code: "host_denied" }]
-      : [],
-  );
-  // This host only accepts native, isolated Explore. An inert Dashboard
-  // migration archive is out of scope and cannot bypass native budgets.
-  if (legacyIssues.length) return { ok: false, issues: legacyIssues };
   const global = parseBindingFilter(config.defaults.filterDsl);
   if (!global)
     return {

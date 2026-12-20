@@ -80,7 +80,7 @@ describe("chart rail", () => {
       node.remove();
     });
     // The wide-screen tree is the first rendering.
-    const tree = node.querySelector(".xl\\:block")!;
+    const tree = node.querySelector(".xl\\:flex")!;
     return { tree, onChange };
   }
   const chart = (tree: Element, id: string) =>
@@ -92,21 +92,24 @@ describe("chart rail", () => {
         button.textContent?.startsWith(text),
     );
 
-  it("opens the path of the chart in use and marks it", () => {
+  it("starts with every family open and marks the chart in use", () => {
     const { tree } = mount("violin");
     expect(chart(tree, "violin")?.getAttribute("aria-checked")).toBe("true");
-    // Its family's other charts are shown; other families stay closed.
     expect(chart(tree, "density")).toBeTruthy();
-    expect(chart(tree, "step")).toBeNull();
+    expect(chart(tree, "step")).toBeTruthy();
     // Single-chart families show the chart directly.
     expect(chart(tree, "histogram")).toBeTruthy();
   });
 
-  it("opens a family on its heading and picks a chart only on a leaf", () => {
+  it("folds a family on its heading and picks a chart only on a leaf", () => {
     const { tree, onChange } = mount("metric");
     const family = heading(tree, "Time series")!;
+    expect(family.getAttribute("aria-expanded")).toBe("true");
     act(() => family.click());
     expect(onChange).not.toHaveBeenCalled();
+    expect(family.getAttribute("aria-expanded")).toBe("false");
+    expect(chart(tree, "streamgraph")).toBeNull();
+    act(() => family.click());
     expect(family.getAttribute("aria-expanded")).toBe("true");
     for (const id of [
       "line",
@@ -142,6 +145,6 @@ describe("chart rail", () => {
     expect(tree.textContent).toContain(copy("chartSearchEmpty"));
     type("");
     expect(chart(tree, "metric")).toBeTruthy();
-    expect(chart(tree, "slope")).toBeNull();
+    expect(chart(tree, "slope")).toBeTruthy();
   });
 });

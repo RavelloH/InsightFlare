@@ -10,7 +10,6 @@ import {
   RiLineChartLine,
   RiListOrdered2,
   RiListUnordered,
-  RiPieChart2Line,
   RiRadarLine,
   RiRepeatLine,
   RiTable2,
@@ -40,10 +39,3 @@ export const VISUALIZATION_ICONS: Readonly<
   radar: RiRadarLine,
   text: RiText,
 };
-
-/** Metric tiles read as KPI blocks like the overview page: no header icon. */
-export function headerIcon(type: VisualizationType): IconComponent | null {
-  if (type === "metric" || type === "metric-list" || type === "text")
-    return null;
-  return VISUALIZATION_ICONS[type] ?? RiPieChart2Line;
-}

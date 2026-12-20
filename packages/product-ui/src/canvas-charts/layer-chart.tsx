@@ -35,12 +35,12 @@ import {
   type ChartReferenceLabels,
   chartReferenceRows,
   ChartTooltipBox,
-  chartTrendMark,
   type ChartValueUnit,
   chartZeroBaseline,
   formatChartTick,
   useChartAnimation,
 } from "../charts/chart-chrome";
+import { KPI_AREA_COLOR, SINGLE_SERIES_COLOR } from "../charts/chart-palette";
 import { canvasLegend } from "./plot-kit";
 
 /**
@@ -172,7 +172,7 @@ export interface CanvasLayerChartProps {
   readonly showAxes: boolean;
   /** An authored preset (V1 domains) rather than a spec. */
   readonly preset: boolean;
-  /** A line or area preset trend that follows the axes (stacks excepted). */
+  /** A line or area preset trend, drawn flush when it has no axes. */
   readonly trend: boolean;
   readonly zeroBaseline?: boolean;
   /** Value labels on every mark ("always"). */
@@ -269,8 +269,25 @@ function tickedBar(
   };
 }
 
+/**
+ * A lone series drawn as a filled area takes chart-1, the area colour; an
+ * author's own colour, or more than one series, keep theirs.
+ */
+function withSingleAreaColor(plane: CanvasLayerPlane): CanvasLayerPlane {
+  const series = plane.layers.filter((layer) => !layer.overlay);
+  const only = series.length === 1 ? series[0] : undefined;
+  if (!only || only.color !== SINGLE_SERIES_COLOR || only.mark !== "area")
+    return plane;
+  return {
+    ...plane,
+    layers: plane.layers.map((layer) =>
+      layer === only ? { ...layer, color: KPI_AREA_COLOR } : layer,
+    ),
+  };
+}
+
 export function CanvasLayerChart({
-  plane,
+  plane: sourcePlane,
   locale,
   formatX,
   showAxes,
@@ -291,6 +308,7 @@ export function CanvasLayerChart({
   categories,
   onSelect,
 }: CanvasLayerChartProps) {
+  const plane = withSingleAreaColor(sourcePlane);
   const id = useId();
   const animation = useChartAnimation();
   const xScale = plane.axisOptions?.x?.type;
@@ -486,21 +504,9 @@ export function CanvasLayerChart({
         }
       />
     ) : null;
-  // A line or area trend follows the axes, not its preset: an area run to
-  // the card's edges without them, lines with them. Stacks keep theirs.
+  // A line or area trend runs to the card's edges without axes. Stacks
+  // keep their own.
   const trend = isTrend && !plane.stack;
-  const trendMark = trend
-    ? chartTrendMark(
-        showAxes,
-        plane.layers.filter(
-          (l) => !l.overlay && (l.mark === "line" || l.mark === "area"),
-        ).length,
-      )
-    : null;
-  const markOf = (l: CanvasLayer): CanvasLayerMark =>
-    trendMark && !l.overlay && (l.mark === "line" || l.mark === "area")
-      ? trendMark
-      : l.mark;
   const flush = trend && !showAxes;
   const legendShown = shouldLegend && plane.layers.length > 1;
   const colorOf = new Map(
@@ -508,7 +514,7 @@ export function CanvasLayerChart({
   );
   const gradientScope = chartGradientId(id, "fill");
   const filled = visible.filter((l) => {
-    const mark = markOf(l);
+    const mark = l.mark;
     return mark === "area" || mark === "band";
   });
   const legend = canvasLegend(
@@ -738,7 +744,7 @@ export function CanvasLayerChart({
                     : null}
                 </Bar>
               );
-            if (markOf(l) === "area" || l.mark === "band")
+            if (l.mark === "area" || l.mark === "band")
               return (
                 <Area
                   key={key}

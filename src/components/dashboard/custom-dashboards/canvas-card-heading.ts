@@ -1,135 +1,152 @@
 import type { TypedDataset } from "@/lib/analytics/dataset";
+import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type {
-  DashboardCard,
-  DataSource,
-} from "@/lib/custom-dashboards/contract/config";
-import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
+  DashboardCardV2,
+  DashboardQueryV2,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 import { definitionLabel } from "./format";
 
-export function legacyCanvasSourceLabels(
-  card: DashboardCardV2,
-  legacy: DashboardCard | null | undefined,
-  label: ((source: DataSource) => string) | undefined,
-  context?: { messages: AppMessages; datasets?: readonly TypedDataset[] },
-) {
-  if (legacy?.visualization.type === "metric-list" && context) {
-    const rows = Object.entries(legacy.slots).flatMap(([key, slot]) => {
-      const binding = slot.bindings[0];
-      return key.startsWith("metric-") && binding ? [{ slot, binding }] : [];
-    });
-    const multipleSources =
-      new Set(rows.map(({ binding }) => JSON.stringify(binding.source))).size >
-      1;
-    const definitions = context.messages.customDashboards.definitions as Record<
-      string,
-      string
-    >;
-    return Object.fromEntries(
-      rows.map(({ slot, binding }) => {
-        const definitionId = slot.type?.definitionId ?? "";
-        const title = definitionLabel(definitions, definitionId);
-        const goal = definitionId.startsWith("goal.")
-          ? boundResourceName(binding.id, "goal", context.datasets ?? [])
-          : undefined;
-        const alias =
-          binding.label || (goal ? title + " \u00b7 " + goal : title);
-        const source = multipleSources ? label?.(binding.source) : undefined;
-        return [binding.id, source ? alias + " \u00b7 " + source : alias];
-      }),
-    );
-  }
-  if (
-    !label ||
-    (legacy?.visualization.type !== "category-bar" &&
-      legacy?.visualization.type !== "time-series")
-  )
-    return undefined;
-  return Object.fromEntries(
-    card.queries.map((query) => [query.id, query.label || label(query.source)]),
-  );
-}
+type FixedQuery = Exclude<DashboardQueryV2, { kind: "explore" }>;
 
-/** The card author is not a source of resource names: use the exact successful current binding. */
+/** The resource a fixed read was authorized for, by name; never an identifier. */
 function boundResourceName(
-  bindingId: string | undefined,
+  datasetId: string | undefined,
   kind: "funnel" | "goal",
-  currentDatasets: readonly TypedDataset[],
+  datasets: readonly TypedDataset[],
 ) {
-  const metadata = currentDatasets.find(({ id }) => id === bindingId)?.metadata;
+  const metadata = datasets.find(({ id }) => id === datasetId)?.metadata;
   const label = metadata?.fixedResourceLabel;
   return metadata?.factSource === "fixed" && label?.kind === kind
     ? label.name
     : undefined;
 }
 
-export function legacyCanvasDefaultTitle(
-  card: DashboardCard | null | undefined,
+/** A fixed figure in words: its definition, and the goal it counts. */
+export function canvasMeasureName(
+  query: FixedQuery,
   messages: AppMessages,
-  currentDatasets: readonly TypedDataset[] = [],
+  datasets: readonly TypedDataset[] = [],
+) {
+  const definitions = messages.customDashboards.definitions as Record<
+    string,
+    string
+  >;
+  const title = definitionLabel(definitions, query.definitionId);
+  const goal = query.definitionId.startsWith("goal.")
+    ? boundResourceName(query.id, "goal", datasets)
+    : undefined;
+  return goal ? title + " · " + goal : title;
+}
+
+/** The fixed query a dataset reads from, through any transforms over it. */
+function leadQuery(card: DashboardCardV2, datasetId: string) {
+  const seen = new Set<string>();
+  let id: string | undefined = datasetId;
+  while (id !== undefined && !seen.has(id)) {
+    seen.add(id);
+    const query = card.queries.find((item) => item.id === id);
+    if (query) return query;
+    id = card.transforms.find((item) => item.id === id)?.inputs[0];
+  }
+  return undefined;
+}
+
+/** A computed figure's own name, when the card gives one. */
+function formulaLabel(card: DashboardCardV2, datasetId: string) {
+  const transform = card.transforms.find((item) => item.id === datasetId);
+  return transform?.kind === "formula"
+    ? transform.params.outputs[0]?.label
+    : undefined;
+}
+
+/**
+ * The title an untitled card shows: what its first bound field reads,
+ * named for the reader. An explore or spec card has no default.
+ */
+export function canvasDefaultTitle(
+  card: DashboardCardV2,
+  messages: AppMessages,
+  datasets: readonly TypedDataset[] = [],
 ): string {
-  if (!card || card.title) return card?.title ?? "";
+  if (card.title) return card.title;
+  const visual = card.visualization;
+  if (visual.mode !== "preset") return "";
+  const ref = Object.values(visual.bindings).flat()[0];
+  if (!ref) return "";
+  const named = formulaLabel(card, ref.datasetId);
+  if (named) return named;
+  const query = leadQuery(card, ref.datasetId);
+  if (!query || query.kind === "explore") return "";
   const {
-    definitions,
     dimensions,
     visualizations,
     card: labels,
   } = messages.customDashboards;
-  const measure = (slot: string) =>
-    definitionLabel(
-      definitions as Record<string, string>,
-      card.slots[slot]?.type?.definitionId ?? "",
-    );
   const dimension = (name: unknown) =>
     typeof name === "string"
       ? ((dimensions as Record<string, string>)[name] ?? name)
       : "";
-  const titledMetric = (slot: string) => {
-    const spec = card.slots[slot];
-    const title = measure(slot);
-    const goal = spec?.type?.definitionId.startsWith("goal.")
-      ? boundResourceName(spec.bindings[0]?.id, "goal", currentDatasets)
-      : undefined;
-    return goal ? title + " \u00b7 " + goal : title;
-  };
-  const category = (slot: string) =>
-    dimension(card.slots[slot]?.type?.semanticParams.dimension) ||
-    measure(slot);
-  switch (card.visualization.type) {
-    case "metric":
-      return titledMetric("value");
-    case "time-series":
-      return titledMetric("series");
-    case "ranking":
-      return category("items");
-    case "table":
-      return category("data");
-    case "category-bar":
-      return category("series");
-    case "donut":
-    case "ratio-bar":
-      return category("distribution");
-    case "radar":
-      return category("axes");
-    case "geo-map":
+  switch (query.shape) {
+    case "category-series":
+      return (
+        dimension(query.semanticParams.dimension) ||
+        canvasMeasureName(query, messages, datasets)
+      );
+    case "geo-series":
       return dimension("geo.country");
-    case "heatmap":
+    case "matrix":
       return labels.activeHours;
-    case "funnel":
-      return (
-        boundResourceName(
-          card.slots.steps?.bindings[0]?.id,
-          "funnel",
-          currentDatasets,
-        ) ?? ""
-      );
-    case "retention":
-      return (
-        (visualizations as Record<string, string>)[card.visualization.type] ??
-        ""
-      );
+    case "ordered-steps":
+      return boundResourceName(query.id, "funnel", datasets) ?? "";
+    case "cohort-matrix":
+      return (visualizations as Record<string, string>).retention ?? "";
     default:
-      return "";
+      return canvasMeasureName(query, messages, datasets);
   }
+}
+
+/**
+ * Names for series that come from different queries. Series of one figure
+ * read from several sources are named by source; different figures by
+ * their own names, with the source added when the sources differ too. A
+ * query's own label always wins.
+ */
+export function canvasSeriesLabels(
+  card: DashboardCardV2,
+  sourceLabel: ((source: DataSource) => string) | undefined,
+  messages: AppMessages,
+  datasets: readonly TypedDataset[] = [],
+): Readonly<Record<string, string>> | undefined {
+  const visual = card.visualization;
+  const bound = new Set(
+    visual.mode === "preset"
+      ? Object.values(visual.bindings).flatMap((refs) =>
+          refs.map((ref) => ref.datasetId),
+        )
+      : [],
+  );
+  const series = [...bound].flatMap((datasetId) => {
+    const query = leadQuery(card, datasetId);
+    return query && query.kind !== "explore" ? [{ datasetId, query }] : [];
+  });
+  if (series.length < 2) return undefined;
+  const sources =
+    new Set(series.map(({ query }) => JSON.stringify(query.source))).size > 1;
+  const figures =
+    new Set(series.map(({ query }) => query.definitionId)).size > 1;
+  return Object.fromEntries(
+    series.map(({ datasetId, query }) => {
+      const own =
+        formulaLabel(card, datasetId) ??
+        card.queries.find((item) => item.id === datasetId)?.label;
+      const source = sources ? sourceLabel?.(query.source) : undefined;
+      const name =
+        figures || !source
+          ? canvasMeasureName(query, messages, datasets)
+          : undefined;
+      return [datasetId, own || [name, source].filter(Boolean).join(" · ")];
+    }),
+  );
 }

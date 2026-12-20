@@ -8,11 +8,7 @@ import {
   isFlatChange,
 } from "@/lib/custom-dashboards/contract/definitions";
 import type { VisualizationV2 } from "@/lib/custom-dashboards/contract/visualization-v2";
-import {
-  durationFormat,
-  intlLocale,
-  numberFormat,
-} from "@/lib/dashboard/format";
+import { durationFormat, intlLocale } from "@/lib/dashboard/format";
 import type { Locale } from "@/lib/i18n/config";
 import { cn } from "@/lib/utils";
 
@@ -24,7 +20,6 @@ import {
 } from "./canvas-view-model";
 import { formatDefinitionValue } from "./format";
 import { HoverHint } from "./hover-hint";
-import { KPI_COMPARISON_COLOR } from "./palette";
 
 /** Signed percentage like the V1 tiles ("+3.2%", "-1.4%", flat "0.0%");
  * a local copy so this chunk does not pull in the V1 data hooks. */
@@ -35,15 +30,10 @@ export function formatCanvasSignedChange(change: number): string {
 }
 
 /**
- * The V1 tiles draw their area on green step 1, so reference trends and bars
- * take the matching gold step 1.
- */
-export const CANVAS_LEGACY_COMPARISON_COLOR = KPI_COMPARISON_COLOR;
-
-/**
- * V1-style readable display text for a metric value. Only presentation: the
- * exact value and unit stay in the title and screen-reader text. Returns
- * null when the canvas formatter should decide (explicit display settings,
+ * Readable display text for a metric value: a fixed figure as its
+ * definition formats it, a duration in words. Only presentation: the exact
+ * value and unit stay in the title and screen-reader text. Returns null when
+ * the canvas formatter should decide (explicit display settings,
  * non-numeric or imprecise cells).
  */
 export function canvasMetricText(
@@ -51,7 +41,6 @@ export function canvasMetricText(
   locale: Locale,
   field: CanvasBoundField,
   visual: VisualizationV2,
-  legacy: boolean,
 ): string | null {
   const number = canvasNumber(cell, field.column);
   if (!number || number.approximated) return null;
@@ -59,32 +48,8 @@ export function canvasMetricText(
   const style = canvasFieldOverride(field, visual);
   if (style?.displayUnit !== undefined) return null;
   const format = style?.format === "auto" ? undefined : style?.format;
-  if (legacy && format !== undefined) {
-    // Calculated V1 metrics: the V1 calculated formatter.
-    const decimals = style?.decimals ?? 1;
-    switch (format) {
-      case "percent":
-        return new Intl.NumberFormat(intlLocale(locale), {
-          style: "percent",
-          minimumFractionDigits: decimals,
-          maximumFractionDigits: decimals,
-        }).format(value);
-      case "duration":
-        return durationFormat(locale, value);
-      case "decimal":
-        return new Intl.NumberFormat(intlLocale(locale), {
-          maximumFractionDigits: decimals,
-        }).format(value);
-      case "integer":
-        return numberFormat(locale, Math.round(value));
-      default:
-        return null;
-    }
-  }
   if (format !== undefined || style?.decimals !== undefined) return null;
-  const definition = legacy
-    ? dataDefinition(field.column.aggregation ?? "")
-    : undefined;
+  const definition = dataDefinition(field.column.aggregation ?? "");
   if (definition) return formatDefinitionValue(locale, definition, value);
   switch (field.column.unit) {
     case "ms":
@@ -98,34 +63,30 @@ export function canvasMetricText(
   }
 }
 
-/** Display text for a metric: V1 humanised where possible, else canvas. */
+/** Display text for a metric: humanised where possible, else canvas. */
 export function canvasMetricDisplay(
   cell: DatasetValue,
   locale: Locale,
   field: CanvasBoundField,
   visual: VisualizationV2,
-  legacy: boolean,
   density: "normal" | "compact" = "normal",
 ): string {
   return (
-    canvasMetricText(cell, locale, field, visual, legacy) ??
+    canvasMetricText(cell, locale, field, visual) ??
     formatCanvasFieldCell(cell, locale, field, visual, density)
   );
 }
 
-/** A user override wins; V1 metrics keep their definition's polarity. */
+/** A user override wins; a fixed figure keeps its definition's polarity. */
 export function canvasMetricPolarity(
   field: CanvasBoundField,
   visual: VisualizationV2,
-  legacy: boolean,
 ): DataPolarity {
   const polarity = canvasFieldOverride(field, visual)?.polarity;
   if (polarity === "positive-up") return "higher-better";
   if (polarity === "negative-up") return "lower-better";
   if (polarity === "neutral") return "neutral";
-  return legacy
-    ? (dataDefinition(field.column.aggregation ?? "")?.polarity ?? "neutral")
-    : "neutral";
+  return dataDefinition(field.column.aggregation ?? "")?.polarity ?? "neutral";
 }
 
 /** The V1 change badge: arrow, signed percentage and polarity colour. */

@@ -195,12 +195,16 @@ it("uses the shared card editor frame with one form beside a live preview", asyn
   expect(node.textContent).toContain(canvas.dialogDescription);
   expect(node.textContent).toContain(canvas.descriptionLabel);
   expect(node.textContent).not.toContain(editor.description);
-  expect(node.querySelectorAll('[role="tablist"] [role="tab"]').length).toBe(2);
   // One form for every card: no mode switch and no JSON fields.
   expect(node.querySelector('[aria-pressed][class*="h-7 px-3"]')).toBeNull();
   expect(node.querySelector("textarea")).toBeNull();
-  // Further queries and calculation steps sit in the collapsed pipeline.
-  for (const section of [canvas.sources, canvas.pipeline, canvas.mapping])
+  // Further queries, calculation steps, field display and layers sit in
+  // the collapsed advanced options.
+  for (const section of [
+    canvas.sources,
+    canvas.mapping,
+    canvas.advancedOptions,
+  ])
     expect(node.textContent).toContain(section);
   expect(node.querySelector(`[aria-label="${canvas.chartType}"]`)).toBeTruthy();
   const footerLabels = Array.from(
@@ -262,11 +266,11 @@ it("starts a new card from a working example on the dashboard's site", async () 
   expect(JSON.stringify(draft?.cards.at(-1)?.queries)).toContain(
     '"siteId":"site"',
   );
-  // Adding more data is part of the pipeline, opened on demand.
-  const pipeline = Array.from(node.querySelectorAll("button")).find((button) =>
-    button.textContent?.startsWith(canvas.pipeline),
+  // Adding more data is part of the advanced options, opened on demand.
+  const advanced = Array.from(node.querySelectorAll("button")).find((button) =>
+    button.textContent?.startsWith(canvas.advancedOptions),
   );
-  expect(pipeline).toBeTruthy();
-  await act(async () => pipeline!.click());
+  expect(advanced).toBeTruthy();
+  await act(async () => advanced!.click());
   expect(node.textContent).toContain(canvas.addQuery);
 }, 30_000);

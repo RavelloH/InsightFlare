@@ -12,10 +12,6 @@ import {
 } from "@/lib/custom-dashboards/layout/solver";
 import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
-import {
-  INITIAL_LAYOUT_ROWS,
-  MAX_INITIAL_READS,
-} from "@/lib/custom-dashboards/query/initial-reads";
 import { dashboardInitialWindow } from "@/lib/custom-dashboards/query/initial-window";
 import { isTrafficDefinition } from "@/lib/custom-dashboards/query/traffic";
 import {
@@ -29,6 +25,10 @@ import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract";
 
 import { readPrivateCanvasCardData } from "./canvas-private";
+
+/** Bound SSR work independently of the number of saved queries. */
+const MAX_INITIAL_READS = 6;
+const INITIAL_LAYOUT_ROWS = 2;
 
 const MAX_STREAMED_CARD_BYTES = 32 * 1024;
 
@@ -53,15 +53,7 @@ export function canvasInitialCards(
     )
       break;
     const card = cards.get(placement.cardId);
-    if (
-      !card ||
-      card.queries.length !== 1 ||
-      card.transforms.length > 0 ||
-      (card.legacy?.type === "metric" &&
-        card.visualization.mode === "preset" &&
-        card.visualization.presetId === "metric" &&
-        card.visualization.options.trend !== "off")
-    )
+    if (!card || card.queries.length !== 1 || card.transforms.length > 0)
       continue;
     const query = card.queries[0]!;
     if (

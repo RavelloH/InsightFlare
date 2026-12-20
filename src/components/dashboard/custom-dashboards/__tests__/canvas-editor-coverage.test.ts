@@ -18,8 +18,7 @@ import { showcaseCardCases } from "./canvas-showcase-cases";
  */
 
 /** Config features the editor cannot set from any control. Options are
- * covered by the preset declarations (E1); `legacyPalette` is written only
- * by the V1 migration, whose cards are not built from blank. */
+ * covered by the preset declarations (E1). */
 const NO_CONTROL = new Set([
   "source:sites",
   "spec.mark:arc",

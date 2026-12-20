@@ -6,7 +6,6 @@ import {
   type DatasetRow,
   datasetValue,
   fixedDatasetResourceLabelSchema,
-  legacyGeoPointsSchema,
   type TypedDataset,
 } from "@/lib/analytics/dataset";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
@@ -26,9 +25,15 @@ const item = z.object({
   key: z.string(),
   label: z.string(),
   value: scalar,
-  legacyTableCounts: tableCounts.optional(),
+  counts: tableCounts.optional(),
 });
-const legacyTableFields = ["views", "visitors", "sessions"] as const;
+/** Counts every traffic breakdown row carries beside its value. */
+const TRAFFIC_COUNT_FIELDS = ["views", "visitors", "sessions"] as const;
+
+/** A breakdown of a traffic figure reads views, visitors and sessions per row. */
+function readsTrafficCounts(definitionId: string, shape: string) {
+  return shape === "category-series" && definitionId.startsWith("traffic.");
+}
 const trend = z.array(
   z.object({ timestampMs: z.number().finite(), value: scalar }),
 );
@@ -123,8 +128,8 @@ function measure(
  * The columns a fixed query produces, from its definition and shape alone.
  * Reads and the editor's static schema share this, so both name, type and
  * describe the same fields. Only the read can upgrade a member-site breakdown
- * to an additive value (it needs the complete returned partition), and only
- * migrated V1 tables add their extra count columns.
+ * to an additive value (it needs the complete returned partition). A traffic
+ * breakdown also carries each row's views, visitors and sessions.
  */
 export function fixedDatasetColumns(
   definitionId: string,
@@ -132,7 +137,6 @@ export function fixedDatasetColumns(
   options: {
     readonly dimension?: string;
     readonly sitePartition?: boolean;
-    readonly legacyTable?: boolean;
   } = {},
 ): DatasetColumn[] {
   const value = measure(
@@ -157,8 +161,8 @@ export function fixedDatasetColumns(
         ),
         dimension("label", "string", "display-label"),
         options.sitePartition ? { ...value, additivity: "additive" } : value,
-        ...(options.legacyTable
-          ? legacyTableFields.map((name) =>
+        ...(readsTrafficCounts(definitionId, shape)
+          ? TRAFFIC_COUNT_FIELDS.map((name) =>
               measure(name, "traffic." + name, "count"),
             )
           : []),
@@ -228,11 +232,23 @@ export function adaptFixedDataset(
   const label = !reference
     ? fixedDatasetResourceLabelSchema.safeParse(input.fixedResourceLabel)
     : undefined;
+  // As for Explore and the public API, the provider flag covers visitor
+  // estimates only: a fixed read is approximate when it returns a visitor
+  // count and exact otherwise. Only a provider that reports no flag at all
+  // leaves the precision unknown.
+  const readsVisitors =
+    input.definitionId.endsWith("visitors") ||
+    readsTrafficCounts(input.definitionId, input.shape);
   const facts = {
     id,
     metadata: {
       factSource: definition?.realtime ? "realtime" : "fixed",
-      precision: info?.approximateVisitors ? "approximate" : "unknown",
+      precision:
+        info?.approximateVisitors === undefined
+          ? "unknown"
+          : info.approximateVisitors && readsVisitors
+            ? "approximate"
+            : "exact",
       completeness:
         input.status === "partial" && reference ? "partial" : "complete",
       provenance: info?.source ?? "fixed",
@@ -277,10 +293,6 @@ export function adaptFixedDataset(
     case "category-series":
     case "geo-series": {
       const geo = input.shape === "geo-series";
-      const points =
-        geo && input.legacyGeoPoints !== undefined
-          ? legacyGeoPointsSchema.parse(input.legacyGeoPoints)
-          : undefined;
       const data = geo
         ? {
             items: item.array().parse(input.countries),
@@ -293,11 +305,10 @@ export function adaptFixedDataset(
               dimension: z.string(),
               truncated: z.boolean(),
               totalViews: z.number().int().nonnegative().optional(),
-              legacyTable: z.literal(true).optional(),
             })
             .parse(reference ? input.referenceSeries : input.series);
       const field = geo ? "location" : "category";
-      const legacyTable = "legacyTable" in data && data.legacyTable === true;
+      const counts = readsTrafficCounts(input.definitionId, input.shape);
       const shareBasis = reference
         ? input.referenceShareBasis
         : input.shareBasis;
@@ -330,7 +341,7 @@ export function adaptFixedDataset(
       );
       const denominator =
         ("totalViews" in data ? data.totalViews : undefined) ?? returned;
-      const legacyCategoryShare: DatasetMetadata["legacyCategoryShare"] =
+      const categoryShare: DatasetMetadata["categoryShare"] =
         !geo &&
         (shareBasis === "all-views" ||
           shareBasis === "site-total" ||
@@ -357,30 +368,26 @@ export function adaptFixedDataset(
           ...(totals
             ? { totalBasis: "computed", additivePartitionFields: ["value"] }
             : {}),
-          ...(legacyCategoryShare ? { legacyCategoryShare } : {}),
-          ...(points ? { legacyGeoPoints: points } : {}),
+          ...(categoryShare ? { categoryShare } : {}),
           provider: { data: provider, shareBasis },
         },
         columns: fixedDatasetColumns(input.definitionId, input.shape, {
           dimension: data.dimension,
           sitePartition,
-          legacyTable,
         }),
         rows: data.items.map((entry) => {
           const key = datasetValue(entry.key);
-          const counts = legacyTable
-            ? tableCounts.parse(entry.legacyTableCounts)
-            : undefined;
           return row([key], {
             [field]: key,
             label: datasetValue(entry.label),
             value: datasetValue(entry.value),
             ...(counts
-              ? {
-                  views: datasetValue(counts.views),
-                  visitors: datasetValue(counts.visitors),
-                  sessions: datasetValue(counts.sessions),
-                }
+              ? Object.fromEntries(
+                  TRAFFIC_COUNT_FIELDS.map((name) => [
+                    name,
+                    datasetValue(entry.counts?.[name] ?? null),
+                  ]),
+                )
               : {}),
           });
         }),

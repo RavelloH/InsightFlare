@@ -117,11 +117,7 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
     model: { ...props.model, roles: props.model.referenceRoles },
   });
   const priorOf = new Map(prior?.groups.map((group) => [group.key, group]));
-  const polarity = canvasMetricPolarity(
-    y,
-    props.model.visual,
-    props.model.legacy,
-  );
+  const polarity = canvasMetricPolarity(y, props.model.visual);
   const full = groups.flatMap((g) => g.rows);
   const priorFull = groups.flatMap((g) => priorOf.get(g.key)?.rows ?? []);
   const xd = nice(
@@ -342,11 +338,7 @@ function box(props: CanvasPlotProps, f: Frame): Scene | null {
     };
   };
   const gold = canvasComparisonColor(0, 1);
-  const polarity = canvasMetricPolarity(
-    m,
-    props.model.visual,
-    props.model.legacy,
-  );
+  const polarity = canvasMetricPolarity(m, props.model.visual);
   const xd = nice(
     range(
       summaries.flatMap(({ row, lower, upper }) => {

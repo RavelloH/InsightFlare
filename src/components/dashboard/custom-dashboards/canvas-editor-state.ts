@@ -119,7 +119,7 @@ export function useCanvasEditorSchema({
     () => inferCanvasCardSchema(card),
     // Only the data definition decides the schema.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [card.queries, card.transforms, card.legacy],
+    [card.queries, card.transforms],
   );
   const schemaKey = useMemo(() => canvasSchemaKey(schema), [schema]);
   // Columns are named in words, from the form's own settings and the query.

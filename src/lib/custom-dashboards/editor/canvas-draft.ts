@@ -2,13 +2,9 @@ import type {
   DashboardConfig,
   DataSource,
 } from "@/lib/custom-dashboards/contract/config";
-import {
-  type DashboardCardV2,
-  type DashboardConfigV2,
-  dashboardConfigV2Schema,
-  migrateDashboardCardV1,
-  migrateDashboardConfigV1,
-  projectLegacyDashboardConfig,
+import type {
+  DashboardCardV2,
+  DashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
   BASE_LAYOUT_COLUMNS,
@@ -21,11 +17,8 @@ import {
   type CopyResource,
   type CopySource,
   copySourceKey,
-  dashboardCopySources,
-  freshDashboardCopy,
   moveCard,
   newEditorId,
-  planDashboardCopy,
   removeCard,
   resetLayoutOverride,
 } from "@/lib/custom-dashboards/editor/draft";
@@ -39,28 +32,6 @@ export function canvasCardSizes(card: DashboardCardV2): readonly CardSize[] {
 
 function layoutShell(config: DashboardConfigV2): DashboardConfig {
   return { defaults: config.defaults, layout: config.layout, cards: [] };
-}
-
-export function projectLegacyCanvasCard(card: DashboardCardV2) {
-  if (!card.legacy) return undefined;
-  const config = dashboardConfigV2Schema.safeParse({
-    version: 2,
-    cards: [card],
-    defaults: {
-      range: { preset: "7d" },
-      filterDsl: "",
-      scopePreference: "auto",
-      comparison: { mode: "off" },
-    },
-    layout: {
-      baseColumns: BASE_LAYOUT_COLUMNS,
-      items: [{ cardId: card.id, size: canvasCardSizes(card)[0] ?? "fat" }],
-      overrides: {},
-    },
-  });
-  return config.success
-    ? projectLegacyDashboardConfig(config.data)?.cards[0]
-    : undefined;
 }
 
 export function resizeCanvasCard(
@@ -178,25 +149,7 @@ export function removeCanvasCard(
 }
 
 function freshCard(card: DashboardCardV2): DashboardCardV2 {
-  const legacy = projectLegacyCanvasCard(card);
-  if (!legacy) return { ...structuredClone(card), id: newEditorId("c") };
-  const copied = freshDashboardCopy({
-    cards: [legacy],
-    defaults: {
-      range: { preset: "7d" },
-      filterDsl: "",
-      scopePreference: "auto",
-      comparison: { mode: "off" },
-    },
-    layout: {
-      baseColumns: BASE_LAYOUT_COLUMNS,
-      items: [{ cardId: card.id, size: canvasCardSizes(card)[0] ?? "fat" }],
-      overrides: {},
-    },
-  }).cards[0];
-  return copied
-    ? migrateDashboardCardV1(copied)
-    : { ...structuredClone(card), id: newEditorId("c") };
+  return { ...structuredClone(card), id: newEditorId("c") };
 }
 
 export function duplicateCanvasCard(
@@ -220,8 +173,6 @@ export function duplicateCanvasCard(
 export function dashboardCanvasCopySources(
   config: DashboardConfigV2,
 ): CopySource[] {
-  const legacy = projectLegacyDashboardConfig(config);
-  if (legacy) return dashboardCopySources(legacy);
   const sources = new Map<string, CopySource>();
   for (const card of config.cards)
     for (const query of card.queries) {
@@ -249,11 +200,6 @@ export function planCanvasCopy(
   replacements: Readonly<Record<string, string>>,
   resourceReplacements: Readonly<Record<string, string>>,
 ) {
-  const legacy = projectLegacyDashboardConfig(config);
-  if (legacy) {
-    const plan = planDashboardCopy(legacy, replacements, resourceReplacements);
-    return { ...plan, config: migrateDashboardConfigV1(plan.config) };
-  }
   const resources: CopyResource[] = [];
   let invalidSource = false;
   const sourceFor = (source: DataSource): DataSource => {
@@ -276,19 +222,6 @@ export function planCanvasCopy(
   const next = {
     ...config,
     cards: config.cards.map((card) => {
-      const projected = projectLegacyCanvasCard(card);
-      if (projected) {
-        const plan = planDashboardCopy(
-          { ...layoutShell(config), cards: [projected] },
-          replacements,
-          resourceReplacements,
-        );
-        resources.push(...plan.resources);
-        invalidSource ||= plan.invalidSource;
-        return plan.config.cards[0]
-          ? migrateDashboardCardV1(plan.config.cards[0])
-          : card;
-      }
       return {
         ...card,
         queries: card.queries.map((query) => {
@@ -340,8 +273,6 @@ export function planCanvasCopy(
 }
 
 export function freshCanvasCopy(config: DashboardConfigV2): DashboardConfigV2 {
-  const legacy = projectLegacyDashboardConfig(config);
-  if (legacy) return migrateDashboardConfigV1(freshDashboardCopy(legacy));
   const cards = config.cards.map(freshCard);
   const ids = new Map(
     config.cards.map((card, index) => [card.id, cards[index]?.id ?? card.id]),

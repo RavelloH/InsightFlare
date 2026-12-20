@@ -153,7 +153,7 @@ export function canvasPairsScene(
         current,
         cell,
         COMPARISON,
-        canvasMetricPolarity(field, props.model.visual, props.model.legacy),
+        canvasMetricPolarity(field, props.model.visual),
       );
     return [
       rowsOf(before, a, previous.a),

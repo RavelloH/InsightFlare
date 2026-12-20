@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { projectCanvasPresentation } from "@/components/dashboard/custom-dashboards/canvas-legacy-history";
 import {
   canvasCategoryAppearance,
   canvasContinuousColor,
-  canvasLegacySeriesColor,
   canvasSlotColor,
   resolveCanvasColor,
 } from "@/components/dashboard/custom-dashboards/canvas-palette";
+import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import { comparisonColorAt } from "@/components/dashboard/custom-dashboards/palette";
 import { datasetValue } from "@/lib/analytics/dataset";
 import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
@@ -63,7 +62,7 @@ const points = adaptFixedDataset("read", {
     { timestampMs: 30, value: 5 },
   ],
 });
-const legacyTable = adaptFixedDataset("read", {
+const table = adaptFixedDataset("read", {
   status: "ok",
   definitionId: "traffic.views",
   shape: "category-series",
@@ -71,30 +70,21 @@ const legacyTable = adaptFixedDataset("read", {
   series: {
     dimension: "page.path",
     truncated: true,
-    legacyTable: true,
     items: [
       {
         key: "/",
         label: "/",
         value: 12,
-        legacyTableCounts: { views: 12, visitors: 8, sessions: 9 },
+        counts: { views: 12, visitors: 8, sessions: 9 },
       },
     ],
   },
 });
 
-describe("Canvas presentation projection behaves across authorized Fixed datasets", () => {
-  it("uses the common table route only when the original three columns were supplied", () => {
+describe("Converted V1 cards render through the common presets", () => {
+  it("shows a traffic table's three counts from the breakdown read", () => {
     const card = migrated("table");
-    const result = projectCanvasPresentation(
-      card,
-      [legacyTable],
-      [],
-      [],
-      [],
-      true,
-    );
-    expect(result.visual).toMatchObject({
+    expect(card.visualization).toMatchObject({
       bindings: {
         measures: ["views", "visitors", "sessions"].map((fieldId) => ({
           fieldId,
@@ -102,54 +92,44 @@ describe("Canvas presentation projection behaves across authorized Fixed dataset
         })),
       },
     });
-    expect(
-      projectCanvasPresentation(card, [metric], [], [], [], true).visual,
-    ).toBe(card.visualization);
-    expect(
-      projectCanvasPresentation(card, [legacyTable], [], [], [], false).visual,
-    ).toBe(card.visualization);
+    expect(table.columns.map(({ id }) => id)).toEqual(
+      expect.arrayContaining(["views", "visitors", "sessions"]),
+    );
+    expect(table.rows[0]?.values.visitors).toEqual(datasetValue(8));
+    const model = buildCanvasViewModel(card.visualization, [table], [], "fat");
+    expect(model.issues).toEqual([]);
+    expect(model.roles.measures?.map(({ ref }) => ref.fieldId)).toEqual([
+      "views",
+      "visitors",
+      "sessions",
+    ]);
   });
 
-  it("does not shadow another authorized dataset or use a mismatched comparison", () => {
+  it("reads a metric's trend from its own time-series twin, and draws without it", () => {
     const card = migrated("metric");
-    const reserved = { ...metric, id: "legacy-canvas-history" };
-    const otherComparison = { ...points, id: "another-query" };
-    const result = projectCanvasPresentation(
-      card,
-      [metric, reserved],
-      [],
-      [points],
-      [otherComparison],
-      true,
-    );
-    expect(result.visual).toMatchObject({
-      bindings: {
-        trend: [{ fieldId: "value", datasetId: "legacy-canvas-history-1" }],
-      },
+    const twin = card.queries.find(({ id }) => id === "read-trend");
+    expect(twin).toMatchObject({ kind: "fixed", shape: "time-series" });
+    expect(card.queries.map(({ id }) => id)).toEqual(["read", "read-trend"]);
+    expect(card.visualization).toMatchObject({
+      bindings: { trend: [{ datasetId: "read-trend", fieldId: "value" }] },
     });
-    expect(result.datasets.map(({ id }) => id)).toEqual([
-      "read",
-      "legacy-canvas-history",
-      "legacy-canvas-history-1",
-    ]);
-    expect(result.datasets[2]?.rows).toBe(points.rows);
-    expect(result.reference).toEqual([]);
-    const oldOptions = {
-      ...card,
-      legacy: { ...card.legacy!, options: { trend: "off" } },
-    };
-    expect(
-      projectCanvasPresentation(oldOptions, [metric], [], [points], [], true)
-        .visual,
-    ).toBe(card.visualization);
-    expect(
-      projectCanvasPresentation(card, [reserved], [], [points], [], true)
-        .visual,
-    ).toBe(card.visualization);
+    const trend = { ...points, id: "read-trend" };
+    const drawn = buildCanvasViewModel(
+      card.visualization,
+      [metric, trend],
+      [],
+      "cube",
+    );
+    expect(drawn.issues).toEqual([]);
+    expect(drawn.roles.trend?.[0]?.dataset.id).toBe("read-trend");
+    // The trend is optional: a card whose twin was not read still draws.
+    const bare = buildCanvasViewModel(card.visualization, [metric], [], "cube");
+    expect(bare.issues).toEqual([]);
+    expect(bare.roles.trend ?? []).toEqual([]);
   });
 });
 
-describe("Canvas token palette compatibility", () => {
+describe("Canvas token palette", () => {
   it("resolves every approved token through the native namespace and rejects arbitrary CSS", () => {
     for (const [token, expected] of [
       ["chart-2", "var(--color-chart-2)"],
@@ -197,28 +177,10 @@ describe("Canvas token palette compatibility", () => {
     expect(canvasContinuousColor(1.5)).toBe(
       "color-mix(in srgb, var(--color-chart-4) 90%, var(--color-muted))",
     );
-    expect(canvasLegacySeriesColor(3, 5, true, true)).toBe(
-      "var(--muted-foreground)",
-    );
-    expect(canvasLegacySeriesColor(0, 2, true, false)).toBe(
-      "var(--color-chart-1)",
-    );
-    expect(canvasLegacySeriesColor(0, 2, false, false)).toBe(
-      "var(--color-chart-4)",
-    );
   });
 
-  it("keeps one palette per card for shares, slots and comparisons", () => {
+  it("keeps one palette per card for slots and comparisons", () => {
     const green = /^var\(--color-chart-[1-5]\)$/;
-    // More than five share slices take the gradient for the whole card.
-    const shares = Array.from({ length: 7 }, (_, i) =>
-      canvasLegacySeriesColor(i, 7, true, false),
-    );
-    expect(new Set(shares).size).toBe(7);
-    for (const color of shares) expect(color).not.toMatch(green);
-    expect(canvasLegacySeriesColor(4, 5, true, false)).toBe(
-      "var(--color-chart-5)",
-    );
     // Explicit slots: green while the card fits, gradient once it does not.
     expect(canvasSlotColor(1, 3)).toBe("var(--color-chart-1)");
     expect(canvasSlotColor(1, 7)).not.toMatch(green);

@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Button } from "@insightflare/ui/button";
-import { Disclosure } from "@insightflare/ui/disclosure";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import { RiDeleteBinLine } from "@remixicon/react";
@@ -89,21 +88,6 @@ export function CanvasQueryEditor({
     onChange({ ...made, label: query.label, context: query.context });
   };
   const context = query.context;
-  const rangeText =
-    query.kind === "realtime"
-      ? copy("realtimeRange")
-      : context.range?.preset
-        ? rangeLabel(messages, context.range.preset)
-        : messages.customDashboards.editor.dateInherit;
-  const scopeSummary = [
-    rangeText,
-    context.filterMode === "independent"
-      ? copy("independent")
-      : copy("inherit"),
-    context.filterDsl ? copy("filtered") : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
   return (
     <section
       aria-label={formatI18nTemplate(copy("queryLabel"), { index: index + 1 })}
@@ -180,17 +164,8 @@ export function CanvasQueryEditor({
         locale={locale}
         onChange={onChange}
       />
-      <Disclosure
-        title={
-          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-            <span>{copy("rangeAndFilters")}</span>
-            <span className="font-normal text-muted-foreground">
-              {scopeSummary}
-            </span>
-          </span>
-        }
-        contentClassName="grid gap-3 text-sm text-foreground"
-      >
+      <div className="grid min-w-0 gap-3 border-t pt-4">
+        <h4 className="text-xs font-medium">{copy("rangeAndFilters")}</h4>
         <div className="grid min-w-0 gap-3 sm:grid-cols-2">
           {query.kind !== "realtime" ? (
             <>
@@ -230,6 +205,7 @@ export function CanvasQueryEditor({
                 options={[
                   { id: "inherit", label: copy("comparisonInherit") },
                   { id: "off", label: copy("comparisonOff") },
+                  { id: "never", label: copy("comparisonNever") },
                   {
                     id: "previous",
                     label: messages.dashboardHeader.previousPeriod,
@@ -239,6 +215,7 @@ export function CanvasQueryEditor({
                   if (
                     value === "inherit" ||
                     value === "off" ||
+                    value === "never" ||
                     value === "previous"
                   )
                     onChange({
@@ -402,7 +379,7 @@ export function CanvasQueryEditor({
             </div>
           ) : null}
         </div>
-      </Disclosure>
+      </div>
     </section>
   );
 }

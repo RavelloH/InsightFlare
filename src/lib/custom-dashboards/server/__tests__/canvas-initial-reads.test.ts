@@ -119,33 +119,27 @@ describe("authorized initial V2 Canvas reads", () => {
     ]);
   });
 
-  it("warms migrated scalar-only cards but not supplemental history or realtime", () => {
+  it("warms scalar-only cards but not a tile's history read or realtime", () => {
     const config = dashboard();
     const existing = config.cards[0]!;
-    const migrated = (
-      base: typeof existing,
-      trend: "off" | "area",
-      kind: "fixed" | "realtime" = "fixed",
-    ) =>
-      dashboardCardV2Schema.parse({
-        ...base,
-        legacy: { type: "metric", slots: {} },
-        queries: [
-          {
-            id: "q",
-            kind,
-            shape: "scalar",
-            source: { type: "site", siteId: "site-a" },
-            context: { filterMode: "inherit" },
-            definitionId:
-              kind === "fixed" ? "traffic.views" : "realtime.active-visitors",
-          },
-        ],
-        visualization: { ...base.visualization, options: { trend } },
-      });
-    config.cards[0] = migrated(existing, "off");
-    config.cards[1] = migrated(config.cards[1]!, "area");
-    config.cards[2] = migrated(config.cards[2]!, "off", "realtime");
+    const query = (kind: "fixed" | "realtime", shape = "scalar", id = "q") => ({
+      id,
+      kind,
+      shape,
+      source: { type: "site", siteId: "site-a" },
+      context: { filterMode: "inherit" },
+      definitionId:
+        kind === "fixed" ? "traffic.views" : "realtime.active-visitors",
+    });
+    const tile = (base: typeof existing, queries: object[]) =>
+      dashboardCardV2Schema.parse({ ...base, queries });
+    config.cards[0] = tile(existing, [query("fixed")]);
+    // A converted tile with a history reads the figure per bucket as well.
+    config.cards[1] = tile(config.cards[1]!, [
+      query("fixed"),
+      query("fixed", "time-series", "q-trend"),
+    ]);
+    config.cards[2] = tile(config.cards[2]!, [query("realtime")]);
     expect(canvasInitialCards(config).map(({ id }) => id)).toEqual([
       "card-0",
       "card-3",

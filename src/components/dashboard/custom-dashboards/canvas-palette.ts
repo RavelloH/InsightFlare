@@ -11,9 +11,7 @@ import {
   FEW_CATEGORY_LIMIT,
   fewCategoryColor,
   OTHER_COLOR,
-  shareColorAt,
   SINGLE_SERIES_COLOR,
-  sourceColors,
 } from "./palette";
 
 export const CANVAS_CATEGORY_SLOTS = 10;
@@ -156,16 +154,4 @@ export function canvasComparisonColor(index: number, count: number): string {
 /** Colour-by-value marks share the heatmap's single green ramp. */
 export function canvasContinuousColor(fraction: number): string {
   return continuousColor(fraction);
-}
-
-export function canvasLegacySeriesColor(
-  index: number,
-  count: number,
-  share: boolean,
-  synthetic: boolean,
-): string {
-  if (synthetic) return OTHER_COLOR;
-  return share
-    ? shareColorAt(index, count, false)
-    : (sourceColors(count)[index] ?? SINGLE_SERIES_COLOR);
 }

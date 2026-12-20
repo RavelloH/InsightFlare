@@ -1,4 +1,5 @@
 import type { DataShape } from "@/lib/custom-dashboards/contract/config";
+import { CANVAS_CONFIG_LIMITS } from "@/lib/custom-dashboards/contract/config-v2";
 import {
   type DataDefinition,
   type DataSourceKind,
@@ -105,7 +106,7 @@ export function supportsCanvasFixedCardData(
 }
 
 export const CARD_DATA_LIMITS = {
-  uniqueQueries: 8,
+  uniqueQueries: CANVAS_CONFIG_LIMITS.readsPerCard,
   categoryRows: 20,
   geoRows: 100,
   heatmapMaxDays: 31,

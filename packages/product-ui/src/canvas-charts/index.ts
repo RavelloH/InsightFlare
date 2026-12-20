@@ -12,7 +12,6 @@ export * from "./cartesian-chart";
 export * from "./distribution-chart";
 export * from "./hierarchy-chart";
 export * from "./layer-chart";
-export * from "./legacy-category-chart";
 export * from "./pairs-chart";
 export * from "./pairs-chart.contract";
 export * from "./plot-kit";

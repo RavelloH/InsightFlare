@@ -75,7 +75,8 @@ describe("Demo Canvas #258 fixed-query compatibility", () => {
     expect(result).toMatchObject({
       cardId: card!.id,
       status: "ok",
-      datasets: [
+      // The figure, then its history from the tile's own trend query.
+      datasets: expect.arrayContaining([
         expect.objectContaining({
           kind: "table",
           metadata: expect.objectContaining({
@@ -83,7 +84,7 @@ describe("Demo Canvas #258 fixed-query compatibility", () => {
             totalBasis: "scalar",
           }),
         }),
-      ],
+      ]),
     });
   });
 
@@ -94,10 +95,13 @@ describe("Demo Canvas #258 fixed-query compatibility", () => {
         (fixture) => fixture.name === name,
       )!;
       const config = migrateDashboardConfigV1(showcase.config);
-      const card = config.cards.find((candidate) =>
-        candidate.queries.some(
-          (query) => query.kind === "fixed" && query.shape === "time-series",
-        ),
+      // A trend card, whose every query reads buckets.
+      const card = config.cards.find(
+        (candidate) =>
+          candidate.queries.length > 0 &&
+          candidate.queries.every(
+            (query) => query.kind === "fixed" && query.shape === "time-series",
+          ),
       )!;
       const recentRange = {
         ...timeRange,

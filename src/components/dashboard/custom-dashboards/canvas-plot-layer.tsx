@@ -22,7 +22,6 @@ import {
   canvasCategoryPalette,
   canvasComparisonColor,
   canvasContinuousColor,
-  canvasLegacySeriesColor,
   canvasSlotColor,
   resolveCanvasColor,
 } from "./canvas-palette";
@@ -164,13 +163,13 @@ function plotValue(
     ? (canvasNumber(canvasFieldValue(field, row), field.column)?.value ?? null)
     : null;
 }
-function xFieldFor(
-  x: CanvasBoundField,
-  value: CanvasBoundField,
-  legacy: boolean,
-) {
+/**
+ * The x field of a value from another query: that query's own dimension of
+ * the same kind (its time buckets, its category of the same dimension), so
+ * series read separately line up on one axis.
+ */
+function xFieldFor(x: CanvasBoundField, value: CanvasBoundField) {
   if (value.dataset === x.dataset) return x;
-  if (!legacy) return undefined;
   const alternate = value.dataset.columns.find(
     (column) =>
       column.type === x.column.type &&
@@ -206,29 +205,21 @@ function makeLayers(
     if (units.has(axis) && units.get(axis) !== unit) return null;
     units.set(axis, unit);
     const typed = datasetValue(f.ref.fieldId);
-    const legacyPalette =
-      props.model.legacy ||
-      (props.model.visual.mode === "preset" &&
-        props.model.visual.options.legacyPalette === true);
     const color = override?.color
       ? resolveCanvasColor(override.color)
-      : legacyPalette
-        ? canvasLegacySeriesColor(i, values.length, false, false)
-        : values.length === 1
-          ? resolveCanvasColor()
-          : resolveCanvasColor(undefined, {
-              scope: f.column.dimensionIdentity ?? f.dataset.id,
-              key: [typed],
-              order: { index: i, count: values.length },
-            });
+      : values.length === 1
+        ? resolveCanvasColor()
+        : resolveCanvasColor(undefined, {
+            scope: f.column.dimensionIdentity ?? f.dataset.id,
+            key: [typed],
+            order: { index: i, count: values.length },
+          });
     layers.push({
       key: `series${i}`,
-      // Migrated V1 cards name each series by its source, as V1 did.
+      // Series read from different queries are named for what tells them apart.
       label:
         override?.label ??
-        (props.model.legacy
-          ? props.legacySourceLabels?.[f.ref.datasetId]
-          : undefined) ??
+        props.seriesLabels?.[f.ref.datasetId] ??
         f.column.label,
       color,
       axis,
@@ -491,7 +482,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
     );
     for (const [idx, v] of values.entries()) {
       const base = seed[idx];
-      const domain = xFieldFor(x, v, model.legacy ?? false);
+      const domain = xFieldFor(x, v);
       if (!base || !domain || (series && series.dataset !== v.dataset))
         return null;
       // Category bars keep their row keys in the reference window.
@@ -575,7 +566,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
       }
       const ref = model.referenceRoles.value?.[idx];
       if (!series && isTime && ref) {
-        const oldX = xFieldFor(x, ref, true);
+        const oldX = xFieldFor(x, ref);
         const prev = ref.dataset.metadata.window,
           current = v.dataset.metadata.window;
         const sameDuration =
@@ -584,7 +575,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
           prev.timeZone === current.timeZone &&
           prev.toMs - prev.fromMs === current.toMs - current.fromMs;
         // Do not shift when the period/time-zone cannot prove a shared bucket axis.
-        if (oldX && (sameDuration || model.legacy)) {
+        if (oldX && sameDuration) {
           const key = `ref${idx}`;
           let populated = false;
           const toCurrentBucket =
@@ -595,16 +586,14 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
                   ref.dataset.rows.length,
                 )
               : null;
-          for (const [i, row] of ref.dataset.rows.entries()) {
+          for (const row of ref.dataset.rows) {
             const time = canvasFieldValue(oldX, row);
             const next =
               toCurrentBucket &&
               time.kind === "value" &&
               typeof time.value === "number"
                 ? toCurrentBucket(time.value)
-                : model.legacy
-                  ? xKey(canvasFieldValue(domain, v.dataset.rows[i]), true)
-                  : null;
+                : null;
             if (next == null || typeof next !== "number" || !allRows.has(next))
               continue;
             if (!set(next, key, plotValue(ref, row))) return null;
@@ -1003,7 +992,7 @@ function AxisChart({
       : undefined;
   const valueField = props.model.roles.value?.[0];
   const polarity = valueField
-    ? canvasMetricPolarity(valueField, visual, props.model.legacy ?? false)
+    ? canvasMetricPolarity(valueField, visual)
     : "neutral";
   return (
     <CanvasLayerChart

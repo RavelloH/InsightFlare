@@ -2,6 +2,7 @@
 import { expect, it, vi } from "vitest";
 
 import { datasetValue, type TypedDataset } from "@/lib/analytics/dataset";
+import { migrateDashboardConfigV1 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CanvasDashboardDetail } from "@/lib/custom-dashboards/contract/resource-v2";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
 import {
@@ -28,7 +29,7 @@ const window = {
   timeZone: timeRange.timeZone,
 };
 
-async function legacyQuery<T>(
+async function privateQuery<T>(
   endpoint: string,
   siteId: string,
   params: Record<string, string>,
@@ -55,13 +56,13 @@ function expectDatasetsWellFormed(read: CanvasCardRead, name: string) {
   }
 }
 
-async function legacyCategory(
+async function privateCategory(
   dataset: TypedDataset,
   siteId: string,
   dimension: keyof typeof CATEGORY_DIMENSIONS,
   measure: "views" | "sessions" | "visitors",
 ) {
-  const category = await legacyQuery<{
+  const category = await privateQuery<{
     data: {
       items: readonly ({
         key?: string;
@@ -106,12 +107,12 @@ async function legacyCategory(
     0,
   );
   if (count > 0)
-    expect(dataset.metadata.legacyCategoryShare?.denominator).toBe(
+    expect(dataset.metadata.categoryShare?.denominator).toBe(
       category.data.totalViews ?? count,
     );
 }
 
-it("preserves all eleven migrated legacy Demo dashboards through the browser Worker card route", async () => {
+it("reads all eleven converted V1 Demo dashboards through the browser Worker card route", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(nowMs);
   try {
@@ -125,7 +126,7 @@ it("preserves all eleven migrated legacy Demo dashboards through the browser Wor
     let checkedFormula = false;
     let checkedTrend = false;
     let checkedKpiHistory = false;
-    let checkedLegacyTable = false;
+    let checkedTrafficTable = false;
     for (const fixture of fixtures) {
       const route = "/api/private/dashboards/" + fixture.id;
       const detail = await executeDemoBrowserQuery(route + "?configVersion=2");
@@ -173,28 +174,17 @@ it("preserves all eleven migrated legacy Demo dashboards through the browser Wor
             (!categoryChecks.has(dimension) || preset === "table")
           ) {
             // Existing private Web query, not #258's narrower public projection.
-            await legacyCategory(current, siteId, dimension, measure);
+            await privateCategory(current, siteId, dimension, measure);
             categoryChecks.add(dimension);
             if (preset === "table") {
               expect(current.columns.map(({ id }) => id)).toEqual(
                 expect.arrayContaining(["views", "visitors", "sessions"]),
               );
-              checkedLegacyTable = true;
+              checkedTrafficTable = true;
             }
           }
           if (!checkedMap && query.shape === "geo-series") {
-            const old = await legacyQuery<{
-              data: unknown;
-              countryCounts: unknown;
-            }>("overview-geo-points", siteId, {
-              applyGeoFilter: "1",
-              limit: "5000",
-            });
-            expect(old.data).not.toEqual([]);
-            expect(current.metadata.legacyGeoPoints).toEqual({
-              points: old.data,
-              countryCounts: old.countryCounts,
-            });
+            expect(current.rows, name).not.toEqual([]);
             checkedMap = true;
           }
           if (
@@ -202,15 +192,13 @@ it("preserves all eleven migrated legacy Demo dashboards through the browser Wor
             query.shape === "scalar" &&
             query.definitionId === "traffic.views"
           ) {
-            const currentViews = await legacyQuery<{ data: { views: number } }>(
-              "overview",
-              siteId,
-              {},
-            );
+            const currentViews = await privateQuery<{
+              data: { views: number };
+            }>("overview", siteId, {});
             const reference = data.referenceDatasets.find(
               (dataset) => dataset.id === query.id,
             );
-            const referenceViews = await legacyQuery<{
+            const referenceViews = await privateQuery<{
               data: { views: number };
             }>("overview", siteId, {
               from: String(Date.parse("2026-12-12T00:00:00Z")),
@@ -223,14 +211,15 @@ it("preserves all eleven migrated legacy Demo dashboards through the browser Wor
               datasetValue(referenceViews.data.views),
             );
             checkedKpi = true;
-            const history = data.legacyTrendDatasets?.find(
-              (dataset) => dataset.id === query.id,
+            // The tile's history is its own time-series query.
+            const history = data.datasets.find(
+              (dataset) => dataset.id === query.id + "-trend",
             );
-            const priorHistory = data.legacyReferenceTrendDatasets?.find(
-              (dataset) => dataset.id === query.id,
+            const priorHistory = data.referenceDatasets.find(
+              (dataset) => dataset.id === query.id + "-trend",
             );
             if (history?.metadata.grain && priorHistory) {
-              const old = await legacyQuery<{
+              const old = await privateQuery<{
                 detail: {
                   data: readonly { timestampMs: number; views: number }[];
                 };
@@ -266,7 +255,7 @@ it("preserves all eleven migrated legacy Demo dashboards through the browser Wor
           if (query.shape === "ordered-steps") {
             expect(current.kind, name).toBe("funnel");
             expect(current.rows.length, name).toBeGreaterThan(0);
-            const resource = await legacyQuery<{
+            const resource = await privateQuery<{
               data: { funnel: { name: string } };
             }>("funnels", siteId, { id: String(query.sourceParams.funnelId) });
             expect(current.metadata.fixedResourceLabel, name).toEqual({
@@ -275,7 +264,7 @@ it("preserves all eleven migrated legacy Demo dashboards through the browser Wor
             });
           }
           if (query.definitionId.startsWith("goal.")) {
-            const resource = await legacyQuery<{
+            const resource = await privateQuery<{
               data: { goal: { name: string } };
             }>(
               query.shape === "time-series"
@@ -293,6 +282,11 @@ it("preserves all eleven migrated legacy Demo dashboards through the browser Wor
             });
           }
         }
+        if (card.visualization.options.trend === "off")
+          expect(
+            card.queries.some(({ id }) => id.endsWith("-trend")),
+            name,
+          ).toBe(false);
         for (const transform of card.transforms) {
           const derived = data.datasets.find(
             (dataset) => dataset.id === transform.id,
@@ -300,8 +294,6 @@ it("preserves all eleven migrated legacy Demo dashboards through the browser Wor
           expect(derived?.rows, name).not.toEqual([]);
           expect(derived?.metadata.provenance, name).toBe("derived");
           checkedFormula = true;
-          if (card.visualization.options.trend === "off")
-            expect(data.legacyTrendDatasets, name).toBeUndefined();
         }
       }
     }
@@ -319,21 +311,21 @@ it("preserves all eleven migrated legacy Demo dashboards through the browser Wor
       checkedFormula,
       checkedTrend,
       checkedKpiHistory,
-      checkedLegacyTable,
+      checkedTrafficTable,
     }).toEqual({
       checkedKpi: true,
       checkedMap: true,
       checkedFormula: true,
       checkedTrend: true,
       checkedKpiHistory: true,
-      checkedLegacyTable: true,
+      checkedTrafficTable: true,
     });
   } finally {
     vi.useRealTimers();
   }
 }, 90_000);
 
-it("derives legacy A–F sparkline from real per-bucket goal data without changing its scalar or saved card", async () => {
+it("computes an A–F tile's history with its formula over real per-bucket goal data", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(nowMs);
   try {
@@ -342,44 +334,36 @@ it("derives legacy A–F sparkline from real per-bucket goal data without changi
     )!;
     const route = "/api/private/dashboards/" + fixture.id;
     const detail = await executeDemoBrowserQuery(route + "?configVersion=2");
-    const { dashboard } = detail.payload as {
-      dashboard: CanvasDashboardDetail;
-    };
-    const source = dashboard.config.cards.find(
-      (card) => card.transforms.length,
+    // The showcase tile hides its history; the same V1 tile with a
+    // sparkline converts with a history read by the same formula.
+    const v1 = structuredClone(fixture.config);
+    const tile = v1.cards.find((item) =>
+      Object.values(item.slots).some(
+        (slot) => slot.type?.definitionId === "calculated",
+      ),
     )!;
-    if (source.visualization.mode !== "preset")
-      throw new Error("expected migrated metric");
-    const card = {
-      ...source,
-      visualization: {
-        ...source.visualization,
-        options: { ...source.visualization.options, trend: "sparkline" },
-      },
-    };
+    tile.visualization.options.trend = "sparkline";
+    const config = migrateDashboardConfigV1(v1);
+    const card = config.cards.find(({ id }) => id === tile.id)!;
+    if (card.visualization.mode !== "preset")
+      throw new Error("expected converted metric");
+    const formula = card.transforms.find(({ id }) => id.endsWith("-trend"))!;
+    expect(card.visualization.bindings.trend).toEqual([
+      { datasetId: formula.id, fieldId: "value" },
+    ]);
     const params = new URLSearchParams({ view: "data", cardId: card.id });
-    const savedParams = new URLSearchParams(params);
-    savedParams.set("timeRange", JSON.stringify(timeRange));
-    const saved = await executeDemoBrowserQuery(route + "?" + savedParams);
-    const draft = await executeDemoBrowserQuery(route + "?" + params, "POST", {
-      config: {
-        ...dashboard.config,
-        cards: dashboard.config.cards.map((item) =>
-          item.id === card.id ? card : item,
-        ),
-      },
+    const read = await executeDemoBrowserQuery(route + "?" + params, "POST", {
+      config,
       timeRange,
     });
-    expect(draft.status).toBe(200);
-    const { data } = draft.payload as { data: CanvasCardRead };
-    const { data: original } = saved.payload as { data: CanvasCardRead };
-    expect(data.datasets).toEqual(original.datasets);
+    expect(read.status).toBe(200);
+    const { data } = read.payload as { data: CanvasCardRead };
     expect(data.queriesExecuted).toBeLessThanOrEqual(8);
-    const outputs = data.legacyTrendDatasets ?? [];
-    const formula = card.transforms[0]!;
-    const history = outputs.find((dataset) => dataset.id === formula.id)!;
-    const first = outputs.find((dataset) => dataset.id === formula.inputs[0])!;
-    const second = outputs.find((dataset) => dataset.id === formula.inputs[1])!;
+    const find = (id: string | undefined) =>
+      data.datasets.find((dataset) => dataset.id === id)!;
+    const history = find(formula.id);
+    const first = find(formula.inputs[0]);
+    const second = find(formula.inputs[1]);
     expect(history.rows.length).toBeGreaterThan(1);
     expect(history.rows.some((row) => row.values.value?.kind === "value")).toBe(
       true,

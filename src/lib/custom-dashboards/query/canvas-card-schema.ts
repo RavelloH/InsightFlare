@@ -61,10 +61,7 @@ const STATIC_METADATA: DatasetMetadata = {
   provenance: "derived",
 };
 
-function queryColumns(
-  query: DashboardQueryV2,
-  legacyTable: boolean,
-): {
+function queryColumns(query: DashboardQueryV2): {
   readonly kind: "table" | "funnel" | "cohort";
   readonly columns: DatasetColumn[];
   readonly grain?: string;
@@ -94,7 +91,6 @@ function queryColumns(
   const columns = fixedDatasetColumns(query.definitionId, query.shape, {
     dimension,
     sitePartition: dimension === "site",
-    legacyTable,
   });
   return {
     kind:
@@ -139,17 +135,13 @@ const errorOf = (
 
 /** Schemas of every query and transform output, in card order. */
 export function inferCanvasCardSchema(
-  card: Pick<DashboardCardV2, "queries" | "transforms" | "legacy">,
-  options: { readonly privateDashboard?: boolean } = {},
+  card: Pick<DashboardCardV2, "queries" | "transforms">,
 ): Map<string, CanvasDatasetSchema> {
-  // Migrated V1 tables read their extra counts on private dashboards only.
-  const legacyTable =
-    (options.privateDashboard ?? true) && card.legacy?.type === "table";
   const schemas = new Map<string, CanvasDatasetSchema>();
   const tables = new Map<string, DatasetTable>();
   for (const [index, query] of card.queries.entries()) {
     try {
-      const { kind, columns, grain } = queryColumns(query, legacyTable);
+      const { kind, columns, grain } = queryColumns(query);
       schemas.set(query.id, {
         status: "known",
         id: query.id,

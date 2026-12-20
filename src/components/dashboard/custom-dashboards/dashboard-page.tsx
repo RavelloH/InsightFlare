@@ -101,7 +101,6 @@ import {
   freshCanvasCopy,
   moveCanvasCard,
   planCanvasCopy,
-  projectLegacyCanvasCard,
   putCanvasCard,
   removeCanvasCard,
   resetCanvasLayout,
@@ -145,13 +144,12 @@ import { cn } from "@/lib/utils";
 import { DashboardAutoRefreshControl } from "./auto-refresh-control";
 import {
   activeDashboardRefreshQueries,
-  DashboardRefreshContext,
   refetchUnchangedDashboardQueries,
   refreshSelection,
   type RefreshSnapshot,
 } from "./auto-refresh-state";
 import { CanvasCard, useCanvasCardSelection } from "./canvas-card";
-import { legacyCanvasDefaultTitle } from "./canvas-card-heading";
+import { canvasDefaultTitle } from "./canvas-card-heading";
 import { canvasChartLabel, canvasCopy } from "./canvas-editor-copy";
 import {
   type CanvasExpandTrigger,
@@ -162,23 +160,19 @@ import { canvasPresetHeaderGlyph } from "./canvas-preset-glyph";
 import { dashboardCanvasReadHost } from "./canvas-read-host";
 import { filterFromCanvasMark } from "./canvas-selection-client";
 import { scheduleCardRead, siteGoalsQueryOptions } from "./card-data";
-import { CardChromeProvider, CardShell } from "./card-shell";
+import { CardChromeProvider } from "./card-shell";
 import { DashboardGrid } from "./dashboard-grid";
 import { HoverHint } from "./hover-hint";
-import { MetricCard } from "./metric-card";
-import { MetricListCard } from "./metric-list-card";
 import { DashboardReadTransportProvider } from "./read-transport";
 import {
   DashboardSettingsFields,
   type DashboardSettingsForm,
 } from "./settings-fields";
 import {
-  bindingSourcesInScope,
   type CatalogTeam,
   type SourceCatalog,
   useSourceCatalog,
 } from "./source-catalog";
-import { headerIcon } from "./visualization-icons";
 
 const CanvasEditorDialog = lazy(() =>
   import("./canvas-editor-dialog").then(({ CanvasEditorDialog }) => ({
@@ -217,14 +211,14 @@ function errorToast(messages: AppMessages, error: unknown) {
   return toast.error(copy.saveFailed);
 }
 
+/** The card's chart glyph, the same one the chart list shows. */
 function canvasHeaderIcon(card: DashboardCardV2) {
-  if (card.legacy) return headerIcon(card.legacy.type);
   const id =
     card.visualization.mode === "preset"
       ? card.visualization.presetId
       : card.visualization.presetHint;
   if (id === "metric" || id === "metric-list" || id === "text") return null;
-  return id ? canvasPresetHeaderGlyph(id) : RiBarChartBoxLine;
+  return (id && canvasPresetHeaderGlyph(id)) || RiBarChartBoxLine;
 }
 
 function EditableCard({
@@ -257,6 +251,7 @@ function EditableCard({
   const index = order.indexOf(card.id);
   const [over, setOver] = useState(false);
   const [lifted, setLifted] = useState(false);
+  const editAfterMenu = useRef(false);
   return (
     <div
       className={cn(
@@ -307,8 +302,22 @@ function EditableCard({
                     <RiMoreLine />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={onEdit}>
+                <DropdownMenuContent
+                  align="end"
+                  onCloseAutoFocus={(event) => {
+                    // The editor opens once the menu has closed; opened
+                    // sooner, the menu takes focus back and closes it.
+                    if (!editAfterMenu.current) return;
+                    editAfterMenu.current = false;
+                    event.preventDefault();
+                    onEdit();
+                  }}
+                >
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      editAfterMenu.current = true;
+                    }}
+                  >
                     <RiEditLine />
                     {copy.cardActions.edit}
                   </DropdownMenuItem>
@@ -569,7 +578,6 @@ function DashboardBody({
     [config.cards],
   );
   const canvasSelection = useCanvasCardSelection();
-  const showComparison = canvasSelection.reference !== undefined;
   const canvasHost = useMemo(
     () => dashboardCanvasReadHost(userId, dashboard.id, dashboard.revision),
     [userId, dashboard.id, dashboard.revision],
@@ -578,68 +586,7 @@ function DashboardBody({
     () => new Map(dashboard.config.cards.map((card) => [card.id, card])),
     [dashboard.config.cards],
   );
-  const legacyCards = useMemo(
-    () =>
-      new Map(
-        config.cards.map((card) => [card.id, projectLegacyCanvasCard(card)]),
-      ),
-    [config.cards],
-  );
   const renderCard = (card: DashboardCardV2, size: CardSize, focus = false) => {
-    const legacy = legacyCards.get(card.id);
-    const legacyValue = legacy?.slots.value;
-    const liveBinding = legacyValue?.bindings[0];
-    const isLiveMetric = Boolean(
-      legacy?.visualization.type === "metric" &&
-      legacyValue?.type?.definitionId === "realtime.active-visitors" &&
-      liveBinding?.source.type === "site",
-    );
-    const isLiveList =
-      legacy?.visualization.type === "metric-list" &&
-      Object.values(legacy.slots).some(
-        (slot) =>
-          slot.type?.definitionId === "realtime.active-visitors" &&
-          slot.bindings.some((binding) => binding.source.type === "site"),
-      );
-    const liveStatus = catalog.scopeTeamId
-      ? catalog.loading
-        ? "loading"
-        : isLiveMetric &&
-            liveBinding &&
-            legacyValue &&
-            !bindingSourcesInScope(liveBinding, legacyValue, catalog)
-          ? "unavailable"
-          : null
-      : null;
-    const livePresentation =
-      legacy && (isLiveMetric || isLiveList) ? (
-        liveStatus ? (
-          <CardShell
-            title={legacy.title}
-            status={liveStatus}
-            messages={messages}
-          >
-            {null}
-          </CardShell>
-        ) : isLiveMetric ? (
-          <MetricCard
-            card={legacy}
-            size={focus ? "bigCube" : size}
-            locale={locale}
-            messages={messages}
-            showComparison={showComparison}
-          />
-        ) : (
-          <MetricListCard
-            card={legacy}
-            size={focus ? "bigCube" : size}
-            locale={locale}
-            messages={messages}
-            showComparison={showComparison}
-            catalog={catalog}
-          />
-        )
-      ) : undefined;
     return (
       <CanvasCard
         card={card}
@@ -648,7 +595,6 @@ function DashboardBody({
         messages={messages}
         host={canvasHost}
         selection={canvasSelection}
-        livePresentation={livePresentation}
         sourceLabel={catalog.label}
         onSelect={(mark, datasets) => {
           const scoped = filterFromCanvasMark(
@@ -1378,11 +1324,7 @@ function DashboardBody({
           <ResponsiveDialogHeader>
             <ResponsiveDialogTitle icon={RiFullscreenLine}>
               {expanded?.card.title ||
-                (expanded &&
-                  legacyCanvasDefaultTitle(
-                    legacyCards.get(expanded.card.id),
-                    messages,
-                  )) ||
+                (expanded && canvasDefaultTitle(expanded.card, messages)) ||
                 (expanded?.card.visualization.mode === "preset"
                   ? canvasChartLabel(
                       expanded.card.visualization.presetId,
@@ -1588,11 +1530,7 @@ function DashboardBody({
       </AlertDialog>
     </div>
   );
-  return (
-    <DashboardRefreshContext.Provider value={activeRefreshSnapshot}>
-      {content}
-    </DashboardRefreshContext.Provider>
-  );
+  return content;
 }
 
 export function CustomDashboardPage({

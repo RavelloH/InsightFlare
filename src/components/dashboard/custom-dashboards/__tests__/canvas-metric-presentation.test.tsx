@@ -74,142 +74,86 @@ function visual(style?: Record<string, unknown>): VisualizationV2 {
 const cell = (value: Parameters<typeof datasetValue>[0]): DatasetValue =>
   datasetValue(value);
 
-describe("V1 metric presentation helpers", () => {
-  it("humanises V1 definitions and canvas units, deferring to explicit settings", () => {
+describe("metric presentation helpers", () => {
+  it("humanises definitions and canvas units, deferring to explicit settings", () => {
     const avg = field(column("ms", "traffic.avg-duration"));
-    expect(canvasMetricText(cell(92990), "en", avg, visual(), true)).toBe(
+    expect(canvasMetricText(cell(92990), "en", avg, visual())).toBe(
       durationFormat("en", 92990),
     );
     const vps = field(column("decimal", "traffic.views-per-session"));
     const definition = dataDefinition("traffic.views-per-session");
     expect(definition).toBeDefined();
-    expect(canvasMetricText(cell(1.668), "en", vps, visual(), true)).toBe(
+    expect(canvasMetricText(cell(1.668), "en", vps, visual())).toBe(
       formatDefinitionValue("en", definition!, 1.668),
     );
-    // Non-legacy units: long durations and plain decimals only.
+    // Without a definition: long durations and plain decimals only.
     const ms = field(column("ms"));
-    expect(canvasMetricText(cell(1500), "en", ms, visual(), false)).toBe(
+    expect(canvasMetricText(cell(1500), "en", ms, visual())).toBe(
       durationFormat("en", 1500),
     );
-    expect(canvasMetricText(cell(500), "en", ms, visual(), false)).toBeNull();
+    expect(canvasMetricText(cell(500), "en", ms, visual())).toBeNull();
     expect(
-      canvasMetricText(
-        cell(1.23456),
-        "en",
-        field(column("decimal")),
-        visual(),
-        false,
-      ),
+      canvasMetricText(cell(1.23456), "en", field(column("decimal")), visual()),
     ).toBe("1.23");
     expect(
-      canvasMetricText(cell(12), "en", field(column("count")), visual(), false),
+      canvasMetricText(cell(12), "en", field(column("count")), visual()),
     ).toBeNull();
-    // Not a number, a display unit or a non-legacy explicit format: canvas.
-    expect(canvasMetricText(cell(null), "en", ms, visual(), false)).toBeNull();
+    // Not a number, a display unit or an explicit format: canvas.
+    expect(canvasMetricText(cell(null), "en", ms, visual())).toBeNull();
     expect(
-      canvasMetricText(
-        cell(1500),
-        "en",
-        ms,
-        visual({ displayUnit: "s" }),
-        false,
-      ),
+      canvasMetricText(cell(1500), "en", ms, visual({ displayUnit: "s" })),
     ).toBeNull();
     expect(
-      canvasMetricText(cell(1500), "en", ms, visual({ format: "full" }), false),
+      canvasMetricText(cell(1500), "en", ms, visual({ format: "full" })),
     ).toBeNull();
     expect(
-      canvasMetricText(cell(1500), "en", ms, visual({ decimals: 2 }), false),
+      canvasMetricText(cell(1500), "en", ms, visual({ decimals: 2 })),
     ).toBeNull();
     expect(
-      canvasMetricText(cell(1500), "en", ms, visual({ format: "auto" }), false),
+      canvasMetricText(cell(1500), "en", ms, visual({ format: "auto" })),
     ).toBe(durationFormat("en", 1500));
   });
 
-  it("formats V1 calculated metrics with the V1 calculated formatter", () => {
+  it("leaves explicitly formatted calculated metrics to the canvas formatter", () => {
     const calc = field(column("decimal", "calculated"));
-    expect(
-      canvasMetricText(
-        cell(0.125),
-        "en",
-        calc,
-        visual({ format: "percent" }),
-        true,
-      ),
-    ).toBe("12.5%");
-    expect(
-      canvasMetricText(
-        cell(0.125),
-        "en",
-        calc,
-        visual({ format: "percent", decimals: 0 }),
-        true,
-      ),
-    ).toBe("13%");
-    expect(
-      canvasMetricText(
-        cell(65000),
-        "en",
-        calc,
-        visual({ format: "duration" }),
-        true,
-      ),
-    ).toBe(durationFormat("en", 65000));
-    expect(
-      canvasMetricText(
-        cell(3.14159),
-        "en",
-        calc,
-        visual({ format: "decimal", decimals: 2 }),
-        true,
-      ),
-    ).toBe("3.14");
-    expect(
-      canvasMetricText(
-        cell(12.6),
-        "en",
-        calc,
-        visual({ format: "integer" }),
-        true,
-      ),
-    ).toBe("13");
-    expect(
-      canvasMetricText(
-        cell(12.6),
-        "en",
-        calc,
-        visual({ format: "compact" }),
-        true,
-      ),
-    ).toBeNull();
+    for (const style of [
+      { format: "percent" },
+      { format: "percent", decimals: 0 },
+      { format: "duration" },
+      { format: "decimal", decimals: 2 },
+      { format: "integer" },
+      { format: "compact" },
+    ])
+      expect(
+        canvasMetricText(cell(0.125), "en", calc, visual(style)),
+      ).toBeNull();
   });
 
   it("falls back to the canvas formatter for display text", () => {
     const count = field({ ...column("count"), type: "integer" });
-    expect(canvasMetricDisplay(cell(1234), "en", count, visual(), false)).toBe(
+    expect(canvasMetricDisplay(cell(1234), "en", count, visual())).toBe(
       "1,234",
     );
   });
 
-  it("maps overrides and V1 definition polarity", () => {
+  it("maps overrides and definition polarity", () => {
     const bounce = field(column("ratio", "traffic.bounce-rate"));
-    expect(canvasMetricPolarity(bounce, visual(), true)).toBe("lower-better");
-    expect(canvasMetricPolarity(bounce, visual(), false)).toBe("neutral");
+    expect(canvasMetricPolarity(bounce, visual())).toBe("lower-better");
     expect(
-      canvasMetricPolarity(bounce, visual({ polarity: "positive-up" }), false),
+      canvasMetricPolarity(bounce, visual({ polarity: "positive-up" })),
     ).toBe("higher-better");
     expect(
-      canvasMetricPolarity(bounce, visual({ polarity: "negative-up" }), false),
+      canvasMetricPolarity(bounce, visual({ polarity: "negative-up" })),
     ).toBe("lower-better");
+    expect(canvasMetricPolarity(bounce, visual({ polarity: "neutral" }))).toBe(
+      "neutral",
+    );
     expect(
-      canvasMetricPolarity(bounce, visual({ polarity: "neutral" }), true),
-    ).toBe("neutral");
-    expect(
-      canvasMetricPolarity(field(column("count", "unknown")), visual(), true),
+      canvasMetricPolarity(field(column("count", "unknown")), visual()),
     ).toBe("neutral");
   });
 
-  it("draws the V1 change badge and reference bars", () => {
+  it("draws the change badge and reference bars", () => {
     expect(formatCanvasSignedChange(0.0321)).toBe("+3.2%");
     expect(formatCanvasSignedChange(-0.014)).toBe("-1.4%");
     expect(formatCanvasSignedChange(0)).toBe("0.0%");
@@ -244,7 +188,7 @@ describe("V1 metric presentation helpers", () => {
   });
 });
 
-describe("migrated V1 metric tiles", () => {
+describe("metric tiles", () => {
   const ref = (datasetId: string) => ({ datasetId, fieldId: "value" });
   const scalar = (
     id: string,
@@ -280,13 +224,7 @@ describe("migrated V1 metric tiles", () => {
       presetVersion: 1,
       bindings: { value: [ref("stat")] },
     });
-    const model = buildCanvasViewModel(
-      tile,
-      [current!],
-      [reference!],
-      "cube",
-      true,
-    );
+    const model = buildCanvasViewModel(tile, [current!], [reference!], "cube");
     expect(model.issues).toEqual([]);
     const html = renderToStaticMarkup(
       <CanvasBasicPlot
@@ -300,21 +238,28 @@ describe("migrated V1 metric tiles", () => {
     expect(html).toContain('data-canvas-change="positive"');
     expect(html).toContain("+16.2%");
     expect(html.match(/data-canvas-mark="reference-bar"/g)).toHaveLength(2);
-    expect(html).toContain(
-      messages.customDashboards.definitions["traffic.avg-duration"],
-    );
   });
 
-  it("rates migrated Web Vitals tiles like V1", () => {
-    const tile = presetVisualizationSchema.parse({
+  it("rates a tile against its threshold bands", () => {
+    // The bands a converted Web Vitals tile carries for LCP.
+    const role = (name: string) => ({ kind: "semanticRole", role: name });
+    const rated = presetVisualizationSchema.parse({
       mode: "preset",
       presetId: "metric",
       presetVersion: 1,
       bindings: { value: [ref("stat")] },
+      options: {
+        threshold: [
+          { value: 0, color: role("threshold-good") },
+          { value: 2500, color: role("threshold-warn") },
+          { value: 4000, color: role("threshold-bad") },
+        ],
+      },
     });
-    const draw = (definitionId: string, value: number) => {
+    const plain = { ...rated, options: {} };
+    const draw = (tile: typeof rated, definitionId: string, value: number) => {
       const [current] = scalar("stat", definitionId, value);
-      const model = buildCanvasViewModel(tile, [current!], [], "cube", true);
+      const model = buildCanvasViewModel(tile, [current!], [], "cube");
       expect(model.issues).toEqual([]);
       return renderToStaticMarkup(
         <CanvasBasicPlot
@@ -325,13 +270,16 @@ describe("migrated V1 metric tiles", () => {
         />,
       );
     };
-    const rated = draw("performance.lcp", 2592);
-    expect(rated).toContain('role="img"');
-    expect(rated).toContain("ml-auto self-center");
-    expect(draw("traffic.views", 2592)).not.toContain("ml-auto self-center");
+    const html = draw(rated, "performance.lcp", 2592);
+    expect(html).toContain('role="img"');
+    expect(html).toContain("ml-auto self-center");
+    // Without bands, the same figure is not rated.
+    expect(draw(plain, "performance.lcp", 2592)).not.toContain(
+      "ml-auto self-center",
+    );
   });
 
-  it("lists V1 metric rows with their source labels and small badges", () => {
+  it("lists metric rows with their series labels and small badges", () => {
     const [views, viewsBefore] = scalar("one", "traffic.views", 1200, 1000);
     const [bounce, bounceBefore] = scalar(
       "two",
@@ -350,7 +298,6 @@ describe("migrated V1 metric tiles", () => {
       [views!, bounce!],
       [viewsBefore!, bounceBefore!],
       "tall",
-      true,
     );
     expect(model.issues).toEqual([]);
     const html = renderToStaticMarkup(
@@ -359,14 +306,14 @@ describe("migrated V1 metric tiles", () => {
         size="tall"
         locale="en"
         messages={messages}
-        legacySourceLabels={{ one: "Views", two: "Bounce" }}
+        seriesLabels={{ one: "Views", two: "Bounce" }}
       />,
     );
     expect(html).toContain("Views");
     expect(html).toContain("Bounce");
     expect(html).toContain("1,200");
     expect(html).toContain("40.0%");
-    // Fewer bounces read as good news, like the V1 list.
+    // Fewer bounces read as good news.
     expect(html.match(/data-canvas-change="positive"/g)).toHaveLength(2);
     expect(html).toContain("text-[11px]");
     expect(html).toContain("text-lg");

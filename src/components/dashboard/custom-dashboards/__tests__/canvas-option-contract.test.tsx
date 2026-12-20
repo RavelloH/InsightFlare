@@ -77,11 +77,8 @@ const PLOTS: Partial<Record<RenderFamily, ComponentType<CanvasPlotProps>>> = {
   radial: CanvasBasicPlot,
   table: CanvasBasicPlot,
 };
-/** V1-only (set by the migration) or edited elsewhere (the text card). */
-const NOT_STYLE: ReadonlySet<CanvasOptionKey> = new Set([
-  "legacyPalette",
-  "text",
-]);
+/** Edited elsewhere (the text card). */
+const NOT_STYLE: ReadonlySet<CanvasOptionKey> = new Set(["text"]);
 const TRIALS: Record<string, readonly unknown[]> = {
   trend: ["off", "sparkline", "area"],
   orientation: ["horizontal", "vertical"],

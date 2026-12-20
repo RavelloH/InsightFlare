@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  legacyCanvasDefaultTitle,
-  legacyCanvasSourceLabels,
+  canvasDefaultTitle,
+  canvasSeriesLabels,
 } from "@/components/dashboard/custom-dashboards/canvas-card-heading";
 import { CanvasBasicPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-basic";
 import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
@@ -25,18 +25,26 @@ const visualizations = labels.visualizations as Readonly<
   Record<string, string>
 >;
 
-function archivedCard(
+const SHAPES: Partial<Record<VisualizationType, [string, string]>> = {
+  metric: ["scalar", "traffic.views"],
+  "time-series": ["time-series", "traffic.views"],
+  "geo-map": ["geo-series", "traffic.views"],
+  heatmap: ["matrix", "traffic.views"],
+  funnel: ["ordered-steps", "funnel.steps"],
+  retention: ["cohort-matrix", "retention.cohorts"],
+};
+
+/** A V1 dashboard of one card, read through the V1 schema. */
+function v1Dashboard(
   type: VisualizationType,
   slot?: string,
   dimension?: string,
   title = "",
 ) {
-  const shape =
-    type === "metric"
-      ? "scalar"
-      : type === "time-series"
-        ? "time-series"
-        : "category-series";
+  const [shape, definitionId] = SHAPES[type] ?? [
+    "category-series",
+    "traffic.views",
+  ];
   return dashboardConfigSchema.parse({
     defaults: {},
     layout: { baseColumns: 6, items: [{ cardId: "archived", size: "cube" }] },
@@ -49,7 +57,7 @@ function archivedCard(
           ? {
               [slot]: {
                 type: {
-                  definitionId: "traffic.views",
+                  definitionId,
                   shape,
                   semanticParams: dimension === undefined ? {} : { dimension },
                 },
@@ -74,7 +82,11 @@ function archivedCard(
   });
 }
 
-describe("Canvas migrated heading defaults", () => {
+function converted(...args: Parameters<typeof v1Dashboard>) {
+  return migrateDashboardConfigV1(v1Dashboard(...args)).cards[0]!;
+}
+
+describe("Canvas default titles", () => {
   it.each([
     ["metric", "value", undefined, definitions["traffic.views"]],
     ["time-series", "series", undefined, definitions["traffic.views"]],
@@ -89,62 +101,39 @@ describe("Canvas migrated heading defaults", () => {
       dimensions["client.deviceType"],
     ],
     ["radar", "axes", "geo.region", dimensions["geo.region"]],
-    ["geo-map", undefined, undefined, dimensions["geo.country"]],
-    ["heatmap", undefined, undefined, labels.card.activeHours],
-    ["funnel", undefined, undefined, ""],
-    ["retention", undefined, undefined, visualizations.retention],
+    ["geo-map", "geo", undefined, dimensions["geo.country"]],
+    ["heatmap", "cells", undefined, labels.card.activeHours],
+    ["funnel", "steps", undefined, ""],
+    ["retention", "cohorts", undefined, visualizations.retention],
     ["text", undefined, undefined, ""],
   ] as const)(
-    "recovers %s heading in the viewer's locale",
+    "names a converted %s card in the viewer's locale",
     (type, slot, dimension, expected) => {
       expect(
-        legacyCanvasDefaultTitle(
-          archivedCard(type, slot, dimension).cards[0],
-          messages,
-        ),
+        canvasDefaultTitle(converted(type, slot, dimension), messages),
       ).toBe(expected);
     },
   );
 
-  it("preserves explicit titles, and falls back to the localized measure when dimension is undeclared", () => {
+  it("keeps explicit titles, and falls back to the measure or the raw dimension", () => {
     expect(
-      legacyCanvasDefaultTitle(
-        archivedCard("table", "data", "geo.country", "Pinned name").cards[0],
+      canvasDefaultTitle(
+        converted("table", "data", "geo.country", "Pinned name"),
         messages,
       ),
     ).toBe("Pinned name");
+    expect(canvasDefaultTitle(converted("ranking", "items"), messages)).toBe(
+      definitions["traffic.views"],
+    );
     expect(
-      legacyCanvasDefaultTitle(
-        archivedCard("ranking", "items").cards[0],
-        messages,
-      ),
-    ).toBe(definitions["traffic.views"]);
-    expect(legacyCanvasDefaultTitle(undefined, messages)).toBe("");
-    expect(
-      legacyCanvasDefaultTitle(
-        archivedCard("table", "data", "untranslated.dimension").cards[0],
+      canvasDefaultTitle(
+        converted("table", "data", "untranslated.dimension"),
         messages,
       ),
     ).toBe("untranslated.dimension");
   });
 
-  it("takes funnel and goal titles only from an exact current binding, and lets explicit titles win", () => {
-    const cardOf = (
-      type: "funnel" | "metric" | "time-series",
-      slot: string,
-      definitionId: string,
-    ) => {
-      const original = archivedCard(type, slot).cards[0]!;
-      return {
-        ...original,
-        slots: {
-          [slot]: {
-            ...original.slots[slot]!,
-            type: { ...original.slots[slot]!.type!, definitionId },
-          },
-        },
-      };
-    };
+  it("takes funnel and goal names only from the fixed read of the bound query", () => {
     const label = (
       id: string,
       kind: "goal" | "funnel",
@@ -163,46 +152,52 @@ describe("Canvas migrated heading defaults", () => {
         fixedResourceLabel: { kind, name },
       },
     });
-    const funnel = cardOf("funnel", "steps", "funnel.steps");
+    const funnel = converted("funnel", "steps");
     const current = label("east", "funnel", "Signup activation");
     const unbound = label("west", "funnel", "Other funnel");
-    expect(legacyCanvasDefaultTitle(funnel, messages, [unbound, current])).toBe(
+    expect(canvasDefaultTitle(funnel, messages, [unbound, current])).toBe(
       "Signup activation",
     );
     expect(
-      legacyCanvasDefaultTitle(funnel, messages, [
+      canvasDefaultTitle(funnel, messages, [
         unbound,
         label("east", "goal", "Wrong kind"),
       ]),
     ).toBe("");
     expect(
-      legacyCanvasDefaultTitle({ ...funnel, title: "Pinned" }, messages, [
-        current,
-      ]),
+      canvasDefaultTitle({ ...funnel, title: "Pinned" }, messages, [current]),
     ).toBe("Pinned");
     for (const [type, slot] of [
       ["metric", "value"],
       ["time-series", "series"],
     ] as const) {
-      const goal = cardOf(type, slot, "goal.converted");
+      const card = converted(type, slot);
+      const goal = {
+        ...card,
+        queries: card.queries.map((query) =>
+          query.kind === "fixed"
+            ? { ...query, definitionId: "goal.converted" }
+            : query,
+        ),
+      };
       expect(
-        legacyCanvasDefaultTitle(goal, messages, [
-          label("east", "goal", "Checkout"),
-        ]),
-      ).toBe(definitions["goal.converted"] + " \u00b7 Checkout");
+        canvasDefaultTitle(goal, messages, [label("east", "goal", "Checkout")]),
+      ).toBe(definitions["goal.converted"] + " · Checkout");
       expect(
-        legacyCanvasDefaultTitle(goal, messages, [
+        canvasDefaultTitle(goal, messages, [
           label("east", "goal", "Not a fixed fact", "event"),
         ]),
       ).toBe(definitions["goal.converted"]);
-      expect(legacyCanvasDefaultTitle(goal, messages)).toBe(
+      expect(canvasDefaultTitle(goal, messages)).toBe(
         definitions["goal.converted"],
       );
     }
   });
+});
 
-  it("renders localized migrated metric-list rows instead of raw value fields, honoring aliases and authorized goal names", () => {
-    const fixture = archivedCard("metric-list", "metric-1");
+describe("Canvas series labels", () => {
+  it("names metric-list rows by figure and source, with saved labels winning", () => {
+    const fixture = v1Dashboard("metric-list", "metric-1");
     const first = fixture.cards[0]!;
     const slot = first.slots["metric-1"]!;
     const rows = [
@@ -240,8 +235,7 @@ describe("Canvas migrated heading defaults", () => {
         },
       ],
     });
-    const original = config.cards[0]!;
-    const migrated = migrateDashboardConfigV1(config).cards[0]!;
+    const card = migrateDashboardConfigV1(config).cards[0]!;
     const datasets: TypedDataset[] = rows.map(({ id }, index) => ({
       id,
       kind: "table",
@@ -276,28 +270,13 @@ describe("Canvas migrated heading defaults", () => {
     }));
     const label = (source: DataSource) =>
       source.type === "site" ? source.siteId : "";
-    const projected = legacyCanvasSourceLabels(migrated, original, label, {
-      messages,
-      datasets,
+    const names = canvasSeriesLabels(card, label, messages, datasets);
+    expect(names).toEqual({
+      traffic: definitions["traffic.views"] + " · north",
+      goal: definitions["goal.converted"] + " · Checkout · north",
+      alias: "Pinned KPI",
     });
-    expect(projected).toEqual({
-      traffic: definitions["traffic.views"] + " \u00b7 north",
-      goal: definitions["goal.converted"] + " \u00b7 Checkout \u00b7 north",
-      alias: "Pinned KPI \u00b7 south",
-    });
-    expect(
-      legacyCanvasSourceLabels(migrated, undefined, label, {
-        messages,
-        datasets,
-      }),
-    ).toBeUndefined();
-    const model = buildCanvasViewModel(
-      migrated.visualization,
-      datasets,
-      [],
-      "fat",
-      true,
-    );
+    const model = buildCanvasViewModel(card.visualization, datasets, [], "fat");
     const html = renderToStaticMarkup(
       createElement(CanvasBasicPlot, {
         model,
@@ -305,46 +284,40 @@ describe("Canvas migrated heading defaults", () => {
         locale: "zh",
         size: "fat",
         density: "standard",
-        legacySourceLabels: projected,
+        seriesLabels: names,
       }),
     );
-    expect(html).toContain(projected!.traffic);
-    expect(html).toContain(projected!.goal);
-    expect(html).toContain(projected!.alias);
+    expect(html).toContain(names!.traffic);
+    expect(html).toContain(names!.goal);
+    expect(html).toContain(names!.alias);
     expect(html).not.toContain('title="value"');
     expect(html).not.toContain("Hidden behind alias");
   });
 
   it.each(["time-series", "category-bar"] as const)(
-    "uses saved %s names before asking the current authorized catalog",
+    "names %s series of one figure by source",
     (type) => {
-      const original = archivedCard(
+      const card = converted(
         type,
         "series",
         type === "category-bar" ? "page.path" : undefined,
       );
-      const migrated = migrateDashboardConfigV1(original).cards[0]!;
       const label = vi.fn(() => "Current catalog name");
-      expect(
-        legacyCanvasSourceLabels(migrated, original.cards[0], label),
-      ).toEqual({
+      expect(canvasSeriesLabels(card, label, messages)).toEqual({
         east: "Saved site alias",
         west: "Current catalog name",
       });
-      expect(label).toHaveBeenCalledExactlyOnceWith({
+      expect(label).toHaveBeenCalledWith({
         type: "site",
         siteId: "west-site",
       });
+      // Without source names, unlabelled series fall back to the figure.
+      expect(canvasSeriesLabels(card, undefined, messages)).toEqual({
+        east: "Saved site alias",
+        west: definitions["traffic.views"],
+      });
       expect(
-        legacyCanvasSourceLabels(migrated, original.cards[0], undefined),
-      ).toBeUndefined();
-      expect(legacyCanvasSourceLabels(migrated, null, label)).toBeUndefined();
-      expect(
-        legacyCanvasSourceLabels(
-          migrated,
-          archivedCard("table").cards[0],
-          label,
-        ),
+        canvasSeriesLabels(converted("table"), label, messages),
       ).toBeUndefined();
     },
   );

@@ -97,7 +97,7 @@ describe("project-scoped Canvas config harness", () => {
     });
   });
 
-  it("rejects a dashboard legacy envelope before authorizing the project host", async () => {
+  it("rejects a retired V1 archive as an unknown field before authorizing the project host", async () => {
     const config = projectConfig();
     const gate = vi.fn(async () => ["user"]);
     for (const slots of [
@@ -127,7 +127,7 @@ describe("project-scoped Canvas config harness", () => {
         ),
       ).toEqual({
         ok: false,
-        issues: [{ path: ["cards", 0, "legacy"], code: "host_denied" }],
+        issues: [{ path: ["cards", 0], code: "invalid_config" }],
       });
     }
     expect(gate).not.toHaveBeenCalled();
