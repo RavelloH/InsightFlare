@@ -75,6 +75,28 @@ describe("opt-in form and clipboard observations", () => {
       t.win.close();
     }
   });
+  it("preserves one form lifecycle when an application replaces a field without replacing its form", async () => {
+    const t = setup();
+    try {
+      const { form, field } = page(t);
+      dispatch(t, field, "input");
+      field.remove();
+      const replacing = t.doc.createElement("input");
+      form.appendChild(replacing);
+      dispatch(t, replacing, "input");
+      const finish = t.api().beginFormAttempt(form);
+      expect(finish("success")).toBe(true);
+      const rows = await t.records();
+      expect(rows.map((r) => r.name)).toEqual([
+        "#form_start",
+        "#form_submit",
+        "#form_submit",
+      ]);
+      expect(rows[1].properties.durationMs).toEqual(expect.any(Number));
+    } finally {
+      t.win.close();
+    }
+  });
   it("does not manufacture starts or native result and invalidates results after revocation and navigation", async () => {
     const t = setup();
     try {
@@ -184,6 +206,21 @@ describe("opt-in form and clipboard observations", () => {
       expect((await t.records()).length).toBe(21);
     } finally {
       t.win.close();
+    }
+  });
+  it("prunes sibling-only code and never consumes other plugin rules", () => {
+    const form = load(["formInteraction"], { config }),
+      copy = load(["clipboard"], { config });
+    try {
+      expect(form.code).not.toMatch(
+        /beginCopy|data-insightflare-copy|contenteditable|snippet/,
+      );
+      expect(copy.code).not.toMatch(
+        /beginFormAttempt|data-insightflare-form|registration|#form_start/,
+      );
+    } finally {
+      form.win.close();
+      copy.win.close();
     }
   });
   it("only includes optional fragments and labels when selected", () => {

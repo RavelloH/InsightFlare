@@ -18,16 +18,16 @@
  * ordinary meaning; they are never converted into system facts.
  */
 
-import { WEBMCP_EVENT_NAME, WEBMCP_EVENT_ID, webMcpProperties } from "./webmcp";
-import { FORM_COPY_EVENTS } from "./form-copy-observations";
 import { isRevenueCurrency } from "./currencies";
+import { elementDefinitions } from "./element-observations";
 import {
   FILE_DOWNLOAD_ID,
   FILE_DOWNLOAD_NAME,
   fileDownloadProperties,
 } from "./file-download";
-import { elementDefinitions } from "./element-observations";
+import { FORM_COPY_EVENTS } from "./form-copy-observations";
 import { isLosslessSafeIntegerToken } from "./strict-json";
+import { WEBMCP_EVENT_ID, WEBMCP_EVENT_NAME, webMcpProperties } from "./webmcp";
 
 export type EventNamespace = "custom" | "observation" | "business";
 export type SystemEventKind = Exclude<EventNamespace, "custom">;
@@ -162,7 +162,6 @@ function outboundProperties(properties: Record<string, unknown>): boolean {
 }
 
 export const SYSTEM_EVENTS = [
-  ...FORM_COPY_EVENTS,
   {
     name: WEBMCP_EVENT_NAME,
     id: WEBMCP_EVENT_ID,
@@ -196,6 +195,7 @@ export const SYSTEM_EVENTS = [
     validate: notFoundProperties,
   },
   ...elementDefinitions,
+  ...FORM_COPY_EVENTS,
   {
     name: "@purchase",
     id: -1,

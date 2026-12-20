@@ -12,6 +12,10 @@ import {
 } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
 import type { SiteTrackingConfig } from "@/lib/site-settings";
+import {
+  DEFAULT_TRACKER_FEATURE_SETTINGS,
+  type TrackerFeatureSettings,
+} from "@/lib/tracker-settings";
 
 vi.mock("@/lib/edge/sites/settings-store", async () => {
   const actual = await vi.importActual<typeof SiteSettingsStoreModule>(
@@ -403,6 +407,58 @@ describe("edge script endpoint", () => {
         "visitor",
       );
       expect(script).not.toContain("localStorage");
+    });
+
+    it("applies the same site privacy decision to every opt-in pathless fragment independently of 404", async () => {
+      const trackerFeatures: TrackerFeatureSettings = {
+        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+        fileDownloads: true,
+        webMcp: {
+          toolKeys: ["search_docs"],
+          recordErrors: false,
+          maxConcurrent: 2,
+          maxPerMinute: 3,
+        },
+        elementClick: { markers: [{ key: "plan_cta" }] },
+        elementImpression: {
+          markers: [{ key: "pricing" }],
+          threshold: 50,
+          minVisibleMs: 1000,
+          maxObserved: 10,
+        },
+        formInteraction: { rules: [{ key: "signup" }] },
+        clipboard: { rules: [{ key: "snippet" }] },
+      };
+      const optional = [
+        "fileDownloads",
+        "webMcp",
+        "elementClick",
+        "elementImpression",
+        "formInteraction",
+        "clipboard",
+      ];
+      for (const pathless of [true, false]) {
+        const { response, script } = await serve(
+          pathless
+            ? { trackerFeatures }
+            : {
+                trackerFeatures: {
+                  ...trackerFeatures,
+                  notFound: { configuredPaths: ["/404"] },
+                },
+                pathBlacklist: ["/private"],
+              },
+        );
+        expect(response.status).toBe(200);
+        const config = configOf(script);
+        const sdk = response.headers.get("x-insightflare-sdk");
+        for (const key of optional) {
+          expect(sdk?.includes(key)).toBe(pathless);
+          expect(Object.hasOwn(config, key)).toBe(pathless);
+        }
+        expect(config.notFound).toEqual(pathless ? undefined : ["/404"]);
+        expect(config).not.toHaveProperty("pathless404");
+      }
     });
 
     it("renews only through the existing script route, without stale caches", async () => {

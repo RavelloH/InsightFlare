@@ -1,4 +1,3 @@
-import { allowsFormCopyEvent } from "@/lib/form-copy-settings";
 import {
   BLOCKING_FIELD_IDS,
   type BlockingFieldId,
@@ -29,28 +28,29 @@ import type {
 import type { TrackerPayloadKind } from "@/lib/edge/types";
 import { jsonCloneRecord } from "@/lib/edge/utils";
 import {
+  ELEMENT_CLICK,
+  ELEMENT_IMPRESSION,
+  permitsElementObservation,
+} from "@/lib/events/element-observations";
+import {
   acceptsFileDownload,
   DEFAULT_FILE_DOWNLOADS,
   DOWNLOAD_WITHHELD_PATH,
   FILE_DOWNLOAD_NAME,
 } from "@/lib/events/file-download";
-import { WEBMCP_EVENT_NAME, type WebMcpConfig } from "@/lib/events/webmcp";
-import {
-  ELEMENT_CLICK,
-  ELEMENT_IMPRESSION,
-  permitsElementObservation,
-} from "@/lib/events/element-observations";
 import { NOT_FOUND_EVENT_NAME } from "@/lib/events/registry";
+import { WEBMCP_EVENT_NAME, type WebMcpConfig } from "@/lib/events/webmcp";
+import { allowsFormCopyEvent } from "@/lib/form-copy-settings";
 import { assertContentSize, BODY_SIZE_LIMITS } from "@/lib/form-helpers";
 import { jsonResponse } from "@/lib/response";
 import {
   normalizeSiteScriptSettings,
   type TrackingStrength,
 } from "@/lib/site-settings";
-import type { TrackerFeatureSettings } from "@/lib/tracker-settings";
 import {
   allowsPathless404,
   TRACKER_404_WITHHELD_PATH,
+  type TrackerFeatureSettings,
 } from "@/lib/tracker-settings";
 import type { FileDownloadConfig } from "@/tracker/next/config";
 const CORS_BASE_HEADERS = {
@@ -286,7 +286,7 @@ type CollectionPolicy = {
   readonly elementClick: TrackerFeatureSettings["elementClick"];
   readonly elementImpression: TrackerFeatureSettings["elementImpression"];
   readonly formCopyFeatures: Pick<
-    import("@/lib/tracker-settings").TrackerFeatureSettings,
+    TrackerFeatureSettings,
     "formInteraction" | "clipboard"
   >;
   readonly notFoundEnabled: boolean;

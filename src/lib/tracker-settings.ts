@@ -5,7 +5,6 @@
 // vitals stay governed by the existing `autoTrackOutboundLinks` and
 // `performanceSampleRate` settings, so there is a single source of truth.
 
-import { FORM_COPY_PLUGINS, validFormCopyConfig } from "./form-copy-settings";
 import type { ParsedBlockingRules } from "@/lib/blocking/contract";
 import {
   isElementClickConfig,
@@ -19,14 +18,16 @@ import { isWebMcpConfig, type WebMcpConfig } from "@/lib/events/webmcp";
 import type { SiteScriptSettings } from "@/lib/site-settings";
 import type {
   DeferredConfig,
-  FileDownloadConfig,
   ElementClickConfig,
   ElementImpressionConfig,
+  FileDownloadConfig,
   FormCopyConfig,
   QueueConfig,
   RuntimeConfig,
   TrackerFeature,
 } from "@/tracker/next/config";
+
+import { FORM_COPY_PLUGINS, validFormCopyConfig } from "./form-copy-settings";
 
 export const TRACKER_404_WITHHELD_PATH = "/__insightflare_path_withheld__";
 

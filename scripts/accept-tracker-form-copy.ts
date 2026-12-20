@@ -1,10 +1,12 @@
 /** One isolated page and the actual assembled SDK. Intercept traffic in browser;
  * never read or modify the host clipboard, deploy anything or access production. */
 import assert from "node:assert/strict";
+
 import { chromium } from "@playwright/test";
+
+import type { CollectRecordV1 } from "../src/lib/events/collect-batch-v1";
 import { assembleTracker } from "../src/tracker/next/assemble";
 import { TRACKER_FRAGMENTS } from "../src/tracker/next/fragments.generated";
-import type { CollectRecordV1 } from "../src/lib/events/collect-batch-v1";
 
 async function main() {
   const origin = "https://form-copy-fixture.test";

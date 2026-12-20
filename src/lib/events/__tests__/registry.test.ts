@@ -248,6 +248,9 @@ describe("system event registry", () => {
       ...[
         ["#element_click", -104],
         ["#element_impression", -105],
+        ["#form_start", -106],
+        ["#form_submit", -107],
+        ["#copy", -108],
       ].map(([name, id]) => ({
         name,
         id,

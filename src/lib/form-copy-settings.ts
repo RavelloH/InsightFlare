@@ -1,8 +1,9 @@
 import type { FormCopyConfig } from "@/tracker/next/config";
+
 import {
-  FORM_TYPES,
   COPY_TYPES,
   FORM_TRIGGERS,
+  FORM_TYPES,
   safeObservationKey,
 } from "./events/form-copy-observations";
 

@@ -21,10 +21,8 @@ import { Switch } from "@insightflare/ui/switch";
 import {
   RiBugLine,
   RiClipboardLine,
-  RiSurveyLine,
   RiCursorLine,
   RiDownloadLine,
-  RiTerminalBoxLine,
   RiExternalLinkLine,
   RiEyeLine,
   RiFileList3Line,
@@ -36,6 +34,8 @@ import {
   RiSave3Line,
   RiSpeedUpLine,
   RiStackLine,
+  RiSurveyLine,
+  RiTerminalBoxLine,
   RiTimeLine,
   RiTimerFlashLine,
   RiWindowLine,
@@ -171,8 +171,8 @@ const pluginExamples: Partial<
   },
   formInteraction: {
     source:
-      '<form data-insightflare-form="signup">…</form>\n// Pass the native submit Event in its handler, before awaiting the response.\nconst finish = insightflare.beginFormAttempt?.(form, event);\nfinish?.("success");',
-    language: "javascript",
+      '<form data-insightflare-form="signup">…</form>\n<script>\n// Inside your existing submit handler, before awaiting the result:\nconst finish = window.insightflare?.beginFormAttempt?.(form, event);\n// Only after the app confirms success:\nfinish?.("success");\n</script>',
+    language: "html",
   },
   clipboard: {
     source:
@@ -603,8 +603,9 @@ export function TrackerPlugins({
           : configured404Paths(downloadDraft[field]!),
       ]),
     ) as unknown as FileDownloadConfig;
-  const [ruleDraft, setRuleDraft] =
-    useState < (Partial<Record<"elementClick" | "elementImpression", string>>);
+  const [ruleDraft, setRuleDraft] = useState<
+    Partial<Record<"elementClick" | "elementImpression", string>>
+  >({});
   const [bindingDrafts, setBindingDrafts] = useState<
     Partial<Record<"formInteraction" | "clipboard", string>>
   >({});

@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { systemEventRegistry } from "../events/registry";
+
+import { systemEventRegistry } from "@/lib/events/registry";
 import {
   allowsFormCopyEvent,
   validFormCopyConfig,
-} from "../form-copy-settings";
+} from "@/lib/form-copy-settings";
 import {
-  isTrackerFeatureSettings,
   DEFAULT_TRACKER_FEATURE_SETTINGS,
-} from "../tracker-settings";
+  isTrackerFeatureSettings,
+} from "@/lib/tracker-settings";
 describe("browser-only form/copy registry and site allowlists", () => {
   it("freezes event identities and rejects unknown fields or claims of native success", () => {
     for (const [name, id] of [

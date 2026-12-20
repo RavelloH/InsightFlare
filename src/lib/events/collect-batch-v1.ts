@@ -9,7 +9,6 @@ import {
   NOT_FOUND_EVENT_NAME,
   resolveEventName,
 } from "./registry";
-
 import { WEBMCP_EVENT_NAME, WEBMCP_WITHHELD_PATH } from "./webmcp";
 
 export const COLLECT_BATCH_VERSION = 1 as const;

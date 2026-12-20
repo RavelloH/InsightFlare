@@ -78,11 +78,13 @@ export function bindInteraction(
   const epoch = S.epoch_,
     visit = S.visit_,
     href = location.href;
-  const permit = () =>
+  const sameView = () =>
     live(epoch) &&
     activeBinding(feature) &&
     visit === S.visit_ &&
-    href === location.href &&
+    href === location.href;
+  const permit = () =>
+    sameView() &&
     el!.isConnected &&
     target.isConnected &&
     target.ownerDocument === document &&
@@ -95,6 +97,7 @@ export function bindInteraction(
     (!exclude || !target.closest(exclude));
   return {
     el_: el,
+    sameView_: sameView,
     rule_: rule,
     permit_: permit,
     emit_: (

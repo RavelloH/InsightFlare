@@ -30,7 +30,13 @@ api.beginCopy = (element) => {
   if (!b || !b.el_.hasAttribute("data-insightflare-copy-app")) return;
   let used = false;
   return (outcome) => {
-    if (used || (outcome !== "confirmed" && outcome !== "intent")) return false;
+    if (
+      used ||
+      !b.permit_() ||
+      !b.el_.hasAttribute("data-insightflare-copy-app") ||
+      (outcome !== "confirmed" && outcome !== "intent")
+    )
+      return false;
     const emitted = b.emit_("#copy", {
       elementKey: b.rule_.key,
       contentType: b.rule_.type,

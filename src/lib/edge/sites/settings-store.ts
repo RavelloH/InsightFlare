@@ -235,12 +235,12 @@ export function previewSiteTrackingConfig(
     !Array.isArray(submittedFeatures)
   ) {
     const preserved = { ...submittedFeatures } as Record<string, unknown>;
-      for (const feature of [
-        "notFound",
-        "webMcp",
-        "elementClick",
-        "elementImpression",
-      ] as const) {
+    for (const feature of [
+      "notFound",
+      "webMcp",
+      "elementClick",
+      "elementImpression",
+    ] as const) {
       const previous = existing?.trackerFeatures?.[feature];
       if (previous !== undefined && !Object.hasOwn(submittedFeatures, feature))
         preserved[feature] = previous;

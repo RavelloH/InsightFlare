@@ -1,0 +1,109 @@
+import { act, type ReactNode, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, it, vi } from "vitest";
+
+import { getMessages } from "@/lib/i18n/messages";
+import {
+  DEFAULT_TRACKER_FEATURE_SETTINGS,
+  type TrackerFeatureSettings,
+} from "@/lib/tracker-settings";
+
+import { TrackerPlugins } from "./tracker-plugins";
+
+vi.mock("@insightflare/ui/auto-transition", () => ({
+  AutoTransition: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("@insightflare/ui/auto-resizer", () => ({
+  AutoResizer: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+describe("per-plugin form and copy settings", () => {
+  it("reveals localized configuration under its own card, keeps other plugin off, and rejects unsafe edits", async () => {
+    const copy = getMessages("en").siteSettings.plugins,
+      saving = vi.fn();
+    const initial: TrackerFeatureSettings = {
+      ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+      clipboard: { rules: [{ key: "snippet", type: "code" }] },
+    };
+    function Settings() {
+      const [value, onChange] = useState(initial);
+      return (
+        <TrackerPlugins
+          value={value}
+          saved={initial}
+          onChange={onChange}
+          outbound={false}
+          savedOutbound={false}
+          onOutboundChange={() => {}}
+          sampleRate={0}
+          savedSampleRate={0}
+          onSampleRateChange={() => {}}
+          trackingStrength="strong"
+          onSave={() => saving(value)}
+          unavailable={false}
+          locked={false}
+          saving={false}
+          ready
+          copy={copy}
+          loading={null}
+        />
+      );
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<Settings />));
+      const formCard = container.querySelector(
+          '[data-tracker-plugin="formInteraction"]',
+        )!,
+        copyCard = container.querySelector(
+          '[data-tracker-plugin="clipboard"]',
+        )!;
+      expect(formCard.querySelector("textarea")).toBeNull();
+      expect(copyCard.querySelector("textarea")?.value).toBe("snippet code");
+      expect(
+        Number(
+          copyCard
+            .querySelector("[data-plugin-bytes]")
+            ?.getAttribute("data-plugin-bytes"),
+        ),
+      ).toBeGreaterThan(0);
+      await act(async () => {
+        (
+          formCard.querySelector('[role="switch"]') as HTMLButtonElement
+        ).click();
+      });
+      const textarea = formCard.querySelector("textarea")!;
+      const edit = async (text: string) => {
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(
+            HTMLTextAreaElement.prototype,
+            "value",
+          )!.set!.call(textarea, text);
+          textarea.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+      };
+      await edit("signup signup body *");
+      expect(textarea.getAttribute("aria-invalid")).toBe("true");
+      const save = Array.from(container.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === copy.save,
+      )!;
+      expect(save.disabled).toBe(true);
+      await edit("signup signup #signup");
+      expect(textarea.getAttribute("aria-invalid")).toBe("false");
+      await act(async () => save.click());
+      expect(saving).toHaveBeenCalledWith({
+        ...initial,
+        formInteraction: {
+          rules: [{ key: "signup", type: "signup", selector: "#signup" }],
+        },
+      });
+      expect(copyCard.querySelector("textarea")?.value).toBe("snippet code");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+});

@@ -19,7 +19,8 @@ const bindForm = (target: EventTarget | null) =>
 type Binding = NonNullable<ReturnType<typeof bindInteraction>>;
 type State = {
   started_?: number;
-  permit_: () => boolean;
+  sameView_: () => boolean;
+  key_: string;
   result_?: FormAttemptResult;
 };
 let forms = new WeakMap<NamedNodeMap, State>();
@@ -31,8 +32,8 @@ function forgetForms() {
 S.modes_.push(forgetForms);
 function state(b: Binding) {
   let f = forms.get(b.el_.attributes);
-  if (!f || !f.permit_()) {
-    f = { permit_: b.permit_ };
+  if (!f || !f.sameView_() || f.key_ !== b.rule_.key) {
+    f = { sameView_: b.sameView_, key_: b.rule_.key };
     forms.set(b.el_.attributes, f);
   }
   return f;
