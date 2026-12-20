@@ -55,6 +55,16 @@ export function defaultConfig(features: readonly TrackerFeature[]) {
   return {
     ...BASE_CONFIG,
     ...(features.includes("vitals") ? { vitals: 100 } : {}),
+    ...(features.includes("fileDownloads")
+      ? {
+          fileDownloads: {
+            extensions: ["pdf", "zip"],
+            allowedPaths: [],
+            excludedPaths: [],
+            fileKeys: [],
+          },
+        }
+      : {}),
     ...(features.includes("notFound") ? { notFound: ["/missing"] } : {}),
     ...(features.includes("queue")
       ? { queue: { batch: 10, wait: 1000, retries: 2, max: 50 } }

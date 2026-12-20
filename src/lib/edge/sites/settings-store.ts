@@ -242,6 +242,17 @@ export function previewSiteTrackingConfig(
       notFound: previousNotFound,
     };
   }
+  const previousDownloads = existing?.trackerFeatures?.fileDownloads;
+  const updated = source.trackerFeatures;
+  if (
+    previousDownloads !== undefined &&
+    updated &&
+    typeof updated === "object" &&
+    !Array.isArray(updated) &&
+    !Object.hasOwn(updated, "fileDownloads")
+  ) {
+    source.trackerFeatures = { ...updated, fileDownloads: previousDownloads };
+  }
   if (input.blockingPatch !== undefined) {
     source = applyBlockingRulesPatch(source, input.blockingPatch);
   }

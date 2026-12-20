@@ -14,6 +14,7 @@ export type TrackerAssemblyError =
   | "missing_fragment"
   | "queue_config_mismatch"
   | "deferred_config_mismatch"
+  | "file_downloads_config_mismatch"
   | "not_found_config_mismatch"
   | "invalid_config";
 
@@ -73,6 +74,9 @@ export function assembleTracker(
   if (features.includes("deferred") !== Boolean(config.deferred)) {
     throw new TrackerAssemblyFailure("deferred_config_mismatch");
   }
+  if (features.includes("fileDownloads") && !config.fileDownloads) {
+    throw new TrackerAssemblyFailure("file_downloads_config_mismatch");
+  }
   if (
     features.includes("notFound") &&
     !config.notFound?.length &&
@@ -93,6 +97,9 @@ export function assembleTracker(
     window: features.includes("lifecycle") ? config.window : undefined,
     vitals: features.includes("vitals") ? config.vitals : undefined,
     notFound: features.includes("notFound") ? config.notFound : undefined,
+    fileDownloads: features.includes("fileDownloads")
+      ? config.fileDownloads
+      : undefined,
     pathless404: features.includes("notFound") ? config.pathless404 : undefined,
   };
   return `(cfg=>{${body.join("")}})(${scriptJson(payload)});\n`;

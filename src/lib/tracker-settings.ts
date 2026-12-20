@@ -6,9 +6,14 @@
 // `performanceSampleRate` settings, so there is a single source of truth.
 
 import type { ParsedBlockingRules } from "@/lib/blocking/contract";
+import {
+  DEFAULT_FILE_DOWNLOADS,
+  isFileDownloadConfig,
+} from "@/lib/events/file-download";
 import type { SiteScriptSettings } from "@/lib/site-settings";
 import type {
   DeferredConfig,
+  FileDownloadConfig,
   QueueConfig,
   RuntimeConfig,
   TrackerFeature,
@@ -42,6 +47,7 @@ export interface TrackerFeatureSettings {
   debug: boolean;
   /** Omitted on legacy sites, also disabled. No runtime activation here. */
   notFound?: boolean | TrackerNotFoundConfig;
+  fileDownloads?: boolean | FileDownloadConfig;
   deferred: false | { max: number; ttlSeconds: number };
   queue:
     false | { batch: number; waitMs: number; retries: number; max: number };
@@ -147,6 +153,11 @@ export function normalizeTrackerFeatureSettings(
         ? source.notFound
         : { configuredPaths: [...source.notFound.configuredPaths] };
   }
+  if (
+    typeof source.fileDownloads === "boolean" ||
+    isFileDownloadConfig(source.fileDownloads)
+  )
+    result.fileDownloads = source.fileDownloads;
   result.deferred = option(source.deferred, DEFAULT_DEFERRED, (value) => ({
     max: int(value.max, DEFAULT_DEFERRED.max, 1, 500),
     ttlSeconds: int(
@@ -177,7 +188,18 @@ export function isTrackerFeatureSettings(
   const normalized = normalizeTrackerFeatureSettings(source);
   const hasNotFound = Object.hasOwn(source, "notFound");
   if (hasNotFound && !isNotFoundSetting(source.notFound)) return false;
-  const fieldCount = TRACKER_BOOLEAN_FEATURES.length + 2 + Number(hasNotFound);
+  const hasDownloads = Object.hasOwn(source, "fileDownloads");
+  if (
+    hasDownloads &&
+    typeof source.fileDownloads !== "boolean" &&
+    !isFileDownloadConfig(source.fileDownloads)
+  )
+    return false;
+  const fieldCount =
+    TRACKER_BOOLEAN_FEATURES.length +
+    2 +
+    Number(hasNotFound) +
+    Number(hasDownloads);
   if (Object.keys(source).length !== fieldCount) return false;
   if (
     !TRACKER_BOOLEAN_FEATURES.every(
@@ -231,6 +253,7 @@ export function planTrackerBuild(input: {
   /** Site-local 404 paths already checked against the authoritative path rules. */
   allowed404Paths?: readonly string[];
   pathless404?: boolean;
+  allowPathlessDownloads?: boolean;
 }): TrackerBuildPlan {
   const { settings, features: selected } = input;
   const vitals = Math.max(0, Math.min(100, settings.performanceSampleRate));
@@ -269,6 +292,13 @@ export function planTrackerBuild(input: {
       ? (input.allowed404Paths ?? [])
       : undefined;
   if (notFound) features.push("notFound");
+  const downloads =
+    selected.fileDownloads &&
+    input.allowPathlessDownloads &&
+    (selected.fileDownloads === true
+      ? DEFAULT_FILE_DOWNLOADS
+      : selected.fileDownloads);
+  if (downloads) features.push("fileDownloads");
   return {
     features,
     config: {
@@ -281,6 +311,7 @@ export function planTrackerBuild(input: {
       ...(vitals > 0 ? { vitals } : {}),
       ...(queue ? { queue } : {}),
       ...(deferred ? { deferred } : {}),
+      ...(downloads ? { fileDownloads: downloads } : {}),
       ...(notFound ? { notFound } : {}),
       ...(notFound && input.pathless404
         ? { pathless404: TRACKER_404_WITHHELD_PATH }

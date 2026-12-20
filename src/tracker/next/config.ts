@@ -16,6 +16,7 @@ export const TRACKER_FEATURES = [
   "deferred",
   "queue",
   "notFound",
+  "fileDownloads",
 ] as const;
 
 export type TrackerFeature = (typeof TRACKER_FEATURES)[number];
@@ -58,6 +59,7 @@ export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
   deferred: [],
   queue: ["hide"],
   notFound: ["observation"],
+  fileDownloads: ["listen", "observation"],
 };
 
 /**
@@ -76,7 +78,15 @@ export const TRACKER_RUNTIME_DISABLEABLE: readonly TrackerFeature[] = [
   "form",
   "outbound",
   "notFound",
+  "fileDownloads",
 ];
+
+export interface FileDownloadConfig {
+  extensions: string[];
+  allowedPaths: string[];
+  excludedPaths: string[];
+  fileKeys: string[];
+}
 
 export interface QueueConfig {
   /** records per request, 1..20 (CollectBatch V1 maxRecords) */
@@ -112,6 +122,7 @@ export interface RuntimeConfig {
   queue?: QueueConfig;
   deferred?: DeferredConfig;
   notFound?: readonly string[];
+  fileDownloads?: FileDownloadConfig;
   /** Reserved report bucket, never an observed URL. */
   pathless404?: string;
 }

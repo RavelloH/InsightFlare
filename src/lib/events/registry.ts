@@ -19,6 +19,11 @@
  */
 
 import { isRevenueCurrency } from "./currencies";
+import {
+  FILE_DOWNLOAD_ID,
+  FILE_DOWNLOAD_NAME,
+  fileDownloadProperties,
+} from "./file-download";
 import { isLosslessSafeIntegerToken } from "./strict-json";
 
 export type EventNamespace = "custom" | "observation" | "business";
@@ -161,6 +166,14 @@ export const SYSTEM_EVENTS = [
     allowedSources: ["browser", "server"],
     schemaVersion: 1,
     validate: outboundProperties,
+  },
+  {
+    name: FILE_DOWNLOAD_NAME,
+    id: FILE_DOWNLOAD_ID,
+    kind: "observation",
+    allowedSources: ["browser"],
+    schemaVersion: 1,
+    validate: fileDownloadProperties,
   },
   {
     name: NOT_FOUND_EVENT_NAME,

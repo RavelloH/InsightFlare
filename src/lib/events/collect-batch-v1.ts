@@ -3,6 +3,7 @@
  * Zod or package-runtime dependency. This does not authorize collection.
  * The authoritative server validates each public /submit batch atomically.
  */
+import { DOWNLOAD_WITHHELD_PATH,FILE_DOWNLOAD_NAME } from "./file-download";
 import {
   isObservationPath,
   NOT_FOUND_EVENT_NAME,
@@ -448,6 +449,15 @@ export function validateCollectBatchV1(
         (!object(r.context) ||
           !only(r.context, ["hostname", "pathname"]) ||
           !isObservationPath(r.context.pathname))
+      )
+        issue("context");
+      if (
+        r.name === FILE_DOWNLOAD_NAME &&
+        (!object(r.context) ||
+          !only(r.context, ["hostname", "pathname"]) ||
+          r.context.pathname !== DOWNLOAD_WITHHELD_PATH ||
+          !object(r.identity) ||
+          !only(r.identity, ["kind", "visitId"]))
       )
         issue("context");
       if (!identity(r.identity)) issue("identity");

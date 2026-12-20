@@ -21,6 +21,7 @@ import { Switch } from "@insightflare/ui/switch";
 import {
   RiBugLine,
   RiCursorLine,
+  RiDownloadLine,
   RiExternalLinkLine,
   RiFileList3Line,
   RiFileWarningLine,
@@ -39,6 +40,10 @@ import {
   HighlightedCode,
   type HighlightedCodeLanguage,
 } from "@/components/code/highlighted-code";
+import {
+  DEFAULT_FILE_DOWNLOADS,
+  isFileDownloadConfig,
+} from "@/lib/events/file-download";
 import type { TrackingStrength } from "@/lib/site-settings";
 import {
   DEFAULT_DEFERRED,
@@ -46,6 +51,7 @@ import {
   isTrackerFeatureSettings,
   type TrackerFeatureSettings,
 } from "@/lib/tracker-settings";
+import type { FileDownloadConfig } from "@/tracker/next/config";
 import {
   TRACKER_RUNTIME_DISABLEABLE,
   type TrackerFeature,
@@ -64,6 +70,7 @@ const pluginIcons = {
   form: RiFileList3Line,
   outbound: RiExternalLinkLine,
   notFound: RiFileWarningLine,
+  fileDownloads: RiDownloadLine,
   vitals: RiSpeedUpLine,
   debug: RiBugLine,
   deferred: RiTimeLine,
@@ -72,7 +79,14 @@ const pluginIcons = {
 
 const pluginGroups = {
   collection: ["visitor", "hints", "pageview", "spa"],
-  events: ["lifecycle", "click", "form", "outbound", "notFound"],
+  events: [
+    "lifecycle",
+    "click",
+    "form",
+    "outbound",
+    "notFound",
+    "fileDownloads",
+  ],
   performance: ["vitals", "debug"],
   advanced: ["deferred", "queue"],
 } as const satisfies Record<string, readonly PluginCardFeature[]>;
@@ -87,6 +101,7 @@ const pluginUsage = {
   form: "declarative",
   outbound: "automatic",
   notFound: "automatic",
+  fileDownloads: "automatic",
   vitals: "automatic",
   debug: "onDemand",
   deferred: "consent",
@@ -113,6 +128,11 @@ const pluginExamples: Partial<
   form: {
     source:
       '<form data-insightflare-event="signup_submit"\n  data-insightflare-event-trigger="submit">\n  <button type="submit">Submit</button>\n</form>',
+    language: "html",
+  },
+  fileDownloads: {
+    source:
+      '<a download data-insightflare-file-key="handbook" href="/docs/manual.pdf">PDF</a>',
     language: "html",
   },
   notFound: {
@@ -173,6 +193,7 @@ type PluginsCopy = {
   unavailable: string;
   sampleRate: string;
   sampleHint: string;
+  downloadFields: Record<keyof FileDownloadConfig, string>;
   notFoundPaths: string;
   notFoundPathsHint: string;
 };
@@ -502,6 +523,25 @@ export function TrackerPlugins({
   const deferredDraft = useRef<typeof value.deferred>(false);
   const queueDraft = useRef<typeof value.queue>(false);
   const positiveSampleRate = useRef(100);
+  const [downloadDraft, setDownloadDraft] = useState<
+    Partial<Record<keyof FileDownloadConfig, string>>
+  >({});
+  const downloads =
+    typeof value.fileDownloads === "object"
+      ? value.fileDownloads
+      : DEFAULT_FILE_DOWNLOADS;
+  const downloadFields = Object.keys(
+    DEFAULT_FILE_DOWNLOADS,
+  ) as (keyof FileDownloadConfig)[];
+  const draftDownloads = () =>
+    Object.fromEntries(
+      downloadFields.map((field) => [
+        field,
+        downloadDraft[field] === undefined
+          ? downloads[field]
+          : configured404Paths(downloadDraft[field]!),
+      ]),
+    ) as unknown as FileDownloadConfig;
   const [notFoundPathsDraft, setNotFoundPaths] = useState<string>();
   const notFoundPaths =
     notFoundPathsDraft ??
@@ -604,6 +644,51 @@ export function TrackerPlugins({
             </div>
             <p className="text-xs text-muted-foreground">{copy.sampleHint}</p>
           </div>
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "fileDownloads") {
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={!enabled || isFileDownloadConfig(downloads)}
+          onToggle={(checked) =>
+            onChange({
+              ...value,
+              fileDownloads: checked ? draftDownloads() : false,
+            })
+          }
+        >
+          {downloadFields.map((field) => {
+            const id = "site-settings-downloads-" + field;
+            return (
+              <div className="space-y-2" key={field}>
+                <Label htmlFor={id}>{copy.downloadFields[field]}</Label>
+                <textarea
+                  id={id}
+                  rows={3}
+                  disabled={locked || saving}
+                  className="border-input bg-transparent w-full border px-3 py-2 text-sm"
+                  value={downloadDraft[field] ?? downloads[field].join("\n")}
+                  onChange={(event) => {
+                    const text = event.currentTarget.value;
+                    setDownloadDraft((previous) => ({
+                      ...previous,
+                      [field]: text,
+                    }));
+                    onChange({
+                      ...value,
+                      fileDownloads: {
+                        ...downloads,
+                        [field]: configured404Paths(text),
+                      },
+                    });
+                  }}
+                />
+              </div>
+            );
+          })}
         </TrackerPluginCard>
       );
     }

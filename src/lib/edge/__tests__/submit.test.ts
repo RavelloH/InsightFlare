@@ -549,6 +549,85 @@ describe("POST /submit private stage is invisible to the client", () => {
     expect(response.status).toBe(204);
   }
 
+  it("authorizes download intent against the site config before forwarding to LogDO", async () => {
+    const record = {
+      ...records()[1],
+      identity: { kind: "standalone" },
+      name: "#file_download",
+      context: {
+        hostname: "example.com",
+        pathname: "/__insightflare_path_withheld__",
+      },
+      properties: {
+        external: true,
+        method: "link",
+        host: "cdn.example",
+        extension: "pdf",
+      },
+    };
+    const enabled = {
+      ...settings,
+      trackerFeatures: {
+        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+        fileDownloads: true,
+      },
+    };
+    const send = async (
+      entry: Rec = record,
+      headers?: Record<string, string>,
+    ) => submit(req(await batch([entry]), { headers }));
+    expect((await send()).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue(enabled);
+    expect((await send(record, { dnt: "1" })).status).toBe(204);
+    expect((await send(record, { "sec-gpc": "1" })).status).toBe(204);
+    expect(
+      (
+        await send({
+          ...record,
+          properties: { ...record.properties, fileKey: "unapproved" },
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await send({
+          ...record,
+          properties: { ...record.properties, extension: "jpg" },
+        })
+      ).status,
+    ).toBe(204);
+    readSettings.mockResolvedValue({ ...enabled, pathBlacklist: ["/private"] });
+    expect((await send()).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue(enabled);
+    await expectPublic(
+      await send({
+        ...record,
+        properties: { ...record.properties, path: "/private/report.pdf" },
+      }),
+      422,
+      "invalid_records",
+    );
+    await expectPublic(
+      await send({
+        ...record,
+        context: { ...record.context, query: "secret" },
+      }),
+      422,
+      "invalid_records",
+    );
+    expect((await send()).status).toBe(204);
+    expect(sent().map((entry) => entry.url)).toEqual([
+      "https://ingest.internal/events",
+    ]);
+    expect(sent()[0].body.events[0]).toMatchObject({
+      name: "#file_download",
+      systemId: -103,
+      source: "browser",
+    });
+  });
+
   it("accepts only minimal registered 404 observations for an opted-in site", async () => {
     const marker = {
       ...records()[1],

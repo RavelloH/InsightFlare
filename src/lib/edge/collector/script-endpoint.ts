@@ -241,6 +241,9 @@ export async function handleTrackerScriptRequest(
     sessionWindowMs,
     ...(allowed404Paths ? { allowed404Paths } : {}),
     pathless404,
+    allowPathlessDownloads:
+      !!trackerFeatures.fileDownloads &&
+      allowsPathless404(parseBlockingRules(settings)),
   });
   try {
     policy = (

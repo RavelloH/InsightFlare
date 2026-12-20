@@ -23,6 +23,8 @@ export interface InsightFlareV7Client extends Omit<
   page(): void;
   /** Reports a not-found view. A local-only key can distinguish views at the same URL. */
   reportNotFound?(viewKey?: string): boolean;
+  /** Records intent for a configured stable file key, never a completed transfer. */
+  reportFileDownload?(fileKey: string): boolean;
   flush(): void;
   setMode(mode: TrackerMode): void;
   getMode(): TrackerMode;

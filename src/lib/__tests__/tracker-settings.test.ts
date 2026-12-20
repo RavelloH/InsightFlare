@@ -52,6 +52,58 @@ describe("tracker feature settings", () => {
     expect(isTrackerFeatureSettings({ ...base, click: undefined })).toBe(false);
   });
 
+  it("accepts only bounded reviewed download selectors and preserves opt-in across legacy editors", () => {
+    const features = DEFAULT_TRACKER_FEATURE_SETTINGS;
+    const fileDownloads = {
+      extensions: ["pdf"],
+      allowedPaths: ["/docs/guide.pdf"],
+      excludedPaths: ["/private/"],
+      fileKeys: ["guide"],
+    };
+    expect(isTrackerFeatureSettings({ ...features, fileDownloads })).toBe(true);
+    for (const bad of [
+      { ...fileDownloads, fileKeys: ["private@example.test"] },
+      { ...fileDownloads, allowedPaths: ["//elsewhere"] },
+      { ...fileDownloads, allowedPaths: ["/private?x"] },
+      { ...fileDownloads, extensions: ["pdf", "pdf"] },
+      {
+        ...fileDownloads,
+        fileKeys: Array.from({ length: 33 }, (_, i) => "key" + i),
+      },
+      { ...fileDownloads, extra: true },
+    ])
+      expect(
+        isTrackerFeatureSettings({ ...features, fileDownloads: bad }),
+      ).toBe(false);
+    const existing = normalizeSiteTrackingConfig({
+      siteId: "test",
+      siteDomain: "example.com",
+      trackerFeatures: { ...features, fileDownloads },
+    });
+    expect(
+      previewSiteTrackingConfig("test", existing, {
+        settings: { trackerFeatures: features },
+      }).trackerFeatures?.fileDownloads,
+    ).toEqual(fileDownloads);
+    expect(
+      previewSiteTrackingConfig("test", existing, {
+        settings: { trackerFeatures: { ...features, fileDownloads: false } },
+      }).trackerFeatures?.fileDownloads,
+    ).toBe(false);
+    const input = {
+      siteId: "test",
+      collectToken: "t",
+      settings,
+      features: { ...features, fileDownloads },
+      euMode: false,
+      sessionWindowMs: 1000,
+    };
+    expect(planTrackerBuild(input).features).not.toContain("fileDownloads");
+    expect(
+      planTrackerBuild({ ...input, allowPathlessDownloads: true }),
+    ).toMatchObject({ config: { fileDownloads } });
+  });
+
   it("validates only bounded exact local error routes without enabling 404 on old sites", () => {
     const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
     for (const notFound of [

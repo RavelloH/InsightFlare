@@ -27,6 +27,12 @@ import type {
 } from "@/lib/edge/types";
 import type { TrackerPayloadKind } from "@/lib/edge/types";
 import { jsonCloneRecord } from "@/lib/edge/utils";
+import {
+  acceptsFileDownload,
+  DEFAULT_FILE_DOWNLOADS,
+  DOWNLOAD_WITHHELD_PATH,
+  FILE_DOWNLOAD_NAME,
+} from "@/lib/events/file-download";
 import { NOT_FOUND_EVENT_NAME } from "@/lib/events/registry";
 import { assertContentSize, BODY_SIZE_LIMITS } from "@/lib/form-helpers";
 import { jsonResponse } from "@/lib/response";
@@ -38,6 +44,7 @@ import {
   allowsPathless404,
   TRACKER_404_WITHHELD_PATH,
 } from "@/lib/tracker-settings";
+import type { FileDownloadConfig } from "@/tracker/next/config";
 const CORS_BASE_HEADERS = {
   "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
   "access-control-allow-headers": "content-type",
@@ -266,6 +273,7 @@ type CollectionDecision =
       scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
     };
 type CollectionPolicy = {
+  readonly fileDownloads?: FileDownloadConfig;
   readonly notFoundEnabled: boolean;
   readonly notFoundPaths: readonly string[];
   readonly blockingRules: ReturnType<typeof parseBlockingRules>;
@@ -291,6 +299,10 @@ async function readCollectionPolicy(
   return {
     blockingRules,
     scriptSettings: normalizeSiteScriptSettings(settings),
+    fileDownloads:
+      settings.trackerFeatures?.fileDownloads === true
+        ? DEFAULT_FILE_DOWNLOADS
+        : settings.trackerFeatures?.fileDownloads || undefined,
     notFoundEnabled: Boolean(settings.trackerFeatures?.notFound),
     notFoundPaths:
       typeof settings.trackerFeatures?.notFound === "object"
@@ -430,6 +442,28 @@ async function decideCollectionPolicy(
     kind,
   );
   const eventData = candidate.eventData;
+  if (
+    kind === "custom_event" &&
+    candidate.eventName === FILE_DOWNLOAD_NAME &&
+    (source !== "submit" ||
+      request.headers.get("sec-gpc") === "1" ||
+      request.headers.get("dnt") === "1" ||
+      requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
+      !allowsPathless404(parsedBlockingRules) ||
+      !acceptsFileDownload(
+        policy.fileDownloads,
+        eventData,
+        requestContext.hostname,
+      ))
+  ) {
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  }
   if (
     isNotFound &&
     requestContext.pathname === TRACKER_404_WITHHELD_PATH &&

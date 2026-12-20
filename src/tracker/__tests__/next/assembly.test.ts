@@ -78,10 +78,13 @@ describe("assembly", () => {
           ? [TRACKER_FRAGMENTS.delegate]
           : []),
         ...(features.some((f) =>
-          ["lifecycle", "click", "form", "outbound"].includes(f),
+          ["lifecycle", "click", "form", "outbound", "fileDownloads"].includes(
+            f,
+          ),
         )
           ? [TRACKER_FRAGMENTS.listen]
           : []),
+        ...(features.includes("notFound") ? [TRACKER_FRAGMENTS.observation] : []),
         ...features.map((name) => TRACKER_FRAGMENTS[name]),
         TRACKER_FRAGMENTS.boot,
       ];
@@ -285,6 +288,9 @@ describe("assembly", () => {
     };
     expect(fail(["plugin-from-the-internet"], BASE_CONFIG)).toBe(
       "unknown_feature",
+    );
+    expect(fail(["fileDownloads"], BASE_CONFIG)).toBe(
+      "file_downloads_config_mismatch",
     );
     expect(fail(["queue"], BASE_CONFIG)).toBe("queue_config_mismatch");
     expect(fail([], defaultConfig(["queue"]))).toBe("queue_config_mismatch");

@@ -170,6 +170,14 @@ describe("system event registry", () => {
   });
 
   it("resolves 404 only for the browser ingress, with a closed observation schema", () => {
+    expect(resolveEventName("#file_download", "browser")).toMatchObject({
+      ok: true,
+      systemId: -103,
+    });
+    expect(resolveEventName("#file_download", "server")).toMatchObject({
+      ok: false,
+      error: "system_event_source_forbidden",
+    });
     const resolution = resolveEventName("#404", "browser");
     expect(resolution).toMatchObject({ ok: true, systemId: -102 });
     expect(resolveEventName("#404", "server")).toEqual({
@@ -210,6 +218,14 @@ describe("system event registry", () => {
         id: -100,
         kind: "observation",
         allowedSources: ["browser", "server"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      },
+      {
+        name: "#file_download",
+        id: -103,
+        kind: "observation",
+        allowedSources: ["browser"],
         schemaVersion: 1,
         writeScope: "events:write",
       },
