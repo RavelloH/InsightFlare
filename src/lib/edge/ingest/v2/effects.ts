@@ -19,7 +19,12 @@ import type {
 } from "@/lib/edge/types";
 
 import type { ResolvedDependencyEvent } from "./dependency-consumer";
-import { type CoreLine, type EventRecord, isEventRecordV4 } from "./lines";
+import {
+  type CoreLine,
+  type EventRecord,
+  type EventRecordV4,
+  isEventRecordV4,
+} from "./lines";
 import type { LogDoRealtimeView } from "./realtime-view";
 import type { ReducerEffect } from "./reducer";
 
@@ -195,6 +200,29 @@ export class LogDoEffects {
       previousVisitId: "",
       previousVisitStartedAt: null,
     });
+  }
+
+  private standaloneEvent(actions: Action[], event: EventRecordV4) {
+    this.event(
+      actions,
+      event,
+      {
+        ...emptyContext,
+        siteId: event.siteId,
+        sessionId: event.sessionId ?? "",
+        visitorId: event.visitorId ?? "",
+        userId: event.userId ?? "",
+      },
+      false,
+    );
+  }
+
+  prepareCommittedStandalone(
+    events: readonly EventRecordV4[],
+  ): PreparedEffects {
+    const actions: Action[] = [];
+    for (const event of events) this.standaloneEvent(actions, event);
+    return this.prepared(actions);
   }
 
   private prepared(actions: Action[]): PreparedEffects {
@@ -394,18 +422,8 @@ export class LogDoEffects {
             } else if (isEventRecordV4(event)) {
               // A standalone or not-yet-local M3 event: AE gets its explicit
               // identity only. Realtime stays Visit-centric and is skipped.
-              this.event(
-                actions,
-                event,
-                {
-                  ...emptyContext,
-                  siteId: event.siteId,
-                  sessionId: event.sessionId ?? "",
-                  visitorId: event.visitorId ?? "",
-                  userId: event.userId ?? "",
-                },
-                false,
-              );
+              if (!event.deferStandaloneAnalytics)
+                this.standaloneEvent(actions, event);
             }
             break;
           }

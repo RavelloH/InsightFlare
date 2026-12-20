@@ -158,7 +158,7 @@ export class M3EventWriter {
 
   planBatch(
     records: readonly M3EventRecord[],
-    context: { sitePk: number },
+    context: { sitePk: number; returningEventIds?: ReadonlySet<string> },
   ): readonly DatabaseStatement[] {
     const { sitePk } = context;
     if (!Number.isSafeInteger(sitePk) || sitePk <= 0)
@@ -223,6 +223,7 @@ export class M3EventWriter {
       cte: string;
       bindings: (string | number | null)[];
       withProof: boolean;
+      returning: boolean;
     };
     const chunks: ProofChunk[] = [];
     for (let offset = 0; offset < facts.length; offset += FACTS_PER_STATEMENT) {
@@ -233,6 +234,7 @@ export class M3EventWriter {
       const withProof = proofs.length > 0;
       chunks.push({
         withProof,
+        returning: chunk.some((r) => context.returningEventIds?.has(r.eventId)),
         cte: `WITH incoming(eid,owner,name,t,received,seq,source,visit,session,visitor,uid,p,nodes,bytes) AS
           (VALUES ${chunk.map(() => "(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").join(",")})
           ${
@@ -304,16 +306,17 @@ export class M3EventWriter {
         tag: "ingest.m3.invalidate_claim",
       },
     );
-    for (const { cte, bindings, withProof } of chunks) {
+    for (const { cte, bindings, withProof, returning } of chunks) {
       statements.push({
         sql: `${cte}
           INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,sequence,source,
           visit_id,session_id,visitor_id,user_id,properties_json,node_count,payload_bytes${withProof ? ",ordinary_replay_proof" : ""})
           SELECT ?,i.eid,(SELECT id FROM event_names WHERE owner_scope=i.owner AND name=i.name),
           i.t,i.received,i.seq,i.source,i.visit,i.session,i.visitor,i.uid,i.p,i.nodes,i.bytes${withProof ? ", " + proofValue : ""}
-          FROM incoming i WHERE 1 ON CONFLICT(site_pk,event_id) DO NOTHING`,
+          FROM incoming i WHERE 1 ON CONFLICT(site_pk,event_id) DO NOTHING
+          ${returning ? "RETURNING event_id" : ""}`,
         bindings: [...bindings, sitePk],
-        tag: "ingest.m3.insert",
+        tag: returning ? "ingest.m3.insert.returning" : "ingest.m3.insert",
       });
     }
     return statements;

@@ -12,7 +12,7 @@ import {
 import { buildV1VisitBindingRow, planLogDoVisit } from "./writers/visit-writer";
 import { ColdVisitReader } from "./cold-tier";
 import { dependencyKey } from "./deps";
-import type { LogLine } from "./lines";
+import { type EventRecordV4, isEventRecordV4, type LogLine } from "./lines";
 import type { ReducerState } from "./state";
 import { makeStreamBatchPlan, type StreamBatchPlan } from "./stream-receipt";
 import { readWalRange, WalPlanReader, type WalStorage } from "./wal";
@@ -25,6 +25,7 @@ const DEFAULT_LINE_BUDGET = 256;
 export interface PlannedEvent {
   readonly seq: number;
   readonly record: M3EventRecord;
+  readonly deferredAnalytics?: EventRecordV4;
 }
 
 export interface D1FlushPlan {
@@ -196,7 +197,14 @@ export function planD1Flush(input: {
           ...business.statements,
           ...writer.planBatch(
             events.records.map((event) => event.record),
-            { sitePk },
+            {
+              sitePk,
+              returningEventIds: new Set(
+                events.records.flatMap(({ deferredAnalytics }) =>
+                  deferredAnalytics ? [deferredAnalytics.eventId] : [],
+                ),
+              ),
+            },
           ),
         ]
       : business.statements;
@@ -297,7 +305,13 @@ export function planD1Flush(input: {
             },
           });
         }
-        event = { seq: line.s, record: converted.record };
+        event = {
+          seq: line.s,
+          record: converted.record,
+          ...(isEventRecordV4(line.r) && line.r.deferStandaloneAnalytics
+            ? { deferredAnalytics: line.r }
+            : {}),
+        };
       }
     }
     const eventCost = (batch: M3EventBatch) =>

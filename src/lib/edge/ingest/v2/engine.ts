@@ -154,6 +154,8 @@ export class LogDoEngine {
       prepareEffects: (line, descriptions) =>
         effects.prepare(line, descriptions),
       prepareDependencyEffects: (events) => effects.prepareDependencies(events),
+      committedStandaloneAnalytics: (events) =>
+        effects.prepareCommittedStandalone(events)(),
       report: (kind, error) => {
         host.report(kind, error);
         if (kind === "fatal") host.abort(error);
@@ -227,6 +229,16 @@ export class LogDoEngine {
             r: {
               v: 4,
               ...(envelope.traceId ? { traceId: envelope.traceId } : {}),
+              // Both callers are internal. Only /submit builds browser
+              // standalone envelopes; the trusted API uses source=server.
+              ...(envelope.source === "browser" &&
+              envelope.systemId === null &&
+              envelope.visitId === null &&
+              envelope.sessionId === null &&
+              envelope.visitorId === null &&
+              envelope.userId === null
+                ? { deferStandaloneAnalytics: true as const }
+                : {}),
               siteId: this.host.siteId,
               eventId: envelope.eventId,
               eventName: envelope.name,

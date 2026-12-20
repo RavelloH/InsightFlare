@@ -953,9 +953,17 @@ describe("submit records in the LogDO engine", () => {
           expect(response.status).toBe(204);
           expect(await response.text()).toBe("");
         };
-        await submit();
-        await submit(); // retransmit while the first fact is still in the WAL
+        const analytics = () =>
+          f.writeDataPoint.mock.calls
+            .filter(([row]) => row.blobs?.[1] === eventId)
+            .map(([row]) => row.blobs?.[0]);
+        await Promise.all([submit(), submit()]);
+        expect(analytics()).toEqual([]);
+        expect(f.state().events.has(eventId)).toBe(true);
+        // Recover the deferred effect from the newly marked, unflushed WAL.
+        f.restart();
         await f.engine.forceFlush();
+        expect(analytics()).toEqual([name]);
         f.engine.storageEngine.checkpoint();
         f.restart();
         expect(f.state().events.has(eventId)).toBe(true);
@@ -1017,11 +1025,178 @@ describe("submit records in the LogDO engine", () => {
             )
             .all(),
         ).toEqual([{ name, hour_bucket: hour, event_count: 1 }]);
+
+        f.setTime(now + 31 * 60_000);
+        await f.engine.alarm();
+        f.engine.storageEngine.checkpoint();
+        f.restart();
+        expect(f.state().events.has(eventId)).toBe(false);
+        await submit();
+        expect(analytics()).toEqual([name]);
+        // Keep the existing expired-timestamp and conflicting-ID disposition.
+        await expect(f.engine.forceFlush()).rejects.toThrow(
+          "quarantined records",
+        );
+        expect(analytics()).toEqual([name]);
+        expect(
+          f.d1.db.prepare("SELECT occurred_at,received_at FROM events").all(),
+        ).toEqual([{ occurred_at: now, received_at: now }]);
+        expect(
+          f.d1.db.prepare("SELECT event_count FROM event_hourly_rollups").all(),
+        ).toEqual([{ event_count: 1 }]);
+        expect(
+          f.d1.db.prepare("SELECT hour_bucket FROM event_dirty_hours").all(),
+        ).toEqual([]);
+        expect(
+          f.socketSend.mock.calls.filter(([message]) =>
+            message.includes(eventId),
+          ),
+        ).toEqual([]);
       } finally {
         f.close();
       }
     },
   );
+
+  const standaloneBrowserEvent = (id: string): EventEnvelopeV1 => ({
+    v: 1,
+    eventId: id,
+    name: "newsletter_signup",
+    systemId: null,
+    properties: "{}",
+    nodeCount: 1,
+    payloadBytes: 2,
+    occurredAt: now,
+    receivedAt: now,
+    sequence: null,
+    source: "browser",
+    visitId: null,
+    sessionId: null,
+    visitorId: null,
+    userId: null,
+  });
+
+  function sendEvents(f: Fixture, ...events: EventEnvelopeV1[]) {
+    return f.engine.ingestEvents(
+      new Request("https://internal/events", {
+        method: "POST",
+        body: JSON.stringify({ siteId: "site", events }),
+      }),
+    );
+  }
+
+  it("retains the first standalone fact during a D1 outage and publishes after the scheduled retry", async () => {
+    const f = fixture();
+    try {
+      const event = standaloneBrowserEvent("retry-on-alarm");
+      f.d1.failBeforeBatch = true;
+      expect((await sendEvents(f, event)).status).toBe(202);
+      await expect(f.engine.forceFlush()).rejects.toThrow("injected D1 outage");
+      expect(f.writeDataPoint).not.toHaveBeenCalled();
+      expect(f.state().events.has(event.eventId)).toBe(true);
+      expect(f.d1.db.prepare("SELECT event_id FROM events").all()).toEqual([]);
+
+      f.d1.failBeforeBatch = false;
+      f.setTime(now + 4 * 60_000);
+      await f.engine.alarm();
+      expect(f.d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: event.eventId },
+      ]);
+      expect(f.writeDataPoint).toHaveBeenCalledTimes(1);
+      expect((await sendEvents(f, event)).status).toBe(202);
+      await f.engine.forceFlush();
+      expect(f.writeDataPoint).toHaveBeenCalledTimes(1);
+    } finally {
+      f.close();
+    }
+  });
+
+  it.each(["lost response", "missing insert rows"])(
+    "does not guess newly inserted standalone IDs from only a stream receipt (%s)",
+    async (failure) => {
+      const f = fixture();
+      try {
+        const event = standaloneBrowserEvent("lost-insert-result");
+        expect((await sendEvents(f, event)).status).toBe(202);
+        if (failure === "lost response") {
+          f.d1.loseResponseAfterCommit = true;
+        } else {
+          const batch = f.d1.batch.bind(f.d1);
+          vi.spyOn(f.d1, "batch").mockImplementationOnce(async (statements) => {
+            const result = await batch(statements);
+            return result.map((row, index) =>
+              statements[index]?.query.includes("RETURNING event_id")
+                ? { success: true, results: [] }
+                : row,
+            );
+          });
+        }
+        await f.engine.forceFlush();
+        expect(f.d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+          { event_id: event.eventId },
+        ]);
+        expect(f.writeDataPoint).not.toHaveBeenCalled();
+        f.restart();
+        expect((await sendEvents(f, event)).status).toBe(202);
+        await f.engine.forceFlush();
+        expect(f.writeDataPoint).not.toHaveBeenCalled();
+      } finally {
+        f.close();
+      }
+    },
+  );
+
+  it("does not re-emit staged unmarked WAL and preserves non-target event effects", async () => {
+    const f = fixture();
+    try {
+      const { properties, name, ...old } =
+        standaloneBrowserEvent("old-unmarked");
+      f.engine.storageEngine.append({
+        k: "ev",
+        t: now,
+        r: {
+          ...old,
+          v: 4,
+          siteId: "site",
+          eventName: name,
+          eventDataJson: properties,
+        },
+      });
+      f.restart();
+      expect(
+        (
+          await sendEvents(
+            f,
+            standaloneBrowserEvent("new-marked"),
+            { ...standaloneBrowserEvent("trusted-server"), source: "server" },
+            {
+              ...standaloneBrowserEvent("browser-with-identity"),
+              userId: "known",
+            },
+          )
+        ).status,
+      ).toBe(202);
+      const delivered = () =>
+        f.writeDataPoint.mock.calls.map(([row]) => row.blobs?.[1]);
+      expect(delivered()).toEqual(["trusted-server", "browser-with-identity"]);
+      await f.engine.forceFlush();
+      expect(delivered()).toEqual([
+        "trusted-server",
+        "browser-with-identity",
+        "new-marked",
+      ]);
+      expect(
+        f.d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
+      ).toEqual([
+        { event_id: "browser-with-identity" },
+        { event_id: "new-marked" },
+        { event_id: "old-unmarked" },
+        { event_id: "trusted-server" },
+      ]);
+    } finally {
+      f.close();
+    }
+  });
 
   it("stores a Visit-less standalone browser event and deduplicates retries", async () => {
     const f = fixture();

@@ -129,11 +129,30 @@ export async function registerStreamEpoch(
 export async function commitStreamBatch(
   db: DatabaseRuntime,
   plan: StreamBatchPlan,
+  insertedEventIds?: string[],
 ): Promise<StreamReceipt> {
   const result = await db.batch(plan.statements);
   const receipt = result.at(-1)?.results?.[0] as StreamReceipt | undefined;
   if (receipt?.epoch !== plan.epoch || receipt.to_seq !== plan.to) {
     throw new Error("LogDO D1 batch did not return its committed receipt");
+  }
+  if (insertedEventIds) {
+    // The stream receipt proves commit; only the targeted INSERT's RETURNING
+    // rows prove which facts were new in that transaction.
+    for (const [index, statement] of plan.statements.entries()) {
+      if (statement.tag !== "ingest.m3.insert.returning") continue;
+      const insert = result[index];
+      if (!insert?.success) continue;
+      for (const row of insert.results ?? []) {
+        if (
+          row &&
+          typeof row === "object" &&
+          "event_id" in row &&
+          typeof row.event_id === "string"
+        )
+          insertedEventIds.push(row.event_id);
+      }
+    }
   }
   return receipt;
 }

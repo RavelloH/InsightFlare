@@ -10,7 +10,7 @@ import {
 } from "./dependency-consumer";
 import type { PreparedEffects } from "./effects";
 import type { CoreInput, LogDoStorageEngine } from "./engine-storage";
-import type { CoreLine } from "./lines";
+import type { CoreLine, EventRecordV4 } from "./lines";
 import type { ReducerEffect } from "./reducer";
 import { planRetention } from "./retention";
 import {
@@ -70,6 +70,9 @@ interface MaintenanceHost {
   effects?: (
     line: CoreLine,
     effects: readonly ReducerEffect[],
+  ) => Promise<void>;
+  committedStandaloneAnalytics?: (
+    events: readonly EventRecordV4[],
   ) => Promise<void>;
   prepareDependencyEffects?: (
     events: readonly ResolvedDependencyEvent[],
@@ -494,6 +497,11 @@ export class LogDoMaintenance {
     }
   }
 
+  private publishCommittedStandaloneAnalytics = (
+    events: readonly EventRecordV4[],
+  ): Promise<void> =>
+    this.deliver(async () => this.host.committedStandaloneAnalytics?.(events));
+
   /**
    * Dependency effects are best effort and must not wait for D1. Keep only a
    * bounded set of unresolved event IDs so an in-instance retry after an
@@ -628,6 +636,8 @@ export class LogDoMaintenance {
             now,
             confirmEpoch: this.confirmEpoch,
             dependencies: false,
+            onCommittedStandaloneAnalytics:
+              this.publishCommittedStandaloneAnalytics,
           });
           if (engine.state.cursor <= before && hasPendingD1Work(engine.state))
             throw new Error("LogDO force flush made no progress");
@@ -752,6 +762,8 @@ export class LogDoMaintenance {
             main: mainDue,
             dependencies: true,
             retireControlTail: retire,
+            onCommittedStandaloneAnalytics:
+              this.publishCommittedStandaloneAnalytics,
             onDependencyReady: (events) => this.queueDependencyEffects(events),
             onDependencyResolved: (ids) =>
               this.releaseDependencyEffectKeys(ids),
