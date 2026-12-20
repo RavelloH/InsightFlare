@@ -443,6 +443,79 @@ describe("edge site settings store", () => {
     );
   });
 
+  it("persists an explicit URL policy and rejects incompatible blocking edits in either order", async () => {
+    const site = "url-policy-site";
+    const data = new Map([
+      [site, JSON.stringify({ siteDomain: "example.com" })],
+    ]);
+    const put = vi.fn(async (key: string, value: string) => {
+      data.set(key, value);
+    });
+    const env = envWithKv({
+      get: vi.fn(async (key: string) => data.get(key) ?? null),
+      put,
+    });
+    const urlParameterPolicy = {
+      query: { mode: "allow", keep: ["utm_source"], redact: ["note"] },
+    };
+    expect(
+      await upsertSiteTrackingConfig(env, site, {
+        settings: { urlParameterPolicy },
+        blockingPatch: { paths: ["/private"] },
+      }),
+    ).toMatchObject({ urlParameterPolicy });
+    expect(await readSiteTrackingConfig(env, site)).toMatchObject({
+      urlParameterPolicy,
+    });
+    expect(await readSiteScriptSettings(env, site)).not.toHaveProperty(
+      "urlParameterPolicy",
+    );
+    await upsertSiteTrackingConfig(env, site, {
+      settings: { trackHash: false },
+    });
+    expect(await readSiteTrackingConfig(env, site)).toMatchObject({
+      urlParameterPolicy,
+    });
+    for (const blockingPatch of [
+      { queryParameters: ["utm_*"] },
+      { referrers: ["partner.example.com"] },
+    ]) {
+      const policyStored = data.get(site);
+      await expect(
+        upsertSiteTrackingConfig(env, site, { blockingPatch }),
+      ).rejects.toThrow(/conflicts with query or referrer/);
+      expect(data.get(site)).toBe(policyStored);
+
+      await upsertSiteTrackingConfig(env, site, {
+        settings: { urlParameterPolicy: false },
+        blockingPatch,
+      });
+      const rulesStored = data.get(site);
+      await expect(
+        upsertSiteTrackingConfig(env, site, {
+          settings: { urlParameterPolicy },
+        }),
+      ).rejects.toThrow(/conflicts with query or referrer/);
+      expect(data.get(site)).toBe(rulesStored);
+      await upsertSiteTrackingConfig(env, site, {
+        settings: { urlParameterPolicy },
+        blockingPatch: { queryParameters: [], referrers: [] },
+      });
+    }
+    await expect(
+      upsertSiteTrackingConfig(env, site, {
+        settings: {
+          urlParameterPolicy: {
+            query: { mode: "allow", keep: ["x"], redact: ["x"] },
+          },
+        },
+      }),
+    ).rejects.toThrow(/^Invalid URL parameter policy$/);
+    expect(await readSiteTrackingConfig(env, site)).toMatchObject({
+      urlParameterPolicy,
+    });
+  });
+
   it("stores blocking field patches in one canonical v2 layer", async () => {
     const kv = {
       get: vi.fn().mockResolvedValue(

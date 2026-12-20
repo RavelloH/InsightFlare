@@ -11,6 +11,7 @@ import {
 } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
 import { resolveSessionWindowMinutes } from "@/lib/edge/utils";
+import { prepareUrlParameterPolicy } from "@/lib/ingest-path-rules";
 import { sha256Hex } from "@/lib/sha256";
 import {
   allowsPathless404,
@@ -157,6 +158,20 @@ export async function handleTrackerScriptRequest(
     return responseNotFound();
   }
 
+  const rule = parseBlockingRules(settings);
+  let urlParameterPolicy;
+  try {
+    const configured = prepareUrlParameterPolicy(
+      settings.urlParameterPolicy,
+      rule,
+    );
+    const query = settings.trackQueryParams ? configured?.query : undefined;
+    const hash = settings.trackHash ? configured?.hash : undefined;
+    if (query || hash) urlParameterPolicy = { query, hash };
+  } catch {
+    return responseInternalServerError("tracker_assembly_failed");
+  }
+
   const requestEuMode = isEUCountry(request);
   const euMode = determineEuMode(settings.trackingStrength, requestEuMode);
   const sessionWindowMinutes = resolveSessionWindowMinutes(env);
@@ -180,6 +195,7 @@ export async function handleTrackerScriptRequest(
       settings.botProtectionEnabled,
       settings.hostingProxyBlockingEnabled,
     ]),
+    ...(urlParameterPolicy ? [JSON.stringify(urlParameterPolicy)] : []),
     settingsFingerprint({
       ...settings,
       autoTrackOutboundLinks: settings.autoTrackOutboundLinks,
@@ -221,7 +237,6 @@ export async function handleTrackerScriptRequest(
   let policy: string;
   const notFound = trackerFeatures.notFound;
   let allowed404Paths: string[] | undefined;
-  const rule = parseBlockingRules(settings);
   // A URL rewrite can hide a pathname, query or prior page/referrer from a
   // blocking rule just as a pathless observation can. Reuse that check.
   const allowsWithheldUrl = allowsPathless404(rule);
@@ -282,6 +297,7 @@ export async function handleTrackerScriptRequest(
     ).slice(0, 32);
     script = assembleTracker(TRACKER_FRAGMENTS, plan.features, {
       ...plan.config,
+      ...(urlParameterPolicy ? { urlParameterPolicy } : {}),
       policy,
     });
   } catch {

@@ -141,7 +141,7 @@ export interface IngestEnvelope {
 }
 
 export interface IngestEnvelopePayload extends IngestEnvelope {
-  /** Collector-owned only. Path aliases can collapse formerly distinct routing addresses. */
+  /** Collector-owned only. URL projections can collapse formerly distinct routing addresses. */
   exactPriorVisit?: true;
   /** Private trusted adapter metadata, never a public SDK member. */
   ordinaryReplay?: { proof: string; checkedAt: number };

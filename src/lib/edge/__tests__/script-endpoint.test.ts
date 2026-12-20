@@ -211,6 +211,60 @@ describe("edge script endpoint", () => {
     );
   });
 
+  it("ships URL parameter policy only with its active fields and keeps the script cache isolated", async () => {
+    const cache = {
+      match: vi.fn().mockResolvedValue(null),
+      put: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.stubGlobal("caches", cacheStorageWith(cache));
+    const env = makeEnv({ MAIN_SECRET: "main-secret" });
+    const settings = makeSettings({ trackHash: false });
+    const urlParameterPolicy = {
+      query: { mode: "allow", keep: ["campaign-fixture"], redact: [] },
+      hash: { mode: "remove", remove: ["hash-fixture"], redact: [] },
+    } satisfies SiteSettingsJsonValue;
+    const scripts = [];
+    for (const current of [
+      settings,
+      { ...settings, urlParameterPolicy },
+      { ...settings, trackQueryParams: false, urlParameterPolicy },
+      { ...settings, trackQueryParams: false },
+      {
+        ...settings,
+        urlParameterPolicy,
+        blockingRules: [
+          { version: 2, data: { queryParameters: ["campaign-fixture"] } },
+        ],
+      },
+      { ...settings, urlParameterPolicy: { query: [] } },
+    ] satisfies SiteTrackingConfig[]) {
+      readSiteTrackingConfigMock.mockResolvedValueOnce(current);
+      const response = await handleTrackerScriptRequest(makeRequest({}), env);
+      scripts.push({ status: response.status, script: await response.text() });
+    }
+    const cfg = (index: number) => {
+      const script = scripts[index].script;
+      return JSON.parse(script.slice(script.lastIndexOf("})(") + 3, -3));
+    };
+    expect(scripts.map((r) => r.status)).toEqual([
+      200, 200, 200, 200, 500, 500,
+    ]);
+    expect(cfg(0)).not.toHaveProperty("urlParameterPolicy");
+    expect(cfg(1)).toHaveProperty("urlParameterPolicy", {
+      query: urlParameterPolicy.query,
+    });
+    expect(scripts[1].script).not.toContain("hash-fixture");
+    expect(cfg(2)).not.toHaveProperty("urlParameterPolicy");
+    expect(cfg(3)).not.toHaveProperty("urlParameterPolicy");
+    expect(scripts[2].script.split("})(")[0]).toBe(
+      scripts[3].script.split("})(")[0],
+    );
+    expect(cache.match).toHaveBeenCalledTimes(4);
+    const cacheKeys = cache.match.mock.calls.map(([r]) => (r as Request).url);
+    expect(cacheKeys[0]).not.toBe(cacheKeys[1]);
+    expect(cacheKeys[2]).toBe(cacheKeys[3]);
+  });
+
   it("uses cached script responses before rendering a new SDK", async () => {
     const cached = new Response("cached script", {
       headers: {

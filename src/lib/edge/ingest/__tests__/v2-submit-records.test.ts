@@ -540,6 +540,114 @@ describe("submit records in the LogDO engine", () => {
     },
   );
 
+  it("keeps projected URL fields and exact previous Visit linkage through real v7 WAL and D1", async () => {
+    const f = fixture(false, true);
+    try {
+      const env = {
+        ...f.env,
+        SITE_SETTINGS_KV: {
+          get: async () =>
+            JSON.stringify({
+              siteDomain: "example.com",
+              trackingStrength: "strong",
+              botProtectionEnabled: false,
+              urlParameterPolicy: {
+                query: { mode: "allow", keep: ["utm_source"], redact: [] },
+                hash: { mode: "allow", keep: ["panel"], redact: [] },
+              },
+            }),
+        },
+        INGEST_DO: {
+          idFromName: (name: string) => name,
+          get: () => ({
+            fetch: (url: string, init: RequestInit) =>
+              f.engine.ingest(new Request(url, init)),
+          }),
+        },
+      } as unknown as Env;
+      const ip = "203.0.113.5";
+      const token = await issueCollectToken({ env, siteId: "site", ip });
+      const page = (visitId: string, at: number, previousVisitId?: string) => ({
+        kind: "pageview",
+        recordId: "pv-" + visitId,
+        occurredAt: at,
+        visitId,
+        startedAt: at,
+        navigation: previousVisitId ? "route" : "initial",
+        previousVisitId,
+        visitorId: "visitor",
+        context: {
+          hostname: "example.com",
+          pathname: "/page",
+          query: "?utm_source=example&utm_medium=fixture-private",
+          hash: "#panel=report&hidden=fixture-private",
+          referrerUrl: previousVisitId
+            ? "https://example.com/page?utm_source=example&utm_medium=fixture-private#panel=report"
+            : "https://partner.example.com/source",
+        },
+      });
+      f.setTime(now + 300);
+      const response = await handleSubmitRequest(
+        new Request("https://collector.example/submit", {
+          method: "POST",
+          headers: { origin: "https://example.com", "cf-connecting-ip": ip },
+          body: JSON.stringify({
+            version: 1,
+            siteId: "site",
+            collectToken: token,
+            records: [
+              page("route-prior", now),
+              page("same-path-tab", now + 100),
+              page("route-next", now + 200, "route-prior"),
+            ],
+          }),
+        }),
+        env,
+      );
+      expect(response.status).toBe(204);
+      expect(visit(f, "route-prior")?.status).toBe("complete");
+      expect(visit(f, "same-path-tab")?.status).toBe("open");
+      expect(visit(f, "route-next")?.pageview.sessionId).toBe(
+        visit(f, "route-prior")?.pageview.sessionId,
+      );
+      f.restart();
+      await f.engine.forceFlush();
+      const rows = f.d1.db
+        .prepare(
+          "SELECT visit_id, query_string, hash_fragment, utm_source, utm_medium, referrer_url FROM visits ORDER BY started_at",
+        )
+        .all();
+      expect(rows).toEqual([
+        {
+          visit_id: "route-prior",
+          query_string: "?utm_source=example",
+          hash_fragment: "#panel=report",
+          utm_source: "example",
+          utm_medium: "",
+          referrer_url: "https://partner.example.com/source",
+        },
+        {
+          visit_id: "same-path-tab",
+          query_string: "?utm_source=example",
+          hash_fragment: "#panel=report",
+          utm_source: "example",
+          utm_medium: "",
+          referrer_url: "https://partner.example.com/source",
+        },
+        {
+          visit_id: "route-next",
+          query_string: "?utm_source=example",
+          hash_fragment: "#panel=report",
+          utm_source: "example",
+          utm_medium: "",
+          referrer_url: "",
+        },
+      ]);
+    } finally {
+      f.close();
+    }
+  });
+
   it("adds optional proof storage without rewriting a historical ordinary event during migration", () => {
     const db = new D1Harness();
     try {

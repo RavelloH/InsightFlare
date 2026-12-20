@@ -97,9 +97,11 @@ import {
   SITE_SEARCH_EVENT_NAME,
   SITE_SEARCH_WITHHELD_PATH,
 } from "@/lib/events/site-search";
+import { compileUrlParameterProjection } from "@/lib/events/url-parameter-projection";
 import { WEBMCP_EVENT_NAME, type WebMcpConfig } from "@/lib/events/webmcp";
 import { allowsFormCopyEvent } from "@/lib/form-copy-settings";
 import { assertContentSize, BODY_SIZE_LIMITS } from "@/lib/form-helpers";
+import { prepareUrlParameterPolicy } from "@/lib/ingest-path-rules";
 import {
   compileOrdinaryEventRules,
   type PreparedOrdinaryRules,
@@ -221,11 +223,20 @@ function serializeHeaders(request: Request): Record<string, string> {
 function serializeRequestPayload(
   request: Request,
   body: string,
+  omitReceivedUrl = false,
 ): SerializedRequestPayload {
+  const headers = serializeHeaders(request);
+  let url = request.url;
+  if (omitReceivedUrl) {
+    delete headers.referer;
+    delete headers.referrer;
+    const target = new URL(url);
+    url = target.origin + target.pathname;
+  }
   return {
     method: request.method,
-    url: request.url,
-    headers: serializeHeaders(request),
+    url,
+    headers,
     cf: jsonCloneRecord((request as Request & { cf?: unknown }).cf),
     body,
     receivedAt: Date.now(),
@@ -344,6 +355,7 @@ type CollectionDecision =
       siteId: string;
       payload: TrackerClientPayload;
       exactPriorVisit?: true;
+      omitReceivedUrl?: true;
       scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
     };
 type CollectionPolicy = {
@@ -379,6 +391,9 @@ type CollectionPolicy = {
   readonly notFoundEnabled: boolean;
   readonly notFoundPaths: readonly string[];
   readonly pathAliases?: CompiledIngestPathRules;
+  /** false marks a malformed or conflicting v7 policy, never defaults. */
+  readonly urlParameters?:
+    ReturnType<typeof compileUrlParameterProjection> | false;
   readonly ordinaryEventRules?: PreparedOrdinaryRules | false;
   readonly blockingRules: ReturnType<typeof parseBlockingRules>;
   readonly scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
@@ -401,6 +416,18 @@ async function readCollectionPolicy(
   if (!settings?.siteDomain) return null;
   const blockingRules = parseBlockingRules(settings);
   if (!blockingRules.ok) logger?.warn("collect.blocking_rules_invalid");
+  let urlParameters: CollectionPolicy["urlParameters"];
+  if (enableAliases) {
+    try {
+      const config = prepareUrlParameterPolicy(
+        settings.urlParameterPolicy,
+        blockingRules,
+      );
+      if (config) urlParameters = compileUrlParameterProjection(config);
+    } catch {
+      urlParameters = false;
+    }
+  }
   let pathAliases: CompiledIngestPathRules | undefined;
   if (enableAliases && settings.ingestPathRules !== undefined) {
     try {
@@ -428,6 +455,7 @@ async function readCollectionPolicy(
   }
   return {
     pathAliases,
+    urlParameters,
     ordinaryEventRules,
     blockingRules,
     scriptSettings: normalizeSiteScriptSettings(settings),
@@ -537,6 +565,15 @@ async function decideCollectionPolicy(
       reason: "missing_site_settings",
     };
   }
+
+  if (policy.urlParameters === false)
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "url_parameter_policy_invalid",
+    };
 
   const normalizedPayloadResult = normalizeForwardPayload(
     payload,
@@ -916,14 +953,43 @@ async function decideCollectionPolicy(
     };
   }
 
+  if (policy.urlParameters) {
+    const { scriptSettings, urlParameters } = policy;
+    const project = (query?: string, hash?: string) =>
+      urlParameters({
+        query: scriptSettings.trackQueryParams ? query : "",
+        hash: scriptSettings.trackHash ? hash : "",
+      });
+    const { query, hash } = project(candidate.query, candidate.hash);
+    if (candidate.query !== undefined) candidate.query = query;
+    if (candidate.hash !== undefined) candidate.hash = hash;
+    if (candidate.referrerUrl) {
+      try {
+        const previous = new URL(candidate.referrerUrl);
+        if (
+          normalizeClientHostname(previous.hostname) === requestContext.hostname
+        ) {
+          const fields = project(previous.search, previous.hash);
+          previous.username = previous.password = "";
+          previous.search = fields.query ?? "";
+          previous.hash = fields.hash ?? "";
+          candidate.referrerUrl = previous.href;
+        }
+      } catch {
+        delete candidate.referrerUrl;
+      }
+    }
+  }
+
   return {
     shouldForward: true,
     allowOrigin: origin,
     siteId,
     payload: candidate,
-    ...(aliases && kind === "pageview"
+    ...((aliases || policy.urlParameters) && kind === "pageview"
       ? { exactPriorVisit: true as const }
       : {}),
+    ...(policy.urlParameters ? { omitReceivedUrl: true as const } : {}),
     scriptSettings: policy.scriptSettings,
   };
 }
@@ -1177,6 +1243,7 @@ export async function prepareCollectForward(
     request: serializeRequestPayload(
       requestWithCf,
       JSON.stringify(clientPayload),
+      decision.omitReceivedUrl,
     ),
     client: clientPayload,
     trace,

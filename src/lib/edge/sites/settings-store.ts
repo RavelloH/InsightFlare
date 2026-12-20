@@ -1,6 +1,7 @@
 import { applyBlockingRulesPatch, parseBlockingRules } from "@/lib/blocking";
 import { assertIngestPathRules } from "@/lib/edge/ingest/processing/path-rules";
 import type { Env } from "@/lib/edge/types";
+import { prepareUrlParameterPolicy } from "@/lib/ingest-path-rules";
 import { compileOrdinaryEventRules } from "@/lib/ordinary-event-rules";
 import {
   assertExpectedVersion,
@@ -128,6 +129,9 @@ function serializeSiteTrackingConfig(
     payload.ingestEventRules = settings.ingestEventRules;
   if (settings.ingestPathRules !== undefined) {
     payload.ingestPathRules = settings.ingestPathRules;
+  }
+  if (settings.urlParameterPolicy !== undefined) {
+    payload.urlParameterPolicy = settings.urlParameterPolicy;
   }
   if (settings.trackerFeatures !== undefined) {
     payload.trackerFeatures = settings.trackerFeatures;
@@ -320,6 +324,11 @@ export function previewSiteTrackingConfig(
   // Preserve historic records missing a domain until repaired. Collection and
   // script endpoints retain their fail-closed domain guards.
   const normalized = normalizeSiteTrackingConfig(source);
+  if (normalized.urlParameterPolicy !== undefined)
+    prepareUrlParameterPolicy(
+      normalized.urlParameterPolicy,
+      parseBlockingRules(normalized),
+    );
   if (normalized.ingestEventRules !== undefined)
     compileOrdinaryEventRules(
       normalized.ingestEventRules,
