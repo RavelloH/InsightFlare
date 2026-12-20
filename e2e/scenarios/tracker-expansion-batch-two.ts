@@ -358,12 +358,17 @@ export function registerTrackerExpansionBatchTwo(x: E2eContext) {
       }
 
       const reportURL = origin + "/en/app/" + username + "/batch-two-on/events";
-      for (const [label, key, metric] of [
-        ["Site search", "system:#site_search", "Without results"],
-        ["Media playback", "system:#media_start", "Milestones reached"],
-        ["Form fields", "system:#form_field", "Field summaries"],
-      ] as const) {
-        await page.goto(reportURL);
+      const linkActivityButton = page.getByRole("button", {
+        name: "Link activity",
+        exact: true,
+      });
+      const formKey = "system:#form_field";
+      const verifyReport = async (
+        key: string,
+        label: string,
+        metric: string,
+        open: () => Promise<unknown>,
+      ) => {
         const [response] = await Promise.all([
           page.waitForResponse(
             (response) => {
@@ -375,17 +380,50 @@ export function registerTrackerExpansionBatchTwo(x: E2eContext) {
             },
             { timeout: 25_000 },
           ),
-          page.getByRole("link", { name: label, exact: true }).click(),
+          open(),
         ]);
         expect(response.status(), label + " private report").toBe(200);
+        await expect
+          .poll(() => new URL(page.url()).searchParams.get("detail"))
+          .toBe(key);
         await expect(
           page.getByText(metric, { exact: true }).first(),
         ).toBeVisible();
+        if (key === formKey) {
+          const report = (await response.json()) as {
+            formFieldReport?: { observed: number };
+          };
+          expect(report.formFieldReport?.observed).toBe(1);
+        }
+        await page
+          .getByRole("button", { name: "Back to Events", exact: true })
+          .click();
+        await expect
+          .poll(() => new URL(page.url()).searchParams.get("detail"))
+          .toBeNull();
+        // This real control is disabled until Events hydration completes.
+        await expect(linkActivityButton).toBeEnabled();
+      };
+
+      // Check a real direct link (including close without a history entry),
+      // then exercise the report anchors on that same hydrated document. A
+      // cold reload per anchor launches the whole Vite module graph again.
+      await verifyReport(formKey, "Form fields", "Field summaries", () =>
+        page.goto(reportURL + "?" + new URLSearchParams({ detail: formKey })),
+      );
+      for (const [label, key, metric] of [
+        ["Site search", "system:#site_search", "Without results"],
+        ["Media playback", "system:#media_start", "Milestones reached"],
+        ["Form fields", formKey, "Field summaries"],
+      ] as const) {
+        const link = page.getByRole("link", { name: label, exact: true });
+        await expect(link).toHaveAttribute(
+          "href",
+          new RegExp("detail=" + key.replace("#", "%23")),
+        );
+        await verifyReport(key, label, metric, () => link.click());
       }
-      await page.goto(reportURL);
-      await page
-        .getByRole("button", { name: "Link activity", exact: true })
-        .click();
+      await linkActivityButton.click();
       await expect(
         page.getByText("/approved-guide", { exact: true }).first(),
       ).toBeVisible();
