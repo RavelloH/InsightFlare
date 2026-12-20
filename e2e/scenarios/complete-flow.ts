@@ -22,6 +22,7 @@ import { registerTrackerF0EventProjection } from "./tracker-f0-event-projection"
 import { registerTrackerF0ExactAliases } from "./tracker-f0-path-aliases";
 import { registerTrackerOutboundUrlHook } from "./tracker-outbound-url-hook";
 import { registerTrackerPageUrlHook } from "./tracker-page-url-hook";
+import { registerServedSizeMatrix } from "./tracker-served-size-matrix";
 import { registerTrackerUrlTargetHook } from "./tracker-url-target-hook";
 import {
   registerOverviewPreviewScenario,
@@ -62,6 +63,7 @@ test.describe("InsightFlare independent E2E", () => {
   registerTrackerPageUrlHook(context);
   registerTrackerUrlTargetHook(context);
   registerTrackerOutboundUrlHook(context);
+  registerServedSizeMatrix(context);
   registerTrackerExpansionSupplemental(context);
   registerTrackerCanvasObservation(context);
   registerUiGalleryScenarios();

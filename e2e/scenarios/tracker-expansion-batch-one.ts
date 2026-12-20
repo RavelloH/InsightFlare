@@ -542,3 +542,5 @@ export function registerTrackerExpansionBatchOne(x: E2eContext) {
     }
   });
 }
+
+export { config as batchOneSizeFixture };

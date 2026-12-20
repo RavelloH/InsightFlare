@@ -443,3 +443,5 @@ export function registerTrackerExpansionBatchTwo(x: E2eContext) {
     }
   });
 }
+
+export { projectedFeatureSettings as batchTwoSizeFixture };

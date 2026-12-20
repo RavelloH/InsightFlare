@@ -358,3 +358,5 @@ export function registerTrackerExpansionSupplemental(x: E2eContext) {
     }
   });
 }
+
+export { choices as supplementalSizeFixture };

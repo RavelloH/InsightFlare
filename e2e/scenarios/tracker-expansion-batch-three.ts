@@ -673,3 +673,5 @@ export function registerTrackerExpansionBatchThree(x: E2eContext) {
     }
   });
 }
+
+export { projectedFeatureSettings as batchThreeSizeFixture };
