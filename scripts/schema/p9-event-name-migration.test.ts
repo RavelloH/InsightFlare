@@ -83,6 +83,65 @@ describe("P9 general negative event identity migration", () => {
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 
+  it("seeds first-batch browser observations without changing existing identities or facts", () => {
+    using db = fixture();
+    db.exec(migration);
+    db.exec(
+      readFileSync(
+        new URL(
+          "../../migrations/0064_seed_not_found_observation.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    const existing = db
+      .prepare(
+        "SELECT id, site_pk, name, created_at FROM event_names ORDER BY id",
+      )
+      .all();
+    const facts = db.prepare("SELECT * FROM events ORDER BY event_pk").all();
+    db.exec(
+      readFileSync(
+        new URL(
+          "../../migrations/0065_seed_tracker_expansion_batch1.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    const added = db
+      .prepare(
+        "SELECT id, site_pk, name, created_at FROM event_names WHERE id BETWEEN -109 AND -103 ORDER BY id DESC",
+      )
+      .all();
+    expect(added).toEqual([
+      { id: -103, site_pk: null, name: "#file_download", created_at: 0 },
+      { id: -104, site_pk: null, name: "#element_click", created_at: 0 },
+      { id: -105, site_pk: null, name: "#element_impression", created_at: 0 },
+      { id: -106, site_pk: null, name: "#form_start", created_at: 0 },
+      { id: -107, site_pk: null, name: "#form_submit", created_at: 0 },
+      { id: -108, site_pk: null, name: "#copy", created_at: 0 },
+      { id: -109, site_pk: null, name: "#webmcp_call", created_at: 0 },
+    ]);
+    expect(
+      db
+        .prepare(
+          "SELECT id, site_pk, name, created_at FROM event_names WHERE id NOT BETWEEN -109 AND -103 ORDER BY id",
+        )
+        .all(),
+    ).toEqual(existing);
+    expect(db.prepare("SELECT * FROM events ORDER BY event_pk").all()).toEqual(
+      facts,
+    );
+    const write = db.prepare(
+      "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,node_count,payload_bytes) VALUES(1, ?, ?,1,1,'browser',1,2)",
+    );
+    for (const id of [-103, -104, -105, -106, -107, -108, -109])
+      write.run("observation-" + id, id);
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
   it("refuses to silently discard existing table-owned triggers", () => {
     using db = fixture();
     db.exec(`
