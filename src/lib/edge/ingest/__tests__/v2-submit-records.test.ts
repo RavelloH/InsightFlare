@@ -9,6 +9,8 @@ import {
 import { createDatabaseRuntime } from "@/lib/db";
 import { issueCollectToken } from "@/lib/edge/auth/collect-token";
 import { handleSubmitRequest } from "@/lib/edge/collector/submit";
+import { HOUR_MS } from "@/lib/edge/events/aggregation/pipeline";
+import { runEventAggregation } from "@/lib/edge/events/aggregation/task";
 import {
   compileIngestPathRules,
   prepareIngestPath,
@@ -869,6 +871,157 @@ describe("submit records in the LogDO engine", () => {
       f.close();
     }
   });
+
+  it.each([false, true])(
+    "persists a v7 standalone fact once without a Visit or Session (projection configured: %s)",
+    async (configured) => {
+      const f = fixture(true, true);
+      try {
+        const eventId = "standalone-ordinary";
+        const name = "newsletter_signup";
+        const properties = { plan: "pro", channel: "newsletter" };
+        const rules = {
+          rules: [
+            {
+              from: name,
+              to: "newsletter_public",
+              fields: [
+                {
+                  from: "plan",
+                  to: "tier",
+                  values: [{ from: "pro", to: "paid" }],
+                },
+              ],
+            },
+          ],
+        };
+        const env = {
+          ...f.env,
+          SITE_SETTINGS_KV: {
+            get: async () =>
+              JSON.stringify({
+                siteDomain: "example.com",
+                trackingStrength: "strong",
+                botProtectionEnabled: false,
+                ...(configured ? { ingestEventRules: rules } : {}),
+              }),
+          },
+          INGEST_DO: {
+            idFromName: (id: string) => id,
+            get: () => ({
+              fetch: async (url: string, init: RequestInit) => {
+                expect(new URL(url).pathname).toBe("/events");
+                return f.engine.ingestEvents(new Request(url, init));
+              },
+            }),
+          },
+        } as unknown as Env;
+        const ip = "203.0.113.5";
+        const collectToken = await issueCollectToken({
+          env,
+          siteId: "site",
+          ip,
+        });
+        const body = JSON.stringify({
+          version: 1,
+          siteId: "site",
+          collectToken,
+          records: [
+            {
+              kind: "event",
+              recordId: eventId,
+              occurredAt: now,
+              name,
+              properties,
+              identity: { kind: "standalone" },
+              context: { hostname: "example.com", pathname: "/newsletter" },
+            },
+          ],
+        });
+        const submit = async () => {
+          const response = await handleSubmitRequest(
+            new Request("https://collector.example/submit", {
+              method: "POST",
+              headers: {
+                origin: "https://example.com",
+                "cf-connecting-ip": ip,
+              },
+              body,
+            }),
+            env,
+          );
+          expect(response.status).toBe(204);
+          expect(await response.text()).toBe("");
+        };
+        await submit();
+        await submit(); // retransmit while the first fact is still in the WAL
+        await f.engine.forceFlush();
+        f.engine.storageEngine.checkpoint();
+        f.restart();
+        expect(f.state().events.has(eventId)).toBe(true);
+        f.setTime(now + 2_000);
+        await submit(); // retransmit after a checkpoint/restart, within retention
+        await f.engine.forceFlush();
+
+        expect(f.state().visits.size).toBe(0);
+        expect(f.state().sessions.size).toBe(0);
+        expect(f.d1.db.prepare("SELECT visit_id FROM visits").all()).toEqual(
+          [],
+        );
+        expect(
+          f.d1.db
+            .prepare(
+              `SELECT e.event_id,n.name,e.occurred_at,e.received_at,e.source,
+                e.visit_id,e.session_id,e.visitor_id,e.user_id,e.properties_json,
+                e.ordinary_replay_proof
+              FROM events e JOIN event_names n ON n.id=e.event_name_id
+              WHERE e.site_pk=1`,
+            )
+            .all(),
+        ).toEqual([
+          {
+            event_id: eventId,
+            name,
+            occurred_at: now,
+            received_at: now,
+            source: "browser",
+            visit_id: null,
+            session_id: null,
+            visitor_id: null,
+            user_id: null,
+            properties_json: JSON.stringify(properties),
+            ordinary_replay_proof: null,
+          },
+        ]);
+        expect(
+          f.writeDataPoint.mock.calls
+            .filter(([row]) => row.blobs?.[1] === eventId)
+            .map(([row]) => row.blobs?.[0]),
+        ).toEqual([name]);
+
+        // Run the production rollup on the closed hour; the replay must not
+        // count again or appear under the configured projection target.
+        const hour = Math.floor(now / HOUR_MS);
+        const aggregation = await runEventAggregation({
+          db: createDatabaseRuntime(env.DB),
+          now: (hour + 13) * HOUR_MS,
+          limits: { steps: 24 },
+        });
+        expect(aggregation.failed).toBe(0);
+        expect(
+          f.d1.db
+            .prepare(
+              `SELECT n.name,r.hour_bucket,r.event_count
+              FROM event_hourly_rollups r JOIN event_names n ON n.id=r.event_name_id
+              WHERE r.site_pk=1`,
+            )
+            .all(),
+        ).toEqual([{ name, hour_bucket: hour, event_count: 1 }]);
+      } finally {
+        f.close();
+      }
+    },
+  );
 
   it("stores a Visit-less standalone browser event and deduplicates retries", async () => {
     const f = fixture();
