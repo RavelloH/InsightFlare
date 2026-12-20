@@ -33,11 +33,18 @@ describe("edge site settings store", () => {
       ["one", original],
       ["two", original],
     ]);
-    const kv = {
-      get: vi.fn(async (key: string) => memory.get(key) ?? null),
-      put: vi.fn(async (key: string, value: string) => {
-        memory.set(key, value);
-      }),
+    const kv: Partial<KVNamespace> = {
+      // The site store uses the single-key text overload only in this fixture.
+      get: vi.fn(
+        async (key: string) => memory.get(key) ?? null,
+      ) as unknown as KVNamespace["get"],
+      put: vi.fn(
+        async (key: string, value: Parameters<KVNamespace["put"]>[1]) => {
+          if (typeof value !== "string")
+            throw new TypeError("Expected text settings");
+          memory.set(key, value);
+        },
+      ),
     };
     const env = envWithKv(kv);
     const valid = { pathAliases: [{ from: "/catalog/v1", to: "/catalog" }] };

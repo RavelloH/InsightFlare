@@ -320,7 +320,8 @@ export function hasConflictingBridgeMappings(
   const destinations = c ? Object.values(c.targets) : [];
   if (
     c &&
-    d?.rules.some(
+    d &&
+    d.rules.some(
       (r) =>
         Object.prototype.hasOwnProperty.call(c.targets, r.source) ||
         destinations.includes(r.target),

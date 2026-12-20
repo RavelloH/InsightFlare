@@ -1022,10 +1022,6 @@ export function TrackerPlugins({
                     }));
                     onChange({
                       ...value,
-                      fileSelection: {
-                        source: `<input type="file" data-insightflare-file-input="attachment">`,
-                        language: "html",
-                      },
                       fileDownloads: {
                         ...downloads,
                         [field]: configured404Paths(text),

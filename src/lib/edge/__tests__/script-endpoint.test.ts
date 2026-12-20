@@ -11,7 +11,10 @@ import {
   readSiteTrackingConfigDirect,
 } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
-import type { SiteTrackingConfig } from "@/lib/site-settings";
+import type {
+  SiteSettingsJsonValue,
+  SiteTrackingConfig,
+} from "@/lib/site-settings";
 import {
   DEFAULT_TRACKER_FEATURE_SETTINGS,
   type TrackerFeatureSettings,
@@ -354,12 +357,13 @@ describe("edge script endpoint", () => {
         (await serve({ pageUrlHookEnabled: true, pathBlacklist: ["/private"] }))
           .script,
       ).not.toContain("5500");
-      for (const data of [
+      const deniedContexts: SiteSettingsJsonValue[] = [
         { paths: ["/private"] },
         { queryParameters: ["token"] },
         { referrers: ["private.example.com"] },
         { queryParameters: ["bad value"] },
-      ]) {
+      ];
+      for (const data of deniedContexts) {
         const r = await serve({
           pageUrlHookEnabled: true,
           blockingRules: [{ version: 2, data }],

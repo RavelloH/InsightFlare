@@ -2,6 +2,7 @@ import { act, type ReactNode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 
+import { DEFAULT_FILE_DOWNLOADS } from "@/lib/events/file-download";
 import { getMessages } from "@/lib/i18n/messages";
 import {
   DEFAULT_TRACKER_FEATURE_SETTINGS,
@@ -19,6 +20,82 @@ vi.mock("@insightflare/ui/auto-resizer", () => ({
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 describe("per-plugin form and copy settings", () => {
+  it("editing File Downloads updates only downloads, not File Selection", async () => {
+    const copy = getMessages("en").siteSettings.plugins;
+    const saved = vi.fn();
+    const initial: TrackerFeatureSettings = {
+      ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+      fileDownloads: {
+        ...DEFAULT_FILE_DOWNLOADS,
+        allowedPaths: ["/docs/old.pdf"],
+      },
+      fileSelection: {
+        rules: [{ key: "attachment", formKey: "intake", sizeBucket: true }],
+      },
+    };
+    function Settings() {
+      const [value, onChange] = useState(initial);
+      return (
+        <TrackerPlugins
+          value={value}
+          saved={initial}
+          onChange={onChange}
+          outbound={false}
+          savedOutbound={false}
+          onOutboundChange={() => {}}
+          sampleRate={0}
+          savedSampleRate={0}
+          onSampleRateChange={() => {}}
+          trackingStrength="strong"
+          onSave={() => saved(value)}
+          unavailable={false}
+          locked={false}
+          saving={false}
+          ready
+          copy={copy}
+          loading={null}
+        />
+      );
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<Settings />));
+      const downloads = container.querySelector<HTMLTextAreaElement>(
+        "#site-settings-downloads-allowedPaths",
+      )!;
+      const selections = container.querySelector<HTMLTextAreaElement>(
+        "#site-settings-file-selection-rules",
+      )!;
+      expect(downloads.value).toBe("/docs/old.pdf");
+      expect(selections.value).toBe("attachment form=intake size");
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          "value",
+        )!.set!.call(downloads, "/docs/new.pdf");
+        downloads.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(selections.value).toBe("attachment form=intake size");
+      const save = [...container.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === copy.save,
+      )!;
+      expect(save.disabled).toBe(false);
+      await act(async () => save.click());
+      expect(saved).toHaveBeenCalledWith({
+        ...initial,
+        fileDownloads: {
+          ...DEFAULT_FILE_DOWNLOADS,
+          allowedPaths: ["/docs/new.pdf"],
+        },
+      });
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
   it("reveals localized configuration under its own card, keeps other plugin off, and rejects unsafe edits", async () => {
     const copy = getMessages("en").siteSettings.plugins,
       saving = vi.fn();
