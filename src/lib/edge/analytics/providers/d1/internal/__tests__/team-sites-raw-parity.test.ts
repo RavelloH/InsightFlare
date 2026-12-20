@@ -16,11 +16,13 @@ import {
   siteQueryContext,
   teamQueryContext,
 } from "@/lib/edge/analytics/contract";
+import type { EventExploreQuery } from "@/lib/edge/analytics/contract/operations/events";
 import type {
   ExploreRow,
   VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import { VISIT_SOURCE_COLUMNS } from "@/lib/edge/analytics/providers/d1/internal/core-sources";
+import { queryAuthorizedEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
 import {
   queryLatestSiteActivity,
   queryOverviewFromD1,
@@ -599,6 +601,412 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         ok: true,
         data: { rows: [{ measures: { views, mean } }] },
       });
+    }
+  });
+});
+
+describe("authorized cross-site Event Explore (migrated SQLite)", () => {
+  let f: ReturnType<typeof crossSiteFixture>;
+  let x1: number, x99: number;
+
+  beforeAll(() => {
+    f = crossSiteFixture();
+    const name = (site: number, value: string) =>
+      Number(
+        f.db
+          .prepare("INSERT INTO event_names(site_pk,name) VALUES (?,?)")
+          .run(site, value).lastInsertRowid,
+      );
+    const a = name(1, "a");
+    const b = name(99, "b");
+    x1 = name(1, "x");
+    x99 = name(99, "x");
+    const foreign = name(2, "x");
+    const seed = f.db.prepare(`INSERT INTO events (
+      site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,properties_json,node_count,payload_bytes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    const insert = (
+      site: number,
+      id: string,
+      target: number,
+      t: number,
+      options: {
+        visit?: string;
+        source?: "server" | "browser";
+        payload?: string;
+        nodes?: number;
+      } = {},
+    ) => {
+      const payload = options.payload ?? "{}";
+      seed.run(
+        site,
+        id,
+        target,
+        t,
+        t,
+        options.source ?? "server",
+        options.visit ?? null,
+        payload,
+        options.nodes ?? 1,
+        Buffer.byteLength(payload),
+      );
+    };
+    for (const [site, winner, smaller] of [
+      [1, a, x1],
+      [99, b, x99],
+    ] as const) {
+      for (let i = 0; i < 10; i++)
+        insert(site, "winner-" + i, winner, from + i + 10);
+      // These local observation IDs deliberately collide between authorized sites.
+      for (let i = 0; i < 9; i++)
+        insert(site, "same-local-" + i, smaller, from + i + 20);
+      insert(site, "end-exclusive", smaller, twoDays.endExclusiveMs);
+    }
+    for (let i = 0; i < 21; i++)
+      insert(2, "outside-subject-" + i, foreign, from + i + 20);
+
+    const linked = f.db.prepare(`INSERT INTO visits(
+      site_pk,site_id,visit_id,session_id,visitor_id,status,started_at,last_activity_at,pathname,hostname,title
+    ) VALUES (?, ?, ?, 'session', 'visitor', 'complete', ?, ?, ?, ?, '')`);
+    linked.run(
+      1,
+      "site-1",
+      "context-visit-1",
+      from - 10,
+      from - 1,
+      "/before-window",
+      "site-1.example.test",
+    );
+    linked.run(
+      99,
+      "site-99",
+      "context-visit-99",
+      from - 10,
+      from - 1,
+      "/other-site",
+      "site-99.example.test",
+    );
+    const context1 = name(1, "context");
+    const context99 = name(99, "context");
+    insert(1, "context-1", context1, from + 99, {
+      visit: "context-visit-1",
+      source: "browser",
+    });
+    insert(99, "context-1", context99, from + 99, {
+      visit: "context-visit-99",
+      source: "browser",
+    });
+    insert(99, "standalone", context99, from + 100);
+
+    const ordinary = name(1, "@purchase");
+    insert(1, "old-purchase", ordinary, from + 101);
+    insert(99, "registry-purchase", -1, from + 101, {
+      payload:
+        '{"orderId":"migrated-fixture","amountMinor":125,"currency":"USD"}',
+      nodes: 4,
+    });
+  });
+
+  afterAll(() => f?.db.close());
+
+  function teamEvent(
+    siteIds: readonly string[],
+    overrides: Partial<EventExploreQuery> = {},
+  ) {
+    return prepareScopedQuery("explore", {
+      source: "event" as const,
+      context: teamQueryContext("team", "private-dashboard", siteIds),
+      time: createQueryTime(from, twoDays.endExclusiveMs, "UTC", twoDays.nowMs),
+      authorizationFingerprint: "team-event-oracle",
+      grain: "event",
+      measures: [{ id: "n", operation: "count", entity: "event" }],
+      dimensions: [{ id: "eventKey", field: { kind: "event", field: "key" } }],
+      sort: { id: "n", direction: "desc" },
+      ...overrides,
+    } satisfies EventExploreQuery & { source: "event" });
+  }
+  const selected = (ids: readonly string[], size: number) => [
+    ...ids
+      .filter((id) => id !== "site-2" && id !== "site-99")
+      .slice(0, size - 1),
+    "site-99",
+  ];
+
+  it("ranks after merge and follows the actual D1 bind boundary without one read per site", async () => {
+    const raw = f.db
+      .prepare(
+        `SELECT 'custom:' || n.name AS key, count(*) AS events
+      FROM events e JOIN event_names n ON n.owner_scope=e.name_owner_scope AND n.id=e.event_name_id
+      WHERE e.site_pk IN (1,99) AND occurred_at>=? AND occurred_at<?
+      AND n.name IN ('a','b','x')
+      GROUP BY n.name ORDER BY count(*) DESC,n.name`,
+      )
+      .all(from, twoDays.endExclusiveMs);
+    expect(raw).toEqual([
+      { key: "custom:x", events: 18 },
+      { key: "custom:a", events: 10 },
+      { key: "custom:b", events: 10 },
+    ]);
+    for (const [size, counts] of [
+      [47, [51, 98]],
+      [48, [52, 100]],
+      [49, [52, 100, 5, 6]],
+    ] as const) {
+      const ids = selected(f.ids, size);
+      f.trace.bindings.length = 0;
+      f.trace.preparedSql.length = 0;
+      const result = await queryAuthorizedEventExploreFromD1(
+        f.env,
+        teamEvent(ids, { page: { limit: 1 } }),
+        {},
+      );
+      expect(result).toMatchObject({
+        source: "raw",
+        value: {
+          rows: [
+            {
+              dimensions: { eventKey: { kind: "value", value: raw[0]!.key } },
+              measures: { n: raw[0]!.events },
+            },
+          ],
+          pagination: { returned: 1, hasMore: true },
+        },
+      });
+      expect(f.trace.bindings.map((args) => args.length)).toEqual(counts);
+      expect(f.trace.preparedSql).toHaveLength(counts.length);
+      const cursor = result.value.pagination.nextCursor;
+      const next = await queryAuthorizedEventExploreFromD1(
+        f.env,
+        teamEvent([...ids].reverse(), { page: { limit: 1, cursor } }),
+        {},
+      );
+      expect(next.value.rows[0]).toMatchObject({
+        dimensions: { eventKey: { kind: "value", value: "custom:a" } },
+        measures: { n: 10 },
+      });
+      await expect(
+        queryAuthorizedEventExploreFromD1(
+          f.env,
+          teamEvent(ids.slice(0, -1), { page: { limit: 1, cursor } }),
+          {},
+        ),
+      ).rejects.toMatchObject({ cursorKind: "event-explore" });
+    }
+  });
+
+  it("keeps ordinary and system identities and distinct Event sources under the existing selectors", async () => {
+    const ids = ["site-1", "site-99"];
+    const plain = await queryAuthorizedEventExploreFromD1(
+      f.env,
+      teamEvent(ids, { eventTargets: ["@purchase"] }),
+      {},
+    );
+    expect(plain.value.rows).toMatchObject([
+      {
+        dimensions: { eventKey: { kind: "value", value: "custom:@purchase" } },
+        measures: { n: 1 },
+      },
+    ]);
+    const both = await queryAuthorizedEventExploreFromD1(
+      f.env,
+      teamEvent(ids, {
+        eventTargets: ["@purchase", { system: true, name: "@purchase" }],
+      }),
+      {},
+    );
+    expect(both.value.rows).toMatchObject([
+      {
+        dimensions: { eventKey: { kind: "value", value: "custom:@purchase" } },
+        measures: { n: 1 },
+      },
+      {
+        dimensions: { eventKey: { kind: "value", value: "system:@purchase" } },
+        measures: { n: 1 },
+      },
+    ]);
+    const source = await queryAuthorizedEventExploreFromD1(
+      f.env,
+      teamEvent(ids, {
+        eventTargets: ["context"],
+        dimensions: [
+          { id: "source", field: { kind: "event", field: "source" } },
+        ],
+      }),
+      {},
+    );
+    expect(source.value.rows).toMatchObject([
+      {
+        dimensions: { source: { kind: "value", value: "browser" } },
+        measures: { n: 2 },
+      },
+      {
+        dimensions: { source: { kind: "value", value: "server" } },
+        measures: { n: 1 },
+      },
+    ]);
+  });
+
+  it("preserves out-of-window linked Visit context, site-local scope, and standalone missing values", async () => {
+    const ids = ["site-1", "site-99"];
+    const dimensions = [
+      { id: "path", field: { kind: "visit", field: "pathname" } },
+      { id: "title", field: { kind: "visit", field: "title" } },
+    ] as const;
+    const result = await queryAuthorizedEventExploreFromD1(
+      f.env,
+      teamEvent(ids, {
+        eventTargets: ["context"],
+        dimensions,
+        comparison: {
+          referenceTime: createQueryTime(
+            from - 2 * day,
+            from - day,
+            "UTC",
+            twoDays.nowMs,
+          ),
+        },
+      }),
+      {},
+    );
+    expect(
+      result.value.rows.map((row) => [
+        row.dimensions.path,
+        row.dimensions.title,
+        row.measures.n,
+      ]),
+    ).toEqual([
+      [{ kind: "missing" }, { kind: "missing" }, 1],
+      [
+        { kind: "value", value: "/before-window" },
+        { kind: "value", value: "" },
+        1,
+      ],
+      [
+        { kind: "value", value: "/other-site" },
+        { kind: "value", value: "" },
+        1,
+      ],
+    ]);
+    expect(result.value.comparison?.rows).toEqual([]);
+    const scoped = await queryAuthorizedEventExploreFromD1(
+      f.env,
+      teamEvent(ids, {
+        eventTargets: ["context"],
+        dimensions,
+        scopePreference: "session",
+        filters: parseFilterDsl('page.path eq "/a"', analyticsFilterRegistry),
+      }),
+      {},
+    );
+    expect(scoped.value.rows).toMatchObject([
+      {
+        dimensions: {
+          path: { kind: "value", value: "/before-window" },
+          title: { kind: "value", value: "" },
+        },
+        measures: { n: 1 },
+      },
+    ]);
+  });
+
+  it("returns both typed empty sides without reading facts and rejects unsupported requests before SQL", async () => {
+    f.trace.preparedSql.length = 0;
+    const empty = await queryAuthorizedEventExploreFromD1(
+      f.env,
+      teamEvent([], {
+        comparison: {
+          referenceTime: createQueryTime(
+            from - 2 * day,
+            from - day,
+            "UTC",
+            twoDays.nowMs,
+          ),
+        },
+      }),
+      {},
+    );
+    expect(empty.value).toMatchObject({
+      columns: [{ id: "eventKey" }, { id: "n" }],
+      rows: [],
+      comparison: { rows: [] },
+      pagination: { returned: 0, hasMore: false },
+    });
+    const only = ["site-1", "site-99"];
+    await expect(
+      queryAuthorizedEventExploreFromD1(
+        f.env,
+        teamEvent(only, {
+          measures: [{ id: "n", operation: "count", entity: "session" }],
+        }),
+        {},
+      ),
+    ).rejects.toMatchObject({
+      domainError: {
+        kind: "invalid-input",
+        issues: [
+          { path: "measures.0", code: "unsupported_cross_site_event_measure" },
+        ],
+      },
+    });
+    await expect(
+      queryAuthorizedEventExploreFromD1(
+        f.env,
+        teamEvent(only, {
+          dimensions: [
+            {
+              id: "field",
+              field: { kind: "property", path: "/note", valueType: "string" },
+            },
+          ],
+        }),
+        {},
+      ),
+    ).rejects.toMatchObject({
+      domainError: {
+        kind: "invalid-input",
+        issues: [
+          {
+            path: "dimensions.0.field",
+            code: "unsupported_cross_site_event_dimension",
+          },
+        ],
+      },
+    });
+    await expect(
+      queryAuthorizedEventExploreFromD1(
+        f.env,
+        teamEvent(only, {
+          context: teamQueryContext("team", "api-v1", only),
+        }),
+        {},
+      ),
+    ).rejects.toMatchObject({
+      domainError: { kind: "capability-denied", capability: "explore" },
+    });
+    expect(f.trace.preparedSql).toHaveLength(0);
+  });
+
+  it("enforces cumulative raw Event limits across individually legal shards", async () => {
+    f.db
+      .prepare(
+        `WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<10000)
+      INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,node_count,payload_bytes)
+      SELECT sites.site_pk,'extra-fixture-'||n,CASE sites.site_pk WHEN 1 THEN ? ELSE ? END,?,?,'server',1,2
+      FROM (SELECT 1 AS site_pk UNION ALL SELECT 99) sites CROSS JOIN seq
+    `,
+      )
+      .run(x1, x99, from + 300, from + 300);
+    try {
+      const ids = selected(f.ids, 49);
+      f.trace.preparedSql.length = 0;
+      await expect(
+        queryAuthorizedEventExploreFromD1(f.env, teamEvent(ids), {}),
+      ).rejects.toMatchObject({
+        domainError: { kind: "query-cost-exceeded" },
+      });
+      expect(f.trace.preparedSql).toHaveLength(3);
+    } finally {
+      f.db.exec("DELETE FROM events WHERE event_id GLOB 'extra-fixture-*'");
     }
   });
 });

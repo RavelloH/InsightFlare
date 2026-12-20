@@ -1,8 +1,8 @@
 import { z } from "zod";
 
 import type {
-  DashboardCardV2,
   DashboardConfigV2,
+  PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { isCategoryDimension } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
@@ -36,7 +36,10 @@ import {
 } from "@/lib/edge/runtime/request-read-cache";
 import type { Env } from "@/lib/edge/types";
 
-import { canvasExploreExecutor } from "./canvas-host";
+import {
+  canvasExploreExecutor,
+  canvasScopedVisitExploreResolver,
+} from "./canvas-host";
 import {
   type CanvasCardReadOptions,
   type DashboardQueryInput,
@@ -63,7 +66,9 @@ export function readPrivateCanvasCardData(
     readonly session: EdgeSessionClaims;
     readonly dashboardTeamId: string | null;
     readonly config: DashboardConfigV2;
-    readonly card: DashboardCardV2;
+    readonly card: PrivateCanvasPreviewCard;
+    /** Only the authenticated route's validated private preview may opt in. */
+    readonly allowScopedVisitExplore?: boolean;
     readonly timeRange?: unknown;
     readonly interval?: CanvasCardReadOptions["interval"];
     readonly reference?: CanvasCardReadOptions["reference"];
@@ -163,9 +168,7 @@ export function readPrivateCanvasCardData(
     ]);
   }
 
-  const authorizeSiteSet: CanvasCardReadOptions["authorizeSiteSet"] = (
-    siteIds,
-  ) => {
+  function readSiteSet(siteIds: readonly string[]) {
     const subject = createSemanticSubjectDomain({
       origin: "sites",
       siteIds: siteIds as readonly SiteId[],
@@ -179,12 +182,19 @@ export function readPrivateCanvasCardData(
         if (!site) return null;
         permissions.push([site.id, site.canManage] as const);
       }
-      return semanticSubjectAuthorizationKey(subject, policy, [
-        ...authority,
-        permissions,
-      ]);
+      return {
+        subject,
+        identity: semanticSubjectAuthorizationKey(subject, policy, [
+          ...authority,
+          permissions,
+        ]),
+      };
     });
-  };
+  }
+
+  const authorizeSiteSet: CanvasCardReadOptions["authorizeSiteSet"] = async (
+    siteIds,
+  ) => (await readSiteSet(siteIds))?.identity ?? null;
 
   const authorize: CanvasCardReadOptions["authorize"] = async (intent) => {
     if (intent.kind === "explore" || intent.input.subject.type === "site") {
@@ -209,6 +219,31 @@ export function readPrivateCanvasCardData(
         }
       : null;
   }, nowMs);
+
+  const resolveScopedVisitExplore = input.allowScopedVisitExplore
+    ? canvasScopedVisitExploreResolver(async (source) => {
+        const scoped =
+          source.type === "team"
+            ? await readTeam(source.teamId)
+            : dashboardTenant
+              ? await readSiteSet(source.siteIds)
+              : null;
+        const teamId = scoped?.subject.teamId;
+        if (!scoped || !teamId) return null;
+        const { siteIds } = scoped.subject;
+        return {
+          snapshot: scoped.subject,
+          context: teamQueryContext(teamId, audience, siteIds),
+          identity: scoped.identity,
+          executor: createEdgeTeamAnalyticsRuntime({
+            env,
+            teamId,
+            allowedSiteIds: siteIds,
+          }),
+          secrets: env,
+        };
+      }, nowMs)
+    : undefined;
 
   async function executeFixed(query: DashboardQueryInput, signal: AbortSignal) {
     const site =
@@ -479,6 +514,7 @@ export function readPrivateCanvasCardData(
     authorizeSiteSet,
     executeFixed,
     executeExplore,
+    ...(resolveScopedVisitExplore ? { resolveScopedVisitExplore } : {}),
     signal: request.signal,
   });
 }

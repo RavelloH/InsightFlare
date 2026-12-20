@@ -13,8 +13,10 @@ import {
   dashboardConfigV2Schema,
   type DashboardQueryV2,
   migrateDashboardConfigV1,
+  privateCanvasPreviewCardSchema,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
+import type { CanvasScopedVisitExploreSource } from "@/lib/custom-dashboards/server/canvas-host";
 import { readPrivateCanvasCardData } from "@/lib/custom-dashboards/server/canvas-private";
 import { readCanvasCardData } from "@/lib/custom-dashboards/server/card-data";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
@@ -585,6 +587,102 @@ describe("Canvas private real Dashboard data authority", () => {
       expect(
         trace.preparedSql.filter((statement) => /\bvisits\b/i.test(statement)),
       ).toHaveLength(factReads);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("runs a scoped Visit only for the explicitly enabled private preview and exact authorized site set", async () => {
+    const { db, env, trace } = fixture();
+    try {
+      const chosen = config("a");
+      const card = chosen.cards[0]!;
+      const query = card.queries[0]!;
+      if (query.kind !== "explore") throw new Error("invalid fixture");
+      const run = (
+        source: CanvasScopedVisitExploreSource,
+        actor: EdgeSessionClaims,
+        dashboardTeamId: string | null,
+        enabled = true,
+      ) =>
+        readPrivateCanvasCardData(
+          new Request("https://app.test/api/private/dashboards/authorised", {
+            method: "POST",
+          }),
+          env,
+          {
+            session: actor,
+            dashboardTeamId,
+            config: chosen,
+            card: privateCanvasPreviewCardSchema.parse({
+              ...card,
+              queries: [{ ...query, source }],
+              visualization: {
+                mode: "preset",
+                presetId: "metric",
+                presetVersion: 1,
+                bindings: {
+                  value: [{ datasetId: query.id, fieldId: "views" }],
+                },
+              },
+            }),
+            ...(enabled ? { allowScopedVisitExplore: true } : {}),
+            nowMs: now,
+            timeRange,
+          },
+        );
+      const facts = () =>
+        trace.preparedSql.filter((statement) =>
+          /\b(?:visits|events|visit_hourly_rollups|visit_hourly_aggregation_state|event_hourly_rollups|event_hourly_aggregation_state)\b/i.test(
+            statement,
+          ),
+        ).length;
+      const chosenSites = { type: "sites" as const, siteIds: ["b", "a"] };
+      const owner = session("owner");
+      for (const blocked of [
+        await run(chosenSites, owner, "t", false),
+        await run(chosenSites, session("limited"), "t"),
+        await run(chosenSites, owner, null),
+        await run(
+          { type: "sites", siteIds: ["a", "c"] },
+          { ...owner, systemRole: "admin" },
+          "t",
+        ),
+      ]) {
+        expect(blocked).toMatchObject({
+          status: "unavailable",
+          queriesExecuted: 0,
+          datasets: [],
+        });
+      }
+      expect(facts()).toBe(0);
+
+      const selected = await run(chosenSites, owner, "t");
+      expect(selected).toMatchObject({ status: "ok", queriesExecuted: 1 });
+      expect(selected.datasets[0]?.totals?.views).toEqual({
+        kind: "value",
+        value: 4,
+      });
+      const team = { type: "team" as const, teamId: "t" };
+      const restricted = await run(team, session("limited"), "t");
+      expect(restricted).toMatchObject({ status: "ok", queriesExecuted: 1 });
+      expect(restricted.datasets[0]?.totals?.views).toEqual({
+        kind: "value",
+        value: 3,
+      });
+
+      const beforeEmpty = facts();
+      expect(beforeEmpty).toBeGreaterThan(0);
+      db.exec(
+        `UPDATE team_members SET site_ids_json='[]' WHERE user_id='limited'`,
+      );
+      const empty = await run(team, session("limited"), "t");
+      expect(empty).toMatchObject({
+        status: "ok",
+        queriesExecuted: 1,
+        datasets: [{ columns: [{ id: "views" }], rows: [] }],
+      });
+      expect(facts()).toBe(beforeEmpty);
     } finally {
       db.close();
     }

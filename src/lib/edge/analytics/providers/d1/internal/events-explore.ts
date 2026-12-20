@@ -1,4 +1,4 @@
-import { createDatabaseRuntime } from "@/lib/db";
+import { createDatabaseRuntime, D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
 import { exceedsQueryCost } from "@/lib/edge/analytics/application/cost";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
@@ -33,6 +33,7 @@ import {
 } from "@/lib/edge/analytics/contract/operations/events";
 import { exploreStatisticFields } from "@/lib/edge/analytics/contract/operations/explore-statistics";
 import { readBoundedEventTotal } from "@/lib/edge/events/aggregation/hybrid";
+import { sitePksFromSiteIdsSql } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
 import {
@@ -56,6 +57,7 @@ import {
 } from "./explore-statistics";
 import { compileJsonPointerValue } from "./filter-json-pointer-value";
 import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
+import { scopedDatasetsForSites, siteIdChunks } from "./team";
 
 const MAX_FACTS = 20_000;
 const MAX_GROUPS = 1_000;
@@ -241,6 +243,21 @@ async function readRows(
 ): Promise<EventExploreRow[]> {
   await guardReadRange(env, siteId, input);
   guard();
+  const source = buildEventFilteredSourceCte(
+    siteId,
+    queryWindow(input.time),
+    input.filters ?? EMPTY_FILTER_DOCUMENT,
+  );
+  return (await readEventRowsFromSource(env, input, source, guard)).rows;
+}
+
+async function readEventRowsFromSource(
+  env: Env,
+  input: EventExploreQuery,
+  source: ReturnType<typeof buildEventFilteredSourceCte>,
+  guard: () => void,
+  enforceSqlBudget = false,
+): Promise<{ rows: EventExploreRow[]; candidateCount: number }> {
   const window = queryWindow(input.time);
   const dimensions = input.dimensions ?? [];
   const buckets = input.interval
@@ -250,11 +267,6 @@ async function readRows(
   const bucket = buckets
     ? timeBucketCase(buckets, "fe.occurred_at", { compactUniform: true }).sql
     : undefined;
-  const source = buildEventFilteredSourceCte(
-    siteId,
-    window,
-    input.filters ?? EMPTY_FILTER_DOCUMENT,
-  );
   const targets = input.eventTargets?.map(eventTargetKey);
   const brush = input.factBrush;
   const predicates = [
@@ -382,6 +394,12 @@ bounded AS MATERIALIZED (
     ...(brush ? [brush.fromMs, brush.toMs] : []),
     ...fields.flatMap((f) => f.bindings),
   ];
+  if (
+    enforceSqlBudget &&
+    new TextEncoder().encode(`${ctes} ${aggregateSql}`).byteLength >
+      D1_MAX_SQL_UTF8_BYTES
+  )
+    tooExpensive();
   let raw: Record<string, unknown>[];
   let resultByKey:
     Awaited<ReturnType<typeof readExploreStatistics>>["byKey"] | undefined;
@@ -430,7 +448,7 @@ bounded AS MATERIALIZED (
     )
   )
     tooExpensive();
-  return raw.map((r) => {
+  const rows = raw.map((r) => {
     const values = rawDims(dimensionNames.map((id) => r[id]));
     return attachExploreStatistics(
       {
@@ -457,6 +475,7 @@ bounded AS MATERIALIZED (
       resultByKey,
     );
   });
+  return { rows, candidateCount: Number(raw[0]?.candidate_count ?? 0) };
 }
 
 function canUseHybrid(input: EventExploreQuery): boolean {
@@ -533,10 +552,182 @@ async function readResultRows(
   return { rows: await readRows(env, siteId, input, guard), source: "raw" };
 }
 
+/** Count observations over the concrete authorized team snapshot only.
+ * No second site list or alternative audience may be supplied. */
+export async function queryAuthorizedEventExploreFromD1(
+  env: Env,
+  input: EventExploreQuery,
+  execution: EventExploreExecution,
+): Promise<TypedQueryProviderResult<EventExploreResult>> {
+  const guard = () => guardEventExploreExecution(execution);
+  guard();
+  const subject = input.context.subject;
+  if (
+    subject.kind !== "team" ||
+    input.context.policy.audience !== "private-dashboard" ||
+    !input.context.policy.allowedOperations.has("explore")
+  )
+    throw new AnalyticsProviderDomainError({
+      kind: "capability-denied",
+      capability: "explore",
+    });
+
+  const siteIds = [...new Set(subject.authorizedSiteIds)].sort();
+  const checked = {
+    ...input,
+    context: {
+      ...input.context,
+      subject: { ...subject, authorizedSiteIds: siteIds },
+    },
+  };
+  validateEventExploreInput(checked);
+  if (checked.grain !== "event")
+    invalid("grain", "unsupported_cross_site_event_grain");
+  const measure = checked.measures.findIndex(
+    (m) => m.operation !== "count" || m.entity !== "event",
+  );
+  if (measure >= 0)
+    invalid(`measures.${measure}`, "unsupported_cross_site_event_measure");
+  if (checked.statistics?.length)
+    invalid("statistics", "unsupported_cross_site_event_statistic");
+  const dimension =
+    checked.dimensions?.findIndex((d) => d.field.kind === "property") ?? -1;
+  if (dimension >= 0)
+    invalid(
+      `dimensions.${dimension}.field`,
+      "unsupported_cross_site_event_dimension",
+    );
+
+  return presentEventExplore(
+    env,
+    ["event-explore-team-v1", subject.teamId],
+    siteIds,
+    checked,
+    guard,
+    async (side) => ({
+      rows: await readAuthorizedEventCounts(env, siteIds, side, guard),
+      source: "raw",
+    }),
+    false,
+  );
+}
+
+async function readAuthorizedEventCounts(
+  env: Env,
+  siteIds: readonly string[],
+  input: EventExploreQuery,
+  guard: () => void,
+): Promise<EventExploreRow[]> {
+  if (!siteIds.length) return [];
+  const range = checkRangeBudget(input);
+  const filters = input.filters ?? EMPTY_FILTER_DOCUMENT;
+  const metadata = scopedFilterMetadata(filters);
+  if (!metadata) invalid("filters", "scoped_dataset_metadata_required");
+
+  let shards;
+  try {
+    shards = scopedDatasetsForSites(
+      siteIds,
+      queryWindow(input.time),
+      filters,
+      Number(Boolean(input.eventTargets)) + (input.factBrush ? 2 : 0),
+    );
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message === "team_dashboard_filter_binding_limit"
+    )
+      tooExpensive();
+    throw error;
+  }
+  const needsPayload =
+    Boolean(filters.root) || metadata.plan.requiredSources.has("payload");
+  let events = 0,
+    visits = 0,
+    nodes = 0,
+    bytes = 0,
+    candidates = 0;
+  const groups = new Map<string, EventExploreRow>();
+  for (const { siteIds: chunk, dataset } of shards) {
+    guard();
+    const [budget] = await queryD1All<{
+      events: number;
+      visits: number;
+      nodes: number;
+      bytes: number;
+    }>(
+      env,
+      `WITH allowed_sites AS MATERIALIZED ${sitePksFromSiteIdsSql(chunk.length)},
+      candidate AS MATERIALIZED (
+        SELECT node_count, payload_bytes FROM events
+        WHERE site_pk IN (SELECT site_pk FROM allowed_sites)
+          AND occurred_at >= ? AND occurred_at < ? LIMIT ${MAX_FACTS + 1}
+      )
+      SELECT count(*) AS events, coalesce(sum(node_count),0) AS nodes,
+        coalesce(sum(payload_bytes),0) AS bytes,
+        (SELECT count(*) FROM (SELECT 1 FROM visits
+          WHERE site_pk IN (SELECT site_pk FROM allowed_sites)
+          AND started_at >= ? AND started_at < ? LIMIT ${MAX_FACTS + 1})) AS visits
+      FROM candidate`,
+      [
+        ...chunk,
+        range.startMs,
+        range.endExclusiveMs,
+        range.startMs,
+        range.endExclusiveMs,
+      ],
+    );
+    guard();
+    if (!budget) tooExpensive();
+    events += budget.events;
+    visits += budget.visits;
+    nodes += budget.nodes;
+    bytes += budget.bytes;
+    if (
+      events > MAX_FACTS ||
+      visits > MAX_FACTS ||
+      (needsPayload && (nodes > MAX_PAYLOAD_NODES || bytes > MAX_PAYLOAD_BYTES))
+    )
+      tooExpensive();
+
+    const part = await readEventRowsFromSource(
+      env,
+      input,
+      {
+        cte: `WITH ${dataset.ctes},
+filtered_events AS (SELECT * FROM ${dataset.eventRelation})`,
+        bindings: dataset.bindings.map((binding) => binding.value),
+      },
+      guard,
+      true,
+    );
+    guard();
+    candidates += part.candidateCount;
+    if (candidates > MAX_FACTS) tooExpensive();
+    for (const row of part.rows) {
+      const previous = groups.get(row.key);
+      if (!previous) {
+        groups.set(row.key, row);
+      } else {
+        const measures = Object.fromEntries(
+          input.measures.map(({ id }) => [
+            id,
+            Number(previous.measures[id]) + Number(row.measures[id]),
+          ]),
+        );
+        groups.set(row.key, { ...previous, measures });
+      }
+      if (groups.size > MAX_GROUPS) tooExpensive();
+    }
+  }
+  return [...groups.values()];
+}
+
 async function referenceInput(
   env: Env,
-  siteId: string,
+  siteIds: readonly string[],
   input: EventExploreQuery,
+  guard: () => void,
 ): Promise<EventExploreQuery | undefined> {
   if (!input.comparison) return undefined;
   const side = prepareScopedQuery("explore", {
@@ -547,21 +738,40 @@ async function referenceInput(
     page: undefined,
   });
   if (
+    !siteIds.length ||
     !side.filters?.root ||
     !filterDocumentUsesAdvancedExpressions(side.filters)
   )
     return side;
   const metadata = scopedFilterMetadata(side.filters);
   if (!metadata) invalid("filters", "scoped_dataset_metadata_required");
-  const [site] = await queryD1All<{ createdAtSeconds: number }>(
-    env,
-    "SELECT created_at AS createdAtSeconds FROM sites WHERE id = ?",
-    [siteId],
-  );
   const coverage = new Map<string, number>();
-  if (site && Number.isSafeInteger(site.createdAtSeconds))
-    coverage.set(siteId, site.createdAtSeconds * 1000);
-  const time = resolveFilterSqlCoverageTime(metadata.time, [siteId], coverage);
+  for (const ids of siteIdChunks(siteIds)) {
+    guard();
+    if (ids.length === 1) {
+      const [site] = await queryD1All<{ createdAtSeconds: number }>(
+        env,
+        "SELECT created_at AS createdAtSeconds FROM sites WHERE id = ?",
+        ids,
+      );
+      if (site && Number.isSafeInteger(site.createdAtSeconds))
+        coverage.set(ids[0]!, site.createdAtSeconds * 1000);
+    } else {
+      const rows = await queryD1All<{
+        siteId: string;
+        createdAtSeconds: number;
+      }>(
+        env,
+        `SELECT id AS siteId, created_at AS createdAtSeconds FROM sites WHERE id IN (${ids.map(() => "?").join(",")})`,
+        ids,
+      );
+      for (const site of rows) {
+        if (Number.isSafeInteger(site.createdAtSeconds))
+          coverage.set(site.siteId, site.createdAtSeconds * 1000);
+      }
+    }
+  }
+  const time = resolveFilterSqlCoverageTime(metadata.time, siteIds, coverage);
   return {
     ...side,
     time,
@@ -593,6 +803,19 @@ export async function queryEventExploreFromD1(
       capability: "explore",
     });
   }
+  validateEventExploreInput(input);
+  return presentEventExplore(
+    env,
+    ["event-explore-v2", siteId],
+    [siteId],
+    input,
+    guard,
+    (side) => readResultRows(env, siteId, side, guard),
+    canUseHybrid(input),
+  );
+}
+
+function validateEventExploreInput(input: EventExploreQuery): void {
   const normalized = EventExploreParamsSchema.safeParse({
     eventTargets: input.eventTargets,
     grain: input.grain,
@@ -635,50 +858,64 @@ export async function queryEventExploreFromD1(
       kind: "capability-denied",
       capability: denied,
     });
+}
+
+async function presentEventExplore(
+  env: Env,
+  identity: readonly string[],
+  siteIds: readonly string[],
+  input: EventExploreQuery,
+  guard: () => void,
+  read: (
+    side: EventExploreQuery,
+  ) => Promise<{ rows: EventExploreRow[]; source: "raw" | "rollup" | "mixed" }>,
+  usesHybrid: boolean,
+): Promise<TypedQueryProviderResult<EventExploreResult>> {
   const limit = input.page?.limit ?? 50;
   if (input.page?.cursor && !input.authorizationFingerprint)
     throw new InvalidCursorError("event-explore");
-  const ref = await referenceInput(env, siteId, input);
+  const ref = await referenceInput(env, siteIds, input, guard);
   guard();
-  const range = checkRangeBudget(input);
-  const refRange = ref ? checkRangeBudget(ref) : undefined;
-  const bucketCount = input.interval
-    ? buildTimeBuckets(queryWindow(input.time), input.interval).length
-    : 1;
-  const refBucketCount =
-    ref && ref.interval
-      ? buildTimeBuckets(queryWindow(ref.time), ref.interval).length
+  if (siteIds.length) {
+    const range = checkRangeBudget(input);
+    const refRange = ref ? checkRangeBudget(ref) : undefined;
+    const bucketCount = input.interval
+      ? buildTimeBuckets(queryWindow(input.time), input.interval).length
       : 1;
-  if (
-    bucketCount > MAX_BUCKETS ||
-    refBucketCount > MAX_BUCKETS ||
-    exceedsQueryCost({
-      rangeMs: Math.max(
-        input.time.range.endExclusiveMs - input.time.range.startMs,
-        ref ? ref.time.range.endExclusiveMs - ref.time.range.startMs : 0,
-      ),
-      readRangeMs: Math.max(
-        range.endExclusiveMs - range.startMs,
-        refRange ? refRange.endExclusiveMs - refRange.startMs : 0,
-      ),
-      metricCount: input.measures.length + (input.statistics?.length ?? 0),
-      projectionFields:
-        input.measures.length +
-        (input.dimensions?.length ?? 0) +
-        exploreStatisticFields(input.statistics).length,
-      dimensionCardinality: Math.max(1, (input.dimensions?.length ?? 0) * 10),
-      eventPayloadComplexity: Math.max(1, projectedPropertyCount(input)),
-      pageLimit: limit,
-      bucketCount: Math.max(bucketCount, refBucketCount),
-      sideCount: ref ? 2 : 1,
-      provider: canUseHybrid(input) ? "mixed" : "d1",
-      requiresRawSource: !canUseHybrid(input),
-    })
-  )
-    tooExpensive();
+    const refBucketCount =
+      ref && ref.interval
+        ? buildTimeBuckets(queryWindow(ref.time), ref.interval).length
+        : 1;
+    if (
+      bucketCount > MAX_BUCKETS ||
+      refBucketCount > MAX_BUCKETS ||
+      exceedsQueryCost({
+        rangeMs: Math.max(
+          input.time.range.endExclusiveMs - input.time.range.startMs,
+          ref ? ref.time.range.endExclusiveMs - ref.time.range.startMs : 0,
+        ),
+        readRangeMs: Math.max(
+          range.endExclusiveMs - range.startMs,
+          refRange ? refRange.endExclusiveMs - refRange.startMs : 0,
+        ),
+        metricCount: input.measures.length + (input.statistics?.length ?? 0),
+        projectionFields:
+          input.measures.length +
+          (input.dimensions?.length ?? 0) +
+          exploreStatisticFields(input.statistics).length,
+        dimensionCardinality: Math.max(1, (input.dimensions?.length ?? 0) * 10),
+        eventPayloadComplexity: Math.max(1, projectedPropertyCount(input)),
+        pageLimit: limit,
+        bucketCount: Math.max(bucketCount, refBucketCount),
+        sideCount: ref ? 2 : 1,
+        provider: usesHybrid ? "mixed" : "d1",
+        requiresRawSource: !usesHybrid,
+      })
+    )
+      tooExpensive();
+  }
   const binding = await paginationBinding([
-    "event-explore-v2",
-    siteId,
+    ...identity,
     input.context.subject,
     input.authorizationFingerprint,
     input.context.policy.audience,
@@ -727,7 +964,7 @@ export async function queryEventExploreFromD1(
     },
   );
   guard();
-  const current = await readResultRows(env, siteId, input, guard);
+  const current = await read(input);
   guard();
   const rows = orderEventExploreRows(current.rows, input);
   const start = cursor ? rows.findIndex((r) => r.key === cursor.key) + 1 : 0;
@@ -742,7 +979,7 @@ export async function queryEventExploreFromD1(
   let resultSource = current.source;
   if (reference && ref) {
     guard();
-    const referenceResult = await readResultRows(env, siteId, ref, guard);
+    const referenceResult = await read(ref);
     guard();
     const refRows = orderEventExploreRows(referenceResult.rows, input);
     if (refRows.length > limit) tooExpensive();

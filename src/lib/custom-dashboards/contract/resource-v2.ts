@@ -9,6 +9,7 @@ import {
   dashboardConfigInputSchema,
   type DashboardConfigV2,
   dashboardConfigV2Schema,
+  privateCanvasPreviewCardSchema,
 } from "./config-v2";
 import {
   createDashboardInputSchema,
@@ -80,6 +81,12 @@ export const canvasCardSelectionSchema = z.strictObject(canvasSelection);
 export const previewCanvasCardSchema = z.strictObject({
   ...canvasSelection,
   config: dashboardConfigV2Schema,
+});
+
+/** The authenticated, owner-only private preview does not persist this draft. */
+export const privateScopedCanvasPreviewRequestSchema = z.strictObject({
+  ...canvasSelection,
+  draftCard: privateCanvasPreviewCardSchema,
 });
 
 export function parseCanvasCardSelection(search: URLSearchParams) {

@@ -7,11 +7,13 @@ import {
 } from "@/lib/custom-dashboards/contract/config";
 import {
   type DashboardCardV2,
+  dashboardCardV2Schema,
   dashboardConfigV2Schema,
   dashboardV2UnknownQueries,
   dropRetiredCanvasFields,
   migrateDashboardConfigV1,
   normalizeDashboardConfig,
+  privateCanvasPreviewCardSchema,
   serializeDashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
@@ -578,5 +580,129 @@ describe("strict Canvas persistence and recovery", () => {
       ok: false,
       reason: "invalid",
     });
+  });
+});
+
+describe("Private Canvas Visit preview card", () => {
+  const visit = {
+    kind: "explore",
+    id: "scoped",
+    source: { type: "sites", siteIds: ["site-b", "site-a"] },
+    context: { filterMode: "inherit" },
+    definition: {
+      source: "visit",
+      grain: "visit",
+      dimensions: [{ id: "project", field: { kind: "visit", field: "site" } }],
+      measures: [{ id: "views", operation: "metric", metric: "views" }],
+    },
+  } as const;
+  const card = {
+    id: "preview",
+    queries: [visit],
+    transforms: [],
+    visualization: {
+      mode: "preset",
+      presetId: "metric",
+      presetVersion: 1,
+      bindings: { value: [{ datasetId: "scoped", fieldId: "views" }] },
+    },
+  } as const;
+
+  it.each([
+    { type: "sites", siteIds: ["site-b", "site-a"] },
+    { type: "team", teamId: "team-a" },
+  ])(
+    "accepts scoped Visit views privately, without widening saved V2: $type",
+    (source) => {
+      const draft = { ...card, queries: [{ ...visit, source }] };
+      const parsed = privateCanvasPreviewCardSchema.parse(draft);
+      expect(parsed.queries[0]?.source).toEqual(source);
+      expect(dashboardCardV2Schema.safeParse(draft).success).toBe(false);
+      expect(
+        dashboardConfigV2Schema.safeParse({
+          version: 2,
+          defaults: {},
+          layout: {
+            baseColumns: 6,
+            items: [{ cardId: "preview", size: "cube" }],
+          },
+          cards: [draft],
+        }).success,
+      ).toBe(false);
+    },
+  );
+
+  it("keeps an existing site-level Visit query unchanged", () => {
+    const single = {
+      ...card,
+      queries: [{ ...visit, source: { type: "site", siteId: "site-a" } }],
+    };
+    expect(privateCanvasPreviewCardSchema.parse(single)).toEqual(
+      dashboardCardV2Schema.parse(single),
+    );
+  });
+
+  it("validates all query IDs and binding references after private parsing", () => {
+    const bad = privateCanvasPreviewCardSchema.safeParse({
+      ...card,
+      queries: [visit, visit],
+      visualization: {
+        ...card.visualization,
+        bindings: { value: [{ datasetId: "missing", fieldId: "views" }] },
+      },
+    });
+    expect(bad.success).toBe(false);
+    if (bad.success) throw new Error("invalid graph passed");
+    expect(bad.error.issues.map((issue) => issue.path)).toEqual([
+      ["queries", 1, "id"],
+      ["visualization", "bindings", "value", 0],
+    ]);
+  });
+
+  it("rejects illegal sets, Event sources, non-views measures, and statistics", () => {
+    const invalid = [
+      { ...visit, source: { type: "sites", siteIds: ["site-a"] } },
+      { ...visit, source: { type: "sites", siteIds: ["site-a", "site-a"] } },
+      {
+        ...visit,
+        source: {
+          type: "sites",
+          siteIds: Array.from({ length: 51 }, (_, i) => "site-" + i),
+        },
+      },
+      {
+        ...visit,
+        definition: {
+          source: "event",
+          grain: "event",
+          measures: [{ id: "count", operation: "count", entity: "event" }],
+        },
+      },
+      {
+        ...visit,
+        definition: {
+          ...visit.definition,
+          measures: [{ id: "unique", operation: "metric", metric: "visitors" }],
+        },
+      },
+      {
+        ...visit,
+        definition: {
+          ...visit.definition,
+          statistics: [
+            {
+              id: "medianDuration",
+              field: { kind: "visit", field: "durationMs" },
+              operation: "median",
+            },
+          ],
+        },
+      },
+    ];
+    for (const query of invalid)
+      expect(
+        privateCanvasPreviewCardSchema.safeParse({ ...card, queries: [query] })
+          .success,
+      ).toBe(false);
   });
 });

@@ -423,7 +423,7 @@ describe("dashboard resource API", () => {
   it("executes scoped SQLite Visit data for saved cards and authorized drafts without writes", async () => {
     const { env, database } = fixture();
     database.exec(
-      "INSERT OR IGNORE INTO site_identities(site_id) VALUES ('site-a1'), ('site-b1')",
+      "INSERT OR IGNORE INTO site_identities(site_id) VALUES ('site-a1'), ('site-a2'), ('site-b1')",
     );
     const first = database
       .prepare("SELECT site_pk FROM site_identities WHERE site_id='site-a1'")
@@ -431,7 +431,14 @@ describe("dashboard resource API", () => {
     const outside = database
       .prepare("SELECT site_pk FROM site_identities WHERE site_id='site-b1'")
       .get()?.site_pk;
-    if (typeof first !== "number" || typeof outside !== "number")
+    const second = database
+      .prepare("SELECT site_pk FROM site_identities WHERE site_id='site-a2'")
+      .get()?.site_pk;
+    if (
+      typeof first !== "number" ||
+      typeof second !== "number" ||
+      typeof outside !== "number"
+    )
       throw Error("Missing fixture sites");
     const now = Date.now();
     const insert = database.prepare(
@@ -476,6 +483,16 @@ describe("dashboard resource API", () => {
       "/yes",
       now - 900,
       now - 900,
+    );
+    insert.run(
+      second,
+      "site-a2",
+      "site-a2-v1",
+      "existing-session",
+      "visitor",
+      "/yes",
+      now - 800,
+      now - 800,
     );
     const config = {
       version: 2,
@@ -651,6 +668,73 @@ describe("dashboard resource API", () => {
         })
       ).status,
     ).toBe(403);
+    const buildScopedDraft = (
+      source:
+        { type: "team"; teamId: string } | { type: "sites"; siteIds: string[] },
+    ) => {
+      const base = config.cards[0]!;
+      return {
+        ...base,
+        queries: [{ ...base.queries[0]!, source }],
+      };
+    };
+    const scopedDraft = buildScopedDraft({
+      type: "sites",
+      siteIds: ["site-a2", "site-a1"],
+    });
+    const scopedBody = {
+      draftCard: scopedDraft,
+      timeRange: reportTime,
+      reference,
+    };
+    const scoped = await call(env, "owner", "POST", {
+      id,
+      query,
+      body: scopedBody,
+    });
+    expect(scoped.status).toBe(200);
+    expect(scoped.json.data.queries).toMatchObject([
+      { status: "ok", current: values(3), reference: values(2) },
+    ]);
+    const teamDraft = await call(env, "owner", "POST", {
+      id,
+      query,
+      body: {
+        ...scopedBody,
+        draftCard: buildScopedDraft({ type: "team", teamId: "team-a" }),
+      },
+    });
+    expect(teamDraft.status).toBe(200);
+    expect(teamDraft.json.data.queries).toMatchObject([
+      { status: "ok", current: values(3), reference: values(2) },
+    ]);
+    expect(
+      (await call(env, "member", "POST", { id, query, body: scopedBody }))
+        .status,
+    ).toBe(403);
+    const deniedDraft = await call(env, "owner", "POST", {
+      id,
+      query,
+      body: {
+        ...scopedBody,
+        draftCard: buildScopedDraft({
+          type: "sites",
+          siteIds: ["site-a1", "site-b1"],
+        }),
+      },
+    });
+    expect(deniedDraft.status).toBe(400);
+    expect(deniedDraft.json.error.code).toBe("dashboard_source_out_of_scope");
+    const stillNotDurable = await call(env, "owner", "POST", {
+      id,
+      query,
+      body: {
+        config: { ...config, cards: [scopedDraft] },
+        timeRange: reportTime,
+      },
+    });
+    expect(stillNotDurable.status).toBe(400);
+
     const draft = structuredClone(config);
     draft.cards[0]!.queries[0]!.definition.measures[0]!.metric = "sessions";
     // Query-before-mapping is supported, while saving an incomplete chart is not.

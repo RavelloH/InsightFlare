@@ -31,6 +31,7 @@ import {
   type DashboardCardV2,
   type DashboardConfigV2,
   type DashboardQueryV2,
+  type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
 import {
@@ -91,6 +92,11 @@ import {
   filterScopePreferenceFromDocument,
   formatFilterDsl,
 } from "@/lib/filter-contract";
+
+import type {
+  CanvasScopedVisitExploreSource,
+  ResolvedCanvasScopedVisit,
+} from "./canvas-host";
 
 export type DashboardQueryInput = {
   subject: { type: "site" | "team"; id: string };
@@ -1456,6 +1462,10 @@ export interface CanvasCardReadOptions {
     input: DashboardQueryInput,
     signal: AbortSignal,
   ) => Promise<unknown>;
+  /** Private draft preview only; the authenticated host supplies the verified closure. */
+  readonly resolveScopedVisitExplore?: (
+    source: CanvasScopedVisitExploreSource,
+  ) => Promise<ResolvedCanvasScopedVisit | null>;
   readonly executeExplore?: (
     siteId: string,
     input: SiteExploreQueryDto,
@@ -1501,7 +1511,17 @@ type CanvasExecute = <T>(
   sourceAuthority?: readonly unknown[],
 ) => Promise<T>;
 
-function comparisonMode(config: DashboardConfigV2, query: DashboardQueryV2) {
+type CanvasReadableQuery = PrivateCanvasPreviewCard["queries"][number];
+type ResolvedCanvasRead = <T>(
+  authority: readonly unknown[],
+  operation: readonly unknown[],
+  execute: (signal: AbortSignal) => Promise<T>,
+) => Promise<T>;
+
+function comparisonMode(
+  config: DashboardConfigV2,
+  query: Pick<DashboardQueryV2, "context">,
+) {
   const { comparison } = query.context;
   return comparison === "previous" || comparison === "off"
     ? comparison
@@ -1514,7 +1534,7 @@ function comparisonMode(config: DashboardConfigV2, query: DashboardQueryV2) {
  * comparison off; a card that authors its own previous-period comparison
  * keeps it, and one set to never compare ignores the header too. */
 function headerReference(
-  query: DashboardQueryV2,
+  query: Pick<DashboardQueryV2, "context">,
   options: CanvasCardReadOptions,
 ): CanvasHeaderReference | undefined {
   const { comparison } = query.context;
@@ -1593,17 +1613,35 @@ function absoluteCanvasRange(window: TimeWindow) {
 
 async function exploreCanvasQuery(
   config: DashboardConfigV2,
-  query: Extract<DashboardQueryV2, { kind: "explore" }>,
+  query: Extract<CanvasReadableQuery, { kind: "explore" }>,
   global: TimeWindow,
   options: CanvasCardReadOptions,
   run: CanvasExecute,
+  runResolved: ResolvedCanvasRead,
   hasContinuationBudget: () => boolean,
+  resolvedScope?: ResolvedCanvasScopedVisit,
 ): Promise<CanvasQueryRead> {
-  if (!options.executeExplore)
+  const source = query.source;
+  const siteId = source.type === "site" ? source.siteId : undefined;
+  const siteExecute = options.executeExplore;
+  const resolver = options.privateDashboard
+    ? options.resolveScopedVisitExplore
+    : undefined;
+  if (siteId === undefined ? !resolver : !siteExecute)
     return {
       queryId: query.id,
       status: "error",
       code: "explore_not_available",
+    };
+  const scoped =
+    source.type === "site"
+      ? undefined
+      : (resolvedScope ?? (await resolver!(source)));
+  if (siteId === undefined && !scoped)
+    return {
+      queryId: query.id,
+      status: "error",
+      code: "capability-denied",
     };
   const globalFilter = parseBindingFilter(config.defaults.filterDsl);
   if (!globalFilter)
@@ -1634,7 +1672,9 @@ async function exploreCanvasQuery(
       currentWindow,
       noHeader,
       run,
+      runResolved,
       firstPage,
+      scoped ?? undefined,
     );
     if (current.status === "error") return current;
     if (!refWindow)
@@ -1649,7 +1689,9 @@ async function exploreCanvasQuery(
       refWindow,
       { ...noHeader, factBrush: undefined },
       run,
+      runResolved,
       firstPage,
+      scoped ?? undefined,
     );
     return ref.status === "error"
       ? { ...current, status: "partial", referenceReason: ref.code }
@@ -1705,24 +1747,52 @@ async function exploreCanvasQuery(
     };
   const input = parsed.data;
   assertCanvasExploreGrain(input);
-  const siteId = query.source.siteId;
-  const execute = options.executeExplore;
   const factBrush =
     options.privateDashboard &&
     query.context.filterMode === "inherit" &&
     options.factBrush?.source === input.source
       ? options.factBrush
       : undefined;
-  const result = await run(
-    { kind: "explore", siteId, input, filters: effective.filters, factBrush },
-    (signal) => execute(siteId, input, effective.filters, signal, factBrush),
-  );
+  const readPage = (
+    pageInput: SiteExploreQueryDto,
+  ): Promise<AnalyticsResult<ExploreResult>> => {
+    if (scoped)
+      return runResolved(
+        scoped.identity,
+        [
+          "private-scoped-visit-explore",
+          pageInput,
+          effective.filters,
+          options.nowMs,
+          ...(factBrush ? [factBrush] : []),
+        ],
+        (signal) =>
+          scoped.execute(pageInput, effective.filters, signal, factBrush),
+      );
+    if (siteId === undefined || !siteExecute)
+      throw new Error("capability-denied");
+    return run(
+      {
+        kind: "explore",
+        siteId,
+        input: pageInput,
+        filters: effective.filters,
+        factBrush,
+      },
+      (signal) =>
+        siteExecute(siteId, pageInput, effective.filters, signal, factBrush),
+    );
+  };
+  const result = await readPage(input);
   options.signal?.throwIfAborted();
   if (!result.ok)
     return {
       queryId: query.id,
       status: "error",
-      code: result.error.kind,
+      code:
+        scoped && result.error.kind === "invalid-input"
+          ? (result.error.issues[0]?.code ?? result.error.kind)
+          : result.error.kind,
       ...(result.error.kind === "invalid-input" && result.error.issues[0]
         ? { path: result.error.issues[0].path }
         : {}),
@@ -1755,17 +1825,7 @@ async function exploreCanvasQuery(
     }
     cursorKeys.add(nextCursor);
     const continuation = { ...input, page: { limit: 100, cursor: nextCursor } };
-    const page = await run(
-      {
-        kind: "explore",
-        siteId,
-        input: continuation,
-        filters: effective.filters,
-        factBrush,
-      },
-      (signal) =>
-        execute(siteId, continuation, effective.filters, signal, factBrush),
-    );
+    const page = await readPage(continuation);
     if (!page.ok) {
       if (
         page.error.kind === "capability-denied" ||
@@ -1830,7 +1890,7 @@ async function exploreCanvasQuery(
 async function fixedCanvasQuery(
   config: DashboardConfigV2,
   query: Exclude<DashboardQueryV2, { kind: "explore" }>,
-  sourceCard: DashboardCardV2,
+  sourceCard: Pick<DashboardCardV2, "id">,
   options: CanvasCardReadOptions,
   run: CanvasExecute,
 ): Promise<CanvasQueryRead> {
@@ -2010,7 +2070,7 @@ async function fixedCanvasQuery(
  */
 export async function readCanvasCardData(
   config: DashboardConfigV2,
-  card: DashboardCardV2,
+  card: PrivateCanvasPreviewCard,
   options: CanvasCardReadOptions,
 ): Promise<CanvasCardRead> {
   const timeLimit = AbortSignal.timeout(EVENT_EXPLORE_DEADLINE_MS);
@@ -2023,6 +2083,27 @@ export async function readCanvasCardData(
   const global = canvasGlobalWindow(config, options);
   const scheduler = options.scheduler ?? createCanvasRequestScheduler();
   const cache = new Map<string, Promise<unknown>>();
+  const runResolved: ResolvedCanvasRead = async <T>(
+    authority: readonly unknown[],
+    operation: readonly unknown[],
+    execute: (signal: AbortSignal) => Promise<T>,
+  ) => {
+    options.signal?.throwIfAborted();
+    if (!authority.length) throw new Error("capability-denied");
+    const key = canonicalCanvasQueryKey([authority, operation]);
+    const existing = cache.get(key);
+    if (existing) return existing as Promise<T>;
+    if (cache.size >= DASHBOARD_CARD_QUERY_LIMIT)
+      throw new Error("query_too_expensive");
+    const pending = scheduler.request(
+      authority,
+      operation,
+      execute,
+      options.signal,
+    );
+    cache.set(key, pending);
+    return pending;
+  };
   const run: CanvasExecute = async <T>(
     intent: CanvasQueryIntent,
     execute: (signal: AbortSignal) => Promise<T>,
@@ -2046,19 +2127,7 @@ export async function readCanvasCardData(
             options.nowMs,
             ...(intent.factBrush ? [intent.factBrush] : []),
           ];
-    const key = canonicalCanvasQueryKey([authority, operation]);
-    const existing = cache.get(key);
-    if (existing) return existing as Promise<T>;
-    if (cache.size >= DASHBOARD_CARD_QUERY_LIMIT)
-      throw new Error("query_too_expensive");
-    const pending = scheduler.request(
-      authority,
-      operation,
-      execute,
-      options.signal,
-    );
-    cache.set(key, pending);
-    return pending;
+    return runResolved(authority, operation, execute);
   };
   const queries: CanvasQueryRead[] = [];
   type FixedQuery = Exclude<DashboardQueryV2, { kind: "explore" }>;
@@ -2095,6 +2164,7 @@ export async function readCanvasCardData(
             global,
             options,
             run,
+            runResolved,
             () =>
               cache.size + (card.queries.length - queryIndex - 1) <
               DASHBOARD_CARD_QUERY_LIMIT,

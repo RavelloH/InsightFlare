@@ -101,24 +101,32 @@ const {
   comparison: _eventCompare,
   ...eventFields
 } = ExploreEventParamsSchema.shape;
-const exploreDefinitionSchema = z
-  .discriminatedUnion("source", [
-    z.strictObject(visitFields),
-    z.strictObject(eventFields),
-  ])
-  .superRefine((value, ctx) => {
-    const validated =
-      value.source === "visit"
-        ? ExploreVisitParamsSchema.safeParse(value)
-        : ExploreEventParamsSchema.safeParse(value);
-    if (!validated.success)
-      for (const issue of validated.error.issues)
-        ctx.addIssue({
-          code: "custom",
-          path: issue.path,
-          message: issue.message,
-        });
-  });
+const visitExploreDefinition = z.strictObject(visitFields);
+const exploreDefinition = z.discriminatedUnion("source", [
+  visitExploreDefinition,
+  z.strictObject(eventFields),
+]);
+
+function validateExploreDefinition(
+  value: z.output<typeof exploreDefinition>,
+  ctx: z.core.$RefinementCtx,
+) {
+  const validated =
+    value.source === "visit"
+      ? ExploreVisitParamsSchema.safeParse(value)
+      : ExploreEventParamsSchema.safeParse(value);
+  if (!validated.success)
+    for (const issue of validated.error.issues)
+      ctx.addIssue({
+        code: "custom",
+        path: issue.path,
+        message: issue.message,
+      });
+}
+
+const exploreDefinitionSchema = exploreDefinition.superRefine(
+  validateExploreDefinition,
+);
 const exploreQuery = z.strictObject({
   ...commonQuery,
   kind: z.literal("explore"),
@@ -137,87 +145,137 @@ export const dashboardQueryV2Schema = z.discriminatedUnion("kind", [
 export type DashboardQueryV2 = z.output<typeof dashboardQueryV2Schema>;
 export type DashboardQueryContextV2 = z.output<typeof queryContextSchema>;
 
+const [, teamSource, siteSetSource] = dataSourceSchema.options;
+const privateScopedVisitExploreQuery = z.strictObject({
+  ...exploreQuery.shape,
+  source: z.discriminatedUnion("type", [teamSource, siteSetSource]),
+  definition: visitExploreDefinition.superRefine((value, ctx) => {
+    validateExploreDefinition(value, ctx);
+    // The scoped provider only merges additive Visit counts across sites.
+    for (const [index, measure] of value.measures.entries())
+      if (measure.operation !== "metric" || measure.metric !== "views")
+        ctx.addIssue({
+          code: "custom",
+          path: ["measures", index],
+          message:
+            "Cross-project Visit previews support only the views metric.",
+        });
+    if (value.statistics?.length)
+      ctx.addIssue({
+        code: "custom",
+        path: ["statistics"],
+        message: "Cross-project Visit previews do not support statistics.",
+      });
+  }),
+});
+
 export const CANVAS_CONFIG_LIMITS = {
   queriesPerCard: 32,
   transformsPerCard: 16,
   /** Distinct provider reads one card's data request may run. */
   readsPerCard: 8,
 } as const;
-export const dashboardCardV2Schema = z
-  .strictObject({
-    id,
-    title: z.string().max(DASHBOARD_LIMITS.titleLength).default(""),
-    description: z.string().max(DASHBOARD_LIMITS.descriptionLength).default(""),
-    queries: z
-      .array(dashboardQueryV2Schema)
-      .max(CANVAS_CONFIG_LIMITS.queriesPerCard),
-    transforms: z
-      .array(canvasTransformSchema)
-      .max(CANVAS_CONFIG_LIMITS.transformsPerCard),
-    visualization: visualizationV2Schema,
-  })
-  .superRefine((card, ctx) => {
-    const ids = new Map<string, number>();
-    card.queries.forEach((query, ix) => {
-      if (ids.has(query.id))
-        ctx.addIssue({
-          code: "custom",
-          path: ["queries", ix, "id"],
-          message: "Duplicate dataset ID",
-        });
-      ids.set(query.id, 0);
-    });
-    card.transforms.forEach((transform, ix) => {
-      if (ids.has(transform.id))
-        ctx.addIssue({
-          code: "custom",
-          path: ["transforms", ix, "id"],
-          message: "Duplicate dataset ID",
-        });
-      let depth = 1;
-      for (const input of transform.inputs) {
-        const previous = ids.get(input);
-        if (previous === undefined)
-          ctx.addIssue({
-            code: "custom",
-            path: ["transforms", ix, "inputs"],
-            message: "Unknown or forward dataset reference",
-          });
-        else depth = Math.max(depth, previous + 1);
-      }
-      if (depth > 8)
-        ctx.addIssue({
-          code: "custom",
-          path: ["transforms", ix],
-          message: "Dataset dependency depth exceeds 8",
-        });
-      ids.set(transform.id, depth);
-    });
-    const checkRef = (datasetId: string, path: (string | number)[]) => {
-      if (!ids.has(datasetId))
-        ctx.addIssue({
-          code: "custom",
-          path: ["visualization", ...path],
-          message: "Unknown dataset reference",
-        });
-    };
-    const visual = card.visualization;
-    for (const [ix, override] of visual.overrides.entries())
-      checkRef(override.ref.datasetId, ["overrides", ix, "ref"]);
-    if (visual.mode === "preset") {
-      for (const [role, refs] of Object.entries(visual.bindings))
-        for (const [ix, ref] of refs.entries())
-          checkRef(ref.datasetId, ["bindings", role, ix]);
-    } else {
-      for (const [ix, layer] of visual.layers.entries())
-        for (const [channel, ref] of Object.entries(layer.channels))
-          if (ref) checkRef(ref.datasetId, ["layers", ix, "channels", channel]);
-      if (visual.composition.kind === "facet")
-        checkRef(visual.composition.by.datasetId, ["composition", "by"]);
-      if (visual.specialized)
-        checkRef(visual.specialized.datasetId, ["specialized", "datasetId"]);
-    }
+const canvasCardShape = {
+  id,
+  title: z.string().max(DASHBOARD_LIMITS.titleLength).default(""),
+  description: z.string().max(DASHBOARD_LIMITS.descriptionLength).default(""),
+  queries: z
+    .array(dashboardQueryV2Schema)
+    .max(CANVAS_CONFIG_LIMITS.queriesPerCard),
+  transforms: z
+    .array(canvasTransformSchema)
+    .max(CANVAS_CONFIG_LIMITS.transformsPerCard),
+  visualization: visualizationV2Schema,
+};
+
+function validateCanvasCardGraph(
+  card: {
+    readonly queries: readonly { readonly id: string }[];
+    readonly transforms: readonly z.output<typeof canvasTransformSchema>[];
+    readonly visualization: z.output<typeof visualizationV2Schema>;
+  },
+  ctx: z.core.$RefinementCtx,
+) {
+  const ids = new Map<string, number>();
+  card.queries.forEach((query, ix) => {
+    if (ids.has(query.id))
+      ctx.addIssue({
+        code: "custom",
+        path: ["queries", ix, "id"],
+        message: "Duplicate dataset ID",
+      });
+    ids.set(query.id, 0);
   });
+  card.transforms.forEach((transform, ix) => {
+    if (ids.has(transform.id))
+      ctx.addIssue({
+        code: "custom",
+        path: ["transforms", ix, "id"],
+        message: "Duplicate dataset ID",
+      });
+    let depth = 1;
+    for (const input of transform.inputs) {
+      const previous = ids.get(input);
+      if (previous === undefined)
+        ctx.addIssue({
+          code: "custom",
+          path: ["transforms", ix, "inputs"],
+          message: "Unknown or forward dataset reference",
+        });
+      else depth = Math.max(depth, previous + 1);
+    }
+    if (depth > 8)
+      ctx.addIssue({
+        code: "custom",
+        path: ["transforms", ix],
+        message: "Dataset dependency depth exceeds 8",
+      });
+    ids.set(transform.id, depth);
+  });
+  const checkRef = (datasetId: string, path: (string | number)[]) => {
+    if (!ids.has(datasetId))
+      ctx.addIssue({
+        code: "custom",
+        path: ["visualization", ...path],
+        message: "Unknown dataset reference",
+      });
+  };
+  const visual = card.visualization;
+  for (const [ix, override] of visual.overrides.entries())
+    checkRef(override.ref.datasetId, ["overrides", ix, "ref"]);
+  if (visual.mode === "preset") {
+    for (const [role, refs] of Object.entries(visual.bindings))
+      for (const [ix, ref] of refs.entries())
+        checkRef(ref.datasetId, ["bindings", role, ix]);
+  } else {
+    for (const [ix, layer] of visual.layers.entries())
+      for (const [channel, ref] of Object.entries(layer.channels))
+        if (ref) checkRef(ref.datasetId, ["layers", ix, "channels", channel]);
+    if (visual.composition.kind === "facet")
+      checkRef(visual.composition.by.datasetId, ["composition", "by"]);
+    if (visual.specialized)
+      checkRef(visual.specialized.datasetId, ["specialized", "datasetId"]);
+  }
+}
+
+export const dashboardCardV2Schema = z
+  .strictObject(canvasCardShape)
+  .superRefine(validateCanvasCardGraph);
+
+/** Internal preview only. Never use this to accept a saved, public, or MCP
+ * dashboard definition; those hosts use the existing site-only Explore schema. */
+export const privateCanvasPreviewCardSchema = z
+  .strictObject({
+    ...canvasCardShape,
+    queries: z
+      .array(z.union([dashboardQueryV2Schema, privateScopedVisitExploreQuery]))
+      .max(CANVAS_CONFIG_LIMITS.queriesPerCard),
+  })
+  .superRefine(validateCanvasCardGraph);
+
+export type PrivateCanvasPreviewCard = z.output<
+  typeof privateCanvasPreviewCardSchema
+>;
 
 export type DashboardCardV2 = z.output<typeof dashboardCardV2Schema>;
 type CanvasTransform = DashboardCardV2["transforms"][number];

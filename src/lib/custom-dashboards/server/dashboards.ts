@@ -22,6 +22,7 @@ import {
   isDashboardConfigV2,
   migrateDashboardConfigV1,
   normalizeDashboardConfig,
+  type PrivateCanvasPreviewCard,
   serializeDashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { definitionsForShape } from "@/lib/custom-dashboards/contract/definitions";
@@ -37,6 +38,7 @@ import {
   parseCanvasCardReference,
   parseCanvasCardSelection,
   previewCanvasCardSchema,
+  privateScopedCanvasPreviewRequestSchema,
   updateCanvasDashboardInputSchema,
 } from "@/lib/custom-dashboards/contract/resource-v2";
 import {
@@ -332,6 +334,16 @@ async function validateNewSources(
       ? []
       : [source];
   });
+  return validateSourceAccess(request, env, session, teamId, fresh);
+}
+
+async function validateSourceAccess(
+  request: Request,
+  env: Env,
+  session: EdgeSessionClaims,
+  teamId: string | null,
+  fresh: readonly DataSource[],
+): Promise<boolean> {
   if (fresh.length === 0) return true;
   const siteIds = new Set<string>();
   const teamIds = new Set<string>();
@@ -453,6 +465,42 @@ export function configProblem(
   return null;
 }
 
+function canvasQueryConfigProblem(
+  query: PrivateCanvasPreviewCard["queries"][number],
+): DashboardErrorCode | null {
+  if (
+    !parseBindingFilter(query.context.filterDsl) ||
+    (query.context.operandFilterDsl &&
+      !parseBindingFilter(query.context.operandFilterDsl))
+  )
+    return "invalid_dashboard";
+  if (query.kind === "explore") return null;
+  const definition = definitionsForShape(query.shape, query.source.type).find(
+    (entry) => entry.id === query.definitionId,
+  );
+  if (!definition) return "invalid_dashboard";
+  if (
+    query.shape === "category-series" &&
+    !dimensionsFor(query.definitionId, query.source.type).some(
+      (dimension) => dimension === query.semanticParams.dimension,
+    )
+  )
+    return "invalid_dashboard";
+  if (
+    definition.params?.includes("goal") &&
+    (typeof query.sourceParams.goalId !== "string" ||
+      !query.sourceParams.goalId.trim())
+  )
+    return "invalid_dashboard";
+  if (
+    definition.params?.includes("funnel") &&
+    (typeof query.sourceParams.funnelId !== "string" ||
+      !query.sourceParams.funnelId.trim())
+  )
+    return "invalid_dashboard";
+  return null;
+}
+
 /** Match the old checks for unchanged migrated cards. The native Canvas
  * path validates every editable query and available visualization role. */
 export function canvasConfigProblem(
@@ -504,37 +552,8 @@ export function canvasConfigProblem(
         continue;
     }
     for (const query of card.queries) {
-      if (
-        !parseBindingFilter(query.context.filterDsl) ||
-        (query.context.operandFilterDsl &&
-          !parseBindingFilter(query.context.operandFilterDsl))
-      )
-        return "invalid_dashboard";
-      if (query.kind === "explore") continue;
-      const definition = definitionsForShape(
-        query.shape,
-        query.source.type,
-      ).find((entry) => entry.id === query.definitionId);
-      if (!definition) return "invalid_dashboard";
-      if (
-        query.shape === "category-series" &&
-        !dimensionsFor(query.definitionId, query.source.type).some(
-          (dimension) => dimension === query.semanticParams.dimension,
-        )
-      )
-        return "invalid_dashboard";
-      if (
-        definition.params?.includes("goal") &&
-        (typeof query.sourceParams.goalId !== "string" ||
-          !query.sourceParams.goalId.trim())
-      )
-        return "invalid_dashboard";
-      if (
-        definition.params?.includes("funnel") &&
-        (typeof query.sourceParams.funnelId !== "string" ||
-          !query.sourceParams.funnelId.trim())
-      )
-        return "invalid_dashboard";
+      const problem = canvasQueryConfigProblem(query);
+      if (problem) return problem;
     }
     if (options.preview) continue;
     // Fields resolve from the card's static schema (the same column
@@ -943,6 +962,7 @@ async function canvasCardData(
   const saved = normalizeDashboardConfig(row.configJson, row.configVersion);
   if (!saved.ok) return fail(request, 422, "invalid_dashboard");
   let config = saved.config;
+  let scopedDraftCard: PrivateCanvasPreviewCard | undefined;
   let selection = parseCanvasCardSelection(params);
   if (request.method === "POST") {
     if (row.ownerUserId !== session.userId)
@@ -952,23 +972,62 @@ async function canvasCardData(
     const preview = previewCanvasCardSchema.safeParse(
       withoutRetiredFields(body),
     );
-    if (!preview.success) return fail(request, 400, "invalid_dashboard");
-    const { config: draft, ...draftSelection } = preview.data;
-    const problem = canvasConfigProblem(draft, saved.config, { preview: true });
-    if (problem) return fail(request, 400, problem);
-    if (
-      !(await validateNewSources(
-        request,
-        env,
-        session,
-        row.teamId,
-        draft,
-        saved.config,
-      ))
-    )
-      return fail(request, 400, "dashboard_source_out_of_scope");
-    config = draft;
-    selection = draftSelection;
+    if (preview.success) {
+      const { config: draft, ...draftSelection } = preview.data;
+      const problem = canvasConfigProblem(draft, saved.config, {
+        preview: true,
+      });
+      if (problem) return fail(request, 400, problem);
+      if (
+        !(await validateNewSources(
+          request,
+          env,
+          session,
+          row.teamId,
+          draft,
+          saved.config,
+        ))
+      )
+        return fail(request, 400, "dashboard_source_out_of_scope");
+      config = draft;
+      selection = draftSelection;
+    } else {
+      const scopedPreview =
+        privateScopedCanvasPreviewRequestSchema.safeParse(body);
+      if (!scopedPreview.success || scopedPreview.data.draftCard.id !== cardId)
+        return fail(request, 400, "invalid_dashboard");
+      const { draftCard, ...draftSelection } = scopedPreview.data;
+      const hasScopedVisit = draftCard.queries.some(
+        (query) => query.kind === "explore" && query.source.type !== "site",
+      );
+      if (
+        !hasScopedVisit ||
+        !parseBindingFilter(saved.config.defaults.filterDsl)
+      )
+        return fail(request, 400, "invalid_dashboard");
+      for (const query of draftCard.queries) {
+        const problem = canvasQueryConfigProblem(query);
+        if (problem) return fail(request, 400, problem);
+        if (
+          query.kind === "explore" &&
+          query.source.type === "sites" &&
+          row.teamId === null
+        )
+          return fail(request, 400, "dashboard_source_out_of_scope");
+      }
+      if (
+        !(await validateSourceAccess(
+          request,
+          env,
+          session,
+          row.teamId,
+          draftCard.queries.map((query) => query.source),
+        ))
+      )
+        return fail(request, 400, "dashboard_source_out_of_scope");
+      scopedDraftCard = draftCard;
+      selection = draftSelection;
+    }
   }
   const reference = parseCanvasCardReference(selection?.reference);
   const selectedFilter = parseCanvasFactBrushSelection(selection?.filterDsl);
@@ -1012,7 +1071,8 @@ async function canvasCardData(
     const cards = await readBatch();
     return jsonResponseFor(request, { cards });
   }
-  const card = config.cards.find((entry) => entry.id === cardId);
+  const card =
+    scopedDraftCard ?? config.cards.find((entry) => entry.id === cardId);
   if (!card) return fail(request, 404, "dashboard_not_found");
   const [{ readPrivateCanvasCardData }, { CanvasRequestWindowError }] =
     await Promise.all([
@@ -1023,6 +1083,7 @@ async function canvasCardData(
     const data = await readPrivateCanvasCardData(request, env, {
       ...input,
       card,
+      allowScopedVisitExplore: scopedDraftCard !== undefined,
     });
     return jsonResponseFor(request, { data });
   } catch (error) {
