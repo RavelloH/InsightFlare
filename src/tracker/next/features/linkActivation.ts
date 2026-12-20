@@ -1,7 +1,7 @@
 import { capture, live, off, S, settle } from "../kernel";
 import type { listen } from "./listen";
 
-type Feature = "internalLinks" | "contactLinks" | "shareTracking";
+type Feature = "internalLinks" | "contactLinks" | "shareTracking" | "outbound";
 type LinkHandler = (el: Element, e: MouseEvent) => void;
 const routes: [Feature, LinkHandler][] = [];
 

@@ -2161,6 +2161,10 @@ siteSettings:
     save: "イベントマッピングを保存"
     saving: "イベントマッピングを保存中"
   plugins:
+    outboundUrlHook:
+      label: "外部リンク URL フックの対象"
+      hint: "https://docs.example.com/guide のように、対象の HTTP(S) URL を 1 行に 1 件入力します。クエリやフラグメントは含めません。空欄なら通常どおり外部リンクを計測します。"
+      blocked: "ページ URL フックが有効になり、サイトのブロックルールで許可されるまで、外部リンクの計測を停止します。"
     downloadFields:
       extensions: "拡張子"
       allowedPaths: "公開するサイト内リンク先パス"

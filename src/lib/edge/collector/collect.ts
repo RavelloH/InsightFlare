@@ -80,6 +80,7 @@ import {
   MEDIA_WITHHELD_PATH,
   type RemoteMediaProvider,
 } from "@/lib/events/media";
+import { acceptsOutboundUrlTarget } from "@/lib/events/outbound-url-hook";
 import {
   acceptsPrintNetwork,
   type NetworkConfig,
@@ -87,7 +88,10 @@ import {
   printNetworkEvent,
 } from "@/lib/events/print-network";
 import { isPwaEvent } from "@/lib/events/pwa";
-import { NOT_FOUND_EVENT_NAME } from "@/lib/events/registry";
+import {
+  NOT_FOUND_EVENT_NAME,
+  OUTBOUND_EVENT_NAME,
+} from "@/lib/events/registry";
 import {
   acceptsSiteSearch,
   SITE_SEARCH_EVENT_NAME,
@@ -349,6 +353,8 @@ type CollectionPolicy = {
     "internalLinks" | "contactLinks" | "shareTracking"
   >;
   readonly fileDownloads?: FileDownloadConfig;
+  readonly outboundUrlHookTargets?: string[] | null;
+  readonly pageUrlHookEnabled: boolean;
   readonly siteSearch?: false | SiteSearchConfig;
   readonly commerce?: false | CommerceConfig;
   readonly customDom?: false | CustomDomConfig;
@@ -425,6 +431,8 @@ async function readCollectionPolicy(
     ordinaryEventRules,
     blockingRules,
     scriptSettings: normalizeSiteScriptSettings(settings),
+    pageUrlHookEnabled: settings.pageUrlHookEnabled === true,
+    outboundUrlHookTargets: settings.trackerFeatures?.outboundUrlHookTargets,
     fileDownloads:
       settings.trackerFeatures?.fileDownloads === true
         ? DEFAULT_FILE_DOWNLOADS
@@ -674,6 +682,32 @@ async function decideCollectionPolicy(
     kind,
   );
   const eventData = candidate.eventData;
+  const outbound = policy.outboundUrlHookTargets;
+  if (
+    kind === "custom_event" &&
+    candidate.eventName === OUTBOUND_EVENT_NAME &&
+    (outbound === null ||
+      (outbound?.length &&
+        (source !== "submit" ||
+          !policy.scriptSettings.autoTrackOutboundLinks ||
+          !policy.pageUrlHookEnabled ||
+          !allowsPathless404(parsedBlockingRules) ||
+          requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
+          request.headers.get("sec-gpc") === "1" ||
+          request.headers.get("dnt") === "1" ||
+          !acceptsOutboundUrlTarget(
+            outbound,
+            eventData,
+            candidate.hostname ?? originHostname,
+          ))))
+  )
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
   const link = linkFeatureFor(candidate.eventName);
   if (
     kind === "custom_event" &&

@@ -2156,6 +2156,10 @@ siteSettings:
     save: "保存事件映射"
     saving: "正在保存事件映射"
   plugins:
+    outboundUrlHook:
+      label: "外链 URL 钩子的目标"
+      hint: "每行填一个精确的 HTTP(S) URL，例如 https://docs.example.com/guide。不要填查询参数或片段。留空则保留常规外链统计。"
+      blocked: "外链统计将暂时停止，直到启用页面 URL 钩子且站点屏蔽规则允许使用。"
     downloadFields:
       extensions: "扩展名"
       allowedPaths: "允许公开的站内目标路径"

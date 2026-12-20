@@ -23,6 +23,7 @@ import {
   isRemoteMediaConfig,
   REMOTE_MEDIA,
 } from "@/lib/events/media";
+import { validOutboundUrlTargets } from "@/lib/events/outbound-url-hook";
 import {
   type NetworkConfig,
   type PrintConfig,
@@ -105,6 +106,8 @@ export interface TrackerFeatureSettings {
   shareTracking?: false | NonNullable<RuntimeConfig["shareTracking"]>;
   fileSelection?: false | NonNullable<RuntimeConfig["fileSelection"]>;
   fileDownloads?: boolean | FileDownloadConfig;
+  /** Independent of the plugin switch; null marks invalid stored policy. */
+  outboundUrlHookTargets?: string[] | null;
   anchorNavigation?: false | AnchorConfig;
   uiInteraction?: false | UiConfig;
   elementClick?: false | ElementClickConfig;
@@ -245,6 +248,12 @@ export function normalizeTrackerFeatureSettings(
     isFileDownloadConfig(source.fileDownloads)
   )
     result.fileDownloads = source.fileDownloads;
+  if (Object.hasOwn(source, "outboundUrlHookTargets"))
+    result.outboundUrlHookTargets = validOutboundUrlTargets(
+      source.outboundUrlHookTargets,
+    )
+      ? [...source.outboundUrlHookTargets]
+      : null;
   for (const provider of REMOTE_MEDIA) {
     const c = source[provider];
     if (c === false) result[provider] = false;
@@ -382,6 +391,12 @@ export function isTrackerFeatureSettings(
   const hasFileSelection = Object.hasOwn(source, "fileSelection");
   if (hasFileSelection && !isFileSelectionSetting(source.fileSelection))
     return false;
+  const hasOutboundTargets = Object.hasOwn(source, "outboundUrlHookTargets");
+  if (
+    hasOutboundTargets &&
+    !validOutboundUrlTargets(source.outboundUrlHookTargets)
+  )
+    return false;
   const hasDownloads = Object.hasOwn(source, "fileDownloads");
   if (
     hasDownloads &&
@@ -442,6 +457,7 @@ export function isTrackerFeatureSettings(
     LINK_PLUGINS.filter((f) => Object.hasOwn(source, f)).length +
     Number(hasFileSelection) +
     Number(hasDownloads) +
+    Number(hasOutboundTargets) +
     Number(Object.hasOwn(normalized, "cmp")) +
     Number(hasWebMcp) +
     Number(hasHtmlMedia) +
@@ -525,7 +541,20 @@ export function planTrackerBuild(input: {
   if (vitals > 0) features.push("vitals");
   if (selected.click) features.push("click");
   if (selected.form) features.push("form");
-  if (settings.autoTrackOutboundLinks) features.push("outbound");
+  const requestedOutbound = selected.outboundUrlHookTargets;
+  const outboundUrlHookTargets =
+    settings.autoTrackOutboundLinks &&
+    input.allowPageUrlHook &&
+    requestedOutbound?.length
+      ? requestedOutbound
+      : undefined;
+  // Do not fall back to raw collection while configured strict mode is paused.
+  if (
+    settings.autoTrackOutboundLinks &&
+    (outboundUrlHookTargets ||
+      (requestedOutbound !== null && !requestedOutbound?.length))
+  )
+    features.push("outbound");
   if (selected.debug) features.push("debug");
   let deferred: DeferredConfig | undefined;
   if (selected.deferred) {
@@ -634,6 +663,7 @@ export function planTrackerBuild(input: {
       ...(queue ? { queue } : {}),
       ...(deferred ? { deferred } : {}),
       ...(downloads ? { fileDownloads: downloads } : {}),
+      ...(outboundUrlHookTargets ? { outboundUrlHookTargets } : {}),
       ...(notFound ? { notFound } : {}),
       ...(commerce ? { commerce } : {}),
       ...(customDom ? { customDom } : {}),

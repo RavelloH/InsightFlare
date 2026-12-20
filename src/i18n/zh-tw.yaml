@@ -2159,6 +2159,10 @@ siteSettings:
     save: "儲存事件對應"
     saving: "正在儲存事件對應"
   plugins:
+    outboundUrlHook:
+      label: "外部連結網址掛鉤的目標"
+      hint: "每行填寫一個確切的 HTTP(S) 網址，例如 https://docs.example.com/guide。請勿包含查詢參數或片段。留空則維持一般外部連結統計。"
+      blocked: "外部連結統計將暫停，直到啟用頁面網址掛鉤且網站封鎖規則允許使用。"
     downloadFields:
       extensions: "副檔名"
       allowedPaths: "可公開的站內目的路徑"

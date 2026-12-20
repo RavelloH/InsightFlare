@@ -44,8 +44,9 @@ export interface Visit {
 // during each build. It is not a page-owned option or a wire field.
 declare const IF_PAGE_URL_HOOK: boolean;
 declare const IF_TARGET_URL_HOOK: boolean;
+declare const IF_OUTBOUND_URL_HOOK: boolean;
 
-type UrlHookType = "page" | "internal" | "download";
+type UrlHookType = "page" | "internal" | "download" | "outbound";
 
 export type TransformUrlHook = (
   url: URL,
@@ -272,6 +273,7 @@ const pageUrlHook = IF_PAGE_URL_HOOK
           typeof href !== "string" ||
           href.length > 5500 ||
           /[\s\\]/.test(href) ||
+          (IF_OUTBOUND_URL_HOOK && type === "outbound" && /[?#]/.test(href)) ||
           !/^(?:\/(?!\/)|https?:\/\/)/i.test(href)
         )
           throw 0;
@@ -369,7 +371,7 @@ export function hasUrlHook(runtime?: RuntimeOptions) {
 /** Called only after the feature checked its authoritative received target
  * allowlists. Only the approved origin/path is passed to page-owned code. */
 export const approvedTargetPath = IF_TARGET_URL_HOOK
-  ? (origin: string, pathname: string, type: "internal" | "download") => {
+  ? (origin: string, pathname: string, type: Exclude<UrlHookType, "page">) => {
       const epoch = S.epoch_;
       if (hooking || !live(epoch)) return;
       hooking = true;

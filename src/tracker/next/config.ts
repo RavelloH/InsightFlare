@@ -56,7 +56,18 @@ export const TRACKER_FEATURES = [
 export type TrackerFeature = (typeof TRACKER_FEATURES)[number];
 
 /** Extra compiled target variants only for URL projections with site allowlists. */
-export const URL_TARGET_CONSUMERS = ["internalLinks", "fileDownloads"] as const;
+export const URL_TARGET_CONSUMERS = [
+  "internalLinks",
+  "fileDownloads",
+  "outbound",
+] as const;
+
+// Strict outbound tracking is an opt-in variant of the existing feature. Its
+// extra shared scopes must not be shipped with legacy "outbound".
+export const OUTBOUND_URL_HOOK_DEPENDENCIES = [
+  "observation",
+  "linkActivation",
+] as const;
 export const urlTargetConsumer = (
   name: string,
 ): name is (typeof URL_TARGET_CONSUMERS)[number] =>
@@ -292,6 +303,8 @@ export interface RuntimeConfig {
   shareTracking?: { channels: string[]; keys: string[] };
   fileSelection?: FileSelectionConfig;
   fileDownloads?: FileDownloadConfig;
+  /** Canonical exact absolute targets, only with the strict outbound variant. */
+  outboundUrlHookTargets?: string[];
   anchorNavigation?: AnchorConfig;
   uiInteraction?: UiConfig;
   elementClick?: ElementClickConfig;

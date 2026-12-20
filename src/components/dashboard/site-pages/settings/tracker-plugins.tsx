@@ -66,6 +66,7 @@ import {
   isFileDownloadConfig,
 } from "@/lib/events/file-download";
 import { isFileSelectionSetting } from "@/lib/events/file-selection";
+import { validOutboundUrlTargets } from "@/lib/events/outbound-url-hook";
 import { DEFAULT_NETWORK, DEFAULT_PRINT } from "@/lib/events/print-network";
 import { isSiteSearchConfig } from "@/lib/events/site-search";
 import type { TrackingStrength } from "@/lib/site-settings";
@@ -386,6 +387,7 @@ type PluginsCopy = {
   sampleRate: string;
   sampleHint: string;
   downloadFields: Record<keyof FileDownloadConfig, string>;
+  outboundUrlHook: { label: string; hint: string; blocked: string };
   htmlMediaFields: {
     mediaKeys: string;
     hint: string;
@@ -726,6 +728,7 @@ export function TrackerPlugins({
   outbound,
   savedOutbound,
   onOutboundChange,
+  outboundUrlHookAvailable,
   sampleRate,
   savedSampleRate,
   onSampleRateChange,
@@ -744,6 +747,7 @@ export function TrackerPlugins({
   outbound: boolean;
   savedOutbound: boolean;
   onOutboundChange: (value: boolean) => void;
+  outboundUrlHookAvailable?: boolean;
   sampleRate: number;
   savedSampleRate: number;
   onSampleRateChange: (value: number) => void;
@@ -775,6 +779,7 @@ export function TrackerPlugins({
   const webMcpDraft = useRef<typeof value.webMcp>(false);
   const [webMcpKeysDraft, setWebMcpKeysDraft] = useState<string>();
   const positiveSampleRate = useRef(100);
+  const [outboundTargetsDraft, setOutboundTargetsDraft] = useState<string>();
   const [downloadDraft, setDownloadDraft] = useState<
     Partial<Record<keyof FileDownloadConfig, string>>
   >({});
@@ -833,8 +838,14 @@ export function TrackerPlugins({
     (sum, feature) => sum + TRACKER_PLUGIN_BYTES[feature],
     0,
   );
-  const changes = features.filter((feature) =>
-    isChanged(pluginValue(feature, false), pluginValue(feature, true)),
+  const outboundTargetsChanged = isChanged(
+    value.outboundUrlHookTargets,
+    saved.outboundUrlHookTargets,
+  );
+  const changes = features.filter(
+    (feature) =>
+      isChanged(pluginValue(feature, false), pluginValue(feature, true)) ||
+      (feature === "outbound" && outboundTargetsChanged),
   ).length;
   const valid = isTrackerFeatureSettings(value);
 
@@ -868,7 +879,50 @@ export function TrackerPlugins({
           key={feature}
           {...cardProps}
           onToggle={onOutboundChange}
-        />
+          changed={cardProps.changed || outboundTargetsChanged}
+          valid={
+            value.outboundUrlHookTargets === undefined ||
+            validOutboundUrlTargets(value.outboundUrlHookTargets)
+          }
+        >
+          <div className="space-y-2">
+            <Label htmlFor="outbound-url-hook-targets">
+              {copy.outboundUrlHook.label}
+            </Label>
+            <textarea
+              id="outbound-url-hook-targets"
+              rows={3}
+              className="border-input bg-transparent w-full border px-3 py-2 text-sm"
+              aria-describedby="outbound-url-hook-hint"
+              disabled={locked || saving}
+              value={
+                outboundTargetsDraft ??
+                value.outboundUrlHookTargets?.join("\n") ??
+                ""
+              }
+              onChange={(event) => {
+                const text = event.currentTarget.value;
+                setOutboundTargetsDraft(text);
+                onChange({
+                  ...value,
+                  outboundUrlHookTargets: configured404Paths(text),
+                });
+              }}
+            />
+            <p
+              id="outbound-url-hook-hint"
+              className="text-xs text-muted-foreground"
+            >
+              {copy.outboundUrlHook.hint}
+            </p>
+            {!!value.outboundUrlHookTargets?.length &&
+              !outboundUrlHookAvailable && (
+                <p className="text-xs text-muted-foreground">
+                  {copy.outboundUrlHook.blocked}
+                </p>
+              )}
+          </div>
+        </TrackerPluginCard>
       );
     }
     if (feature === "vitals") {

@@ -7,6 +7,7 @@ import {
   TRACKER_MODULES,
   type TrackerFeature,
   type TrackerModule,
+  OUTBOUND_URL_HOOK_DEPENDENCIES,
   urlTargetConsumer,
 } from "./config";
 
@@ -29,6 +30,7 @@ export class TrackerAssemblyFailure extends Error {
 export function trackerModules(
   features: readonly string[],
   respectDnt = false,
+  strictOutbound = false,
 ): TrackerModule[] {
   const selected = new Set<TrackerModule>(["kernel", "boot"]);
   if (respectDnt) selected.add("dnt");
@@ -45,6 +47,9 @@ export function trackerModules(
         selected.add(dependency);
     }
   }
+  if (strictOutbound && selected.has("outbound"))
+    for (const dependency of OUTBOUND_URL_HOOK_DEPENDENCIES)
+      selected.add(dependency);
   return TRACKER_MODULES.filter((name) => selected.has(name));
 }
 
@@ -87,26 +92,43 @@ export function assembleTracker(
   ) {
     throw new TrackerAssemblyFailure("not_found_config_mismatch");
   }
+  const strictOutbound =
+    features.includes("outbound") && !!config.outboundUrlHookTargets?.length;
+  if (strictOutbound && !config.allowPageUrlHook)
+    throw new TrackerAssemblyFailure("invalid_config");
   const useTargetHook =
-    config.allowPageUrlHook === true && features.some(urlTargetConsumer);
-  const body = trackerModules(features, !config.ignoreDnt).map((name) => {
-    const fragment =
-      fragments[
-        name === "kernel" && config.allowPageUrlHook === true
-          ? useTargetHook
-            ? "kernelUrlTargets"
-            : "kernelUrlHook"
-          : useTargetHook && urlTargetConsumer(name)
-            ? name + "UrlHook"
-            : name
-      ];
-    if (!fragment) throw new TrackerAssemblyFailure("missing_fragment");
-    return fragment;
-  });
+    config.allowPageUrlHook === true &&
+    (strictOutbound ||
+      features.some(
+        (feature) => feature !== "outbound" && urlTargetConsumer(feature),
+      ));
+  const body = trackerModules(features, !config.ignoreDnt, strictOutbound).map(
+    (name) => {
+      const fragment =
+        fragments[
+          name === "kernel" && config.allowPageUrlHook === true
+            ? strictOutbound
+              ? "kernelOutboundUrlHook"
+              : useTargetHook
+                ? "kernelUrlTargets"
+                : "kernelUrlHook"
+            : useTargetHook &&
+                urlTargetConsumer(name) &&
+                (name !== "outbound" || strictOutbound)
+              ? name + "UrlHook"
+              : name
+        ];
+      if (!fragment) throw new TrackerAssemblyFailure("missing_fragment");
+      return fragment;
+    },
+  );
   // Keep Worker-facing settings intact. The browser only needs values used by
   // shipped fragments; undefined properties are omitted by JSON.stringify.
   const payload = {
     ...config,
+    outboundUrlHookTargets: strictOutbound
+      ? config.outboundUrlHookTargets
+      : undefined,
     internalLinks: features.includes("internalLinks")
       ? config.internalLinks
       : undefined,

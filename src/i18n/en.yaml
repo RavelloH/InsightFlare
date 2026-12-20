@@ -2188,6 +2188,10 @@ siteSettings:
     save: "Save event mappings"
     saving: "Saving event mappings"
   plugins:
+    outboundUrlHook:
+      label: "Outbound URL hook targets"
+      hint: "One exact HTTP(S) URL per line, such as https://docs.example.com/guide. Do not include query parameters or fragments. Leave blank to keep regular outbound tracking."
+      blocked: "Outbound tracking pauses until the Page URL hook is enabled and allowed by the site's blocking rules."
     downloadFields:
       extensions: "Extensions"
       allowedPaths: "Public local target paths"

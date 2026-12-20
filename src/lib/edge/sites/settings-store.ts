@@ -276,6 +276,7 @@ export function previewSiteTrackingConfig(
       "printTracking",
       "networkConnectivity",
       "fileSelection",
+      "outboundUrlHookTargets",
       "anchorNavigation",
       "uiInteraction",
       "engagement",

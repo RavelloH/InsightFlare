@@ -1679,6 +1679,10 @@ export function SettingsClientPage({
           outbound={autoTrackOutboundLinks}
           savedOutbound={persistedSettings.autoTrackOutboundLinks}
           onOutboundChange={setAutoTrackOutboundLinks}
+          outboundUrlHookAvailable={
+            persistedSettings.pageUrlHookEnabled &&
+            persistedSettings.pageUrlHookAllowed
+          }
           sampleRate={normalizedPerformanceSampleRate}
           savedSampleRate={persistedSettings.performanceSampleRate}
           onSampleRateChange={setPerformanceSampleRate}

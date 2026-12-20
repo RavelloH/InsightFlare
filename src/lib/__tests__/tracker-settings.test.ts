@@ -18,6 +18,82 @@ const settings = {
 };
 
 describe("tracker feature settings", () => {
+  it("validates exact outbound pairs without another plugin switch", () => {
+    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
+    const approved = [
+      "https://docs.example/guide",
+      "https://other.example/landing",
+    ];
+    const enabled = { ...base, outboundUrlHookTargets: approved };
+    expect(isTrackerFeatureSettings(enabled)).toBe(true);
+    const common = {
+      siteId: "s",
+      collectToken: "fixture",
+      sessionWindowMs: 1000,
+      euMode: false,
+      settings: { ...settings, autoTrackOutboundLinks: true },
+      features: enabled,
+    };
+    expect(planTrackerBuild(common).features).not.toContain("outbound");
+    expect(
+      planTrackerBuild({ ...common, allowPageUrlHook: true }).features,
+    ).toContain("outbound");
+    expect(
+      planTrackerBuild({ ...common, allowPageUrlHook: true }).config
+        .outboundUrlHookTargets,
+    ).toEqual(approved);
+    expect(
+      planTrackerBuild({ ...common, settings }).config.outboundUrlHookTargets,
+    ).toBeUndefined();
+    expect(planTrackerBuild({ ...common, features: base }).features).toContain(
+      "outbound",
+    );
+    const site = normalizeSiteTrackingConfig({
+      siteId: "s",
+      siteDomain: "s.example",
+      trackerFeatures: enabled,
+    });
+    expect(
+      previewSiteTrackingConfig("s", site, {
+        settings: { trackerFeatures: base },
+      }).trackerFeatures,
+    ).toEqual(enabled);
+    for (const target of [
+      "https://docs.example",
+      "https://docs.example/guide?x=1",
+      "https://docs.example/guide#",
+      "https://user:private@docs.example/guide",
+      "https://docs.example/hidden/../guide",
+      "https://docs.example/%2Fhidden",
+      "https://docs.example//guide",
+      "https://DOCS.example/guide",
+    ]) {
+      const invalid = { ...base, outboundUrlHookTargets: [target] };
+      expect(isTrackerFeatureSettings(invalid)).toBe(false);
+      const normalized = normalizeTrackerFeatureSettings(invalid);
+      expect(normalized.outboundUrlHookTargets).toBeNull();
+      expect(
+        planTrackerBuild({
+          ...common,
+          allowPageUrlHook: true,
+          features: normalized,
+        }).features,
+      ).not.toContain("outbound");
+    }
+    expect(
+      isTrackerFeatureSettings({
+        ...base,
+        outboundUrlHookTargets: [approved[0], approved[0]],
+      }),
+    ).toBe(false);
+    expect(
+      planTrackerBuild({
+        ...common,
+        features: { ...base, outboundUrlHookTargets: [] },
+      }).features,
+    ).toContain("outbound");
+  });
+
   it("leaves supplemental navigation and UI plugins off unless allowed by site projection rules", () => {
     const defaults = DEFAULT_TRACKER_FEATURE_SETTINGS;
     const anchorNavigation = {

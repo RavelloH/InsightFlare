@@ -14,6 +14,7 @@ import ts from "typescript";
 
 import { assembleTracker, trackerModules } from "../src/tracker/next/assemble";
 import {
+  OUTBOUND_URL_HOOK_DEPENDENCIES,
   TRACKER_FEATURE_DEPENDENCIES,
   TRACKER_FEATURES,
   TRACKER_MODULES,
@@ -51,7 +52,11 @@ function checkImports(meta: esbuild.Metafile) {
     const feature = asFeature(name);
     const allows = new Set(
       (feature
-        ? ["kernel", ...TRACKER_FEATURE_DEPENDENCIES[feature]]
+        ? [
+            "kernel",
+            ...TRACKER_FEATURE_DEPENDENCIES[feature],
+            ...(feature === "outbound" ? OUTBOUND_URL_HOOK_DEPENDENCIES : []),
+          ]
         : name === "kernel"
           ? []
           : ["kernel"]
@@ -72,7 +77,10 @@ function checkImports(meta: esbuild.Metafile) {
   }
   for (const feature of TRACKER_FEATURES) {
     const goal = TRACKER_MODULES.indexOf(feature);
-    for (const dependency of TRACKER_FEATURE_DEPENDENCIES[feature]) {
+    for (const dependency of [
+      ...TRACKER_FEATURE_DEPENDENCIES[feature],
+      ...(feature === "outbound" ? OUTBOUND_URL_HOOK_DEPENDENCIES : []),
+    ]) {
       if (
         TRACKER_MODULES.indexOf(dependency) === -1 ||
         TRACKER_MODULES.indexOf(dependency) >= goal
@@ -133,14 +141,19 @@ function checkSources() {
     throw Error(ts.formatDiagnosticsWithColorAndContext(errors, host));
 }
 
-function checkFragments(fragments: Readonly<Record<Fragment, string>>) {
+function checkFragments(
+  fragments: Readonly<Record<Fragment, string>>,
+  strictOutbound = false,
+) {
   // TypeScript's JS binder validates post-minification names in each minimal
   // dependency closure. This catches wrong free-name mappings that wouldn't
   // show up in a full bundle with all optional symbols available.
   const bodies = [
     trackerModules([]),
     trackerModules([], true),
-    ...TRACKER_FEATURES.map((name) => trackerModules([name])),
+    ...TRACKER_FEATURES.map((name) =>
+      trackerModules([name], false, strictOutbound),
+    ),
   ].map(
     (mods) =>
       `(function(cfg){${mods.map((name) => fragments[name]).join("")}})({});`,
@@ -252,6 +265,7 @@ async function build() {
     allowPage = false,
     allowTarget = false,
     cache = nameCache,
+    allowOutbound = false,
   ) {
     const result = await minify(raw[TRACKER_MODULES.indexOf(name)], {
       ecma: 2020,
@@ -263,6 +277,7 @@ async function build() {
         global_defs: {
           IF_PAGE_URL_HOOK: allowPage,
           IF_TARGET_URL_HOOK: allowTarget,
+          IF_OUTBOUND_URL_HOOK: allowOutbound,
         },
       },
       mangle: { toplevel: true, reserved: ["cfg"] },
@@ -270,7 +285,7 @@ async function build() {
       format: { comments: false },
     });
     if (!result.code) throw Error(`terser failed: ${name}`);
-    if (/IF_(?:PAGE|TARGET)_URL_HOOK/.test(result.code))
+    if (/IF_(?:PAGE|TARGET|OUTBOUND)_URL_HOOK/.test(result.code))
       throw Error(`unresolved URL hook build constant in ${name}`);
     return result.code;
   }
@@ -288,17 +303,40 @@ async function build() {
   checkFragments({ ...fragments, kernel: kernelUrlHook });
   const targetCache = structuredClone(nameCache);
   const kernelUrlTargets = await compile("kernel", true, true, targetCache);
+  const kernelOutboundUrlHook = await compile(
+    "kernel",
+    true,
+    true,
+    targetCache,
+    true,
+  );
   const targets = {} as Record<(typeof URL_TARGET_CONSUMERS)[number], string>;
   const variants: Record<string, string> = {
     ...fragments,
     kernelUrlHook,
     kernelUrlTargets,
+    kernelOutboundUrlHook,
   };
   for (const name of URL_TARGET_CONSUMERS) {
-    targets[name] = await compile(name, true, true, targetCache);
+    targets[name] = await compile(
+      name,
+      true,
+      true,
+      targetCache,
+      name === "outbound",
+    );
     variants[name + "UrlHook"] = targets[name];
   }
-  checkFragments({ ...fragments, ...targets, kernel: kernelUrlTargets });
+  checkFragments({
+    ...fragments,
+    ...targets,
+    outbound: fragments.outbound,
+    kernel: kernelUrlTargets,
+  });
+  checkFragments(
+    { ...fragments, ...targets, kernel: kernelOutboundUrlHook },
+    true,
+  );
 
   const wrapper = assembleTracker(fragments, [], {
     site: "",

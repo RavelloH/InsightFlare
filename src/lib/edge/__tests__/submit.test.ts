@@ -885,6 +885,99 @@ describe("POST /submit private stage is invisible to the client", () => {
     }
   });
 
+  it("rechecks the exact projected outbound pair privately under current site policy", async () => {
+    const url = "https://docs.example/guide";
+    const strict = {
+      ...settings,
+      autoTrackOutboundLinks: true,
+      pageUrlHookEnabled: true,
+      trackerFeatures: {
+        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+        outboundUrlHookTargets: [url, "https://other.example/landing"],
+      },
+    };
+    readSettings.mockResolvedValue(strict);
+    const entry = {
+      ...records()[1],
+      name: "#outbound_click",
+      context: {
+        hostname: "example.com",
+        pathname: "/__insightflare_path_withheld__",
+      },
+      properties: { url, domain: "docs.example" },
+      identity: { kind: "standalone" },
+    };
+    async function send(event: Rec, headers?: Record<string, string>) {
+      const response = await submit(
+        req(await batch([event]), {
+          origin: "https://example.com",
+          headers,
+        }),
+      );
+      expect(response.status).toBe(204);
+      expect(await response.text()).toBe("");
+    }
+    for (const target of [
+      "https://other.example/guide",
+      "https://docs.example/landing",
+      url + "?private=1",
+      url + "#private",
+      "https://docs.example:9443/guide",
+    ]) {
+      await send({
+        ...entry,
+        properties: { url: target, domain: new URL(target).hostname },
+      });
+    }
+    await send({ ...entry, context });
+    await send({
+      ...entry,
+      context: {
+        ...entry.context,
+        referrerUrl: "https://secret.example/hidden",
+      },
+    });
+    await send({
+      ...entry,
+      identity: { kind: "standalone", sessionId: "do-not-collect" },
+    });
+    await send(entry, { dnt: "1" });
+    await send(entry, { "sec-gpc": "1" });
+    readSettings.mockResolvedValue({
+      ...strict,
+      autoTrackOutboundLinks: false,
+    });
+    await send(entry);
+    readSettings.mockResolvedValue({ ...strict, pageUrlHookEnabled: false });
+    await send(entry);
+    readSettings.mockResolvedValue({ ...strict, pathBlacklist: ["/private"] });
+    await send(entry);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue(strict);
+    await send(entry);
+    const event = sent()[0].body.events[0];
+    expect(event).toMatchObject({
+      name: "#outbound_click",
+      systemId: -100,
+      source: "browser",
+    });
+    expect(JSON.parse(event.properties)).toEqual(entry.properties);
+    fetchMock.mockClear();
+    // No strict setting: existing recorded destinations still use the old contract.
+    readSettings.mockResolvedValue({
+      ...settings,
+      autoTrackOutboundLinks: true,
+    });
+    await send({
+      ...entry,
+      context,
+      properties: { url: url + "?query=legacy", domain: "docs.example" },
+    });
+    expect(JSON.parse(sent()[0].body.events[0].properties).url).toBe(
+      url + "?query=legacy",
+    );
+  });
+
   it("authorizes download intent against the site config before forwarding to LogDO", async () => {
     const record = {
       ...records()[1],

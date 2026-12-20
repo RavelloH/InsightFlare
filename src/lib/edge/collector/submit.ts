@@ -42,7 +42,11 @@ import {
   type EventEnvelopeV1,
   jsonNodeCount,
 } from "@/lib/events/protocol";
-import { isReservedEventName, resolveEventName } from "@/lib/events/registry";
+import {
+  isReservedEventName,
+  OUTBOUND_EVENT_NAME,
+  resolveEventName,
+} from "@/lib/events/registry";
 import { parseStrictJsonObject } from "@/lib/events/strict-json";
 import { jsonResponse } from "@/lib/response";
 import { visitorDailySaltSecret } from "@/lib/secrets";
@@ -456,6 +460,18 @@ export async function handleSubmitRequest(
         ))
     )
       return;
+    // Only strict sites use projected outbound records. Keep the public
+    // Registry contract and non-opted-in browser records compatible.
+    if (record.kind === "event" && record.name === OUTBOUND_EVENT_NAME) {
+      const targets = (await policy(siteId))?.outboundUrlHookTargets;
+      if (
+        targets?.length &&
+        (Object.keys(record.context).length !== 2 ||
+          Object.keys(record.identity).length !==
+            (record.identity.kind === "visit" ? 2 : 1))
+      )
+        return;
+    }
     const prepared = await prepareCollectForward(
       request,
       env,
