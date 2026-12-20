@@ -4,11 +4,11 @@ import {
   capture,
   hasUrlHook,
   live,
-  off,
   S,
   settle,
 } from "../kernel";
 import type { RuntimeConfig } from "../config";
+import { linkAllowed, onActivation } from "./linkActivation";
 import { listen } from "./listen";
 import "./observation";
 
@@ -23,12 +23,7 @@ const safeExtension = (pathname: string) => {
   const suffix = /\.([a-z0-9]{1,12})$/i.exec(pathname)?.[1].toLowerCase();
   return suffix && policy.extensions.includes(suffix) ? suffix : undefined;
 };
-const permitted = () =>
-  S.mode_ === "active" &&
-  !off("fileDownloads") &&
-  !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-  (navigator as Navigator & { globalPrivacyControl?: boolean })
-    .globalPrivacyControl !== true;
+const permitted = () => linkAllowed("fileDownloads");
 
 function report(properties: Record<string, string | boolean>) {
   const epoch = S.epoch_;
@@ -65,20 +60,19 @@ api.reportFileDownload = (fileKey) => {
   );
 };
 
-listen("click", "fileDownloads", (event) => {
-  if (!permitted() || (event as MouseEvent).button > 0) return;
-  const anchor = (event.target as Element)?.closest?.(
-    "a[href]",
-  ) as HTMLAnchorElement | null;
-  if (!anchor || anchor.closest("[data-insightflare-ignore]")) return;
+onActivation(listen, 1, "fileDownloads", (el, event) => {
+  if (event.type !== "click") return;
+  const anchor = el.closest<HTMLAnchorElement>("a[href]");
+  if (!anchor) return;
   const key = anchor.getAttribute("data-insightflare-file-key");
   const fileKey = key && policy.fileKeys.includes(key) ? key : undefined;
   const method = anchor.hasAttribute("download")
     ? "download_attribute"
     : "link";
   if (anchor.protocol === "blob:" || anchor.protocol === "data:") {
-    if (fileKey) report({ fileKey, external: false, method });
-    return;
+    if (!fileKey) return;
+    report({ fileKey, external: false, method });
+    return true;
   }
   if (anchor.protocol !== "https:" && anchor.protocol !== "http:") return;
   const host = anchor.hostname;
@@ -102,13 +96,12 @@ listen("click", "fileDownloads", (event) => {
     // approved extension; classifying a different file is not a rewrite.
     if (
       IF_TARGET_URL_HOOK &&
-      (!event.isTrusted ||
-        anchor.origin !== location.origin ||
+      (anchor.origin !== location.origin ||
         anchor.username ||
         anchor.password) &&
       hasUrlHook()
     )
-      return;
+      return true;
     const path = IF_TARGET_URL_HOOK
       ? approvedTargetPath!(anchor.origin, pathname, "download")
       : hasUrlHook()
@@ -121,8 +114,9 @@ listen("click", "fileDownloads", (event) => {
           pathExcluded(path) ||
           safeExtension(path) !== extension))
     )
-      return;
+      return true;
     properties.path = path;
   }
   report(properties);
+  return true;
 });

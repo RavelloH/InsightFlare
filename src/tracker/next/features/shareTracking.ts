@@ -5,7 +5,7 @@ import { api, S, settle, live } from "../kernel";
 import { onActivation, emitLink, markedKey } from "./linkActivation";
 declare const cfg: RuntimeConfig;
 const p = cfg.shareTracking!;
-onActivation(listen, "shareTracking", (el) => {
+onActivation(listen, 3, "shareTracking", (el) => {
   const m = el.closest("[data-insightflare-share]"),
     channel = m?.getAttribute("data-insightflare-share");
   if (
@@ -21,6 +21,7 @@ onActivation(listen, "shareTracking", (el) => {
     method: "marked_link",
     ...markedKey(m, "data-insightflare-key", p.keys, "contentKey"),
   });
+  return true;
 });
 api.beginShare = (channel, key) => {
   settle();

@@ -122,7 +122,7 @@ export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
   contactLinks: ["listen", "observation", "linkActivation"],
   shareTracking: ["listen", "observation", "linkActivation"],
   fileSelection: ["listen", "observation"],
-  fileDownloads: ["listen", "observation"],
+  fileDownloads: ["listen", "observation", "linkActivation"],
   commerce: ["observation"],
   dataLayer: ["observation", "mapFields"],
   customDom: ["observation", "mapFields"],

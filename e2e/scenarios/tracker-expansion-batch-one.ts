@@ -14,6 +14,8 @@ const config = {
     excludedPaths: ["/private/"],
     fileKeys: ["guide"],
   },
+  contactLinks: { channels: ["email"], keys: [] },
+  shareTracking: { channels: ["copy_link"], keys: [] },
   elementClick: { markers: [{ key: "pricing_cta", group: "pricing" }] },
   elementImpression: {
     markers: [{ key: "pricing_cta", group: "pricing" }],
@@ -36,6 +38,8 @@ const config = {
 const expected = {
   "#404": 1,
   "#file_download": 2,
+  "#contact_click": 1,
+  "#share": 1,
   "#element_click": 2,
   "#element_impression": 1,
   "#form_start": 1,
@@ -51,7 +55,10 @@ const fixtureHtml = (siteId: string) =>
   '<form id="contact" data-insightflare-form="contact"><label>Contact<input id="form-input"></label><button type="submit">Submit</button></form>' +
   '<button id="copy" data-insightflare-copy="example" data-insightflare-copy-app>Copy example</button>' +
   '<button id="tool">Run app tool</button><button id="not-found">Report from the router</button>' +
-  '<a id="local-file" download="RenamedFileCanary" href="/downloads/public-guide.pdf?file=LocalQueryCanary">Download here</a>' +
+  '<a id="local-file" download="RenamedFileCanary" href="/downloads/public-guide.pdf?file=LocalQueryCanary" data-insightflare-contact="email" data-insightflare-share="copy_link">Download here</a>' +
+  '<a id="contact-link" href="mailto:privacy@example.test" data-insightflare-contact="email" data-insightflare-share="copy_link">Contact</a>' +
+  '<button id="share-link" data-insightflare-share="copy_link">Share</button>' +
+  '<div data-insightflare-private><a id="private-file" download href="/downloads/public-guide.pdf">Private download</a></div>' +
   '<a id="outside-file" href="https://cdn.example.test/ExternalFilenameCanary.pdf?token=ExternalQueryCanary#ExternalHashCanary">Download elsewhere</a>' +
   '<a id="blob-file" download="BlobFilenameCanary" href="blob:https://cdn.example.test/BlobUrlCanary">Unmarked blob</a>' +
   '<script src="/script.js?siteId=' +
@@ -280,6 +287,9 @@ export function registerTrackerExpansionBatchOne(x: E2eContext) {
           await tab.locator("#tool").click();
           await tab.locator("#not-found").click();
           await tab.locator("#local-file").click();
+          await tab.locator("#contact-link").click();
+          await tab.locator("#share-link").click();
+          await tab.locator("#private-file").click();
           await tab.locator("#outside-file").press("Enter");
           await tab.locator("#blob-file").click();
 

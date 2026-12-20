@@ -4,8 +4,7 @@ import type { RuntimeConfig } from "../config";
 import { onActivation, emitLink, markedKey } from "./linkActivation";
 declare const cfg: RuntimeConfig;
 const p = cfg.contactLinks!;
-onActivation(listen, "contactLinks", (el) => {
-  if (el.closest("[data-insightflare-share]")) return;
+onActivation(listen, 2, "contactLinks", (el) => {
   const a = el.closest<HTMLAnchorElement>("a[href]"),
     m = el.closest("[data-insightflare-contact]");
   const channel =
@@ -27,4 +26,5 @@ onActivation(listen, "contactLinks", (el) => {
     method: m ? "app" : "link",
     ...markedKey((m ?? a)!, "data-insightflare-key", p.keys, "elementKey"),
   });
+  return true;
 });

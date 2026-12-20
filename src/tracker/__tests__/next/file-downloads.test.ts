@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import { defaultConfig, load } from "./harness";
-import { assembleTracker } from "../../next/assemble";
+import { assembleTracker, trackerModules } from "../../next/assemble";
 import { TRACKER_FRAGMENTS } from "../../next/fragments.generated";
+import type { CaptureRecord } from "../../next/kernel";
 
 const config = {
   fileDownloads: {
@@ -15,6 +16,7 @@ function activate(
   t: ReturnType<typeof load>,
   href: string,
   attrs: Record<string, string> = {},
+  trusted = true,
 ) {
   const el = t.doc.createElement("a");
   el.setAttribute("href", href);
@@ -24,9 +26,14 @@ function activate(
   t.doc.body.appendChild(el);
   // Capturing the bubbling activation avoids a simulated navigation.
   el.onclick = (e) => e.preventDefault();
-  child.dispatchEvent(
-    new t.win.MouseEvent("click", { bubbles: true, cancelable: true }),
-  );
+  const event = new t.win.MouseEvent("click", {
+    bubbles: true,
+    cancelable: true,
+    detail: 1,
+  });
+  // Use the same native-activation stand-in as the other assembled link tests.
+  if (trusted) Object.defineProperty(event, "isTrusted", { value: true });
+  child.dispatchEvent(event);
 }
 it("emits intent once per activation without sending filenames, URL secrets or private DOM metadata", async () => {
   const t = load(["fileDownloads"], {
@@ -48,6 +55,8 @@ it("emits intent once per activation without sending filenames, URL secrets or p
       { download: "personal-name.txt" },
     );
     activate(t, "/docs/guide.pdf?token=private");
+    activate(t, "/docs/guide.pdf", { "data-insightflare-private": "" });
+    activate(t, "/docs/guide.pdf", {}, false);
     activate(t, "/hidden-client-name.pdf"); // not in configured public set
     activate(t, "blob:https://example.com/secret-id", { download: "name" });
     activate(t, "data:application/pdf,private", {
@@ -111,6 +120,105 @@ it("allows a host-only download attribute, keeps outbound independent, and recor
     t.win.close();
   }
 });
+
+const linkConfig = {
+  ...config,
+  contactLinks: { channels: ["email"], keys: [] },
+  shareTracking: { channels: ["copy_link"], keys: [] },
+  internalLinks: { paths: ["/plain", "/docs/guide.pdf"], hosts: [], keys: [] },
+  elementClick: { markers: [{ key: "guide" }] },
+};
+const family = [
+  "internalLinks",
+  "shareTracking",
+  "outbound",
+  "contactLinks",
+  "elementClick",
+  "fileDownloads",
+] as const;
+const marked = {
+  "data-insightflare-contact": "email",
+  "data-insightflare-share": "copy_link",
+};
+
+it("uses one eligible new link category without suppressing independent outbound and element observations", async () => {
+  const options = { disable: [] as string[] };
+  const t = load(family, { config: linkConfig, options });
+  try {
+    activate(t, "https://other.example/file.pdf", {
+      ...marked,
+      download: "",
+      "data-insightflare-click": "guide",
+    });
+    activate(t, "/plain", marked);
+    activate(t, "/plain", { ...marked, "data-insightflare-contact": "phone" });
+    activate(t, "/plain");
+    options.disable = ["fileDownloads"];
+    activate(t, "/docs/guide.pdf", marked);
+    options.disable = ["fileDownloads", "contactLinks"];
+    activate(t, "/docs/guide.pdf", marked);
+    options.disable = ["fileDownloads", "contactLinks", "shareTracking"];
+    activate(t, "/docs/guide.pdf", { download: "" });
+    const names = (await t.records()).map((x) => x.name);
+    expect(names.slice(0, 3).sort()).toEqual([
+      "#element_click",
+      "#file_download",
+      "#outbound_click",
+    ]);
+    expect(names.slice(3)).toEqual([
+      "#contact_click",
+      "#share",
+      "#internal_click",
+      "#contact_click",
+      "#share",
+    ]);
+  } finally {
+    t.win.close();
+  }
+});
+
+it("does not fall through to a lower category after beforeSend vetoes an otherwise matched download", async () => {
+  const seen: string[] = [];
+  const t = load(family, {
+    config: linkConfig,
+    options: {
+      beforeSend(row: CaptureRecord) {
+        if (row.kind === "event") seen.push(row.name);
+        return row.kind === "event" && row.name === "#file_download"
+          ? null
+          : row;
+      },
+    },
+  });
+  try {
+    activate(t, "/docs/guide.pdf", marked);
+    expect(seen).toEqual(["#file_download"]);
+    expect(await t.records()).toEqual([]);
+  } finally {
+    t.win.close();
+  }
+});
+
+it("includes only the shared listener and selected link classifiers", () => {
+  expect(trackerModules(["fileDownloads"])).toEqual([
+    "kernel",
+    "listen",
+    "observation",
+    "linkActivation",
+    "fileDownloads",
+    "boot",
+  ]);
+  expect(trackerModules([])).not.toContain("linkActivation");
+  const script = assembleTracker(TRACKER_FRAGMENTS, ["fileDownloads"], {
+    ...defaultConfig(["fileDownloads"]),
+    ...linkConfig,
+  });
+  expect(script).toContain(TRACKER_FRAGMENTS.linkActivation);
+  expect(script).not.toMatch(
+    /contactLinks|shareTracking|internalLinks|#contact_click|#share|#internal_click/,
+  );
+});
+
 it("rejects before observing when pending, opted out or disabled and does not ship disabled configuration", async () => {
   for (const mode of ["pending", "disabled", "dnt", "gpc", "off", "veto"]) {
     const t = load(["fileDownloads"], {

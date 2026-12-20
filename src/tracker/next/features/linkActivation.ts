@@ -1,9 +1,18 @@
 import { capture, live, off, S, settle } from "../kernel";
 import type { listen } from "./listen";
 
-type Feature = "internalLinks" | "contactLinks" | "shareTracking" | "outbound";
-type LinkHandler = (el: Element, e: MouseEvent) => void;
-const routes: [Feature, LinkHandler][] = [];
+type Feature =
+  | "fileDownloads"
+  | "contactLinks"
+  | "shareTracking"
+  | "internalLinks"
+  | "outbound";
+// Slot 0 is independent Outbound. Slots 1–4 are download, contact, share,
+// and internal. A matched handler consumes the category even when its capture
+// is vetoed. Optional fragments register only their own classifier.
+type LinkHandler = (el: Element, e: MouseEvent) => true | void;
+const routes: Array<[Feature, LinkHandler] | undefined> = [];
+let listening = false;
 
 export const linkAllowed = (f: Feature) =>
   S.mode_ === "active" &&
@@ -13,11 +22,13 @@ export const linkAllowed = (f: Feature) =>
     .globalPrivacyControl !== true;
 export function onActivation(
   install: typeof listen,
+  priority: 0 | 1 | 2 | 3 | 4,
   feature: Feature,
   handler: LinkHandler,
 ) {
-  routes.push([feature, handler]);
-  if (routes.length !== 1) return;
+  routes[priority] = [feature, handler];
+  if (listening) return;
+  listening = true;
   for (const t of ["click", "auxclick"])
     install(t, "linkActivation", (event) => {
       const e = event as MouseEvent;
@@ -30,7 +41,10 @@ export function onActivation(
         el.closest("[data-insightflare-ignore],[data-insightflare-private]")
       )
         return;
-      for (const [f, h] of routes) if (linkAllowed(f)) h(el, e);
+      for (let i = 0; i < routes.length; i++) {
+        const route = routes[i];
+        if (route && linkAllowed(route[0]) && route[1](el, e) && i !== 0) break;
+      }
     });
 }
 export function emitLink(

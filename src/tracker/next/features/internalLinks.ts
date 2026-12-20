@@ -44,7 +44,7 @@ listen("pointerdown", feature, (event) => {
 S.modes_.push(() => {
   enter = undefined;
 });
-onActivation(listen, "internalLinks", (el, e) => {
+onActivation(listen, 4, "internalLinks", (el, e) => {
   const a = el.closest<HTMLAnchorElement>("a[href]");
   const pending = enter;
   enter = undefined;

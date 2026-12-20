@@ -8,7 +8,7 @@ declare const IF_OUTBOUND_URL_HOOK: boolean;
 
 if (IF_OUTBOUND_URL_HOOK) {
   const approved = cfg.outboundUrlHookTargets!;
-  onActivation(listen, "outbound", (el) => {
+  onActivation(listen, 0, "outbound", (el) => {
     const anchor = el.closest<HTMLAnchorElement>("a[href]");
     if (!anchor?.getAttribute("href")?.trim()) return;
     try {
