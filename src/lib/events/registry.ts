@@ -1,4 +1,4 @@
-import type { TrackerFeatureSettings } from "@/lib/tracker-settings";
+import type { TrackerFeature } from "@/tracker/next/config";
 
 import { anchorUiDefinitions } from "./anchor-ui";
 /**
@@ -78,9 +78,7 @@ export interface SystemEventDefinition {
   readonly kind: SystemEventKind;
   readonly allowedSources: readonly SystemEventSource[];
   /** First-party browser producers; selection is not proof of collection. */
-  readonly browserProducers?: readonly (
-    keyof TrackerFeatureSettings | "outbound"
-  )[];
+  readonly browserProducers?: readonly TrackerFeature[];
   readonly schemaVersion: number;
   /**
    * Business idempotency: the property holding the business key and the

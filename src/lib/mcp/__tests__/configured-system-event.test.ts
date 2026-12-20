@@ -18,7 +18,18 @@ it("uses effective site scopes, not the tracking permission at the connection ce
   );
   const dispatch = toolsForUser(
     { SITE_SETTINGS_KV: { get } } as unknown as Env,
-    { scopes: ["tracking:read", "analytics:read"] } as UserOAuthIdentity,
+    {
+      kind: "oauth-user",
+      grantId: "grant-test",
+      userId: "user-test",
+      version: 1,
+      resource: "https://example.test/mcp",
+      permissionCeiling: ["tracking:read", "analytics:read"],
+      scopes: ["tracking:read", "analytics:read"],
+      protocolScopes: ["tracking:read", "analytics:read"],
+      authorizationModel: "dynamic",
+      accessMode: "sites",
+    } satisfies UserOAuthIdentity,
     { resolveSite } as unknown as GrantAccessResolver,
     new AbortController().signal,
   );

@@ -27,7 +27,8 @@ export async function readEventProducerSelection(
       const selected = browserProducers.some((key) =>
         key === "outbound"
           ? config.autoTrackOutboundLinks
-          : Boolean(features[key]),
+          : Object.hasOwn(features, key) &&
+            Boolean(features[key as keyof typeof features]),
       );
       states.set(name, selected ? "on" : "off");
     }
