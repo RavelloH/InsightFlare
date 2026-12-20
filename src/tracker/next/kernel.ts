@@ -79,6 +79,11 @@ export const S: {
   ready_?: Promise<unknown>;
   visitor_?: () => string | undefined;
   log_?: (type: string, status?: number) => void;
+  observation_?: {
+    remember_: (record: CaptureRecord, permit: () => boolean) => void;
+    filter_: (records: CaptureRecord[]) => CaptureRecord[];
+    referrer_: (records: CaptureRecord[]) => "no-referrer" | undefined;
+  };
   pre_?: () => void;
   /** auto-pageview installed: it opens the first Visit */
   auto_?: boolean;
@@ -137,33 +142,44 @@ export const body = (records: CaptureRecord[]) =>
 const renewals: Record<number, Promise<void>> = {};
 
 /** One POST; an observed 401 may renew the credential once and resend the
- * same immutable records. Resolves undefined when delivery is no longer
- * allowed or the network failed. Requests started while the page is being
- * hidden use keepalive so they survive unload. */
+ * same immutable records still permitted. Resolves false for a terminal
+ * privacy drop or undefined on network failure. Requests started while the
+ * page is being hidden use keepalive so they survive unload. */
 export async function post(records: CaptureRecord[]) {
   const epoch = S.epoch_;
   const keepalive = !!S.hiding_;
+  const request = {
+    // Never send the page's cookies or HTTP credentials, even same-origin.
+    credentials: "omit",
+    // Keep the stricter policy for renewals and filtered resends of this batch.
+    referrerPolicy: S.observation_?.referrer_(records),
+  } as const;
+  const canSend = () => {
+    if (!live(epoch)) return false;
+    if (!S.observation_) return true;
+    records = S.observation_.filter_(records);
+    // Reading browser-owned signals could itself change live consent.
+    return !!records[0] && live(epoch);
+  };
   const send = () =>
     fetch(endpoint, {
+      ...request,
       method: "POST",
       body: body(records),
       keepalive,
-      // Never send the page's cookies or HTTP credentials, even same-origin.
-      credentials: "omit",
     });
   try {
     // Timers (Queue) reach here without capture: reread live consent.
-    if (!live(epoch)) return;
+    if (!canSend()) return false;
     const token = cfg.token;
     let response = await send();
-    if (response.status == 401 && cfg.policy && live(epoch)) {
+    if (response.status == 401 && cfg.policy) {
+      if (!canSend()) return false;
       if (cfg.token == token)
         // The install URL always carries ?siteId=. The renewal response is
         // private, no-store and never executed; only a credential for the
         // same collection policy may continue this page.
-        await (renewals[epoch] ??= fetch(script.src + "&if_refresh=1", {
-          credentials: "omit",
-        })
+        await (renewals[epoch] ??= fetch(script.src + "&if_refresh=1", request)
           .then(({ headers }) => {
             const renewed = headers.get("x-insightflare-collect-token");
             if (
@@ -174,12 +190,16 @@ export async function post(records: CaptureRecord[]) {
               cfg.token = renewed;
           })
           .finally(() => delete renewals[epoch]));
-      if (cfg.token != token && live(epoch)) response = await send();
+      if (cfg.token != token) {
+        if (!canSend()) return false;
+        response = await send();
+      }
     }
     if (live(epoch)) {
       S.log_?.("status", response.status);
       return response;
     }
+    return false;
   } catch {
     // Best effort; Direct never retries.
   }
@@ -235,7 +255,9 @@ type RevisionFacts<T = Facts> = T extends { revision: number }
 let hooking = false;
 
 /** Build one immutable record, apply hooks once, then route it. The deep
- * copy also takes page data (and runs its getters) inside this generation. */
+ * copy also takes page data (and runs its getters) inside this generation.
+ * A projected caller must import the observation fragment and declare it
+ * as a static feature dependency. */
 export function capture(
   fields: Facts,
   visit = S.visit_,
@@ -244,10 +266,13 @@ export function capture(
 ) {
   // Live consent is reread before any page data or developer hook is touched.
   syncMode();
-  if (hooking || !allowed() || (projection && !projection.permitted())) return;
+  if (hooking || !allowed()) return;
   const epoch = S.epoch_;
   hooking = true;
   try {
+    // A projected observation requires the statically selected gate. A
+    // hand-assembled build with missing wiring fails closed before hooks.
+    if (projection && (!S.observation_ || !projection.permitted())) return;
     const record = clone({
       ...fields,
       recordId: uuid(),
@@ -269,6 +294,7 @@ export function capture(
       }
     }
     if (!admits(epoch) || (projection && !projection.permitted())) return;
+    if (projection) S.observation_!.remember_(record, projection.permitted);
     S.log_?.(record.kind);
     (S.mode_ == "active" ? S.deliver_ : S.defer_!)(record);
     return record;

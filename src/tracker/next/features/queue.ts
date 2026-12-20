@@ -51,6 +51,7 @@ async function send(records: CaptureRecord[], tries: number, epoch: number) {
   const response = await post(records);
   if (sending != records || !live(epoch)) return;
   sending = undefined;
+  if (response === false) return pump();
   const status = response?.status || 0;
   if ((status == 413 || status == 422) && records[1]) {
     buffer.unshift(...records);
@@ -117,7 +118,8 @@ hideHooks.push((unload) => {
     chunk = [];
     size = base;
   };
-  for (const record of drop()) {
+  const pending = drop();
+  for (const record of S.observation_?.filter_(pending) ?? pending) {
     const length = bytes(JSON.stringify(record)) + 1;
     if (base + length > 49152) continue;
     if (chunk[batch - 1] || size + length > 49152) flush();

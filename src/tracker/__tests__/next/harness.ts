@@ -38,6 +38,8 @@ export interface LoadOptions {
   navigationStatus?: number;
   readyState?: "loading" | "complete";
   before?: (win: Window) => void;
+  /** Simulate missing or changed fragment wiring after static assembly. */
+  rewriteScript?: (code: string) => string;
 }
 
 export const BASE_CONFIG: RuntimeConfig = {
@@ -206,7 +208,8 @@ export function load(
   opts.before?.(win);
 
   const config = { ...defaultConfig(features), ...opts.config };
-  const code = assembleTracker(TRACKER_FRAGMENTS, features, config);
+  const assembled = assembleTracker(TRACKER_FRAGMENTS, features, config);
+  const code = opts.rewriteScript?.(assembled) ?? assembled;
   const globals: Record<string, unknown> = {
     window: win,
     document: doc,

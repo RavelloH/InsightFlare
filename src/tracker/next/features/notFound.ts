@@ -1,5 +1,6 @@
 import { api, capture, live, off, S, settle } from "../kernel";
 import type { RuntimeConfig } from "../config";
+import "./observation";
 
 declare const cfg: RuntimeConfig;
 

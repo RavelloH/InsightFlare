@@ -24,7 +24,13 @@ export type TrackerFeature = (typeof TRACKER_FEATURES)[number];
  * Internal shared modules. They are delivered only when at least one selected
  * feature depends on them, and never selected directly.
  */
-export const TRACKER_SHARED = ["dnt", "hide", "delegate", "listen"] as const;
+export const TRACKER_SHARED = [
+  "dnt",
+  "hide",
+  "delegate",
+  "listen",
+  "observation",
+] as const;
 export type TrackerShared = (typeof TRACKER_SHARED)[number];
 
 /** The compiler and Worker use exactly the same shared scope order. */
@@ -51,7 +57,7 @@ export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
   debug: [],
   deferred: [],
   queue: ["hide"],
-  notFound: [],
+  notFound: ["observation"],
 };
 
 /**
