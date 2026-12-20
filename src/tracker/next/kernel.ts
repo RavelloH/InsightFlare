@@ -14,6 +14,7 @@ import type {
   CollectRecordV1,
   CollectUaClientHints,
 } from "../../lib/events/collect-batch-v1";
+import { compileUrlParameterProjection } from "../../lib/events/url-parameter-projection";
 import type { InsightFlareV7Client, TrackerMode } from "../client";
 import type { RuntimeConfig } from "./config";
 
@@ -45,6 +46,7 @@ export interface Visit {
 declare const IF_PAGE_URL_HOOK: boolean;
 declare const IF_TARGET_URL_HOOK: boolean;
 declare const IF_OUTBOUND_URL_HOOK: boolean;
+declare const IF_URL_PARAMETER_POLICY: boolean;
 
 type UrlHookType = "page" | "internal" | "download" | "outbound";
 
@@ -106,6 +108,7 @@ export const S: {
     filter_: (records: CaptureRecord[]) => CaptureRecord[];
     referrer_: (records: CaptureRecord[]) => "no-referrer" | undefined;
   };
+  urlProject?: ReturnType<typeof compileUrlParameterProjection>;
   pre_?: () => void;
   /** auto-pageview installed: it opens the first Visit */
   auto_?: boolean;
@@ -118,6 +121,9 @@ export const S: {
   props_: {},
   deliver_: (record) => post([record]),
   modes_: [],
+  ...(IF_URL_PARAMETER_POLICY
+    ? { urlProject: compileUrlParameterProjection(cfg.urlParameterPolicy!) }
+    : {}),
 };
 
 export const uuid = () => crypto.randomUUID();
@@ -174,8 +180,9 @@ export async function post(records: CaptureRecord[]) {
     credentials: "omit",
     // Keep the stricter policy for renewals and filtered resends of this batch.
     referrerPolicy:
-      IF_PAGE_URL_HOOK &&
-      records.some((record) => pageUrlHook!.rewritten_.has(record))
+      IF_URL_PARAMETER_POLICY ||
+      (IF_PAGE_URL_HOOK &&
+        records.some((record) => pageUrlHook!.rewritten_.has(record)))
         ? "no-referrer"
         : S.observation_?.referrer_(records),
   } as const;
@@ -308,6 +315,11 @@ const pageUrlHook = IF_PAGE_URL_HOOK
         if (visit && opening) visit.excludedUrl_ = true;
         const url = new URL(visit?.href_ ?? location.href);
         cleanUrl(url);
+        if (IF_URL_PARAMETER_POLICY) {
+          const fields = S.urlProject!({ query: url.search, hash: url.hash });
+          url.search = fields.query ?? "";
+          url.hash = fields.hash ?? "";
+        }
         const display = rewrittenUrl(url, hook, epoch, "page");
         if (visit && opening) visit.excludedUrl_ = false;
         return display;
@@ -332,6 +344,11 @@ function context(visit?: Visit | null, display?: URL): CollectContextV1 {
   const transform =
     IF_PAGE_URL_HOOK && display ? undefined : runtime.transformPathname;
   cleanUrl(url);
+  if (IF_URL_PARAMETER_POLICY) {
+    const fields = S.urlProject!({ query: url.search, hash: url.hash });
+    url.search = fields.query ?? "";
+    url.hash = fields.hash ?? "";
+  }
   return {
     hostname: url.hostname,
     pathname: cleanPath(transform ? transform(url.pathname) : url.pathname),
@@ -340,7 +357,22 @@ function context(visit?: Visit | null, display?: URL): CollectContextV1 {
     title: document.title.slice(0, 1024),
     referrerUrl:
       // Referrers are absolute: document.referrer or a Visit's href.
-      referrer && cleanUrl(new URL(referrer)).slice(0, 2000),
+      referrer &&
+      (IF_URL_PARAMETER_POLICY
+        ? (() => {
+            const previous = new URL(referrer);
+            cleanUrl(previous);
+            if (previous.hostname === url.hostname) {
+              const fields = S.urlProject!({
+                query: previous.search,
+                hash: previous.hash,
+              });
+              previous.search = fields.query ?? "";
+              previous.hash = fields.hash ?? "";
+            }
+            return previous.href.slice(0, 2000);
+          })()
+        : cleanUrl(new URL(referrer)).slice(0, 2000)),
     language: navigator.language,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     screenWidth: screen.width,

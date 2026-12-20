@@ -10,6 +10,7 @@ import type { EngagementConfig } from "../../lib/events/engagement";
 // Shared between the browser SDK (types only) and the Worker assembler.
 // Pure TypeScript: no DOM or Worker dependency.
 import type { HtmlMediaConfig } from "../../lib/events/media";
+import type { UrlParameterPolicy } from "../../lib/events/url-parameter-projection";
 
 /** Features in canonical assembly order. Dependencies always come first. */
 export const TRACKER_FEATURES = [
@@ -94,6 +95,7 @@ export type TrackerShared = (typeof TRACKER_SHARED)[number];
 
 /** The compiler and Worker use exactly the same shared scope order. */
 export const TRACKER_MODULES = [
+  "urlParameters",
   "kernel",
   ...TRACKER_SHARED,
   ...TRACKER_FEATURES,
@@ -272,6 +274,7 @@ export interface RuntimeConfig {
   policy?: string;
   query: boolean;
   hash: boolean;
+  urlParameterPolicy?: UrlParameterPolicy;
   /** Worker-only selector. The assembler omits this from browser config. */
   allowPageUrlHook?: true;
   /** visit resume window after the page was hidden (ms) */
