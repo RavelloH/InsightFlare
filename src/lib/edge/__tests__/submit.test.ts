@@ -638,6 +638,35 @@ describe("POST /submit private stage is invisible to the client", () => {
     expect(sent()[0].body.client.eventName).toBe("#404");
   });
 
+  it("drops withheld-path 404 observations when updated site rules need the original path", async () => {
+    const observation = {
+      ...records()[1],
+      name: "#404",
+      recordId: "hidden-path-observation",
+      identity: { kind: "standalone" },
+      context: {
+        hostname: "example.com",
+        pathname: "/__insightflare_path_withheld__",
+      },
+      properties: { status: 404, detection: "router" },
+    } as Rec;
+    const enabled = {
+      ...settings,
+      trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, notFound: true },
+    };
+    const send = async () => submit(req(await batch([observation])));
+    readSettings.mockResolvedValue({ ...enabled, pathBlacklist: ["/private"] });
+    expect((await send()).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue(enabled);
+    expect((await send()).status).toBe(204);
+    expect(sent()[0].body.events[0]).toMatchObject({
+      name: "#404",
+      systemId: -102,
+      visitId: null,
+    });
+  });
+
   it("writes transport-only diagnostics for admitted and blocked event records", async () => {
     const source = records()[1];
     readSettings.mockResolvedValue({

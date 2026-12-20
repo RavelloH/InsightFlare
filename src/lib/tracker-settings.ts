@@ -5,6 +5,7 @@
 // vitals stay governed by the existing `autoTrackOutboundLinks` and
 // `performanceSampleRate` settings, so there is a single source of truth.
 
+import type { ParsedBlockingRules } from "@/lib/blocking/contract";
 import type { SiteScriptSettings } from "@/lib/site-settings";
 import type {
   DeferredConfig,
@@ -12,6 +13,18 @@ import type {
   RuntimeConfig,
   TrackerFeature,
 } from "@/tracker/next/config";
+
+export const TRACKER_404_WITHHELD_PATH = "/__insightflare_path_withheld__";
+
+/** A report without a pathname must never bypass a rule that needed that context. */
+export function allowsPathless404(rules: ParsedBlockingRules): boolean {
+  return (
+    rules.ok &&
+    rules.fields.paths.rules.length === 0 &&
+    rules.fields.queryParameters.rules.length === 0 &&
+    rules.fields.referrers.rules.length === 0
+  );
+}
 
 /** Exact, site-local routes that itself render a known error page. */
 export interface TrackerNotFoundConfig {
@@ -108,6 +121,7 @@ function isNotFoundSetting(
       !/^\/(?:[A-Za-z0-9._~:-]+\/)*[A-Za-z0-9._~:-]*$/u.test(path) ||
       path !== path.trim() ||
       path.split("/").some((segment) => segment === "." || segment === "..") ||
+      path === TRACKER_404_WITHHELD_PATH ||
       seen.has(path)
     )
       return false;
@@ -216,6 +230,7 @@ export function planTrackerBuild(input: {
   sessionWindowMs: number;
   /** Site-local 404 paths already checked against the authoritative path rules. */
   allowed404Paths?: readonly string[];
+  pathless404?: boolean;
 }): TrackerBuildPlan {
   const { settings, features: selected } = input;
   const vitals = Math.max(0, Math.min(100, settings.performanceSampleRate));
@@ -250,8 +265,8 @@ export function planTrackerBuild(input: {
     };
   }
   const notFound =
-    selected.notFound && input.allowed404Paths?.length
-      ? input.allowed404Paths
+    selected.notFound && (input.allowed404Paths?.length || input.pathless404)
+      ? (input.allowed404Paths ?? [])
       : undefined;
   if (notFound) features.push("notFound");
   return {
@@ -267,6 +282,9 @@ export function planTrackerBuild(input: {
       ...(queue ? { queue } : {}),
       ...(deferred ? { deferred } : {}),
       ...(notFound ? { notFound } : {}),
+      ...(notFound && input.pathless404
+        ? { pathless404: TRACKER_404_WITHHELD_PATH }
+        : {}),
     },
   };
 }

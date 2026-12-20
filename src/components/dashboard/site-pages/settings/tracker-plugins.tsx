@@ -23,6 +23,7 @@ import {
   RiCursorLine,
   RiExternalLinkLine,
   RiFileList3Line,
+  RiFileWarningLine,
   RiFingerprintLine,
   RiPagesLine,
   RiRouteLine,
@@ -51,8 +52,7 @@ import {
 } from "@/tracker/next/config";
 import { TRACKER_PLUGIN_BYTES } from "@/tracker/next/plugin-sizes.generated";
 
-// The 404 fragment is under browser acceptance and is not shown as a card yet.
-type PluginCardFeature = Exclude<TrackerFeature, "notFound">;
+type PluginCardFeature = TrackerFeature;
 
 const pluginIcons = {
   visitor: RiFingerprintLine,
@@ -63,6 +63,7 @@ const pluginIcons = {
   click: RiCursorLine,
   form: RiFileList3Line,
   outbound: RiExternalLinkLine,
+  notFound: RiFileWarningLine,
   vitals: RiSpeedUpLine,
   debug: RiBugLine,
   deferred: RiTimeLine,
@@ -71,7 +72,7 @@ const pluginIcons = {
 
 const pluginGroups = {
   collection: ["visitor", "hints", "pageview", "spa"],
-  events: ["lifecycle", "click", "form", "outbound"],
+  events: ["lifecycle", "click", "form", "outbound", "notFound"],
   performance: ["vitals", "debug"],
   advanced: ["deferred", "queue"],
 } as const satisfies Record<string, readonly PluginCardFeature[]>;
@@ -85,6 +86,7 @@ const pluginUsage = {
   click: "declarative",
   form: "declarative",
   outbound: "automatic",
+  notFound: "automatic",
   vitals: "automatic",
   debug: "onDemand",
   deferred: "consent",
@@ -112,6 +114,10 @@ const pluginExamples: Partial<
     source:
       '<form data-insightflare-event="signup_submit"\n  data-insightflare-event-trigger="submit">\n  <button type="submit">Submit</button>\n</form>',
     language: "html",
+  },
+  notFound: {
+    source: "window.insightflare?.reportNotFound?.();",
+    language: "javascript",
   },
   debug: { source: "window.insightflare.debug();", language: "javascript" },
   deferred: {
@@ -167,6 +173,8 @@ type PluginsCopy = {
   unavailable: string;
   sampleRate: string;
   sampleHint: string;
+  notFoundPaths: string;
+  notFoundPathsHint: string;
 };
 
 function isChanged(value: unknown, saved: unknown) {
@@ -494,6 +502,18 @@ export function TrackerPlugins({
   const deferredDraft = useRef<typeof value.deferred>(false);
   const queueDraft = useRef<typeof value.queue>(false);
   const positiveSampleRate = useRef(100);
+  const [notFoundPathsDraft, setNotFoundPaths] = useState<string>();
+  const notFoundPaths =
+    notFoundPathsDraft ??
+    (typeof value.notFound === "object"
+      ? value.notFound.configuredPaths.join("\n")
+      : "");
+  function configured404Paths(text: string) {
+    return text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
   const [expandedFeature, setExpandedFeature] =
     useState<PluginCardFeature | null>(null);
 
@@ -583,6 +603,52 @@ export function TrackerPlugins({
               <span>100%</span>
             </div>
             <p className="text-xs text-muted-foreground">{copy.sampleHint}</p>
+          </div>
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "notFound") {
+      const fieldId = "site-settings-not-found-paths";
+      const pathsValid = isTrackerFeatureSettings({
+        ...saved,
+        notFound: value.notFound ?? false,
+      });
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={pathsValid}
+          onToggle={(checked) =>
+            onChange({
+              ...value,
+              notFound: checked
+                ? { configuredPaths: configured404Paths(notFoundPaths) }
+                : false,
+            })
+          }
+        >
+          <div className="space-y-2">
+            <Label htmlFor={fieldId}>{copy.notFoundPaths}</Label>
+            <textarea
+              id={fieldId}
+              rows={3}
+              value={notFoundPaths}
+              placeholder="/404"
+              aria-invalid={!pathsValid}
+              aria-describedby={fieldId + "-hint"}
+              className="border-input bg-transparent w-full border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onChange={(event) => {
+                const text = event.currentTarget.value;
+                setNotFoundPaths(text);
+                onChange({
+                  ...value,
+                  notFound: { configuredPaths: configured404Paths(text) },
+                });
+              }}
+            />
+            <p id={fieldId + "-hint"} className="text-xs text-muted-foreground">
+              {copy.notFoundPathsHint}
+            </p>
           </div>
         </TrackerPluginCard>
       );

@@ -1855,6 +1855,8 @@ performance:
 share: {}
 siteSettings:
   plugins:
+    notFoundPaths: "精确错误页路径"
+    notFoundPathsHint: "可留空，每行一个路径，例如 /404。"
     sizeHint: "仅统计所选插件的未压缩体积，实际脚本大小可能不同。"
     title: 插件
     description: "选择此网站需要的统计功能，保存后将在统计脚本更新时生效。"
@@ -1905,6 +1907,7 @@ siteSettings:
       example: "使用示例"
       runtimeHint: "如需对特定页面停用该插件，可在加载 SDK 前配置 insightflareOptions.disable。此设置只能停用已装入的模块，不能启用项目未安装的插件。"
     descriptions:
+      notFound: "统计呈现找不到页面的视图。"
       visitor: "在隐私策略允许时，为同一浏览器提供匿名访客标识，用于识别回访和关联不同页面的访问。此插件受“跟踪强度”影响。"
       hints: "补充浏览器、系统版本和设备型号等信息，让设备与浏览器统计更准确。可获取的信息取决于浏览器。"
       pageview: "自动记录页面加载时的首次访问，用于统计浏览量、访客和来源，无需在每个页面单独调用统计接口。"
@@ -1918,6 +1921,10 @@ siteSettings:
       deferred: "在等待访客同意时，暂存符合条件的记录；得到许可后再发送尚未过期的记录。"
       queue: "将多条记录合并发送，并在临时发送失败时重试，减少高频事件产生的网络请求。"
     details:
+      notFound:
+        behavior: "使用文档状态、页面标记或路由显式上报。"
+        impact: "不上传未配置的 URL。排除规则优先。"
+        usage: "在路由中调用 reportNotFound，或在错误页添加标记。"
       visitor:
         behavior: "采集处于 active 状态时，SDK 从站点专属 localStorage 读取或生成随机访客 ID。存储不可用时不会强行创建；退出 active 时清除本页持有的 ID。弱跟踪或请求采用隐私模式时不装入此模块。"
         impact: "关闭后，SDK 不再提供持久浏览器访客 ID，跨页面和回访的匿名关联能力将受到影响。但页面访问与手动事件仍可采集，历史数据不会被删除。"
@@ -1967,6 +1974,7 @@ siteSettings:
         impact: "关闭后默认直接发送，移除此插件的批量与重试策略。开启可能增加提交延迟；内存队列不是持久存储，离线或强制关闭时可能丢失记录。"
         usage: "按事件频率设置批量大小、等待时间、重试次数和容量。可调用 flush() 尝试立即发送当前队列，不返回服务器确认，也不绕过许可限制。"
     labels:
+      notFound: "404 页面追踪"
       visitor: "访客标识"
       hints: "设备与浏览器信息"
       pageview: "页面访问"

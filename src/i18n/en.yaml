@@ -1887,6 +1887,8 @@ performance:
 share: {}
 siteSettings:
   plugins:
+    notFoundPaths: "Exact error-page paths"
+    notFoundPathsHint: "Optional. One path per line, for example /404."
     sizeHint: "Includes only the uncompressed size of selected plugins. The actual script size may differ."
     title: Plugins
     description: "Choose the features you need for this site. Saved changes take effect when the tracking script is updated."
@@ -1937,6 +1939,7 @@ siteSettings:
       example: "Example"
       runtimeHint: "To suppress this installed plugin on a specific page, set insightflareOptions.disable before loading the SDK. This setting cannot install a plugin that is disabled in project settings."
     descriptions:
+      notFound: "Track views that show a not-found page."
       visitor: "Assign an anonymous ID to the same browser when privacy settings allow, so you can recognize returning visitors and connect visits across pages. This plugin depends on the tracking strength setting."
       hints: "Fill in details such as browser, system version and device model for more accurate device and browser statistics. Available details depend on the browser."
       pageview: "Automatically record the first visit when a page loads for pageviews, visitors and traffic sources. No per-page tracking calls are needed."
@@ -1950,6 +1953,10 @@ siteSettings:
       deferred: "Temporarily hold eligible records while waiting for visitor consent. Send records that have not expired once consent is granted."
       queue: "Send records in batches and retry temporary delivery failures to reduce network requests from frequent events."
     details:
+      notFound:
+        behavior: "Uses the document status, a marker, or an explicit router report."
+        impact: "Unconfigured URLs are not sent. Exclusions take precedence."
+        usage: "Call reportNotFound from your router, or mark the error page."
       visitor:
         behavior: "In active mode the SDK reads or creates a random ID in site-specific localStorage. If storage is unavailable, no ID is forced. Leaving active mode clears the ID held by the page. The module is omitted for weak tracking or a request in privacy mode."
         impact: "Disabling removes persistent browser identity from new records, reducing anonymous cross-page and returning-visit association. Pageviews and manual events remain available; historical data is not deleted."
@@ -1999,6 +2006,7 @@ siteSettings:
         impact: "Disabling uses direct delivery without this plugin's batching and retry behavior. Enabled batching may delay shipment; memory is not durable, so offline or abrupt exit can lose records."
         usage: "Choose batch size, wait, retries and capacity based on event volume. Call flush() to attempt immediate delivery; it returns no server acknowledgement and does not bypass consent."
     labels:
+      notFound: "404 Tracking"
       visitor: "Visitor identity"
       hints: "Device and browser information"
       pageview: "Pageviews"

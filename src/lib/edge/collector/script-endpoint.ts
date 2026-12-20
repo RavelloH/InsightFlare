@@ -13,6 +13,7 @@ import type { Env } from "@/lib/edge/types";
 import { resolveSessionWindowMinutes } from "@/lib/edge/utils";
 import { sha256Hex } from "@/lib/sha256";
 import {
+  allowsPathless404,
   DEFAULT_TRACKER_FEATURE_SETTINGS,
   planTrackerBuild,
 } from "@/lib/tracker-settings";
@@ -219,9 +220,11 @@ export async function handleTrackerScriptRequest(
   let policy: string;
   const notFound = trackerFeatures.notFound;
   let allowed404Paths: string[] | undefined;
-  if (notFound && typeof notFound === "object") {
+  let pathless404 = false;
+  if (notFound) {
     const rule = parseBlockingRules(settings);
-    if (rule.ok) {
+    pathless404 = allowsPathless404(rule);
+    if (rule.ok && typeof notFound === "object") {
       allowed404Paths = notFound.configuredPaths.filter(
         (pathname) =>
           matchBlockingRules(rule, { pathname }).fields.paths.decision ===
@@ -237,6 +240,7 @@ export async function handleTrackerScriptRequest(
     euMode,
     sessionWindowMs,
     ...(allowed404Paths ? { allowed404Paths } : {}),
+    pathless404,
   });
   try {
     policy = (

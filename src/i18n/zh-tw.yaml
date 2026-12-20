@@ -1858,6 +1858,8 @@ performance:
 share: {}
 siteSettings:
   plugins:
+    notFoundPaths: "精確錯誤頁路徑"
+    notFoundPathsHint: "可留空，每行一個路徑，例如 /404。"
     sizeHint: "僅統計所選外掛的未壓縮大小，實際指令碼大小可能不同。"
     title: 外掛
     description: "選擇此網站需要的統計功能，儲存後將於統計指令碼更新時生效。"
@@ -1908,6 +1910,7 @@ siteSettings:
       example: "使用範例"
       runtimeHint: "若要在特定頁面停用已載入的外掛，可在 SDK 載入前設定 insightflareOptions.disable；無法藉此啟用專案未安裝的外掛。"
     descriptions:
+      notFound: "統計顯示找不到頁面的檢視。"
       visitor: "隱私政策允許時，為同一瀏覽器提供匿名訪客識別碼，用於辨識回訪和關聯不同頁面的瀏覽。此外掛受「追蹤強度」影響。"
       hints: "補充瀏覽器、系統版本和裝置型號等資訊，提升裝置及瀏覽器統計的精確度。可取得的資訊取決於瀏覽器。"
       pageview: "自動記錄頁面載入時的首次瀏覽，用於統計瀏覽量、訪客和來源，不必在每個頁面單獨呼叫統計介面。"
@@ -1921,6 +1924,10 @@ siteSettings:
       deferred: "等待訪客同意時，暫存符合條件的記錄；取得許可後再傳送尚未過期的記錄。"
       queue: "將多筆記錄合併傳送，遇到暫時性傳送錯誤時重試，減少高頻事件產生的網路請求。"
     details:
+      notFound:
+        behavior: "使用文件狀態、頁面標記或路由明確回報。"
+        impact: "不上傳未設定的網址。排除規則優先。"
+        usage: "在路由中呼叫 reportNotFound，或在錯誤頁加上標記。"
       visitor:
         behavior: "在 active 狀態從站點專屬 localStorage 讀取或建立隨機識別碼。儲存空間不可用時不強制建立；離開 active 時清除本頁持有的識別碼。弱追蹤或請求採用隱私模式時不載入模組。"
         impact: "停用後不再補充持久瀏覽器識別碼，跨頁面與回訪的匿名關聯能力會減弱，頁面與手動事件仍可記錄，已上報資料不會刪除。"
@@ -1970,6 +1977,7 @@ siteSettings:
         impact: "停用後使用直接傳送，不採用此外掛的批次與重試機制。開啟可能增加延遲；記憶體不是持久儲存，離線或強制關閉可能遺失資料。"
         usage: "依事件頻率調整批次大小、等待時間、重試與容量。flush() 可嘗試立即傳送目前佇列，不回傳伺服器確認，也不繞過許可。"
     labels:
+      notFound: "404 頁面追蹤"
       visitor: "訪客識別"
       hints: "裝置與瀏覽器資訊"
       pageview: "頁面瀏覽"

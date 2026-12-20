@@ -106,4 +106,6 @@ export interface RuntimeConfig {
   queue?: QueueConfig;
   deferred?: DeferredConfig;
   notFound?: readonly string[];
+  /** Reserved report bucket, never an observed URL. */
+  pathless404?: string;
 }

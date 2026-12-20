@@ -73,7 +73,11 @@ export function assembleTracker(
   if (features.includes("deferred") !== Boolean(config.deferred)) {
     throw new TrackerAssemblyFailure("deferred_config_mismatch");
   }
-  if (features.includes("notFound") && !config.notFound?.length) {
+  if (
+    features.includes("notFound") &&
+    !config.notFound?.length &&
+    !config.pathless404
+  ) {
     throw new TrackerAssemblyFailure("not_found_config_mismatch");
   }
   const body = trackerModules(features, !config.ignoreDnt).map((name) => {
@@ -89,6 +93,7 @@ export function assembleTracker(
     window: features.includes("lifecycle") ? config.window : undefined,
     vitals: features.includes("vitals") ? config.vitals : undefined,
     notFound: features.includes("notFound") ? config.notFound : undefined,
+    pathless404: features.includes("notFound") ? config.pathless404 : undefined,
   };
   return `(cfg=>{${body.join("")}})(${scriptJson(payload)});\n`;
 }

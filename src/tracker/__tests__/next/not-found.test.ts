@@ -112,6 +112,53 @@ describe("opt-in 404 browser observations", () => {
     }
   });
 
+  it("does not leak URLs when explicit or marked errors are reported without paths", async () => {
+    const config = {
+      notFound: [],
+      pathless404: "/__insightflare_path_withheld__",
+    };
+    const t = load(["notFound"], {
+      config,
+      url: "https://example.com/private-user?email=secret#fragment",
+    });
+    const marked = load(["notFound"], {
+      config,
+      url: "https://example.com/another-private-path",
+      before(win) {
+        win.document.body.setAttribute("data-insightflare-not-found", "");
+      },
+    });
+    try {
+      expect(await t.records()).toEqual([]);
+      expect(t.api().reportNotFound("first")).toBe(true);
+      expect(t.api().reportNotFound("first")).toBe(false);
+      expect(t.api().reportNotFound("second")).toBe(true);
+      const rows = await t.records();
+      expect(rows).toHaveLength(2);
+      for (const row of rows) {
+        expect(row.context).toEqual({
+          hostname: "example.com",
+          pathname: config.pathless404,
+        });
+        expect(row.identity).toEqual({ kind: "standalone" });
+        expect(row.properties).toEqual({ status: 404, detection: "router" });
+      }
+      expect(JSON.stringify(rows)).not.toMatch(
+        /private-user|secret|fragment|first|second/,
+      );
+      expect(await marked.records()).toMatchObject([
+        {
+          properties: { status: 404, detection: "marker" },
+          context: { pathname: config.pathless404 },
+        },
+      ]);
+      expect(marked.api().reportNotFound()).toBe(false);
+    } finally {
+      t.win.close();
+      marked.win.close();
+    }
+  });
+
   it("ships neither module nor allowlist for disabled 404", () => {
     const t = load([], { config: { notFound: ["/private-config"] } });
     try {

@@ -34,6 +34,10 @@ import {
   normalizeSiteScriptSettings,
   type TrackingStrength,
 } from "@/lib/site-settings";
+import {
+  allowsPathless404,
+  TRACKER_404_WITHHELD_PATH,
+} from "@/lib/tracker-settings";
 const CORS_BASE_HEADERS = {
   "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
   "access-control-allow-headers": "content-type",
@@ -426,6 +430,22 @@ async function decideCollectionPolicy(
     kind,
   );
   const eventData = candidate.eventData;
+  if (
+    isNotFound &&
+    requestContext.pathname === TRACKER_404_WITHHELD_PATH &&
+    (!allowsPathless404(parsedBlockingRules) ||
+      (eventData !== null &&
+        typeof eventData === "object" &&
+        "requestedPath" in eventData))
+  ) {
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  }
   if (
     isNotFound &&
     eventData !== null &&

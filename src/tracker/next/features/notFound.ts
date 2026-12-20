@@ -51,17 +51,22 @@ function emit(detection?: "router", viewKey?: string): boolean {
     if (explicitView !== undefined) reported = documentView = false;
     explicitView = viewKey;
   }
-  // Until a shared privacy allowlist is supported, only reviewed exact site
-  // routes may leave the browser. Do not guess the pre-redirect request.
-  if (!cfg.notFound?.includes(current)) return false;
   if (reported) return false;
-  const parent = visit?.href_ === location.href ? visit : null;
+  const exact = cfg.notFound?.includes(current);
+  const pathname = exact ? current : cfg.pathless404;
+  if (!pathname) return false;
+  const marker = [
+    ...document.querySelectorAll("[data-insightflare-not-found]"),
+  ].some((element) => {
+    const value = element.getAttribute("data-insightflare-not-found");
+    return value === current || (documentView && value === "");
+  });
   const source = documentReturned404()
     ? "http_status"
     : (detection ??
-      (document.querySelector("[data-insightflare-not-found]")
-        ? "marker"
-        : "configured_path"));
+      (marker ? "marker" : exact ? "configured_path" : undefined));
+  if (!source) return false;
+  const parent = exact && visit?.href_ === location.href ? visit : null;
   if (
     capture(
       {
@@ -75,7 +80,7 @@ function emit(detection?: "router", viewKey?: string): boolean {
       parent,
       Date.now(),
       {
-        context: { hostname: location.hostname, pathname: current },
+        context: { hostname: location.hostname, pathname },
         permitted: () => live(epoch) && permitted(),
       },
     )
@@ -107,8 +112,11 @@ S.modes_.push((mode) => {
   }
   if (!S.auto_ || off("pageview")) {
     const epoch = S.epoch_;
-    queueMicrotask(() => {
+    const observe = () => {
       if (live(epoch)) emit();
-    });
+    };
+    if (document.readyState === "loading")
+      document.addEventListener("DOMContentLoaded", observe, { once: true });
+    else queueMicrotask(observe);
   }
 });

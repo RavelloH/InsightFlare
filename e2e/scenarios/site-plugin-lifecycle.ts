@@ -352,9 +352,9 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         exact: true,
       });
       const cards = plugins.locator("[data-tracker-plugin]");
-      await expect(cards).toHaveCount(12);
+      await expect(cards).toHaveCount(13);
       await expect(plugins.locator("[data-plugin-group]")).toHaveCount(4);
-      await expect(plugins.locator("[data-plugin-row]")).toHaveCount(6);
+      await expect(plugins.locator("[data-plugin-row]")).toHaveCount(7);
       for (const card of await cards.all()) {
         await expect(card.locator("[data-slot=card-title]")).not.toBeEmpty();
         await expect(card.locator("[data-plugin-name]")).toHaveText(
@@ -438,6 +438,15 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       await plugins.getByLabel("Wait (ms)", { exact: true }).fill("240");
       await plugins.locator("#tracker-plugin-deferred").click();
       await plugins.getByLabel("Expiry (seconds)", { exact: true }).fill("90");
+      const paths404 = plugins.getByLabel("Exact error-page paths", {
+        exact: true,
+      });
+      await expect(paths404).toHaveValue(browserRoute);
+      await paths404.fill("https://example.com/not-allowed");
+      await expect(
+        plugins.getByRole("button", { name: "Save plugins", exact: true }),
+      ).toBeDisabled();
+      await paths404.fill("");
       const saved = page.waitForResponse(
         (r) => r.url().includes(endpoint) && r.request().method() === "POST",
       );
@@ -453,6 +462,58 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         plugins.getByLabel("Expiry (seconds)", { exact: true }),
       ).toHaveValue("90");
 
+      await expect(paths404).toHaveValue("");
+      const pathlessContext = await browser.newContext();
+      try {
+        const tab = await pathlessContext.newPage();
+        const url = new URL("/unconfigured-view", x.testSiteURL);
+        url.searchParams.set("siteId", siteA);
+        url.searchParams.set("privateFixture", "do-not-send-this");
+        expect((await tab.goto(url.href))?.status()).toBe(200);
+        await tab.waitForFunction(
+          () =>
+            typeof Reflect.get(window, "insightflare")?.reportNotFound ===
+            "function",
+        );
+        const report = tab.waitForResponse(
+          (r) =>
+            r.url() === origin + "/submit" &&
+            r.status() === 204 &&
+            r.request().postData()?.includes('"#404"') === true,
+        );
+        expect(
+          await tab.evaluate(() => {
+            const tracker = Reflect.get(window, "insightflare");
+            const result = [
+              tracker.reportNotFound("local-view"),
+              tracker.reportNotFound("local-view"),
+            ];
+            tracker.flush();
+            return result;
+          }),
+        ).toEqual([true, false]);
+        const rows = (await report)
+          .request()
+          .postDataJSON()
+          .records.filter(
+            (record: { name?: string }) => record.name === "#404",
+          );
+        expect(rows).toHaveLength(1);
+        expect(rows[0].context).toEqual({
+          hostname: url.hostname,
+          pathname: "/__insightflare_path_withheld__",
+        });
+        expect(rows[0].properties).toEqual({
+          status: 404,
+          detection: "router",
+        });
+        expect(await read(siteB, "system:#404")).toEqual([]);
+      } finally {
+        await pathlessContext.close();
+      }
+      await expect
+        .poll(() => read(siteA, "system:#404"))
+        .toEqual([expect.objectContaining({ measures: { count: 3 } })]);
       const outboundTrigger = plugins.locator("#tracker-plugin-outbound");
       await expect(outboundTrigger).toBeChecked();
       await outboundTrigger.click();
