@@ -1618,7 +1618,7 @@ function PrivateScopedCanvasBody({
         title={dashboard.name}
         subtitle={[
           dashboard.description,
-          messages.annotations.readOnly,
+          messages.siteAnnotations.readOnly,
           ...sources,
         ]
           .filter(Boolean)
