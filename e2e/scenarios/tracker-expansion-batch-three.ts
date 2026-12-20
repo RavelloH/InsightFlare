@@ -3,7 +3,7 @@ import os from "node:os";
 import nodePath from "node:path";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 
-import { expect, test } from "@playwright/test";
+import { expect, type Response, test } from "@playwright/test";
 
 import type { InsightFlareV7Client } from "../../src/tracker/client";
 import { apiRequest } from "../support/api";
@@ -515,7 +515,7 @@ export function registerTrackerExpansionBatchThree(x: E2eContext) {
       // projected rows must agree with the known source of each observation.
       const reportPage =
         origin + "/en/app/" + username + "/batch-three-on/events";
-      for (const [kind, label, key, fieldPath, projected, visible] of [
+      const reports = [
         [
           "pwa",
           "PWA lifecycle",
@@ -554,27 +554,53 @@ export function registerTrackerExpansionBatchThree(x: E2eContext) {
           [{ value: "document", events: 1 }],
           ["Document"],
         ],
-      ] as const) {
-        await page.goto(reportPage);
-        const [report] = await Promise.all([
-          page.waitForResponse(
-            (response) => {
-              const u = new URL(response.url());
-              return (
-                u.pathname === "/api/private/event-type-field-values" &&
-                u.searchParams.get("eventKey") === key &&
-                u.searchParams.get("fieldPath") === fieldPath
-              );
-            },
-            { timeout: 25_000 },
-          ),
-          page.getByRole("link", { name: label, exact: true }).click(),
-        ]);
-        expect(report.status()).toBe(200);
+      ] as const;
+      const responseKey = (eventKey: string, fieldPath: string) =>
+        JSON.stringify([eventKey, fieldPath]);
+      const responses = new Map<string, Response>();
+      const observeResponse = (response: Response) => {
+        const url = new URL(response.url());
+        const eventKey = url.searchParams.get("eventKey");
+        const fieldPath = url.searchParams.get("fieldPath");
+        if (
+          url.origin === origin &&
+          url.pathname === "/api/private/event-type-field-values" &&
+          url.searchParams.get("siteId") === siteId &&
+          eventKey &&
+          fieldPath &&
+          !url.searchParams.has("eventName")
+        )
+          responses.set(responseKey(eventKey, fieldPath), response);
+      };
+      const linkActivity = page.getByRole("button", {
+        name: "Link activity",
+        exact: true,
+      });
+      const verifyReport = async (
+        [
+          kind,
+          label,
+          key,
+          fieldPath,
+          projected,
+          visible,
+        ]: (typeof reports)[number],
+        open: () => Promise<unknown>,
+      ) => {
+        await open();
         await expect
           .poll(() => new URL(page.url()).searchParams.get("detail"))
           .toBe(key);
-        const body = (await report.json()) as {
+        // Observe the UI's actual typed response, retaining it when a report
+        // is reopened from React Query cache instead of demanding a new GET.
+        const responseId = responseKey(key, fieldPath);
+        await expect
+          .poll(() => responses.get(responseId)?.status(), {
+            timeout: 25_000,
+            message: label + " typed private field values",
+          })
+          .toBe(200);
+        const body = (await responses.get(responseId)!.json()) as {
           data: { items: Array<{ value: string; events: number }> };
         };
         expect(
@@ -584,8 +610,12 @@ export function registerTrackerExpansionBatchThree(x: E2eContext) {
         ).toEqual(projected);
         const panel = page.locator('[data-observation-report="' + kind + '"]');
         await expect(panel).toBeVisible();
-        for (const name of visible)
-          await expect(panel.getByText(name, { exact: true })).toBeVisible();
+        for (const name of visible) {
+          const row = panel.locator("li").filter({
+            has: page.getByText(name, { exact: true }),
+          });
+          await expect(row.getByText("1", { exact: true })).toBeVisible();
+        }
         if (kind === "pwa") {
           // This fixture calls a local app prompt adapter. It did not show a
           // platform-native installation prompt, install, or launch a PWA.
@@ -602,6 +632,37 @@ export function registerTrackerExpansionBatchThree(x: E2eContext) {
           }
         }
         await expect(panel.getByText(new RegExp(privateCanary))).toHaveCount(0);
+        await page
+          .getByRole("button", { name: "Back to Events", exact: true })
+          .click();
+        await expect
+          .poll(() => new URL(page.url()).searchParams.get("detail"))
+          .toBeNull();
+        // The overview control enables only after client hydration.
+        await expect(linkActivity).toBeEnabled();
+      };
+      page.on("response", observeResponse);
+      try {
+        // Exercise a cold Print dialogs deep link once, then click all four
+        // real anchors on the same hydrated document. Repeated dev-mode
+        // module graphs otherwise compete with the private data requests.
+        const print = reports[1];
+        await verifyReport(print, () =>
+          page.goto(
+            reportPage + "?" + new URLSearchParams({ detail: print[2] }),
+          ),
+        );
+        for (const entry of reports) {
+          const [, label, key] = entry;
+          const link = page.getByRole("link", { name: label, exact: true });
+          await expect(link).toHaveAttribute(
+            "href",
+            new RegExp("detail=" + key.replace("#", "%23")),
+          );
+          await verifyReport(entry, () => link.click());
+        }
+      } finally {
+        page.off("response", observeResponse);
       }
     } finally {
       try {
