@@ -148,38 +148,39 @@ async function createTeamDashboard(
   return created.json.dashboard as { id: string; revision: number };
 }
 
-function persistedScopedConfig(source: Exclude<DataSource, { type: "site" }>) {
+function persistedScopedConfig(
+  source: Exclude<DataSource, { type: "site" }>,
+  cardIds: readonly string[],
+) {
   return privateScopedDashboardConfigSchema.parse({
     version: PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
     defaults: {},
     layout: {
       baseColumns: 6,
-      items: [{ cardId: "read-only-card", size: "cube" }],
+      items: cardIds.map((cardId) => ({ cardId, size: "cube" })),
     },
-    cards: [
-      {
-        id: "read-only-card",
-        queries: [
-          {
-            kind: "explore",
-            id: "visit-count",
-            source,
-            context: { filterMode: "inherit" },
-            definition: {
-              source: "visit",
-              measures: [{ id: "views", operation: "metric", metric: "views" }],
-            },
+    cards: cardIds.map((id) => ({
+      id,
+      queries: [
+        {
+          kind: "explore",
+          id: "visit-count",
+          source,
+          context: { filterMode: "inherit" },
+          definition: {
+            source: "visit",
+            measures: [{ id: "views", operation: "metric", metric: "views" }],
           },
-        ],
-        transforms: [],
-        visualization: {
-          mode: "preset",
-          presetId: "metric",
-          presetVersion: 1,
-          bindings: { value: [{ datasetId: "visit-count", fieldId: "views" }] },
         },
+      ],
+      transforms: [],
+      visualization: {
+        mode: "preset",
+        presetId: "metric",
+        presetVersion: 1,
+        bindings: { value: [{ datasetId: "visit-count", fieldId: "views" }] },
       },
-    ],
+    })),
   });
 }
 
@@ -189,8 +190,9 @@ function insertReadOnlyScopedDashboard(
   ownerId: string,
   teamId: string,
   source: Exclude<DataSource, { type: "site" }>,
+  cardIds: readonly string[] = ["read-only-card"],
 ) {
-  const config = persistedScopedConfig(source);
+  const config = persistedScopedConfig(source, cardIds);
   database
     .prepare(
       "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,?,?,'private','Scoped read only',?,?,1)",
@@ -220,6 +222,15 @@ describe("dashboard resource API", () => {
         type: "sites",
         siteIds: ["site-a2", "site-a1"],
       },
+      ["read-only-card", "same-query-card"],
+    );
+    insertReadOnlyScopedDashboard(
+      database,
+      "12345678-1234-4123-8123-123456789abe",
+      "admin",
+      "team-a",
+      { type: "team", teamId: "team-a" },
+      ["another-private-card"],
     );
     const saved = () =>
       database
@@ -260,6 +271,7 @@ describe("dashboard resource API", () => {
     expect(listing.json.items).toEqual([
       expect.objectContaining({ id, canEdit: false, canDelete: false }),
     ]);
+    expect(listing.json.items[0]).not.toHaveProperty("config");
     const detail = await get("?configVersion=3");
     expect(detail.status).toBe(200);
     expect(detail.headers.get("cache-control")).toBe("no-store");
@@ -289,6 +301,9 @@ describe("dashboard resource API", () => {
           filterDsl: 'page.path eq "/match"',
         }),
       });
+    const countFacts = () =>
+      trace.preparedSql.filter((sql) => factStatement.test(sql)).length;
+    expect(countFacts()).toBe(0);
     const read = await get(query);
     expect(read.status).toBe(200);
     expect(read.headers.get("cache-control")).toBe("no-store");
@@ -307,11 +322,68 @@ describe("dashboard resource API", () => {
         ],
       },
     });
-    expect(trace.preparedSql.some((sql) => factStatement.test(sql))).toBe(true);
+    const singleFactReads = countFacts();
+    expect(singleFactReads).toBeGreaterThan(0);
+    const batchQuery = (ids: readonly string[], version = "3") => {
+      const params = new URLSearchParams(query);
+      params.set("view", "data-batch");
+      params.set("configVersion", version);
+      params.delete("cardId");
+      for (const requested of ids) params.append("cardId", requested);
+      return "?" + params;
+    };
+    const requestedIds = [
+      "same-query-card",
+      "does-not-exist",
+      "another-private-card",
+      "read-only-card",
+    ];
+    const readsBeforeBatch = countFacts();
+    const batch = await get(batchQuery(requestedIds));
+    expect(batch.status).toBe(200);
+    expect(batch.headers.get("cache-control")).toBe("no-store");
+    expect(batch.headers.get("content-type")).toContain("application/json");
+    const result = (await batch.json()) as {
+      cards: { cardId: string; data?: unknown; error?: unknown }[];
+    };
+    expect(result.cards.map(({ cardId }) => cardId)).toEqual(requestedIds);
+    for (const index of [0, 3])
+      expect(result.cards[index]).toMatchObject({
+        data: {
+          status: "ok",
+          queryLimit: 8,
+          queries: [
+            {
+              status: "ok",
+              current: values(2),
+              reference: values(1),
+            },
+          ],
+        },
+      });
+    for (const index of [1, 2])
+      expect(result.cards[index]).toEqual({
+        cardId: requestedIds[index],
+        error: { status: 404, code: "dashboard_not_found" },
+      });
+    // Identical current/reference reads are shared across both cards. A
+    // nonexistent or other-dashboard ID cannot trigger additional fact reads.
+    expect(countFacts() - readsBeforeBatch).toBe(singleFactReads);
+
+    const readsBeforeInvalid = countFacts();
+    for (const invalidIds of [
+      [],
+      ["read-only-card", "read-only-card"],
+      Array.from({ length: 13 }, (_, index) => "card-" + index),
+    ])
+      expect((await get(batchQuery(invalidIds))).status).toBe(400);
+    expect((await get(batchQuery(requestedIds), "owner")).status).toBe(404);
+    expect(countFacts()).toBe(readsBeforeInvalid);
+
     for (const oldQuery of [
       "",
       "?configVersion=2",
-      "?configVersion=3&view=data-batch",
+      batchQuery(requestedIds, "2"),
     ]) {
       const old = await get(oldQuery);
       expect(old.status).toBe(422);
@@ -337,7 +409,11 @@ describe("dashboard resource API", () => {
       )
       .run('["site-a1"]');
     trace.preparedSql.length = 0;
-    for (const revokedQuery of ["?configVersion=3", query]) {
+    for (const revokedQuery of [
+      "?configVersion=3",
+      query,
+      batchQuery(requestedIds),
+    ]) {
       const revoked = await get(revokedQuery);
       expect(revoked.status).toBe(404);
       const body = await revoked.json();

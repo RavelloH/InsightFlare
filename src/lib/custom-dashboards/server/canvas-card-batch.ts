@@ -1,8 +1,4 @@
 import type { CanvasCardBatchItem } from "@/lib/custom-dashboards/contract/canvas-http";
-import type {
-  DashboardCardV2,
-  DashboardConfigV2,
-} from "@/lib/custom-dashboards/contract/config-v2";
 import {
   type CanvasRequestScheduler,
   createCanvasRequestScheduler,
@@ -14,13 +10,10 @@ import { type CanvasCardRead, CanvasRequestWindowError } from "./card-data";
  * read still authorizes its actual site/team/policy before using the scheduler.
  * `onItem` observes each card as it settles (completion order) so a fast card
  * need not wait for a slow sibling; the returned list keeps request order. */
-export async function readCanvasCardBatch(
-  config: DashboardConfigV2,
+export async function readCanvasCardBatch<T extends { readonly id: string }>(
+  config: { readonly cards: readonly T[] },
   cardIds: readonly string[],
-  read: (
-    card: DashboardCardV2,
-    scheduler: CanvasRequestScheduler,
-  ) => Promise<CanvasCardRead>,
+  read: (card: T, scheduler: CanvasRequestScheduler) => Promise<CanvasCardRead>,
   options: {
     readonly onExecute?: () => void;
     readonly onItem?: (item: CanvasCardBatchItem<CanvasCardRead>) => void;

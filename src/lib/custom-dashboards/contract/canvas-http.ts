@@ -89,9 +89,10 @@ export function createCanvasCardBatchStreamDecoder<T>() {
 
 export function parseCanvasCardBatchIds(
   params: URLSearchParams,
+  expectedVersion: "2" | "3" = "2",
 ): string[] | null {
   const ids = params.getAll("cardId");
-  return params.get("configVersion") === "2" &&
+  return params.get("configVersion") === expectedVersion &&
     params.getAll("configVersion").length === 1 &&
     params.get("view") === "data-batch" &&
     params.getAll("view").length === 1 &&

@@ -1000,6 +1000,49 @@ async function readSinglePrivateCanvasCard(
   }
 }
 
+async function readPrivateCanvasBatch<T extends PrivateCanvasPreviewCard>(
+  request: Request,
+  env: Env,
+  config: { readonly cards: readonly T[] },
+  cardIds: readonly string[],
+  input: Omit<SingleCanvasCardInput, "card" | "scheduler">,
+  mode: "portable" | "private-scoped",
+): Promise<Response> {
+  const [{ readPrivateCanvasCardData }, { readCanvasCardBatch }] =
+    await Promise.all([
+      import("@/lib/custom-dashboards/server/canvas-private"),
+      import("@/lib/custom-dashboards/server/canvas-card-batch"),
+    ]);
+  const readBatch = (
+    onItem?: (item: CanvasCardBatchItem<CanvasCardRead>) => void,
+  ) =>
+    readCanvasCardBatch(
+      config,
+      cardIds,
+      (card, scheduler) =>
+        readPrivateCanvasCardData(request, env, {
+          ...input,
+          card,
+          scheduler,
+        }),
+      { onItem },
+    );
+  // Keep V2 progressive streaming as-is. The scoped read-only transport
+  // returns a buffered JSON list in requested, not completion, order.
+  if (
+    mode === "portable" &&
+    acceptsCanvasCardBatchStream(request.headers.get("accept"))
+  )
+    return canvasCardBatchStream(readBatch);
+  const cards = await readBatch();
+  return jsonResponseFor(
+    request,
+    { cards },
+    200,
+    mode === "private-scoped" ? privateCanvasNoStore : undefined,
+  );
+}
+
 /** Only the version-aware, read-only private transport can receive this
  * storage format. Do not expose it to existing V2 clients or silently persist
  * it through old save paths. */
@@ -1026,7 +1069,7 @@ async function readPrivateScopedDashboard(
     request.method !== "GET" ||
     params.getAll("configVersion").length !== 1 ||
     params.get("configVersion") !== version ||
-    (view !== null && view !== "data") ||
+    (view !== null && view !== "data" && view !== "data-batch") ||
     params.getAll("view").length > 1
   )
     return fail(request, 422, "invalid_dashboard");
@@ -1051,6 +1094,26 @@ async function readPrivateScopedDashboard(
     return jsonResponseFor(request, { dashboard }, 200, privateCanvasNoStore);
   }
 
+  const input = canvasSelectionReadInput(
+    session,
+    teamId,
+    saved.config,
+    parseCanvasCardSelection(params),
+  );
+  if (!input) return fail(request, 400, "invalid_dashboard");
+  if (view === "data-batch") {
+    const cardIds = parseCanvasCardBatchIds(params, "3");
+    if (!cardIds) return fail(request, 400, "invalid_dashboard");
+    return readPrivateCanvasBatch(
+      request,
+      env,
+      saved.config,
+      cardIds,
+      { ...input, allowScopedVisitExplore: true },
+      "private-scoped",
+    );
+  }
+
   const cardId = params.get("cardId");
   if (
     !cardId ||
@@ -1060,13 +1123,6 @@ async function readPrivateScopedDashboard(
     return fail(request, 400, "invalid_dashboard");
   const card = saved.config.cards.find((entry) => entry.id === cardId);
   if (!card) return fail(request, 404, "dashboard_not_found");
-  const input = canvasSelectionReadInput(
-    session,
-    teamId,
-    saved.config,
-    parseCanvasCardSelection(params),
-  );
-  if (!input) return fail(request, 400, "invalid_dashboard");
   return readSinglePrivateCanvasCard(
     request,
     env,
@@ -1174,31 +1230,15 @@ async function canvasCardData(
     selection,
   );
   if (!input) return fail(request, 400, "invalid_dashboard");
-  if (batchIds) {
-    const [{ readPrivateCanvasCardData }, { readCanvasCardBatch }] =
-      await Promise.all([
-        import("@/lib/custom-dashboards/server/canvas-private"),
-        import("@/lib/custom-dashboards/server/canvas-card-batch"),
-      ]);
-    const readBatch = (
-      onItem?: (item: CanvasCardBatchItem<CanvasCardRead>) => void,
-    ) =>
-      readCanvasCardBatch(
-        config,
-        batchIds,
-        (card, scheduler) =>
-          readPrivateCanvasCardData(request, env, {
-            ...input,
-            card,
-            scheduler,
-          }),
-        { onItem },
-      );
-    if (acceptsCanvasCardBatchStream(request.headers.get("accept")))
-      return canvasCardBatchStream(readBatch);
-    const cards = await readBatch();
-    return jsonResponseFor(request, { cards });
-  }
+  if (batchIds)
+    return readPrivateCanvasBatch(
+      request,
+      env,
+      config,
+      batchIds,
+      input,
+      "portable",
+    );
   const card =
     scopedDraftCard ?? config.cards.find((entry) => entry.id === cardId);
   if (!card) return fail(request, 404, "dashboard_not_found");
