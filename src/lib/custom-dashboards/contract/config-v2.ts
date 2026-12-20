@@ -36,6 +36,8 @@ import {
 import { VISUALIZATIONS } from "./visualizations";
 
 export const DASHBOARD_CONFIG_VERSION_V2 = 2 as const;
+// Internal storage discriminator; not a public API/MCP config version.
+export const PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION = 3 as const;
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const definitionId = z.string().regex(/^[a-z][a-z0-9-]*(\.[a-z0-9-]+)*$/);
 const fieldValue = z.union([
@@ -262,13 +264,19 @@ export const dashboardCardV2Schema = z
   .strictObject(canvasCardShape)
   .superRefine(validateCanvasCardGraph);
 
-/** Internal preview only. Never use this to accept a saved, public, or MCP
- * dashboard definition; those hosts use the existing site-only Explore schema. */
+/** This shared capability is used only on the private Canvas boundary.
+ * Public Explore continues to accept the existing site-only query schema. */
+export const privateCanvasQuerySchema = z.union([
+  dashboardQueryV2Schema,
+  privateScopedVisitExploreQuery,
+]);
+export type PrivateCanvasQuery = z.output<typeof privateCanvasQuerySchema>;
+
 export const privateCanvasPreviewCardSchema = z
   .strictObject({
     ...canvasCardShape,
     queries: z
-      .array(z.union([dashboardQueryV2Schema, privateScopedVisitExploreQuery]))
+      .array(privateCanvasQuerySchema)
       .max(CANVAS_CONFIG_LIMITS.queriesPerCard),
   })
   .superRefine(validateCanvasCardGraph);
@@ -280,42 +288,83 @@ export type PrivateCanvasPreviewCard = z.output<
 export type DashboardCardV2 = z.output<typeof dashboardCardV2Schema>;
 type CanvasTransform = DashboardCardV2["transforms"][number];
 
+function validateCanvasLayout(
+  config: {
+    readonly cards: readonly { readonly id: string }[];
+    readonly layout: z.output<typeof dashboardLayoutSchema>;
+  },
+  ctx: z.core.$RefinementCtx,
+) {
+  const cards = new Set<string>();
+  config.cards.forEach((card, ix) => {
+    if (cards.has(card.id))
+      ctx.addIssue({
+        code: "custom",
+        path: ["cards", ix, "id"],
+        message: "Duplicate card ID",
+      });
+    cards.add(card.id);
+  });
+  const placed = new Set<string>();
+  config.layout.items.forEach((item, ix) => {
+    if (!cards.has(item.cardId) || placed.has(item.cardId))
+      ctx.addIssue({
+        code: "custom",
+        path: ["layout", "items", ix, "cardId"],
+        message: "Unknown or duplicate layout card",
+      });
+    placed.add(item.cardId);
+  });
+  if (placed.size !== cards.size)
+    ctx.addIssue({
+      code: "custom",
+      path: ["layout", "items"],
+      message: "Missing layout card",
+    });
+}
+
+const canvasConfigShape = {
+  defaults: dashboardDefaultsSchema,
+  layout: dashboardLayoutSchema,
+};
+
 export const dashboardConfigV2Schema = z
   .strictObject({
     version: z.literal(DASHBOARD_CONFIG_VERSION_V2),
-    defaults: dashboardDefaultsSchema,
-    layout: dashboardLayoutSchema,
+    ...canvasConfigShape,
     cards: z.array(dashboardCardV2Schema).max(DASHBOARD_LIMITS.cards),
   })
+  .superRefine(validateCanvasLayout);
+export type DashboardConfigV2 = z.output<typeof dashboardConfigV2Schema>;
+
+/** Internal storage only. The version is meaningful only with a real scoped
+ * Explore query; do not re-encode ordinary/V1 dashboards in this format. */
+export const privateScopedDashboardConfigSchema = z
+  .strictObject({
+    version: z.literal(PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION),
+    ...canvasConfigShape,
+    cards: z.array(privateCanvasPreviewCardSchema).max(DASHBOARD_LIMITS.cards),
+  })
   .superRefine((config, ctx) => {
-    const cards = new Set<string>();
-    config.cards.forEach((card, ix) => {
-      if (cards.has(card.id))
-        ctx.addIssue({
-          code: "custom",
-          path: ["cards", ix, "id"],
-          message: "Duplicate card ID",
-        });
-      cards.add(card.id);
-    });
-    const placed = new Set<string>();
-    config.layout.items.forEach((item, ix) => {
-      if (!cards.has(item.cardId) || placed.has(item.cardId))
-        ctx.addIssue({
-          code: "custom",
-          path: ["layout", "items", ix, "cardId"],
-          message: "Unknown or duplicate layout card",
-        });
-      placed.add(item.cardId);
-    });
-    if (placed.size !== cards.size)
+    validateCanvasLayout(config, ctx);
+    if (
+      !config.cards.some((card) =>
+        card.queries.some(
+          (query) => query.kind === "explore" && query.source.type !== "site",
+        ),
+      )
+    ) {
       ctx.addIssue({
         code: "custom",
-        path: ["layout", "items"],
-        message: "Missing layout card",
+        path: ["cards"],
+        message: "Private storage requires a scoped Explore query",
       });
+    }
   });
-export type DashboardConfigV2 = z.output<typeof dashboardConfigV2Schema>;
+
+export type PrivateScopedDashboardConfig = z.output<
+  typeof privateScopedDashboardConfigSchema
+>;
 export const dashboardConfigInputSchema = z.union([
   dashboardConfigV2Schema,
   dashboardConfigSchema,
@@ -832,8 +881,72 @@ export function normalizeDashboardConfig(
   }
 }
 
+export type PrivateCanvasConfigNormalization =
+  | (Extract<DashboardConfigNormalization, { ok: true }> & {
+      kind: "portable";
+    })
+  | Extract<DashboardConfigNormalization, { ok: false }>
+  | {
+      ok: true;
+      kind: "private-scoped";
+      config: PrivateScopedDashboardConfig;
+      storedVersion: typeof PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION;
+      migrated: false;
+    };
+
+/** Parse the real definition, not a projected/public approximation. A
+ * "private-scoped" result is a representation boundary, not authorization;
+ * a host must still check the actual sources before deciding what to expose. */
+export function normalizePrivateCanvasConfig(
+  json: string,
+  storedVersion: number,
+): PrivateCanvasConfigNormalization {
+  if (storedVersion !== PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION) {
+    const portable = normalizeDashboardConfig(json, storedVersion);
+    return portable.ok ? { ...portable, kind: "portable" } : portable;
+  }
+  if (new TextEncoder().encode(json).byteLength > DASHBOARD_LIMITS.configBytes)
+    return { ok: false, reason: "too_large", issues: [] };
+  try {
+    const scoped = privateScopedDashboardConfigSchema.safeParse(
+      JSON.parse(json),
+    );
+    return scoped.success
+      ? {
+          ok: true,
+          kind: "private-scoped",
+          config: scoped.data,
+          storedVersion,
+          migrated: false,
+        }
+      : {
+          ok: false,
+          reason: "invalid",
+          issues: scoped.error.issues.map(
+            (issue) => issue.path.join(".") + ": " + issue.message,
+          ),
+        };
+  } catch {
+    return { ok: false, reason: "invalid", issues: ["Invalid config JSON"] };
+  }
+}
+
+/** Revalidate and retain the complete source. No downcast to public V2. */
+export function serializePrivateScopedDashboardConfig(
+  config: PrivateScopedDashboardConfig,
+): string | null {
+  const parsed = privateScopedDashboardConfigSchema.safeParse(config);
+  return parsed.success ? serializeCanvasConfig(parsed.data) : null;
+}
+
 export function serializeDashboardConfigV2(
   config: DashboardConfigV2,
+): string | null {
+  return serializeCanvasConfig(config);
+}
+
+function serializeCanvasConfig(
+  config: DashboardConfigV2 | PrivateScopedDashboardConfig,
 ): string | null {
   try {
     const json = JSON.stringify(config);

@@ -8,13 +8,18 @@ import {
 import {
   type DashboardCardV2,
   dashboardCardV2Schema,
+  dashboardConfigInputSchema,
   dashboardConfigV2Schema,
   dashboardV2UnknownQueries,
   dropRetiredCanvasFields,
   migrateDashboardConfigV1,
   normalizeDashboardConfig,
+  normalizePrivateCanvasConfig,
+  PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
   privateCanvasPreviewCardSchema,
+  privateScopedDashboardConfigSchema,
   serializeDashboardConfigV2,
+  serializePrivateScopedDashboardConfig,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
@@ -631,6 +636,110 @@ describe("Private Canvas Visit preview card", () => {
       ).toBe(false);
     },
   );
+
+  const layout = {
+    baseColumns: 6,
+    items: [{ cardId: "preview", size: "cube" }],
+  };
+  const privateStorage = {
+    version: PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+    defaults: {},
+    layout,
+    cards: [card],
+  };
+
+  it("round-trips private scoped storage without accepting it as portable", () => {
+    const parsed = privateScopedDashboardConfigSchema.parse(privateStorage);
+    const json = serializePrivateScopedDashboardConfig(parsed);
+    expect(json).not.toBeNull();
+    expect(normalizePrivateCanvasConfig(json!, 3)).toEqual({
+      ok: true,
+      kind: "private-scoped",
+      storedVersion: 3,
+      migrated: false,
+      config: parsed,
+    });
+    expect(parsed.cards[0]?.queries[0]?.source).toEqual(visit.source);
+    expect(dashboardConfigInputSchema.safeParse(parsed).success).toBe(false);
+    expect(normalizeDashboardConfig(json!, 3)).toMatchObject({
+      ok: false,
+      reason: "unsupported_version",
+    });
+    expect(normalizePrivateCanvasConfig(json!, 2)).toMatchObject({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(normalizePrivateCanvasConfig(json!, 4)).toMatchObject({
+      ok: false,
+      reason: "unsupported_version",
+    });
+  });
+
+  it("keeps V1 and portable V2 exactly on the existing normalization path", () => {
+    const legacy = JSON.stringify(single("metric", "cube"));
+    const portable = JSON.stringify(
+      dashboardConfigV2Schema.parse({
+        version: 2,
+        defaults: {},
+        layout,
+        cards: [
+          {
+            ...card,
+            queries: [{ ...visit, source: { type: "site", siteId: "a" } }],
+          },
+        ],
+      }),
+    );
+    for (const [json, version] of [
+      [legacy, 1],
+      [portable, 2],
+    ] as const) {
+      expect(normalizePrivateCanvasConfig(json, version)).toEqual({
+        ...normalizeDashboardConfig(json, version),
+        kind: "portable",
+      });
+      expect(normalizePrivateCanvasConfig(json, 3)).toMatchObject({
+        ok: false,
+        reason: "invalid",
+      });
+    }
+  });
+
+  it("rejects private storage with no scoped query, invalid layout, or byte overflow", () => {
+    const noScoped = {
+      ...privateStorage,
+      cards: [
+        {
+          ...card,
+          queries: [{ ...visit, source: { type: "site", siteId: "a" } }],
+        },
+      ],
+    };
+    for (const raw of [
+      noScoped,
+      { ...privateStorage, layout: { ...layout, items: [] } },
+      { ...privateStorage, cards: [card, card] },
+      { ...privateStorage, unexpected: true },
+    ])
+      expect(
+        normalizePrivateCanvasConfig(JSON.stringify(raw), 3),
+      ).toMatchObject({
+        ok: false,
+        reason: "invalid",
+      });
+    expect(normalizePrivateCanvasConfig("not JSON", 3)).toMatchObject({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(
+      normalizePrivateCanvasConfig(
+        JSON.stringify(
+          "你".repeat(Math.floor(DASHBOARD_LIMITS.configBytes / 2)),
+        ),
+        3,
+      ),
+    ).toMatchObject({ ok: false, reason: "too_large" });
+  });
 
   it("keeps an existing site-level Visit query unchanged", () => {
     const single = {
