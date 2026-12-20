@@ -57,6 +57,7 @@ import {
   canvasNumber,
   type CanvasViewModel,
   formatCanvasCell,
+  formatCanvasFieldCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
 import { canvasValueText } from "./category-labels";
@@ -135,7 +136,7 @@ function label(
 ): string {
   return (
     canvasValueText(field, row, locale, visual) ??
-    formatCanvasCell(canvasFieldValue(field, row), locale, field.column)
+    formatCanvasFieldCell(canvasFieldValue(field, row), locale, field, visual)
   );
 }
 

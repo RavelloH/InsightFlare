@@ -60,8 +60,8 @@ import {
 } from "./canvas-showcase-cases";
 
 /**
- * The option contract: every option a preset declares, and every field
- * style it says it draws, visibly changes what the chart renders on real
+ * The option contract: every option a preset declares, every field style
+ * it says it draws, and a numeric field's format visibly change what the chart renders on real
  * Demo data. An option that changes nothing must not be declared.
  */
 const NOW = Date.parse("2026-12-16T16:00:00Z");
@@ -228,6 +228,24 @@ it("every declared option and field style changes the rendered chart", async () 
             ),
         );
       if (!numeric) continue;
+      // Every chart writes its numbers in the field's chosen format.
+      const formatted = {
+        ...card,
+        visualization: {
+          ...visual,
+          overrides: [
+            ...visual.overrides.filter(
+              (entry) =>
+                entry.ref.datasetId !== numeric.datasetId ||
+                entry.ref.fieldId !== numeric.fieldId,
+            ),
+            { ref: numeric, style: { format: "percent" } },
+          ],
+        },
+      } as DashboardCardV2;
+      if (!results.get(preset.id)?.has("style:format"))
+        record(preset.id, "style:format", "untestable");
+      tryVariants("style:format", [formatted]);
       for (const style of preset.fieldStyles ?? []) {
         const value =
           style === "axis"

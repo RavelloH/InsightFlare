@@ -239,7 +239,8 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
     }
   }
   return {
-    x: ticks(props, f, true, xd, x, xInterval ?? example),
+    // Ticks are values of the sampled field, written in its format.
+    x: ticks(props, f, true, xd, x, example ?? xInterval),
     y: groupTicks,
     grid: "x",
     xName: unit(xInterval ?? example),
