@@ -4,6 +4,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
+import { dispatchApiV1CoreRoute } from "@/lib/api-v1/application/core-dispatcher";
+import { TeamDashboardDetailSchema } from "@/lib/api-v1/application/core-registry";
 import {
   DASHBOARD_LIMITS,
   dashboardConfigSchema,
@@ -11,6 +13,8 @@ import {
 import {
   dashboardConfigV2Schema,
   migrateDashboardConfigV1,
+  PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  privateScopedDashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
 import {
@@ -23,7 +27,9 @@ import {
 } from "@/lib/custom-dashboards/server/resource-service";
 import { createDatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import type { Env } from "@/lib/edge/types";
+import { describeMcpError } from "@/lib/mcp/errors";
 import { toolsForUser } from "@/lib/mcp/user-dispatch";
 import { GrantAccessResolver } from "@/lib/oauth/grant-access";
 import type { UserOAuthIdentity } from "@/lib/oauth/user-store";
@@ -138,6 +144,26 @@ function nativeExplore(siteId: string) {
           presetVersion: 1,
           bindings: { value: [{ datasetId: "visit-query", fieldId: "count" }] },
         },
+      },
+    ],
+  });
+}
+
+function scopedExplore() {
+  const config = nativeExplore("site-a");
+  const card = config.cards[0]!;
+  return privateScopedDashboardConfigSchema.parse({
+    ...config,
+    version: PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+    cards: [
+      {
+        ...card,
+        queries: [
+          {
+            ...card.queries[0],
+            source: { type: "sites", siteIds: ["site-b", "site-a"] },
+          },
+        ],
       },
     ],
   });
@@ -273,6 +299,168 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
         revision: 1,
         name: "Explore facts",
       });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("returns only an authorized summary of a stored private shape through REST", async () => {
+    const { database, env } = fixture();
+    try {
+      const id = "private-format.3";
+      insertRow(database, id, scopedExplore(), 3);
+      const before = snapshot(database, id);
+      const principal: ApiKeyPrincipal = {
+        keyId: "synthetic-key",
+        teamId: "project-team",
+        prefix: "fixture",
+        scopes: ["analysis:read"],
+        siteIds: [],
+      };
+      const get = (search = "", auth = principal, target = id) =>
+        dispatchApiV1CoreRoute({
+          routeId: "core.team.dashboards.get",
+          dashboardId: target,
+          request: new Request(
+            "https://app.example.test/api/v1/team/dashboards/" +
+              target +
+              search,
+          ),
+          env,
+          principal: auth,
+        });
+      const summary = await get();
+      expect(summary.status).toBe(200);
+      const body = (await summary.json()) as { data: unknown };
+      expect(TeamDashboardDetailSchema.parse(body.data)).toMatchObject({
+        id,
+        configVersion: 3,
+        canEdit: false,
+        canDelete: false,
+        cards: [{ id: "explore", visualization: "metric" }],
+      });
+      expect(JSON.stringify(body)).not.toContain("site-b");
+      expect(body.data).not.toHaveProperty("config");
+      expect(body.data).not.toHaveProperty("card");
+      for (const [search, path] of [
+        ["?includeConfig=true", "/includeConfig"],
+        ["?cardId=explore", "/cardId"],
+        ["?configVersion=2", "/configVersion"],
+      ]) {
+        const response = await get(search);
+        expect(response.status).toBe(400);
+        const problem = (await response.json()) as { error: unknown };
+        expect(problem.error).toMatchObject({
+          code: "validation_failed",
+          issues: [{ path, code: "unsupported_query" }],
+        });
+        expect(JSON.stringify(problem)).not.toContain("site-b");
+      }
+      const restricted = { ...principal, siteIds: ["site-a"] };
+      const list = (auth: ApiKeyPrincipal) =>
+        dispatchApiV1CoreRoute({
+          routeId: "core.team.dashboards.list",
+          request: new Request(
+            "https://app.example.test/api/v1/team/dashboards",
+          ),
+          env,
+          principal: auth,
+        });
+      const published = await list(principal);
+      expect(published.status).toBe(200);
+      expect(await published.json()).toMatchObject({
+        data: {
+          items: [{ id, configVersion: 3, canEdit: false, canDelete: false }],
+        },
+      });
+      const invisible = await list(restricted);
+      expect(invisible.status).toBe(200);
+      expect(await invisible.json()).toMatchObject({ data: { items: [] } });
+      const denied = await get("?includeConfig=true", restricted);
+      const missing = await get("?includeConfig=true", restricted, "missing");
+      expect(denied.status).toBe(404);
+      expect(missing.status).toBe(404);
+      expect(((await denied.json()) as { error: unknown }).error).toEqual(
+        ((await missing.json()) as { error: unknown }).error,
+      );
+      expect(snapshot(database, id)).toEqual(before);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("declines unsupported MCP definitions and old writes without mutating a stored private shape", async () => {
+    const { database, execute } = fixture();
+    try {
+      const id = "private-format.3";
+      insertRow(database, id, scopedExplore(), 3);
+      const before = snapshot(database, id);
+      const base = { subject: team, type: "dashboard", id } as const;
+      await expect(
+        execute("get_resource", { ...base, view: "definition" }),
+      ).resolves.toMatchObject({
+        version: "1",
+        data: { configVersion: 3, canEdit: false, canDelete: false },
+      });
+      try {
+        await execute("get_resource", {
+          ...base,
+          view: "definition",
+          includeConfig: true,
+        });
+        throw Error("Unexpectedly returned a full configuration");
+      } catch (error) {
+        expect(describeMcpError(error, "get_resource")).toMatchObject({
+          code: "unsupported_query",
+          issues: [{ path: ["includeConfig"], reason: "unsupported_query" }],
+        });
+      }
+      await expect(
+        execute("get_resource", {
+          ...base,
+          view: "data",
+          cardId: "explore",
+        }),
+      ).rejects.toThrow("unsupported_query");
+
+      const old = nativeExplore("site-a");
+      for (const data of [
+        { name: "Replace with V1", config: legacyMetric() },
+        { name: "Replace with portable V2", config: old },
+        { cardEdits: [{ action: "upsert", card: old.cards[0], size: "cube" }] },
+        { name: "Metadata only" },
+      ]) {
+        for (const dryRun of [true, false])
+          await expect(
+            execute("save_resource", {
+              ...base,
+              action: "update",
+              expectedVersion: "1",
+              dryRun,
+              data,
+            }),
+          ).rejects.toThrow("unsupported_query");
+      }
+      await expect(
+        execute("delete_resource", {
+          ...base,
+          expectedVersion: "1",
+          confirmId: id,
+        }),
+      ).rejects.toThrow("unsupported_query");
+      expect(snapshot(database, id)).toEqual(before);
+      database
+        .prepare(
+          "UPDATE team_members SET site_ids_json=? WHERE user_id='owner'",
+        )
+        .run('["site-a"]');
+      await expect(
+        execute("get_resource", {
+          ...base,
+          view: "definition",
+          includeConfig: true,
+        }),
+      ).rejects.toThrow("unavailable");
     } finally {
       database.close();
     }

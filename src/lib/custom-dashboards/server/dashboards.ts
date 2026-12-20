@@ -23,6 +23,7 @@ import {
   migrateDashboardConfigV1,
   normalizeDashboardConfig,
   type PrivateCanvasPreviewCard,
+  type PrivateScopedDashboardConfig,
   serializeDashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { definitionsForShape } from "@/lib/custom-dashboards/contract/definitions";
@@ -282,10 +283,10 @@ function sourceKey(source: DataSource): string {
  * Another binding cannot borrow the exemption just because the same site
  * already appears elsewhere in the dashboard. */
 export function configSources(
-  config: AnyDashboardConfig,
+  config: AnyDashboardConfig | PrivateScopedDashboardConfig,
 ): Map<string, DataSource> {
   const sources = new Map<string, DataSource>();
-  if (isDashboardConfigV2(config)) {
+  if ("version" in config) {
     for (const card of config.cards) {
       for (const query of card.queries)
         sources.set(JSON.stringify([card.id, "query", query.id]), query.source);
