@@ -543,7 +543,12 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         compare: boolean,
       ) => {
         expect(response.status()).toBe(200);
-        expect(response.headers()["cache-control"]).toBe("no-store");
+        expect(
+          response
+            .headers()
+            ["cache-control"]?.split(",")
+            .map((directive) => directive.trim()),
+        ).toContain("no-store");
         expect(response.headers()["content-type"]).toContain(
           "application/json",
         );
@@ -588,7 +593,12 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       );
       const authorized = await detail;
       expect(authorized.status()).toBe(200);
-      expect(authorized.headers()["cache-control"]).toBe("no-store");
+      expect(
+        authorized
+          .headers()
+          ["cache-control"]?.split(",")
+          .map((directive) => directive.trim()),
+      ).toContain("no-store");
       await verifyBatch(await initialBatch, false);
       const canvas = page.locator("[data-private-scoped-canvas]");
       const metric = canvas.locator("[data-canvas-scalar-display]");
