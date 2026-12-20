@@ -235,7 +235,12 @@ export function previewSiteTrackingConfig(
     !Array.isArray(submittedFeatures)
   ) {
     const preserved = { ...submittedFeatures } as Record<string, unknown>;
-    for (const feature of ["notFound", "webMcp"] as const) {
+      for (const feature of [
+        "notFound",
+        "webMcp",
+        "elementClick",
+        "elementImpression",
+      ] as const) {
       const previous = existing?.trackerFeatures?.[feature];
       if (previous !== undefined && !Object.hasOwn(submittedFeatures, feature))
         preserved[feature] = previous;
@@ -252,6 +257,16 @@ export function previewSiteTrackingConfig(
     !Object.hasOwn(updated, "fileDownloads")
   ) {
     source.trackerFeatures = { ...updated, fileDownloads: previousDownloads };
+  }
+  for (const f of ["formInteraction", "clipboard"] as const) {
+    const old = existing?.trackerFeatures?.[f];
+    if (
+      old !== undefined &&
+      source.trackerFeatures &&
+      typeof source.trackerFeatures === "object" &&
+      !Object.hasOwn(source.trackerFeatures, f)
+    )
+      source.trackerFeatures = { ...source.trackerFeatures, [f]: old };
   }
   if (input.blockingPatch !== undefined) {
     source = applyBlockingRulesPatch(source, input.blockingPatch);

@@ -12,6 +12,11 @@ export interface InsightFlareV6Client {
   debug(): void;
 }
 
+export type FormAttemptResult = (
+  outcome: "success" | "failure",
+  reason?: "validation" | "network" | "server" | "unknown",
+) => boolean;
+
 /** A true track/trackOnce result means local admission, not server acceptance. */
 export interface InsightFlareV7Client extends Omit<
   InsightFlareV6Client,
@@ -35,6 +40,13 @@ export interface InsightFlareV7Client extends Omit<
           "validation" | "permission" | "timeout" | "execution" | "unknown",
       ) => boolean)
     | undefined;
+  beginFormAttempt?(
+    form: HTMLFormElement,
+    nativeEvent?: Event,
+  ): FormAttemptResult | undefined;
+  beginCopy?(
+    element: Element,
+  ): ((outcome: "intent" | "confirmed") => boolean) | undefined;
   flush(): void;
   setMode(mode: TrackerMode): void;
   getMode(): TrackerMode;

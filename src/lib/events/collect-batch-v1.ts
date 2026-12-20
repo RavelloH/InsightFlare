@@ -447,6 +447,15 @@ export function validateCollectBatchV1(
           issue("properties", "invalid_properties");
       }
       if (
+        (r.name === "#copy" ||
+          r.name === "#form_start" ||
+          r.name === "#form_submit") &&
+        (!object(r.context) ||
+          !only(r.context, ["hostname", "pathname"]) ||
+          r.context.pathname !== "/__insightflare_path_withheld__")
+      )
+        issue("context");
+      if (
         r.name === NOT_FOUND_EVENT_NAME &&
         (!object(r.context) ||
           !only(r.context, ["hostname", "pathname"]) ||

@@ -5,6 +5,7 @@
 // vitals stay governed by the existing `autoTrackOutboundLinks` and
 // `performanceSampleRate` settings, so there is a single source of truth.
 
+import { FORM_COPY_PLUGINS, validFormCopyConfig } from "./form-copy-settings";
 import type { ParsedBlockingRules } from "@/lib/blocking/contract";
 import {
   isElementClickConfig,
@@ -21,6 +22,7 @@ import type {
   FileDownloadConfig,
   ElementClickConfig,
   ElementImpressionConfig,
+  FormCopyConfig,
   QueueConfig,
   RuntimeConfig,
   TrackerFeature,
@@ -54,6 +56,8 @@ export interface TrackerFeatureSettings {
   debug: boolean;
   /** Omitted on legacy sites, also disabled. No runtime activation here. */
   webMcp?: false | WebMcpConfig;
+  formInteraction?: false | FormCopyConfig;
+  clipboard?: false | FormCopyConfig;
   notFound?: boolean | TrackerNotFoundConfig;
   fileDownloads?: boolean | FileDownloadConfig;
   elementClick?: false | ElementClickConfig;
@@ -181,6 +185,10 @@ export function normalizeTrackerFeatureSettings(
     isElementImpressionConfig(source.elementImpression)
   )
     result.elementImpression = source.elementImpression;
+  for (const f of FORM_COPY_PLUGINS) {
+    const v = source[f];
+    if (validFormCopyConfig(v, f)) result[f] = v;
+  }
   result.deferred = option(source.deferred, DEFAULT_DEFERRED, (value) => ({
     max: int(value.max, DEFAULT_DEFERRED.max, 1, 500),
     ttlSeconds: int(
@@ -211,6 +219,9 @@ export function isTrackerFeatureSettings(
   const normalized = normalizeTrackerFeatureSettings(source);
   const hasNotFound = Object.hasOwn(source, "notFound");
   if (hasNotFound && !isNotFoundSetting(source.notFound)) return false;
+  for (const f of FORM_COPY_PLUGINS)
+    if (Object.hasOwn(source, f) && !validFormCopyConfig(source[f], f))
+      return false;
   const hasDownloads = Object.hasOwn(source, "fileDownloads");
   if (
     hasDownloads &&
@@ -225,6 +236,7 @@ export function isTrackerFeatureSettings(
     if (Object.hasOwn(source, field) && !Object.hasOwn(normalized, field))
       return false;
   const fieldCount =
+    FORM_COPY_PLUGINS.filter((f) => Object.hasOwn(source, f)).length +
     TRACKER_BOOLEAN_FEATURES.length +
     2 +
     Number(hasNotFound) +
@@ -339,9 +351,18 @@ export function planTrackerBuild(input: {
   if (click && click.markers.length) features.push("elementClick");
   if (impression && impression.markers.length)
     features.push("elementImpression");
+  const bindings: Partial<RuntimeConfig> = {};
+  for (const f of FORM_COPY_PLUGINS) {
+    const v = selected[f];
+    if (input.pathless404 && v && v.rules.length) {
+      features.push(f);
+      bindings[f] = v;
+    }
+  }
   return {
     features,
     config: {
+      ...bindings,
       site: input.siteId,
       token: input.collectToken,
       query: settings.trackQueryParams,

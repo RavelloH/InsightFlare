@@ -1,3 +1,4 @@
+import { allowsFormCopyEvent } from "@/lib/form-copy-settings";
 import {
   BLOCKING_FIELD_IDS,
   type BlockingFieldId,
@@ -284,6 +285,10 @@ type CollectionPolicy = {
   readonly webMcp?: false | WebMcpConfig;
   readonly elementClick: TrackerFeatureSettings["elementClick"];
   readonly elementImpression: TrackerFeatureSettings["elementImpression"];
+  readonly formCopyFeatures: Pick<
+    import("@/lib/tracker-settings").TrackerFeatureSettings,
+    "formInteraction" | "clipboard"
+  >;
   readonly notFoundEnabled: boolean;
   readonly notFoundPaths: readonly string[];
   readonly blockingRules: ReturnType<typeof parseBlockingRules>;
@@ -316,6 +321,7 @@ async function readCollectionPolicy(
     webMcp: settings.trackerFeatures?.webMcp,
     elementClick: settings.trackerFeatures?.elementClick,
     elementImpression: settings.trackerFeatures?.elementImpression,
+    formCopyFeatures: settings.trackerFeatures ?? {},
     notFoundEnabled: Boolean(settings.trackerFeatures?.notFound),
     notFoundPaths:
       typeof settings.trackerFeatures?.notFound === "object"
@@ -411,6 +417,30 @@ async function decideCollectionPolicy(
   }
 
   const candidate = normalizedPayloadResult.payload;
+  const isFormCopy =
+    kind === "custom_event" &&
+    typeof candidate.eventName === "string" &&
+    ["#copy", "#form_start", "#form_submit"].includes(candidate.eventName);
+  if (
+    isFormCopy &&
+    (source !== "submit" ||
+      request.headers.get("sec-gpc") === "1" ||
+      request.headers.get("dnt") === "1" ||
+      !allowsPathless404(policy.blockingRules) ||
+      !allowsFormCopyEvent(
+        policy.formCopyFeatures,
+        candidate.eventName as string,
+        candidate.eventData,
+      ))
+  ) {
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  }
   const isNotFound =
     kind === "custom_event" && candidate.eventName === NOT_FOUND_EVENT_NAME;
   if (

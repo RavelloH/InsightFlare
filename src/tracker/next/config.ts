@@ -20,6 +20,8 @@ export const TRACKER_FEATURES = [
   "webMcp",
   "elementClick",
   "elementImpression",
+  "formInteraction",
+  "clipboard",
 ] as const;
 
 export type TrackerFeature = (typeof TRACKER_FEATURES)[number];
@@ -35,6 +37,7 @@ export const TRACKER_SHARED = [
   "listen",
   "observation",
   "elementMarkers",
+  "formCopyBinding",
 ] as const;
 export type TrackerShared = (typeof TRACKER_SHARED)[number];
 
@@ -67,6 +70,8 @@ export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
   webMcp: ["observation"],
   elementClick: ["listen", "observation", "elementMarkers"],
   elementImpression: ["observation", "elementMarkers"],
+  formInteraction: ["listen", "observation", "formCopyBinding"],
+  clipboard: ["listen", "observation", "formCopyBinding"],
 };
 
 /**
@@ -89,6 +94,8 @@ export const TRACKER_RUNTIME_DISABLEABLE: readonly TrackerFeature[] = [
   "webMcp",
   "elementClick",
   "elementImpression",
+  "formInteraction",
+  "clipboard",
 ];
 
 export interface FileDownloadConfig {
@@ -130,7 +137,18 @@ export interface DeferredConfig {
 }
 
 /** Runtime configuration injected by the script endpoint. */
+export interface FormCopyRule {
+  key: string;
+  type?: string;
+  selector?: string;
+}
+export interface FormCopyConfig {
+  rules: FormCopyRule[];
+  startOn?: ("input" | "change" | "focus")[];
+}
 export interface RuntimeConfig {
+  formInteraction?: FormCopyConfig;
+  clipboard?: FormCopyConfig;
   site: string;
   token: string;
   /** Opaque collection policy fingerprint for passive credential refresh. */

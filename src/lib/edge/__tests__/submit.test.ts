@@ -694,6 +694,60 @@ describe("POST /submit private stage is invisible to the client", () => {
     });
   });
 
+  it("authorizes approved copy records per site, enforces private context and rejects stale keys", async () => {
+    const r = {
+      ...records()[1],
+      name: "#copy",
+      identity: { kind: "standalone" },
+      properties: {
+        elementKey: "snippet",
+        contentType: "code",
+        method: "native",
+      },
+      context: {
+        hostname: "example.com",
+        pathname: "/__insightflare_path_withheld__",
+      },
+    };
+    const send = async (rec: Rec = r, headers?: Record<string, string>) =>
+      submit(req(await batch([rec]), { headers }));
+    expect((await send()).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const enabled = {
+      ...settings,
+      trackerFeatures: {
+        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+        clipboard: { rules: [{ key: "snippet", type: "code" }] },
+      },
+    };
+    readSettings.mockResolvedValue(enabled);
+    expect((await send(r, { "sec-gpc": "1" })).status).toBe(204);
+    expect(
+      (
+        await send({
+          ...r,
+          properties: { ...r.properties, elementKey: "private" },
+        })
+      ).status,
+    ).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(
+      (await send({ ...r, context: { ...r.context, query: "private" } }))
+        .status,
+    ).toBe(422);
+    readSettings.mockResolvedValue({ ...enabled, pathBlacklist: ["/private"] });
+    expect((await send()).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue(enabled);
+    expect((await send()).status).toBe(204);
+    expect(sent()[0].body.events[0]).toMatchObject({
+      name: "#copy",
+      systemId: -108,
+      source: "browser",
+      visitId: null,
+    });
+  });
+
   it("requires configured-path 404s to match the current site setting", async () => {
     const observation = {
       ...records()[1],

@@ -225,7 +225,10 @@ export async function handleTrackerScriptRequest(
     notFound ||
     trackerFeatures.webMcp ||
     trackerFeatures.elementClick ||
-    trackerFeatures.elementImpression
+    trackerFeatures.elementImpression ||
+    trackerFeatures.fileDownloads ||
+    trackerFeatures.formInteraction ||
+    trackerFeatures.clipboard
   ) {
     const rule = parseBlockingRules(settings);
     pathless404 = allowsPathless404(rule);
@@ -246,9 +249,7 @@ export async function handleTrackerScriptRequest(
     sessionWindowMs,
     ...(allowed404Paths ? { allowed404Paths } : {}),
     pathless404,
-    allowPathlessDownloads:
-      !!trackerFeatures.fileDownloads &&
-      allowsPathless404(parseBlockingRules(settings)),
+    allowPathlessDownloads: !!trackerFeatures.fileDownloads && pathless404,
   });
   try {
     policy = (

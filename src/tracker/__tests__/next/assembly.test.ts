@@ -78,7 +78,14 @@ describe("assembly", () => {
           ? [TRACKER_FRAGMENTS.delegate]
           : []),
         ...(features.some((f) =>
-          ["lifecycle", "click", "form", "outbound"].includes(f),
+          [
+            "lifecycle",
+            "click",
+            "form",
+            "outbound",
+            "formInteraction",
+            "clipboard",
+          ].includes(f),
         )
           ? [TRACKER_FRAGMENTS.listen]
           : []),

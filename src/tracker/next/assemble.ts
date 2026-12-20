@@ -93,6 +93,10 @@ export function assembleTracker(
   // shipped fragments; undefined properties are omitted by JSON.stringify.
   const payload = {
     ...config,
+    formInteraction: features.includes("formInteraction")
+      ? config.formInteraction
+      : undefined,
+    clipboard: features.includes("clipboard") ? config.clipboard : undefined,
     ignoreDnt: undefined,
     elementClick: features.includes("elementClick")
       ? config.elementClick

@@ -19,6 +19,7 @@
  */
 
 import { WEBMCP_EVENT_NAME, WEBMCP_EVENT_ID, webMcpProperties } from "./webmcp";
+import { FORM_COPY_EVENTS } from "./form-copy-observations";
 import { isRevenueCurrency } from "./currencies";
 import {
   FILE_DOWNLOAD_ID,
@@ -161,6 +162,7 @@ function outboundProperties(properties: Record<string, unknown>): boolean {
 }
 
 export const SYSTEM_EVENTS = [
+  ...FORM_COPY_EVENTS,
   {
     name: WEBMCP_EVENT_NAME,
     id: WEBMCP_EVENT_ID,

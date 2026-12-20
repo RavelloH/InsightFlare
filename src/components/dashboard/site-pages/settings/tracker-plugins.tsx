@@ -20,6 +20,8 @@ import { Spinner } from "@insightflare/ui/spinner";
 import { Switch } from "@insightflare/ui/switch";
 import {
   RiBugLine,
+  RiClipboardLine,
+  RiSurveyLine,
   RiCursorLine,
   RiDownloadLine,
   RiTerminalBoxLine,
@@ -77,6 +79,8 @@ const pluginIcons = {
   webMcp: RiTerminalBoxLine,
   elementClick: RiFocus3Line,
   elementImpression: RiEyeLine,
+  formInteraction: RiSurveyLine,
+  clipboard: RiClipboardLine,
   vitals: RiSpeedUpLine,
   debug: RiBugLine,
   deferred: RiTimeLine,
@@ -95,6 +99,8 @@ const pluginGroups = {
     "webMcp",
     "elementClick",
     "elementImpression",
+    "formInteraction",
+    "clipboard",
   ],
   performance: ["vitals", "debug"],
   advanced: ["deferred", "queue"],
@@ -114,6 +120,8 @@ const pluginUsage = {
   webMcp: "onDemand",
   elementClick: "declarative",
   elementImpression: "declarative",
+  formInteraction: "declarative",
+  clipboard: "declarative",
   vitals: "automatic",
   debug: "onDemand",
   deferred: "consent",
@@ -159,6 +167,16 @@ const pluginExamples: Partial<
   elementImpression: {
     source:
       '<button data-insightflare-impression="pricing_pro_cta">Pro</button>',
+    language: "html",
+  },
+  formInteraction: {
+    source:
+      '<form data-insightflare-form="signup">…</form>\n// Pass the native submit Event in its handler, before awaiting the response.\nconst finish = insightflare.beginFormAttempt?.(form, event);\nfinish?.("success");',
+    language: "javascript",
+  },
+  clipboard: {
+    source:
+      '<pre data-insightflare-copy="snippet">…</pre>\n<!-- Or use data-insightflare-copy-app on a marked button and call beginCopy(button) before writing. -->',
     language: "html",
   },
   notFound: {
@@ -232,6 +250,9 @@ type PluginsCopy = {
   elementThreshold: string;
   elementVisibleMs: string;
   elementMaxObserved: string;
+  bindingRules: string;
+  bindingRulesHint: string;
+  bindingTriggers: string;
   notFoundPaths: string;
   notFoundPathsHint: string;
 };
@@ -582,8 +603,10 @@ export function TrackerPlugins({
           : configured404Paths(downloadDraft[field]!),
       ]),
     ) as unknown as FileDownloadConfig;
-  const [ruleDraft, setRuleDraft] = useState<
-    Partial<Record<"elementClick" | "elementImpression", string>>
+  const [ruleDraft, setRuleDraft] =
+    useState < (Partial<Record<"elementClick" | "elementImpression", string>>);
+  const [bindingDrafts, setBindingDrafts] = useState<
+    Partial<Record<"formInteraction" | "clipboard", string>>
   >({});
   const [notFoundPathsDraft, setNotFoundPaths] = useState<string>();
   const notFoundPaths =
@@ -943,6 +966,110 @@ export function TrackerPlugins({
               )}
             </div>
           )}
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "formInteraction" || feature === "clipboard") {
+      const cfg = value[feature] || { rules: [] };
+      const text =
+        bindingDrafts[feature] ??
+        cfg.rules
+          .map((r) => [r.key, r.type, r.selector].filter(Boolean).join(" "))
+          .join("\n");
+      const id = "site-settings-binding-" + feature;
+      function parse(text: string) {
+        return text
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line) => {
+            const [key, ...parts] = line.split(/\s+/);
+            const type =
+              parts.length && !/^[.#]/.test(parts[0])
+                ? parts.shift()
+                : undefined;
+            return {
+              key,
+              ...(type ? { type } : {}),
+              ...(parts.length ? { selector: parts.join(" ") } : {}),
+            };
+          });
+      }
+      const valid = isTrackerFeatureSettings({
+        ...saved,
+        [feature]: value[feature] ?? false,
+      });
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={valid}
+          onToggle={(checked) =>
+            onChange({
+              ...value,
+              [feature]: checked ? { ...cfg, rules: parse(text) } : false,
+            })
+          }
+        >
+          <div className="space-y-2">
+            <Label htmlFor={id}>{copy.bindingRules}</Label>
+            <textarea
+              id={id}
+              rows={3}
+              aria-invalid={!valid}
+              aria-describedby={id + "-hint"}
+              value={text}
+              className="border-input bg-transparent w-full border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              placeholder={
+                feature === "formInteraction"
+                  ? "signup signup"
+                  : "snippet code .example-snippet"
+              }
+              onChange={(event) => {
+                const next = event.currentTarget.value;
+                setBindingDrafts((previous) => ({
+                  ...previous,
+                  [feature]: next,
+                }));
+                onChange({
+                  ...value,
+                  [feature]: { ...cfg, rules: parse(next) },
+                });
+              }}
+            />
+            <p id={id + "-hint"} className="text-xs text-muted-foreground">
+              {copy.bindingRulesHint}
+            </p>
+            {feature === "formInteraction" && (
+              <fieldset>
+                <legend className="text-sm">{copy.bindingTriggers}</legend>
+                {(["input", "change", "focus"] as const).map((t) => (
+                  <label
+                    key={t}
+                    className="me-3 inline-flex items-center gap-1 text-sm"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={(cfg.startOn ?? ["input", "change"]).includes(t)}
+                      onChange={(e) => {
+                        const current = cfg.startOn ?? ["input", "change"];
+                        onChange({
+                          ...value,
+                          formInteraction: {
+                            ...cfg,
+                            startOn: e.currentTarget.checked
+                              ? [...current, t]
+                              : current.filter((x) => x !== t),
+                          },
+                        });
+                      }}
+                    />
+                    {t}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+          </div>
         </TrackerPluginCard>
       );
     }
