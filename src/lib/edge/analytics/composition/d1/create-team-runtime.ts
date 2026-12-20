@@ -12,6 +12,8 @@ import {
   EMPTY_FILTER_DOCUMENT,
   type QueryTime,
 } from "@/lib/edge/analytics/contract";
+import type { ExploreQuery } from "@/lib/edge/analytics/contract/operations/explore";
+import { queryAuthorizedEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
 import { d1FilterSqlHistoryMiddleware } from "@/lib/edge/analytics/providers/d1/internal/filter-sql-history";
 import { queryAuthorizedVisitExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 import { readTeamBreakdown } from "@/lib/edge/analytics/providers/d1/operations/team-breakdown";
@@ -96,11 +98,6 @@ export function createD1TeamProviderRegistry(options: D1TeamRuntimeBindings) {
     .register(
       "explore",
       typedQueryProviderFor("explore", async (request, execution) => {
-        if (request.source !== "visit")
-          throw new AnalyticsProviderDomainError({
-            kind: "unsupported-operation",
-            operation: "explore",
-          });
         const now = execution?.now ?? Date.now;
         const bounded = {
           ...execution,
@@ -111,7 +108,19 @@ export function createD1TeamProviderRegistry(options: D1TeamRuntimeBindings) {
           ),
         };
         guardEventExploreExecution(bounded);
-        return queryAuthorizedVisitExploreFromD1(options.env, request, bounded);
+        if (request.source === "visit")
+          return queryAuthorizedVisitExploreFromD1(
+            options.env,
+            request,
+            bounded,
+          );
+        const result = await queryAuthorizedEventExploreFromD1(
+          options.env,
+          request,
+          bounded,
+        );
+        guardEventExploreExecution(bounded);
+        return { ...result, value: { ...result.value, source: "event" } };
       }),
     )
     .register(
@@ -141,6 +150,21 @@ export function createD1TeamProviderRegistry(options: D1TeamRuntimeBindings) {
       }),
     );
 
+  registry.useMiddleware(async (operation, input, next) => {
+    if (operation === "explore") {
+      const query = input as ExploreQuery;
+      if (
+        query.context.subject.kind !== "team" ||
+        (query.source === "event" &&
+          query.context.policy.audience !== "private-dashboard")
+      )
+        throw new AnalyticsProviderDomainError({
+          kind: "capability-denied",
+          capability: "explore",
+        });
+    }
+    return next(input);
+  });
   registry.useMiddleware(d1FilterSqlHistoryMiddleware(options.env));
   return registry;
 }

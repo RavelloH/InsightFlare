@@ -1,4 +1,7 @@
-import { AGGREGATE_OPERATORS } from "@/lib/analytics/calculation";
+import {
+  AGGREGATE_OPERATORS,
+  calculateArithmetic,
+} from "@/lib/analytics/calculation";
 import { D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
@@ -26,6 +29,10 @@ import {
   ExploreVisitParamsSchema,
   type VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
+import type {
+  ComparisonMetricKey,
+  ComparisonRawMetrics,
+} from "@/lib/edge/analytics/contract/types";
 import {
   SITE_PK_FROM_SITE_ID_SQL,
   sitePksFromSiteIdsSql,
@@ -71,6 +78,9 @@ const MAX_VISITS = 20_000,
   MAX_RANGE = 90 * 86_400_000;
 const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024,
   MAX_PAYLOAD_NODES = 200_000;
+const VALID_VISIT_DURATION =
+  "CASE WHEN typeof(q.duration_ms) IN ('integer','real') AND q.duration_ms>=0 THEN q.duration_ms END";
+
 const COLUMNS = {
   site: "site_id",
   pathname: "pathname",
@@ -265,8 +275,6 @@ async function readRows(
   const bounceSQL = wantBounces
     ? "count(DISTINCT CASE WHEN bs.session_id IS NOT NULL THEN f.session_id END)"
     : "0";
-  const validDuration =
-    "CASE WHEN typeof(q.duration_ms) IN ('integer','real') AND q.duration_ms>=0 THEN q.duration_ms END";
   const measures = input.measures.flatMap((m, i) => {
     if (m.operation === "metric") return [];
     if (m.operation === "count_distinct")
@@ -283,7 +291,7 @@ async function readRows(
   const brush = input.factBrush;
   const ctes = `WITH ${dataset?.ctes ?? buildVisitSourceCte()},
 qualified AS MATERIALIZED (
- SELECT q.*, ${validDuration} AS explore_duration${dimSql.length ? ", " + dimSql.map((d) => d.sql).join(", ") : ""}
+ SELECT q.*, ${VALID_VISIT_DURATION} AS explore_duration${dimSql.length ? ", " + dimSql.map((d) => d.sql).join(", ") : ""}
  FROM ${dataset?.visitRelation ?? "visit_source"} q
  ${brush ? "WHERE q.started_at >= ? AND q.started_at < ?" : ""} LIMIT ${MAX_VISITS + 1}
 )${bounceCte}`;
@@ -386,6 +394,50 @@ qualified AS MATERIALIZED (
   });
 }
 
+const TEAM_VISIT_ATOM_SQL = {
+  views: "count(*)",
+  sessions:
+    "count(DISTINCT CASE WHEN trim(coalesce(f.session_id,''))<>'' THEN json_array(f.site_pk,f.session_id) END)",
+  visitors:
+    "count(DISTINCT CASE WHEN trim(coalesce(f.visitor_id,''))<>'' THEN json_array(f.site_pk,f.visitor_id) END)",
+  totalDurationMs: "TOTAL(f.explore_duration)",
+  durationViews: "count(f.explore_duration)",
+} as const;
+
+type TeamVisitAtom = keyof typeof TEAM_VISIT_ATOM_SQL;
+type TeamVisitAtoms = {
+  -readonly [K in keyof Pick<ComparisonRawMetrics, TeamVisitAtom>]: number;
+};
+
+const teamVisitAtomNames = Object.keys(TEAM_VISIT_ATOM_SQL) as TeamVisitAtom[];
+const supportedTeamVisitMetrics: ReadonlySet<ComparisonMetricKey> = new Set([
+  ...teamVisitAtomNames,
+  "avgDurationMs",
+  "viewsPerSession",
+]);
+
+function teamVisitAtomsFor(input: VisitExploreQuery): TeamVisitAtom[] {
+  const raw = new Set<TeamVisitAtom>();
+  function addMetric(key: ComparisonMetricKey) {
+    if (Object.hasOwn(TEAM_VISIT_ATOM_SQL, key)) {
+      raw.add(key as TeamVisitAtom);
+      return;
+    }
+    const { dependencies } = comparisonMetricRegistry[key];
+    if (!dependencies.length)
+      invalid("measures", "unsupported_cross_site_visit_measure");
+    for (const dependency of dependencies) addMetric(dependency);
+  }
+  for (const measure of input.measures) {
+    if (measure.operation === "metric") addMetric(measure.metric);
+    else if (measure.operation === "avg") {
+      raw.add("totalDurationMs");
+      raw.add("durationViews");
+    }
+  }
+  return teamVisitAtomNames.filter((key) => raw.has(key));
+}
+
 /** Resolve only the set captured by the server-side query context. Never
  * accept a second site list from a transport or apply per-site fallbacks. */
 export async function queryAuthorizedVisitExploreFromD1(
@@ -414,8 +466,10 @@ export async function queryAuthorizedVisitExploreFromD1(
     },
   };
   validateVisitExplore(checked);
-  const unsupported = checked.measures.findIndex(
-    (m) => m.operation !== "metric" || m.metric !== "views",
+  const unsupported = checked.measures.findIndex((m) =>
+    m.operation === "metric"
+      ? !supportedTeamVisitMetrics.has(m.metric)
+      : m.operation !== "avg",
   );
   if (unsupported >= 0)
     invalid(`measures.${unsupported}`, "unsupported_cross_site_visit_measure");
@@ -431,12 +485,12 @@ export async function queryAuthorizedVisitExploreFromD1(
     {
       prepare: (current, reference) => {
         const budget = createTeamExploreFactStatementBudget();
-        const currentPlan = planTeamVisitViews(siteIds, current, budget);
+        const currentPlan = planTeamVisitAggregates(siteIds, current, budget);
         const referencePlan = reference
-          ? planTeamVisitViews(siteIds, reference, budget)
+          ? planTeamVisitAggregates(siteIds, reference, budget)
           : undefined;
         return (side) =>
-          readTeamVisitViews(
+          readTeamVisitAggregates(
             env,
             side,
             side === reference ? referencePlan : currentPlan,
@@ -447,7 +501,7 @@ export async function queryAuthorizedVisitExploreFromD1(
   );
 }
 
-function planTeamVisitViews(
+function planTeamVisitAggregates(
   siteIds: readonly string[],
   input: VisitExploreQuery,
   budget: TeamExploreFactStatementBudget,
@@ -500,20 +554,51 @@ function planTeamVisitViews(
       0,
     ),
   );
-  return { range, w, dimensions, brush, shards };
+  return {
+    range,
+    w,
+    dimensions,
+    brush,
+    shards,
+    atoms: teamVisitAtomsFor(input),
+  };
 }
 
-async function readTeamVisitViews(
+async function readTeamVisitAggregates(
   env: Env,
   input: VisitExploreQuery,
-  plan: ReturnType<typeof planTeamVisitViews>,
+  plan: ReturnType<typeof planTeamVisitAggregates>,
   guard: () => void,
 ): Promise<ExploreRow[]> {
   if (!plan) return [];
-  const { range, w, dimensions, brush, shards } = plan;
+  const { range, w, dimensions, brush, shards, atoms } = plan;
   const { dims, dimSql, dimLimits, decode } = dimensions;
   const names = dimSql.map((d) => d.alias);
-  const select = [...names, ...dimLimits, "count(*) AS views"].join(",");
+  const usesSessions = atoms.includes("sessions");
+  const usesVisitors = atoms.includes("visitors");
+  const usesDurationSum = atoms.includes("totalDurationMs");
+  const qualifiedColumns = [
+    ...dimSql.map((d) => d.sql),
+    ...(usesSessions || usesVisitors ? ["q.site_pk"] : []),
+    ...(usesSessions ? ["q.session_id"] : []),
+    ...(usesVisitors ? ["q.visitor_id"] : []),
+    ...(usesDurationSum || atoms.includes("durationViews")
+      ? [VALID_VISIT_DURATION + " AS explore_duration"]
+      : []),
+  ];
+  const select = [
+    ...names,
+    ...dimLimits,
+    ...atoms.map((atom) => `${TEAM_VISIT_ATOM_SQL[atom]} AS ${atom}`),
+    // Visit writers store integer milliseconds, but historical SQLite rows
+    // may still hold REAL values. Integral shard totals alone do not prove
+    // an exact merge when contributing fractions can cancel or disappear.
+    ...(usesDurationSum
+      ? [
+          "max(CASE WHEN f.explore_duration <> CAST(f.explore_duration AS INTEGER) THEN 1 ELSE 0 END) AS unsafeDuration",
+        ]
+      : []),
+  ].join(",");
   const groupBy = names.length ? `GROUP BY ${names.join(", ")}` : "";
   let visits = 0,
     candidates = 0,
@@ -522,7 +607,7 @@ async function readTeamVisitViews(
     bytes = 0;
   const groups = new Map<
     string,
-    { dimensions: ExploreRow["dimensions"]; views: number }
+    { dimensions: ExploreRow["dimensions"]; atoms: TeamVisitAtoms }
   >();
   for (const { siteIds: chunk, dataset } of shards) {
     guard();
@@ -569,13 +654,13 @@ async function readTeamVisitViews(
     const sql = `
       WITH ${dataset?.ctes ?? buildVisitSourceCteForSites(chunk.length)},
       qualified AS MATERIALIZED (
-        SELECT ${dimSql.length ? dimSql.map((d) => d.sql).join(", ") : "1"}
+        SELECT ${qualifiedColumns.length ? qualifiedColumns.join(", ") : "1"}
         FROM ${dataset?.visitRelation ?? "visit_source"} q
         ${brush ? "WHERE q.started_at >= ? AND q.started_at < ?" : ""}
         LIMIT ${MAX_VISITS + 1}
       )
       SELECT ${select}, (SELECT count(*) FROM qualified) AS candidate_count
-      FROM qualified ${groupBy} LIMIT ${MAX_GROUPS + 1}`;
+      FROM qualified f ${groupBy} LIMIT ${MAX_GROUPS + 1}`;
     const bindings = [
       ...(dataset
         ? dataset.bindings.map((b) => b.value)
@@ -598,16 +683,16 @@ async function readTeamVisitViews(
     )
       expensive();
 
-    // No per-shard ranking, pagination or partial results. The only
-    // supported state here is an integer count over disjoint Visit shards.
+    // No per-shard projection, ranking, pagination or partial results.
+    // A site enters only one shard, so the qualified namespaced distinct
+    // counts are additive for this exact group, never across its siblings.
     for (const row of raw) {
+      if (usesDurationSum && row.unsafeDuration === 1)
+        invalid("measures", "unsafe_measure_value");
       const tokens = dims.map((_, i) => decode(row["d" + i], i));
       const key = JSON.stringify(tokens);
-      const count = numeric(row.views, true) ?? 0;
-      const previous = groups.get(key);
-      if (previous) {
-        previous.views += count;
-      } else {
+      let group = groups.get(key);
+      if (!group) {
         const dimensions = Object.create(null) as Record<
           string,
           ExploreRow["dimensions"][string]
@@ -615,15 +700,44 @@ async function readTeamVisitViews(
         dims.forEach((d, i) => {
           dimensions[d.id] = tokens[i]!;
         });
-        groups.set(key, { dimensions, views: count });
+        group = {
+          dimensions,
+          atoms: {
+            views: 0,
+            sessions: 0,
+            visitors: 0,
+            totalDurationMs: 0,
+            durationViews: 0,
+          },
+        };
+        groups.set(key, group);
+        if (groups.size > MAX_GROUPS) expensive();
       }
-      if (groups.size > MAX_GROUPS) expensive();
+      for (const atom of atoms) {
+        const subtotal = numeric(row[atom], true);
+        if (subtotal === null || subtotal < 0)
+          invalid("measures", "unsafe_measure_value");
+        const merged = numeric(group.atoms[atom] + subtotal, true);
+        if (merged === null) invalid("measures", "unsafe_measure_value");
+        group.atoms[atom] = merged;
+      }
     }
   }
 
-  return [...groups].map(([key, { dimensions, views }]) => {
-    const measures = Object.create(null) as Record<string, number>;
-    for (const m of input.measures) measures[m.id] = views;
+  return [...groups].map(([key, { dimensions, atoms }]) => {
+    const measures: Record<string, number | null> = Object.create(null);
+    const metrics: ComparisonRawMetrics = { ...atoms, events: 0, bounces: 0 };
+    for (const m of input.measures) {
+      measures[m.id] = numeric(
+        m.operation === "metric"
+          ? comparisonMetricRegistry[m.metric].project(metrics)
+          : calculateArithmetic(
+              "div",
+              atoms.totalDurationMs,
+              atoms.durationViews,
+            ),
+      );
+    }
     return { key, dimensions, measures };
   });
 }

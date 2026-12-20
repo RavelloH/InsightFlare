@@ -292,17 +292,17 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
     });
 
     f.trace.preparedSql.length = 0;
-    const unsupported = await runtime.execute("explore", {
-      context: input.context,
+    const denied = await runtime.execute("explore", {
+      context: teamQueryContext("team", "api-v1", f.ids),
       time: input.time,
       source: "event",
       grain: "event",
       measures: [{ id: "events", operation: "count", entity: "event" }],
       dimensions: [],
     });
-    expect(unsupported).toMatchObject({
+    expect(denied).toMatchObject({
       ok: false,
-      error: { kind: "unsupported-operation", operation: "explore" },
+      error: { kind: "capability-denied", capability: "explore" },
     });
     expect(f.trace.preparedSql).toHaveLength(0);
   });
@@ -443,6 +443,248 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
     }
   });
 
+  it("merges exact Visit atoms before projecting weighted duration and session ratios across shards", async () => {
+    const extra = "site-99-additional-session";
+    const noIdentity = "site-99-blank-identity";
+    const insert = f.db.prepare(`INSERT INTO visits(
+      site_pk,site_id,visit_id,session_id,visitor_id,status,started_at,
+      last_activity_at,pathname,hostname,duration_ms
+    ) VALUES (99,'site-99',?,?,?,'complete',?,?,'/b','site-99.example.test',?)`);
+    insert.run(extra, "second-session", "visitor", from + 30, from + 30, 1);
+    insert.run(noIdentity, " ", " ", from + 31, from + 31, -1);
+    try {
+      const totals = [
+        { id: "pv", operation: "metric", metric: "views" },
+        { id: "sessions", operation: "metric", metric: "sessions" },
+        { id: "visitors", operation: "metric", metric: "visitors" },
+        { id: "duration", operation: "metric", metric: "totalDurationMs" },
+        { id: "timed", operation: "metric", metric: "durationViews" },
+      ] as const;
+      const ratios = [
+        totals[0],
+        { id: "perSession", operation: "metric", metric: "viewsPerSession" },
+        {
+          id: "reportedDuration",
+          operation: "metric",
+          metric: "avgDurationMs",
+        },
+        {
+          id: "sampleMean",
+          operation: "avg",
+          field: { kind: "visit", field: "durationMs" },
+        },
+      ] as const;
+
+      // Deliberately compute per-site DISTINCT atoms in independent SQL, not
+      // the provider's compound identity expression. The same session/visitor
+      // names are present on both sites; whitespace-only IDs do not count.
+      const oracle = f.db
+        .prepare(
+          `
+        SELECT sum(pv) AS pv, sum(sessions) AS sessions, sum(visitors) AS visitors,
+          sum(duration) AS duration, sum(timed) AS timed
+        FROM (
+          SELECT count(*) AS pv,
+            count(DISTINCT session_id) FILTER (WHERE trim(session_id)<>'') AS sessions,
+            count(DISTINCT visitor_id) FILTER (WHERE trim(visitor_id)<>'') AS visitors,
+            coalesce(sum(duration_ms) FILTER (WHERE duration_ms>=0),0) AS duration,
+            count(duration_ms) FILTER (WHERE duration_ms>=0) AS timed
+          FROM visits WHERE started_at>=? AND started_at<?
+          GROUP BY site_pk
+        )`,
+        )
+        .get(from, twoDays.endExclusiveMs);
+      expect(oracle).toEqual({
+        pv: 40,
+        sessions: 3,
+        visitors: 2,
+        duration: 17,
+        timed: 5,
+      });
+
+      f.trace.preparedSql.length = 0;
+      const overall = await queryAuthorizedVisitExploreFromD1(
+        f.env,
+        teamVisit(f.ids, { dimensions: [], measures: totals }),
+        {},
+      );
+      expect(overall.value.rows.map((row) => row.measures)).toEqual([oracle]);
+      expect(f.trace.preparedSql).toHaveLength(4);
+
+      const wholeRatios = await queryAuthorizedVisitExploreFromD1(
+        f.env,
+        teamVisit(f.ids, { dimensions: [], measures: ratios }),
+        {},
+      );
+      expect(wholeRatios.value.rows.map((row) => row.measures)).toEqual([
+        { pv: 40, perSession: 40 / 3, reportedDuration: 6, sampleMean: 3.4 },
+      ]);
+
+      const grouped = await queryAuthorizedVisitExploreFromD1(
+        f.env,
+        teamVisit(f.ids, { measures: ratios }),
+        {},
+      );
+      expect(
+        grouped.value.rows.map((row) => [row.dimensions.path, row.measures]),
+      ).toEqual([
+        [
+          { kind: "value", value: "/x" },
+          { pv: 18, perSession: 9, reportedDuration: 0, sampleMean: null },
+        ],
+        [
+          { kind: "value", value: "/b" },
+          { pv: 12, perSession: 6, reportedDuration: 4, sampleMean: 1.75 },
+        ],
+        [
+          { kind: "value", value: "/a" },
+          { pv: 10, perSession: 10, reportedDuration: 10, sampleMean: 10 },
+        ],
+      ]);
+
+      f.trace.preparedSql.length = 0;
+      const compared = await queryAuthorizedVisitExploreFromD1(
+        f.env,
+        teamVisit(f.ids, {
+          dimensions: [],
+          measures: ratios,
+          time: createQueryTime(from, from + day, "UTC", twoDays.nowMs),
+          comparison: {
+            referenceTime: createQueryTime(
+              from + day,
+              from + 2 * day,
+              "UTC",
+              twoDays.nowMs,
+            ),
+          },
+        }),
+        {},
+      );
+      expect(compared.value.rows.map((row) => row.measures)).toEqual([
+        { pv: 31, perSession: 31 / 3, reportedDuration: 6, sampleMean: 3.4 },
+      ]);
+      expect(
+        compared.value.comparison?.rows.map((row) => row.measures),
+      ).toEqual([
+        { pv: 9, perSession: 9, reportedDuration: 0, sampleMean: null },
+      ]);
+      expect(f.trace.preparedSql).toHaveLength(8);
+
+      const scoped = await queryAuthorizedVisitExploreFromD1(
+        f.env,
+        teamVisit(f.ids, {
+          dimensions: [],
+          measures: totals,
+          scopePreference: "session",
+          filters: parseFilterDsl('page.path eq "/a"', analyticsFilterRegistry),
+        }),
+        {},
+      );
+      expect(scoped.value.rows.map((row) => row.measures)).toEqual([
+        { pv: 19, sessions: 1, visitors: 1, duration: 10, timed: 1 },
+      ]);
+
+      const noFacts = await queryAuthorizedVisitExploreFromD1(
+        f.env,
+        teamVisit(["site-2", "site-3"], { dimensions: [], measures: ratios }),
+        {},
+      );
+      expect(noFacts.value.rows.map((row) => row.measures)).toEqual([
+        { pv: 0, perSession: null, reportedDuration: null, sampleMean: null },
+      ]);
+    } finally {
+      f.db
+        .prepare("DELETE FROM visits WHERE visit_id IN (?,?)")
+        .run(extra, noIdentity);
+    }
+  });
+
+  it("keeps timed counts but refuses unproven fractional or overflowing duration totals", async () => {
+    const update = f.db.prepare(
+      "UPDATE visits SET duration_ms=? WHERE visit_id=?",
+    );
+    const a = "site-1-0";
+    const b = "site-99-0";
+    const scopes = {
+      dimensions: [],
+      sort: undefined,
+    } as const satisfies Partial<VisitExploreQuery>;
+    const unsafe = {
+      domainError: {
+        kind: "invalid-input",
+        issues: [{ path: "measures", code: "unsafe_measure_value" }],
+      },
+    };
+    try {
+      update.run(0.5, a);
+      update.run(0.5, b);
+      expect(
+        f.db
+          .prepare(
+            `
+        SELECT sum(duration_ms) AS total,
+          count(*) FILTER (WHERE typeof(duration_ms)='real') AS fractional
+        FROM visits
+      `,
+          )
+          .get(),
+      ).toEqual({ total: 7, fractional: 2 });
+      const count = await queryAuthorizedVisitExploreFromD1(
+        f.env,
+        teamVisit(f.ids, {
+          ...scopes,
+          measures: [
+            { id: "timed", operation: "metric", metric: "durationViews" },
+          ],
+        }),
+        {},
+      );
+      expect(count.value.rows.map((row) => row.measures)).toEqual([
+        { timed: 4 },
+      ]);
+
+      for (const measure of [
+        { id: "duration", operation: "metric", metric: "totalDurationMs" },
+        {
+          id: "mean",
+          operation: "avg",
+          field: { kind: "visit", field: "durationMs" },
+        },
+      ] as const) {
+        await expect(
+          queryAuthorizedVisitExploreFromD1(
+            f.env,
+            teamVisit(f.ids, { ...scopes, measures: [measure] }),
+            {},
+          ),
+        ).rejects.toMatchObject(unsafe);
+      }
+
+      // Each site's subtotal fits Number, their combined exact sum does not.
+      update.run(Number.MAX_SAFE_INTEGER, a);
+      update.run(0, b);
+      await expect(
+        queryAuthorizedVisitExploreFromD1(
+          f.env,
+          teamVisit(f.ids, {
+            ...scopes,
+            measures: [
+              {
+                id: "duration",
+                operation: "metric",
+                metric: "totalDurationMs",
+              },
+            ],
+          }),
+          {},
+        ),
+      ).rejects.toMatchObject(unsafe);
+    } finally {
+      update.run(10, a);
+      update.run(0, b);
+    }
+  });
+
   it("rejects unsupported team Visit aggregates and returns typed empty for an empty authorized team", async () => {
     f.trace.preparedSql.length = 0;
     const empty = await queryAuthorizedVisitExploreFromD1(
@@ -480,7 +722,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
       queryAuthorizedVisitExploreFromD1(
         f.env,
         teamVisit(f.ids, {
-          measures: [{ id: "pv", operation: "metric", metric: "sessions" }],
+          measures: [{ id: "pv", operation: "metric", metric: "bounces" }],
         }),
         {},
       ),
@@ -731,6 +973,40 @@ describe("authorized cross-site Event Explore (migrated SQLite)", () => {
       .slice(0, size - 1),
     "site-99",
   ];
+
+  it("dispatches private team Event counts through the canonical runtime without opening API scope", async () => {
+    const runtime = createD1TeamQueryRuntime({ env: f.env });
+    const ids = selected(f.ids, 49);
+    const result = await runtime.execute(
+      "explore",
+      teamEvent(ids, { page: { limit: 1 } }),
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      data: {
+        source: "event",
+        rows: [
+          {
+            dimensions: { eventKey: { kind: "value", value: "custom:x" } },
+            measures: { n: 18 },
+          },
+        ],
+      },
+    });
+    f.trace.preparedSql.length = 0;
+    const empty = await runtime.execute(
+      "explore",
+      teamEvent([], {
+        filters: parseFilterDsl("count(PAGE) eq 1", analyticsFilterRegistry),
+        scopePreference: "session",
+      }),
+    );
+    expect(empty).toMatchObject({
+      ok: true,
+      data: { source: "event", rows: [] },
+    });
+    expect(f.trace.preparedSql).toHaveLength(0);
+  });
 
   it("ranks after merge and follows the actual D1 bind boundary without one read per site", async () => {
     const raw = f.db

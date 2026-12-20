@@ -143,11 +143,11 @@ export function d1FilterSqlHistoryMiddleware(
       subject.kind === "site"
         ? [subject.siteId]
         : [...subject.authorizedSiteIds];
-    // The Visit provider returns typed empty for explicit authorized emptiness.
+    // The team Explore providers return typed empty for explicit authorized emptiness.
     // Keep normal validation, but never infer history from other team members.
     if (
       operation === "explore" &&
-      query.source === "visit" &&
+      (query.source === "visit" || query.source === "event") &&
       subject.kind === "team" &&
       siteIds.length === 0
     ) {
