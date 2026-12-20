@@ -1,3 +1,4 @@
+import { matchBlockingRules, parseBlockingRules } from "@/lib/blocking";
 import {
   COLLECT_TOKEN_TTL_SECONDS,
   issueCollectToken,
@@ -216,6 +217,18 @@ export async function handleTrackerScriptRequest(
 
   let script: string;
   let policy: string;
+  const notFound = trackerFeatures.notFound;
+  let allowed404Paths: string[] | undefined;
+  if (notFound && typeof notFound === "object") {
+    const rule = parseBlockingRules(settings);
+    if (rule.ok) {
+      allowed404Paths = notFound.configuredPaths.filter(
+        (pathname) =>
+          matchBlockingRules(rule, { pathname }).fields.paths.decision ===
+          "allow",
+      );
+    }
+  }
   const plan = planTrackerBuild({
     siteId,
     collectToken,
@@ -223,6 +236,7 @@ export async function handleTrackerScriptRequest(
     features: trackerFeatures,
     euMode,
     sessionWindowMs,
+    ...(allowed404Paths ? { allowed404Paths } : {}),
   });
   try {
     policy = (

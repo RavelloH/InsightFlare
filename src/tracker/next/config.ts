@@ -15,6 +15,7 @@ export const TRACKER_FEATURES = [
   "debug",
   "deferred",
   "queue",
+  "notFound",
 ] as const;
 
 export type TrackerFeature = (typeof TRACKER_FEATURES)[number];
@@ -50,6 +51,7 @@ export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
   debug: [],
   deferred: [],
   queue: ["hide"],
+  notFound: [],
 };
 
 /**
@@ -67,6 +69,7 @@ export const TRACKER_RUNTIME_DISABLEABLE: readonly TrackerFeature[] = [
   "click",
   "form",
   "outbound",
+  "notFound",
 ];
 
 export interface QueueConfig {
@@ -102,4 +105,5 @@ export interface RuntimeConfig {
   vitals?: number;
   queue?: QueueConfig;
   deferred?: DeferredConfig;
+  notFound?: readonly string[];
 }

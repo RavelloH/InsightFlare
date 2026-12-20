@@ -14,6 +14,7 @@ export type TrackerAssemblyError =
   | "missing_fragment"
   | "queue_config_mismatch"
   | "deferred_config_mismatch"
+  | "not_found_config_mismatch"
   | "invalid_config";
 
 export class TrackerAssemblyFailure extends Error {
@@ -72,6 +73,9 @@ export function assembleTracker(
   if (features.includes("deferred") !== Boolean(config.deferred)) {
     throw new TrackerAssemblyFailure("deferred_config_mismatch");
   }
+  if (features.includes("notFound") && !config.notFound?.length) {
+    throw new TrackerAssemblyFailure("not_found_config_mismatch");
+  }
   const body = trackerModules(features, !config.ignoreDnt).map((name) => {
     const fragment = fragments[name];
     if (!fragment) throw new TrackerAssemblyFailure("missing_fragment");
@@ -84,6 +88,7 @@ export function assembleTracker(
     ignoreDnt: undefined,
     window: features.includes("lifecycle") ? config.window : undefined,
     vitals: features.includes("vitals") ? config.vitals : undefined,
+    notFound: features.includes("notFound") ? config.notFound : undefined,
   };
   return `(cfg=>{${body.join("")}})(${scriptJson(payload)});\n`;
 }

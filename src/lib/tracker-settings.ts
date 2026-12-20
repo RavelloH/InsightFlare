@@ -214,6 +214,8 @@ export function planTrackerBuild(input: {
   /** tracking strength forbids a client visitor id for this request */
   euMode: boolean;
   sessionWindowMs: number;
+  /** Site-local 404 paths already checked against the authoritative path rules. */
+  allowed404Paths?: readonly string[];
 }): TrackerBuildPlan {
   const { settings, features: selected } = input;
   const vitals = Math.max(0, Math.min(100, settings.performanceSampleRate));
@@ -247,6 +249,11 @@ export function planTrackerBuild(input: {
       max: selected.queue.max,
     };
   }
+  const notFound =
+    selected.notFound && input.allowed404Paths?.length
+      ? input.allowed404Paths
+      : undefined;
+  if (notFound) features.push("notFound");
   return {
     features,
     config: {
@@ -259,6 +266,7 @@ export function planTrackerBuild(input: {
       ...(vitals > 0 ? { vitals } : {}),
       ...(queue ? { queue } : {}),
       ...(deferred ? { deferred } : {}),
+      ...(notFound ? { notFound } : {}),
     },
   };
 }

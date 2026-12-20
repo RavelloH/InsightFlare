@@ -113,14 +113,14 @@ function notFoundProperties(properties: Record<string, unknown>): boolean {
   )
     return false;
   return (
-    Object.hasOwn(properties, "status") &&
+    Object.prototype.hasOwnProperty.call(properties, "status") &&
     status === 404 &&
-    Object.hasOwn(properties, "detection") &&
+    Object.prototype.hasOwnProperty.call(properties, "detection") &&
     (detection === "http_status" ||
       detection === "router" ||
       detection === "marker" ||
       detection === "configured_path") &&
-    (!Object.hasOwn(properties, "requestedPath") ||
+    (!Object.prototype.hasOwnProperty.call(properties, "requestedPath") ||
       ((detection === "router" || detection === "marker") &&
         isObservationPath(requestedPath) &&
         requestedPath.length <= 500))

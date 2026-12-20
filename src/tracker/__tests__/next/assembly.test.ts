@@ -48,6 +48,7 @@ describe("assembly", () => {
         delete payload.ignoreDnt;
         if (!features.includes("lifecycle")) delete payload.window;
         if (!features.includes("vitals")) delete payload.vitals;
+        if (!features.includes("notFound")) delete payload.notFound;
         if (!features.includes("debug")) delete payload.features;
         const code = assembleTracker(TRACKER_FRAGMENTS, features, site);
         expect(code, `${features} (ignoreDnt=${ignoreDnt})`).toBe(

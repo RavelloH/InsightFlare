@@ -1,3 +1,5 @@
+import { brotliCompressSync, gzipSync } from "node:zlib";
+
 import { expect, test } from "@playwright/test";
 
 import { apiRequest } from "../support/api";
@@ -241,6 +243,104 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         ).status,
       );
       await signIn(page, "plugin-e2e-owner", password);
+
+      // Use the same site and route before and after enabling the optional
+      // 404 fragment so the script delta is measured on real Worker responses.
+      async function browser404(enabled: boolean) {
+        const context = await browser.newContext();
+        try {
+          const tab = await context.newPage();
+          const origin404 = new URL(x.testSiteURL + "/");
+          origin404.searchParams.set("siteId", siteA);
+          origin404.searchParams.set("privateFixture", "must-not-send-in-404");
+          const script = tab.waitForResponse((r) =>
+            r.url().startsWith(origin + "/script.js?"),
+          );
+          let admitted404: string | null = null;
+          if (enabled) {
+            tab.on("response", (r) => {
+              const data = r.request().postData();
+              if (
+                r.url() === origin + "/submit" &&
+                data?.includes('"#404"') &&
+                r.status() === 204
+              ) {
+                admitted404 = data;
+              }
+            });
+          }
+          await tab.goto(origin404.href);
+          const bytes = await (await script).body();
+          const code = bytes.toString("utf8");
+          expect(code.includes('"#404"')).toBe(enabled);
+          expect(code.includes("reportNotFound")).toBe(enabled);
+          await tab.waitForFunction(
+            () =>
+              typeof Reflect.get(window, "insightflare")?.track === "function",
+          );
+          if (enabled) {
+            await expect.poll(() => admitted404).not.toBeNull();
+            const batch = JSON.parse(admitted404!);
+            const observation = batch.records.find(
+              (r: { name?: string }) => r.name === "#404",
+            );
+            expect(observation.context).toEqual({
+              hostname: origin404.hostname,
+              pathname: origin404.pathname,
+            });
+            expect(observation.properties).toEqual({
+              status: 404,
+              detection: "configured_path",
+            });
+            expect(
+              await tab.evaluate(() =>
+                Reflect.get(window, "insightflare").reportNotFound(),
+              ),
+            ).toBe(false);
+          }
+          return {
+            raw: bytes.length,
+            gzip: gzipSync(bytes).length,
+            brotli: brotliCompressSync(bytes).length,
+          };
+        } finally {
+          await context.close();
+        }
+      }
+      const off404 = await browser404(false);
+      const browserRoute = new URL(x.testSiteURL + "/").pathname;
+      expect(
+        (
+          await apiRequest(page, "POST", endpoint, {
+            siteId: siteA,
+            config: {
+              trackerFeatures: {
+                visitor: true,
+                hints: true,
+                pageview: true,
+                spa: true,
+                lifecycle: true,
+                click: true,
+                form: true,
+                debug: true,
+                deferred: false,
+                queue: false,
+                notFound: { configuredPaths: [browserRoute] },
+              },
+            },
+          })
+        ).status,
+      ).toBe(200);
+      const on404 = await browser404(true);
+      expect(on404.raw).toBeGreaterThan(off404.raw);
+      console.log(
+        "[SDK 404 script bytes]",
+        JSON.stringify({ off: off404, on: on404 }),
+      );
+      await expect
+        .poll(() => read(siteA, "system:#404"))
+        .toEqual([expect.objectContaining({ measures: { count: 1 } })]);
+      expect(await read(siteB, "system:#404")).toEqual([]);
 
       const siteURL = origin + "/en/app/plugin-e2e-owner/plugin-e2e-a/settings";
       await page.goto(siteURL);

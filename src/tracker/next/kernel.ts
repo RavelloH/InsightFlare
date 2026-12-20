@@ -236,10 +236,15 @@ let hooking = false;
 
 /** Build one immutable record, apply hooks once, then route it. The deep
  * copy also takes page data (and runs its getters) inside this generation. */
-function capture(fields: Facts, visit = S.visit_, at = Date.now()) {
+export function capture(
+  fields: Facts,
+  visit = S.visit_,
+  at = Date.now(),
+  projection?: { context: CollectContextV1; permitted: () => boolean },
+) {
   // Live consent is reread before any page data or developer hook is touched.
   syncMode();
-  if (hooking || !allowed()) return;
+  if (hooking || !allowed() || (projection && !projection.permitted())) return;
   const epoch = S.epoch_;
   hooking = true;
   try {
@@ -247,19 +252,23 @@ function capture(fields: Facts, visit = S.visit_, at = Date.now()) {
       ...fields,
       recordId: uuid(),
       occurredAt: at,
-      context: context(visit),
+      context: projection?.context ?? context(visit),
     } as CaptureRecord);
     const hook = options().beforeSend;
     if (hook) {
       // The hook edits a copy; only page-owned content is taken back.
       const result = hook(clone(record));
       if (!result) return void syncMode();
-      record.context.pathname = cleanPath(result.context.pathname);
-      record.context.title = result.context.title?.slice(0, 1024);
-      if (record.kind == "event")
-        record.properties = clone((result as typeof record).properties);
+      // Strict browser observations grant veto only, not mutation of their
+      // privacy projection or the server-owned system event schema.
+      if (!projection) {
+        record.context.pathname = cleanPath(result.context.pathname);
+        record.context.title = result.context.title?.slice(0, 1024);
+        if (record.kind == "event")
+          record.properties = clone((result as typeof record).properties);
+      }
     }
-    if (!admits(epoch)) return;
+    if (!admits(epoch) || (projection && !projection.permitted())) return;
     S.log_?.(record.kind);
     (S.mode_ == "active" ? S.deliver_ : S.defer_!)(record);
     return record;

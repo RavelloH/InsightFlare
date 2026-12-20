@@ -88,7 +88,7 @@ describe("tracker feature settings", () => {
     }
   });
 
-  it("preserves optional site plugin settings for old editors and does not ship unimplemented 404 config", () => {
+  it("preserves site plugin settings for old editors and only ships safe 404 paths", () => {
     const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
     const existing = normalizeSiteTrackingConfig({
       siteId: "one",

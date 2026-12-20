@@ -51,6 +51,9 @@ import {
 } from "@/tracker/next/config";
 import { TRACKER_PLUGIN_BYTES } from "@/tracker/next/plugin-sizes.generated";
 
+// The 404 fragment is under browser acceptance and is not shown as a card yet.
+type PluginCardFeature = Exclude<TrackerFeature, "notFound">;
+
 const pluginIcons = {
   visitor: RiFingerprintLine,
   hints: RiWindowLine,
@@ -64,14 +67,14 @@ const pluginIcons = {
   debug: RiBugLine,
   deferred: RiTimeLine,
   queue: RiStackLine,
-} satisfies Record<TrackerFeature, typeof RiBugLine>;
+} satisfies Record<PluginCardFeature, typeof RiBugLine>;
 
 const pluginGroups = {
   collection: ["visitor", "hints", "pageview", "spa"],
   events: ["lifecycle", "click", "form", "outbound"],
   performance: ["vitals", "debug"],
   advanced: ["deferred", "queue"],
-} as const satisfies Record<string, readonly TrackerFeature[]>;
+} as const satisfies Record<string, readonly PluginCardFeature[]>;
 
 const pluginUsage = {
   visitor: "automatic",
@@ -86,11 +89,11 @@ const pluginUsage = {
   debug: "onDemand",
   deferred: "consent",
   queue: "delivery",
-} as const satisfies Record<TrackerFeature, string>;
+} as const satisfies Record<PluginCardFeature, string>;
 
 const pluginExamples: Partial<
   Record<
-    TrackerFeature,
+    PluginCardFeature,
     {
       source: string;
       language: HighlightedCodeLanguage;
@@ -123,17 +126,17 @@ const pluginCategory = Object.fromEntries(
   Object.entries(pluginGroups).flatMap(([group, features]) =>
     features.map((feature) => [feature, group]),
   ),
-) as Record<TrackerFeature, keyof typeof pluginGroups>;
+) as Record<PluginCardFeature, keyof typeof pluginGroups>;
 
 type DeliveryField = keyof typeof DEFAULT_DEFERRED | keyof typeof DEFAULT_QUEUE;
 type Status = "pendingEnable" | "pendingDisable" | "modified" | "invalid";
 type PluginsCopy = {
-  labels: Record<TrackerFeature, string>;
-  descriptions: Record<TrackerFeature, string>;
+  labels: Record<PluginCardFeature, string>;
+  descriptions: Record<PluginCardFeature, string>;
   groups: Record<keyof typeof pluginGroups, string>;
   status: Record<Status | "privacyBlocked", string>;
   fields: Record<DeliveryField, string>;
-  usage: Record<(typeof pluginUsage)[TrackerFeature], string>;
+  usage: Record<(typeof pluginUsage)[PluginCardFeature], string>;
   metadata: {
     size: string;
     category: string;
@@ -152,7 +155,7 @@ type PluginsCopy = {
     runtimeHint: string;
   };
   details: Record<
-    TrackerFeature,
+    PluginCardFeature,
     { behavior: string; impact: string; usage: string }
   >;
   sizeHint: string;
@@ -184,7 +187,7 @@ function TrackerPluginCard({
   onExpand,
   children,
 }: {
-  feature: TrackerFeature;
+  feature: PluginCardFeature;
   copy: PluginsCopy;
   enabled: boolean;
   previousEnabled: boolean;
@@ -398,7 +401,7 @@ function PluginDocumentation({
   feature,
   copy,
 }: {
-  feature: TrackerFeature;
+  feature: PluginCardFeature;
   copy: PluginsCopy;
 }) {
   const details = copy.details[feature];
@@ -491,11 +494,10 @@ export function TrackerPlugins({
   const deferredDraft = useRef<typeof value.deferred>(false);
   const queueDraft = useRef<typeof value.queue>(false);
   const positiveSampleRate = useRef(100);
-  const [expandedFeature, setExpandedFeature] = useState<TrackerFeature | null>(
-    null,
-  );
+  const [expandedFeature, setExpandedFeature] =
+    useState<PluginCardFeature | null>(null);
 
-  function pluginValue(feature: TrackerFeature, persisted: boolean) {
+  function pluginValue(feature: PluginCardFeature, persisted: boolean) {
     if (feature === "outbound") return persisted ? savedOutbound : outbound;
     if (feature === "vitals") return persisted ? savedSampleRate : sampleRate;
     return (persisted ? saved : value)[feature];
@@ -513,7 +515,7 @@ export function TrackerPlugins({
   ).length;
   const valid = isTrackerFeatureSettings(value);
 
-  function renderPlugin(feature: TrackerFeature) {
+  function renderPlugin(feature: PluginCardFeature) {
     const current = pluginValue(feature, false);
     const previous = pluginValue(feature, true);
     const enabled = Boolean(current);
