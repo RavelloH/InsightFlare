@@ -225,6 +225,8 @@ function runDemoExplore(
       f: VisitExploreParams["dimensions"][number]["field"]["field"],
     ) => {
       switch (f) {
+        case "site":
+          return siteId;
         case "os":
           return v.osVersion;
         case "visitedAt": {

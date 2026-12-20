@@ -103,6 +103,9 @@ export function visitExploreProjectionDenied(
     ),
   ];
   return fields.some((f) => {
+    // A site key is query-subject metadata, not a Visit DSL field.
+    // Keep it off the public-share surface.
+    if (f.field === "site") return context.policy.audience === "public-share";
     const filterId = visitFilterIds[f.field];
     return filterId !== null && !context.policy.allowedFilters.has(filterId);
   })

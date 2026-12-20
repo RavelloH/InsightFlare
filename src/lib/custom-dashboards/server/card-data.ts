@@ -1447,6 +1447,11 @@ export interface CanvasCardReadOptions {
   readonly authorize: (
     intent: CanvasQueryIntent,
   ) => Promise<readonly unknown[] | null>;
+  /** Private host preflight: prove the whole explicit set before the legacy
+   * fixed provider fans out, not one member after another has read facts. */
+  readonly authorizeSiteSet?: (
+    siteIds: readonly string[],
+  ) => Promise<readonly unknown[] | null>;
   readonly executeFixed: (
     input: DashboardQueryInput,
     signal: AbortSignal,
@@ -1493,6 +1498,7 @@ export interface CanvasCardRead {
 type CanvasExecute = <T>(
   intent: CanvasQueryIntent,
   execute: (signal: AbortSignal) => Promise<T>,
+  sourceAuthority?: readonly unknown[],
 ) => Promise<T>;
 
 function comparisonMode(config: DashboardConfigV2, query: DashboardQueryV2) {
@@ -1928,12 +1934,25 @@ async function fixedCanvasQuery(
       },
     },
   };
+  const sourceAuthority =
+    query.source.type === "sites" && options.authorizeSiteSet
+      ? await options.authorizeSiteSet(query.source.siteIds)
+      : undefined;
+  options.signal?.throwIfAborted();
+  if (sourceAuthority === null)
+    return {
+      status: "error",
+      queryId: query.id,
+      code: "capability-denied",
+    };
   const read = await readDashboardCardData(
     provider,
     card,
     (input) =>
-      run({ kind: "fixed", input }, (signal) =>
-        options.executeFixed(input, signal),
+      run(
+        { kind: "fixed", input },
+        (signal) => options.executeFixed(input, signal),
+        sourceAuthority,
       ),
     options.timeRange,
     options.nowMs,
@@ -2007,11 +2026,15 @@ export async function readCanvasCardData(
   const run: CanvasExecute = async <T>(
     intent: CanvasQueryIntent,
     execute: (signal: AbortSignal) => Promise<T>,
+    sourceAuthority?: readonly unknown[],
   ) => {
     options.signal?.throwIfAborted();
-    const authority = await options.authorize(intent);
+    const intentAuthority = await options.authorize(intent);
     options.signal?.throwIfAborted();
-    if (!authority?.length) throw new Error("capability-denied");
+    if (!intentAuthority?.length) throw new Error("capability-denied");
+    const authority = sourceAuthority
+      ? [sourceAuthority, intentAuthority]
+      : intentAuthority;
     const operation =
       intent.kind === "fixed"
         ? ["fixed", intent.input, options.nowMs]

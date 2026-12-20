@@ -226,6 +226,26 @@ describe("bounded Explore statistics", () => {
     );
   });
 
+  it("allows stable site keys on authorized Visit Explore, not public shares", () => {
+    const query = ExploreVisitParamsSchema.parse({
+      source: "visit",
+      measures: [{ id: "views", operation: "metric", metric: "views" }],
+      dimensions: [{ id: "site", field: { kind: "visit", field: "site" } }],
+    });
+    expect(
+      exploreProjectionDenied(
+        siteQueryContext("s", "private-dashboard"),
+        query,
+      ),
+    ).toBe(null);
+    expect(
+      exploreProjectionDenied(siteQueryContext("s", "api-v1"), query),
+    ).toBe(null);
+    expect(
+      exploreProjectionDenied(siteQueryContext("s", "public-share"), query),
+    ).toBe("visit.context");
+  });
+
   it("picks round auto edges that cover every value within the bin budget", () => {
     const hundred = Array.from({ length: 100 }, (_, i) => i + 1);
     expect(autoExploreEdges(hundred, 10)).toEqual([

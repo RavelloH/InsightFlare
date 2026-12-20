@@ -3257,6 +3257,7 @@ paths:
                                                                     - os
                                                                     - deviceType
                                                                     - visitedAt
+                                                                    - site
                                                               required:
                                                                 - kind
                                                                 - field
@@ -3574,6 +3575,7 @@ paths:
                                                                 - os
                                                                 - deviceType
                                                                 - visitedAt
+                                                                - site
                                                           required:
                                                             - kind
                                                             - field
@@ -6499,6 +6501,7 @@ paths:
                                                               - os
                                                               - deviceType
                                                               - visitedAt
+                                                              - site
                                                         required:
                                                           - kind
                                                           - field
@@ -6816,6 +6819,7 @@ paths:
                                                           - os
                                                           - deviceType
                                                           - visitedAt
+                                                          - site
                                                     required:
                                                       - kind
                                                       - field
@@ -28686,6 +28690,7 @@ paths:
                                       - os
                                       - deviceType
                                       - visitedAt
+                                      - site
                                 required:
                                   - kind
                                   - field
@@ -29003,6 +29008,7 @@ paths:
                                   - os
                                   - deviceType
                                   - visitedAt
+                                  - site
                             required:
                               - kind
                               - field
@@ -29673,6 +29679,7 @@ paths:
                                         - os
                                         - deviceType
                                         - visitedAt
+                                        - site
                                   required:
                                     - kind
                                     - field

@@ -9,10 +9,17 @@ import {
   type SqliteD1Trace,
 } from "@/lib/db/__tests__/sqlite-d1";
 import { createD1SiteQueryRuntime } from "@/lib/edge/analytics/composition/d1/create-site-runtime";
+import { createD1TeamQueryRuntime } from "@/lib/edge/analytics/composition/d1/create-team-runtime";
 import {
   createQueryTime,
+  prepareScopedQuery,
   siteQueryContext,
+  teamQueryContext,
 } from "@/lib/edge/analytics/contract";
+import type {
+  ExploreRow,
+  VisitExploreQuery,
+} from "@/lib/edge/analytics/contract/operations/explore";
 import { VISIT_SOURCE_COLUMNS } from "@/lib/edge/analytics/providers/d1/internal/core-sources";
 import {
   queryLatestSiteActivity,
@@ -22,9 +29,12 @@ import {
   queryTeamDimensionFromD1,
   queryTeamLatestActivityFromD1,
   queryTeamOverviewFromD1,
+  queryTeamSitesPageFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/team";
+import { queryAuthorizedVisitExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 import { readTeamBreakdown } from "@/lib/edge/analytics/providers/d1/operations/team-breakdown";
 import type { Env } from "@/lib/edge/types";
+import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
 
 const filters = { version: 1 as const, root: null };
 const window = {
@@ -165,7 +175,10 @@ function crossSiteFixture() {
     db,
     ids,
     trace,
-    env: { DB: createSqliteD1Database(db, trace) } as Env,
+    env: {
+      DB: createSqliteD1Database(db, trace),
+      MAIN_SECRET: "vitest-team-visit-fixture-not-a-real-secret",
+    } as Env,
   };
 }
 
@@ -234,6 +247,295 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
       expect(f.trace.bindings.map((args) => args.length)).toEqual(binds);
       expect(f.trace.preparedSql).toHaveLength(binds.length);
     }
+  });
+
+  const time = createQueryTime(
+    from,
+    twoDays.endExclusiveMs,
+    "UTC",
+    twoDays.nowMs,
+  );
+  function teamVisit(
+    siteIds: readonly string[],
+    overrides: Partial<VisitExploreQuery> = {},
+  ) {
+    return prepareScopedQuery("explore", {
+      source: "visit",
+      grain: "visit",
+      context: teamQueryContext("team", "private-dashboard", siteIds),
+      time,
+      authorizationFingerprint: "fixture-team-access",
+      dimensions: [{ id: "path", field: { kind: "visit", field: "pathname" } }],
+      measures: [{ id: "pv", operation: "metric", metric: "views" }],
+      sort: { id: "pv", direction: "desc" },
+      ...overrides,
+    } satisfies VisitExploreQuery);
+  }
+
+  it("executes the bounded Visit slice from the canonical team runtime", async () => {
+    const runtime = createD1TeamQueryRuntime({ env: f.env });
+    const input = teamVisit(f.ids, { page: { limit: 1 } });
+    const result = await runtime.execute("explore", input);
+    expect(result).toMatchObject({
+      ok: true,
+      data: {
+        source: "visit",
+        rows: [
+          {
+            dimensions: { path: { kind: "value", value: "/x" } },
+            measures: { pv: 18 },
+          },
+        ],
+      },
+    });
+
+    f.trace.preparedSql.length = 0;
+    const unsupported = await runtime.execute("explore", {
+      context: input.context,
+      time: input.time,
+      source: "event",
+      grain: "event",
+      measures: [{ id: "events", operation: "count", entity: "event" }],
+      dimensions: [],
+    });
+    expect(unsupported).toMatchObject({
+      ok: false,
+      error: { kind: "unsupported-operation", operation: "explore" },
+    });
+    expect(f.trace.preparedSql).toHaveLength(0);
+  });
+
+  it("ranks by globally merged Visit counts before making a cursor and binds it to the allowed set", async () => {
+    const input = teamVisit(f.ids, { page: { limit: 1 } });
+    const first = await queryAuthorizedVisitExploreFromD1(f.env, input, {});
+    expect(first.value).toMatchObject({
+      rows: [
+        {
+          dimensions: { path: { kind: "value", value: "/x" } },
+          measures: { pv: 18 },
+        },
+      ],
+      pagination: { hasMore: true, returned: 1 },
+    });
+    const cursor = first.value.pagination.nextCursor;
+    expect(cursor).toEqual(expect.any(String));
+    const second = await queryAuthorizedVisitExploreFromD1(
+      f.env,
+      teamVisit([...f.ids, f.ids[0]!].reverse(), {
+        page: { limit: 1, cursor },
+      }),
+      {},
+    );
+    expect(second.value).toMatchObject({
+      rows: [
+        {
+          dimensions: { path: { kind: "value", value: "/a" } },
+          measures: { pv: 10 },
+        },
+      ],
+      pagination: { hasMore: true, returned: 1 },
+    });
+    f.trace.preparedSql.length = 0;
+    await expect(
+      queryAuthorizedVisitExploreFromD1(
+        f.env,
+        teamVisit(f.ids.slice(0, -1), { page: { limit: 1, cursor } }),
+        {},
+      ),
+    ).rejects.toMatchObject({ cursorKind: "visit-explore" });
+    expect(f.trace.preparedSql).toHaveLength(0);
+  });
+
+  it("uses physical set reads within the real D1 bind boundaries instead of one Explore per site", async () => {
+    for (const [size, expectedBindings] of [
+      [97, [99, 99]],
+      [98, [100, 100]],
+      [99, [100, 100, 3, 3]],
+    ] as const) {
+      const selected = [...f.ids.slice(0, size - 1), "site-99"];
+      f.trace.preparedSql.length = 0;
+      f.trace.bindings.length = 0;
+      const { value } = await queryAuthorizedVisitExploreFromD1(
+        f.env,
+        teamVisit(selected),
+        {},
+      );
+      expect(
+        value.rows.map((row) => [row.dimensions.path, row.measures.pv]),
+      ).toEqual([
+        [{ kind: "value", value: "/x" }, 18],
+        [{ kind: "value", value: "/a" }, 10],
+        [{ kind: "value", value: "/b" }, 10],
+      ]);
+      expect(f.trace.bindings.map((args) => args.length)).toEqual(
+        expectedBindings,
+      );
+      expect(f.trace.preparedSql).toHaveLength(expectedBindings.length);
+    }
+  });
+
+  it("uses stable site IDs in grouped/compared rows and reuses the existing scoped Visit qualification", async () => {
+    const selected = ["site-1", "site-99"];
+    const dimensions = [
+      { id: "project", field: { kind: "visit", field: "site" } },
+    ] as const;
+    const input = teamVisit(selected, {
+      dimensions,
+      comparison: {
+        referenceTime: createQueryTime(
+          from + day,
+          twoDays.endExclusiveMs,
+          "UTC",
+          twoDays.nowMs,
+        ),
+      },
+      time: createQueryTime(from, from + day, "UTC", twoDays.nowMs),
+      filters: parseFilterDsl('page.path eq "/x"', analyticsFilterRegistry),
+      scopePreference: "event",
+    });
+    const idsAndVisits = (rows: readonly ExploreRow[]) =>
+      rows.map((row) => [row.dimensions.project, row.measures.pv]);
+    const expected = [
+      [{ kind: "value", value: "site-99" }, 9],
+      [{ kind: "value", value: "site-1" }, 5],
+    ];
+    f.trace.preparedSql.length = 0;
+    const result = await queryAuthorizedVisitExploreFromD1(f.env, input, {});
+    expect(idsAndVisits(result.value.rows)).toEqual(expected);
+    expect(idsAndVisits(result.value.comparison!.rows)).toEqual([
+      [{ kind: "value", value: "site-1" }, 4],
+    ]);
+    expect(
+      f.trace.preparedSql.some((sql) => /FROM events\s+WHERE/.test(sql)),
+    ).toBe(false);
+
+    const previous = result.value.rows.map((row) => row.key);
+    f.db.exec("UPDATE sites SET name = 'Renamed' WHERE id = 'site-1'");
+    try {
+      const renamed = await queryAuthorizedVisitExploreFromD1(f.env, input, {});
+      expect(renamed.value.rows.map((row) => row.key)).toEqual(previous);
+      expect(idsAndVisits(renamed.value.rows)).toEqual(expected);
+    } finally {
+      f.db.exec("UPDATE sites SET name = 'Same label' WHERE id = 'site-1'");
+    }
+
+    for (const [scopePreference, count] of [
+      ["event", 10],
+      ["session", 19],
+      ["visitor", 19],
+    ] as const) {
+      const filtered = await queryAuthorizedVisitExploreFromD1(
+        f.env,
+        teamVisit(f.ids, {
+          dimensions,
+          scopePreference,
+          filters: parseFilterDsl('page.path eq "/a"', analyticsFilterRegistry),
+        }),
+        {},
+      );
+      // The second site reuses the exact same local session and visitor IDs,
+      // yet may never borrow membership from the matching first site.
+      expect(idsAndVisits(filtered.value.rows)).toEqual([
+        [{ kind: "value", value: "site-1" }, count],
+      ]);
+    }
+  });
+
+  it("rejects unsupported team Visit aggregates and returns typed empty for an empty authorized team", async () => {
+    f.trace.preparedSql.length = 0;
+    const empty = await queryAuthorizedVisitExploreFromD1(
+      f.env,
+      teamVisit([]),
+      {},
+    );
+    expect(empty.value).toMatchObject({
+      columns: [{ id: "path" }, { id: "pv" }],
+      rows: [],
+      pagination: { returned: 0, hasMore: false },
+    });
+    const historical = await queryAuthorizedVisitExploreFromD1(
+      f.env,
+      teamVisit([], {
+        filters: parseFilterDsl("count(PAGE) eq 1", analyticsFilterRegistry),
+        scopePreference: "session",
+        comparison: {
+          referenceTime: createQueryTime(
+            from - day,
+            from,
+            "UTC",
+            twoDays.nowMs,
+          ),
+        },
+      }),
+      {},
+    );
+    expect(historical.value).toMatchObject({
+      columns: [{ id: "path" }, { id: "pv" }],
+      rows: [],
+      comparison: { rows: [] },
+    });
+    await expect(
+      queryAuthorizedVisitExploreFromD1(
+        f.env,
+        teamVisit(f.ids, {
+          measures: [{ id: "pv", operation: "metric", metric: "sessions" }],
+        }),
+        {},
+      ),
+    ).rejects.toMatchObject({
+      domainError: {
+        kind: "invalid-input",
+        issues: [
+          { path: "measures.0", code: "unsupported_cross_site_visit_measure" },
+        ],
+      },
+    });
+    await expect(
+      queryAuthorizedVisitExploreFromD1(
+        f.env,
+        teamVisit(f.ids, {
+          context: siteQueryContext("site-1", "private-dashboard"),
+        }),
+        {},
+      ),
+    ).rejects.toMatchObject({
+      domainError: { kind: "capability-denied", capability: "explore" },
+    });
+    expect(f.trace.preparedSql).toHaveLength(0);
+  });
+
+  it("paginates the exact authorized Team Sites snapshot across and beyond the D1 binding limit", async () => {
+    const readAll = async (ids?: readonly string[]) => {
+      const result: string[] = [];
+      let cursor: { createdAt: number; id: string } | null = null;
+      do {
+        const page = await queryTeamSitesPageFromD1(
+          f.env,
+          "team",
+          17,
+          cursor,
+          ids,
+        );
+        result.push(...page.rows.map((row) => row.id));
+        cursor = page.nextCursor;
+      } while (cursor);
+      return result;
+    };
+    const unfiltered = await readAll();
+    expect(unfiltered).toHaveLength(99);
+    f.trace.bindings.length = 0;
+    expect(await readAll(f.ids)).toEqual(unfiltered);
+    expect(f.trace.bindings.map((args) => args.length)).toEqual([
+      3, 6, 6, 6, 6, 6,
+    ]);
+
+    const bounded = f.ids.filter((id) => id !== "site-45");
+    expect(await readAll(bounded)).toEqual(
+      unfiltered.filter((id) => id !== "site-45"),
+    );
+    f.trace.preparedSql.length = 0;
+    expect(await readAll([])).toEqual([]);
+    expect(f.trace.preparedSql).toHaveLength(0);
   });
 
   it("distinguishes site-local visitors and valid duration samples from daily UV and unweighted means", async () => {

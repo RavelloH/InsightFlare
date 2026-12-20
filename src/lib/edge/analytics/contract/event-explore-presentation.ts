@@ -155,7 +155,7 @@ export function visitExploreColumns(
       role: "dimension",
       field,
       valueType: field.field === "visitedAt" ? "integer" : "string",
-      nullable: field.field !== "visitedAt",
+      nullable: field.field !== "visitedAt" && field.field !== "site",
       unit: field.field === "visitedAt" ? "epoch-ms" : null,
     })),
     ...input.measures.map((m): ExploreColumn => {

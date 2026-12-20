@@ -4614,7 +4614,8 @@
                                                                       "browser",
                                                                       "os",
                                                                       "deviceType",
-                                                                      "visitedAt"
+                                                                      "visitedAt",
+                                                                      "site"
                                                                     ]
                                                                   }
                                                                 },
@@ -5054,7 +5055,8 @@
                                                                   "browser",
                                                                   "os",
                                                                   "deviceType",
-                                                                  "visitedAt"
+                                                                  "visitedAt",
+                                                                  "site"
                                                                 ]
                                                               }
                                                             },
@@ -9014,7 +9016,8 @@
                                                                 "browser",
                                                                 "os",
                                                                 "deviceType",
-                                                                "visitedAt"
+                                                                "visitedAt",
+                                                                "site"
                                                               ]
                                                             }
                                                           },
@@ -9454,7 +9457,8 @@
                                                             "browser",
                                                             "os",
                                                             "deviceType",
-                                                            "visitedAt"
+                                                            "visitedAt",
+                                                            "site"
                                                           ]
                                                         }
                                                       },
@@ -39950,7 +39954,8 @@
                                         "browser",
                                         "os",
                                         "deviceType",
-                                        "visitedAt"
+                                        "visitedAt",
+                                        "site"
                                       ]
                                     }
                                   },
@@ -40390,7 +40395,8 @@
                                     "browser",
                                     "os",
                                     "deviceType",
-                                    "visitedAt"
+                                    "visitedAt",
+                                    "site"
                                   ]
                                 }
                               },
@@ -41341,7 +41347,8 @@
                                           "browser",
                                           "os",
                                           "deviceType",
-                                          "visitedAt"
+                                          "visitedAt",
+                                          "site"
                                         ]
                                       }
                                     },

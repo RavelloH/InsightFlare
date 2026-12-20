@@ -14,15 +14,26 @@ import { resolveTeamDashboardScope } from "@/lib/edge/analytics/composition/ssr-
 import {
   type AnalyticsResult,
   createQueryTime,
+  queryPolicyForAudience,
+  type SiteId,
   siteQueryContext,
+  type TeamId,
   teamQueryContext,
 } from "@/lib/edge/analytics/contract";
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import { previousComparableRange } from "@/lib/edge/analytics/contract/helpers";
+import {
+  createSemanticSubjectDomain,
+  semanticSubjectAuthorizationKey,
+} from "@/lib/edge/analytics/engine/semantic/subject";
 import { assertSitesBelongToTeam } from "@/lib/edge/auth/member-site-access";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
 import { resolvePrivateSiteForSession } from "@/lib/edge/auth/site-access";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
+import {
+  enableRequestReadCache,
+  memoizeRequestRead,
+} from "@/lib/edge/runtime/request-read-cache";
 import type { Env } from "@/lib/edge/types";
 
 import { canvasExploreExecutor } from "./canvas-host";
@@ -64,42 +75,11 @@ export function readPrivateCanvasCardData(
 ) {
   const { session, dashboardTeamId, card, config, timeRange } = input;
   const nowMs = input.nowMs ?? appNow();
-  const siteAccess = new Map<string, ReturnType<typeof authorizeSite>>();
-  const teamAccess = new Map<
-    string,
-    ReturnType<typeof resolveTeamDashboardScope>
-  >();
-
-  async function authorizeSite(siteId: string) {
-    const url = new URL(request.url);
-    url.searchParams.set("siteId", siteId);
-    const site = await resolvePrivateSiteForSession(request, env, url, session);
-    if (site instanceof Response || site.id !== siteId) return null;
-    if (
-      dashboardTeamId &&
-      !(await assertSitesBelongToTeam(env, dashboardTeamId, [siteId]))
-    )
-      return null;
-    return site;
-  }
-
-  function readSite(siteId: string) {
-    let value = siteAccess.get(siteId);
-    if (!value) {
-      value = authorizeSite(siteId);
-      siteAccess.set(siteId, value);
-    }
-    return value;
-  }
-  function readTeam(teamId: string) {
-    let value = teamAccess.get(teamId);
-    if (!value) {
-      value = resolveTeamDashboardScope({ request, env, session, teamId });
-      teamAccess.set(teamId, value);
-    }
-    return value;
-  }
-
+  // Sibling cards and their reference reads must use the same actual site
+  // membership. This cache is enabled only on the authenticated request.
+  enableRequestReadCache(request);
+  const audience = "private-dashboard";
+  const policy = queryPolicyForAudience(audience);
   const authority = [
     "private-canvas-v1",
     session.userId,
@@ -107,38 +87,123 @@ export function readPrivateCanvasCardData(
     session.systemRole,
     dashboardTeamId,
   ];
+  const memo = <T>(key: readonly unknown[], read: () => Promise<T>) =>
+    memoizeRequestRead(request, JSON.stringify([...authority, ...key]), read);
+  const dashboardTenant = dashboardTeamId as TeamId | null;
+
+  function readSite(siteId: string) {
+    return memo(["site", siteId], async () => {
+      const url = new URL(request.url);
+      url.searchParams.set("siteId", siteId);
+      const site = await resolvePrivateSiteForSession(
+        request,
+        env,
+        url,
+        session,
+      );
+      if (site instanceof Response || site.id !== siteId) return null;
+      if (
+        dashboardTeamId &&
+        !(await assertSitesBelongToTeam(env, dashboardTeamId, [siteId]))
+      )
+        return null;
+      return {
+        id: site.id,
+        canManage: site.canManage ?? false,
+      };
+    });
+  }
+
+  function readTeam(teamId: string) {
+    return memo(["team", teamId], async () => {
+      if (dashboardTeamId !== null && dashboardTeamId !== teamId) return null;
+      const scope = await resolveTeamDashboardScope({
+        request,
+        env,
+        session,
+        teamId,
+      });
+      if (scope instanceof Response || scope.teamId !== teamId) return null;
+      const { allowedSiteIds } = scope;
+      const actualSiteIds =
+        allowedSiteIds?.length === 0
+          ? []
+          : await createEdgeTeamAnalyticsRuntime({
+              env,
+              teamId,
+              allowedSiteIds,
+            }).readAuthorizedSiteIds();
+      const subject = createSemanticSubjectDomain({
+        origin: "team",
+        teamId: teamId as TeamId,
+        siteIds: actualSiteIds as readonly SiteId[],
+      });
+      return {
+        teamId,
+        subject,
+        identity: semanticSubjectAuthorizationKey(subject, policy, [
+          ...authority,
+          allowedSiteIds === undefined ? "whole-team" : "restricted-team",
+        ]),
+      };
+    });
+  }
+
+  function siteAuthority(
+    site: NonNullable<Awaited<ReturnType<typeof readSite>>>,
+  ) {
+    const subject = createSemanticSubjectDomain({
+      origin: "site",
+      siteIds: [site.id as SiteId],
+      ...(dashboardTenant ? { teamId: dashboardTenant } : {}),
+    });
+    return semanticSubjectAuthorizationKey(subject, policy, [
+      ...authority,
+      site.canManage,
+    ]);
+  }
+
+  const authorizeSiteSet: CanvasCardReadOptions["authorizeSiteSet"] = (
+    siteIds,
+  ) => {
+    const subject = createSemanticSubjectDomain({
+      origin: "sites",
+      siteIds: siteIds as readonly SiteId[],
+      ...(dashboardTenant ? { teamId: dashboardTenant } : {}),
+    });
+    return memo(["sites", subject.siteIds], async () => {
+      const permissions = [];
+      for (const siteId of subject.siteIds) {
+        request.signal.throwIfAborted();
+        const site = await readSite(siteId);
+        if (!site) return null;
+        permissions.push([site.id, site.canManage] as const);
+      }
+      return semanticSubjectAuthorizationKey(subject, policy, [
+        ...authority,
+        permissions,
+      ]);
+    });
+  };
+
   const authorize: CanvasCardReadOptions["authorize"] = async (intent) => {
     if (intent.kind === "explore" || intent.input.subject.type === "site") {
       const siteId =
         intent.kind === "explore" ? intent.siteId : intent.input.subject.id;
       const site = await readSite(siteId);
-      return site
-        ? [...authority, "site", siteId, site.canManage ?? false]
-        : null;
+      return site ? siteAuthority(site) : null;
     }
-    const teamId = intent.input.subject.id;
-    if (dashboardTeamId !== null && dashboardTeamId !== teamId) return null;
     // Only legacy team-level traffic reports are valid fixed team sources.
     if (!["overview", "timeseries", "team_sites"].includes(intent.input.type))
       return null;
-    const team = await readTeam(teamId);
-    return team instanceof Response
-      ? null
-      : [
-          ...authority,
-          "team",
-          teamId,
-          team.allowedSiteIds === undefined
-            ? null
-            : [...team.allowedSiteIds].sort(),
-        ];
+    return (await readTeam(intent.input.subject.id))?.identity ?? null;
   };
   const executeExplore = canvasExploreExecutor(async (siteId) => {
     const site = await readSite(siteId);
     return site
       ? {
-          context: siteQueryContext(site.id, "private-dashboard"),
-          identity: [...authority, "site", site.id, site.canManage ?? false],
+          context: siteQueryContext(site.id, audience),
+          identity: [...authority, "site", site.id, site.canManage],
           executor: createEdgeSiteAnalyticsRuntime({ env, siteId: site.id }),
           secrets: env,
         }
@@ -150,8 +215,7 @@ export function readPrivateCanvasCardData(
       query.subject.type === "site" ? await readSite(query.subject.id) : null;
     const team =
       query.subject.type === "team" ? await readTeam(query.subject.id) : null;
-    if ((!site && !team) || team instanceof Response)
-      throw new Error("capability-denied");
+    if (!site && !team) throw new Error("capability-denied");
     const time = createQueryTime(
       Date.parse(query.timeRange.from),
       Date.parse(query.timeRange.to),
@@ -164,25 +228,21 @@ export function readPrivateCanvasCardData(
     const params = query.params ?? {};
     const execution = { signal, capturedAtMs: nowMs };
     if (team) {
-      if (dashboardTeamId !== null && dashboardTeamId !== team.teamId)
-        throw new Error("capability-denied");
-      const context = teamQueryContext(
-        team.teamId,
-        "private-dashboard",
-        team.allowedSiteIds,
-      );
+      const { teamId } = team;
+      const allowedSiteIds = team.subject.siteIds;
+      const context = teamQueryContext(teamId, audience, allowedSiteIds);
       const runtime = createEdgeTeamAnalyticsRuntime({
         env,
-        teamId: team.teamId,
-        allowedSiteIds: team.allowedSiteIds,
+        teamId,
+        allowedSiteIds,
       });
       const base = {
         context,
         time,
         filters,
         scopePreference,
-        teamId: team.teamId,
-        allowedSiteIds: team.allowedSiteIds,
+        teamId,
+        allowedSiteIds,
       };
       if (query.type === "overview")
         return unwrap(await runtime.execute("overview", base, execution));
@@ -208,7 +268,7 @@ export function readPrivateCanvasCardData(
     }
     if (!site) throw new Error("capability-denied");
     const siteId = site.id;
-    const context = siteQueryContext(siteId, "private-dashboard");
+    const context = siteQueryContext(siteId, audience);
     const runtime = createEdgeSiteAnalyticsRuntime({ env, siteId });
     const base = { context, time, filters, scopePreference };
     switch (query.type) {
@@ -416,6 +476,7 @@ export function readPrivateCanvasCardData(
     reference: input.reference,
     factBrush: input.factBrush,
     authorize,
+    authorizeSiteSet,
     executeFixed,
     executeExplore,
     signal: request.signal,

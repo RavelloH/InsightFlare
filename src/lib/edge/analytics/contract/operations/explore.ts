@@ -53,6 +53,7 @@ export const VISIT_EXPLORE_DIMENSIONS = [
   "os",
   "deviceType",
   "visitedAt",
+  "site",
 ] as const;
 export const VISIT_EXPLORE_NUMERIC_FIELDS = ["durationMs"] as const;
 

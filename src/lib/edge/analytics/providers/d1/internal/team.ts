@@ -48,11 +48,12 @@ function hasEffectiveFilter(
 ): filters is FilterDocument {
   return Boolean(filters) && !canUseHourlyRollupsForFilter(filters);
 }
-function scopedDatasetsForSites(
-  siteIds: string[],
+export function scopedDatasetsForSites(
+  siteIds: readonly string[],
   window: QueryWindow,
   filters: FilterDocument,
   reservedBindings = 0,
+  options?: { readonly visitReportOnly?: boolean },
 ): Array<{
   readonly siteIds: string[];
   readonly dataset: ReturnType<typeof compileScopedDatasetSql>;
@@ -63,17 +64,28 @@ function scopedDatasetsForSites(
   }
   if (siteIds.length === 0) return [];
 
-  const probe = compileScopedDatasetSql({
-    filters,
-    plan: metadata.plan,
-    siteIds: [siteIds[0]!],
-    window,
-  });
-  const fixedBindingCount = probe.bindings.length - 2;
-  const maxSitesPerQuery = Math.floor(
-    (D1_MAX_BOUND_PARAMETERS - fixedBindingCount - reservedBindings) / 2,
+  const compile = (ids: readonly string[]) =>
+    compileScopedDatasetSql({
+      filters,
+      plan: metadata.plan,
+      siteIds: ids,
+      window,
+      ...options,
+    });
+  const oneSite = compile(siteIds.slice(0, 1));
+  // Measure how often the CTE bundle binds each site ID. Visit-only plans
+  // can omit Event reads, while temporal DSL domains may add bindings.
+  const perSite =
+    siteIds.length > 1
+      ? compile(siteIds.slice(0, 2)).bindings.length - oneSite.bindings.length
+      : 1;
+  const remaining =
+    D1_MAX_BOUND_PARAMETERS - oneSite.bindings.length - reservedBindings;
+  const maxSitesPerQuery = Math.min(
+    MAX_SITE_IDS_PER_D1_QUERY - reservedBindings,
+    1 + Math.floor(remaining / Math.max(1, perSite)),
   );
-  if (maxSitesPerQuery < 1) {
+  if (remaining < 0 || maxSitesPerQuery < 1) {
     throw new Error("team_dashboard_filter_binding_limit");
   }
 
@@ -83,12 +95,7 @@ function scopedDatasetsForSites(
   }> = [];
   for (let index = 0; index < siteIds.length; index += maxSitesPerQuery) {
     const chunk = siteIds.slice(index, index + maxSitesPerQuery);
-    const dataset = compileScopedDatasetSql({
-      filters,
-      plan: metadata.plan,
-      siteIds: chunk,
-      window,
-    });
+    const dataset = compile(chunk);
     if (dataset.bindings.length + reservedBindings > D1_MAX_BOUND_PARAMETERS) {
       throw new Error("team_dashboard_filter_binding_limit");
     }
@@ -96,14 +103,15 @@ function scopedDatasetsForSites(
   }
   return datasets;
 }
-function siteIdChunks(siteIds: string[]): string[][] {
+export function siteIdChunks(
+  siteIds: readonly string[],
+  reservedBindings = 0,
+): string[][] {
+  const size = MAX_SITE_IDS_PER_D1_QUERY - reservedBindings;
+  if (size < 1) throw new Error("team_dashboard_filter_binding_limit");
   const chunks: string[][] = [];
-  for (
-    let index = 0;
-    index < siteIds.length;
-    index += MAX_SITE_IDS_PER_D1_QUERY
-  ) {
-    chunks.push(siteIds.slice(index, index + MAX_SITE_IDS_PER_D1_QUERY));
+  for (let index = 0; index < siteIds.length; index += size) {
+    chunks.push(siteIds.slice(index, index + size));
   }
   return chunks;
 }
@@ -630,9 +638,18 @@ export async function queryTeamSitesPageFromD1(
   if (allowedSiteIds && allowedSiteIds.length === 0) {
     return { rows: [], nextCursor: null };
   }
+  // Large server-authorized snapshots still use one global keyset, not one
+  // cursor per shard. Keep the small concrete IN path for ordinary subsets.
+  const needsCompactIds =
+    (allowedSiteIds?.length ?? 0) + (cursor ? 5 : 2) > D1_MAX_BOUND_PARAMETERS;
   const allowedClause = allowedSiteIds?.length
-    ? `AND id IN (${allowedSiteIds.map(() => "?").join(",")})`
+    ? needsCompactIds
+      ? "AND id IN (SELECT value FROM json_each(?) WHERE type = 'text')"
+      : `AND id IN (${allowedSiteIds.map(() => "?").join(",")})`
     : "";
+  const allowedBindings = needsCompactIds
+    ? [JSON.stringify(allowedSiteIds)]
+    : (allowedSiteIds ?? []);
   const cursorClause = cursor
     ? "AND (created_at < ? OR (created_at = ? AND id > ?))"
     : "";
@@ -656,7 +673,7 @@ export async function queryTeamSitesPageFromD1(
     `,
     bindings: [
       teamId,
-      ...(allowedSiteIds ?? []),
+      ...allowedBindings,
       ...(cursor ? [cursor.createdAt, cursor.createdAt, cursor.id] : []),
       limit + 1,
     ],

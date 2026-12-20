@@ -23,6 +23,10 @@ const visit = {
   ],
   page: { limit: 2 },
 };
+const projectDimension = {
+  id: "project",
+  field: { kind: "visit", field: "site" },
+} as const;
 
 describe("Unified Explore browser fixture", () => {
   it("returns grouped visits with explicitly mock provenance and bound continuation", () => {
@@ -64,6 +68,42 @@ describe("Unified Explore browser fixture", () => {
     });
   });
 
+  it("groups by the authorized project ID, with non-null string metadata", () => {
+    const query = {
+      ...visit,
+      dimensions: [projectDimension],
+      measures: [
+        ...visit.measures,
+        {
+          id: "distinctProjects",
+          operation: "count_distinct",
+          field: { kind: "visit", field: "site" },
+        },
+      ],
+    };
+    const results = ["demo-site-001", "demo-site-002"].map((siteId) => {
+      const result = executeDemoExplore(siteId, query, now);
+      expect(result.status).toBe(200);
+      if (!result.payload.ok) throw new Error("Visit fixture did not run");
+      expect(result.payload.data.columns).toContainEqual({
+        id: "project",
+        role: "dimension",
+        field: { kind: "visit", field: "site" },
+        valueType: "string",
+        nullable: false,
+        unit: null,
+      });
+      const rows = result.payload.data.rows;
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        dimensions: { project: { kind: "value", value: siteId } },
+        measures: { distinctProjects: 1 },
+      });
+      return rows[0]?.key;
+    });
+    expect(results[0]).not.toBe(results[1]);
+  });
+
   it("keeps the first captured time for a moving preset", () => {
     const query = {
       ...visit,
@@ -87,10 +127,32 @@ describe("Unified Explore browser fixture", () => {
 
   it("accepts both sources through the existing browser transport but not a public share", async () => {
     const path = "/api/private/explore?siteId=demo-site-001";
-    expect(await executeDemoBrowserQuery(path, "POST", visit)).toMatchObject({
+    const projectQuery = { ...visit, dimensions: [projectDimension] };
+    expect(
+      await executeDemoBrowserQuery(path, "POST", projectQuery),
+    ).toMatchObject({
       status: 200,
-      payload: { data: { source: "visit" }, meta: { source: "mock" } },
+      payload: {
+        data: {
+          source: "visit",
+          rows: [
+            {
+              dimensions: {
+                project: { kind: "value", value: "demo-site-001" },
+              },
+            },
+          ],
+        },
+        meta: { source: "mock" },
+      },
     });
+    expect(
+      await executeDemoBrowserQuery(
+        "/api/private/explore?siteId=not-a-demo-site",
+        "POST",
+        projectQuery,
+      ),
+    ).toMatchObject({ status: 404 });
     expect(
       await executeDemoBrowserQuery(path, "POST", {
         source: "event",
@@ -106,7 +168,7 @@ describe("Unified Explore browser fixture", () => {
         await executeDemoBrowserQuery(
           "/api/public/share/acme-corp-com/explore",
           "POST",
-          visit,
+          projectQuery,
         )
       ).status,
     ).toBe(404);

@@ -1,4 +1,5 @@
 import { AGGREGATE_OPERATORS } from "@/lib/analytics/calculation";
+import { D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
   type EventExploreExecution,
@@ -25,7 +26,10 @@ import {
   ExploreVisitParamsSchema,
   type VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
-import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
+import {
+  SITE_PK_FROM_SITE_ID_SQL,
+  sitePksFromSiteIdsSql,
+} from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
 import {
@@ -38,10 +42,13 @@ import {
 import {
   buildTimeBuckets,
   buildVisitSourceCte,
+  buildVisitSourceCteForSites,
   queryD1All,
+  type QueryWindow,
   timeBucketCase,
   timeBucketTimestamp,
   visitSourceBindings,
+  visitSourceBindingsForSites,
 } from "./core";
 import {
   attachExploreStatistics,
@@ -51,6 +58,7 @@ import {
 import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
 import { reportSingleVisitSessionSql } from "./report-bounces";
 import { scopedDatasetFor } from "./scoped-dataset";
+import { scopedDatasetsForSites, siteIdChunks } from "./team";
 
 const MAX_VISITS = 20_000,
   MAX_GROUPS = 1_000,
@@ -59,6 +67,7 @@ const MAX_VISITS = 20_000,
 const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024,
   MAX_PAYLOAD_NODES = 200_000;
 const COLUMNS = {
+  site: "site_id",
   pathname: "pathname",
   title: "title",
   hostname: "hostname",
@@ -105,13 +114,7 @@ function wireRange(t: VisitExploreQuery["time"]) {
   };
 }
 
-async function guardRange(
-  env: Env,
-  siteId: string,
-  input: VisitExploreQuery,
-  readsEventFacts: boolean,
-  guard: () => void,
-) {
+function boundedReadRange(input: VisitExploreQuery) {
   const range = input.time.readRange ?? input.time.range;
   const width = range.endExclusiveMs - range.startMs,
     reportWidth = input.time.range.endExclusiveMs - input.time.range.startMs;
@@ -123,6 +126,16 @@ async function guardRange(
     reportWidth > MAX_RANGE
   )
     expensive();
+  return range;
+}
+async function guardRange(
+  env: Env,
+  siteId: string,
+  input: VisitExploreQuery,
+  readsEventFacts: boolean,
+  guard: () => void,
+) {
+  const range = boundedReadRange(input);
   const args = [siteId, range.startMs, range.endExclusiveMs, MAX_VISITS + 1];
   const [visits] = await queryD1All<{ n: number }>(
     env,
@@ -169,14 +182,7 @@ function numeric(v: unknown, integer = false): number | null {
     invalid("measures", "unsafe_measure_value");
   return Object.is(v, -0) ? 0 : v;
 }
-async function readRows(
-  env: Env,
-  siteId: string,
-  input: VisitExploreQuery,
-  guard: () => void,
-): Promise<ExploreRow[]> {
-  const filters = input.filters ?? EMPTY_FILTER_DOCUMENT;
-  const w = windowFor(input.time);
+function visitGroupPlan(input: VisitExploreQuery, w: QueryWindow) {
   const width = w.endExclusiveMs - w.startMs;
   if (
     (input.interval === "minute" && width > MAX_GROUPS * 60_000) ||
@@ -187,6 +193,44 @@ async function readRows(
     ? buildTimeBuckets(w, input.interval)
     : undefined;
   if (buckets && (!buckets.length || buckets.length > MAX_GROUPS)) expensive();
+  const dims = input.dimensions ?? [];
+  const dimSql = dims.map(({ field }, i) => {
+    const ident = COLUMNS[field.field];
+    const value =
+      field.field === "visitedAt" && buckets
+        ? timeBucketCase(buckets, `q.${ident}`, { compactUniform: true }).sql
+        : `q.${ident}`;
+    return { sql: `${value} AS d${i}`, alias: `d${i}` };
+  });
+  const dimLimits = dimSql
+    .filter((_, i) => dims[i]?.field.field !== "visitedAt")
+    .map((d) => `MAX(length(CAST(${d.alias} AS BLOB))) AS bytes_${d.alias}`);
+  const decode = (
+    raw: unknown,
+    i: number,
+  ): ExploreRow["dimensions"][string] => {
+    if (raw == null) return { kind: "null" };
+    if (
+      dims[i]?.field.field === "visitedAt" &&
+      buckets &&
+      typeof raw === "number"
+    )
+      return { kind: "value", value: timeBucketTimestamp(buckets, raw) };
+    if (typeof raw === "string") return { kind: "value", value: raw };
+    return invalid("dimensions", "invalid_dimension_value");
+  };
+  return { dims, dimSql, dimLimits, decode };
+}
+
+async function readRows(
+  env: Env,
+  siteId: string,
+  input: VisitExploreQuery,
+  guard: () => void,
+): Promise<ExploreRow[]> {
+  const filters = input.filters ?? EMPTY_FILTER_DOCUMENT;
+  const w = windowFor(input.time);
+  const { dims, dimSql, dimLimits, decode } = visitGroupPlan(input, w);
   const dataset = scopedDatasetFor(siteId, w, filters, undefined, {
     inlineVisitEvidence: true,
     visitReportOnly: true,
@@ -201,15 +245,6 @@ async function readRows(
     guard,
   );
 
-  const dims = input.dimensions ?? [];
-  const dimSql = dims.map(({ field }, i) => {
-    const ident = COLUMNS[field.field];
-    const value =
-      field.field === "visitedAt" && buckets
-        ? timeBucketCase(buckets, `q.${ident}`, { compactUniform: true }).sql
-        : `q.${ident}`;
-    return { sql: `${value} AS d${i}`, alias: `d${i}` };
-  });
   const wantBounces = input.measures.some(
     (m) =>
       m.operation === "metric" &&
@@ -237,9 +272,6 @@ async function readRows(
         : `${AGGREGATE_OPERATORS[m.operation]}(explore_duration)`;
     return [`${expr} AS m${i}`];
   });
-  const dimLimits = dimSql
-    .filter((_, i) => dims[i]?.field.field !== "visitedAt")
-    .map((d) => `MAX(length(CAST(${d.alias} AS BLOB))) AS bytes_${d.alias}`);
   const bindings = dataset
     ? dataset.bindings.map((b) => b.value)
     : visitSourceBindings(siteId, w);
@@ -270,20 +302,6 @@ qualified AS MATERIALIZED (
     ...(brush ? [brush.fromMs, brush.toMs] : []),
     ...(wantBounces ? visitSourceBindings(siteId, w) : []),
   ];
-  const decode = (
-    raw: unknown,
-    i: number,
-  ): ExploreRow["dimensions"][string] => {
-    if (raw == null) return { kind: "null" };
-    if (
-      dims[i]?.field.field === "visitedAt" &&
-      buckets &&
-      typeof raw === "number"
-    )
-      return { kind: "value", value: timeBucketTimestamp(buckets, raw) };
-    if (typeof raw === "string") return { kind: "value", value: raw };
-    return invalid("dimensions", "invalid_dimension_value");
-  };
   const statistics = input.statistics ?? [];
   const sqlValue = numericStatisticSql("explore_duration");
   const result = statistics.length
@@ -362,11 +380,220 @@ qualified AS MATERIALIZED (
     );
   });
 }
+
+/** Resolve only the set captured by the server-side query context. Never
+ * accept a second site list from a transport or apply per-site fallbacks. */
+export async function queryAuthorizedVisitExploreFromD1(
+  env: Env,
+  input: VisitExploreQuery,
+  execution: EventExploreExecution,
+): Promise<TypedQueryProviderResult<ExploreResult>> {
+  const guard = () => guardEventExploreExecution(execution);
+  guard();
+  const subject = input.context.subject;
+  if (
+    subject.kind !== "team" ||
+    !input.context.policy.allowedOperations.has("explore")
+  )
+    throw new AnalyticsProviderDomainError({
+      kind: "capability-denied",
+      capability: "explore",
+    });
+
+  const siteIds = [...new Set(subject.authorizedSiteIds)].sort();
+  const checked = {
+    ...input,
+    context: {
+      ...input.context,
+      subject: { ...subject, authorizedSiteIds: siteIds },
+    },
+  };
+  validateVisitExplore(checked);
+  const unsupported = checked.measures.findIndex(
+    (m) => m.operation !== "metric" || m.metric !== "views",
+  );
+  if (unsupported >= 0)
+    invalid(`measures.${unsupported}`, "unsupported_cross_site_visit_measure");
+  if (checked.statistics?.length)
+    invalid("statistics", "unsupported_cross_site_visit_statistic");
+
+  return presentVisitExplore(
+    env,
+    ["visit-explore-team-v1", subject.teamId],
+    siteIds,
+    checked,
+    guard,
+    (side) => readTeamVisitViews(env, siteIds, side, guard),
+  );
+}
+
+async function readTeamVisitViews(
+  env: Env,
+  siteIds: readonly string[],
+  input: VisitExploreQuery,
+  guard: () => void,
+): Promise<ExploreRow[]> {
+  // An explicitly authorized empty team needs no retained-history coverage
+  // or fact scan. Input and scope validation still run before this reader.
+  if (!siteIds.length) return [];
+  const range = boundedReadRange(input);
+
+  const filters = input.filters ?? EMPTY_FILTER_DOCUMENT;
+  const metadata = scopedFilterMetadata(filters);
+  const usesScopedDataset = Boolean(
+    filters.root ||
+    metadata?.plan.mode === "entity" ||
+    (input.scopePreference &&
+      input.scopePreference !== "auto" &&
+      input.scopePreference !== "event"),
+  );
+  if (usesScopedDataset && !metadata)
+    invalid("filters", "scoped_dataset_metadata_required");
+
+  const w = windowFor(input.time);
+  const { dims, dimSql, dimLimits, decode } = visitGroupPlan(input, w);
+  const brush = input.factBrush;
+  const reservedBindings = brush ? 2 : 0;
+  let shards;
+  try {
+    shards = usesScopedDataset
+      ? scopedDatasetsForSites(siteIds, w, filters, reservedBindings, {
+          visitReportOnly: true,
+        })
+      : siteIdChunks(siteIds, reservedBindings).map((chunk) => ({
+          siteIds: chunk,
+          dataset: null,
+        }));
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message === "team_dashboard_filter_binding_limit"
+    )
+      expensive();
+    throw error;
+  }
+  const names = dimSql.map((d) => d.alias);
+  const select = [...names, ...dimLimits, "count(*) AS views"].join(",");
+  const groupBy = names.length ? `GROUP BY ${names.join(", ")}` : "";
+  let visits = 0,
+    candidates = 0,
+    events = 0,
+    nodes = 0,
+    bytes = 0;
+  const groups = new Map<
+    string,
+    { dimensions: ExploreRow["dimensions"]; views: number }
+  >();
+  for (const { siteIds: chunk, dataset } of shards) {
+    guard();
+    const bindingRange = [...chunk, range.startMs, range.endExclusiveMs];
+    const set = sitePksFromSiteIdsSql(chunk.length);
+    const [visitBudget] = await queryD1All<{ n: number }>(
+      env,
+      `
+      SELECT count(*) AS n FROM (SELECT 1 FROM visits
+        WHERE site_pk IN ${set} AND started_at >= ? AND started_at < ?
+        LIMIT ${MAX_VISITS + 1})
+    `,
+      bindingRange,
+    );
+    guard();
+    if (!visitBudget || (visits += visitBudget.n) > MAX_VISITS) expensive();
+    if (dataset?.visitReadsEventFacts) {
+      const [eventBudget] = await queryD1All<{
+        n: number;
+        nodes: number;
+        bytes: number;
+      }>(
+        env,
+        `SELECT count(*) AS n, coalesce(sum(node_count),0) AS nodes,
+          coalesce(sum(payload_bytes),0) AS bytes
+        FROM (SELECT node_count, payload_bytes FROM events
+          WHERE site_pk IN ${set} AND occurred_at >= ? AND occurred_at < ?
+          LIMIT ${MAX_VISITS + 1})`,
+        bindingRange,
+      );
+      guard();
+      if (!eventBudget) expensive();
+      events += eventBudget.n;
+      nodes += eventBudget.nodes;
+      bytes += eventBudget.bytes;
+      if (
+        events > MAX_VISITS ||
+        nodes > MAX_PAYLOAD_NODES ||
+        bytes > MAX_PAYLOAD_BYTES
+      )
+        expensive();
+    }
+
+    const sql = `
+      WITH ${dataset?.ctes ?? buildVisitSourceCteForSites(chunk.length)},
+      qualified AS MATERIALIZED (
+        SELECT ${dimSql.length ? dimSql.map((d) => d.sql).join(", ") : "1"}
+        FROM ${dataset?.visitRelation ?? "visit_source"} q
+        ${brush ? "WHERE q.started_at >= ? AND q.started_at < ?" : ""}
+        LIMIT ${MAX_VISITS + 1}
+      )
+      SELECT ${select}, (SELECT count(*) FROM qualified) AS candidate_count
+      FROM qualified ${groupBy} LIMIT ${MAX_GROUPS + 1}`;
+    const bindings = [
+      ...(dataset
+        ? dataset.bindings.map((b) => b.value)
+        : visitSourceBindingsForSites(chunk, w)),
+      ...(brush ? [brush.fromMs, brush.toMs] : []),
+    ];
+    if (new TextEncoder().encode(sql).byteLength > D1_MAX_SQL_UTF8_BYTES)
+      expensive();
+    const raw = await queryD1All<Record<string, unknown>>(env, sql, bindings);
+    guard();
+    candidates += Number(raw[0]?.candidate_count ?? 0);
+    if (
+      candidates > MAX_VISITS ||
+      raw.length > MAX_GROUPS ||
+      raw.some(
+        (r) =>
+          Number(r.candidate_count) > MAX_VISITS ||
+          dimSql.some((d) => Number(r["bytes_" + d.alias]) > MAX_VALUE_BYTES),
+      )
+    )
+      expensive();
+
+    // No per-shard ranking, pagination or partial results. The only
+    // supported state here is an integer count over disjoint Visit shards.
+    for (const row of raw) {
+      const tokens = dims.map((_, i) => decode(row["d" + i], i));
+      const key = JSON.stringify(tokens);
+      const count = numeric(row.views, true) ?? 0;
+      const previous = groups.get(key);
+      if (previous) {
+        previous.views += count;
+      } else {
+        const dimensions = Object.create(null) as Record<
+          string,
+          ExploreRow["dimensions"][string]
+        >;
+        dims.forEach((d, i) => {
+          dimensions[d.id] = tokens[i]!;
+        });
+        groups.set(key, { dimensions, views: count });
+      }
+      if (groups.size > MAX_GROUPS) expensive();
+    }
+  }
+
+  return [...groups].map(([key, { dimensions, views }]) => {
+    const measures = Object.create(null) as Record<string, number>;
+    for (const m of input.measures) measures[m.id] = views;
+    return { key, dimensions, measures };
+  });
+}
+
 async function referenceInput(
   env: Env,
-  siteId: string,
+  siteIds: readonly string[],
   input: VisitExploreQuery,
   time: VisitExploreQuery["time"],
+  guard: () => void,
 ): Promise<VisitExploreQuery> {
   const side = prepareScopedQuery("explore", {
     ...input,
@@ -376,21 +603,28 @@ async function referenceInput(
     page: undefined,
   });
   if (
+    !siteIds.length ||
     !side.filters?.root ||
     !filterDocumentUsesAdvancedExpressions(side.filters)
   )
     return side;
   const meta = scopedFilterMetadata(side.filters);
   if (!meta) invalid("filters", "scoped_dataset_metadata_required");
-  const [site] = await queryD1All<{ createdAtSeconds: number }>(
-    env,
-    "SELECT created_at AS createdAtSeconds FROM sites WHERE id = ?",
-    [siteId],
-  );
   const coverage = new Map<string, number>();
-  if (site && Number.isSafeInteger(site.createdAtSeconds))
-    coverage.set(siteId, site.createdAtSeconds * 1000);
-  const resolved = resolveFilterSqlCoverageTime(meta.time, [siteId], coverage);
+  for (const ids of siteIdChunks(siteIds)) {
+    guard();
+    const sites = await queryD1All<{ id: string; createdAtSeconds: number }>(
+      env,
+      `SELECT id, created_at AS createdAtSeconds FROM sites WHERE id IN (${ids.map(() => "?").join(",")})`,
+      ids,
+    );
+    for (const site of sites) {
+      if (Number.isSafeInteger(site.createdAtSeconds))
+        coverage.set(site.id, site.createdAtSeconds * 1000);
+    }
+  }
+  guard();
+  const resolved = resolveFilterSqlCoverageTime(meta.time, siteIds, coverage);
   return {
     ...side,
     time: resolved,
@@ -418,6 +652,18 @@ export async function queryVisitExploreFromD1(
       kind: "capability-denied",
       capability: "explore",
     });
+  validateVisitExplore(input);
+  return presentVisitExplore(
+    env,
+    ["visit-explore-v1", siteId],
+    [siteId],
+    input,
+    guard,
+    (side) => readRows(env, siteId, side, guard),
+  );
+}
+
+function validateVisitExplore(input: VisitExploreQuery): void {
   const normalized = ExploreVisitParamsSchema.safeParse({
     source: input.source,
     grain: input.grain,
@@ -449,12 +695,21 @@ export async function queryVisitExploreFromD1(
       kind: "capability-denied",
       capability: denied,
     });
+}
+
+async function presentVisitExplore(
+  env: Env,
+  identity: readonly string[],
+  siteIds: readonly string[],
+  input: VisitExploreQuery,
+  guard: () => void,
+  read: (side: VisitExploreQuery) => Promise<ExploreRow[]>,
+): Promise<TypedQueryProviderResult<ExploreResult>> {
   const limit = input.page?.limit ?? 50;
   if (input.page?.cursor && !input.authorizationFingerprint)
     throw new InvalidCursorError("visit-explore");
   const binding = await paginationBinding([
-    "visit-explore-v1",
-    siteId,
+    ...identity,
     input.context.subject,
     input.authorizationFingerprint,
     input.context.policy.audience,
@@ -499,11 +754,7 @@ export async function queryVisitExploreFromD1(
   );
   guard();
   const columns = visitExploreColumns(input);
-  const rows = orderExploreRows(
-    await readRows(env, siteId, input, guard),
-    columns,
-    input.sort,
-  );
+  const rows = orderExploreRows(await read(input), columns, input.sort);
   const start = cursor ? rows.findIndex((r) => r.key === cursor.key) + 1 : 0;
   if (cursor && !start) throw new InvalidCursorError("visit-explore");
   const page = rows.slice(start, start + limit);
@@ -515,16 +766,13 @@ export async function queryVisitExploreFromD1(
   if (input.comparison) {
     const ref = await referenceInput(
       env,
-      siteId,
+      siteIds,
       input,
       input.comparison.referenceTime,
+      guard,
     );
     guard();
-    const refRows = orderExploreRows(
-      await readRows(env, siteId, ref, guard),
-      columns,
-      input.sort,
-    );
+    const refRows = orderExploreRows(await read(ref), columns, input.sort);
     if (refRows.length > limit) expensive();
     comparison = {
       referenceTime: input.comparison.referenceTime,

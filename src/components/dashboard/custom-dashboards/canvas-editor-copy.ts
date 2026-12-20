@@ -50,6 +50,7 @@ export function canvasValueLabel(value: string, locale: Locale) {
   const values: Readonly<Record<string, string | undefined>> =
     messages.customDashboards.canvas.values;
   const key = value.startsWith("visit.") ? value.slice("visit.".length) : value;
+  if (key === "site") return messages.workspace.columns.site;
   return values[key] ?? value;
 }
 /**

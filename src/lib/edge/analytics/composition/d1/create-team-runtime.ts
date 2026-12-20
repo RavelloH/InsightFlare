@@ -1,3 +1,8 @@
+import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
+import {
+  EVENT_EXPLORE_DEADLINE_MS,
+  guardEventExploreExecution,
+} from "@/lib/edge/analytics/application/event-explore-policy";
 import {
   AnalyticsProviderRegistry,
   typedQueryProviderFor,
@@ -8,6 +13,7 @@ import {
   type QueryTime,
 } from "@/lib/edge/analytics/contract";
 import { d1FilterSqlHistoryMiddleware } from "@/lib/edge/analytics/providers/d1/internal/filter-sql-history";
+import { queryAuthorizedVisitExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 import { readTeamBreakdown } from "@/lib/edge/analytics/providers/d1/operations/team-breakdown";
 import { readTeamOverview } from "@/lib/edge/analytics/providers/d1/operations/team-overview";
 import { readTeamSites } from "@/lib/edge/analytics/providers/d1/operations/team-sites";
@@ -85,6 +91,27 @@ export function createD1TeamProviderRegistry(options: D1TeamRuntimeBindings) {
           source: result.source,
           approximateVisitors: result.approximateVisitors,
         };
+      }),
+    )
+    .register(
+      "explore",
+      typedQueryProviderFor("explore", async (request, execution) => {
+        if (request.source !== "visit")
+          throw new AnalyticsProviderDomainError({
+            kind: "unsupported-operation",
+            operation: "explore",
+          });
+        const now = execution?.now ?? Date.now;
+        const bounded = {
+          ...execution,
+          now,
+          deadlineMs: Math.min(
+            execution?.deadlineMs ?? Infinity,
+            now() + EVENT_EXPLORE_DEADLINE_MS,
+          ),
+        };
+        guardEventExploreExecution(bounded);
+        return queryAuthorizedVisitExploreFromD1(options.env, request, bounded);
       }),
     )
     .register(

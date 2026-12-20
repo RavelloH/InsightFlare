@@ -11,8 +11,10 @@ import {
 import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
 import {
   dashboardConfigV2Schema,
+  type DashboardQueryV2,
   migrateDashboardConfigV1,
 } from "@/lib/custom-dashboards/contract/config-v2";
+import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
 import { readPrivateCanvasCardData } from "@/lib/custom-dashboards/server/canvas-private";
 import { readCanvasCardData } from "@/lib/custom-dashboards/server/card-data";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
@@ -109,6 +111,30 @@ function config(siteId: string) {
               { datasetId: "fixed", fieldId: "value" },
             ],
           },
+        },
+      },
+    ],
+  });
+}
+
+function sourceCardConfig(
+  source: Extract<DashboardQueryV2, { kind: "fixed" }>["source"],
+) {
+  const base = config("a");
+  const card = base.cards[0]!;
+  const query = card.queries[1]!;
+  if (query.kind !== "fixed") throw new Error("invalid fixture");
+  return dashboardConfigV2Schema.parse({
+    ...base,
+    cards: [
+      {
+        ...card,
+        queries: [{ ...query, source }],
+        visualization: {
+          mode: "preset",
+          presetId: "metric",
+          presetVersion: 1,
+          bindings: { value: [{ datasetId: query.id, fieldId: "value" }] },
         },
       },
     ],
@@ -419,6 +445,146 @@ describe("Canvas private real Dashboard data authority", () => {
       expect(
         trace.preparedSql.some((statement) => /\bvisits\b/.test(statement)),
       ).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("preflights the entire explicit set and isolates cached facts by report window", async () => {
+    const { db, env, trace } = fixture();
+    try {
+      const request = () =>
+        new Request("https://app.test/api/private/dashboards/authorised");
+      const factReads = () =>
+        trace.preparedSql.filter((statement) =>
+          /\b(?:visits|visit_hourly_rollups|visit_hourly_aggregation_state|event_hourly_rollups|event_hourly_aggregation_state)\b/i.test(
+            statement,
+          ),
+        ).length;
+      const run = (
+        req: Request,
+        siteIds: string[],
+        scheduler?: ReturnType<typeof createCanvasRequestScheduler>,
+        window = timeRange,
+      ) => {
+        const chosen = sourceCardConfig({ type: "sites", siteIds });
+        return readPrivateCanvasCardData(req, env, {
+          session: session("limited"),
+          dashboardTeamId: "t",
+          config: chosen,
+          card: chosen.cards[0]!,
+          nowMs: now,
+          timeRange: window,
+          scheduler,
+        });
+      };
+      const denied = await run(request(), ["a", "b"]);
+      expect(denied).toMatchObject({
+        status: "unavailable",
+        queriesExecuted: 0,
+        queries: [{ status: "error", code: "capability-denied" }],
+      });
+      expect(factReads()).toBe(0);
+
+      db.exec(
+        `UPDATE team_members SET site_ids_json='["a","b"]' WHERE user_id='limited'`,
+      );
+      const sharedRequest = request();
+      const scheduler = createCanvasRequestScheduler({ retainSettled: true });
+      const first = await run(sharedRequest, ["b", "a"], scheduler);
+      expect(first).toMatchObject({ status: "ok" });
+      expect(first.datasets[0]?.totals?.value).toEqual({
+        kind: "value",
+        value: 4,
+      });
+      const single = factReads();
+      expect(single).toBeGreaterThan(0);
+
+      const reordered = await run(sharedRequest, ["a", "b"], scheduler);
+      expect(reordered.datasets[0]?.totals?.value).toEqual({
+        kind: "value",
+        value: 4,
+      });
+      expect(factReads()).toBe(single);
+
+      const reference = await run(sharedRequest, ["a", "b"], scheduler, {
+        ...timeRange,
+        from: new Date(now - 120_000).toISOString(),
+        to: new Date(now - 1_001).toISOString(),
+      });
+      expect(reference.datasets[0]?.totals?.value).toEqual({
+        kind: "value",
+        value: 1,
+      });
+      const compared = factReads();
+      expect(compared).toBeGreaterThan(single);
+
+      db.exec(
+        `UPDATE team_members SET site_ids_json='["a"]' WHERE user_id='limited'`,
+      );
+      const revoked = await run(request(), ["a", "b"], scheduler);
+      expect(revoked).toMatchObject({
+        status: "unavailable",
+        queriesExecuted: 0,
+        queries: [{ status: "error", code: "capability-denied" }],
+      });
+      expect(factReads()).toBe(compared);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("distinguishes a whole team, a restricted or empty member set, and a denied team", async () => {
+    const { db, env, trace } = fixture();
+    try {
+      const chosen = sourceCardConfig({ type: "team", teamId: "t" });
+      const run = (userId: string) =>
+        readPrivateCanvasCardData(
+          new Request("https://app.test/api/private/dashboards/authorised"),
+          env,
+          {
+            session: session(userId),
+            dashboardTeamId: "t",
+            config: chosen,
+            card: chosen.cards[0]!,
+            nowMs: now,
+            timeRange,
+          },
+        );
+      const whole = await run("owner");
+      expect(whole).toMatchObject({ status: "ok", queriesExecuted: 1 });
+      expect(whole.datasets[0]?.totals?.value).toEqual({
+        kind: "value",
+        value: 4,
+      });
+      const limited = await run("limited");
+      expect(limited).toMatchObject({ status: "ok", queriesExecuted: 1 });
+      expect(limited.datasets[0]?.totals?.value).toEqual({
+        kind: "value",
+        value: 3,
+      });
+
+      const factReads = trace.preparedSql.filter((statement) =>
+        /\bvisits\b/i.test(statement),
+      ).length;
+      expect(factReads).toBeGreaterThan(0);
+      db.exec(
+        `UPDATE team_members SET site_ids_json='[]' WHERE user_id='limited'`,
+      );
+      const empty = await run("limited");
+      expect(empty).toMatchObject({ status: "ok", queriesExecuted: 1 });
+      expect(empty.datasets[0]?.totals?.value).toEqual({
+        kind: "value",
+        value: 0,
+      });
+      const denied = await run("outside");
+      expect(denied).toMatchObject({
+        status: "unavailable",
+        queriesExecuted: 0,
+      });
+      expect(
+        trace.preparedSql.filter((statement) => /\bvisits\b/i.test(statement)),
+      ).toHaveLength(factReads);
     } finally {
       db.close();
     }
