@@ -344,6 +344,57 @@ describe("/submit version-independent contract", () => {
     );
   });
 
+  it("uses numeric path rules once per v7 batch, with both raw and output blocking", async () => {
+    readSettings.mockResolvedValue({
+      ...settings,
+      pathBlacklist: ["/products/5", "/cart/:id"],
+      ingestPathRules: {
+        pathAliases: [],
+        numericPathRules: [
+          { from: "/products/{id}", to: "/products/:id" },
+          { from: "/cart/{id}", to: "/cart/:id" },
+        ],
+      },
+    });
+    const [pageview, event] = records();
+    const page = (id: string, pathname: string) => ({
+      ...pageview,
+      visitId: id,
+      recordId: "page-" + id,
+      context: { ...context, pathname },
+    });
+    const response = await submit(
+      req(
+        await batch([
+          page("visit-1", "/products/18"),
+          { ...event, context: { ...context, pathname: "/products/18" } },
+          page("raw-block", "/products/5"),
+          page("output-block", "/cart/42"),
+          page("unmatched", "/products/abc"),
+        ]),
+        { origin: "https://example.com" },
+      ),
+    );
+    expect(response.status).toBe(204);
+    expect(readSettings).toHaveBeenCalledTimes(1);
+    const forwarded = sent();
+    expect(
+      forwarded.map(({ body }) => [
+        body.client.kind,
+        body.client.visitId,
+        body.client.pathname,
+      ]),
+    ).toEqual([
+      ["pageview", "visit-1", "/products/:id"],
+      ["pageview", "unmatched", "/products/abc"],
+      ["custom_event", "visit-1", "/products/:id"],
+    ]);
+    expect(forwarded[0].body.request.body).not.toContain("/products/18");
+    expect(
+      JSON.stringify(env.REQUEST_ANALYTICS.writeDataPoint.mock.calls),
+    ).not.toMatch(/products|cart/);
+  });
+
   it("preserves legacy forwarding and rejects malformed alias configuration without relaxing blocking", async () => {
     readSettings.mockResolvedValue({
       ...settings,

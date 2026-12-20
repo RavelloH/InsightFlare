@@ -47,7 +47,12 @@ describe("edge site settings store", () => {
       ),
     };
     const env = envWithKv(kv);
-    const valid = { pathAliases: [{ from: "/catalog/v1", to: "/catalog" }] };
+    const valid = {
+      pathAliases: [{ from: "/catalog/v1", to: "/catalog" }],
+      numericPathRules: [
+        { from: "/catalog/item/{id}", to: "/catalog/item/:id" },
+      ],
+    };
     await upsertSiteTrackingConfig(env, "one", {
       settings: { ingestPathRules: valid },
     });

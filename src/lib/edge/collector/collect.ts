@@ -882,7 +882,12 @@ async function decideCollectionPolicy(
     (kind === "pageview" || (attachedEvent && kind === "custom_event"));
   const path = requestContext.pathname;
   if (blocking.allowed && canAlias && typeof path === "string") {
-    const alias = aliases(path);
+    // Preserve existing exact-rule checks for linked system observations,
+    // without applying numeric normalization to their privacy boundary.
+    const ordinaryPath =
+      kind === "pageview" ||
+      (candidate.eventName && !/^[@#]/.test(candidate.eventName));
+    const alias = aliases(path, ordinaryPath ? undefined : "exact-only");
     if (alias !== path) {
       blocking = matchBlockingRules(parsedBlockingRules, {
         ...requestContext,
@@ -890,12 +895,7 @@ async function decideCollectionPolicy(
       });
       // A linked system observation must pass both privacy gates, but its
       // own schema and context stay untouched.
-      if (
-        blocking.allowed &&
-        (kind === "pageview" ||
-          (candidate.eventName && !/^[@#]/.test(candidate.eventName)))
-      )
-        candidate.pathname = alias;
+      if (blocking.allowed && ordinaryPath) candidate.pathname = alias;
     }
   }
   if (!blocking.allowed) {

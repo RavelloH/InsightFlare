@@ -16,15 +16,16 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import {
   compileIngestPathRules,
   exactAliasPath,
-  type ExactPathRules,
   IngestPathRuleConfig,
+  type IngestPathRules,
+  NUMERIC_PATH_SEGMENT,
   prepareIngestPath,
 } from "@/lib/ingest-path-rules";
 
 export function formatPathAliases(input: unknown): string {
   const result = IngestPathRuleConfig.safeParse(input);
   return result.success
-    ? result.data.pathAliases
+    ? [...result.data.pathAliases, ...(result.data.numericPathRules ?? [])]
         .map(({ from, to }) => from + " | " + to)
         .join("\n")
     : "";
@@ -35,13 +36,20 @@ function parseAliases(text: string) {
   if (text.length > 66_000) return null;
   const rows = text.split(/\r?\n/).filter((line) => line.trim() !== "");
   if (rows.length > 64) return null;
-  const pathAliases: ExactPathRules["pathAliases"] = [];
+  const pathAliases: IngestPathRules["pathAliases"] = [];
+  const numericPathRules: NonNullable<IngestPathRules["numericPathRules"]> = [];
   for (const row of rows) {
     const [from, to, ...extra] = row.split("|").map((part) => part.trim());
     if (!from || !to || extra.length) return null;
-    pathAliases.push({ from, to });
+    (from.split("/").includes(NUMERIC_PATH_SEGMENT)
+      ? numericPathRules
+      : pathAliases
+    ).push({ from, to });
   }
-  const config = { pathAliases };
+  const config = {
+    pathAliases,
+    ...(numericPathRules.length ? { numericPathRules } : {}),
+  };
   try {
     return { config, normalize: compileIngestPathRules(config) };
   } catch {
@@ -66,7 +74,7 @@ export function PathAliasSettings({
   disabled: boolean;
   saving: boolean;
   onChange: (value: string) => void;
-  onSave: (config: ExactPathRules) => void;
+  onSave: (config: IngestPathRules) => void;
 }) {
   const id = useId();
   const [sample, setSample] = useState("/docs/old");

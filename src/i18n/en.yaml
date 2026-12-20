@@ -2157,19 +2157,19 @@ performance:
 share: {}
 siteSettings:
   pathAliases:
-    title: "Path aliases"
-    description: "Group exact public paths before saving new visits and their linked events. Existing records do not change."
+    title: "Path rules"
+    description: "Group public paths before saving new visits and their linked events. Existing records do not change."
     rules: "Aliases"
-    hint: "Enter one pair per line: /old | /new. Up to 64 exact paths; no domains, query strings, fragments, wildcards or personal data. Leave blank to stop mapping."
-    invalid: "Use exact paths, unique sources and no chains or loops."
+    hint: "One pair per line, up to 64. /docs/old | /docs matches exactly; /products/{id} | /products/:id matches one segment of 1–18 digits. Exact matches take priority. Do not enter domains, query strings, fragments, wildcards or personal data. Clear the list to turn off mapping."
+    invalid: "Enter valid paths and use {id} at most once as a whole segment in the source. Sources must not be duplicated, numeric rules cannot overlap, and outputs cannot match another rule."
     sample: "Sample path"
     preview: "Preview"
     invalidSample: "Enter a single exact path."
     previewUnavailable: "Saved path rules could not be read."
     previewBlocked: "Blocked by the saved path rules."
     previewHint: "The sample stays here. This preview checks path rules only; other collection rules still apply."
-    save: "Save aliases"
-    saving: "Saving aliases"
+    save: "Save path rules"
+    saving: "Saving path rules"
   ordinaryEvents:
     title: "Ordinary event mapping"
     description: "Rename exact ordinary events and keep only the property values you allow. Existing records do not change."

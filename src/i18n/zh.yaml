@@ -2125,19 +2125,19 @@ performance:
 share: {}
 siteSettings:
   pathAliases:
-    title: "路径别名"
-    description: "新访问及其关联事件入库前，可把多个公开路径归为同一个路径。不会修改历史记录。"
+    title: "路径归并规则"
+    description: "新访问及其关联普通事件入库前，可把多个公开路径归为同一个路径。不会修改历史记录。"
     rules: "别名规则"
-    hint: "每行一组，例如 /docs/old | /docs。最多 64 组，不填域名、查询参数、片段、通配符或个人信息。清空可停止归并。"
-    invalid: "请填写精确路径。来源不能重复，规则不能连成链或环。"
+    hint: "每行一组，最多 64 组。/docs/old | /docs 精确匹配；/products/{id} | /products/:id 匹配一段 1–18 位数字。精确匹配优先。不填域名、查询参数、片段、通配符或个人信息。清空可停止归并。"
+    invalid: "请输入合法路径。来源最多只能用一次 {id}，且须占据完整路径段。来源不能重复，数字规则不能重叠，目标不能再匹配规则。"
     sample: "示例路径"
     preview: "预览"
     invalidSample: "请输入一条精确路径。"
     previewUnavailable: "暂时无法读取已保存的路径规则。"
     previewBlocked: "已被保存的路径规则屏蔽。"
     previewHint: "示例不会上传。预览只检查路径规则，其他采集规则照常生效。"
-    save: "保存别名"
-    saving: "正在保存别名"
+    save: "保存路径规则"
+    saving: "正在保存路径规则"
   ordinaryEvents:
     title: "普通事件映射"
     description: "按精确名称重命名普通事件，只保留你允许的属性值。已有记录不变。"

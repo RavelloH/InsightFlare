@@ -349,180 +349,196 @@ describe("submit records in the LogDO engine", () => {
       f.close();
     }
   });
-  it("normalizes first acceptance through /submit and preserves fact identity across rule edits, WAL recovery and D1 flush", async () => {
-    const f = fixture();
-    try {
-      let destination = "/group";
-      let reads = 0;
-      const env = {
-        ...f.env,
-        SITE_SETTINGS_KV: {
-          get: async (key: string) => {
-            ++reads;
-            expect(key).toBe("site");
-            return JSON.stringify({
-              siteDomain: "example.com",
-              trackingStrength: "strong",
-              botProtectionEnabled: false,
-              ingestPathRules: {
-                pathAliases: [
-                  { from: "/older", to: destination },
-                  { from: "/another", to: destination },
-                ],
-              },
-            });
+  it.each([
+    { mode: "exact", olderPath: "/older", otherPath: "/another" },
+    { mode: "numeric", olderPath: "/products/18", otherPath: "/products/19" },
+  ])(
+    "normalizes $mode paths on first /submit and preserves identity across rule edits, WAL recovery and D1 flush",
+    async ({ mode, olderPath, otherPath }) => {
+      const f = fixture();
+      try {
+        let destination = "/group";
+        let reads = 0;
+        const env = {
+          ...f.env,
+          SITE_SETTINGS_KV: {
+            get: async (key: string) => {
+              ++reads;
+              expect(key).toBe("site");
+              return JSON.stringify({
+                siteDomain: "example.com",
+                trackingStrength: "strong",
+                botProtectionEnabled: false,
+                ingestPathRules: {
+                  pathAliases:
+                    mode === "exact"
+                      ? [
+                          { from: olderPath, to: destination },
+                          { from: otherPath, to: destination },
+                        ]
+                      : [],
+                  ...(mode === "numeric"
+                    ? {
+                        numericPathRules: [
+                          { from: "/products/{id}", to: destination },
+                        ],
+                      }
+                    : {}),
+                },
+              });
+            },
           },
-        },
-        INGEST_DO: {
-          idFromName: (s: string) => s,
-          get: () => ({
-            fetch: (url: string, init: RequestInit) =>
-              f.engine.ingest(new Request(url, init)),
-          }),
-        },
-      } as unknown as Env;
-      const ip = "203.0.113.5";
-      const token = await issueCollectToken({ env, siteId: "site", ip });
-      const send = async (records: Record<string, unknown>[]) => {
-        const request = new Request("https://collector.example/submit", {
-          method: "POST",
-          headers: { origin: "https://example.com", "cf-connecting-ip": ip },
-          body: JSON.stringify({
-            version: 1,
-            siteId: "site",
-            collectToken: token,
-            records,
-          }),
+          INGEST_DO: {
+            idFromName: (s: string) => s,
+            get: () => ({
+              fetch: (url: string, init: RequestInit) =>
+                f.engine.ingest(new Request(url, init)),
+            }),
+          },
+        } as unknown as Env;
+        const ip = "203.0.113.5";
+        const token = await issueCollectToken({ env, siteId: "site", ip });
+        const send = async (records: Record<string, unknown>[]) => {
+          const request = new Request("https://collector.example/submit", {
+            method: "POST",
+            headers: { origin: "https://example.com", "cf-connecting-ip": ip },
+            body: JSON.stringify({
+              version: 1,
+              siteId: "site",
+              collectToken: token,
+              records,
+            }),
+          });
+          const response = await handleSubmitRequest(request, env);
+          expect(response.status).toBe(204);
+        };
+        const pv = (
+          visitId: string,
+          pathname: string,
+          at: number,
+          visitorId = "visitor",
+          navigation = "initial",
+          previousVisitId?: string,
+          referrerUrl?: string,
+        ) => ({
+          kind: "pageview",
+          recordId: "pv-" + visitId,
+          occurredAt: at,
+          visitId,
+          startedAt: at,
+          navigation,
+          previousVisitId,
+          visitorId,
+          context: { hostname: "example.com", pathname, referrerUrl },
         });
-        const response = await handleSubmitRequest(request, env);
-        expect(response.status).toBe(204);
-      };
-      const pv = (
-        visitId: string,
-        pathname: string,
-        at: number,
-        visitorId = "visitor",
-        navigation = "initial",
-        previousVisitId?: string,
-        referrerUrl?: string,
-      ) => ({
-        kind: "pageview",
-        recordId: "pv-" + visitId,
-        occurredAt: at,
-        visitId,
-        startedAt: at,
-        navigation,
-        previousVisitId,
-        visitorId,
-        context: { hostname: "example.com", pathname, referrerUrl },
-      });
-      const first = pv("first", "/older", now);
-      const twin = pv("twin", "/another", now, "visitor");
-      const other = pv("other", "/older", now, "another-person");
-      const event = {
-        kind: "event",
-        recordId: "stable-event",
-        occurredAt: now,
-        context: { hostname: "example.com", pathname: "/older" },
-        name: "cta",
-        properties: { plan: "pro" },
-        identity: { kind: "visit", visitId: "first" },
-      };
-      await send([first, twin, other, event]);
-      expect(reads).toBe(1);
-      expect(visit(f, "first")?.pageview.pathname).toBe("/group");
-      expect(visit(f, "twin")?.pageview.pathname).toBe("/group");
-      expect(visit(f, "other")?.pageview.pathname).toBe("/group");
+        const first = pv("first", olderPath, now);
+        const twin = pv("twin", otherPath, now, "visitor");
+        const other = pv("other", olderPath, now, "another-person");
+        const event = {
+          kind: "event",
+          recordId: "stable-event",
+          occurredAt: now,
+          context: { hostname: "example.com", pathname: olderPath },
+          name: "cta",
+          properties: { plan: "pro" },
+          identity: { kind: "visit", visitId: "first" },
+        };
+        await send([first, twin, other, event]);
+        expect(reads).toBe(1);
+        expect(visit(f, "first")?.pageview.pathname).toBe("/group");
+        expect(visit(f, "twin")?.pageview.pathname).toBe("/group");
+        expect(visit(f, "other")?.pageview.pathname).toBe("/group");
 
-      destination = "/changed-group";
-      f.restart();
-      const seq = f.state().seq;
-      await send([first, event]);
-      expect(f.state().seq).toBe(seq);
-      await f.engine.forceFlush();
-      f.engine.storageEngine.checkpoint();
-      f.restart();
-      await send([first, event]);
-      await f.engine.forceFlush();
-      expect(
-        f.d1.db
-          .prepare(
-            "SELECT visit_id,pathname FROM visits WHERE visit_id IN ('first','twin','other') ORDER BY visit_id",
-          )
-          .all(),
-      ).toEqual([
-        { visit_id: "first", pathname: "/group" },
-        { visit_id: "other", pathname: "/group" },
-        { visit_id: "twin", pathname: "/group" },
-      ]);
-      expect(
-        f.d1.db
-          .prepare(
-            "SELECT e.event_id,v.pathname FROM events e JOIN visits v USING(visit_id)",
-          )
-          .all(),
-      ).toEqual([{ event_id: "stable-event", pathname: "/group" }]);
+        destination = "/changed-group";
+        f.restart();
+        const seq = f.state().seq;
+        await send([first, event]);
+        expect(f.state().seq).toBe(seq);
+        await f.engine.forceFlush();
+        f.engine.storageEngine.checkpoint();
+        f.restart();
+        await send([first, event]);
+        await f.engine.forceFlush();
+        expect(
+          f.d1.db
+            .prepare(
+              "SELECT visit_id,pathname FROM visits WHERE visit_id IN ('first','twin','other') ORDER BY visit_id",
+            )
+            .all(),
+        ).toEqual([
+          { visit_id: "first", pathname: "/group" },
+          { visit_id: "other", pathname: "/group" },
+          { visit_id: "twin", pathname: "/group" },
+        ]);
+        expect(
+          f.d1.db
+            .prepare(
+              "SELECT e.event_id,v.pathname FROM events e JOIN visits v USING(visit_id)",
+            )
+            .all(),
+        ).toEqual([{ event_id: "stable-event", pathname: "/group" }]);
 
-      f.setTime(now + 1000);
-      await send([
-        pv(
-          "wrong-parent",
-          "/landing",
-          now + 500,
-          "visitor",
-          "route",
-          "other",
-          "https://example.com/older",
-        ),
-      ]);
-      await send([
-        pv(
-          "unbound",
-          "/landing",
-          now + 750,
-          "visitor",
-          "route",
-          undefined,
-          "https://example.com/group",
-        ),
-      ]);
-      expect(visit(f, "other")?.status).toBe("open");
-      expect(visit(f, "first")?.status).toBe("open");
-      expect(visit(f, "twin")?.status).toBe("open");
-      await send([
-        pv(
-          "next",
-          "/landing",
-          now + 1000,
-          "visitor",
-          "route",
-          "first",
-          "https://example.com/older",
-        ),
-      ]);
-      expect(visit(f, "first")?.status).toBe("complete");
-      expect(visit(f, "twin")?.status).toBe("open");
-      expect(visit(f, "next")?.pageview.sessionId).toBe(
-        visit(f, "first")?.pageview.sessionId,
-      );
-      f.setTime(now + 2000);
-      await send([pv("future", "/another", now + 1800)]);
-      await send([
-        pv(
-          "delayed",
-          "/landing",
-          now + 1500,
-          "visitor",
-          "route",
-          "future",
-          "https://example.com/another",
-        ),
-      ]);
-      expect(visit(f, "future")?.status).toBe("open");
-    } finally {
-      f.close();
-    }
-  });
+        f.setTime(now + 1000);
+        await send([
+          pv(
+            "wrong-parent",
+            "/landing",
+            now + 500,
+            "visitor",
+            "route",
+            "other",
+            "https://example.com" + olderPath,
+          ),
+        ]);
+        await send([
+          pv(
+            "unbound",
+            "/landing",
+            now + 750,
+            "visitor",
+            "route",
+            undefined,
+            "https://example.com/group",
+          ),
+        ]);
+        expect(visit(f, "other")?.status).toBe("open");
+        expect(visit(f, "first")?.status).toBe("open");
+        expect(visit(f, "twin")?.status).toBe("open");
+        await send([
+          pv(
+            "next",
+            "/landing",
+            now + 1000,
+            "visitor",
+            "route",
+            "first",
+            "https://example.com" + olderPath,
+          ),
+        ]);
+        expect(visit(f, "first")?.status).toBe("complete");
+        expect(visit(f, "twin")?.status).toBe("open");
+        expect(visit(f, "next")?.pageview.sessionId).toBe(
+          visit(f, "first")?.pageview.sessionId,
+        );
+        f.setTime(now + 2000);
+        await send([pv("future", otherPath, now + 1800)]);
+        await send([
+          pv(
+            "delayed",
+            "/landing",
+            now + 1500,
+            "visitor",
+            "route",
+            "future",
+            "https://example.com" + otherPath,
+          ),
+        ]);
+        expect(visit(f, "future")?.status).toBe("open");
+      } finally {
+        f.close();
+      }
+    },
+  );
 
   it("adds optional proof storage without rewriting a historical ordinary event during migration", () => {
     const db = new D1Harness();

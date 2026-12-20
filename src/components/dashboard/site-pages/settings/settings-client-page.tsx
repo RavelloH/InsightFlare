@@ -71,7 +71,7 @@ import {
 } from "@/lib/dashboard/management-data";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { SiteData } from "@/lib/dashboard-api/client/edge";
-import type { ExactPathRules } from "@/lib/ingest-path-rules";
+import type { IngestPathRules } from "@/lib/ingest-path-rules";
 import type { OrdinaryEventRuleConfig } from "@/lib/ordinary-event-rules";
 import { navigateWithTransition } from "@/lib/page-transition";
 import { normalizeWebDomain } from "@/lib/project-type";
@@ -654,7 +654,7 @@ export function SettingsClientPage({
     );
   }
 
-  async function handleSavePathAliases(ingestPathRules: ExactPathRules) {
+  async function handleSavePathAliases(ingestPathRules: IngestPathRules) {
     if (settingsLocked || browserTrackingDisabled || trackingSaving) return;
     setSavingPathAliases(true);
     try {

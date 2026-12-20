@@ -9,19 +9,20 @@ import { formatPathAliases, PathAliasSettings } from "./path-alias-settings";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 describe("Tracking Settings path aliases", () => {
-  it("previews only exact public paths, refuses invalid syntax, and saves or clears only alias pairs", async () => {
+  it("previews bounded public paths, refuses invalid syntax, and saves or clears rules", async () => {
     const copy = getMessages("en").siteSettings.pathAliases;
     const saved = formatPathAliases({
       pathAliases: [{ from: "/docs/old", to: "/docs" }],
     });
+    let persisted = saved;
     const onSave = vi.fn();
     function Settings() {
-      const [value, onChange] = useState(saved);
+      const [value, onChange] = useState(persisted);
       return (
         <PathAliasSettings
           copy={copy}
           value={value}
-          saved={saved}
+          saved={persisted}
           policy={{ pathBlacklist: ["/blocked", "/private"] }}
           disabled={false}
           saving={false}
@@ -71,9 +72,48 @@ describe("Tracking Settings path aliases", () => {
       expect(onSave).toHaveBeenLastCalledWith({
         pathAliases: [{ from: "/docs/old", to: "/guide" }],
       });
+      await type(
+        editor,
+        "/products/{id} | /products/:id\n/products/404 | /blocked",
+      );
+      await type(sample, "/products/18");
+      expect(preview.textContent).toBe("/products/:id");
+      await type(sample, "/products/404");
+      expect(preview.textContent).toBe(copy.previewBlocked);
+      await act(async () => button.click());
+      const numericAndExact = {
+        pathAliases: [{ from: "/products/404", to: "/blocked" }],
+        numericPathRules: [{ from: "/products/{id}", to: "/products/:id" }],
+      };
+      expect(onSave).toHaveBeenLastCalledWith(numericAndExact);
+      expect(formatPathAliases(numericAndExact)).toBe(
+        "/products/404 | /blocked\n/products/{id} | /products/:id",
+      );
+      await type(editor, "/products/{id}/{id} | /products");
+      expect(button.disabled).toBe(true);
       await type(editor, "");
       await act(async () => button.click());
       expect(onSave).toHaveBeenLastCalledWith({ pathAliases: [] });
+      persisted = formatPathAliases(numericAndExact);
+      await act(async () => root.render(<Settings key="reopened" />));
+      const reopenedEditor = container.querySelector("textarea")!;
+      const reopenedSample = container.querySelector("input")!;
+      const reopenedPreview = container.querySelector("output")!;
+      const reopenedSave = container.querySelector("button")!;
+      expect(reopenedEditor.value).toBe(persisted);
+      expect(reopenedSave.disabled).toBe(true);
+      await type(reopenedSample, "/products/18");
+      expect(reopenedPreview.textContent).toBe("/products/:id");
+      await type(
+        reopenedEditor,
+        persisted.replace("/products/:id", "/product-group"),
+      );
+      expect(reopenedPreview.textContent).toBe("/product-group");
+      await act(async () => reopenedSave.click());
+      expect(onSave).toHaveBeenLastCalledWith({
+        pathAliases: numericAndExact.pathAliases,
+        numericPathRules: [{ from: "/products/{id}", to: "/product-group" }],
+      });
     } finally {
       await act(async () => root.unmount());
       container.remove();

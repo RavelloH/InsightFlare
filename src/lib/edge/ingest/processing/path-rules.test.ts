@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { compileIngestPathRules, prepareIngestPath } from "./path-rules";
 
-describe("server-only exact path alias rules", () => {
+describe("server-only path normalization rules", () => {
   it("snapshots immutable, idempotent normalization without changing unmatched paths", () => {
     const input = { pathAliases: [{ from: "/docs/v1", to: "/docs" }] };
     const normalize = compileIngestPathRules(input);
@@ -69,6 +69,87 @@ describe("server-only exact path alias rules", () => {
     ).toThrow();
     expect(() =>
       compileIngestPathRules({ pathAliases: [], execute: () => true }),
+    ).toThrow();
+  });
+
+  it("matches a single bounded decimal segment, using exact rules first", () => {
+    const normalize = compileIngestPathRules({
+      pathAliases: [{ from: "/products/404", to: "/unlisted" }],
+      numericPathRules: [{ from: "/products/{id}", to: "/products/:id" }],
+    });
+    expect(normalize("/products/001")).toBe("/products/:id");
+    expect(normalize("/products/123456789012345678")).toBe("/products/:id");
+    expect(normalize("/products/404")).toBe("/unlisted");
+    expect(normalize("/products/404", "exact-only")).toBe("/unlisted");
+    expect(normalize("/products/123", "exact-only")).toBe("/products/123");
+    for (const path of [
+      "/Products/1",
+      "/products/1234567890123456789",
+      "/products/１２３",
+      "/products/%31",
+      "/products/1/child",
+      "/products/1/",
+      "/products/1?data=not-a-path",
+      "/products/1\n",
+      "/products/../1",
+      "/products/:id",
+    ])
+      expect(normalize(path)).toBe(path);
+
+    const normalizeNested = compileIngestPathRules({
+      pathAliases: [],
+      numericPathRules: [{ from: "/product/{id}/reviews/", to: "/reviews" }],
+    });
+    expect(normalizeNested("/product/102/reviews/")).toBe("/reviews");
+    expect(normalizeNested("/product/102/reviews")).toBe(
+      "/product/102/reviews",
+    );
+  });
+
+  it("rejects ambiguous numeric captures, overlaps, chains and shared budget excess", () => {
+    for (const from of [
+      "/products/{id}/{id}",
+      "/products/a{id}",
+      "/products/{slug}",
+      "/products/{id}/../a",
+      "/products/%31/{id}",
+      "https://site.example/{id}",
+    ])
+      expect(() =>
+        compileIngestPathRules({
+          pathAliases: [],
+          numericPathRules: [{ from, to: "/products/:id" }],
+        }),
+      ).toThrow();
+
+    for (const numericPathRules of [
+      [
+        { from: "/{id}/123", to: "/one" },
+        { from: "/123/{id}", to: "/two" },
+      ],
+      [
+        { from: "/x/{id}", to: "/y/001" },
+        { from: "/y/{id}", to: "/done" },
+      ],
+      [{ from: "/x/{id}", to: "/x/123" }],
+      [{ from: "/x/{id}", to: "/exact" }],
+      [{ from: "/numeric/{id}", to: "/done" }],
+    ])
+      expect(() =>
+        compileIngestPathRules({
+          pathAliases: [{ from: "/exact", to: "/numeric/123" }],
+          numericPathRules,
+        }),
+      ).toThrow();
+
+    expect(() =>
+      compileIngestPathRules({
+        pathAliases: Array.from({ length: 64 }, (_, i) => ({
+          from: "/source/" + i,
+          to: "/fixed",
+        })),
+        numericPathRules: [{ from: "/number/{id}", to: "/numbers" }],
+      }),
     ).toThrow();
   });
 
