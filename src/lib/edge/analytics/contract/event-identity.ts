@@ -14,6 +14,7 @@
 import {
   type EventNamespace,
   eventNamespace,
+  NOT_FOUND_EVENT_NAME,
   OUTBOUND_EVENT_NAME,
   systemEventRegistry,
 } from "@/lib/events/registry";
@@ -83,6 +84,7 @@ export function eventIdentity(name: string, system: boolean): EventIdentity {
 }
 
 export const OUTBOUND_EVENT_KEY = eventKey(OUTBOUND_EVENT_NAME, true);
+export const NOT_FOUND_EVENT_KEY = eventKey(NOT_FOUND_EVENT_NAME, true);
 
 /** SQL expression of the identity key over an alias exposing the event columns. */
 export function eventKeySql(alias = ""): string {

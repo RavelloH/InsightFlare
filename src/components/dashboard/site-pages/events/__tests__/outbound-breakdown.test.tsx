@@ -30,7 +30,7 @@ it("renders pending, empty, typed domain rows and a distinct request error", asy
     interval: "day",
     timeZone: "UTC",
   };
-  const draw = (path: "/domain" | "/url") =>
+  const draw = (path: "/domain" | "/url" | "/detection") =>
     root.render(
       <QueryClientProvider client={client}>
         <OutboundBreakdown
@@ -38,6 +38,10 @@ it("renders pending, empty, typed domain rows and a distinct request error", asy
           filters={EMPTY_FILTER_DOCUMENT}
           window={window}
           path={path}
+          eventKey={path === "/detection" ? "system:#404" : undefined}
+          valueLabels={
+            path === "/detection" ? { http_status: "HTTP response" } : undefined
+          }
           title="Destinations"
           empty="No clicks in this period"
           error="Could not load destinations"
@@ -93,7 +97,7 @@ it("renders pending, empty, typed domain rows and a distinct request error", asy
     request.mockRejectedValueOnce(new Error("request failed"));
     await act(async () => {
       await client.invalidateQueries({
-        queryKey: ["outbound-destination"],
+        queryKey: ["event-field-breakdown"],
         refetchType: "active",
       });
       await flush();
@@ -102,6 +106,30 @@ it("renders pending, empty, typed domain rows and a distinct request error", asy
       "Could not load destinations",
     );
     expect(host.textContent).not.toContain("No clicks");
+
+    const evidence = emptyEventFieldValues("/detection", "string");
+    request.mockResolvedValueOnce({
+      ...evidence,
+      data: {
+        ...evidence.data,
+        pagination: { ...evidence.data.pagination, returned: 1 },
+        items: [{ value: "http_status", events: 3 }],
+      },
+    });
+    await act(async () => {
+      draw("/detection");
+    });
+    await act(flush);
+    expect(request).toHaveBeenLastCalledWith(
+      "/api/private/event-type-field-values",
+      expect.objectContaining({
+        eventKey: "system:#404",
+        fieldPath: "/detection",
+      }),
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(host.textContent).toContain("HTTP response");
+    expect(host.textContent).not.toContain("http_status");
   } finally {
     await act(async () => root.unmount());
     client.clear();

@@ -219,7 +219,25 @@ export interface CanonicalEventTypeResult {
   readonly pagination: PaginationMeta;
 }
 
+export interface CanonicalNotFoundReport {
+  readonly pages: ReadonlyArray<{
+    hostname: string;
+    pathname: string;
+    events: number;
+    affectedVisits: number;
+    visits: number;
+  }>;
+  readonly entries: ReadonlyArray<{
+    hostname: string;
+    pathname: string;
+    events: number;
+  }>;
+  readonly referrers: ReadonlyArray<{ domain: string; events: number }>;
+  readonly unattributedEvents: number;
+}
+
 export interface CanonicalEventTypeDetailResult {
+  readonly notFoundReport?: CanonicalNotFoundReport | null;
   readonly eventName: string;
   readonly summary: {
     readonly events: number;

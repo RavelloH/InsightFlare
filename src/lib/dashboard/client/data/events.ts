@@ -43,7 +43,10 @@ import type {
   JourneyEventDetailData,
   OverviewTabData,
 } from "@/lib/dashboard-api/client/edge";
-import { OUTBOUND_EVENT_KEY } from "@/lib/edge/analytics/contract/event-identity";
+import {
+  NOT_FOUND_EVENT_KEY,
+  OUTBOUND_EVENT_KEY,
+} from "@/lib/edge/analytics/contract/event-identity";
 import type { FilterDocument, FilterScope } from "@/lib/filter-contract";
 export { eventDisplayLabel };
 function withEventDisplayLabels<T extends { label: string; kind?: string }>(
@@ -184,10 +187,11 @@ export async function fetchEventsTrend(
       fallbackUnlessAborted(error, () => emptyEventsTrend(window.interval)),
     );
 }
-// The built-in report addresses only the registered system event.
+// Only explicitly supported system reports use typed keys here; ordinary names
+// retain their legacy treatment even when they contain a colon.
 function eventSelectorParams(eventName: string): Record<string, string> {
-  return eventName === OUTBOUND_EVENT_KEY
-    ? { eventKey: OUTBOUND_EVENT_KEY }
+  return eventName === OUTBOUND_EVENT_KEY || eventName === NOT_FOUND_EVENT_KEY
+    ? { eventKey: eventName }
     : { eventName };
 }
 
@@ -300,6 +304,7 @@ export async function fetchEventTypeDetail(
         "/api/private/event-type-detail",
         requestParams,
       );
+  if (normalizedEventName === NOT_FOUND_EVENT_KEY) return request;
   return request.catch((error) =>
     fallbackUnlessAborted(error, () =>
       emptyEventTypeDetail(normalizedEventName),

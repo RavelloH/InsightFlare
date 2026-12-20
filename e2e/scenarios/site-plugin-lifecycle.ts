@@ -514,6 +514,79 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       await expect
         .poll(() => read(siteA, "system:#404"))
         .toEqual([expect.objectContaining({ measures: { count: 3 } })]);
+      // Follow the same discoverable path as a site owner, without inspecting
+      // recorded payload URLs or trying to attribute the pathless observation.
+      const reportTab = await page.context().newPage();
+      try {
+        await reportTab.goto(siteURL.replace(/settings$/, "events"));
+        const [reportResponse] = await Promise.all([
+          reportTab.waitForResponse(
+            (r) => {
+              const u = new URL(r.url());
+              return (
+                u.pathname === "/api/private/event-type-detail" &&
+                u.searchParams.get("eventKey") === "system:#404"
+              );
+            },
+            { timeout: 25_000 },
+          ),
+          reportTab
+            .getByRole("link", { name: "404 views", exact: true })
+            .click(),
+        ]);
+        expect(reportResponse.status()).toBe(200);
+        expect(new URL(reportTab.url()).searchParams.get("detail")).toBe(
+          "system:#404",
+        );
+        const payload = await reportResponse.json();
+        expect(payload.summary.events).toBe(3);
+        expect(payload.notFoundReport.unattributedEvents).toBe(1);
+        const row = payload.notFoundReport.pages.find(
+          (r: { pathname: string }) => r.pathname === browserRoute,
+        );
+        expect(row).toMatchObject({
+          hostname: new URL(x.testSiteURL).hostname,
+          events: 2,
+          affectedVisits: 2,
+        });
+        expect(row.visits).toBeGreaterThanOrEqual(2);
+        expect(JSON.stringify(payload.notFoundReport)).not.toMatch(
+          /privateFixture|must-not-send|__insightflare_path_withheld__/,
+        );
+        const table = reportTab.getByRole("table").filter({
+          has: reportTab.getByRole("columnheader", { name: "404 rate" }),
+        });
+        await expect(
+          table.getByText(
+            new Intl.NumberFormat("en", {
+              style: "percent",
+              maximumFractionDigits: 1,
+            }).format(2 / row.visits),
+            { exact: true },
+          ),
+        ).toBeVisible();
+        await expect(
+          reportTab.getByText("HTTP response", { exact: true }),
+        ).toBeVisible();
+        await expect(
+          reportTab.getByText("Router", { exact: true }),
+        ).toBeVisible();
+        await test.info().attach("404-report-real-visits", {
+          body: await table.screenshot(),
+          contentType: "image/png",
+        });
+        console.log(
+          "[SDK 404 report]",
+          JSON.stringify({
+            events: payload.summary.events,
+            affected: row.affectedVisits,
+            visits: row.visits,
+            unattributed: payload.notFoundReport.unattributedEvents,
+          }),
+        );
+      } finally {
+        await reportTab.close();
+      }
       const outboundTrigger = plugins.locator("#tracker-plugin-outbound");
       await expect(outboundTrigger).toBeChecked();
       await outboundTrigger.click();

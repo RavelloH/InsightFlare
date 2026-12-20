@@ -1408,6 +1408,26 @@ sessionDetail:
   performanceTitle: Current session performance
   range: Range
 events:
+  notFound:
+    title: "404 views"
+    detection: "Detection source"
+    empty: "No 404 views in this period."
+    byPage: "404 rate by page"
+    method: "Affected visits ÷ measured visits to the same host and path in this period. Multiple reports from one visit count once. Standalone or withheld observations are not attributed. The lists show up to ten results."
+    page: "Page"
+    observations: "404 reports"
+    affectedVisits: "Affected visits"
+    visitCount: "All visits"
+    rate: "404 rate"
+    entries: "Session entry pages in this period · reports"
+    referrers: "Referring domains on affected visits · reports"
+    unattributed: "Reports without an eligible page visit"
+    noAttribution: "No attributable observations."
+    unavailable: "No comparable visit denominator is available. For event-scoped filters, remove the filter or select a session or visitor cohort."
+    http_status: "HTTP response"
+    router: "Router"
+    marker: "Page marker"
+    configured_path: "Configured path"
   outbound:
     title: "Outbound links"
     subtitle: "Review clicks on external links. Turning off tracking does not hide past clicks. Older outbound_click records remain under Custom Events."

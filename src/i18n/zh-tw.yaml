@@ -1405,6 +1405,26 @@ sessionDetail:
   performanceTitle: 目前工作階段效能
   range: 範圍
 events:
+  notFound:
+    title: "404 檢視"
+    detection: "辨識來源"
+    empty: "這段期間沒有 404 檢視。"
+    byPage: "各頁面 404 率"
+    method: "在同一時段、主機和路徑中，出現 404 的造訪數除以實測造訪數。同一次造訪多次回報只算一次；獨立回報及未揭露路徑不歸因。每項最多列出前十名。"
+    page: "頁面"
+    observations: "404 回報數"
+    affectedVisits: "出錯造訪數"
+    visitCount: "總造訪數"
+    rate: "404 率"
+    entries: "相關工作階段在時段內的入口頁 · 回報數"
+    referrers: "出錯造訪的來源網域 · 回報數"
+    unattributed: "無法關聯有效頁面造訪的回報"
+    noAttribution: "沒有可歸因的紀錄。"
+    unavailable: "沒有可比較的造訪分母。若使用事件範圍篩選，請移除篩選或改用工作階段、訪客範圍。"
+    http_status: "HTTP 回應"
+    router: "應用程式路由"
+    marker: "頁面標記"
+    configured_path: "設定路徑"
   outbound:
     title: "外部連結分析"
     subtitle: "查看外部連結的點擊情況。關閉追蹤不會隱藏歷史資料。舊版 outbound_click 記錄仍可在自訂事件中查看。"

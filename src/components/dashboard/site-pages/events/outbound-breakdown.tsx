@@ -17,6 +17,8 @@ export function OutboundBreakdown({
   filters,
   window,
   path,
+  eventKey = OUTBOUND_EVENT_KEY,
+  valueLabels,
   title,
   empty,
   error,
@@ -25,7 +27,9 @@ export function OutboundBreakdown({
   siteId: string;
   filters: FilterDocument;
   window: TimeWindow;
-  path: "/domain" | "/url";
+  path: "/domain" | "/url" | "/detection";
+  eventKey?: string;
+  valueLabels?: Readonly<Record<string, string>>;
   title: string;
   empty: string;
   error: string;
@@ -34,7 +38,8 @@ export function OutboundBreakdown({
   const query = useQuery({
     enabled: typeof globalThis.window !== "undefined",
     queryKey: [
-      "outbound-destination",
+      "event-field-breakdown",
+      eventKey,
       siteId,
       window,
       filterQueryKey(filters),
@@ -44,7 +49,7 @@ export function OutboundBreakdown({
       fetchEventTypeFieldValues(
         siteId,
         window,
-        OUTBOUND_EVENT_KEY,
+        eventKey,
         path,
         "string",
         filters,
@@ -69,7 +74,9 @@ export function OutboundBreakdown({
                 key={String(value)}
                 className="flex justify-between gap-3 text-sm"
               >
-                <span className="break-all">{String(value)}</span>
+                <span className="break-all">
+                  {valueLabels?.[String(value)] ?? String(value)}
+                </span>
                 <span
                   className="shrink-0 tabular-nums"
                   aria-label={`${count}: ${events}`}

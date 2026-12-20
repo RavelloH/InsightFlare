@@ -65,6 +65,7 @@ const SAFE_OPERATIONS = new Set([
   "event_type_detail.overview",
   "event_type_detail.trend",
   "event_type_detail.context_cards",
+  "event_type_detail.not_found_report",
 ]);
 type SafeError = {
   category: "database" | "application" | "infrastructure" | "unknown";

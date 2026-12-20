@@ -51,6 +51,7 @@ import {
   queryVisitorListPageFromD1,
   queryVisitorsFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/journey-list-queries";
+import { readNotFoundReport } from "@/lib/edge/analytics/providers/d1/internal/not-found-report";
 import { compileScopedDatasetSql } from "@/lib/edge/analytics/providers/d1/internal/scoped-dataset";
 import type { Env } from "@/lib/edge/types";
 import type { FilterExpression } from "@/lib/filter-contract/filters";
@@ -560,6 +561,102 @@ function preparedJourneyFilters(
 }
 
 describe("event detail D1 SQL", () => {
+  it("reports 404 incidence from real same-site same-period visits, not raw error counts", async () => {
+    const { env, d1 } = createSqliteEventEnv();
+    try {
+      const db = d1.database;
+      db.exec(
+        "INSERT INTO site_identities VALUES(2,'second'); INSERT INTO event_names(id,site_pk,name) VALUES(-102,NULL,'#404'),(801,1,'#404')",
+      );
+      const visit = db.prepare(
+        "INSERT INTO visits(visit_id,site_id,started_at,pathname,hostname,referrer_host,session_id,visitor_id) VALUES(?,?,?,?,?,?,?,?)",
+      );
+      for (const [id, path, host, offset] of [
+        ["a", "/missing", "local", 0],
+        ["b", "/missing", "local", 0],
+        ["c", "/missing", "local", 0],
+        ["d", "/missing", "local", 0],
+        ["other-host", "/missing", "other", 0],
+        ["old", "/missing", "local", -7200000],
+        ["private", "/__insightflare_path_withheld__", "local", 0],
+        ["entry", "/landing", "local", -20],
+      ] as const)
+        visit.run(
+          id,
+          siteId,
+          eventTime + offset,
+          path,
+          host,
+          "source.test",
+          "cohort",
+          "visitor",
+        );
+      const event = db.prepare(
+        "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,visit_id) VALUES(?,?,?,?,?)",
+      );
+      for (const [idx, id] of ["a", "a", "b", "old", "private", null].entries())
+        event.run(1, "report" + idx, -102, eventTime, id);
+      event.run(1, "ordinary", 801, eventTime, "c");
+      event.run(1, "old-event", -102, eventTime - 7200000, "c");
+      event.run(2, "other-site", -102, eventTime, "c");
+      const expected = {
+        pages: [
+          {
+            hostname: "local",
+            pathname: "/missing",
+            events: 3,
+            affectedVisits: 2,
+            visits: 4,
+          },
+        ],
+        entries: [{ hostname: "local", pathname: "/landing", events: 3 }],
+        referrers: [{ domain: "source.test", events: 3 }],
+        unattributedEvents: 3,
+      };
+      expect(
+        await readNotFoundReport(env, siteId, window, EMPTY_FILTER_DOCUMENT),
+      ).toEqual(expected);
+      expect(
+        await readNotFoundReport(env, "second", window, EMPTY_FILTER_DOCUMENT),
+      ).toEqual({
+        pages: [],
+        entries: [],
+        referrers: [],
+        unattributedEvents: 1,
+      });
+      const filters = truthFilters(truthCondition("page.path", "/missing"));
+      const prepare = (scopePreference: "event" | "session" | "visitor") =>
+        prepareScopedQuery("event-type-detail", {
+          context: siteQueryContext(siteId, "private-dashboard"),
+          filters,
+          scopePreference,
+          time: {
+            range: {
+              startMs: window.startMs,
+              endExclusiveMs: window.endExclusiveMs,
+            },
+            reportingTimeZone: "UTC",
+            capturedAtMs: window.nowMs,
+          },
+        } as QueryInput & { time: QueryTime }).filters!;
+      expect(
+        await readNotFoundReport(env, siteId, window, prepare("event")),
+      ).toBeNull();
+      for (const scope of ["session", "visitor"] as const) {
+        const report = await readNotFoundReport(
+          env,
+          siteId,
+          window,
+          prepare(scope),
+        );
+        expect(report?.pages).toEqual(expected.pages);
+        expect(report?.entries).toEqual(expected.entries);
+      }
+    } finally {
+      d1.close();
+    }
+  });
+
   it("runs event-record pages through the canonical scoped dataset", async () => {
     const { env, d1 } = createSqliteEventEnv();
     const prepared = prepareScopedQuery("event-records", {

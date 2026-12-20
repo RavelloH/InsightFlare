@@ -1402,6 +1402,26 @@ sessionDetail:
   performanceTitle: 当前会话性能
   range: 范围
 events:
+  notFound:
+    title: "404 视图"
+    detection: "识别来源"
+    empty: "此时段没有 404 视图。"
+    byPage: "各页面 404 率"
+    method: "同一时段、同一主机和路径中，出现 404 的访问数除以实测访问数。一次访问多次报错只计一次；独立上报和未披露路径不归因。每项最多展示前十名。"
+    page: "页面"
+    observations: "404 上报数"
+    affectedVisits: "出错访问数"
+    visitCount: "总访问数"
+    rate: "404 率"
+    entries: "相关会话在时段内的入口页 · 上报数"
+    referrers: "出错访问的来源域名 · 上报数"
+    unattributed: "无法关联有效页面访问的上报"
+    noAttribution: "没有可归因的记录。"
+    unavailable: "无可比的访问分母。若使用了事件范围筛选，请移除筛选或改用会话、访客范围。"
+    http_status: "HTTP 响应"
+    router: "应用路由"
+    marker: "页面标记"
+    configured_path: "配置路径"
   outbound:
     title: "外链分析"
     subtitle: "查看外部链接点击情况。关闭跟踪不会隐藏历史数据。旧版 outbound_click 记录仍可在自定义事件中查看。"

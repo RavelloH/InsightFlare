@@ -17,6 +17,7 @@ import { JourneyDetailStateSwitch } from "@/components/dashboard/journeys/journe
 import { useDashboardTimeWindow } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { EventFieldsCard } from "@/components/dashboard/site-pages/events/fields-card";
 import { createEventMetricItems } from "@/components/dashboard/site-pages/events/metrics-components";
+import { NotFoundReport } from "@/components/dashboard/site-pages/events/not-found-report";
 import { OutboundBreakdown } from "@/components/dashboard/site-pages/events/outbound-breakdown";
 import { EventPageHeader } from "@/components/dashboard/site-pages/events/page-header";
 import { EventRecordsSection } from "@/components/dashboard/site-pages/events/records-section";
@@ -35,6 +36,7 @@ import type { EventTypeDetailData } from "@/lib/dashboard-api/client/edge";
 import {
   eventTargetFromKey,
   eventTargetKey,
+  NOT_FOUND_EVENT_KEY,
   OUTBOUND_EVENT_KEY,
 } from "@/lib/edge/analytics/contract/event-identity";
 import type { FilterDocument, FilterScope } from "@/lib/filter-contract/index";
@@ -372,9 +374,11 @@ export const EventTypeDetailClientPage = memo(
       enabled: typeof window !== "undefined" && Boolean(eventName),
     });
     const detail = data?.current ?? emptyEventTypeDetail(eventName);
-    const isOutbound =
-      eventTargetKey(eventTargetFromKey(eventName) ?? eventName) ===
-      OUTBOUND_EVENT_KEY;
+    const selectedEventKey = eventTargetKey(
+      eventTargetFromKey(eventName) ?? eventName,
+    );
+    const isOutbound = selectedEventKey === OUTBOUND_EVENT_KEY;
+    const isNotFound = selectedEventKey === NOT_FOUND_EVENT_KEY;
     const comparisonDetail = data?.comparison;
     const comparisonLabel = comparisonLabelForEventDetail(
       messages,
@@ -508,12 +512,18 @@ export const EventTypeDetailClientPage = memo(
       [eventName],
     );
 
-    if (!eventName) {
+    // A failed 404 query is not a measured zero. Keep the ordinary event fallback unchanged.
+    const missingReport = isNotFound && error && !data?.current;
+    if (!eventName || missingReport) {
       return (
         <div className="mx-auto w-full max-w-[1400px] space-y-6 p-4 md:p-6">
           <EventPageHeader
             messages={messages}
-            title={messages.events.detailTitle}
+            title={
+              missingReport
+                ? labels.notFound.title
+                : messages.events.detailTitle
+            }
             subtitle={messages.events.typeDetailSubtitle}
             backHref={eventsPath}
             backLabel={messages.events.backToEvents}
@@ -522,7 +532,9 @@ export const EventTypeDetailClientPage = memo(
           <JourneyDetailStateSwitch stateKey="event-type-missing">
             <Card>
               <CardContent className="py-8 text-sm text-muted-foreground">
-                {messages.events.noEventName}
+                {missingReport
+                  ? messages.events.loadError
+                  : messages.events.noEventName}
               </CardContent>
             </Card>
           </JourneyDetailStateSwitch>
@@ -535,7 +547,11 @@ export const EventTypeDetailClientPage = memo(
         <EventPageHeader
           messages={messages}
           title={
-            isOutbound ? labels.outbound.title : detail.eventName || eventName
+            isOutbound
+              ? labels.outbound.title
+              : isNotFound
+                ? labels.notFound.title
+                : detail.eventName || eventName
           }
           subtitle={
             isOutbound
@@ -641,19 +657,42 @@ export const EventTypeDetailClientPage = memo(
             </div>
           ) : null}
 
-          <OverviewPagesSection
-            key={requestKey}
-            locale={locale}
-            messages={messages}
-            siteId={siteId}
-            siteDomain={siteDomain}
-            pathname={siteBasePath}
-            filters={requestFilters}
-            loading={loading}
-            {...contextCardFetchers}
-            primaryMetricLabel={labels.totalEvents}
-            geoPageBasePathname={siteBasePath}
-          />
+          {isNotFound ? (
+            <>
+              <NotFoundReport
+                report={detail.notFoundReport}
+                locale={locale}
+                labels={labels.notFound}
+                loading={loading}
+              />
+              <OutboundBreakdown
+                {...{ siteId, filters: requestFilters, window: requestWindow }}
+                eventKey={selectedEventKey}
+                path="/detection"
+                title={labels.notFound.detection}
+                valueLabels={labels.notFound}
+                empty={labels.notFound.empty}
+                error={labels.loadError}
+                count={labels.triggerCount}
+              />
+            </>
+          ) : null}
+
+          {!isNotFound ? (
+            <OverviewPagesSection
+              key={requestKey}
+              locale={locale}
+              messages={messages}
+              siteId={siteId}
+              siteDomain={siteDomain}
+              pathname={siteBasePath}
+              filters={requestFilters}
+              loading={loading}
+              {...contextCardFetchers}
+              primaryMetricLabel={labels.totalEvents}
+              geoPageBasePathname={siteBasePath}
+            />
+          ) : null}
 
           <EventFieldsCard
             locale={locale}

@@ -1,3 +1,5 @@
+import type { CanonicalNotFoundReport } from "@/lib/edge/analytics/contract/operation-results";
+
 import type { PaginatedCollection } from "./pagination";
 
 /** Event namespace: ordinary names, "#" observation or "@" business system events. */
@@ -187,6 +189,7 @@ export interface EventTypeTrendPoint {
 }
 
 export interface EventTypeDetailData {
+  notFoundReport?: CanonicalNotFoundReport | null;
   ok: boolean;
   eventName: string;
   summary: EventTypeSummaryMetrics;

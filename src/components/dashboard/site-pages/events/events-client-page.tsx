@@ -46,7 +46,10 @@ import type {
   EventsSummaryData,
   EventsTrendData,
 } from "@/lib/dashboard-api/client/edge";
-import { OUTBOUND_EVENT_KEY } from "@/lib/edge/analytics/contract/event-identity";
+import {
+  NOT_FOUND_EVENT_KEY,
+  OUTBOUND_EVENT_KEY,
+} from "@/lib/edge/analytics/contract/event-identity";
 import type { FilterDocument } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -417,13 +420,43 @@ export function EventsClientPage({
         title={messages.events.title}
         subtitle={messages.events.subtitle}
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => openEventType(OUTBOUND_EVENT_KEY)}
-          >
-            {messages.events.outbound.title}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {!siteId.startsWith("public:") ? (
+              <Button asChild variant="outline" size="sm">
+                <a
+                  href={
+                    detailQueryTarget(
+                      pathname,
+                      searchParams,
+                      NOT_FOUND_EVENT_KEY,
+                    ) ?? undefined
+                  }
+                  onClick={(e) => {
+                    if (
+                      e.ctrlKey ||
+                      e.metaKey ||
+                      e.shiftKey ||
+                      e.altKey ||
+                      e.button !== 0
+                    )
+                      return;
+                    e.preventDefault();
+                    openedDetailFromListRef.current = true;
+                    pushUrlWithoutNavigation(e.currentTarget.href);
+                  }}
+                >
+                  {messages.events.notFound.title}
+                </a>
+              </Button>
+            ) : null}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => openEventType(OUTBOUND_EVENT_KEY)}
+            >
+              {messages.events.outbound.title}
+            </Button>
+          </div>
         }
       />
 

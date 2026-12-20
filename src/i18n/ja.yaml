@@ -1403,6 +1403,26 @@ sessionDetail:
   performanceTitle: 現在のセッションパフォーマンス
   range: 範囲
 events:
+  notFound:
+    title: "404 ビュー"
+    detection: "検出方法"
+    empty: "この期間に 404 ビューはありません。"
+    byPage: "ページ別 404 率"
+    method: "同じ期間・ホスト・パスで、404 のあった訪問数を計測した全訪問数で割ります。同じ訪問内の複数の報告は 1 回として数えます。単独の報告や非公開のパスは帰属させません。各一覧は上位 10 件です。"
+    page: "ページ"
+    observations: "404 報告数"
+    affectedVisits: "影響を受けた訪問"
+    visitCount: "全訪問"
+    rate: "404 率"
+    entries: "該当セッションの期間内の入口ページ · 報告数"
+    referrers: "該当訪問の参照元ドメイン · 報告数"
+    unattributed: "対象のページ訪問に紐付かない報告"
+    noAttribution: "帰属可能な記録がありません。"
+    unavailable: "比較できる訪問の分母がありません。イベント単位の条件を解除するか、セッションまたは訪問者の範囲を選択してください。"
+    http_status: "HTTP レスポンス"
+    router: "ルーター"
+    marker: "ページマーカー"
+    configured_path: "設定されたパス"
   outbound:
     title: "外部リンク分析"
     subtitle: "外部リンクのクリックを確認します。トラッキングをオフにしても過去のデータは表示されます。以前の outbound_click の記録はカスタムイベントで確認できます。"
