@@ -833,7 +833,7 @@ CREATE TABLE widgets (
 
 CREATE INDEX idx_widgets_site_type ON widgets(site_id, type);
 
-INSERT INTO event_names (id, site_pk, name, created_at) VALUES (-102, NULL, '#404', 0), (-100, NULL, '#outbound_click', 0), (-2, NULL, '@refund', 0), (-1, NULL, '@purchase', 0);
+INSERT INTO event_names (id, site_pk, name, created_at) VALUES (-130, NULL, '#engagement', 0), (-129, NULL, '#ui_interaction', 0), (-128, NULL, '#anchor_navigation', 0), (-127, NULL, '#file_select', 0), (-126, NULL, '#network_change', 0), (-125, NULL, '#print', 0), (-124, NULL, '#form_field', 0), (-123, NULL, '#share', 0), (-122, NULL, '#contact_click', 0), (-121, NULL, '#internal_click', 0), (-118, NULL, '#pwa_launch', 0), (-117, NULL, '#pwa_install', 0), (-116, NULL, '#pwa_install_prompt', 0), (-115, NULL, '#site_search', 0), (-114, NULL, '#media_error', 0), (-113, NULL, '#media_end', 0), (-112, NULL, '#media_progress', 0), (-111, NULL, '#media_pause', 0), (-110, NULL, '#media_start', 0), (-109, NULL, '#webmcp_call', 0), (-108, NULL, '#copy', 0), (-107, NULL, '#form_submit', 0), (-106, NULL, '#form_start', 0), (-105, NULL, '#element_impression', 0), (-104, NULL, '#element_click', 0), (-103, NULL, '#file_download', 0), (-102, NULL, '#404', 0), (-100, NULL, '#outbound_click', 0), (-2, NULL, '@refund', 0), (-1, NULL, '@purchase', 0);
 
 INSERT INTO "scheduled_task_schedule_state" ("task_key", "enabled", "next_run_at", "last_run_at", "claim_token", "claim_expires_at", "last_error", "schedule_json", "schedule_anchor_at") VALUES ('background_upgrade', 1, 0, NULL, NULL, NULL, NULL, '{}', unixepoch());
 
@@ -911,4 +911,8 @@ INSERT INTO d1_migrations (name) VALUES
   ('0061_oauth_dynamic_authorization.sql'),
   ('0062_project_model.sql'),
   ('0063_generic_negative_event_ids.sql'),
-  ('0064_seed_not_found_observation.sql');
+  ('0064_seed_not_found_observation.sql'),
+  ('0065_seed_tracker_expansion_batch1.sql'),
+  ('0066_seed_tracker_expansion_batch2.sql'),
+  ('0067_seed_tracker_expansion_batch3.sql'),
+  ('0068_seed_tracker_supplemental_observations.sql');
