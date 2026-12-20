@@ -360,13 +360,14 @@ function BandChart({ scene, showAxes, onSelect }: CanvasPairsChartProps) {
  * value, a pair or a range, on the shared Recharts chrome.
  */
 export function CanvasPairsChart(props: CanvasPairsChartProps) {
-  const { scene, legend, more } = props;
+  const { scene, legend, more, showAxes } = props;
   return scene.mode === "slope" ? (
     <CanvasChartFrame
       yName={scene.unitName}
       legend={legend}
       more={more}
       shown={scene.shown}
+      flush={!showAxes}
     >
       <SlopeChart {...props} />
     </CanvasChartFrame>
@@ -376,6 +377,7 @@ export function CanvasPairsChart(props: CanvasPairsChartProps) {
       legend={legend}
       more={more}
       shown={scene.shown}
+      flush={!showAxes}
     >
       <BandChart {...props} />
     </CanvasChartFrame>

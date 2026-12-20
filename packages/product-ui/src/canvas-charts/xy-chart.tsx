@@ -86,6 +86,7 @@ export function CanvasXyChart({ scene, bubble, showAxes }: CanvasXyChartProps) {
       yName={scene.yName}
       legend={scene.legend}
       shown={scene.shown}
+      flush={!showAxes}
     >
       <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
         <ScatterChart margin={chartPlotMargin(showAxes, 8)}>

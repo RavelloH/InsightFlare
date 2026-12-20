@@ -295,7 +295,12 @@ export function CanvasDistributionChart({
   legend,
 }: CanvasDistributionChartProps) {
   return (
-    <CanvasChartFrame xName={scene.xName} yName={scene.yName} legend={legend}>
+    <CanvasChartFrame
+      xName={scene.xName}
+      yName={scene.yName}
+      legend={legend}
+      flush={!showAxes}
+    >
       <DistributionPlot scene={scene} showAxes={showAxes} />
     </CanvasChartFrame>
   );

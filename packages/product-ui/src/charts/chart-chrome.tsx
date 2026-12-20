@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useReducedMotion } from "motion/react";
 
 import {
@@ -51,8 +52,9 @@ export const CHART_MARGIN = { top: 4, right: 12, bottom: 0 } as const;
 /**
  * Plot margin inside the `px-2` chart frame. With axes, the left side is the
  * axis's own width and the right keeps 12px for the last tick label (`top`
- * leaves room for the top one). Without them, the plot sits 16px from the
- * card's sides (8px here plus the frame's 8px), in line with the title.
+ * leaves room for the top one). Without them, the plot runs to the card's
+ * left, right and bottom edges (its frame drops the padding too); the top
+ * keeps its room.
  */
 export function chartPlotMargin(
   showAxes: boolean,
@@ -60,13 +62,24 @@ export function chartPlotMargin(
 ) {
   return showAxes
     ? { ...CHART_MARGIN, top, left: 0 }
-    : { ...CHART_MARGIN, left: 8, right: 8 };
+    : { ...CHART_FLUSH_MARGIN, top };
 }
 
 /**
- * A time trend without axes runs to the card's left, right and bottom edges;
- * the top keeps 4px so the peak's stroke is not cut.
+ * A chart without axes runs to the card's left, right and bottom edges; the
+ * top keeps 4px so the peak's stroke is not cut.
  */
+/**
+ * The share of a flush plot's height its tallest bar reaches, so bars without
+ * axes do not fill the card up to its title.
+ */
+export const CHART_FLUSH_BAR_REACH = 0.8;
+
+/** A value axis top that leaves the tallest bar at {@link CHART_FLUSH_BAR_REACH}. */
+export function chartFlushBarTop(low: number, high: number): number {
+  return high > low ? low + (high - low) / CHART_FLUSH_BAR_REACH : high;
+}
+
 export const CHART_FLUSH_MARGIN = {
   top: 4,
   right: 0,

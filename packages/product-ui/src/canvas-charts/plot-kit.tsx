@@ -92,6 +92,7 @@ export function CanvasChartFrame({
   legend = [],
   more = 0,
   shown,
+  flush = false,
   children,
 }: {
   readonly xName?: string;
@@ -100,25 +101,48 @@ export function CanvasChartFrame({
   /** Legend items left out, shown as "+N". */
   readonly more?: number;
   readonly shown?: readonly [number, number];
+  /**
+   * A plot without axes: it runs to the card's left, right and bottom edges,
+   * the text around it keeping its inset.
+   */
+  readonly flush?: boolean;
   readonly children: ReactNode;
 }) {
+  const counted = shown && shown[0] !== shown[1];
+  const footer = Boolean(xName) || legend.length > 0 || Boolean(counted);
   // pb-3 keeps the legend 12px off the card edge, as on the time charts.
   return (
-    <div className="flex min-h-0 flex-1 flex-col px-2 pb-3">
+    <div
+      className={`flex min-h-0 flex-1 flex-col ${
+        flush ? (footer ? "pb-3" : "") : "px-2 pb-3"
+      }`}
+    >
       {yName ? (
-        <p className="truncate px-1 text-[11px] text-muted-foreground">
+        <p
+          className={`truncate text-[11px] text-muted-foreground ${
+            flush ? "px-3" : "px-1"
+          }`}
+        >
           {yName}
         </p>
       ) : null}
       {children}
       {xName ? (
-        <p className="truncate text-center text-[11px] text-muted-foreground">
+        <p
+          className={`truncate text-center text-[11px] text-muted-foreground ${
+            flush ? "px-2" : ""
+          }`}
+        >
           {xName}
         </p>
       ) : null}
       <ChartLegend items={legend} more={more} />
-      {shown && shown[0] !== shown[1] ? (
-        <p className="text-right text-xs text-muted-foreground">
+      {shown && counted ? (
+        <p
+          className={`text-right text-xs text-muted-foreground ${
+            flush ? "px-2" : ""
+          }`}
+        >
           {shown[0]}/{shown[1]}
         </p>
       ) : null}

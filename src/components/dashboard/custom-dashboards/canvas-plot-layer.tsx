@@ -57,7 +57,6 @@ type Mark =
   | "text"
   | "symbol";
 /** Time trends whose line or area follows the axes (spec rule 1). */
-const TREND_PRESETS: ReadonlySet<string> = new Set(["line", "area"]);
 type Scalar = number | string;
 type Point = number | [number, number];
 type ChartRow = Record<string, Scalar | Point | null>;
@@ -1018,10 +1017,6 @@ function AxisChart({
         visual.mode === "spec" || chartShowsAxes(props.size, props.focus)
       }
       preset={visual.mode === "preset"}
-      trend={
-        visual.mode === "preset" &&
-        TREND_PRESETS.has(props.model.presetId ?? "")
-      }
       zeroBaseline={visual.mode === "preset" && visual.options.zeroBaseline}
       // Value labels are opt-in; "auto" keeps the clean V1 look.
       valueLabels={

@@ -19,6 +19,7 @@ import {
   CHART_STROKE_WIDTH,
   CHART_TICK,
   chartActiveDot,
+  chartFlushBarTop,
   type ChartLegendItem,
   chartPlotMargin,
   useChartAnimation,
@@ -441,14 +442,22 @@ function ColumnsChart({
     () => new Map(scene.columns.map((column) => [column.key, column.label])),
     [scene],
   );
+  // Without axes the tallest column stops short of the card's top.
+  const domain = useMemo((): [number, number] => {
+    const [low, high] = scene.axis.domain;
+    if (showAxes) return [low, high];
+    const tallest = Math.max(
+      low,
+      ...scene.columns.flatMap((column) => [
+        ...column.range,
+        column.reference ?? low,
+      ]),
+    );
+    return [low, chartFlushBarTop(low, tallest)];
+  }, [scene, showAxes]);
   const shape = useMemo(
-    () =>
-      columnShape(
-        scene.mode === "waterfall",
-        scene.axis.domain,
-        scene.comparison,
-      ),
-    [scene.mode, scene.axis.domain, scene.comparison],
+    () => columnShape(scene.mode === "waterfall", domain, scene.comparison),
+    [scene.mode, domain, scene.comparison],
   );
   const share = scene.legend.length > 0;
   const shareWidth = canvasAxisWidth(SHARE_TICKS.map(scene.shareFormat));
@@ -484,8 +493,8 @@ function ColumnsChart({
           yAxisId="value"
           type="number"
           hide={!showAxes}
-          domain={scene.axis.domain}
-          ticks={scene.axis.ticks}
+          domain={domain}
+          ticks={showAxes ? scene.axis.ticks : undefined}
           tickFormatter={scene.format}
           tick={CHART_TICK}
           tickLine={false}
@@ -498,8 +507,8 @@ function ColumnsChart({
             orientation="right"
             type="number"
             hide={!showAxes}
-            domain={[0, 1]}
-            ticks={SHARE_TICKS}
+            domain={[0, showAxes ? 1 : chartFlushBarTop(0, 1)]}
+            ticks={showAxes ? SHARE_TICKS : undefined}
             tickFormatter={scene.shareFormat}
             tick={CHART_TICK}
             tickLine={false}
@@ -612,7 +621,7 @@ function RatioChart({
         layout="vertical"
         data={data}
         // Only the two end labels: the bar keeps the title's 16px sides.
-        margin={{ ...chartPlotMargin(false), top: 8 }}
+        margin={{ top: 8, right: 8, bottom: 0, left: 8 }}
         // One band: a 25% gap on each side leaves the bar half the height.
         barCategoryGap="25%"
         onMouseLeave={() => setHover(null)}
@@ -687,6 +696,7 @@ export function CanvasBarsChart({
         legend={legend}
         more={more}
         shown={scene.shown}
+        flush={!showAxes}
       >
         <ColumnsChart scene={scene} showAxes={showAxes} onSelect={onSelect} />
       </CanvasChartFrame>
@@ -697,6 +707,7 @@ export function CanvasBarsChart({
       legend={legend}
       more={more}
       shown={scene.shown}
+      flush={!showAxes}
     >
       <RowsChart scene={scene} showAxes={showAxes} onSelect={onSelect} />
     </CanvasChartFrame>

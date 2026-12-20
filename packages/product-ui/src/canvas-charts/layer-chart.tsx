@@ -28,6 +28,7 @@ import {
   chartActiveDot,
   chartDurationScale,
   chartFitDomain,
+  chartFlushBarTop,
   chartGradientDefs,
   chartGradientId,
   ChartLegend,
@@ -172,8 +173,6 @@ export interface CanvasLayerChartProps {
   readonly showAxes: boolean;
   /** An authored preset (V1 domains) rather than a spec. */
   readonly preset: boolean;
-  /** A line or area preset trend, drawn flush when it has no axes. */
-  readonly trend: boolean;
   readonly zeroBaseline?: boolean;
   /** Value labels on every mark ("always"). */
   readonly valueLabels?: boolean;
@@ -292,7 +291,6 @@ export function CanvasLayerChart({
   formatX,
   showAxes,
   preset,
-  trend: isTrend,
   zeroBaseline,
   valueLabels = false,
   legend: shouldLegend,
@@ -432,7 +430,7 @@ export function CanvasLayerChart({
     );
   const domainFor = (
     axis: "left" | "right",
-  ): [number | string, number | string] => {
+  ): [number | string, number | string | ((max: number) => number)] => {
     const shared = plane.sharedDomain?.[axis];
     const custom = plane.axisOptions?.[axis]?.domain;
     if (custom)
@@ -447,7 +445,11 @@ export function CanvasLayerChart({
         projectChecked(axes[axis], shared[1]),
       ];
     if (visible.some((l) => l.axis === axis && l.mark === "bar"))
-      return [hasSignedBars ? "dataMin" : 0, "auto"];
+      return [
+        hasSignedBars ? "dataMin" : 0,
+        // Without axes the tallest bar stops short of the card's top.
+        showAxes ? "auto" : (max: number) => chartFlushBarTop(0, max),
+      ];
     if (plane.stack === "none") return [0, "auto"];
     // Ranks: whole positions from the best to the last observed.
     if (plane.reverse) return ["dataMin", "dataMax"];
@@ -504,10 +506,8 @@ export function CanvasLayerChart({
         }
       />
     ) : null;
-  // A line or area trend runs to the card's edges without axes. Stacks
-  // keep their own.
-  const trend = isTrend && !plane.stack;
-  const flush = trend && !showAxes;
+  // Without axes the plot runs to the card's left, right and bottom edges.
+  const flush = !showAxes;
   const legendShown = shouldLegend && plane.layers.length > 1;
   const colorOf = new Map(
     plane.layers.map((layer) => [layer.key, layer.color]),
@@ -545,11 +545,7 @@ export function CanvasLayerChart({
       >
         <ComposedChart
           data={chartRows}
-          margin={
-            flush
-              ? CHART_FLUSH_MARGIN
-              : { ...CHART_MARGIN, left: showAxes ? 0 : 12 }
-          }
+          margin={flush ? CHART_FLUSH_MARGIN : { ...CHART_MARGIN, left: 0 }}
           stackOffset={plane.stack}
         >
           {filled.length
