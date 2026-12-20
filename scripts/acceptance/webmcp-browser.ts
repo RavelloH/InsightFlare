@@ -1,7 +1,9 @@
 /** Local-only smoke: one Chromium page; /submit is intercepted in memory. */
 import assert from "node:assert/strict";
-import { gzipSync, brotliCompressSync } from "node:zlib";
+import { brotliCompressSync, gzipSync } from "node:zlib";
+
 import { chromium } from "@playwright/test";
+
 import { assembleTracker } from "../../src/tracker/next/assemble";
 import { TRACKER_FRAGMENTS } from "../../src/tracker/next/fragments.generated";
 
