@@ -1,6 +1,8 @@
 import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
 import { describeCardDefinition } from "@/lib/custom-dashboards/server/card-data-capabilities";
+import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
+import { describeSystemEvents } from "@/lib/events/registry";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
 
 import { analyticCatalog } from "./analytic-catalog";
@@ -24,6 +26,7 @@ export const staticDiscoveryTypes = new Set<string>([
   "filter_field",
   "capability",
   "dashboard_definition",
+  "system_event",
   "visualization",
 ]);
 type DiscoveryPaging = {
@@ -32,6 +35,7 @@ type DiscoveryPaging = {
   cursor?: string;
   subject?: { type: string; id?: string };
   queryType?: QueryType;
+  resourceType?: string;
   source?: "visit" | "event";
 };
 function discoveryPage<T extends { id: string }>(
@@ -51,6 +55,11 @@ function discoveryPage<T extends { id: string }>(
   return { items, hasMore, cursor: hasMore ? items.at(-1)?.id : null };
 }
 export function validateDiscoveryContext(type: string, input: DiscoveryPaging) {
+  if (
+    type === "system_event" &&
+    (input.subject?.type !== "site" || !input.subject.id || input.resourceType)
+  )
+    throw Error("invalid_input");
   if (input.queryType && !["metric", "dimension", "capability"].includes(type))
     throw Error("invalid_input");
   if (
@@ -112,6 +121,31 @@ export function describeMcpDiscovery(
             help: { topic: "query", item: "explore" },
           }
         : {}),
+    };
+  }
+  if (type === "system_event") {
+    if (!principal.scopes.includes("analytics:read")) throw Error("denied");
+    const entries = describeSystemEvents().map((definition) => {
+      const id = eventKey(definition.name, true);
+      return {
+        id,
+        eventKey: id,
+        name: definition.name,
+        registryId: definition.id,
+        kind: definition.kind,
+        allowedSources: definition.allowedSources,
+        schemaVersion: definition.schemaVersion,
+        target: { system: true as const, name: definition.name },
+        siteAvailability: "unknown" as const,
+        observation: "not_checked" as const,
+      };
+    });
+    return {
+      ...discoveryPage(entries, input),
+      subject: input.subject,
+      availability:
+        "Registry identifiers only. Site configuration and actual delivery are not read. Use query(type=event_types) for observed identities in a time window.",
+      help: { topic: "query", item: "explore" },
     };
   }
   if (type === "filter_field") {

@@ -23,9 +23,9 @@ export const toolDetails = {
       "Find IDs and effective permissions; select a valid metric, dimension or dashboard definition.",
     ],
     parameters: {
-      type: "Select site/project/team/resource for concrete objects, or metric/dimension/filter_field/capability/dashboard_definition/visualization for capability catalogs.",
+      type: "Select site/project/team/resource for concrete objects, or metric/dimension/filter_field/capability/dashboard_definition/visualization for capability catalogs. system_event lists registered event identities.",
       subject:
-        "Select a site or team for target-resolved discovery; dashboard resources require personal or team ownership.",
+        "Select a site or team for target-resolved discovery; system_event requires an accessible site and analytics:read, and dashboard resources require personal or team ownership.",
       teamId:
         "Only with type=site or project; required for OAuth project discovery.",
       resourceType:
@@ -42,7 +42,7 @@ export const toolDetails = {
     result:
       "Project discovery returns items and pagination.nextCursor; search name/domain/private slug. Site/team discovery returns sites/teams with cursor. Concrete resources include identifiers and a continuation. Static catalogs return paged items, hasMore and cursor. Capability items include their query subject and requiredScopes; effectiveScopes describes target-resolved access when a subject is supplied.",
     limitations: [
-      "Static definitions and visible tools are not proof that every operation or binding is authorized.",
+      "Static definitions and visible tools are not proof that every operation or binding is authorized. Registered event identifiers are not evidence of site enablement, occurrences, or write permission.",
       "Metric/dimension entries distinguish selectable input identifiers from result-only fields in uses. Use queryType to avoid mixing namespaces. Consult each use meaning, field path and grain; generic metric IDs may have different semantics in different queries. Additive only over disjoint observations; never sum unique counts across overlapping groups.",
     ],
   },

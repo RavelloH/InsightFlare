@@ -227,6 +227,7 @@ export const schemas = {
       "metric",
       "capability",
       "dashboard_definition",
+      "system_event",
       "visualization",
     ]),
     search: z.string().max(96).default(""),

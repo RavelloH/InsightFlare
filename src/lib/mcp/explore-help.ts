@@ -100,7 +100,7 @@ export function describeExplore(principal: ScopePrincipal) {
         ],
         eventSources: STORED_EVENT_SOURCES,
         targetSemantics:
-          "Use observed eventKey values from event_types. Explore alone normalizes custom:/system: tags in eventTargets; bare untagged names select ordinary events, and a system object explicitly selects a registered system event. Other name-only MCP queries do not accept Explore's target syntax.",
+          "Use observed eventKey values from event_types or registered identifiers from discover(type=system_event). Registry presence does not prove any occurrences. Explore alone normalizes custom:/system: tags in eventTargets; bare untagged names select ordinary events, and a system object explicitly selects a registered system event. Other name-only MCP queries do not accept Explore's target syntax.",
         aggregates: ["count", "count_distinct", "sum", "avg", "min", "max"],
         countEntities: ["event", "visit", "session", "visitor"],
         dimensions: {

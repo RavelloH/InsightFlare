@@ -1070,7 +1070,12 @@ export function toolsFor(
           queryType,
           source,
         } = schemas.discover.parse(args);
-        validateDiscoveryContext(type, { queryType, source });
+        validateDiscoveryContext(type, {
+          queryType,
+          source,
+          subject: target,
+          resourceType,
+        });
         if (requestedTeamId && type !== "site" && type !== "project")
           throw Error("invalid_input");
         if (type === "project") {
