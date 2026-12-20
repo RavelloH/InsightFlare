@@ -39,7 +39,7 @@ describe("opt-in 404 browser observations", () => {
       expect(first.properties).toEqual({ status: 404, detection: "marker" });
       expect(t.api().reportNotFound()).toBe(false);
       t.api().page();
-      expect(await records()).toHaveLength(2);
+      expect(await records()).toHaveLength(1);
     } finally {
       t.win.close();
     }
@@ -87,6 +87,25 @@ describe("opt-in 404 browser observations", () => {
           properties: { status: 404, detection: "router" },
           identity: { kind: "standalone" },
         },
+      ]);
+    } finally {
+      t.win.close();
+    }
+  });
+
+  it("prefers reliable document status and counts distinct same-URL app views", async () => {
+    const t = load(["notFound"], {
+      url: "https://example.com/missing",
+      navigationStatus: 404,
+    });
+    try {
+      expect(t.api().reportNotFound("first")).toBe(true);
+      expect(t.api().reportNotFound("first")).toBe(false);
+      expect(t.api().reportNotFound("second")).toBe(true);
+      expect(t.api().reportNotFound("second")).toBe(false);
+      expect((await t.records()).map((row) => row.properties)).toEqual([
+        { status: 404, detection: "http_status" },
+        { status: 404, detection: "router" },
       ]);
     } finally {
       t.win.close();

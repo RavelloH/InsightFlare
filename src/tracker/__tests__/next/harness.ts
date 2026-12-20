@@ -35,6 +35,7 @@ export interface LoadOptions {
   beacon?: boolean;
   /** "missing": no PerformanceObserver at all (pre-timeline browsers) */
   performance?: "supported" | "unsupported" | "missing";
+  navigationStatus?: number;
   readyState?: "loading" | "complete";
   before?: (win: Window) => void;
 }
@@ -177,7 +178,13 @@ export function load(
     getEntriesByType: () =>
       opts.performance && opts.performance !== "supported"
         ? []
-        : [{ responseStart: 120.5 }],
+        : [
+            {
+              responseStart: 120.5,
+              name: opts.url ?? "https://example.com/start?x=1#top",
+              responseStatus: opts.navigationStatus,
+            },
+          ],
   };
 
   const listeners = { window: [] as string[], document: [] as string[] };

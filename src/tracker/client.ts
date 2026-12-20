@@ -21,8 +21,8 @@ export interface InsightFlareV7Client extends Omit<
   track(eventName: string, eventData?: unknown): boolean;
   trackOnce(eventName: string, eventData?: unknown): boolean;
   page(): void;
-  /** Available only when the site ships 404 observations. Reports the current allowlisted route. */
-  reportNotFound?(): boolean;
+  /** Reports a not-found view. A local-only key can distinguish views at the same URL. */
+  reportNotFound?(viewKey?: string): boolean;
   flush(): void;
   setMode(mode: TrackerMode): void;
   getMode(): TrackerMode;

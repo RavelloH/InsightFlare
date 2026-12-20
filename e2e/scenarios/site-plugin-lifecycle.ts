@@ -246,13 +246,15 @@ export function registerSitePluginLifecycle(x: E2eContext) {
 
       // Use the same site and route before and after enabling the optional
       // 404 fragment so the script delta is measured on real Worker responses.
-      async function browser404(enabled: boolean) {
+      async function browser404(enabled: boolean, status: 200 | 404 = 200) {
         const context = await browser.newContext();
         try {
           const tab = await context.newPage();
           const origin404 = new URL(x.testSiteURL + "/");
           origin404.searchParams.set("siteId", siteA);
           origin404.searchParams.set("privateFixture", "must-not-send-in-404");
+          if (status === 404)
+            origin404.searchParams.set("__e2e_document_status", "404");
           const script = tab.waitForResponse((r) =>
             r.url().startsWith(origin + "/script.js?"),
           );
@@ -269,7 +271,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
               }
             });
           }
-          await tab.goto(origin404.href);
+          expect((await tab.goto(origin404.href))?.status()).toBe(status);
           const bytes = await (await script).body();
           const code = bytes.toString("utf8");
           expect(code.includes('"#404"')).toBe(enabled);
@@ -290,7 +292,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
             });
             expect(observation.properties).toEqual({
               status: 404,
-              detection: "configured_path",
+              detection: status === 404 ? "http_status" : "configured_path",
             });
             expect(
               await tab.evaluate(() =>
@@ -332,6 +334,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         ).status,
       ).toBe(200);
       const on404 = await browser404(true);
+      await browser404(true, 404);
       expect(on404.raw).toBeGreaterThan(off404.raw);
       console.log(
         "[SDK 404 script bytes]",
@@ -339,7 +342,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       );
       await expect
         .poll(() => read(siteA, "system:#404"))
-        .toEqual([expect.objectContaining({ measures: { count: 1 } })]);
+        .toEqual([expect.objectContaining({ measures: { count: 2 } })]);
       expect(await read(siteB, "system:#404")).toEqual([]);
 
       const siteURL = origin + "/en/app/plugin-e2e-owner/plugin-e2e-a/settings";

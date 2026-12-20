@@ -743,7 +743,13 @@ async function startTestSite(
         json(response, { messages: mailbox });
         return;
       }
-      response.writeHead(200, {
+      // The loopback fixture can return a genuine document 404 without
+      // Playwright interception, which can omit Navigation Timing metadata.
+      const status =
+        requestURL.searchParams.get("__e2e_document_status") === "404"
+          ? 404
+          : 200;
+      response.writeHead(status, {
         "cache-control": "no-store",
         "content-type": "text/html; charset=utf-8",
       });
