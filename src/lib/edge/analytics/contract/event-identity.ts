@@ -11,6 +11,7 @@
  * always present, so it is unambiguous for every name.
  */
 
+import { FILE_DOWNLOAD_NAME } from "@/lib/events/file-download";
 import {
   type EventNamespace,
   eventNamespace,
@@ -84,6 +85,7 @@ export function eventIdentity(name: string, system: boolean): EventIdentity {
 }
 
 export const OUTBOUND_EVENT_KEY = eventKey(OUTBOUND_EVENT_NAME, true);
+export const FILE_DOWNLOAD_EVENT_KEY = eventKey(FILE_DOWNLOAD_NAME, true);
 export const NOT_FOUND_EVENT_KEY = eventKey(NOT_FOUND_EVENT_NAME, true);
 
 /** SQL expression of the identity key over an alias exposing the event columns. */

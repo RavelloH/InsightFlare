@@ -14,6 +14,7 @@ import {
   type QueryTime,
   siteQueryContext,
 } from "@/lib/edge/analytics/contract";
+import { handleEventTypeDetailContract } from "@/lib/edge/analytics/interfaces/dashboard/protocol/events";
 import { M3_EVENT_FIXTURE_DDL } from "@/lib/edge/analytics/providers/d1/internal/__tests__/m3-event-fixture";
 import {
   browserMajorVersionExpr,
@@ -34,6 +35,7 @@ import {
   queryEventTotalsTrendFromD1,
   queryEventTypeTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/events-trend";
+import { readFileDownloadReport } from "@/lib/edge/analytics/providers/d1/internal/file-download-report";
 import { queryFunnelAnalysis } from "@/lib/edge/analytics/providers/d1/internal/funnels";
 import {
   buildSessionAggregationSql,
@@ -561,6 +563,190 @@ function preparedJourneyFilters(
 }
 
 describe("event detail D1 SQL", () => {
+  it("ranks download intents by approved dimensions and exposes only real linked referring domains", async () => {
+    const { env, d1 } = createSqliteEventEnv();
+    try {
+      const db = d1.database;
+      db.exec(
+        "INSERT INTO site_identities VALUES(2,'second'); INSERT INTO event_names(id,site_pk,name) VALUES(-103,NULL,'#file_download'),(802,1,'#file_download')",
+      );
+      expect(
+        await readFileDownloadReport(
+          env,
+          siteId,
+          window,
+          EMPTY_FILTER_DOCUMENT,
+        ),
+      ).toEqual({
+        fileKeys: [],
+        extensions: [],
+        localPaths: [],
+        externalHosts: [],
+        referrers: [],
+        withoutReferrer: 0,
+      });
+      const add = db.prepare(
+        "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,visit_id,properties_json) VALUES(?,?,?,?,?,?)",
+      );
+      const visit = db.prepare(
+        "INSERT INTO visits(visit_id,site_id,started_at,pathname,hostname,referrer_host,referrer_url,session_id,visitor_id) VALUES(?,?,?,?,?,?,?,?,?)",
+      );
+      visit.run(
+        "private-visit",
+        siteId,
+        eventTime,
+        "/__insightflare_path_withheld__",
+        "example.test",
+        "hidden-referrer.test",
+        "https://hidden-referrer.test/secret",
+        "cohort",
+        "visitor",
+      );
+      const local = {
+        method: "link",
+        external: false,
+        extension: "pdf",
+        path: "/public/manual.pdf",
+        host: "example.test",
+      };
+      const remote = {
+        method: "link",
+        external: true,
+        extension: "zip",
+        host: "cdn.test",
+      };
+      const keyed = {
+        method: "app",
+        external: false,
+        fileKey: "public-release",
+      };
+      add.run(1, "local", -103, eventTime, "visit-1", JSON.stringify(local));
+      add.run(1, "external", -103, eventTime, null, JSON.stringify(remote));
+      add.run(1, "keyed", -103, eventTime, null, JSON.stringify(keyed));
+      add.run(
+        1,
+        "withheld",
+        -103,
+        eventTime,
+        "private-visit",
+        JSON.stringify(keyed),
+      );
+      add.run(
+        1,
+        "custom",
+        802,
+        eventTime,
+        "visit-1",
+        JSON.stringify({ ...local, path: "/omit-custom.pdf" }),
+      );
+      add.run(
+        1,
+        "outside",
+        -103,
+        window.endExclusiveMs,
+        "visit-1",
+        JSON.stringify({ ...local, path: "/omit-old.pdf" }),
+      );
+      add.run(
+        2,
+        "other-site",
+        -103,
+        eventTime,
+        null,
+        JSON.stringify({ ...remote, host: "other-site.test" }),
+      );
+      const expected = {
+        fileKeys: [{ value: "public-release", intents: 2 }],
+        extensions: [
+          { value: "pdf", intents: 1 },
+          { value: "zip", intents: 1 },
+        ],
+        localPaths: [{ value: "/public/manual.pdf", intents: 1 }],
+        externalHosts: [{ value: "cdn.test", intents: 1 }],
+        referrers: [{ value: "www.google.com", intents: 1 }],
+        withoutReferrer: 3,
+      };
+      expect(
+        await readFileDownloadReport(
+          env,
+          siteId,
+          window,
+          EMPTY_FILTER_DOCUMENT,
+        ),
+      ).toEqual(expected);
+      const filters = truthFilters(
+        truthCondition("page.path", "/posts/minecraft-meteor-guide"),
+      );
+      const input = prepareScopedQuery("event-type-detail", {
+        context: siteQueryContext(siteId, "private-dashboard"),
+        filters,
+        scopePreference: "event",
+        time: {
+          range: {
+            startMs: window.startMs,
+            endExclusiveMs: window.endExclusiveMs,
+          },
+          reportingTimeZone: "UTC",
+          capturedAtMs: window.nowMs,
+        },
+      } as QueryInput & { time: QueryTime });
+      expect(
+        await readFileDownloadReport(env, siteId, window, input.filters!),
+      ).toEqual({
+        ...expected,
+        fileKeys: [],
+        extensions: [expected.extensions[0]],
+        externalHosts: [],
+        withoutReferrer: 0,
+      });
+      const request = async (
+        key: string,
+        audience: QueryAudience,
+        expectedStatus = 200,
+      ) => {
+        const u = new URL("https://fixture.test/api/private/event-type-detail");
+        u.search = new URLSearchParams({
+          eventKey: key,
+          from: String(window.startMs),
+          to: String(window.endExclusiveMs),
+          timeZone: "UTC",
+          interval: "hour",
+        }).toString();
+        const result = await handleEventTypeDetailContract(
+          env,
+          siteId,
+          u,
+          undefined,
+          siteQueryContext(siteId, audience),
+          { includeContext: false, includeBreakdowns: false },
+        );
+        const payload = await result.json();
+        expect(result.status, JSON.stringify(payload)).toBe(expectedStatus);
+        return payload;
+      };
+      const body = await request("system:#file_download", "private-dashboard");
+      expect(body).toMatchObject({
+        ok: true,
+        summary: { events: 4 },
+        fileDownloadReport: expected,
+      });
+      expect(JSON.stringify(body)).not.toMatch(
+        /secret|hidden-referrer|omit-custom|omit-old|other-site|minecraft-meteor-guide|__insightflare_path_withheld__/,
+      );
+      const ordinary = await request(
+        "custom:#file_download",
+        "private-dashboard",
+      );
+      expect(ordinary).toMatchObject({ ok: true, summary: { events: 1 } });
+      expect(ordinary).not.toHaveProperty("fileDownloadReport");
+      expect(
+        await request("system:#file_download", "public-share", 400),
+      ).not.toHaveProperty("fileDownloadReport");
+    } finally {
+      d1.close();
+    }
+  });
+
   it("reports 404 incidence from real same-site same-period visits, not raw error counts", async () => {
     const { env, d1 } = createSqliteEventEnv();
     try {

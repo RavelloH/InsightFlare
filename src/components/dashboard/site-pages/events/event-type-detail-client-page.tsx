@@ -17,6 +17,7 @@ import { JourneyDetailStateSwitch } from "@/components/dashboard/journeys/journe
 import { useDashboardTimeWindow } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { ElementObservationBreakdowns } from "@/components/dashboard/site-pages/events/element-observation-breakdown";
 import { EventFieldsCard } from "@/components/dashboard/site-pages/events/fields-card";
+import { FileDownloadReport } from "@/components/dashboard/site-pages/events/file-download-report";
 import { createEventMetricItems } from "@/components/dashboard/site-pages/events/metrics-components";
 import { NotFoundReport } from "@/components/dashboard/site-pages/events/not-found-report";
 import { OutboundBreakdown } from "@/components/dashboard/site-pages/events/outbound-breakdown";
@@ -41,6 +42,7 @@ import {
 import {
   eventTargetFromKey,
   eventTargetKey,
+  FILE_DOWNLOAD_EVENT_KEY,
   NOT_FOUND_EVENT_KEY,
   OUTBOUND_EVENT_KEY,
 } from "@/lib/edge/analytics/contract/event-identity";
@@ -385,6 +387,14 @@ export const EventTypeDetailClientPage = memo(
     const isOutbound = selectedEventKey === OUTBOUND_EVENT_KEY;
     const isNotFound = selectedEventKey === NOT_FOUND_EVENT_KEY;
     const isElementObservation = isElementObservationKey(selectedEventKey);
+    const isDownloads = selectedEventKey === FILE_DOWNLOAD_EVENT_KEY;
+    const reportTitle = isOutbound
+      ? labels.outbound.title
+      : isNotFound
+        ? labels.notFound.title
+        : isDownloads
+          ? labels.fileDownloads.title
+          : undefined;
     const comparisonDetail = data?.comparison;
     const comparisonLabel = comparisonLabelForEventDetail(
       messages,
@@ -519,7 +529,8 @@ export const EventTypeDetailClientPage = memo(
     );
 
     // A failed 404 query is not a measured zero. Keep the ordinary event fallback unchanged.
-    const missingReport = isNotFound && error && !data?.current;
+    const missingReport =
+      (isNotFound || isDownloads) && error && !data?.current;
     if (!eventName || missingReport) {
       return (
         <div className="mx-auto w-full max-w-[1400px] space-y-6 p-4 md:p-6">
@@ -527,7 +538,7 @@ export const EventTypeDetailClientPage = memo(
             messages={messages}
             title={
               missingReport
-                ? labels.notFound.title
+                ? (reportTitle ?? messages.events.detailTitle)
                 : messages.events.detailTitle
             }
             subtitle={messages.events.typeDetailSubtitle}
@@ -553,22 +564,21 @@ export const EventTypeDetailClientPage = memo(
         <EventPageHeader
           messages={messages}
           title={
-            isOutbound
-              ? labels.outbound.title
-              : isNotFound
-                ? labels.notFound.title
-                : isElementObservation
-                  ? selectedEventKey === ELEMENT_CLICK_KEY
-                    ? labels.elementObservations.clickTitle
-                    : labels.elementObservations.impressionTitle
-                  : detail.eventName || eventName
+            reportTitle ??
+            (isElementObservation
+              ? selectedEventKey === ELEMENT_CLICK_KEY
+                ? labels.elementObservations.clickTitle
+                : labels.elementObservations.impressionTitle
+              : detail.eventName || eventName)
           }
           subtitle={
             isOutbound
               ? labels.outbound.subtitle
-              : isElementObservation
-                ? labels.elementObservations.subtitle
-                : messages.events.typeDetailSubtitle
+              : isDownloads
+                ? labels.fileDownloads.subtitle
+                : isElementObservation
+                  ? labels.elementObservations.subtitle
+                  : messages.events.typeDetailSubtitle
           }
           backHref={eventsPath}
           backLabel={messages.events.backToEvents}
@@ -587,7 +597,13 @@ export const EventTypeDetailClientPage = memo(
           <MetricSummaryGrid
             items={createEventMetricItems({
               locale,
-              labels,
+              labels: isDownloads
+                ? {
+                    ...labels,
+                    totalEvents: labels.fileDownloads.intents,
+                    detailSubtitle: labels.fileDownloads.subtitle,
+                  }
+                : labels,
               summary: detail.summary,
               comparisonSummary: comparisonDetail?.summary,
               comparisonLabel,
@@ -619,7 +635,11 @@ export const EventTypeDetailClientPage = memo(
                   from: requestWindow.from,
                   to: requestWindow.to,
                 }}
-                viewsLabel={labels.triggerCount}
+                viewsLabel={
+                  isDownloads
+                    ? labels.fileDownloads.intents
+                    : labels.triggerCount
+                }
                 visitorsLabel={labels.triggerVisitors}
                 axisDateFormat="regular"
                 showLegend
@@ -703,7 +723,16 @@ export const EventTypeDetailClientPage = memo(
             />
           )}
 
-          {!isElementObservation && !isNotFound ? (
+          {isDownloads ? (
+            <FileDownloadReport
+              report={detail.fileDownloadReport}
+              locale={locale}
+              labels={labels.fileDownloads}
+              loading={loading}
+            />
+          ) : null}
+
+          {!isNotFound && !isDownloads && !isElementObservation ? (
             <OverviewPagesSection
               key={requestKey}
               locale={locale}
@@ -719,28 +748,32 @@ export const EventTypeDetailClientPage = memo(
             />
           ) : null}
 
-          <EventFieldsCard
-            locale={locale}
-            labels={labels}
-            siteId={siteId}
-            window={requestWindow}
-            filters={requestFilters}
-            eventName={eventName}
-            loading={loading}
-          />
+          {!isDownloads ? (
+            <>
+              <EventFieldsCard
+                locale={locale}
+                labels={labels}
+                siteId={siteId}
+                window={requestWindow}
+                filters={requestFilters}
+                eventName={eventName}
+                loading={loading}
+              />
 
-          {!isElementObservation && (
-            <EventRecordsSection
-              locale={locale}
-              messages={messages}
-              labels={labels}
-              siteId={siteId}
-              pathname={eventsPath}
-              window={requestWindow}
-              filters={requestFilters}
-              eventName={eventName}
-            />
-          )}
+              {!isElementObservation && (
+                <EventRecordsSection
+                  locale={locale}
+                  messages={messages}
+                  labels={labels}
+                  siteId={siteId}
+                  pathname={eventsPath}
+                  window={requestWindow}
+                  filters={requestFilters}
+                  eventName={eventName}
+                />
+              )}
+            </>
+          ) : null}
         </div>
       </div>
     );

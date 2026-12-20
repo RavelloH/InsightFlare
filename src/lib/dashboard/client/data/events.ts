@@ -45,6 +45,7 @@ import type {
 } from "@/lib/dashboard-api/client/edge";
 import { isElementObservationKey } from "@/lib/edge/analytics/contract/element-observation-report";
 import {
+  FILE_DOWNLOAD_EVENT_KEY,
   NOT_FOUND_EVENT_KEY,
   OUTBOUND_EVENT_KEY,
 } from "@/lib/edge/analytics/contract/event-identity";
@@ -193,7 +194,8 @@ export async function fetchEventsTrend(
 function eventSelectorParams(eventName: string): Record<string, string> {
   return eventName === OUTBOUND_EVENT_KEY ||
     eventName === NOT_FOUND_EVENT_KEY ||
-    isElementObservationKey(eventName)
+    isElementObservationKey(eventName) ||
+    eventName === FILE_DOWNLOAD_EVENT_KEY
     ? { eventKey: eventName }
     : { eventName };
 }
@@ -307,7 +309,11 @@ export async function fetchEventTypeDetail(
         "/api/private/event-type-detail",
         requestParams,
       );
-  if (normalizedEventName === NOT_FOUND_EVENT_KEY) return request;
+  if (
+    normalizedEventName === NOT_FOUND_EVENT_KEY ||
+    normalizedEventName === FILE_DOWNLOAD_EVENT_KEY
+  )
+    return request;
   return request.catch((error) =>
     fallbackUnlessAborted(error, () =>
       emptyEventTypeDetail(normalizedEventName),

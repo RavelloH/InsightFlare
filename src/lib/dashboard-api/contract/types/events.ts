@@ -1,4 +1,7 @@
-import type { CanonicalNotFoundReport } from "@/lib/edge/analytics/contract/operation-results";
+import type {
+  CanonicalFileDownloadReport,
+  CanonicalNotFoundReport,
+} from "@/lib/edge/analytics/contract/operation-results";
 
 import type { PaginatedCollection } from "./pagination";
 
@@ -192,6 +195,7 @@ export interface EventTypeTrendPoint {
 }
 
 export interface EventTypeDetailData {
+  fileDownloadReport?: CanonicalFileDownloadReport;
   notFoundReport?: CanonicalNotFoundReport | null;
   ok: boolean;
   eventName: string;

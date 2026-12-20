@@ -219,6 +219,19 @@ export interface CanonicalEventTypeResult {
   readonly pagination: PaginationMeta;
 }
 
+export interface CanonicalFileDownloadReport {
+  readonly fileKeys: readonly CanonicalDownloadRanking[];
+  readonly extensions: readonly CanonicalDownloadRanking[];
+  readonly localPaths: readonly CanonicalDownloadRanking[];
+  readonly externalHosts: readonly CanonicalDownloadRanking[];
+  readonly referrers: readonly CanonicalDownloadRanking[];
+  readonly withoutReferrer: number;
+}
+interface CanonicalDownloadRanking {
+  readonly value: string;
+  readonly intents: number;
+}
+
 export interface CanonicalNotFoundReport {
   readonly pages: ReadonlyArray<{
     hostname: string;
@@ -237,6 +250,7 @@ export interface CanonicalNotFoundReport {
 }
 
 export interface CanonicalEventTypeDetailResult {
+  readonly fileDownloadReport?: CanonicalFileDownloadReport;
   readonly notFoundReport?: CanonicalNotFoundReport | null;
   readonly eventName: string;
   readonly summary: {

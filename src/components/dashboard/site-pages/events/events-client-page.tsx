@@ -57,6 +57,7 @@ import {
   ELEMENT_IMPRESSION_KEY,
 } from "@/lib/edge/analytics/contract/element-observation-report";
 import {
+  FILE_DOWNLOAD_EVENT_KEY,
   NOT_FOUND_EVENT_KEY,
   OUTBOUND_EVENT_KEY,
 } from "@/lib/edge/analytics/contract/event-identity";
@@ -431,34 +432,41 @@ export function EventsClientPage({
         subtitle={messages.events.subtitle}
         actions={
           <div className="flex flex-wrap gap-2">
-            {!siteId.startsWith("public:") ? (
-              <Button asChild variant="outline" size="sm">
-                <a
-                  href={
-                    detailQueryTarget(
-                      pathname,
-                      searchParams,
-                      NOT_FOUND_EVENT_KEY,
-                    ) ?? undefined
-                  }
-                  onClick={(e) => {
-                    if (
-                      e.ctrlKey ||
-                      e.metaKey ||
-                      e.shiftKey ||
-                      e.altKey ||
-                      e.button !== 0
-                    )
-                      return;
-                    e.preventDefault();
-                    openedDetailFromListRef.current = true;
-                    pushUrlWithoutNavigation(e.currentTarget.href);
-                  }}
-                >
-                  {messages.events.notFound.title}
-                </a>
-              </Button>
-            ) : null}
+            {!siteId.startsWith("public:")
+              ? (
+                  [
+                    [NOT_FOUND_EVENT_KEY, messages.events.notFound.title],
+                    [
+                      FILE_DOWNLOAD_EVENT_KEY,
+                      messages.events.fileDownloads.title,
+                    ],
+                  ] as const
+                ).map(([key, label]) => (
+                  <Button key={key} asChild variant="outline" size="sm">
+                    <a
+                      href={
+                        detailQueryTarget(pathname, searchParams, key) ??
+                        undefined
+                      }
+                      onClick={(e) => {
+                        if (
+                          e.ctrlKey ||
+                          e.metaKey ||
+                          e.shiftKey ||
+                          e.altKey ||
+                          e.button !== 0
+                        )
+                          return;
+                        e.preventDefault();
+                        openedDetailFromListRef.current = true;
+                        pushUrlWithoutNavigation(e.currentTarget.href);
+                      }}
+                    >
+                      {label}
+                    </a>
+                  </Button>
+                ))
+              : null}
             <Button
               variant="outline"
               size="sm"
