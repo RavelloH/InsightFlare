@@ -47,6 +47,10 @@ import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query"
 import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
+import {
+  CLIPBOARD_EVENT_KEY,
+  FORM_SUBMIT_EVENT_KEY,
+} from "@/lib/dashboard/observation-report-keys";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type {
   EventsSummaryData,
@@ -436,6 +440,14 @@ export function EventsClientPage({
               ? (
                   [
                     [NOT_FOUND_EVENT_KEY, messages.events.notFound.title],
+                    [
+                      FORM_SUBMIT_EVENT_KEY,
+                      labels.observationReports.formTitle,
+                    ],
+                    [
+                      CLIPBOARD_EVENT_KEY,
+                      labels.observationReports.clipboardTitle,
+                    ],
                     [
                       FILE_DOWNLOAD_EVENT_KEY,
                       messages.events.fileDownloads.title,

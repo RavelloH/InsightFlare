@@ -23,6 +23,7 @@ import {
 } from "@/lib/dashboard/client/utils";
 import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { eventDisplayLabel } from "@/lib/dashboard/event-display";
+import { isObservationReportKey } from "@/lib/dashboard/observation-report-keys";
 import {
   parseFilterDocumentFromSearchParams,
   type TimeWindow,
@@ -195,7 +196,8 @@ function eventSelectorParams(eventName: string): Record<string, string> {
   return eventName === OUTBOUND_EVENT_KEY ||
     eventName === NOT_FOUND_EVENT_KEY ||
     isElementObservationKey(eventName) ||
-    eventName === FILE_DOWNLOAD_EVENT_KEY
+    eventName === FILE_DOWNLOAD_EVENT_KEY ||
+    isObservationReportKey(eventName)
     ? { eventKey: eventName }
     : { eventName };
 }
@@ -280,7 +282,7 @@ export async function fetchEventTypeDetail(
   window: TimeWindow,
   eventName: string,
   filters?: FilterDocument,
-  options?: { signal?: AbortSignal },
+  options?: { signal?: AbortSignal; preserveErrors?: boolean },
 ): Promise<EventTypeDetailData> {
   const normalizedEventName = eventName.trim();
   if (!normalizedEventName) {
@@ -309,6 +311,7 @@ export async function fetchEventTypeDetail(
         "/api/private/event-type-detail",
         requestParams,
       );
+  if (options?.preserveErrors) return request;
   if (
     normalizedEventName === NOT_FOUND_EVENT_KEY ||
     normalizedEventName === FILE_DOWNLOAD_EVENT_KEY
@@ -330,6 +333,7 @@ export async function fetchEventTypeFields(
     cursor?: string | null;
     signal?: AbortSignal;
     resolvedScope?: FilterScope;
+    preserveErrors?: boolean;
   },
 ): Promise<EventTypeFieldsData> {
   const normalizedEventName = eventName?.trim() ?? "";
@@ -353,8 +357,9 @@ export async function fetchEventTypeFields(
       options?.resolvedScope,
     ),
     { signal: options?.signal },
-  ).catch((error) =>
-    fallbackUnlessAborted(error, () => ({
+  ).catch((error) => {
+    if (options?.preserveErrors) throw error;
+    return fallbackUnlessAborted(error, () => ({
       ok: true,
       eventName: normalizedEventName,
       data: {
@@ -366,8 +371,8 @@ export async function fetchEventTypeFields(
           nextCursor: null,
         },
       },
-    })),
-  );
+    }));
+  });
   const rawPayload = payload as EventTypeFieldsData & {
     fields?: unknown;
   };

@@ -20,6 +20,7 @@ import { EventFieldsCard } from "@/components/dashboard/site-pages/events/fields
 import { FileDownloadReport } from "@/components/dashboard/site-pages/events/file-download-report";
 import { createEventMetricItems } from "@/components/dashboard/site-pages/events/metrics-components";
 import { NotFoundReport } from "@/components/dashboard/site-pages/events/not-found-report";
+import { ObservationReport } from "@/components/dashboard/site-pages/events/observation-reports";
 import { OutboundBreakdown } from "@/components/dashboard/site-pages/events/outbound-breakdown";
 import { EventPageHeader } from "@/components/dashboard/site-pages/events/page-header";
 import { EventRecordsSection } from "@/components/dashboard/site-pages/events/records-section";
@@ -33,6 +34,10 @@ import {
 import { useLiveSearchParams } from "@/lib/dashboard/client/history";
 import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
+import {
+  CLIPBOARD_EVENT_KEY,
+  isFormReportKey,
+} from "@/lib/dashboard/observation-report-keys";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { EventTypeDetailData } from "@/lib/dashboard-api/client/edge";
 import {
@@ -395,6 +400,11 @@ export const EventTypeDetailClientPage = memo(
         : isDownloads
           ? labels.fileDownloads.title
           : undefined;
+    const observationKind = isFormReportKey(selectedEventKey)
+      ? "form"
+      : selectedEventKey === CLIPBOARD_EVENT_KEY
+        ? "clipboard"
+        : null;
     const comparisonDetail = data?.comparison;
     const comparisonLabel = comparisonLabelForEventDetail(
       messages,
@@ -569,7 +579,11 @@ export const EventTypeDetailClientPage = memo(
               ? selectedEventKey === ELEMENT_CLICK_KEY
                 ? labels.elementObservations.clickTitle
                 : labels.elementObservations.impressionTitle
-              : detail.eventName || eventName)
+              : observationKind === "form"
+                ? labels.observationReports.formTitle
+                : observationKind === "clipboard"
+                  ? labels.observationReports.clipboardTitle
+                  : detail.eventName || eventName)
           }
           subtitle={
             isOutbound
@@ -592,6 +606,17 @@ export const EventTypeDetailClientPage = memo(
                 {messages.events.loadError}
               </CardContent>
             </Card>
+          ) : null}
+
+          {observationKind ? (
+            <ObservationReport
+              kind={observationKind}
+              siteId={siteId}
+              filters={requestFilters}
+              window={requestWindow}
+              labels={labels.observationReports}
+              locale={locale}
+            />
           ) : null}
 
           <MetricSummaryGrid
