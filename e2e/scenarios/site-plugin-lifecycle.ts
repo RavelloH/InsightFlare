@@ -364,7 +364,71 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       const webMcpCard = plugins.locator('[data-tracker-plugin="webMcp"]');
       await expect(webMcpCard.getByRole("switch")).not.toBeChecked();
       const groups = plugins.locator("[data-plugin-group]");
-      await expect(groups).toHaveCount(4);
+      await expect(groups).toHaveCount(6);
+      const groupCardsByKey = await groups.evaluateAll((sections) =>
+        sections.map((section) => ({
+          group: section.getAttribute("data-plugin-group"),
+          keys: Array.from(
+            section.querySelectorAll("[data-tracker-plugin]"),
+            (card) => card.getAttribute("data-tracker-plugin"),
+          ),
+        })),
+      );
+      expect(groupCardsByKey).toEqual([
+        {
+          group: "collection",
+          keys: [
+            "visitor",
+            "hints",
+            "pageview",
+            "spa",
+            "lifecycle",
+            "notFound",
+            "pwa",
+            "siteSearch",
+            "engagement",
+          ],
+        },
+        {
+          group: "links",
+          keys: [
+            "click",
+            "outbound",
+            "internalLinks",
+            "fileDownloads",
+            "contactLinks",
+            "elementClick",
+            "elementImpression",
+            "shareTracking",
+            "anchorNavigation",
+            "uiInteraction",
+          ],
+        },
+        {
+          group: "forms",
+          keys: [
+            "form",
+            "formInteraction",
+            "formField",
+            "fileSelection",
+            "clipboard",
+            "printTracking",
+            "customDom",
+          ],
+        },
+        {
+          group: "media",
+          keys: [
+            "htmlMedia",
+            "youtube",
+            "vimeo",
+            "vitals",
+            "networkConnectivity",
+          ],
+        },
+        { group: "integrations", keys: ["webMcp", "dataLayer", "commerce"] },
+        { group: "privacy", keys: ["cmp", "debug", "deferred", "queue"] },
+      ]);
       for (const group of await groups.all()) {
         const groupCards = await group.locator("[data-tracker-plugin]").count();
         const rows = group.locator("[data-plugin-row]");

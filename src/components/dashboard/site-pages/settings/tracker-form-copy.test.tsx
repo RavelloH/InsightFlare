@@ -8,6 +8,7 @@ import {
   DEFAULT_TRACKER_FEATURE_SETTINGS,
   type TrackerFeatureSettings,
 } from "@/lib/tracker-settings";
+import { TRACKER_FEATURES } from "@/tracker/next/config";
 
 import { TrackerPlugins } from "./tracker-plugins";
 
@@ -18,6 +19,73 @@ vi.mock("@insightflare/ui/auto-resizer", () => ({
   AutoResizer: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+describe("per-plugin layout", () => {
+  it.each(["en", "ja", "zh", "zh-tw"] as const)(
+    "shows each plugin once under a localized heading in %s",
+    async (locale) => {
+      const copy = getMessages(locale).siteSettings.plugins;
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      try {
+        await act(async () =>
+          root.render(
+            <TrackerPlugins
+              value={DEFAULT_TRACKER_FEATURE_SETTINGS}
+              saved={DEFAULT_TRACKER_FEATURE_SETTINGS}
+              onChange={() => {}}
+              outbound={false}
+              savedOutbound={false}
+              onOutboundChange={() => {}}
+              sampleRate={0}
+              savedSampleRate={0}
+              onSampleRateChange={() => {}}
+              trackingStrength="strong"
+              onSave={() => {}}
+              unavailable={false}
+              locked={false}
+              saving={false}
+              ready
+              copy={copy}
+              loading={null}
+            />,
+          ),
+        );
+        const groups = Array.from(
+          container.querySelectorAll("[data-plugin-group]"),
+        );
+        expect(
+          groups.map((group) => group.getAttribute("data-plugin-group")),
+        ).toEqual([
+          "collection",
+          "links",
+          "forms",
+          "media",
+          "integrations",
+          "privacy",
+        ]);
+        expect(
+          groups.map((group) => group.querySelector("h3")?.textContent?.trim()),
+        ).toEqual(Object.values(copy.groups));
+        for (const group of groups) {
+          const heading = group.querySelector("h3");
+          expect(heading?.textContent?.trim()).not.toBe("");
+          expect(group.getAttribute("aria-labelledby")).toBe(heading?.id);
+        }
+        const cards = Array.from(
+          container.querySelectorAll("[data-tracker-plugin]"),
+        );
+        expect(
+          cards.map((card) => card.getAttribute("data-tracker-plugin")).sort(),
+        ).toEqual([...TRACKER_FEATURES].sort());
+      } finally {
+        await act(async () => root.unmount());
+        container.remove();
+      }
+    },
+  );
+});
 
 describe("per-plugin form and copy settings", () => {
   it("editing File Downloads updates only downloads, not File Selection", async () => {

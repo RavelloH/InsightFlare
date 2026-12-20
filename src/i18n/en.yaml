@@ -2261,9 +2261,11 @@ siteSettings:
     sampleHint: "Sample TTFB, FCP, LCP, CLS and INP at the chosen rate. Disable the plugin to stop collecting web performance data."
     groups:
       collection: "Core collection"
-      events: "Visit behavior and events"
-      performance: "Performance and diagnostics"
-      advanced: "Data delivery"
+      links: "Links and elements"
+      forms: "Forms and content"
+      media: "Media, performance and environment"
+      integrations: "App integrations"
+      privacy: "Privacy, diagnostics and delivery"
     status:
       pendingEnable: "Pending enable"
       pendingDisable: "Pending disable"

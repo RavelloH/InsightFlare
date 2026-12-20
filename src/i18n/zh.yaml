@@ -2229,9 +2229,11 @@ siteSettings:
     sampleHint: "按采样率记录 TTFB、FCP、LCP、CLS 和 INP。关闭插件后不再采集网页性能数据。"
     groups:
       collection: "基础采集"
-      events: "访问行为与事件"
-      performance: "性能与诊断"
-      advanced: "数据发送"
+      links: "链接与元素"
+      forms: "表单与内容"
+      media: "媒体、性能与环境"
+      integrations: "应用集成"
+      privacy: "隐私、诊断与发送"
     status:
       pendingEnable: "待启用"
       pendingDisable: "待停用"

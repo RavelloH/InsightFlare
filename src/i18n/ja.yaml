@@ -2234,9 +2234,11 @@ siteSettings:
     sampleHint: "指定した割合で TTFB、FCP、LCP、CLS、INP を記録します。無効にすると Web パフォーマンスの計測を停止します。"
     groups:
       collection: "基本収集"
-      events: "訪問行動とイベント"
-      performance: "パフォーマンスと診断"
-      advanced: "データ送信"
+      links: "リンクと要素"
+      forms: "フォームとコンテンツ"
+      media: "メディア・パフォーマンス・環境"
+      integrations: "アプリ連携"
+      privacy: "プライバシー・診断・送信"
     status:
       pendingEnable: "有効化待ち"
       pendingDisable: "無効化待ち"

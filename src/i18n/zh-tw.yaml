@@ -2232,9 +2232,11 @@ siteSettings:
     sampleHint: "按取樣率記錄 TTFB、FCP、LCP、CLS 和 INP。停用外掛後將不再收集網頁效能資料。"
     groups:
       collection: "基礎收集"
-      events: "瀏覽行為與事件"
-      performance: "效能與診斷"
-      advanced: "資料傳送"
+      links: "連結與元素"
+      forms: "表單與內容"
+      media: "媒體、效能與環境"
+      integrations: "應用程式整合"
+      privacy: "隱私、診斷與傳送"
     status:
       pendingEnable: "待啟用"
       pendingDisable: "待停用"
