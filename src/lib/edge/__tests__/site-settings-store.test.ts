@@ -27,6 +27,62 @@ function cacheWithResponse(response: Response | null = null) {
   };
 }
 describe("edge site settings store", () => {
+  it("stores aliases per site, omits them from script config, and rejects unsafe writes", async () => {
+    const original = JSON.stringify({ siteDomain: "example.com" });
+    const memory = new Map([
+      ["one", original],
+      ["two", original],
+    ]);
+    const kv = {
+      get: vi.fn(async (key: string) => memory.get(key) ?? null),
+      put: vi.fn(async (key: string, value: string) => {
+        memory.set(key, value);
+      }),
+    };
+    const env = envWithKv(kv);
+    const valid = { pathAliases: [{ from: "/catalog/v1", to: "/catalog" }] };
+    await upsertSiteTrackingConfig(env, "one", {
+      settings: { ingestPathRules: valid },
+    });
+    await upsertSiteTrackingConfig(env, "one", {
+      settings: { trackHash: false },
+    });
+    expect((await readSiteTrackingConfig(env, "one"))?.ingestPathRules).toEqual(
+      valid,
+    );
+    expect(await readSiteScriptSettings(env, "one")).not.toHaveProperty(
+      "ingestPathRules",
+    );
+    expect(await readSiteTrackingConfig(env, "two")).not.toHaveProperty(
+      "ingestPathRules",
+    );
+    for (const bad of [
+      { pathAliases: [{ from: "/secret?value=1", to: "/safe" }] },
+      { pathAliases: [{ from: "/a", to: "/__insightflare_path_withheld__" }] },
+      {
+        pathAliases: [
+          { from: "/a", to: "/b" },
+          { from: "/b", to: "/a" },
+        ],
+      },
+    ])
+      await expect(
+        upsertSiteTrackingConfig(env, "one", {
+          settings: { ingestPathRules: bad },
+        }),
+      ).rejects.toThrow(/^Invalid ingest path rules$/);
+    expect((await readSiteTrackingConfig(env, "one"))?.ingestPathRules).toEqual(
+      valid,
+    );
+    expect(
+      (
+        await upsertSiteTrackingConfig(env, "one", {
+          settings: { ingestPathRules: { pathAliases: [] } },
+        })
+      ).ingestPathRules,
+    ).toEqual({ pathAliases: [] });
+  });
+
   beforeEach(() => {
     vi.unstubAllGlobals();
   });

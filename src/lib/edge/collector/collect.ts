@@ -13,6 +13,10 @@ import { requestIp, verifyCollectToken } from "@/lib/edge/auth/collect-token";
 import { classifyCollectBotTraffic } from "@/lib/edge/collector/bot-protection";
 import { normalizeTrackerUaClientHints } from "@/lib/edge/collector/client-hints";
 import { expandCustomEventData } from "@/lib/edge/ingest/custom-event-json";
+import {
+  type CompiledIngestPathRules,
+  compileIngestPathRules,
+} from "@/lib/edge/ingest/processing/path-rules";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
 import {
   normalizeSiteSettingsKey,
@@ -321,6 +325,7 @@ type CollectionDecision =
       allowOrigin: string | null;
       siteId: string;
       payload: TrackerClientPayload;
+      exactPriorVisit?: true;
       scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
     };
 type CollectionPolicy = {
@@ -350,6 +355,7 @@ type CollectionPolicy = {
   readonly htmlMedia?: HtmlMediaConfig | false;
   readonly notFoundEnabled: boolean;
   readonly notFoundPaths: readonly string[];
+  readonly pathAliases?: CompiledIngestPathRules;
   readonly blockingRules: ReturnType<typeof parseBlockingRules>;
   readonly scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
 };
@@ -362,6 +368,7 @@ async function readCollectionPolicy(
   env: Env,
   siteId: string,
   logger?: InvocationLogger,
+  enableAliases = false,
 ): Promise<CollectionPolicy | null> {
   const settings = await readSiteTrackingConfig(env, siteId).catch(() => {
     logger?.warn("collect.settings_read_failed");
@@ -370,7 +377,19 @@ async function readCollectionPolicy(
   if (!settings?.siteDomain) return null;
   const blockingRules = parseBlockingRules(settings);
   if (!blockingRules.ok) logger?.warn("collect.blocking_rules_invalid");
+  let pathAliases: CompiledIngestPathRules | undefined;
+  if (enableAliases && settings.ingestPathRules !== undefined) {
+    try {
+      // An explicit empty rule document disables mapping but retains exact
+      // route matching, because earlier Visits may still have aliased paths.
+      pathAliases = compileIngestPathRules(settings.ingestPathRules);
+    } catch {
+      // Optional non-privacy normalization never weakens the raw site rules.
+      logger?.warn("submit.ingest_path_rules_invalid");
+    }
+  }
   return {
+    pathAliases,
     blockingRules,
     scriptSettings: normalizeSiteScriptSettings(settings),
     fileDownloads:
@@ -413,7 +432,7 @@ export function collectRequestPolicy(
   let policy: Promise<CollectionPolicy | null> | undefined;
   return (requested) =>
     requested === siteId
-      ? (policy ??= readCollectionPolicy(env, siteId, logger))
+      ? (policy ??= readCollectionPolicy(env, siteId, logger, true))
       : Promise.resolve(null);
 }
 
@@ -424,6 +443,7 @@ async function decideCollectionPolicy(
   supportedKinds: ReadonlySet<TrackerPayloadKind>,
   policyFor: ReadCollectionPolicy,
   source: IngestTracePayload["source"],
+  attachedEvent: boolean,
   bridge?: "dataLayer" | "commerce" | "customDom",
 ): Promise<CollectionDecision> {
   const origin = parseOrigin(request);
@@ -758,6 +778,28 @@ async function decideCollectionPolicy(
       pathname: alternatePath,
     });
   }
+  const aliases = source === "submit" ? policy.pathAliases : undefined;
+  const canAlias =
+    !!aliases &&
+    (kind === "pageview" || (attachedEvent && kind === "custom_event"));
+  const path = requestContext.pathname;
+  if (blocking.allowed && canAlias && typeof path === "string") {
+    const alias = aliases(path);
+    if (alias !== path) {
+      blocking = matchBlockingRules(parsedBlockingRules, {
+        ...requestContext,
+        pathname: alias,
+      });
+      // A linked system observation must pass both privacy gates, but its
+      // own schema and context stay untouched.
+      if (
+        blocking.allowed &&
+        (kind === "pageview" ||
+          (candidate.eventName && !/^[@#]/.test(candidate.eventName)))
+      )
+        candidate.pathname = alias;
+    }
+  }
   if (!blocking.allowed) {
     const firstBlock = blocking.blockedBy[0];
     return {
@@ -780,7 +822,10 @@ async function decideCollectionPolicy(
     shouldForward: true,
     allowOrigin: origin,
     siteId,
-    payload: normalizedPayloadResult.payload,
+    payload: candidate,
+    ...(aliases && kind === "pageview"
+      ? { exactPriorVisit: true as const }
+      : {}),
     scriptSettings: policy.scriptSettings,
   };
 }
@@ -922,6 +967,7 @@ export async function prepareCollectForward(
   options: {
     policyFor?: ReadCollectionPolicy;
     diagnostics?: "transport-only";
+    attachedEvent?: boolean;
     bridge?: "dataLayer" | "commerce" | "customDom";
   } = {},
 ): Promise<PreparedCollectForward> {
@@ -946,6 +992,7 @@ export async function prepareCollectForward(
       supportedKinds,
       policyFor,
       trace.source,
+      options.attachedEvent === true,
       options.bridge,
     );
   const decision = logger
@@ -1035,6 +1082,7 @@ export async function prepareCollectForward(
     ),
     client: clientPayload,
     trace,
+    ...(decision.exactPriorVisit ? { exactPriorVisit: true as const } : {}),
   };
 
   writeDiagnostic({

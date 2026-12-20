@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -71,6 +71,7 @@ import {
 } from "@/lib/dashboard/management-data";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { SiteData } from "@/lib/dashboard-api/client/edge";
+import type { ExactPathRules } from "@/lib/ingest-path-rules";
 import { navigateWithTransition } from "@/lib/page-transition";
 import { normalizeWebDomain } from "@/lib/project-type";
 import { useRouter } from "@/lib/router";
@@ -83,6 +84,7 @@ import { normalizeTrackerFeatureSettings } from "@/lib/tracker-settings";
 import { cn } from "@/lib/utils";
 
 import { BlockingRuleEditorCard } from "./blocking-rule-controls";
+import { formatPathAliases, PathAliasSettings } from "./path-alias-settings";
 import {
   BLOCKING_RULE_FIELD_DEFINITIONS,
   blockingEditorLines,
@@ -218,6 +220,7 @@ export function SettingsClientPage({
     useState(false);
   const [savingQueryHash, setSavingQueryHash] = useState(false);
   const [savingPlugins, setSavingPlugins] = useState(false);
+  const [savingPathAliases, setSavingPathAliases] = useState(false);
   const [savingBlockingField, setSavingBlockingField] =
     useState<BlockingFieldId | null>(null);
   const [transferring, setTransferring] = useState(false);
@@ -256,6 +259,13 @@ export function SettingsClientPage({
   const [persistedSettings, setPersistedSettings] = useState(
     initialTrackerSettings,
   );
+  const [pathAliases, setPathAliases] = useState(() =>
+    formatPathAliases(initialData?.config?.ingestPathRules),
+  );
+  const [savedPathAliases, setSavedPathAliases] = useState(pathAliases);
+  const savedPathAliasesRef = useRef(pathAliases);
+  const [pathAliasPolicy, setPathAliasPolicy] =
+    useState<SiteSettingsConfig | null>(initialData?.config ?? null);
   const [origin, setOrigin] = useState(initialData?.origin ?? "");
   const appliedConfigSiteIdRef = useRef<string | null>(null);
   const appliedSnippetSiteIdRef = useRef<string | null>(null);
@@ -266,6 +276,7 @@ export function SettingsClientPage({
     savingHostingProxyBlocking ||
     savingQueryHash ||
     savingPlugins ||
+    savingPathAliases ||
     savingBlockingField !== null;
 
   const hasDomainChanges = domain.trim() !== persistedDomain.trim();
@@ -328,67 +339,85 @@ export function SettingsClientPage({
   const savedPluginsRef = useRef(pluginSettings);
   const persistedTrackerRef = useRef(initialTrackerSettings);
 
-  function applyTrackerSettings(
-    raw: unknown,
-    written: Record<string, unknown> = {},
-  ) {
-    const plugins = normalizeTrackerFeatureSettings(
-      (raw as SiteSettingsConfig | null)?.trackerFeatures,
-    );
-    const previous = savedPluginsRef.current;
-    savedPluginsRef.current = plugins;
-    setPluginSettings((draft) =>
-      written.trackerFeatures !== undefined ||
-      JSON.stringify(draft) === JSON.stringify(previous)
-        ? plugins
-        : draft,
-    );
-    setSavedPlugins(plugins);
-    const normalized = normalizeSiteScriptSettings(raw);
-    const previousSettings = persistedTrackerRef.current;
-    persistedTrackerRef.current = normalized;
-    setPersistedSettings(normalized);
-    setTrackingStrength((draft) =>
-      written.trackingStrength !== undefined ||
-      draft === previousSettings.trackingStrength
-        ? normalized.trackingStrength
-        : draft,
-    );
-    setBotProtectionEnabled(normalized.botProtectionEnabled);
-    setHostingProxyBlockingEnabled(normalized.hostingProxyBlockingEnabled);
-    setTrackQueryParams((draft) =>
-      written.trackQueryParams !== undefined ||
-      draft === previousSettings.trackQueryParams
-        ? normalized.trackQueryParams
-        : draft,
-    );
-    setTrackHash((draft) =>
-      written.trackHash !== undefined || draft === previousSettings.trackHash
-        ? normalized.trackHash
-        : draft,
-    );
-    setIgnoreDoNotTrack((draft) =>
-      written.ignoreDoNotTrack !== undefined ||
-      draft === previousSettings.ignoreDoNotTrack
-        ? normalized.ignoreDoNotTrack
-        : draft,
-    );
-    setAutoTrackOutboundLinks((draft) =>
-      written.autoTrackOutboundLinks !== undefined ||
-      draft === previousSettings.autoTrackOutboundLinks
-        ? normalized.autoTrackOutboundLinks
-        : draft,
-    );
-    setPerformanceSampleRate((draft) =>
-      written.performanceSampleRate !== undefined ||
-      draft === previousSettings.performanceSampleRate
-        ? normalized.performanceSampleRate
-        : draft,
-    );
-    const nextBlockingInputs = blockingEditorValues(raw);
-    setBlockingInputs(nextBlockingInputs);
-    setPersistedBlockingInputs(nextBlockingInputs);
-  }
+  const applyPathAliasSettings = useCallback(
+    (raw: SiteSettingsConfig | null, wroteAliases = false) => {
+      const next = formatPathAliases(raw?.ingestPathRules);
+      const previous = savedPathAliasesRef.current;
+      savedPathAliasesRef.current = next;
+      setSavedPathAliases(next);
+      setPathAliasPolicy(raw);
+      setPathAliases((draft) =>
+        wroteAliases || draft === previous ? next : draft,
+      );
+    },
+    [],
+  );
+
+  const applyTrackerSettings = useCallback(
+    (raw: unknown, written: Record<string, unknown> = {}) => {
+      applyPathAliasSettings(
+        raw as SiteSettingsConfig | null,
+        written.ingestPathRules !== undefined,
+      );
+      const plugins = normalizeTrackerFeatureSettings(
+        (raw as SiteSettingsConfig | null)?.trackerFeatures,
+      );
+      const previous = savedPluginsRef.current;
+      savedPluginsRef.current = plugins;
+      setPluginSettings((draft) =>
+        written.trackerFeatures !== undefined ||
+        JSON.stringify(draft) === JSON.stringify(previous)
+          ? plugins
+          : draft,
+      );
+      setSavedPlugins(plugins);
+      const normalized = normalizeSiteScriptSettings(raw);
+      const previousSettings = persistedTrackerRef.current;
+      persistedTrackerRef.current = normalized;
+      setPersistedSettings(normalized);
+      setTrackingStrength((draft) =>
+        written.trackingStrength !== undefined ||
+        draft === previousSettings.trackingStrength
+          ? normalized.trackingStrength
+          : draft,
+      );
+      setBotProtectionEnabled(normalized.botProtectionEnabled);
+      setHostingProxyBlockingEnabled(normalized.hostingProxyBlockingEnabled);
+      setTrackQueryParams((draft) =>
+        written.trackQueryParams !== undefined ||
+        draft === previousSettings.trackQueryParams
+          ? normalized.trackQueryParams
+          : draft,
+      );
+      setTrackHash((draft) =>
+        written.trackHash !== undefined || draft === previousSettings.trackHash
+          ? normalized.trackHash
+          : draft,
+      );
+      setIgnoreDoNotTrack((draft) =>
+        written.ignoreDoNotTrack !== undefined ||
+        draft === previousSettings.ignoreDoNotTrack
+          ? normalized.ignoreDoNotTrack
+          : draft,
+      );
+      setAutoTrackOutboundLinks((draft) =>
+        written.autoTrackOutboundLinks !== undefined ||
+        draft === previousSettings.autoTrackOutboundLinks
+          ? normalized.autoTrackOutboundLinks
+          : draft,
+      );
+      setPerformanceSampleRate((draft) =>
+        written.performanceSampleRate !== undefined ||
+        draft === previousSettings.performanceSampleRate
+          ? normalized.performanceSampleRate
+          : draft,
+      );
+      const nextBlockingInputs = blockingEditorValues(raw);
+      setBlockingInputs(nextBlockingInputs);
+      setPersistedBlockingInputs(nextBlockingInputs);
+    },
+    [applyPathAliasSettings],
+  );
 
   const siteConfigQuery = useQuery({
     ...siteConfigQueryOptions(userId, site.id, deferredConfig),
@@ -434,6 +463,7 @@ export function SettingsClientPage({
     appliedConfigSiteIdRef.current = site.id;
     setConfigApplied(true);
   }, [
+    applyTrackerSettings,
     copy.toasts.settingsLoadFailed,
     site.id,
     siteConfigQuery.data,
@@ -566,6 +596,24 @@ export function SettingsClientPage({
     toast.success(
       `${copy.toasts.saved} ${copy.toasts.settingsPropagationHint}`,
     );
+  }
+
+  async function handleSavePathAliases(ingestPathRules: ExactPathRules) {
+    if (settingsLocked || browserTrackingDisabled || trackingSaving) return;
+    setSavingPathAliases(true);
+    try {
+      const response = await postJson<SiteSettingsConfig>("site-config", {
+        siteId: site.id,
+        config: { ingestPathRules },
+      });
+      // Updating aliases must not discard unsaved tracking and plugin edits.
+      applyPathAliasSettings(response, true);
+      toast.success(copy.toasts.saved);
+    } catch {
+      toast.error(copy.toasts.saveFailed);
+    } finally {
+      setSavingPathAliases(false);
+    }
   }
 
   async function handleSaveTrackingStrength() {
@@ -1499,6 +1547,19 @@ export function SettingsClientPage({
             </AutoResizer>
           </CardContent>
         </Card>
+        {!settingsLocked && !browserTrackingDisabled && (
+          <PathAliasSettings
+            key={site.id}
+            copy={copy.pathAliases}
+            value={pathAliases}
+            saved={savedPathAliases}
+            policy={pathAliasPolicy}
+            disabled={saving || trackingSaving || transferring || deleting}
+            saving={savingPathAliases}
+            onChange={setPathAliases}
+            onSave={(config) => void handleSavePathAliases(config)}
+          />
+        )}
       </SettingsSection>
 
       <SettingsSection

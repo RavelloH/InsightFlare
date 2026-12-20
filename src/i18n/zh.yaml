@@ -2100,6 +2100,20 @@ performance:
   statusColumn: 状态
 share: {}
 siteSettings:
+  pathAliases:
+    title: "路径别名"
+    description: "新访问及其关联事件入库前，可把多个公开路径归为同一个路径。不会修改历史记录。"
+    rules: "别名规则"
+    hint: "每行一组，例如 /docs/old | /docs。最多 64 组，不填域名、查询参数、片段、通配符或个人信息。清空可停止归并。"
+    invalid: "请填写精确路径。来源不能重复，规则不能连成链或环。"
+    sample: "示例路径"
+    preview: "预览"
+    invalidSample: "请输入一条精确路径。"
+    previewUnavailable: "暂时无法读取已保存的路径规则。"
+    previewBlocked: "已被保存的路径规则屏蔽。"
+    previewHint: "示例不会上传。预览只检查路径规则，其他采集规则照常生效。"
+    save: "保存别名"
+    saving: "正在保存别名"
   plugins:
     downloadFields:
       extensions: "扩展名"

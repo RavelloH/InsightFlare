@@ -2132,6 +2132,20 @@ performance:
   statusColumn: Status
 share: {}
 siteSettings:
+  pathAliases:
+    title: "Path aliases"
+    description: "Group exact public paths before saving new visits and their linked events. Existing records do not change."
+    rules: "Aliases"
+    hint: "Enter one pair per line: /old | /new. Up to 64 exact paths; no domains, query strings, fragments, wildcards or personal data. Leave blank to stop mapping."
+    invalid: "Use exact paths, unique sources and no chains or loops."
+    sample: "Sample path"
+    preview: "Preview"
+    invalidSample: "Enter a single exact path."
+    previewUnavailable: "Saved path rules could not be read."
+    previewBlocked: "Blocked by the saved path rules."
+    previewHint: "The sample stays here. This preview checks path rules only; other collection rules still apply."
+    save: "Save aliases"
+    saving: "Saving aliases"
   plugins:
     downloadFields:
       extensions: "Extensions"

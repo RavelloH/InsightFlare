@@ -229,6 +229,16 @@ export async function normalizeIngestRecord(
       visitId,
       startedAt,
       sessionWindowMs: sessionWindowMinutes * 60 * 1000,
+      ...(envelope.trace?.source === "submit" &&
+      envelope.exactPriorVisit === true &&
+      navigationKind === "route"
+        ? {
+            routePreviousVisitId: clampString(
+              coerceString(client.previousVisitId),
+              128,
+            ),
+          }
+        : {}),
       routePreviousHostname,
       routePreviousPathname,
       routePreviousQueryString,

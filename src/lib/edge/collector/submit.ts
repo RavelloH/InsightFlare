@@ -443,6 +443,8 @@ export async function handleSubmitRequest(
           policyFor: policy,
           diagnostics: "transport-only",
           bridge: record.kind === "event" ? record.bridge : undefined,
+          attachedEvent:
+            record.kind === "event" && record.identity.kind === "visit",
         },
       );
       if (!prepared.forward) continue;

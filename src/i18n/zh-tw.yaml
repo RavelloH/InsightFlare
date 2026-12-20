@@ -2103,6 +2103,20 @@ performance:
   statusColumn: 狀態
 share: {}
 siteSettings:
+  pathAliases:
+    title: "路徑別名"
+    description: "新的造訪及其關聯事件寫入前，可將多個公開路徑歸為同一路徑。不會修改歷史記錄。"
+    rules: "別名規則"
+    hint: "每行一組，例如 /docs/old | /docs。最多 64 組，不輸入網域、查詢參數、片段、萬用字元或個人資料。清空可停止合併。"
+    invalid: "請輸入精確路徑。來源不得重複，規則不得連成鏈或環。"
+    sample: "範例路徑"
+    preview: "預覽"
+    invalidSample: "請輸入一條精確路徑。"
+    previewUnavailable: "暫時無法讀取已儲存的路徑規則。"
+    previewBlocked: "已被儲存的路徑規則封鎖。"
+    previewHint: "範例不會上傳。預覽只檢查路徑規則，其他收集規則照常生效。"
+    save: "儲存別名"
+    saving: "正在儲存別名"
   plugins:
     downloadFields:
       extensions: "副檔名"

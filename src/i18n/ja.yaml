@@ -2105,6 +2105,20 @@ performance:
   statusColumn: 状態
 share: {}
 siteSettings:
+  pathAliases:
+    title: "パスの別名"
+    description: "新しい訪問と関連イベントを保存する前に、公開パスを同じパスにまとめます。既存データは変わりません。"
+    rules: "別名ルール"
+    hint: "例: /docs/old | /docs。1 行 1 組、最大 64 組。ドメイン、クエリ、フラグメント、ワイルドカード、個人情報は入力しないでください。空欄にすると変換を停止します。"
+    invalid: "完全一致のパスを指定し、変換元の重複、連鎖、循環は避けてください。"
+    sample: "サンプルパス"
+    preview: "プレビュー"
+    invalidSample: "完全一致のパスを 1 つ入力してください。"
+    previewUnavailable: "保存済みのパスルールを読み込めません。"
+    previewBlocked: "保存済みのパスルールでブロックされます。"
+    previewHint: "サンプルは送信されません。プレビューはパスルールだけを確認します。他の収集ルールも引き続き適用されます。"
+    save: "別名を保存"
+    saving: "別名を保存中"
   plugins:
     downloadFields:
       extensions: "拡張子"

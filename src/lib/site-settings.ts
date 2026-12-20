@@ -36,6 +36,8 @@ export interface SiteSettingsConfig extends Omit<
   hostingProxyBlockingEnabled?: boolean;
   /** Raw versioned rules are kept for the shared blocking parser. */
   blockingRules?: SiteSettingsJsonValue;
+  /** Server-only exact aliases; never included in script settings. */
+  ingestPathRules?: SiteSettingsJsonValue;
   /** Tracker feature selection; absent means the v6-compatible default. */
   trackerFeatures?: TrackerFeatureSettings;
 }
@@ -286,6 +288,9 @@ export function normalizeSiteTrackingConfig(
     ...settings,
     ...(source.blockingRules !== undefined
       ? { blockingRules: source.blockingRules as SiteSettingsJsonValue }
+      : {}),
+    ...(source.ingestPathRules !== undefined
+      ? { ingestPathRules: source.ingestPathRules as SiteSettingsJsonValue }
       : {}),
     ...(source.trackerFeatures !== undefined
       ? {

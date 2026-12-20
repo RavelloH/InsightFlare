@@ -16,6 +16,7 @@ import { registerTeamSiteManagementScenarios } from "./team-site-management";
 import { registerTrackerExpansionBatchOne } from "./tracker-expansion-batch-one";
 import { registerTrackerExpansionBatchThree } from "./tracker-expansion-batch-three";
 import { registerTrackerExpansionBatchTwo } from "./tracker-expansion-batch-two";
+import { registerTrackerF0ExactAliases } from "./tracker-f0-path-aliases";
 import {
   registerOverviewPreviewScenario,
   registerRealtimeRevocationScenario,
@@ -50,6 +51,7 @@ test.describe("InsightFlare independent E2E", () => {
   registerTrackerExpansionBatchOne(context);
   registerTrackerExpansionBatchTwo(context);
   registerTrackerExpansionBatchThree(context);
+  registerTrackerF0ExactAliases(context);
   registerUiGalleryScenarios();
   registerOverviewPreviewScenario(context);
   registerRealtimeRevocationScenario(context);

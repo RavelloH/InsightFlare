@@ -141,6 +141,8 @@ export interface IngestEnvelope {
 }
 
 export interface IngestEnvelopePayload extends IngestEnvelope {
+  /** Collector-owned only. Path aliases can collapse formerly distinct routing addresses. */
+  exactPriorVisit?: true;
   request: SerializedRequestPayload;
   client: TrackerClientPayload;
   trace?: IngestTracePayload;

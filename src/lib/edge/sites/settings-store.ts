@@ -1,4 +1,5 @@
 import { applyBlockingRulesPatch, parseBlockingRules } from "@/lib/blocking";
+import { assertIngestPathRules } from "@/lib/edge/ingest/processing/path-rules";
 import type { Env } from "@/lib/edge/types";
 import {
   assertExpectedVersion,
@@ -120,6 +121,9 @@ function serializeSiteTrackingConfig(
   if (settings.blockingRules !== undefined) {
     payload.blockingRules = settings.blockingRules;
   }
+  if (settings.ingestPathRules !== undefined) {
+    payload.ingestPathRules = settings.ingestPathRules;
+  }
   if (settings.trackerFeatures !== undefined) {
     payload.trackerFeatures = settings.trackerFeatures;
   }
@@ -236,6 +240,14 @@ export function previewSiteTrackingConfig(
     siteId: normalizedSiteId,
     siteDomain: input.siteDomain ?? existing?.siteDomain ?? "",
   };
+  if (
+    input.settings &&
+    typeof input.settings === "object" &&
+    "ingestPathRules" in input.settings
+  ) {
+    const rules = input.settings.ingestPathRules;
+    if (rules !== undefined) assertIngestPathRules(rules);
+  }
   // Legacy plugin editors write the old object shape as a whole. Omission of a
   // newer plugin is not a request to disable it; explicit false still is.
   const submittedFeatures = source.trackerFeatures;

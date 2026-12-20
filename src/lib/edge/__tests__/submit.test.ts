@@ -172,6 +172,130 @@ beforeEach(() => {
 });
 
 describe("/submit version-independent contract", () => {
+  it("snapshots rules, checks both sides, and only normalizes attributable v7 context", async () => {
+    readSettings.mockResolvedValue({
+      ...settings,
+      pathBlacklist: ["/private-raw", "/private-alias"],
+      ingestPathRules: {
+        pathAliases: [
+          { from: "/private-raw", to: "/allowed" },
+          { from: "/blocked-by-output", to: "/private-alias" },
+          { from: "/pricing", to: "/products" },
+        ],
+      },
+    });
+    const [pageview, event] = records();
+    const recs = [
+      pageview,
+      event,
+      {
+        ...pageview,
+        recordId: "raw-block",
+        visitId: "blocked1",
+        context: { ...context, pathname: "/private-raw" },
+      },
+      {
+        ...pageview,
+        recordId: "output-block",
+        visitId: "blocked2",
+        context: { ...context, pathname: "/blocked-by-output" },
+      },
+      { ...event, recordId: "standalone", identity: { kind: "standalone" } },
+    ];
+    const response = await submit(
+      req(await batch(recs), { origin: "https://example.com" }),
+    );
+    expect(response.status).toBe(204);
+    expect(await response.text()).toBe("");
+    expect(readSettings).toHaveBeenCalledTimes(1);
+    const [visit, linked, loose] = sent();
+    expect(sent()).toHaveLength(3);
+    expect(visit.body).toMatchObject({
+      exactPriorVisit: true,
+      client: { visitId: "visit-1", pathname: "/products", kind: "pageview" },
+    });
+    expect(linked.body).toMatchObject({
+      client: {
+        eventId: "ev-1",
+        visitId: "visit-1",
+        eventName: "signup",
+        pathname: "/products",
+        eventData: { plan: "pro" },
+      },
+    });
+    expect(loose.body.events[0]).toMatchObject({
+      eventId: "standalone",
+      visitId: null,
+      name: "signup",
+    });
+    expect(JSON.stringify(loose.body)).not.toMatch(/products|pricing/);
+    expect(visit.body.request.body).not.toContain("/pricing");
+    expect(
+      JSON.stringify(env.REQUEST_ANALYTICS.writeDataPoint.mock.calls),
+    ).not.toMatch(
+      /private-raw|private-alias|blocked-by-output|pricing|products/,
+    );
+  });
+
+  it("preserves legacy forwarding and rejects malformed alias configuration without relaxing blocking", async () => {
+    readSettings.mockResolvedValue({
+      ...settings,
+      pathBlacklist: ["/restricted"],
+      ingestPathRules: { pathAliases: [{ from: "/pricing", to: "/products" }] },
+    });
+    const legacy = req(
+      {
+        kind: "pageview",
+        siteId: "site-1",
+        collectToken: await issueCollectToken({
+          env,
+          siteId: "site-1",
+          ip: IP,
+        }),
+        visitId: "legacy",
+        ...context,
+      },
+      {
+        origin: "https://example.com",
+        collectorUrl: "https://collector.test/collect",
+      },
+    );
+    await handleCollectRequest(
+      legacy,
+      env as never,
+      { waitUntil: vi.fn() } as never,
+    );
+    expect(sent()[0].body.client.pathname).toBe("/pricing");
+    expect(sent()[0].body).not.toHaveProperty("exactPriorVisit");
+    fetchMock.mockClear();
+    const [pv] = records();
+    readSettings.mockResolvedValue({
+      ...settings,
+      pathBlacklist: ["/restricted"],
+      ingestPathRules: {
+        pathAliases: [
+          { from: "/restricted", to: "/allowed" },
+          { from: "/allowed", to: "/restricted" },
+        ],
+      },
+    });
+    await submit(
+      req(
+        await batch([
+          pv,
+          {
+            ...pv,
+            visitId: "bad",
+            recordId: "bad",
+            context: { ...context, pathname: "/restricted" },
+          },
+        ]),
+      ),
+    );
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0].body.client.pathname).toBe("/pricing");
+  });
+
   it.each([
     {},
     { TRACKER_SDK: "v6" },

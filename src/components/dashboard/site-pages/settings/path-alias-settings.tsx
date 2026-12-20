@@ -1,0 +1,159 @@
+import { useId, useMemo, useState } from "react";
+import { Button } from "@insightflare/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@insightflare/ui/card";
+import { Input } from "@insightflare/ui/input";
+import { Label } from "@insightflare/ui/label";
+import { RiLinksLine, RiSave3Line } from "@remixicon/react";
+
+import { matchBlockingRules, parseBlockingRules } from "@/lib/blocking";
+import type { AppMessages } from "@/lib/i18n/messages";
+import {
+  compileIngestPathRules,
+  exactAliasPath,
+  type ExactPathRules,
+  IngestPathRuleConfig,
+  prepareIngestPath,
+} from "@/lib/ingest-path-rules";
+
+export function formatPathAliases(input: unknown): string {
+  const result = IngestPathRuleConfig.safeParse(input);
+  return result.success
+    ? result.data.pathAliases
+        .map(({ from, to }) => from + " | " + to)
+        .join("\n")
+    : "";
+}
+
+function parseAliases(text: string) {
+  // Bound parsing work before allocating rows. The API checks this again.
+  if (text.length > 66_000) return null;
+  const rows = text.split(/\r?\n/).filter((line) => line.trim() !== "");
+  if (rows.length > 64) return null;
+  const pathAliases: ExactPathRules["pathAliases"] = [];
+  for (const row of rows) {
+    const [from, to, ...extra] = row.split("|").map((part) => part.trim());
+    if (!from || !to || extra.length) return null;
+    pathAliases.push({ from, to });
+  }
+  const config = { pathAliases };
+  try {
+    return { config, normalize: compileIngestPathRules(config) };
+  } catch {
+    return null;
+  }
+}
+
+export function PathAliasSettings({
+  copy,
+  value,
+  saved,
+  policy,
+  disabled,
+  saving,
+  onChange,
+  onSave,
+}: {
+  copy: AppMessages["siteSettings"]["pathAliases"];
+  value: string;
+  saved: string;
+  policy: unknown;
+  disabled: boolean;
+  saving: boolean;
+  onChange: (value: string) => void;
+  onSave: (config: ExactPathRules) => void;
+}) {
+  const id = useId();
+  const [sample, setSample] = useState("/docs/old");
+  const draft = useMemo(() => parseAliases(value), [value]);
+  const baseline = useMemo(() => parseAliases(saved), [saved]);
+  const blocking = useMemo(() => parseBlockingRules(policy), [policy]);
+  const sampleResult = useMemo(() => {
+    if (!draft || !exactAliasPath.safeParse(sample).success)
+      return copy.invalidSample;
+    if (!blocking.ok) return copy.previewUnavailable;
+    const result = prepareIngestPath(
+      sample,
+      (pathname) =>
+        matchBlockingRules(blocking, { pathname }).fields.paths.decision ===
+        "allow",
+      draft.normalize,
+    );
+    return result === null ? copy.previewBlocked : result;
+  }, [blocking, copy, draft, sample]);
+  const changed =
+    draft && JSON.stringify(draft.config) !== JSON.stringify(baseline?.config);
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="inline-flex items-center gap-2">
+          <RiLinksLine className="size-4" /> {copy.title}
+        </CardTitle>
+        <CardDescription>{copy.description}</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="grid gap-2">
+          <Label htmlFor={id + "-lines"}>{copy.rules}</Label>
+          <textarea
+            id={id + "-lines"}
+            className="border-input bg-transparent w-full border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            rows={4}
+            value={value}
+            maxLength={66000}
+            placeholder="/docs/old | /docs"
+            disabled={disabled}
+            aria-invalid={!draft}
+            aria-describedby={
+              id + "-hint" + (!draft ? " " + id + "-error" : "")
+            }
+            onChange={(event) => onChange(event.currentTarget.value)}
+          />
+          <p className="text-xs text-muted-foreground" id={id + "-hint"}>
+            {copy.hint}
+          </p>
+          {!draft && (
+            <p className="text-sm text-destructive" id={id + "-error"}>
+              {copy.invalid}
+            </p>
+          )}
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor={id + "-sample"}>{copy.sample}</Label>
+          <Input
+            id={id + "-sample"}
+            value={sample}
+            maxLength={512}
+            disabled={disabled}
+            onChange={(event) => setSample(event.currentTarget.value)}
+          />
+          <div className="border bg-muted/25 p-3 text-sm">
+            <p className="text-xs text-muted-foreground">{copy.preview}</p>
+            <output
+              className="mt-1 block break-all font-mono"
+              htmlFor={id + "-sample " + id + "-lines"}
+            >
+              {sampleResult}
+            </output>
+          </div>
+          <p className="text-xs text-muted-foreground">{copy.previewHint}</p>
+        </div>
+        <Button
+          type="button"
+          disabled={disabled || saving || !draft || !changed}
+          onClick={() => {
+            if (draft) onSave(draft.config);
+          }}
+        >
+          <RiSave3Line data-icon="inline-start" />
+          {saving ? copy.saving : copy.save}
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
