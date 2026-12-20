@@ -7,17 +7,24 @@ import {
 import {
   type AuthorizedExploreRequest,
   executeAuthorizedExplore,
+  executePrivateVisitSubjectExplore,
 } from "@/lib/api-v1/analytics/explore";
 import { handleSiteExplore } from "@/lib/api-v1/analytics/site-list";
 import {
   type SiteExploreQueryDto,
   SiteExploreQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/explore";
+import { canvasScopedVisitExploreResolver } from "@/lib/custom-dashboards/server/canvas-host";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
+  createQueryTime,
   EMPTY_FILTER_DOCUMENT,
+  type SiteId,
   siteQueryContext,
+  type TeamId,
+  teamQueryContext,
 } from "@/lib/edge/analytics/contract";
+import { createSemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic/subject";
 import type { OAuthPrincipal } from "@/lib/edge/auth/principal";
 
 const current = {
@@ -206,6 +213,218 @@ describe("Authorized Explore shared transport boundary", () => {
         },
       }),
     ).rejects.toBe(failure);
+  });
+});
+
+describe("Private authorized Visit subject adapter", () => {
+  const selection = { type: "sites", siteIds: ["b", "a"] } as const;
+  const siteIds = ["a", "b"] as const;
+  const teamId = "team" as TeamId;
+  const snapshot = createSemanticSubjectDomain({
+    origin: "sites",
+    teamId,
+    siteIds: siteIds.map((id) => id as SiteId),
+  });
+  const denied = {
+    ok: false,
+    error: { kind: "capability-denied", capability: "explore" },
+  };
+
+  it("keeps the old entry point site-only and checks the private tenant and exact canonical membership before dispatch", async () => {
+    const { options, execute } = request({
+      context: teamQueryContext(teamId, "private-dashboard", siteIds),
+    });
+    await expect(executeAuthorizedExplore(options)).resolves.toEqual(denied);
+    for (const invalid of [
+      { context: teamQueryContext(teamId, "api-v1", siteIds), snapshot },
+      {
+        context: teamQueryContext("other", "private-dashboard", siteIds),
+        snapshot,
+      },
+      {
+        context: teamQueryContext(teamId, "private-dashboard", ["a"]),
+        snapshot,
+      },
+      {
+        context: teamQueryContext(teamId, "private-dashboard", ["b", "a"]),
+        snapshot,
+      },
+      {
+        context: options.context,
+        snapshot: { ...snapshot, siteIds: [...snapshot.siteIds].reverse() },
+      },
+      { context: options.context, snapshot, authorizationIdentity: [] },
+    ]) {
+      await expect(
+        executePrivateVisitSubjectExplore({ ...options, ...invalid }),
+      ).resolves.toEqual(denied);
+    }
+    await expect(
+      executePrivateVisitSubjectExplore({
+        ...options,
+        snapshot,
+        input: eventRequest,
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      error: { kind: "unsupported-operation", operation: "explore" },
+    });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("separates denied team resolution from a verified empty team and preserves typed provider responses", async () => {
+    const { options, execute } = request({
+      context: teamQueryContext(teamId, "private-dashboard", []),
+    });
+    const emptyTeam = createSemanticSubjectDomain({
+      origin: "team",
+      teamId,
+      siteIds: [],
+    });
+    const resolve = canvasScopedVisitExploreResolver(
+      async (source) =>
+        source.type === "team" && source.teamId === teamId
+          ? {
+              ...options,
+              snapshot: emptyTeam,
+              identity: options.authorizationIdentity,
+            }
+          : null,
+      options.nowMs,
+    );
+    expect(await resolve({ type: "team", teamId: "missing" })).toBeNull();
+    expect(execute).not.toHaveBeenCalled();
+    const authorized = await resolve({ type: "team", teamId });
+    expect(authorized).not.toBeNull();
+    const failure = {
+      ok: false,
+      error: {
+        kind: "invalid-input",
+        issues: [
+          {
+            path: "statistics",
+            code: "unsupported_cross_site_visit_statistic",
+          },
+        ],
+      },
+    } as const;
+    execute.mockResolvedValueOnce(failure);
+    await expect(
+      authorized?.execute(
+        visitRequest,
+        EMPTY_FILTER_DOCUMENT,
+        new AbortController().signal,
+      ),
+    ).resolves.toEqual(failure);
+    expect(execute).toHaveBeenCalledWith(
+      "explore",
+      expect.objectContaining({ context: options.context }),
+      expect.objectContaining({ capturedAtMs: options.nowMs }),
+    );
+  });
+
+  it("resolves an exact site set and keeps continuations bound to the same privately authorized subject", async () => {
+    const { options, execute } = request({
+      context: teamQueryContext(teamId, "private-dashboard", siteIds),
+    });
+    const read = canvasScopedVisitExploreResolver(
+      async () => ({
+        ...options,
+        snapshot,
+        identity: options.authorizationIdentity,
+      }),
+      options.nowMs,
+    );
+    expect(await read({ type: "sites", siteIds: ["a", "c"] })).toBeNull();
+    expect(await read({ type: "sites", siteIds: ["a", "a"] })).toBeNull();
+    expect(await read({ type: "team", teamId })).toBeNull();
+    const authorized = await read({
+      ...selection,
+      siteIds: [...selection.siteIds],
+    });
+    const reordered = await read({ type: "sites", siteIds: [...siteIds] });
+    if (!authorized || !reordered)
+      throw new Error("Expected a verified subject");
+    expect(authorized.identity).toEqual(reordered.identity);
+    expect(execute).not.toHaveBeenCalled();
+
+    const providerPage = {
+      ok: true,
+      data: {
+        source: "visit",
+        columns: [],
+        rows: [{ key: "", dimensions: {}, measures: { views: 4 } }],
+        pagination: {
+          limit: 1,
+          returned: 1,
+          hasMore: true,
+          nextCursor: "provider-page",
+        },
+      },
+      meta: {
+        source: "raw",
+        approximateVisitors: false,
+        time: createQueryTime(
+          Date.parse(current.from),
+          Date.parse(current.to),
+          current.timeZone,
+          options.nowMs,
+        ),
+      },
+    } as const;
+    execute.mockResolvedValueOnce(providerPage);
+    execute.mockResolvedValueOnce({
+      ...providerPage,
+      data: {
+        ...providerPage.data,
+        pagination: {
+          ...providerPage.data.pagination,
+          hasMore: false,
+          nextCursor: null,
+        },
+      },
+    });
+    const signal = new AbortController().signal;
+    const first = await authorized.execute(
+      { ...visitRequest, page: { limit: 1 } },
+      EMPTY_FILTER_DOCUMENT,
+      signal,
+    );
+    if (!first.ok || !first.data.pagination.nextCursor)
+      throw new Error("Expected a verified continuation");
+    const input = {
+      ...visitRequest,
+      page: { limit: 1, cursor: first.data.pagination.nextCursor },
+    };
+    await expect(
+      reordered.execute(input, EMPTY_FILTER_DOCUMENT, signal),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: { pagination: { hasMore: false } },
+    });
+    expect(execute).toHaveBeenLastCalledWith(
+      "explore",
+      expect.objectContaining({
+        context: options.context,
+        page: { limit: 1, cursor: "provider-page" },
+      }),
+      expect.objectContaining({ capturedAtMs: options.nowMs }),
+    );
+
+    const subset = createSemanticSubjectDomain({
+      origin: "team",
+      teamId,
+      siteIds: ["a" as SiteId],
+    });
+    await expect(
+      executePrivateVisitSubjectExplore({
+        ...options,
+        input,
+        snapshot: subset,
+        context: teamQueryContext(teamId, "private-dashboard", subset.siteIds),
+      }),
+    ).resolves.toMatchObject({ ok: false, error: { kind: "invalid-cursor" } });
+    expect(execute).toHaveBeenCalledTimes(2);
   });
 });
 

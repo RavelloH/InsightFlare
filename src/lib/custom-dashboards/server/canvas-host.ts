@@ -1,11 +1,26 @@
-import { executeAuthorizedExplore } from "@/lib/api-v1/analytics/explore";
+import {
+  executeAuthorizedExplore,
+  executePrivateVisitSubjectExplore,
+  matchesPrivateVisitExploreSubject,
+} from "@/lib/api-v1/analytics/explore";
+import type { SiteExploreQueryDto } from "@/lib/api-v1/contract/dto/explore";
+import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
-import type { QueryContext } from "@/lib/edge/analytics/contract";
+import type {
+  AnalyticsResult,
+  FilterDocument,
+  QueryContext,
+} from "@/lib/edge/analytics/contract";
 import {
   eventTargetKey,
   parseEventKey,
 } from "@/lib/edge/analytics/contract/event-identity";
-import { normalizeExploreEventTarget } from "@/lib/edge/analytics/contract/operations/explore";
+import {
+  type ExploreResult,
+  normalizeExploreEventTarget,
+} from "@/lib/edge/analytics/contract/operations/explore";
+import type { ExploreFactBrush } from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
+import type { SemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic/subject";
 import type { FilterExpression } from "@/lib/filter-contract";
 import type { SecretSource } from "@/lib/secrets";
 
@@ -46,6 +61,79 @@ export function canvasExploreExecutor(
       executor: authority.executor,
       secrets: authority.secrets,
     });
+  };
+}
+
+export type CanvasScopedVisitExploreSource = Exclude<
+  DataSource,
+  { type: "site" }
+>;
+
+export interface AuthorizedCanvasScopedVisit extends AuthorizedCanvasExploreSite {
+  readonly snapshot: SemanticSubjectDomain;
+}
+
+export interface ResolvedCanvasScopedVisit {
+  readonly identity: readonly unknown[];
+  readonly execute: (
+    input: SiteExploreQueryDto,
+    filters: FilterDocument,
+    signal: AbortSignal,
+    factBrush?: ExploreFactBrush,
+  ) => Promise<AnalyticsResult<ExploreResult>>;
+}
+
+/** Only the authenticated private host supplies this resolver. The resolved
+ * executor owns the exact subject and authority for every page and window;
+ * the saved source selection or DTO cannot substitute either of them. */
+export function canvasScopedVisitExploreResolver(
+  resolve: (
+    source: CanvasScopedVisitExploreSource,
+  ) => Promise<AuthorizedCanvasScopedVisit | null>,
+  nowMs: number,
+): (
+  source: CanvasScopedVisitExploreSource,
+) => Promise<ResolvedCanvasScopedVisit | null> {
+  return async (source) => {
+    const authority = await resolve(source);
+    if (
+      !authority?.identity.length ||
+      !matchesPrivateVisitExploreSubject(authority.context, authority.snapshot)
+    )
+      return null;
+
+    const { snapshot, context, executor, secrets } = authority;
+    const matchesRequest =
+      source.type === "team"
+        ? snapshot.origin === "team" && snapshot.teamId === source.teamId
+        : snapshot.origin === "sites" &&
+          snapshot.siteIds.length === source.siteIds.length &&
+          [...source.siteIds]
+            .sort()
+            .every((id, index) => id === snapshot.siteIds[index]);
+    if (!matchesRequest) return null;
+
+    const identity = [
+      "private-canvas-visit-subject-v1",
+      snapshot,
+      authority.identity,
+    ];
+    return {
+      identity,
+      execute: (input, filters, signal, factBrush) =>
+        executePrivateVisitSubjectExplore({
+          snapshot,
+          input,
+          context,
+          authorizationIdentity: identity,
+          filters,
+          signal,
+          factBrush,
+          nowMs,
+          executor,
+          secrets,
+        }),
+    };
   };
 }
 

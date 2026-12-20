@@ -31,6 +31,10 @@ import {
   type ExploreFactBrush,
   validExploreFactBrush,
 } from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
+import {
+  isCanonicalSemanticSubjectDomain,
+  type SemanticSubjectDomain,
+} from "@/lib/edge/analytics/engine/semantic/subject";
 import type { AnalyticsPrincipal } from "@/lib/edge/auth/principal";
 import { savedFilterScopePreferenceFromDocument } from "@/lib/filter-contract/scope-preference";
 import { InvalidCursorError, paginationBinding } from "@/lib/pagination";
@@ -110,8 +114,47 @@ function invalid(path: string, code: string): AnalyticsResult<ExploreResult> {
  * These bounded queries bypass result caches until their invalidation policy is
  * proven. No caller-provided identity, time snapshot or cache key is trusted.
  */
-export async function executeAuthorizedExplore(
+export function executeAuthorizedExplore(
   options: AuthorizedExploreRequest,
+): Promise<AnalyticsResult<ExploreResult>> {
+  return executeExplore(options);
+}
+
+/** The scope is produced by the authenticated private host, not by the DTO.
+ * An empty resolved team is legitimate; an unresolved or mismatched one is not. */
+export function matchesPrivateVisitExploreSubject(
+  context: QueryContext,
+  snapshot: SemanticSubjectDomain,
+): boolean {
+  const { subject, policy } = context;
+  return (
+    policy.audience === "private-dashboard" &&
+    subject.kind === "team" &&
+    (snapshot.origin === "sites" || snapshot.origin === "team") &&
+    Boolean(snapshot.teamId) &&
+    snapshot.teamId === subject.teamId &&
+    isCanonicalSemanticSubjectDomain(snapshot) &&
+    snapshot.siteIds.length === subject.authorizedSiteIds.length &&
+    snapshot.siteIds.every(
+      (id, index) => id === subject.authorizedSiteIds[index],
+    )
+  );
+}
+
+/** Private Canvas may dispatch a bounded Visit query over the exact verified
+ * membership. This is a separate entry point; the transport adapter above
+ * remains site-only even when called with a team policy. */
+export function executePrivateVisitSubjectExplore(
+  options: AuthorizedExploreRequest & {
+    readonly snapshot: SemanticSubjectDomain;
+  },
+): Promise<AnalyticsResult<ExploreResult>> {
+  return executeExplore(options, options.snapshot);
+}
+
+async function executeExplore(
+  options: AuthorizedExploreRequest,
+  subjectSnapshot?: SemanticSubjectDomain,
 ): Promise<AnalyticsResult<ExploreResult>> {
   const {
     input,
@@ -135,17 +178,20 @@ export async function executeAuthorizedExplore(
   if (signal?.aborted)
     return { ok: false, error: { kind: "request-cancelled" } };
   if (
-    context.subject.kind !== "site" ||
-    !context.policy.allowedOperations.has("explore")
+    !(subjectSnapshot
+      ? matchesPrivateVisitExploreSubject(context, subjectSnapshot)
+      : context.subject.kind === "site") ||
+    !context.policy.allowedOperations.has("explore") ||
+    !options.authorizationIdentity.length
   )
     return {
       ok: false,
       error: { kind: "capability-denied", capability: "explore" },
     };
-  if (!options.authorizationIdentity.length)
+  if (subjectSnapshot && input.source !== "visit")
     return {
       ok: false,
-      error: { kind: "capability-denied", capability: "explore" },
+      error: { kind: "unsupported-operation", operation: "explore" },
     };
   if (
     factBrush &&
@@ -169,6 +215,7 @@ export async function executeAuthorizedExplore(
     [...context.policy.allowedFilters].sort(),
     [...context.policy.allowedDetails].sort(),
     options.authorizationIdentity,
+    ...(subjectSnapshot ? [subjectSnapshot] : []),
   ]);
   const {
     timeRange,
