@@ -20,7 +20,7 @@ const id = (v: unknown): v is string =>
   !/\s/.test(v) &&
   !Object.prototype.hasOwnProperty.call(Object.prototype, v) &&
   !/^(prototype|constructor)$/i.test(v);
-const field = (v: unknown) =>
+export const safeMappingField = (v: unknown) =>
   id(v) &&
   !/^(id|uid|sid|key|ip|name|address|text|value)$/i.test(v) &&
   !/(?:email|phone|address|password|secret|token|cookie|userid|clientid|orderid|sessionid|customerid|visitorid|gaid|url|referrer|gclid)/i.test(
@@ -28,7 +28,10 @@ const field = (v: unknown) =>
   );
 const bound = (v: unknown, max: number) =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 1 && v <= max;
-export function validDataLayer(v: unknown): v is DataLayerConfig {
+export function validDataLayer(
+  v: unknown,
+  domSource = false,
+): v is DataLayerConfig {
   if (
     !object(v) ||
     !exact(v, ["rules", "maxPerMinute"]) ||
@@ -44,7 +47,12 @@ export function validDataLayer(v: unknown): v is DataLayerConfig {
     if (
       !object(r) ||
       !exact(r, ["source", "target", "fields"]) ||
-      !id(r.source) ||
+      !(
+        typeof r.source === "string" &&
+        (domSource
+          ? r.source.startsWith("if:analytics:") && id(r.source.slice(13))
+          : id(r.source))
+      ) ||
       !id(r.target) ||
       sources.has(r.source) ||
       targets.has(r.target) ||
@@ -58,9 +66,9 @@ export function validDataLayer(v: unknown): v is DataLayerConfig {
     for (const f of r.fields) {
       if (
         !object(f) ||
-        !field(f.from) ||
+        !safeMappingField(f.from) ||
         !id(f.to) ||
-        !field(f.to) ||
+        !safeMappingField(f.to) ||
         keys.has(f.to)
       )
         return false;

@@ -224,19 +224,26 @@ export async function handleTrackerScriptRequest(
   if (
     notFound ||
     trackerFeatures.commerce ||
+    trackerFeatures.customDom ||
     trackerFeatures.dataLayer ||
     trackerFeatures.webMcp ||
+    trackerFeatures.pwa ||
+    trackerFeatures.printTracking ||
+    trackerFeatures.networkConnectivity ||
     trackerFeatures.elementClick ||
     trackerFeatures.elementImpression ||
     trackerFeatures.internalLinks ||
     trackerFeatures.contactLinks ||
     trackerFeatures.shareTracking ||
+    trackerFeatures.fileSelection ||
     trackerFeatures.fileDownloads ||
     trackerFeatures.formInteraction ||
     trackerFeatures.clipboard ||
     trackerFeatures.htmlMedia ||
     trackerFeatures.siteSearch ||
-    trackerFeatures.formField
+    trackerFeatures.formField ||
+    trackerFeatures.youtube ||
+    trackerFeatures.vimeo
   ) {
     const rule = parseBlockingRules(settings);
     pathless404 = allowsPathless404(rule);

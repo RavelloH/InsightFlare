@@ -105,6 +105,9 @@ export function assembleTracker(
       ? config.shareTracking
       : undefined,
     cmp: features.includes("cmp") ? config.cmp : undefined,
+    fileSelection: features.includes("fileSelection")
+      ? config.fileSelection
+      : undefined,
     formInteraction: features.includes("formInteraction")
       ? config.formInteraction
       : undefined,
@@ -119,10 +122,19 @@ export function assembleTracker(
       : undefined,
     window: features.includes("lifecycle") ? config.window : undefined,
     vitals: features.includes("vitals") ? config.vitals : undefined,
+    youtube: features.includes("youtube") ? config.youtube : undefined,
+    vimeo: features.includes("vimeo") ? config.vimeo : undefined,
     htmlMedia: features.includes("htmlMedia") ? config.htmlMedia : undefined,
     siteSearch: features.includes("siteSearch") ? config.siteSearch : undefined,
     commerce: features.includes("commerce") ? config.commerce : undefined,
+    customDom: features.includes("customDom") ? config.customDom : undefined,
     dataLayer: features.includes("dataLayer") ? config.dataLayer : undefined,
+    printTracking: features.includes("printTracking")
+      ? config.printTracking
+      : undefined,
+    networkConnectivity: features.includes("networkConnectivity")
+      ? config.networkConnectivity
+      : undefined,
     webMcp: features.includes("webMcp") ? config.webMcp : undefined,
     notFound: features.includes("notFound") ? config.notFound : undefined,
     fileDownloads: features.includes("fileDownloads")

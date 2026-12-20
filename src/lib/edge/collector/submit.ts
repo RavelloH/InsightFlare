@@ -27,6 +27,7 @@ import {
   validateCollectBatchV1,
 } from "@/lib/events/collect-batch-v1";
 import { COMMERCE_PATH } from "@/lib/events/commerce-bridge";
+import { CUSTOM_DOM_PATH } from "@/lib/events/custom-dom";
 import { DATA_LAYER_PATH } from "@/lib/events/data-layer";
 import { type EventEnvelopeV1, jsonNodeCount } from "@/lib/events/protocol";
 import { resolveEventName } from "@/lib/events/registry";
@@ -416,7 +417,11 @@ export async function handleSubmitRequest(
       record.kind === "event" &&
       record.bridge &&
       (record.context.pathname !==
-        (record.bridge === "commerce" ? COMMERCE_PATH : DATA_LAYER_PATH) ||
+        (record.bridge === "commerce"
+          ? COMMERCE_PATH
+          : record.bridge === "customDom"
+            ? CUSTOM_DOM_PATH
+            : DATA_LAYER_PATH) ||
         record.identity.kind !== "standalone" ||
         Object.keys(record.identity).length !== 1 ||
         Object.keys(record.context).some(

@@ -879,6 +879,58 @@ describe("POST /submit private stage is invisible to the client", () => {
     });
   });
 
+  it("keeps each explicitly integrated remote media provider separately authorized", async () => {
+    const c = {
+      mediaKeys: ["intro_video"],
+      mediaTypes: ["video" as const],
+      milestones: [],
+      reportPause: false,
+    };
+    readSettings.mockResolvedValue({
+      ...settings,
+      trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, youtube: c },
+    });
+    const send = async (provider: string, props = {}) =>
+      submit(
+        req(
+          await batch([
+            {
+              ...records()[1],
+              name: "#media_start",
+              identity: { kind: "standalone" },
+              context: {
+                hostname: "example.com",
+                pathname: "/__insightflare_path_withheld__",
+              },
+              properties: {
+                provider,
+                mediaType: "video",
+                mediaKey: "intro_video",
+                ...props,
+              },
+            },
+          ]),
+        ),
+      );
+    expect((await send("vimeo")).status).toBe(204);
+    expect((await send("html5")).status).toBe(204);
+    expect((await send("youtube", { mediaKey: "private_video" })).status).toBe(
+      204,
+    );
+    await expectPublic(
+      await send("youtube", { accessToken: "private" }),
+      422,
+      "invalid_records",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await send("youtube")).status).toBe(204);
+    expect(sent()[0].body.events[0]).toMatchObject({
+      systemId: -110,
+      name: "#media_start",
+      visitId: null,
+    });
+  });
+
   it("requires closed media schema and current HTML player policy before forwarding", async () => {
     const htmlMedia = {
       mediaKeys: ["intro_video"],
@@ -1100,6 +1152,60 @@ describe("POST /submit private stage is invisible to the client", () => {
     };
     expect((await submit(req(await batch([item])))).status).toBe(204);
     expect(sent()[0].body.events[0].name).toBe("ordinary");
+  });
+  it("requires explicit site rules even when a Custom DOM marker was sent", async () => {
+    const customDom = {
+      maxPerMinute: 2,
+      rules: [
+        {
+          source: "if:analytics:article_bookmark",
+          target: "article_bookmark",
+          fields: [
+            {
+              from: "state",
+              to: "state",
+              type: "enum",
+              values: ["added", "removed"],
+            },
+          ],
+          fixed: { area: "docs" },
+        },
+      ],
+    };
+    const item = {
+      ...records()[1],
+      bridge: "customDom",
+      name: "article_bookmark",
+      identity: { kind: "standalone" },
+      context: {
+        hostname: "example.com",
+        pathname: "/__insightflare_custom_dom__",
+      },
+      properties: { area: "docs", state: "added" },
+    };
+    const send = (r: Rec, headers?: Record<string, string>) =>
+      batch([r]).then((b) => submit(req(b, { headers })));
+    await send(item);
+    readSettings.mockResolvedValue({
+      ...settings,
+      trackerFeatures: {
+        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+        customDom: JSON.parse(JSON.stringify(customDom)),
+      },
+    });
+    await send({ ...item, properties: { area: "other" } });
+    await send({
+      ...item,
+      properties: { area: "docs", privateToken: "private" },
+    });
+    await send(item, { dnt: "1" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await send(item)).status).toBe(204);
+    expect(sent()[0].body.events[0]).toMatchObject({
+      name: "article_bookmark",
+      visitId: null,
+      source: "browser",
+    });
   });
   it("honors current Data Layer mappings on the masked route, without accepting unrelated private fields", async () => {
     const dataLayer = {
@@ -1670,5 +1776,195 @@ describe("/collect isolation", () => {
       expect(client.revision).toBeUndefined();
       expect(client.clearUser).toBeUndefined();
     }
+  });
+
+  it("accepts only enabled, private, standalone PWA evidence", async () => {
+    const row = {
+      ...records()[1],
+      name: "#pwa_install",
+      identity: { kind: "standalone" },
+      context: {
+        hostname: "example.com",
+        pathname: "/__insightflare_path_withheld__",
+      },
+      properties: { source: "app_confirmed" },
+    };
+    const send = async (r: Rec, headers?: Record<string, string>) =>
+      submit(req(await batch([r]), { headers }));
+    expect((await send(row)).status).toBe(204);
+    readSettings.mockResolvedValue({
+      ...settings,
+      trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, pwa: true },
+    });
+    expect((await send(row, { dnt: "1" })).status).toBe(204);
+    expect((await send(row, { "sec-gpc": "1" })).status).toBe(204);
+    for (const forged of [
+      { ...row, properties: { ...row.properties, url: "private" } },
+      { ...row, identity: { kind: "standalone", userId: "private" } },
+      { ...row, context: { ...row.context, pathname: "/private" } },
+    ])
+      await expectPublic(await send(forged), 422, "invalid_records");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await send(row)).status).toBe(204);
+    expect(sent()[0].body.events[0]).toMatchObject({
+      name: "#pwa_install",
+      systemId: -117,
+      visitId: null,
+    });
+  });
+
+  it("enforces print and network admission, schemas and private standalone context", async () => {
+    const print = {
+      ...records()[1],
+      name: "#print",
+      identity: { kind: "standalone" },
+      context: {
+        hostname: "example.com",
+        pathname: "/__insightflare_path_withheld__",
+      },
+      properties: {
+        action: "dialog_opened",
+        method: "app",
+        contentKey: "invoice",
+      },
+    };
+    const network = {
+      ...print,
+      name: "#network_change",
+      properties: {
+        state: "online",
+        previous: "offline",
+        offlineDurationMs: 1234,
+      },
+    };
+    const send = async (r: Rec, headers?: Record<string, string>) =>
+      submit(req(await batch([r]), { headers }));
+    expect((await send(print)).status).toBe(204);
+    expect((await send(network)).status).toBe(204);
+    readSettings.mockResolvedValue({
+      ...settings,
+      trackerFeatures: {
+        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+        printTracking: { recordClose: false, contentKeys: ["invoice"] },
+        networkConnectivity: { coarseHints: false, debounceMs: 1000 },
+      },
+    });
+    expect((await send(print, { dnt: "1" })).status).toBe(204);
+    expect((await send(network, { "sec-gpc": "1" })).status).toBe(204);
+    expect(
+      (
+        await send({
+          ...print,
+          properties: { ...print.properties, contentKey: "secret" },
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await send({
+          ...print,
+          properties: { ...print.properties, action: "dialog_closed" },
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await send({
+          ...network,
+          properties: { ...network.properties, saveData: true },
+        })
+      ).status,
+    ).toBe(204);
+    for (const forged of [
+      { ...print, properties: { ...print.properties, success: true } },
+      { ...network, properties: { ...network.properties, ssid: "private" } },
+      {
+        ...network,
+        properties: {
+          ...network.properties,
+          state: "offline",
+          previous: "online",
+        },
+      },
+      { ...print, identity: { kind: "standalone", userId: "private" } },
+      { ...network, context: { ...network.context, pathname: "/private" } },
+    ])
+      await expectPublic(await send(forged), 422, "invalid_records");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await send(print)).status).toBe(204);
+    expect((await send(network)).status).toBe(204);
+    expect(
+      sent().flatMap((x) => x.body.events.map((e: Rec) => e.systemId)),
+    ).toEqual([-125, -126]);
+  });
+
+  it("keeps file selection scoped to approved public keys and optional buckets without a private context", async () => {
+    const entry = {
+      ...records()[1],
+      name: "#file_select",
+      identity: { kind: "standalone" },
+      context: {
+        hostname: "example.com",
+        pathname: "/__insightflare_path_withheld__",
+      },
+      properties: { inputKey: "attachment", count: 2, category: "document" },
+    };
+    const enabled = {
+      ...settings,
+      trackerFeatures: {
+        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+        fileSelection: { rules: [{ key: "attachment" }] },
+      },
+    };
+    const send = async (
+      record: Rec = entry,
+      headers?: Record<string, string>,
+    ) => submit(req(await batch([record]), { headers }));
+    expect((await send()).status).toBe(204);
+    readSettings.mockResolvedValue(enabled);
+    expect((await send(entry, { "sec-gpc": "1" })).status).toBe(204);
+    expect((await send(entry, { dnt: "1" })).status).toBe(204);
+    expect(
+      (
+        await send({
+          ...entry,
+          properties: { ...entry.properties, inputKey: "unapproved" },
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await send({
+          ...entry,
+          properties: { ...entry.properties, sizeBucket: "under_100kb" },
+        })
+      ).status,
+    ).toBe(204);
+    readSettings.mockResolvedValue({ ...enabled, pathBlacklist: ["/private"] });
+    expect((await send()).status).toBe(204);
+    expect(fetchMock).not.toHaveBeenCalled();
+    readSettings.mockResolvedValue(enabled);
+    await expectPublic(
+      await send({
+        ...entry,
+        context: { ...entry.context, title: "private title" },
+      }),
+      422,
+      "invalid_records",
+    );
+    await expectPublic(
+      await send({
+        ...entry,
+        properties: { ...entry.properties, filename: "private filename" },
+      }),
+      422,
+      "invalid_records",
+    );
+    expect((await send()).status).toBe(204);
+    expect(sent()[0].body.events[0]).toMatchObject({
+      name: "#file_select",
+      systemId: -127,
+      source: "browser",
+    });
   });
 });

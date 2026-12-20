@@ -30,7 +30,6 @@ import { parseOverviewCardFilters } from "@/components/dashboard/site-pages/over
 import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview/pages-section";
 import { type OverviewPagesSectionCardData } from "@/components/dashboard/site-pages/overview/types";
 import { useHydrated } from "@/hooks/use-hydrated";
-import { useHydrated } from "@/hooks/use-hydrated";
 import {
   EVENT_INITIAL_TREND_LIMIT,
   fetchEventComparisonTab,
@@ -58,6 +57,7 @@ import {
 } from "@/lib/dashboard/observation-report-keys";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import { SITE_SEARCH_REPORT_KEY } from "@/lib/dashboard/site-search-report-key";
+import { STAGE3_REPORT_KEYS } from "@/lib/dashboard/stage3-report-keys";
 import type {
   EventsSummaryData,
   EventsTrendData,
@@ -470,6 +470,19 @@ export function EventsClientPage({
                     [
                       FORM_FIELD_EVENT_KEY,
                       messages.events.formFieldReport.title,
+                    ],
+                    [STAGE3_REPORT_KEYS.pwa[0], labels.stage3Reports.pwa.title],
+                    [
+                      STAGE3_REPORT_KEYS.print[0],
+                      labels.stage3Reports.print.title,
+                    ],
+                    [
+                      STAGE3_REPORT_KEYS.network[0],
+                      labels.stage3Reports.network.title,
+                    ],
+                    [
+                      STAGE3_REPORT_KEYS.files[0],
+                      labels.stage3Reports.files.title,
                     ],
                     [
                       FORM_SUBMIT_EVENT_KEY,

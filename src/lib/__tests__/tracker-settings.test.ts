@@ -18,6 +18,81 @@ const settings = {
 };
 
 describe("tracker feature settings", () => {
+  it("keeps all seven Stage 3 selections site-owned and prunes them under a private path policy", () => {
+    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
+    const combo = {
+      pwa: true,
+      printTracking: { contentKeys: ["invoice"], recordClose: true },
+      networkConnectivity: { coarseHints: false, debounceMs: 1000 },
+      fileSelection: { rules: [{ key: "attachment" }] },
+      youtube: {
+        mediaKeys: ["video_intro"],
+        mediaTypes: ["video" as const],
+        milestones: [25 as const],
+        reportPause: false,
+      },
+      vimeo: {
+        mediaKeys: ["other_intro"],
+        mediaTypes: ["video" as const],
+        milestones: [75 as const],
+        reportPause: true,
+      },
+      customDom: {
+        rules: [
+          { source: "if:analytics:opened", target: "menu_intent", fields: [] },
+        ],
+        maxPerMinute: 5,
+      },
+    };
+    const features = { ...base, ...combo };
+    expect(isTrackerFeatureSettings(features)).toBe(true);
+    expect(
+      isTrackerFeatureSettings({
+        ...features,
+        youtube: { ...combo.youtube, mediaTypes: ["audio"] },
+      }),
+    ).toBe(false);
+    const site = normalizeSiteTrackingConfig({
+      siteId: "s",
+      siteDomain: "s.example",
+      trackerFeatures: features,
+    });
+    expect(
+      previewSiteTrackingConfig("s", site, {
+        settings: { trackerFeatures: base },
+      }).trackerFeatures,
+    ).toMatchObject(combo);
+    const common = {
+      settings,
+      siteId: "s",
+      collectToken: "fixture",
+      sessionWindowMs: 1000,
+      euMode: false,
+    };
+    const enabled = planTrackerBuild({
+      ...common,
+      features,
+      pathless404: true,
+    });
+    const blocked = planTrackerBuild({
+      ...common,
+      features,
+      pathless404: false,
+    });
+    const neutral = planTrackerBuild({
+      ...common,
+      features: base,
+      pathless404: true,
+    });
+    for (const f of Object.keys(combo)) {
+      expect(enabled.features.filter((k) => k === f)).toHaveLength(1);
+      expect(blocked.features).not.toContain(f);
+      expect(neutral.features).not.toContain(f);
+      expect(blocked.config).not.toHaveProperty(f);
+      expect(neutral.config).not.toHaveProperty(f);
+    }
+  });
+
   it("bounds Site Search rules, preserves old-editor settings, and omits the plugin when original policy context is needed", () => {
     const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
     const siteSearch = {
@@ -81,6 +156,38 @@ describe("tracker feature settings", () => {
     expect(
       planTrackerBuild({ ...input, pathless404: true }).config.siteSearch,
     ).toEqual(siteSearch);
+  });
+  it("rejects conflicts with a preserved Custom DOM or Data Layer target in a partial update", () => {
+    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
+    const dataLayer = {
+      maxPerMinute: 5,
+      rules: [{ source: "sign_up", target: "same_intent", fields: [] }],
+    };
+    const customDom = {
+      maxPerMinute: 5,
+      rules: [
+        { source: "if:analytics:menu", target: "same_intent", fields: [] },
+      ],
+    };
+    for (const [existing, next] of [
+      [{ dataLayer }, { customDom }],
+      [{ customDom }, { dataLayer }],
+    ]) {
+      const site = normalizeSiteTrackingConfig({
+        siteId: "x",
+        siteDomain: "x.example",
+        trackerFeatures: { ...base, ...existing },
+      });
+      expect(isTrackerFeatureSettings({ ...base, ...next })).toBe(true);
+      expect(isTrackerFeatureSettings({ ...base, ...existing, ...next })).toBe(
+        false,
+      );
+      expect(() =>
+        previewSiteTrackingConfig("x", site, {
+          settings: { trackerFeatures: { ...base, ...next } },
+        }),
+      ).toThrow();
+    }
   });
   it("keeps ordinary bridges independent and rejects overlapping sources or targets", () => {
     const base = DEFAULT_TRACKER_FEATURE_SETTINGS;

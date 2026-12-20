@@ -13,7 +13,18 @@ import {
   DEFAULT_FILE_DOWNLOADS,
   isFileDownloadConfig,
 } from "@/lib/events/file-download";
-import { type HtmlMediaConfig, isHtmlMediaConfig } from "@/lib/events/media";
+import {
+  type HtmlMediaConfig,
+  isHtmlMediaConfig,
+  isRemoteMediaConfig,
+  REMOTE_MEDIA,
+} from "@/lib/events/media";
+import {
+  type NetworkConfig,
+  type PrintConfig,
+  validNetworkConfig,
+  validPrintConfig,
+} from "@/lib/events/print-network";
 import { isSiteSearchConfig } from "@/lib/events/site-search";
 import { isWebMcpConfig, type WebMcpConfig } from "@/lib/events/webmcp";
 import type { SiteScriptSettings } from "@/lib/site-settings";
@@ -31,7 +42,9 @@ import type {
 } from "@/tracker/next/config";
 
 import { type CommerceConfig, validCommerce } from "./events/commerce-bridge";
+import { type CustomDomConfig, validCustomDom } from "./events/custom-dom";
 import { type DataLayerConfig, validDataLayer } from "./events/data-layer";
+import { isFileSelectionSetting } from "./events/file-selection";
 import { FORM_COPY_PLUGINS, validFormCopyConfig } from "./form-copy-settings";
 
 export const TRACKER_404_WITHHELD_PATH = "/__insightflare_path_withheld__";
@@ -64,7 +77,13 @@ export interface TrackerFeatureSettings {
   htmlMedia?: false | HtmlMediaConfig;
   cmp?: false | CmpConfig;
   commerce?: false | CommerceConfig;
+  customDom?: false | CustomDomConfig;
   dataLayer?: false | DataLayerConfig;
+  pwa?: boolean;
+  printTracking?: false | PrintConfig;
+  networkConnectivity?: false | NetworkConfig;
+  youtube?: false | HtmlMediaConfig;
+  vimeo?: false | HtmlMediaConfig;
   webMcp?: false | WebMcpConfig;
   formInteraction?: false | FormCopyConfig;
   clipboard?: false | FormCopyConfig;
@@ -73,6 +92,7 @@ export interface TrackerFeatureSettings {
   internalLinks?: false | NonNullable<RuntimeConfig["internalLinks"]>;
   contactLinks?: false | NonNullable<RuntimeConfig["contactLinks"]>;
   shareTracking?: false | NonNullable<RuntimeConfig["shareTracking"]>;
+  fileSelection?: false | NonNullable<RuntimeConfig["fileSelection"]>;
   fileDownloads?: boolean | FileDownloadConfig;
   elementClick?: false | ElementClickConfig;
   elementImpression?: false | ElementImpressionConfig;
@@ -196,6 +216,8 @@ export function normalizeTrackerFeatureSettings(
   for (const f of LINK_PLUGINS)
     if (source[f] === false || validLinkSettings(f, source[f]))
       Object.assign(result, { [f]: source[f] });
+  if (isFileSelectionSetting(source.fileSelection))
+    result.fileSelection = source.fileSelection;
   for (const feature of TRACKER_BOOLEAN_FEATURES) {
     result[feature] = bool(source[feature], result[feature]);
   }
@@ -210,6 +232,17 @@ export function normalizeTrackerFeatureSettings(
     isFileDownloadConfig(source.fileDownloads)
   )
     result.fileDownloads = source.fileDownloads;
+  for (const provider of REMOTE_MEDIA) {
+    const c = source[provider];
+    if (c === false) result[provider] = false;
+    if (isRemoteMediaConfig(c))
+      result[provider] = {
+        ...c,
+        mediaKeys: [...c.mediaKeys],
+        mediaTypes: ["video"],
+        milestones: [...c.milestones],
+      };
+  }
   if (source.htmlMedia === false) result.htmlMedia = false;
   if (isHtmlMediaConfig(source.htmlMedia)) {
     const c = source.htmlMedia;
@@ -223,8 +256,18 @@ export function normalizeTrackerFeatureSettings(
   if (source.cmp === false || isCmp(source.cmp)) result.cmp = source.cmp;
   if (source.commerce === false || validCommerce(source.commerce))
     result.commerce = source.commerce;
+  if (source.customDom === false || validCustomDom(source.customDom))
+    result.customDom = source.customDom;
   if (source.dataLayer === false || validDataLayer(source.dataLayer))
     result.dataLayer = source.dataLayer;
+  if (typeof source.pwa === "boolean") result.pwa = source.pwa;
+  if (source.printTracking === false || validPrintConfig(source.printTracking))
+    result.printTracking = source.printTracking;
+  if (
+    source.networkConnectivity === false ||
+    validNetworkConfig(source.networkConnectivity)
+  )
+    result.networkConnectivity = source.networkConnectivity;
   if (source.webMcp === false) result.webMcp = false;
   if (isWebMcpConfig(source.webMcp))
     result.webMcp = { ...source.webMcp, toolKeys: [...source.webMcp.toolKeys] };
@@ -265,19 +308,31 @@ export function normalizeTrackerFeatureSettings(
   return result;
 }
 
-/** Two explicit adapters must not map overlapping source actions or ordinary destinations. */
+/** Explicit adapters must not map overlapping source actions or ordinary destinations. */
 export function hasConflictingBridgeMappings(
-  features: Pick<TrackerFeatureSettings, "commerce" | "dataLayer">,
+  features: Pick<
+    TrackerFeatureSettings,
+    "commerce" | "dataLayer" | "customDom"
+  >,
 ): boolean {
   const c = features.commerce,
     d = features.dataLayer;
-  if (!c || !d) return false;
-  const destinations = Object.values(c.targets);
-  return d.rules.some(
-    (r) =>
-      Object.prototype.hasOwnProperty.call(c.targets, r.source) ||
-      destinations.includes(r.target),
-  );
+  const destinations = c ? Object.values(c.targets) : [];
+  if (
+    c &&
+    d?.rules.some(
+      (r) =>
+        Object.prototype.hasOwnProperty.call(c.targets, r.source) ||
+        destinations.includes(r.target),
+    )
+  )
+    return true;
+  if (!features.customDom) return false;
+  const targets = new Set([
+    ...destinations,
+    ...(d ? d.rules.map((r) => r.target) : []),
+  ]);
+  return features.customDom.rules.some((r) => targets.has(r.target));
 }
 /** Strict writes, tolerant reads for historical settings. */
 export function isTrackerFeatureSettings(
@@ -292,6 +347,11 @@ export function isTrackerFeatureSettings(
   )
     return false;
   if (hasConflictingBridgeMappings(normalized)) return false;
+  if (
+    Object.hasOwn(source, "customDom") &&
+    !Object.hasOwn(normalized, "customDom")
+  )
+    return false;
   const hasNotFound = Object.hasOwn(source, "notFound");
   if (hasNotFound && !isNotFoundSetting(source.notFound)) return false;
   for (const f of FORM_COPY_PLUGINS)
@@ -299,6 +359,9 @@ export function isTrackerFeatureSettings(
       return false;
   for (const f of LINK_PLUGINS)
     if (Object.hasOwn(source, f) && !Object.hasOwn(normalized, f)) return false;
+  const hasFileSelection = Object.hasOwn(source, "fileSelection");
+  if (hasFileSelection && !isFileSelectionSetting(source.fileSelection))
+    return false;
   const hasDownloads = Object.hasOwn(source, "fileDownloads");
   if (
     hasDownloads &&
@@ -318,6 +381,8 @@ export function isTrackerFeatureSettings(
     !Object.hasOwn(normalized, "dataLayer")
   )
     return false;
+  for (const f of ["printTracking", "networkConnectivity"] as const)
+    if (Object.hasOwn(source, f) && !Object.hasOwn(normalized, f)) return false;
   const hasWebMcp = Object.hasOwn(source, "webMcp");
   if (hasWebMcp && source.webMcp !== false && !isWebMcpConfig(source.webMcp))
     return false;
@@ -331,18 +396,31 @@ export function isTrackerFeatureSettings(
     !isSiteSearchConfig(source.siteSearch)
   )
     return false;
+  for (const provider of REMOTE_MEDIA)
+    if (
+      Object.hasOwn(source, provider) &&
+      source[provider] !== false &&
+      !isRemoteMediaConfig(source[provider])
+    )
+      return false;
   const fieldCount =
+    REMOTE_MEDIA.filter((p) => Object.hasOwn(source, p)).length +
     FORM_COPY_PLUGINS.filter((f) => Object.hasOwn(source, f)).length +
     TRACKER_BOOLEAN_FEATURES.length +
     2 +
     Number(hasNotFound) +
     LINK_PLUGINS.filter((f) => Object.hasOwn(source, f)).length +
+    Number(hasFileSelection) +
     Number(hasDownloads) +
     Number(Object.hasOwn(normalized, "cmp")) +
     Number(hasWebMcp) +
     Number(hasHtmlMedia) +
     Number(Object.hasOwn(normalized, "commerce")) +
+    Number(Object.hasOwn(normalized, "customDom")) +
     Number(Object.hasOwn(normalized, "dataLayer")) +
+    Number(typeof source.pwa === "boolean") +
+    Number(Object.hasOwn(normalized, "printTracking")) +
+    Number(Object.hasOwn(normalized, "networkConnectivity")) +
     Number(Object.hasOwn(normalized, "elementClick")) +
     Number(Object.hasOwn(normalized, "elementImpression")) +
     Number(hasSiteSearch);
@@ -448,10 +526,17 @@ export function planTrackerBuild(input: {
   if (selected.cmp) features.push("cmp");
   const commerce = input.pathless404 && selected.commerce;
   if (commerce) features.push("commerce");
+  const customDom = input.pathless404 && selected.customDom;
+  if (customDom) features.push("customDom");
   const dataLayer = input.pathless404 && selected.dataLayer;
   if (dataLayer) features.push("dataLayer");
   const webMcp =
     selected.webMcp && input.pathless404 ? selected.webMcp : undefined;
+  if (selected.pwa && input.pathless404) features.push("pwa");
+  const printTracking = input.pathless404 && selected.printTracking;
+  const networkConnectivity = input.pathless404 && selected.networkConnectivity;
+  if (printTracking) features.push("printTracking");
+  if (networkConnectivity) features.push("networkConnectivity");
   if (webMcp) features.push("webMcp");
   const click = input.pathless404 && selected.elementClick;
   const impression = input.pathless404 && selected.elementImpression;
@@ -464,6 +549,14 @@ export function planTrackerBuild(input: {
       features.push(f);
       Object.assign(bindings, { [f]: selected[f] });
     }
+  if (
+    input.pathless404 &&
+    selected.fileSelection &&
+    selected.fileSelection.rules.length
+  ) {
+    features.push("fileSelection");
+    bindings.fileSelection = selected.fileSelection;
+  }
   for (const f of FORM_COPY_PLUGINS) {
     const v = selected[f];
     if (input.pathless404 && v && v.rules.length) {
@@ -474,6 +567,14 @@ export function planTrackerBuild(input: {
   const htmlMedia =
     selected.htmlMedia && input.pathless404 ? selected.htmlMedia : undefined;
   if (htmlMedia) features.push("htmlMedia");
+  const remote: Partial<RuntimeConfig> = {};
+  for (const provider of REMOTE_MEDIA) {
+    const c = selected[provider];
+    if (c && input.pathless404) {
+      remote[provider] = c;
+      features.push(provider);
+    }
+  }
   const siteSearch = input.pathless404 && selected.siteSearch;
   if (siteSearch) features.push("siteSearch");
   return {
@@ -481,6 +582,7 @@ export function planTrackerBuild(input: {
     config: {
       ...bindings,
       ...(selected.cmp ? { cmp: selected.cmp } : {}),
+      ...remote,
       site: input.siteId,
       token: input.collectToken,
       query: settings.trackQueryParams,
@@ -493,7 +595,10 @@ export function planTrackerBuild(input: {
       ...(downloads ? { fileDownloads: downloads } : {}),
       ...(notFound ? { notFound } : {}),
       ...(commerce ? { commerce } : {}),
+      ...(customDom ? { customDom } : {}),
       ...(dataLayer ? { dataLayer } : {}),
+      ...(printTracking ? { printTracking } : {}),
+      ...(networkConnectivity ? { networkConnectivity } : {}),
       ...(webMcp ? { webMcp } : {}),
       ...(click && click.markers.length ? { elementClick: click } : {}),
       ...(impression && impression.markers.length

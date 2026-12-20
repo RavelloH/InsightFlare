@@ -1,11 +1,15 @@
+import { isPwaEvent } from "@/lib/events/pwa";
+
 /**
  * Browser CollectBatch V1, shared wire contract. No Worker, DOM, database,
  * Zod or package-runtime dependency. This does not authorize collection.
  * The authoritative server validates each public /submit batch atomically.
  */
 import { DOWNLOAD_WITHHELD_PATH, FILE_DOWNLOAD_NAME } from "./file-download";
+import { FILE_SELECTION_NAME } from "./file-selection";
 import { linkFeatureFor } from "./link-observations";
 import { isMediaEventName, MEDIA_WITHHELD_PATH } from "./media";
+import { printNetworkEvent } from "./print-network";
 import {
   isObservationPath,
   NOT_FOUND_EVENT_NAME,
@@ -89,7 +93,7 @@ interface CollectBase {
 /** eventId is derived from recordId; no redundant caller-controlled ID. */
 export type CollectEventV1 = CollectBase & {
   /** Optional projection source; never an authority to write revenue or system events. */
-  bridge?: "dataLayer" | "commerce";
+  bridge?: "dataLayer" | "commerce" | "customDom";
   kind: "event";
   name: string;
   properties: CollectProperties;
@@ -439,7 +443,11 @@ export function validateCollectBatchV1(
     if (kind === "event") {
       if (
         own(r, "bridge") &&
-        (!(r.bridge === "commerce" || r.bridge === "dataLayer") ||
+        (!(
+          r.bridge === "commerce" ||
+          r.bridge === "dataLayer" ||
+          r.bridge === "customDom"
+        ) ||
           typeof r.name !== "string" ||
           /^[#@]/.test(r.name))
       )
@@ -484,6 +492,7 @@ export function validateCollectBatchV1(
         issue("context");
       if (
         (r.name === FILE_DOWNLOAD_NAME ||
+          r.name === FILE_SELECTION_NAME ||
           linkFeatureFor(r.name) !== undefined) &&
         (!object(r.context) ||
           !only(r.context, ["hostname", "pathname"]) ||
@@ -501,7 +510,11 @@ export function validateCollectBatchV1(
           !only(r.identity, ["kind", "visitId"]))
       )
         issue("context");
-      if (r.name === WEBMCP_EVENT_NAME) {
+      if (
+        r.name === WEBMCP_EVENT_NAME ||
+        isPwaEvent(r.name) ||
+        printNetworkEvent(r.name)
+      ) {
         if (
           !object(r.context) ||
           !only(r.context, ["hostname", "pathname"]) ||

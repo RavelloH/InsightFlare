@@ -52,11 +52,14 @@ import {
   type CommerceConfig,
   validCommerce,
 } from "@/lib/events/commerce-bridge";
+import { validCustomDom } from "@/lib/events/custom-dom";
 import { validDataLayer } from "@/lib/events/data-layer";
 import {
   DEFAULT_FILE_DOWNLOADS,
   isFileDownloadConfig,
 } from "@/lib/events/file-download";
+import { isFileSelectionSetting } from "@/lib/events/file-selection";
+import { DEFAULT_NETWORK, DEFAULT_PRINT } from "@/lib/events/print-network";
 import { isSiteSearchConfig } from "@/lib/events/site-search";
 import type { TrackingStrength } from "@/lib/site-settings";
 import {
@@ -95,7 +98,12 @@ const pluginIcons = {
   notFound: RiFileWarningLine,
   fileDownloads: RiDownloadLine,
   commerce: RiFileList3Line,
+  customDom: RiPagesLine,
   dataLayer: RiStackLine,
+  pwa: RiWindowLine,
+  printTracking: RiFileList3Line,
+  networkConnectivity: RiWindowLine,
+  fileSelection: RiFileList3Line,
   webMcp: RiTerminalBoxLine,
   cmp: RiShieldCheckLine,
   elementClick: RiFocus3Line,
@@ -105,6 +113,8 @@ const pluginIcons = {
   clipboard: RiClipboardLine,
   htmlMedia: RiPlayCircleLine,
   siteSearch: RiSearchLine,
+  youtube: RiPlayCircleLine,
+  vimeo: RiPlayCircleLine,
   vitals: RiSpeedUpLine,
   debug: RiBugLine,
   deferred: RiTimeLine,
@@ -124,8 +134,13 @@ const pluginGroups = {
     "shareTracking",
     "fileDownloads",
     "commerce",
+    "customDom",
     "dataLayer",
+    "pwa",
+    "fileSelection",
     "webMcp",
+    "printTracking",
+    "networkConnectivity",
     "elementClick",
     "elementImpression",
     "formInteraction",
@@ -133,6 +148,8 @@ const pluginGroups = {
     "clipboard",
     "htmlMedia",
     "siteSearch",
+    "youtube",
+    "vimeo",
   ],
   performance: ["vitals", "debug"],
   advanced: ["deferred", "queue", "cmp"],
@@ -153,7 +170,12 @@ const pluginUsage = {
   shareTracking: "declarative",
   fileDownloads: "automatic",
   commerce: "onDemand",
+  customDom: "declarative",
   dataLayer: "onDemand",
+  pwa: "automatic",
+  printTracking: "automatic",
+  networkConnectivity: "automatic",
+  fileSelection: "declarative",
   webMcp: "onDemand",
   cmp: "consent",
   elementClick: "declarative",
@@ -163,6 +185,8 @@ const pluginUsage = {
   clipboard: "declarative",
   htmlMedia: "declarative",
   siteSearch: "onDemand",
+  youtube: "onDemand",
+  vimeo: "onDemand",
   vitals: "automatic",
   debug: "onDemand",
   deferred: "consent",
@@ -191,10 +215,24 @@ const pluginExamples: Partial<
       '<form data-insightflare-event="signup_submit"\n  data-insightflare-event-trigger="submit">\n  <button type="submit">Submit</button>\n</form>',
     language: "html",
   },
+  fileSelection: {
+    source: `<input type="file" data-insightflare-file-input="attachment">`,
+    language: "html",
+  },
   fileDownloads: {
     source:
       '<a download data-insightflare-file-key="handbook" href="/docs/manual.pdf">PDF</a>',
     language: "html",
+  },
+  youtube: {
+    source:
+      'const o = window.insightflare?.observeYouTubePlayer?.(iframe, "intro_video");\n// Inside the existing player PLAYING callback:\no?.observe({ kind: "playing" });\n// When the iframe is disposed: o?.destroy();',
+    language: "javascript",
+  },
+  vimeo: {
+    source:
+      'const o = window.insightflare?.observeVimeoPlayer?.(iframe, "intro_video");\nplayer.on("playing", () => o?.observe({ kind: "playing" }));\n// When the iframe is disposed: o?.destroy();',
+    language: "javascript",
   },
   htmlMedia: {
     source:
@@ -215,9 +253,24 @@ const pluginExamples: Partial<
       'window.insightflare?.reportCommerce?.("begin_checkout", { itemCount: 2 });',
     language: "javascript",
   },
+  customDom: {
+    source:
+      'window.dispatchEvent(new CustomEvent("if:analytics:article_bookmark", { detail: { state: "added" } }));',
+    language: "javascript",
+  },
   dataLayer: {
     source:
       'window.insightflare?.reportDataLayer?.("sign_up", { method: "email" });',
+    language: "javascript",
+  },
+  pwa: {
+    source:
+      'sdk.reportPwaPrompt?.(prompt, "shown");\nsdk.reportPwaPrompt?.(prompt, outcome);',
+    language: "javascript",
+  },
+  printTracking: {
+    source:
+      'sdk.reportPrintDialog?.("dialog_opened", "invoice");\n// Report closure, not success.\nsdk.reportPrintDialog?.("dialog_closed", "invoice");',
     language: "javascript",
   },
   webMcp: {
@@ -321,6 +374,12 @@ type PluginsCopy = {
     string
   >;
   cmpFields: { category: string; timeout: string };
+  privacyObservationFields: {
+    contentKeys: string;
+    recordClose: string;
+    debounceMs: string;
+    coarseHints: string;
+  };
   webMcpFields: {
     toolKeys: string;
     hint: string;
@@ -664,11 +723,17 @@ export function TrackerPlugins({
   loading: ReactNode;
 }) {
   const [commerceDraft, setCommerceDraft] = useState<string>();
+  const [domDraft, setDomDraft] = useState<string>();
   const [mappingDraft, setMappingDraft] = useState<string>();
   const deferredDraft = useRef<typeof value.deferred>(false);
   const queueDraft = useRef<typeof value.queue>(false);
-  const mediaDraft = useRef<typeof value.htmlMedia>(false);
-  const [mediaKeysDraft, setMediaKeysDraft] = useState<string>();
+  type MediaCard = "htmlMedia" | "youtube" | "vimeo";
+  const mediaDraft = useRef<Partial<Record<MediaCard, typeof value.htmlMedia>>>(
+    {},
+  );
+  const [mediaKeysDraft, setMediaKeysDraft] = useState<
+    Partial<Record<MediaCard, string>>
+  >({});
   const savedSearchDraft = useRef<SiteSearchConfig | undefined>(undefined);
   const [siteSearchDraft, setSiteSearchDraft] = useState<
     Partial<Record<keyof SiteSearchConfig, string>>
@@ -714,6 +779,7 @@ export function TrackerPlugins({
       .filter(Boolean);
   }
   const [linkDraft, setLinkDraft] = useState<Record<string, string>>({});
+  const [fileSelectionDraft, setFileSelectionDraft] = useState<string>();
   const [expandedFeature, setExpandedFeature] =
     useState<PluginCardFeature | null>(null);
 
@@ -807,6 +873,79 @@ export function TrackerPlugins({
         </TrackerPluginCard>
       );
     }
+    if (feature === "fileSelection") {
+      const config = value.fileSelection || { rules: [] };
+      const id = "site-settings-file-selection-rules";
+      const text =
+        fileSelectionDraft ??
+        config.rules
+          .map((r) =>
+            [
+              r.key,
+              r.formKey && "form=" + r.formKey,
+              r.drop && "drop",
+              r.sizeBucket && "size",
+            ]
+              .filter(Boolean)
+              .join(" "),
+          )
+          .join("\n");
+      function parse(raw: string) {
+        return raw
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line) => {
+            const [key, ...flags] = line.split(/\s+/);
+            const form = flags.filter((f) => f.startsWith("form="));
+            if (
+              flags.some(
+                (f) => f !== "drop" && f !== "size" && !f.startsWith("form="),
+              ) ||
+              form.length > 1 ||
+              new Set(flags).size !== flags.length
+            )
+              return { key: "" };
+            return {
+              key,
+              ...(form.length ? { formKey: form[0].slice(5) } : {}),
+              ...(flags.includes("drop") ? { drop: true } : {}),
+              ...(flags.includes("size") ? { sizeBucket: true } : {}),
+            };
+          });
+      }
+      const valid = !enabled || isFileSelectionSetting(config);
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={valid}
+          onToggle={(checked) =>
+            onChange({
+              ...value,
+              fileSelection: checked ? { rules: parse(text) } : false,
+            })
+          }
+        >
+          <div className="space-y-2">
+            <Label htmlFor={id}>{copy.bindingRules}</Label>
+            <textarea
+              id={id}
+              rows={3}
+              aria-invalid={!valid}
+              disabled={locked || saving}
+              className="border-input bg-transparent w-full border px-3 py-2 text-sm"
+              value={text}
+              onChange={(event) => {
+                const next = event.currentTarget.value;
+                setFileSelectionDraft(next);
+                onChange({ ...value, fileSelection: { rules: parse(next) } });
+              }}
+            />
+          </div>
+        </TrackerPluginCard>
+      );
+    }
     if (
       feature === "internalLinks" ||
       feature === "contactLinks" ||
@@ -883,6 +1022,10 @@ export function TrackerPlugins({
                     }));
                     onChange({
                       ...value,
+                      fileSelection: {
+                        source: `<input type="file" data-insightflare-file-input="attachment">`,
+                        language: "html",
+                      },
                       fileDownloads: {
                         ...downloads,
                         [field]: configured404Paths(text),
@@ -896,17 +1039,21 @@ export function TrackerPlugins({
         </TrackerPluginCard>
       );
     }
-    if (feature === "htmlMedia") {
-      const config = value.htmlMedia;
-      const textId = "site-settings-html-media-keys";
+    if (
+      feature === "htmlMedia" ||
+      feature === "youtube" ||
+      feature === "vimeo"
+    ) {
+      const config = value[feature];
+      const textId = "site-settings-media-keys-" + feature;
       const fields = copy.htmlMediaFields;
       const valid =
-        !config || isTrackerFeatureSettings({ ...saved, htmlMedia: config });
+        !config || isTrackerFeatureSettings({ ...saved, [feature]: config });
       const update = (
         changes: Partial<NonNullable<Exclude<typeof config, false>>>,
       ) => {
         if (config)
-          onChange({ ...value, htmlMedia: { ...config, ...changes } });
+          onChange({ ...value, [feature]: { ...config, ...changes } });
       };
       return (
         <TrackerPluginCard
@@ -917,19 +1064,22 @@ export function TrackerPlugins({
             if (checked)
               onChange({
                 ...value,
-                htmlMedia: mediaDraft.current || {
+                [feature]: mediaDraft.current[feature] || {
                   mediaKeys: [],
-                  mediaTypes: ["audio", "video"],
+                  mediaTypes:
+                    feature === "htmlMedia" ? ["audio", "video"] : ["video"],
                   milestones: [25, 50, 75, 100],
                   reportPause: true,
                 },
               });
             else {
-              if (config) mediaDraft.current = config;
-              const next = { ...value };
-              if (saved.htmlMedia === undefined) delete next.htmlMedia;
-              else next.htmlMedia = false;
-              onChange(next);
+              if (config) mediaDraft.current[feature] = config;
+              const { [feature]: _, ...next } = value;
+              onChange(
+                saved[feature] === undefined
+                  ? next
+                  : { ...next, [feature]: false },
+              );
             }
           }}
         >
@@ -942,10 +1092,10 @@ export function TrackerPlugins({
                 placeholder="intro_video"
                 aria-describedby={textId + "-hint"}
                 className="border-input bg-transparent w-full border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                value={mediaKeysDraft ?? config.mediaKeys.join("\n")}
+                value={mediaKeysDraft[feature] ?? config.mediaKeys.join("\n")}
                 onChange={(e) => {
                   const text = e.currentTarget.value;
-                  setMediaKeysDraft(text);
+                  setMediaKeysDraft((prev) => ({ ...prev, [feature]: text }));
                   update({
                     mediaKeys: text
                       .split(/\r?\n/)
@@ -960,23 +1110,25 @@ export function TrackerPlugins({
               >
                 {fields.hint}
               </p>
-              <div className="grid grid-cols-2 gap-3">
-                {(["audio", "video"] as const).map((type) => (
-                  <Label className="flex items-center gap-2" key={type}>
-                    <Switch
-                      checked={config.mediaTypes.includes(type)}
-                      onCheckedChange={(on) =>
-                        update({
-                          mediaTypes: on
-                            ? [...config.mediaTypes, type]
-                            : config.mediaTypes.filter((t) => t !== type),
-                        })
-                      }
-                    />
-                    {fields[type]}
-                  </Label>
-                ))}
-              </div>
+              {feature === "htmlMedia" && (
+                <div className="grid grid-cols-2 gap-3">
+                  {(["audio", "video"] as const).map((type) => (
+                    <Label className="flex items-center gap-2" key={type}>
+                      <Switch
+                        checked={config.mediaTypes.includes(type)}
+                        onCheckedChange={(on) =>
+                          update({
+                            mediaTypes: on
+                              ? [...config.mediaTypes, type]
+                              : config.mediaTypes.filter((t) => t !== type),
+                          })
+                        }
+                      />
+                      {fields[type]}
+                    </Label>
+                  ))}
+                </div>
+              )}
               <div className="grid gap-2">
                 <p className="text-xs text-muted-foreground">
                   {fields.milestones}
@@ -1233,6 +1385,61 @@ export function TrackerPlugins({
                 onChange({
                   ...value,
                   dataLayer: validDataLayer(candidate)
+                    ? candidate
+                    : { maxPerMinute: 20, rules: [] },
+                });
+              }}
+            />
+          )}
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "customDom") {
+      const cfg = value.customDom;
+      const example = {
+        maxPerMinute: 20,
+        rules: [
+          {
+            source: "if:analytics:article_bookmark",
+            target: "article_bookmark",
+            fields: [
+              {
+                from: "state",
+                to: "state",
+                type: "enum" as const,
+                values: ["added", "removed"],
+              },
+            ],
+          },
+        ],
+      };
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={!cfg || isTrackerFeatureSettings({ ...saved, customDom: cfg })}
+          onToggle={(checked) => {
+            setDomDraft(undefined);
+            onChange({ ...value, customDom: checked ? example : false });
+          }}
+        >
+          {enabled && (
+            <textarea
+              aria-label={copy.labels.customDom + " JSON"}
+              rows={8}
+              className="w-full border bg-transparent p-2 font-mono text-xs"
+              disabled={locked || saving}
+              value={domDraft ?? JSON.stringify(cfg, null, 2)}
+              onChange={(e) => {
+                const raw = e.currentTarget.value;
+                setDomDraft(raw);
+                let candidate: unknown;
+                try {
+                  candidate = JSON.parse(raw);
+                } catch {}
+                onChange({
+                  ...value,
+                  customDom: validCustomDom(candidate)
                     ? candidate
                     : { maxPerMinute: 20, rules: [] },
                 });
@@ -1629,6 +1836,118 @@ export function TrackerPlugins({
               </fieldset>
             )}
           </div>
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "printTracking" || feature === "networkConnectivity") {
+      const copyFields = copy.privacyObservationFields;
+      const print = value.printTracking,
+        network = value.networkConnectivity;
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={isTrackerFeatureSettings({
+            ...saved,
+            [feature]: value[feature] ?? false,
+          })}
+          onToggle={(checked) =>
+            onChange({
+              ...value,
+              [feature]: checked
+                ? feature === "printTracking"
+                  ? saved.printTracking || DEFAULT_PRINT
+                  : saved.networkConnectivity || DEFAULT_NETWORK
+                : false,
+            })
+          }
+        >
+          {feature === "printTracking" && print && (
+            <div className="space-y-3">
+              <Label className="grid gap-2">
+                {copyFields.contentKeys}
+                <Input
+                  value={print.contentKeys.join(",")}
+                  onChange={(e) =>
+                    onChange({
+                      ...value,
+                      printTracking: {
+                        ...print,
+                        contentKeys: e.currentTarget.value
+                          .split(",")
+                          .map((k) => k.trim()),
+                      },
+                    })
+                  }
+                  onBlur={() =>
+                    onChange({
+                      ...value,
+                      printTracking: {
+                        ...print,
+                        contentKeys: print.contentKeys.filter(Boolean),
+                      },
+                    })
+                  }
+                />
+              </Label>
+              <Label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={print.recordClose}
+                  onChange={(e) =>
+                    onChange({
+                      ...value,
+                      printTracking: {
+                        ...print,
+                        recordClose: e.currentTarget.checked,
+                      },
+                    })
+                  }
+                />
+                {copyFields.recordClose}
+              </Label>
+            </div>
+          )}
+          {feature === "networkConnectivity" && network && (
+            <div className="space-y-3">
+              <Label className="grid gap-2">
+                {copyFields.debounceMs}
+                <Input
+                  type="number"
+                  min={100}
+                  max={5000}
+                  value={
+                    Number.isNaN(network.debounceMs) ? "" : network.debounceMs
+                  }
+                  onChange={(e) =>
+                    onChange({
+                      ...value,
+                      networkConnectivity: {
+                        ...network,
+                        debounceMs: e.currentTarget.valueAsNumber,
+                      },
+                    })
+                  }
+                />
+              </Label>
+              <Label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={network.coarseHints}
+                  onChange={(e) =>
+                    onChange({
+                      ...value,
+                      networkConnectivity: {
+                        ...network,
+                        coarseHints: e.currentTarget.checked,
+                      },
+                    })
+                  }
+                />
+                {copyFields.coarseHints}
+              </Label>
+            </div>
+          )}
         </TrackerPluginCard>
       );
     }

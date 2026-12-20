@@ -1,5 +1,10 @@
+import type { CustomDomConfig } from "../../lib/events/custom-dom";
 import type { CommerceConfig } from "../../lib/events/commerce-bridge";
 import type { DataLayerConfig } from "../../lib/events/data-layer";
+import type {
+  PrintConfig,
+  NetworkConfig,
+} from "../../lib/events/print-network";
 // Shared between the browser SDK (types only) and the Worker assembler.
 // Pure TypeScript: no DOM or Worker dependency.
 import type { HtmlMediaConfig } from "../../lib/events/media";
@@ -24,8 +29,13 @@ export const TRACKER_FEATURES = [
   "shareTracking",
   "fileDownloads",
   "commerce",
+  "customDom",
   "dataLayer",
+  "fileSelection",
   "webMcp",
+  "pwa",
+  "printTracking",
+  "networkConnectivity",
   "elementClick",
   "elementImpression",
   "formInteraction",
@@ -34,6 +44,8 @@ export const TRACKER_FEATURES = [
   "siteSearch",
   "formField",
   "cmp",
+  "youtube",
+  "vimeo",
 ] as const;
 
 export type TrackerFeature = (typeof TRACKER_FEATURES)[number];
@@ -49,8 +61,11 @@ export const TRACKER_SHARED = [
   "listen",
   "observation",
   "linkActivation",
+  "activityObservation",
+  "mapFields",
   "elementMarkers",
   "formCopyBinding",
+  "remoteMedia",
 ] as const;
 export type TrackerShared = (typeof TRACKER_SHARED)[number];
 
@@ -83,9 +98,14 @@ export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
   internalLinks: ["listen", "observation", "linkActivation"],
   contactLinks: ["listen", "observation", "linkActivation"],
   shareTracking: ["listen", "observation", "linkActivation"],
+  fileSelection: ["listen", "observation"],
   fileDownloads: ["listen", "observation"],
   commerce: ["observation"],
-  dataLayer: ["observation"],
+  dataLayer: ["observation", "mapFields"],
+  customDom: ["observation", "mapFields"],
+  pwa: ["listen", "observation"],
+  printTracking: ["listen", "observation", "activityObservation"],
+  networkConnectivity: ["listen", "observation", "activityObservation"],
   webMcp: ["observation"],
   elementClick: ["listen", "observation", "elementMarkers"],
   elementImpression: ["observation", "elementMarkers"],
@@ -94,6 +114,8 @@ export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
   clipboard: ["listen", "observation", "formCopyBinding"],
   htmlMedia: ["observation"],
   siteSearch: ["observation"],
+  youtube: ["observation", "remoteMedia"],
+  vimeo: ["observation", "remoteMedia"],
 };
 
 /**
@@ -117,8 +139,13 @@ export const TRACKER_RUNTIME_DISABLEABLE: readonly TrackerFeature[] = [
   "shareTracking",
   "fileDownloads",
   "commerce",
+  "customDom",
   "dataLayer",
+  "fileSelection",
   "webMcp",
+  "pwa",
+  "printTracking",
+  "networkConnectivity",
   "elementClick",
   "elementImpression",
   "formInteraction",
@@ -126,6 +153,8 @@ export const TRACKER_RUNTIME_DISABLEABLE: readonly TrackerFeature[] = [
   "htmlMedia",
   "siteSearch",
   "formField",
+  "youtube",
+  "vimeo",
 ];
 
 export interface SiteSearchConfig {
@@ -140,6 +169,14 @@ export interface SiteSearchConfig {
   terms: { term: string; alias: string }[];
 }
 
+export interface FileSelectionConfig {
+  rules: {
+    key: string;
+    formKey?: string;
+    drop?: boolean;
+    sizeBucket?: boolean;
+  }[];
+}
 export interface FileDownloadConfig {
   extensions: string[];
   allowedPaths: string[];
@@ -216,7 +253,12 @@ export interface RuntimeConfig {
   htmlMedia?: HtmlMediaConfig;
   siteSearch?: SiteSearchConfig;
   commerce?: CommerceConfig;
+  customDom?: CustomDomConfig;
   dataLayer?: DataLayerConfig;
+  printTracking?: PrintConfig;
+  networkConnectivity?: NetworkConfig;
+  youtube?: HtmlMediaConfig;
+  vimeo?: HtmlMediaConfig;
   webMcp?: {
     toolKeys: readonly string[];
     maxConcurrent: number;
@@ -227,6 +269,7 @@ export interface RuntimeConfig {
   internalLinks?: { paths: string[]; hosts: string[]; keys: string[] };
   contactLinks?: { channels: string[]; keys: string[] };
   shareTracking?: { channels: string[]; keys: string[] };
+  fileSelection?: FileSelectionConfig;
   fileDownloads?: FileDownloadConfig;
   elementClick?: ElementClickConfig;
   elementImpression?: ElementImpressionConfig;

@@ -8,6 +8,8 @@ export const MEDIA_EVENT_IDS = {
 } as const;
 export type MediaEventName = keyof typeof MEDIA_EVENT_IDS;
 export type MediaType = "audio" | "video";
+export type RemoteMediaProvider = "youtube" | "vimeo";
+export const REMOTE_MEDIA = ["youtube", "vimeo"] as const;
 export type Milestone = 25 | 50 | 75 | 100;
 export type MediaErrorCode =
   "aborted" | "network" | "decode" | "unsupported" | "provider" | "unknown";
@@ -58,6 +60,38 @@ export function isHtmlMediaConfig(input: unknown): input is HtmlMediaConfig {
     boundedSet(c.mediaTypes, 1, 2, mediaType) &&
     boundedSet(c.milestones, 0, 4, milestone) &&
     typeof c.reportPause === "boolean"
+  );
+}
+
+export const isRemoteMediaConfig = (input: unknown): input is HtmlMediaConfig =>
+  isHtmlMediaConfig(input) &&
+  input.mediaTypes.length === 1 &&
+  input.mediaTypes[0] === "video";
+
+export function acceptsRemoteMedia(
+  configs: Partial<Record<RemoteMediaProvider, HtmlMediaConfig | false>>,
+  name: MediaEventName,
+  p: unknown,
+): boolean {
+  if (!p || typeof p !== "object" || Array.isArray(p)) return false;
+  const {
+    provider,
+    mediaType,
+    mediaKey: key,
+    milestone: step,
+  } = p as Record<string, unknown>;
+  const c =
+    provider === "youtube" || provider === "vimeo"
+      ? configs[provider]
+      : undefined;
+  return (
+    !!c &&
+    mediaType === "video" &&
+    mediaKey(key) &&
+    c.mediaKeys.includes(key) &&
+    (name !== "#media_pause" || c.reportPause) &&
+    (name !== "#media_progress" ||
+      (milestone(step) && c.milestones.includes(step)))
   );
 }
 

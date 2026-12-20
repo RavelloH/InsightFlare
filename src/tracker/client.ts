@@ -1,3 +1,24 @@
+import type { MediaErrorCode } from "../lib/events/media";
+
+/** Bind only an iframe already owned and instrumented by the application. Times are in seconds. */
+export type MediaObservation =
+  | {
+      kind: "playing" | "progress" | "pause" | "ended";
+      position?: number;
+      duration?: number;
+      rate?: number;
+    }
+  | { kind: "seeking" | "buffering" }
+  | { kind: "error"; code?: MediaErrorCode };
+export interface MediaObserver {
+  observe(event: MediaObservation): void;
+  destroy(): void;
+}
+export type ObservePlayer = (
+  iframe: HTMLIFrameElement,
+  key: string,
+) => MediaObserver | undefined;
+
 export type TrackerMode = "active" | "pending" | "disabled";
 
 export interface InsightFlareV6Client {
@@ -30,6 +51,8 @@ export interface InsightFlareV7Client extends Omit<
   reportNotFound?(viewKey?: string): boolean;
   /** Records intent for a configured stable file key, never a completed transfer. */
   reportFileDownload?(fileKey: string): boolean;
+  /** Records intent from a trusted drop on a marked, opted-in target, never an upload. */
+  reportFileDrop?(target: Element, event: DragEvent): boolean;
   /** Explicit, optional observation at an application-owned tool handler boundary. */
   reportCommerce?(
     action: import("../lib/events/commerce-bridge").CommerceAction,
@@ -38,6 +61,15 @@ export interface InsightFlareV7Client extends Omit<
   reportDataLayer?(
     source: string,
     input: Readonly<Record<string, unknown>>,
+  ): boolean;
+  reportPwaPrompt?(
+    prompt: object,
+    outcome: "shown" | "accepted" | "dismissed",
+  ): boolean;
+  reportPwaInstalled?(evidence: object): boolean;
+  reportPrintDialog?(
+    action: "dialog_opened" | "dialog_closed",
+    contentKey?: string,
   ): boolean;
   beginWebMcpCall?(
     toolKey: string,
@@ -76,6 +108,8 @@ export interface InsightFlareV7Client extends Omit<
     /** Only matched to the configured approved vocabulary; never sent verbatim. */
     keyword?: string;
   }): boolean;
+  observeYouTubePlayer?: ObservePlayer;
+  observeVimeoPlayer?: ObservePlayer;
   flush(): void;
   setMode(mode: TrackerMode): void;
   getMode(): TrackerMode;

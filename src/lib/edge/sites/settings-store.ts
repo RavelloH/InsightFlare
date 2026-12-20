@@ -248,16 +248,23 @@ export function previewSiteTrackingConfig(
     for (const feature of [
       "notFound",
       "commerce",
+      "customDom",
       "dataLayer",
       "webMcp",
       "internalLinks",
       "contactLinks",
       "shareTracking",
       "cmp",
+      "pwa",
+      "printTracking",
+      "networkConnectivity",
+      "fileSelection",
       "elementClick",
       "elementImpression",
       "htmlMedia",
       "siteSearch",
+      "youtube",
+      "vimeo",
     ] as const) {
       const previous = existing?.trackerFeatures?.[feature];
       if (previous !== undefined && !Object.hasOwn(submittedFeatures, feature))
@@ -300,7 +307,8 @@ export function previewSiteTrackingConfig(
     submitted &&
     typeof submitted === "object" &&
     (Object.hasOwn(submitted, "commerce") ||
-      Object.hasOwn(submitted, "dataLayer")) &&
+      Object.hasOwn(submitted, "dataLayer") ||
+      Object.hasOwn(submitted, "customDom")) &&
     normalized.trackerFeatures &&
     hasConflictingBridgeMappings(normalized.trackerFeatures)
   )

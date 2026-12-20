@@ -32,6 +32,10 @@ import {
   type CommerceConfig,
 } from "@/lib/events/commerce-bridge";
 import {
+  acceptsCustomDom,
+  type CustomDomConfig,
+} from "@/lib/events/custom-dom";
+import {
   acceptsDataLayer,
   type DataLayerConfig,
 } from "@/lib/events/data-layer";
@@ -47,15 +51,28 @@ import {
   FILE_DOWNLOAD_NAME,
 } from "@/lib/events/file-download";
 import {
+  acceptsFileSelection,
+  FILE_SELECTION_NAME,
+} from "@/lib/events/file-selection";
+import {
   linkFeatureFor,
   permitsLinkEvent,
 } from "@/lib/events/link-observations";
 import {
   acceptsHtmlMedia,
+  acceptsRemoteMedia,
   type HtmlMediaConfig,
   isMediaEventName,
   MEDIA_WITHHELD_PATH,
+  type RemoteMediaProvider,
 } from "@/lib/events/media";
+import {
+  acceptsPrintNetwork,
+  type NetworkConfig,
+  type PrintConfig,
+  printNetworkEvent,
+} from "@/lib/events/print-network";
+import { isPwaEvent } from "@/lib/events/pwa";
 import { NOT_FOUND_EVENT_NAME } from "@/lib/events/registry";
 import {
   acceptsSiteSearch,
@@ -307,6 +324,7 @@ type CollectionDecision =
       scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
     };
 type CollectionPolicy = {
+  readonly fileSelection: TrackerFeatureSettings["fileSelection"];
   readonly links: Pick<
     TrackerFeatureSettings,
     "internalLinks" | "contactLinks" | "shareTracking"
@@ -314,13 +332,20 @@ type CollectionPolicy = {
   readonly fileDownloads?: FileDownloadConfig;
   readonly siteSearch?: false | SiteSearchConfig;
   readonly commerce?: false | CommerceConfig;
+  readonly customDom?: false | CustomDomConfig;
   readonly dataLayer?: false | DataLayerConfig;
+  readonly pwa?: boolean;
+  readonly printTracking?: false | PrintConfig;
+  readonly networkConnectivity?: false | NetworkConfig;
   readonly webMcp?: false | WebMcpConfig;
   readonly elementClick: TrackerFeatureSettings["elementClick"];
   readonly elementImpression: TrackerFeatureSettings["elementImpression"];
   readonly formCopyFeatures: Pick<
     TrackerFeatureSettings,
     "formInteraction" | "clipboard" | "formField"
+  >;
+  readonly remoteMedia: Partial<
+    Record<RemoteMediaProvider, HtmlMediaConfig | false>
   >;
   readonly htmlMedia?: HtmlMediaConfig | false;
   readonly notFoundEnabled: boolean;
@@ -353,14 +378,23 @@ async function readCollectionPolicy(
         ? DEFAULT_FILE_DOWNLOADS
         : settings.trackerFeatures?.fileDownloads || undefined,
     commerce: settings.trackerFeatures?.commerce,
+    customDom: settings.trackerFeatures?.customDom,
     dataLayer: settings.trackerFeatures?.dataLayer,
+    pwa: settings.trackerFeatures?.pwa,
+    printTracking: settings.trackerFeatures?.printTracking,
+    networkConnectivity: settings.trackerFeatures?.networkConnectivity,
     webMcp: settings.trackerFeatures?.webMcp,
     elementClick: settings.trackerFeatures?.elementClick,
     elementImpression: settings.trackerFeatures?.elementImpression,
+    fileSelection: settings.trackerFeatures?.fileSelection,
     links: settings.trackerFeatures ?? {},
     formCopyFeatures: settings.trackerFeatures ?? {},
     htmlMedia: settings.trackerFeatures?.htmlMedia,
     siteSearch: settings.trackerFeatures?.siteSearch,
+    remoteMedia: {
+      youtube: settings.trackerFeatures?.youtube,
+      vimeo: settings.trackerFeatures?.vimeo,
+    },
     notFoundEnabled: Boolean(settings.trackerFeatures?.notFound),
     notFoundPaths:
       typeof settings.trackerFeatures?.notFound === "object"
@@ -390,7 +424,7 @@ async function decideCollectionPolicy(
   supportedKinds: ReadonlySet<TrackerPayloadKind>,
   policyFor: ReadCollectionPolicy,
   source: IngestTracePayload["source"],
-  bridge?: "dataLayer" | "commerce",
+  bridge?: "dataLayer" | "commerce" | "customDom",
 ): Promise<CollectionDecision> {
   const origin = parseOrigin(request);
   const originHostname = parseOriginHostname(origin);
@@ -572,7 +606,10 @@ async function decideCollectionPolicy(
       requestContext.pathname !== MEDIA_WITHHELD_PATH ||
       request.headers.get("sec-gpc") === "1" ||
       request.headers.get("dnt") === "1" ||
-      !acceptsHtmlMedia(policy.htmlMedia, candidate.eventName, eventData))
+      !(
+        acceptsHtmlMedia(policy.htmlMedia, candidate.eventName, eventData) ||
+        acceptsRemoteMedia(policy.remoteMedia, candidate.eventName, eventData)
+      ))
   )
     return {
       shouldForward: false,
@@ -588,13 +625,15 @@ async function decideCollectionPolicy(
         !allowsPathless404(parsedBlockingRules) ||
         request.headers.get("sec-gpc") === "1" ||
         request.headers.get("dnt") === "1" ||
-        !(bridge === "commerce"
-          ? acceptsCommerce(policy.commerce, candidate.eventName, eventData)
-          : acceptsDataLayer(
-              policy.dataLayer,
-              candidate.eventName,
-              eventData,
-            )))) ||
+        !(bridge === "customDom"
+          ? acceptsCustomDom(policy.customDom, candidate.eventName, eventData)
+          : bridge === "commerce"
+            ? acceptsCommerce(policy.commerce, candidate.eventName, eventData)
+            : acceptsDataLayer(
+                policy.dataLayer,
+                candidate.eventName,
+                eventData,
+              )))) ||
       (link &&
         (source !== "submit" ||
           request.headers.get("sec-gpc") === "1" ||
@@ -606,6 +645,13 @@ async function decideCollectionPolicy(
             policy.links[link] || undefined,
             eventData,
           ))) ||
+      (candidate.eventName === FILE_SELECTION_NAME &&
+        (source !== "submit" ||
+          request.headers.get("sec-gpc") === "1" ||
+          request.headers.get("dnt") === "1" ||
+          requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
+          !allowsPathless404(parsedBlockingRules) ||
+          !acceptsFileSelection(policy.fileSelection, eventData))) ||
       (candidate.eventName === FILE_DOWNLOAD_NAME &&
         (source !== "submit" ||
           request.headers.get("sec-gpc") === "1" ||
@@ -624,6 +670,25 @@ async function decideCollectionPolicy(
           request.headers.get("sec-gpc") === "1" ||
           request.headers.get("dnt") === "1" ||
           !acceptsSiteSearch(policy.siteSearch, eventData))) ||
+      (isPwaEvent(candidate.eventName) &&
+        (source !== "submit" ||
+          !policy.pwa ||
+          !allowsPathless404(parsedBlockingRules) ||
+          requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
+          request.headers.get("sec-gpc") === "1" ||
+          request.headers.get("dnt") === "1")) ||
+      (printNetworkEvent(candidate.eventName) &&
+        (source !== "submit" ||
+          !acceptsPrintNetwork(
+            candidate.eventName,
+            eventData,
+            policy.printTracking,
+            policy.networkConnectivity,
+          ) ||
+          !allowsPathless404(parsedBlockingRules) ||
+          requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
+          request.headers.get("sec-gpc") === "1" ||
+          request.headers.get("dnt") === "1")) ||
       (candidate.eventName === WEBMCP_EVENT_NAME &&
         (source !== "submit" ||
           !policy.webMcp ||
@@ -857,7 +922,7 @@ export async function prepareCollectForward(
   options: {
     policyFor?: ReadCollectionPolicy;
     diagnostics?: "transport-only";
-    bridge?: "dataLayer" | "commerce";
+    bridge?: "dataLayer" | "commerce" | "customDom";
   } = {},
 ): Promise<PreparedCollectForward> {
   const origin = parseOrigin(requestWithCf);

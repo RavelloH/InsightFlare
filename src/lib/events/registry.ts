@@ -17,7 +17,6 @@
  * events whose names start with "#" or "@" keep their positive site ids and
  * ordinary meaning; they are never converted into system facts.
  */
-
 import { isRevenueCurrency } from "./currencies";
 import { elementDefinitions } from "./element-observations";
 import {
@@ -25,9 +24,12 @@ import {
   FILE_DOWNLOAD_NAME,
   fileDownloadProperties,
 } from "./file-download";
+import { FILE_SELECTION_EVENT } from "./file-selection";
 import { FORM_COPY_EVENTS } from "./form-copy-observations";
 import { LINK_EVENTS } from "./link-observations";
 import { MEDIA_EVENT_IDS, type MediaEventName, mediaProperties } from "./media";
+import { printNetworkDefinitions } from "./print-network";
+import { pwaDefinitions } from "./pwa";
 import {
   SITE_SEARCH_EVENT_ID,
   SITE_SEARCH_EVENT_NAME,
@@ -183,6 +185,8 @@ const MEDIA_EVENTS = (Object.keys(MEDIA_EVENT_IDS) as MediaEventName[]).map(
 
 export const SYSTEM_EVENTS = [
   ...MEDIA_EVENTS,
+  ...pwaDefinitions,
+  ...printNetworkDefinitions,
   {
     name: WEBMCP_EVENT_NAME,
     id: WEBMCP_EVENT_ID,
@@ -226,6 +230,7 @@ export const SYSTEM_EVENTS = [
   ...elementDefinitions,
   ...LINK_EVENTS,
   ...FORM_COPY_EVENTS,
+  FILE_SELECTION_EVENT,
   {
     name: "@purchase",
     id: -1,

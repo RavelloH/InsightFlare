@@ -25,6 +25,7 @@ import { ObservationReport } from "@/components/dashboard/site-pages/events/obse
 import { OutboundBreakdown } from "@/components/dashboard/site-pages/events/outbound-breakdown";
 import { EventPageHeader } from "@/components/dashboard/site-pages/events/page-header";
 import { EventRecordsSection } from "@/components/dashboard/site-pages/events/records-section";
+import { Stage3Report } from "@/components/dashboard/site-pages/events/stage3-report";
 import { parseOverviewCardFilters } from "@/components/dashboard/site-pages/overview/overview-filter-model";
 import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview/pages-section";
 import {
@@ -43,6 +44,7 @@ import {
 } from "@/lib/dashboard/observation-report-keys";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import { SITE_SEARCH_REPORT_KEY } from "@/lib/dashboard/site-search-report-key";
+import { stage3ReportKind } from "@/lib/dashboard/stage3-report-keys";
 import type { EventTypeDetailData } from "@/lib/dashboard-api/client/edge";
 import {
   ELEMENT_CLICK_KEY,
@@ -275,6 +277,7 @@ export const EventTypeDetailClientPage = memo(
     const modalClose = useDetailModalClose();
     const liveSearchParams = useLiveSearchParams();
     const labels = messages.events;
+    const stage3 = stage3ReportKind(eventName);
     const window = useDashboardTimeWindow();
     const eventsPath = pathname.replace(/\/detail$/, "");
     const siteBasePath = eventsPath.replace(/\/events$/, "");
@@ -312,6 +315,7 @@ export const EventTypeDetailClientPage = memo(
     const { annotations, annotationStatus } = useSiteChartAnnotations(
       siteId,
       requestWindow,
+      { enabled: !stage3 },
     );
     const requestKey = useMemo(
       () =>
@@ -392,7 +396,7 @@ export const EventTypeDetailClientPage = memo(
         ]);
         return { current, comparison };
       },
-      enabled: typeof window !== "undefined" && Boolean(eventName),
+      enabled: typeof window !== "undefined" && Boolean(eventName) && !stage3,
     });
     const detail = data?.current ?? emptyEventTypeDetail(eventName);
     const selectedEventKey = eventTargetKey(
@@ -558,6 +562,28 @@ export const EventTypeDetailClientPage = memo(
       }),
       [eventName],
     );
+
+    if (stage3)
+      return (
+        <div className="mx-auto w-full max-w-[1400px] space-y-6 p-4 md:p-6">
+          <EventPageHeader
+            messages={messages}
+            title={labels.stage3Reports[stage3].title}
+            subtitle={messages.events.typeDetailSubtitle}
+            backHref={eventsPath}
+            backLabel={messages.events.backToEvents}
+            onBack={modalClose ?? undefined}
+          />
+          <Stage3Report
+            kind={stage3}
+            siteId={siteId}
+            filters={requestFilters}
+            window={requestWindow}
+            labels={labels.stage3Reports}
+            locale={locale}
+          />
+        </div>
+      );
 
     // A failed 404 query is not a measured zero. Keep the ordinary event fallback unchanged.
     const missingReport =

@@ -219,6 +219,11 @@ describe("system event registry", () => {
         ["#media_progress", -112],
         ["#media_end", -113],
         ["#media_error", -114],
+        ["#pwa_install_prompt", -116],
+        ["#pwa_install", -117],
+        ["#pwa_launch", -118],
+        ["#print", -125],
+        ["#network_change", -126],
       ].map(([name, id]) => ({
         name,
         id,
@@ -285,6 +290,14 @@ describe("system event registry", () => {
         schemaVersion: 1,
         writeScope: "events:write",
       })),
+      {
+        name: "#file_select",
+        id: -127,
+        kind: "observation",
+        allowedSources: ["browser"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      },
       {
         name: "@purchase",
         id: -1,

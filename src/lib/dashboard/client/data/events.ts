@@ -33,6 +33,7 @@ import {
   type TimeWindow,
 } from "@/lib/dashboard/query-state";
 import { SITE_SEARCH_REPORT_KEY } from "@/lib/dashboard/site-search-report-key";
+import { stage3ReportKind } from "@/lib/dashboard/stage3-report-keys";
 import type {
   EventField,
   EventFieldValuesData,
@@ -206,6 +207,7 @@ function eventSelectorParams(eventName: string): Record<string, string> {
     isElementObservationKey(eventName) ||
     eventName === FILE_DOWNLOAD_EVENT_KEY ||
     isMediaReportKey(eventName) ||
+    stage3ReportKind(eventName) ||
     isObservationReportKey(eventName)
     ? { eventKey: eventName }
     : { eventName };
@@ -330,6 +332,7 @@ export async function fetchEventTypeDetail(
   if (
     normalizedEventName === SITE_SEARCH_REPORT_KEY ||
     isMediaReportKey(normalizedEventName) ||
+    stage3ReportKind(normalizedEventName) ||
     normalizedEventName === WEBMCP_EVENT_KEY ||
     normalizedEventName === NOT_FOUND_EVENT_KEY ||
     normalizedEventName === FORM_FIELD_EVENT_KEY ||
