@@ -11,6 +11,11 @@ const mapsToBlocked = "/e2e-path-alias/maps-to-blocked";
 const blockedTarget = "/e2e-path-alias/blocked-target";
 const groupA = "/e2e-path-alias/group-a";
 const groupB = "/e2e-path-alias/group-b";
+const numericSource = "/e2e-path-alias/products/{id}";
+const numericStart = "/e2e-path-alias/products/271828";
+const numericPeer = "/e2e-path-alias/products/314159";
+const numericA = "/e2e-path-alias/products/:id";
+const numericB = "/e2e-path-alias/inventory/:id";
 
 type WireRecord = {
   kind: string;
@@ -174,6 +179,10 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
         { from: rawBlocked, to: groupA },
         { from: mapsToBlocked, to: blockedTarget },
       ];
+      const numericRulesA = [{ from: numericSource, to: numericA }];
+      const savedText = [...pathsA, ...numericRulesA]
+        .map(({ from, to }) => from + " | " + to)
+        .join("\n");
       await page.goto(
         origin + "/en/app/" + username + "/path-alias-a/settings",
       );
@@ -181,9 +190,7 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
         name: "Aliases",
         exact: true,
       });
-      await editor.fill(
-        pathsA.map(({ from, to }) => from + " | " + to).join("\n"),
-      );
+      await editor.fill(savedText);
       const sample = page.getByRole("textbox", {
         name: "Sample path",
         exact: true,
@@ -192,6 +199,10 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
       await expect(
         page.locator("output").filter({ hasText: groupA }),
       ).toBeVisible();
+      await sample.fill(numericStart);
+      await expect(
+        page.locator("output").filter({ hasText: numericA }),
+      ).toHaveText(numericA);
       await sample.fill(mapsToBlocked);
       await expect(
         page.getByText("Blocked by the saved path rules.", { exact: true }),
@@ -202,27 +213,39 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
             new URL(r.url()).pathname === configEndpoint &&
             r.request().method() === "POST",
         ),
-        page.getByRole("button", { name: "Save aliases", exact: true }).click(),
+        page
+          .getByRole("button", { name: "Save path rules", exact: true })
+          .click(),
       ]);
       expect(saved.status()).toBe(200);
       expect(saved.request().postDataJSON()).toEqual({
         siteId: siteA,
-        config: { ingestPathRules: { pathAliases: pathsA } },
+        config: {
+          ingestPathRules: {
+            pathAliases: pathsA,
+            numericPathRules: numericRulesA,
+          },
+        },
       });
       expect(
         (
           await apiRequest(page, "POST", configEndpoint, {
             siteId: siteB,
             config: {
-              ingestPathRules: { pathAliases: [{ from: start, to: groupB }] },
+              ingestPathRules: {
+                pathAliases: [{ from: start, to: groupB }],
+                numericPathRules: [{ from: numericSource, to: numericB }],
+              },
             },
           })
         ).status,
       ).toBe(200);
       await page.reload();
-      await expect(editor).toHaveValue(
-        pathsA.map(({ from, to }) => from + " | " + to).join("\n"),
-      );
+      await expect(editor).toHaveValue(savedText);
+      await sample.fill(numericPeer);
+      await expect(
+        page.locator("output").filter({ hasText: numericA }),
+      ).toHaveText(numericA);
 
       const endpoint = (siteId: string, name: string) =>
         siteQueryPathForWindow(
@@ -282,7 +305,7 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
             /^7(?:;|$)/,
           );
           expect(await scriptResult.text()).not.toMatch(
-            /ingestPathRules|e2e-path-alias/,
+            /ingestPathRules|numericPathRules|e2e-path-alias/,
           );
           const [pv, event] = await Promise.all([
             waitForWire(tab, origin, "pageview", path),
@@ -382,48 +405,52 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
 
       // The v7 script endpoint still issues the normal site token accepted by
       // /collect. Assert the same source path remains unaliased on that route.
-      const legacy = await page.evaluate(
-        async ({ siteId, hostname, path }) => {
-          const refresh = await fetch(
-            "/script.js?siteId=" + encodeURIComponent(siteId) + "&if_refresh=1",
-          );
-          const collectToken = refresh.headers.get(
-            "x-insightflare-collect-token",
-          );
-          if (!collectToken) throw Error("missing collector token");
-          const visitId = crypto.randomUUID(),
-            eventId = crypto.randomUUID();
-          const common = {
-            collectToken,
-            siteId,
-            visitId,
-            timestamp: Date.now(),
-            hostname,
-            pathname: path,
-          };
-          const send = (payload: unknown) =>
-            fetch("/collect", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify(payload),
-            }).then((r) => r.status);
-          return {
-            eventId,
-            visitId,
-            statuses: [
-              await send({ ...common, kind: "pageview" }),
-              await send({
-                ...common,
-                kind: "custom_event",
-                eventId,
-                eventName: "path_alias_legacy",
-                eventData: { source: "legacy" },
-              }),
-            ],
-          };
-        },
-        { siteId: siteA, hostname, path: start },
-      );
+      const collectLegacy = (path: string) =>
+        page.evaluate(
+          async ({ siteId, hostname, path }) => {
+            const refresh = await fetch(
+              "/script.js?siteId=" +
+                encodeURIComponent(siteId) +
+                "&if_refresh=1",
+            );
+            const collectToken = refresh.headers.get(
+              "x-insightflare-collect-token",
+            );
+            if (!collectToken) throw Error("missing collector token");
+            const visitId = crypto.randomUUID(),
+              eventId = crypto.randomUUID();
+            const common = {
+              collectToken,
+              siteId,
+              visitId,
+              timestamp: Date.now(),
+              hostname,
+              pathname: path,
+            };
+            const send = (payload: unknown) =>
+              fetch("/collect", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(payload),
+              }).then((r) => r.status);
+            return {
+              eventId,
+              visitId,
+              statuses: [
+                await send({ ...common, kind: "pageview" }),
+                await send({
+                  ...common,
+                  kind: "custom_event",
+                  eventId,
+                  eventName: "path_alias_legacy",
+                  eventData: { source: "legacy" },
+                }),
+              ],
+            };
+          },
+          { siteId: siteA, hostname, path },
+        );
+      const legacy = await collectLegacy(start);
       expect(legacy.statuses).toEqual([204, 204]);
       await expect
         .poll(async () => {
@@ -438,6 +465,65 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
         [groupA]: 1,
         [next]: 1,
         [start]: 1,
+      });
+
+      const numericOne = await collect(siteA, numericStart);
+      const numericTwo = await collect(siteA, numericPeer);
+      const differentSite = await collect(siteB, numericStart);
+      const disabled = await collect(siteOff, numericStart);
+      for (const siteId of sites) await x.flushSite(page, siteId);
+      expect(numericOne.pv.visitId).toBeTruthy();
+      expect(numericTwo.pv.visitId).toBeTruthy();
+      expect(numericTwo.pv.visitId).not.toBe(numericOne.pv.visitId);
+      await expect
+        .poll(() => readPaths(siteA))
+        .toEqual({
+          [groupA]: 1,
+          [next]: 1,
+          [start]: 1,
+          [numericA]: 2,
+        });
+      await expect
+        .poll(() => readPaths(siteB))
+        .toEqual({ [groupB]: 1, [numericB]: 1 });
+      await expect
+        .poll(() => readPaths(siteOff))
+        .toEqual({ [start]: 1, [numericStart]: 1 });
+      for (const [siteId, capture, original, grouped] of [
+        [siteA, numericOne, numericStart, numericA],
+        [siteA, numericTwo, numericPeer, numericA],
+        [siteB, differentSite, numericStart, numericB],
+        [siteOff, disabled, numericStart, numericStart],
+      ] as const) {
+        expect(capture.pv.context.pathname).toBe(original);
+        expect(capture.event.context.pathname).toBe(original);
+        expect(await readEvent(siteId, capture.event.recordId)).toMatchObject({
+          event: {
+            eventId: capture.event.recordId,
+            visitId: capture.pv.visitId,
+            eventName: "path_alias_fixture",
+          },
+          context: { visitId: capture.pv.visitId, pathname: grouped },
+        });
+      }
+
+      const legacyNumeric = await collectLegacy(numericStart);
+      expect(legacyNumeric.statuses).toEqual([204, 204]);
+      await expect
+        .poll(async () => {
+          await x.flushSite(page, siteA);
+          return readEvent(siteA, legacyNumeric.eventId);
+        })
+        .toMatchObject({
+          event: { visitId: legacyNumeric.visitId },
+          context: { pathname: numericStart },
+        });
+      expect(await readPaths(siteA)).toEqual({
+        [groupA]: 1,
+        [next]: 1,
+        [start]: 1,
+        [numericA]: 2,
+        [numericStart]: 1,
       });
     } finally {
       expect((await setClock(priorClock)).status).toBe(200);
