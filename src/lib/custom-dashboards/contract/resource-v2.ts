@@ -4,7 +4,7 @@ import { AnalyticsTimeRangeInputDtoSchema } from "@/lib/api-v1/contract/dto/anal
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
 import { FILTER_DSL_MAX_LENGTH } from "@/lib/filter-contract/filter-dsl";
 
-import { dashboardDefaultsSchema } from "./config";
+import { dashboardDefaultsSchema, dataSourceSchema } from "./config";
 import {
   dashboardConfigInputSchema,
   type DashboardConfigV2,
@@ -117,6 +117,13 @@ export const previewCanvasCardSchema = z.strictObject({
 export const privateScopedCanvasPreviewRequestSchema = z.strictObject({
   ...canvasSelection,
   draftCard: privateCanvasPreviewCardSchema,
+});
+
+/** An owner may substitute only the source of an existing scoped Visit card.
+ * The rest of its definition comes from the authoritative stored row. */
+export const privateCanvasSourcePreviewRequestSchema = z.strictObject({
+  ...canvasSelection,
+  source: dataSourceSchema,
 });
 
 export function parseCanvasCardSelection(search: URLSearchParams) {

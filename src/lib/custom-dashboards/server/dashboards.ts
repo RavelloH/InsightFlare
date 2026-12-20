@@ -27,6 +27,7 @@ import {
   type PrivateCanvasPreviewCard,
   type PrivateScopedDashboardConfig,
   serializeDashboardConfigV2,
+  withPrivateCanvasPreviewSource,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { definitionsForShape } from "@/lib/custom-dashboards/contract/definitions";
 import {
@@ -41,6 +42,7 @@ import {
   parseCanvasCardReference,
   parseCanvasCardSelection,
   previewCanvasCardSchema,
+  privateCanvasSourcePreviewRequestSchema,
   privateScopedCanvasPreviewRequestSchema,
   updateCanvasDashboardInputSchema,
 } from "@/lib/custom-dashboards/contract/resource-v2";
@@ -1056,9 +1058,8 @@ async function readPrivateCanvasBatch<T extends PrivateCanvasPreviewCard>(
   );
 }
 
-/** Only the version-aware, read-only private transport can receive this
- * storage format. Do not expose it to existing V2 clients or silently persist
- * it through old save paths. */
+/** Only the version-aware private transport can read or temporarily preview
+ * this format. Never expose it to V2 clients or persist preview input. */
 async function readPrivateScopedDashboard(
   request: Request,
   env: Env,
@@ -1078,11 +1079,14 @@ async function readPrivateScopedDashboard(
 
   const version = String(PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION);
   const view = params.get("view");
+  const read =
+    request.method === "GET" &&
+    (view === null || view === "data" || view === "data-batch");
+  const sourcePreview = request.method === "POST" && view === "source-preview";
   if (
-    request.method !== "GET" ||
+    (!read && !sourcePreview) ||
     params.getAll("configVersion").length !== 1 ||
     params.get("configVersion") !== version ||
-    (view !== null && view !== "data" && view !== "data-batch") ||
     params.getAll("view").length > 1
   )
     return fail(request, 422, "invalid_dashboard");
@@ -1096,6 +1100,43 @@ async function readPrivateScopedDashboard(
     ]))
   )
     return fail(request, 404, "dashboard_not_found");
+
+  if (sourcePreview) {
+    const cardId = params.get("cardId");
+    if (
+      !cardId ||
+      !/^[A-Za-z0-9_-]{1,64}$/.test(cardId) ||
+      params.getAll("cardId").length !== 1
+    )
+      return fail(request, 400, "invalid_dashboard");
+    const savedCard = saved.config.cards.find((card) => card.id === cardId);
+    if (!savedCard) return fail(request, 404, "dashboard_not_found");
+    const body = await readBody(request);
+    if (body instanceof Response) return body;
+    const preview = privateCanvasSourcePreviewRequestSchema.safeParse(body);
+    if (!preview.success) return fail(request, 400, "invalid_dashboard");
+    const { source, ...selection } = preview.data;
+    const card = withPrivateCanvasPreviewSource(savedCard, source);
+    const input = canvasSelectionReadInput(
+      session,
+      teamId,
+      saved.config,
+      selection,
+    );
+    if (!card || !input) return fail(request, 400, "invalid_dashboard");
+    if (!(await validateSourceAccess(request, env, session, teamId, [source])))
+      return fail(request, 400, "dashboard_source_out_of_scope");
+    for (const query of card.queries) {
+      const problem = canvasQueryConfigProblem(query);
+      if (problem) return fail(request, 400, problem);
+    }
+    return readSinglePrivateCanvasCard(
+      request,
+      env,
+      { ...input, card, allowScopedVisitExplore: source.type !== "site" },
+      privateCanvasNoStore,
+    );
+  }
 
   if (view === null) {
     const dashboard = {

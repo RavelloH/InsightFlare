@@ -6,6 +6,7 @@ import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { dispatchApiV1CoreRoute } from "@/lib/api-v1/application/core-dispatcher";
 import {
   getPrivateScopedCanvasDashboard,
+  previewPrivateCanvasCardSource,
   readPrivateScopedCanvasCard,
   readPrivateScopedCanvasCardBatch,
 } from "@/lib/custom-dashboards/client/api";
@@ -495,6 +496,250 @@ describe("dashboard resource API", () => {
       trace.preparedSql.some((statement) => factStatement.test(statement)),
     ).toBe(false);
     expect(saved()).toEqual(before);
+  });
+
+  it("previews only an authorized source of a saved private Visit card and never mutates its config", async () => {
+    const { database, env } = fixture();
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const instrumented = {
+      ...env,
+      DB: createSqliteD1Database(database, trace),
+    };
+    const memberScope = database.prepare(
+      "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='member'",
+    );
+    memberScope.run('["site-a1","site-a2"]');
+    const id = "12345678-1234-4123-8123-123456789ac0";
+    const config = insertReadOnlyScopedDashboard(
+      database,
+      id,
+      "member",
+      "team-a",
+      {
+        type: "team",
+        teamId: "team-a",
+      },
+    );
+    const foreignId = "12345678-1234-4123-8123-123456789ac1";
+    insertReadOnlyScopedDashboard(
+      database,
+      foreignId,
+      "owner",
+      "team-a",
+      {
+        type: "team",
+        teamId: "team-a",
+      },
+      ["foreign-card"],
+    );
+    const readSaved = () =>
+      database
+        .prepare(
+          "SELECT config_json,config_version,revision,updated_at FROM dashboards WHERE id=?",
+        )
+        .get(id);
+    const savedBefore = readSaved();
+
+    database.exec(
+      "INSERT INTO site_identities(site_id) VALUES ('site-a1'), ('site-a2'), ('site-b1')",
+    );
+    const now = Date.now();
+    const visit = database.prepare(
+      "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) SELECT site_pk,site_id,?1,?1,?1,'/match',?2,?2,'complete','fixture.test' FROM site_identities WHERE site_id=?3",
+    );
+    visit.run("a1-today", now - 2000, "site-a1");
+    visit.run("a2-today", now - 4000, "site-a2");
+    visit.run("a2-prior", now - 15000, "site-a2");
+    visit.run("foreign-today", now - 2000, "site-b1");
+
+    const selection = {
+      timeRange: {
+        kind: "absolute",
+        from: new Date(now - 10000).toISOString(),
+        to: new Date(now).toISOString(),
+        timeZone: "UTC",
+      },
+      reference: { mode: "previous" },
+    } as const;
+    const transport = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (path, init) =>
+        handleDashboards(
+          new Request(new URL(String(path), "https://app.test"), init),
+          instrumented,
+          { dashboardId: id, session: session("member") },
+        ),
+      );
+    const views = (value: number) => ({
+      rows: [{ values: { views: { kind: "value", value } } }],
+    });
+    try {
+      const cases: [DataSource, number, number][] = [
+        [{ type: "team", teamId: "team-a" }, 2, 1],
+        [{ type: "sites", siteIds: ["site-a2", "site-a1"] }, 2, 1],
+        [{ type: "site", siteId: "site-a2" }, 1, 1],
+      ];
+      for (const [source, current, previous] of cases) {
+        // Same browser call used by the scoped renderer, and the actual
+        // backend reads the SQLite fixture through normal authorization.
+        await expect(
+          previewPrivateCanvasCardSource(
+            id,
+            "read-only-card",
+            source,
+            selection,
+          ),
+        ).resolves.toMatchObject({
+          cardId: "read-only-card",
+          status: "ok",
+          queries: [
+            {
+              status: "ok",
+              current: views(current),
+              reference: views(previous),
+            },
+          ],
+        });
+      }
+      expect(transport.mock.calls).toHaveLength(3);
+      for (const [path, init] of transport.mock.calls) {
+        expect(new URL(String(path), "https://app.test").searchParams).toEqual(
+          new URLSearchParams({
+            configVersion: "3",
+            view: "source-preview",
+            cardId: "read-only-card",
+          }),
+        );
+        expect(init).toMatchObject({ method: "POST", cache: "no-store" });
+        expect(Object.keys(JSON.parse(String(init?.body))).sort()).toEqual([
+          "reference",
+          "source",
+          "timeRange",
+        ]);
+      }
+    } finally {
+      transport.mockRestore();
+    }
+    expect(readSaved()).toEqual(savedBefore);
+    expect(
+      (
+        await call(instrumented, "member", "GET", {
+          id,
+          query: "?configVersion=3",
+        })
+      ).json.dashboard.config,
+    ).toEqual(config);
+
+    const base = "?configVersion=3&view=source-preview";
+    const body = { ...selection, source: { type: "site", siteId: "site-a2" } };
+    const preview = (
+      changes: {
+        query?: string;
+        input?: unknown;
+        user?: string;
+        method?: string;
+      } = {},
+    ) =>
+      call(instrumented, changes.user ?? "member", changes.method ?? "POST", {
+        id,
+        body:
+          changes.input ??
+          ((changes.method ?? "POST") === "GET" ? undefined : body),
+        query: changes.query ?? base + "&cardId=read-only-card",
+      });
+    trace.preparedSql.length = 0;
+    for (const source of [
+      { type: "team", teamId: "team-b" },
+      { type: "sites", siteIds: ["site-a1", "site-b1"] },
+      { type: "site", siteId: "site-b1" },
+      { type: "site", siteId: "nonexistent" },
+    ]) {
+      const result = await preview({ input: { ...selection, source } });
+      expect(result.status).toBe(400);
+      expect(result.json).toMatchObject({
+        error: { code: "dashboard_source_out_of_scope" },
+      });
+      expect(JSON.stringify(result.json)).not.toContain("site-b1");
+    }
+    for (const input of [
+      { ...body, config },
+      { ...body, draftCard: config.cards[0] },
+      { ...body, expectedRevision: 1 },
+      { ...body, source: { type: "sites", siteIds: ["site-a2", "site-a2"] } },
+    ])
+      expect((await preview({ input })).status).toBe(400);
+    expect((await preview({ user: "owner" })).status).toBe(404);
+    expect(
+      (await preview({ query: base + "&cardId=foreign-card" })).status,
+    ).toBe(404);
+    expect((await preview({ query: base + "&cardId=missing" })).status).toBe(
+      404,
+    );
+    expect(
+      (
+        await preview({
+          query: "?configVersion=2&view=source-preview&cardId=read-only-card",
+        })
+      ).status,
+    ).toBe(422);
+    expect((await preview({ method: "GET" })).status).toBe(422);
+    expect((await preview({ method: "PATCH" })).status).toBe(422);
+    expect(trace.preparedSql.some((sql) => factStatement.test(sql))).toBe(
+      false,
+    );
+
+    // Team reporting preserves the existing explicit empty scope instead of
+    // converting it into unrestricted access, even with Visit facts present.
+    memberScope.run("[]");
+    trace.preparedSql.length = 0;
+    const empty = await preview({
+      input: { ...selection, source: { type: "team", teamId: "team-a" } },
+    });
+    expect(empty.status).toBe(200);
+    expect(empty.json.data).toMatchObject({
+      status: "ok",
+      queries: [{ current: { rows: [] }, reference: { rows: [] } }],
+    });
+    expect(trace.preparedSql.some((sql) => factStatement.test(sql))).toBe(
+      false,
+    );
+
+    memberScope.run('["site-a1"]');
+    trace.preparedSql.length = 0;
+    const denied = await preview();
+    expect(denied.status).toBe(400);
+    expect(denied.json).toMatchObject({
+      error: { code: "dashboard_source_out_of_scope" },
+    });
+    expect(JSON.stringify(denied.json)).not.toContain("site-a2");
+    expect(trace.preparedSql.some((sql) => factStatement.test(sql))).toBe(
+      false,
+    );
+    expect(readSaved()).toEqual(savedBefore);
+
+    // A saved restricted site cannot be replaced in memory to get around
+    // the reauthorization of the persisted V3 dashboard itself.
+    database
+      .prepare("UPDATE dashboards SET config_json=? WHERE id=?")
+      .run(
+        JSON.stringify(
+          persistedScopedConfig(
+            { type: "sites", siteIds: ["site-a1", "site-a2"] },
+            ["read-only-card"],
+          ),
+        ),
+        id,
+      );
+    const hidden = await preview({
+      input: { ...body, source: { type: "site", siteId: "site-a1" } },
+    });
+    expect(hidden.status).toBe(404);
+    expect(hidden.json).toMatchObject({
+      error: { code: "dashboard_not_found" },
+    });
+    expect(trace.preparedSql.some((sql) => factStatement.test(sql))).toBe(
+      false,
+    );
   });
 
   it("returns typed empty for a readable persisted team source with no sites", async () => {

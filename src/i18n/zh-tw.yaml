@@ -4167,6 +4167,8 @@ customDashboards:
       dialogDescription: "先設定資料，再選擇圖表；右側預覽會隨修改即時更新。"
       descriptionLabel: "說明"
       refreshData: "重新整理資料"
+      sourcePreviewHint: "僅供預覽，不會儲存來源變更。"
+      restoreSavedSource: "恢復已儲存的來源"
       previewNeedsQuery: "新增資料後，這裡會顯示真實資料。"
       queryLabel: "資料 {index}"
       queryKind: "資料類型"

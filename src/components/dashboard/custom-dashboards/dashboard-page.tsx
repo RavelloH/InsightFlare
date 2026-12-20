@@ -20,6 +20,7 @@ import {
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
+import { Checkbox } from "@insightflare/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -83,9 +84,15 @@ import {
   updateCanvasDashboard,
 } from "@/lib/custom-dashboards/client/api";
 import {
+  DASHBOARD_LIMITS,
+  type DataSource,
+} from "@/lib/custom-dashboards/contract/config";
+import {
   type DashboardCardV2,
   type DashboardConfigV2,
   type PrivateCanvasPreviewCard,
+  privateCanvasSourcePreviewQuery,
+  withPrivateCanvasPreviewSource,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type {
   CanvasDashboardDetail,
@@ -159,9 +166,11 @@ import {
   rememberCanvasExpand,
   restoreCanvasExpand,
 } from "./canvas-expand-focus";
+import { AdvancedOptions, Choice } from "./canvas-form-parts";
 import { canvasPresetHeaderGlyph } from "./canvas-preset-glyph";
 import {
   dashboardCanvasReadHost,
+  privateScopedCanvasSourcePreviewHost,
   privateScopedDashboardCanvasReadHost,
 } from "./canvas-read-host";
 import { filterFromCanvasMark } from "./canvas-selection-client";
@@ -1561,6 +1570,88 @@ function DashboardBody({
 
 type PrivateScopedDashboard = PrivateScopedCanvasDashboardResponse["dashboard"];
 
+function PrivateCanvasSourceChooser({
+  source,
+  catalog,
+  team,
+  locale,
+  messages,
+  onPreview,
+}: {
+  readonly source: DataSource;
+  readonly catalog: SourceCatalog;
+  readonly team: CatalogTeam;
+  readonly locale: Locale;
+  readonly messages: AppMessages;
+  readonly onPreview: (source: DataSource) => void;
+}) {
+  const copy = messages.customDashboards.editor;
+  const [wholeTeam, setWholeTeam] = useState(source.type === "team");
+  const [siteIds, setSiteIds] = useState<readonly string[]>(() =>
+    source.type === "site"
+      ? [source.siteId]
+      : source.type === "sites"
+        ? source.siteIds
+        : [],
+  );
+  const sites = catalog.sites.filter((site) => site.teamId === team.id);
+  const selected = siteIds.filter((id) => sites.some((site) => site.id === id));
+  const chosen: DataSource | null = wholeTeam
+    ? { type: "team", teamId: team.id }
+    : selected.length > 1
+      ? { type: "sites", siteIds: [...selected].sort() }
+      : selected[0]
+        ? { type: "site", siteId: selected[0] }
+        : null;
+  return (
+    <div className="grid max-w-md gap-3">
+      <Choice
+        label={canvasCopy(locale, "scope")}
+        value={wholeTeam ? "team" : "sites"}
+        options={[
+          { id: "team", label: copy.wholeTeam },
+          { id: "sites", label: copy.sectionSources },
+        ]}
+        onChange={(value) => setWholeTeam(value === "team")}
+      />
+      {!wholeTeam ? (
+        <fieldset className="grid max-h-48 gap-2 overflow-auto">
+          <legend className="sr-only">{copy.sectionSources}</legend>
+          {sites.map((site) => (
+            <Label key={site.id} className="flex items-center gap-2">
+              <Checkbox
+                checked={selected.includes(site.id)}
+                disabled={
+                  selected.length >= DASHBOARD_LIMITS.sitesPerSource &&
+                  !selected.includes(site.id)
+                }
+                onCheckedChange={(checked) =>
+                  setSiteIds(
+                    checked === true
+                      ? [...selected, site.id]
+                      : selected.filter((id) => id !== site.id),
+                  )
+                }
+              />
+              {site.name}
+            </Label>
+          ))}
+        </fieldset>
+      ) : null}
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="w-fit"
+        disabled={!chosen}
+        onClick={() => chosen && onPreview(chosen)}
+      >
+        {copy.preview}
+      </Button>
+    </div>
+  );
+}
+
 /** Same dashboard headline, grid, header controls and renderers, without
  * mounting the V2 editing, copy or save state. */
 function PrivateScopedCanvasBody({
@@ -1603,6 +1694,33 @@ function PrivateScopedCanvasBody({
     () => new Map(dashboard.config.cards.map((card) => [card.id, card])),
     [dashboard.config.cards],
   );
+  const candidates = dashboard.config.cards.flatMap((card) => {
+    const query = privateCanvasSourcePreviewQuery(card);
+    return query ? [{ card, query }] : [];
+  });
+  const [previewCardId, setPreviewCardId] = useState<string | null>(null);
+  const candidate =
+    candidates.find(({ card }) => card.id === previewCardId) ?? candidates[0];
+  const [preview, setPreview] = useState<{
+    readonly card: PrivateCanvasPreviewCard;
+    readonly source: DataSource;
+  } | null>(null);
+  const previewHost = useMemo(
+    () =>
+      preview
+        ? privateScopedCanvasSourcePreviewHost(
+            userId,
+            dashboard.teamId,
+            dashboard.id,
+            dashboard.revision,
+            preview.card.id,
+            preview.source,
+          )
+        : null,
+    [userId, dashboard.teamId, dashboard.id, dashboard.revision, preview],
+  );
+  const editorCopy = messages.customDashboards.editor;
+  const previewHint = canvasCopy(locale, "sourcePreviewHint");
   const sources = catalog.loading
     ? []
     : [
@@ -1624,6 +1742,73 @@ function PrivateScopedCanvasBody({
           .filter(Boolean)
           .join(" · ")}
       />
+
+      {candidate && !catalog.loading ? (
+        <div className="space-y-2 border border-border p-3">
+          <AdvancedOptions
+            label={editorCopy.preview + " · " + canvasCopy(locale, "scope")}
+          >
+            {!preview ? (
+              <p className="text-sm text-muted-foreground">{previewHint}</p>
+            ) : null}
+            {candidates.length > 1 ? (
+              <div className="max-w-md">
+                <Choice
+                  label={editorCopy.data}
+                  value={candidate.card.id}
+                  options={candidates.map(({ card, query }, index) => ({
+                    id: card.id,
+                    label:
+                      canvasDefaultTitle(card, messages) ||
+                      formatI18nTemplate(canvasCopy(locale, "queryLabel"), {
+                        index: index + 1,
+                      }) +
+                        " · " +
+                        catalog.label(query.source),
+                  }))}
+                  onChange={(id) => {
+                    setPreview(null);
+                    setPreviewCardId(id);
+                  }}
+                />
+              </div>
+            ) : null}
+            <PrivateCanvasSourceChooser
+              key={candidate.card.id}
+              source={candidate.query.source}
+              catalog={catalog}
+              team={team}
+              locale={locale}
+              messages={messages}
+              onPreview={(source) => {
+                const card = withPrivateCanvasPreviewSource(
+                  candidate.card,
+                  source,
+                );
+                const canonicalSource = card?.queries[0]?.source;
+                if (card && canonicalSource)
+                  setPreview({ card, source: canonicalSource });
+              }}
+            />
+          </AdvancedOptions>
+          {preview ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="status" className="text-sm text-muted-foreground">
+                {editorCopy.preview}: {catalog.label(preview.source)} ·{" "}
+                {previewHint}
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setPreview(null)}
+              >
+                {canvasCopy(locale, "restoreSavedSource")}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       <DashboardReadTransportProvider
         ready={rangeApplied && queryReady}
         reads={null}
@@ -1631,7 +1816,9 @@ function PrivateScopedCanvasBody({
         <DashboardGrid
           layout={dashboard.config.layout}
           renderCard={(placement) => {
-            const card = cards.get(placement.cardId);
+            const activePreview =
+              preview?.card.id === placement.cardId ? preview : null;
+            const card = activePreview?.card ?? cards.get(placement.cardId);
             if (!card) return null;
             return (
               <CardChromeProvider value={{ icon: canvasHeaderIcon(card) }}>
@@ -1640,7 +1827,7 @@ function PrivateScopedCanvasBody({
                   size={placement.size}
                   locale={locale}
                   messages={messages}
-                  host={host}
+                  host={activePreview && previewHost ? previewHost : host}
                   selection={selection}
                   sourceLabel={catalog.label}
                 />

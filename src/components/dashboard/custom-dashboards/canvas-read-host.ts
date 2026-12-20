@@ -1,11 +1,13 @@
 import {
   type CanvasCardSelection,
   DashboardRequestError,
+  previewPrivateCanvasCardSource,
   readCanvasCard,
   readCanvasCardBatch,
   readPrivateScopedCanvasCardBatch,
 } from "@/lib/custom-dashboards/client/api";
 import { createCanvasCardBatcher } from "@/lib/custom-dashboards/client/canvas-card-batcher";
+import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type { DashboardConfigV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
@@ -61,6 +63,37 @@ export function privateScopedDashboardCanvasReadHost(
       draft
         ? Promise.reject(new DashboardRequestError(422, "invalid_dashboard"))
         : readSaved(cardId, selection, signal),
+  };
+}
+
+/** The temporary source is part of this card-only cache scope. It cannot
+ * populate normal persisted-card caches or be used with an editing draft. */
+export function privateScopedCanvasSourcePreviewHost(
+  viewer: string,
+  teamId: string,
+  dashboardId: string,
+  revision: number,
+  cardId: string,
+  source: DataSource,
+): CanvasReadHost {
+  return {
+    privateScoped: true,
+    cacheScope: [
+      JSON.stringify(["private-scoped-source-preview", teamId, cardId, source]),
+      viewer,
+      dashboardId,
+      revision,
+    ],
+    read: (id, selection, { signal, draft }) =>
+      draft || id !== cardId
+        ? Promise.reject(new DashboardRequestError(422, "invalid_dashboard"))
+        : previewPrivateCanvasCardSource(
+            dashboardId,
+            cardId,
+            source,
+            selection,
+            signal,
+          ),
   };
 }
 

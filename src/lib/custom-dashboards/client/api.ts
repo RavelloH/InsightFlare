@@ -10,6 +10,7 @@ import {
   canvasSavedCardRequest,
   createCanvasCardBatchStreamDecoder,
 } from "@/lib/custom-dashboards/contract/canvas-http";
+import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type { DashboardConfigV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
   isDashboardConfigV2,
@@ -379,6 +380,31 @@ export async function readPrivateScopedCanvasCard(
   const response = await request<{ data?: CanvasCardRead } | null>(
     `${path}?${new URLSearchParams(params)}`,
     { signal },
+  );
+  if (response?.data?.cardId !== cardId)
+    throw new DashboardRequestError(502, "request_failed");
+  return response.data;
+}
+
+/** Run a private source substitution without sending a new dashboard config
+ * or joining the persisted V2/V3 cache or save transports. */
+export async function previewPrivateCanvasCardSource(
+  dashboardId: string,
+  cardId: string,
+  source: DataSource,
+  selection: CanvasCardSelection,
+  signal?: AbortSignal,
+): Promise<CanvasCardRead> {
+  const { path, params } = canvasSavedCardRequest(
+    dashboardId,
+    cardId,
+    {},
+    privateScopedVersion,
+  );
+  params.view = "source-preview";
+  const response = await request<{ data?: CanvasCardRead } | null>(
+    `${path}?${new URLSearchParams(params)}`,
+    { method: "POST", signal, body: JSON.stringify({ ...selection, source }) },
   );
   if (response?.data?.cardId !== cardId)
     throw new DashboardRequestError(502, "request_failed");

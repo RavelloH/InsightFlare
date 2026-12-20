@@ -4180,6 +4180,8 @@ customDashboards:
       dialogDescription: "データを設定してからグラフを選びます。右側のプレビューは編集に合わせて更新されます。"
       descriptionLabel: "説明"
       refreshData: "データを更新"
+      sourcePreviewHint: "プレビュー専用です。ソースの変更は保存されません。"
+      restoreSavedSource: "保存済みのソースに戻す"
       previewNeedsQuery: "データを追加すると、ここに実際の値が表示されます。"
       queryLabel: "データ {index}"
       queryKind: "データの種類"

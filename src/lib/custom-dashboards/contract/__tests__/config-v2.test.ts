@@ -20,6 +20,7 @@ import {
   privateScopedDashboardConfigSchema,
   serializeDashboardConfigV2,
   serializePrivateScopedDashboardConfig,
+  withPrivateCanvasPreviewSource,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
@@ -739,6 +740,65 @@ describe("Private Canvas Visit preview card", () => {
         3,
       ),
     ).toMatchObject({ ok: false, reason: "too_large" });
+  });
+
+  it("changes only one saved additive Visit source and canonicalizes selected sites", () => {
+    const initial = privateCanvasPreviewCardSchema.parse(card);
+    const before = structuredClone(initial);
+    const preview = withPrivateCanvasPreviewSource(initial, {
+      type: "sites",
+      siteIds: ["site-b", "site-a"],
+    });
+    expect(preview).toEqual({
+      ...before,
+      queries: [
+        {
+          ...before.queries[0],
+          source: { type: "sites", siteIds: ["site-a", "site-b"] },
+        },
+      ],
+    });
+    expect(initial).toEqual(before);
+    expect(
+      withPrivateCanvasPreviewSource(initial, {
+        type: "sites",
+        siteIds: ["site-a", "site-a"],
+      }),
+    ).toBeNull();
+
+    const singleSiteNonAdditive = privateCanvasPreviewCardSchema.parse({
+      ...card,
+      queries: [
+        {
+          ...visit,
+          source: { type: "site", siteId: "site-a" },
+          definition: {
+            ...visit.definition,
+            measures: [
+              { id: "views", operation: "metric", metric: "visitors" },
+            ],
+          },
+        },
+      ],
+    });
+    expect(
+      withPrivateCanvasPreviewSource(singleSiteNonAdditive, {
+        type: "site",
+        siteId: "site-b",
+      }),
+    ).toBeNull();
+    expect(
+      withPrivateCanvasPreviewSource(
+        {
+          ...initial,
+          queries: [
+            ...initial.queries,
+            { ...initial.queries[0]!, id: "other" },
+          ],
+        },
+        { type: "team", teamId: "team-a" },
+      ),
+    ).toBeNull();
   });
 
   it("keeps an existing site-level Visit query unchanged", () => {

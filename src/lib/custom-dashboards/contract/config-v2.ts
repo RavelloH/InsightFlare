@@ -24,6 +24,7 @@ import {
   dashboardDefaultsSchema,
   dashboardLayoutSchema,
   DATA_SHAPES,
+  type DataSource,
   dataSourceSchema,
   parseDashboardConfig,
 } from "./config";
@@ -284,6 +285,38 @@ export const privateCanvasPreviewCardSchema = z
 export type PrivateCanvasPreviewCard = z.output<
   typeof privateCanvasPreviewCardSchema
 >;
+
+/** The first source-preview slice substitutes only a single additive Visit
+ * query on an existing card. Reuse the scoped provider's exact capability for
+ * both single-site and scoped modes, without accepting an arbitrary draft. */
+export function privateCanvasSourcePreviewQuery(
+  card: PrivateCanvasPreviewCard,
+) {
+  const query = card.queries[0];
+  return card.queries.length === 1 &&
+    query?.kind === "explore" &&
+    privateScopedVisitExploreQuery.shape.definition.safeParse(query.definition)
+      .success
+    ? query
+    : null;
+}
+
+export function withPrivateCanvasPreviewSource(
+  card: PrivateCanvasPreviewCard,
+  source: DataSource,
+): PrivateCanvasPreviewCard | null {
+  const query = privateCanvasSourcePreviewQuery(card);
+  if (!query) return null;
+  const canonical =
+    source.type === "sites"
+      ? { ...source, siteIds: [...source.siteIds].sort() }
+      : source;
+  const parsed = privateCanvasPreviewCardSchema.safeParse({
+    ...card,
+    queries: [{ ...query, source: canonical }],
+  });
+  return parsed.success ? parsed.data : null;
+}
 
 export type DashboardCardV2 = z.output<typeof dashboardCardV2Schema>;
 type CanvasTransform = DashboardCardV2["transforms"][number];
