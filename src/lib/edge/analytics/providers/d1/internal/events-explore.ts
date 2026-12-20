@@ -57,7 +57,12 @@ import {
 } from "./explore-statistics";
 import { compileJsonPointerValue } from "./filter-json-pointer-value";
 import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
-import { scopedDatasetsForSites, siteIdChunks } from "./team";
+import {
+  createTeamExploreFactStatementBudget,
+  scopedDatasetsForSites,
+  siteIdChunks,
+  type TeamExploreFactStatementBudget,
+} from "./team";
 
 const MAX_FACTS = 20_000;
 const MAX_GROUPS = 1_000;
@@ -604,21 +609,34 @@ export async function queryAuthorizedEventExploreFromD1(
     siteIds,
     checked,
     guard,
-    async (side) => ({
-      rows: await readAuthorizedEventCounts(env, siteIds, side, guard),
-      source: "raw",
-    }),
+    {
+      prepare: (current, reference) => {
+        const budget = createTeamExploreFactStatementBudget();
+        const currentPlan = planAuthorizedEventCounts(siteIds, current, budget);
+        const referencePlan = reference
+          ? planAuthorizedEventCounts(siteIds, reference, budget)
+          : undefined;
+        return async (side) => ({
+          rows: await readAuthorizedEventCounts(
+            env,
+            side,
+            side === reference ? referencePlan : currentPlan,
+            guard,
+          ),
+          source: "raw",
+        });
+      },
+    },
     false,
   );
 }
 
-async function readAuthorizedEventCounts(
-  env: Env,
+function planAuthorizedEventCounts(
   siteIds: readonly string[],
   input: EventExploreQuery,
-  guard: () => void,
-): Promise<EventExploreRow[]> {
-  if (!siteIds.length) return [];
+  budget: TeamExploreFactStatementBudget,
+) {
+  if (!siteIds.length) return undefined;
   const range = checkRangeBudget(input);
   const filters = input.filters ?? EMPTY_FILTER_DOCUMENT;
   const metadata = scopedFilterMetadata(filters);
@@ -631,6 +649,7 @@ async function readAuthorizedEventCounts(
       queryWindow(input.time),
       filters,
       Number(Boolean(input.eventTargets)) + (input.factBrush ? 2 : 0),
+      { maxShards: budget.maxShards },
     );
   } catch (error) {
     if (
@@ -642,6 +661,18 @@ async function readAuthorizedEventCounts(
   }
   const needsPayload =
     Boolean(filters.root) || metadata.plan.requiredSources.has("payload");
+  budget.reserve(shards.length * 2);
+  return { range, needsPayload, shards };
+}
+
+async function readAuthorizedEventCounts(
+  env: Env,
+  input: EventExploreQuery,
+  plan: ReturnType<typeof planAuthorizedEventCounts>,
+  guard: () => void,
+): Promise<EventExploreRow[]> {
+  if (!plan) return [];
+  const { range, needsPayload, shards } = plan;
   let events = 0,
     visits = 0,
     nodes = 0,
@@ -860,15 +891,24 @@ function validateEventExploreInput(input: EventExploreQuery): void {
     });
 }
 
+type EventExploreReader = (
+  side: EventExploreQuery,
+) => Promise<{ rows: EventExploreRow[]; source: "raw" | "rollup" | "mixed" }>;
+
 async function presentEventExplore(
   env: Env,
   identity: readonly string[],
   siteIds: readonly string[],
   input: EventExploreQuery,
   guard: () => void,
-  read: (
-    side: EventExploreQuery,
-  ) => Promise<{ rows: EventExploreRow[]; source: "raw" | "rollup" | "mixed" }>,
+  reader:
+    | EventExploreReader
+    | {
+        prepare: (
+          current: EventExploreQuery,
+          reference?: EventExploreQuery,
+        ) => EventExploreReader;
+      },
   usesHybrid: boolean,
 ): Promise<TypedQueryProviderResult<EventExploreResult>> {
   const limit = input.page?.limit ?? 50;
@@ -964,6 +1004,8 @@ async function presentEventExplore(
     },
   );
   guard();
+  const read =
+    typeof reader === "function" ? reader : reader.prepare(input, ref);
   const current = await read(input);
   guard();
   const rows = orderEventExploreRows(current.rows, input);

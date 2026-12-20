@@ -3,6 +3,7 @@ import {
   D1_MAX_BOUND_PARAMETERS,
   D1_MAX_SQL_UTF8_BYTES,
 } from "@/lib/db";
+import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import type { TeamDashboardData } from "@/lib/edge/analytics/contract";
 import {
   type FilterDocument,
@@ -43,6 +44,49 @@ import { reportSingleVisitSessionSql } from "./report-bounces";
 import { compileScopedDatasetSql } from "./scoped-dataset";
 // Visit sources use two bindings for their half-open time window.
 const MAX_SITE_IDS_PER_D1_QUERY = D1_MAX_BOUND_PARAMETERS - 2;
+const MAX_TEAM_EXPLORE_FACT_STATEMENTS = 24;
+
+function teamExploreFactBudgetExceeded(): never {
+  throw new AnalyticsProviderDomainError({
+    kind: "query-cost-exceeded",
+    cost: 10_000,
+  });
+}
+
+/** One physical reservation for both periods of a team Explore operation.
+ * Scope/authorization metadata is separate. Every fact shard needs at
+ * least one bounded candidate scan and one aggregate. */
+export function createTeamExploreFactStatementBudget() {
+  let remaining = MAX_TEAM_EXPLORE_FACT_STATEMENTS;
+  return {
+    get maxShards() {
+      return Math.floor(remaining / 2);
+    },
+    reserve(statements: number): void {
+      if (statements > remaining) teamExploreFactBudgetExceeded();
+      remaining -= statements;
+    },
+  };
+}
+export type TeamExploreFactStatementBudget = ReturnType<
+  typeof createTeamExploreFactStatementBudget
+>;
+
+function guardTeamExploreShardCount(
+  siteCount: number,
+  sitesPerShard: number,
+  maxShards: number | undefined,
+) {
+  if (maxShards === undefined) return;
+  // A final one-site remainder is valid. A plan in which no shard can read
+  // two sites would instead degrade a multi-site query into per-site fanout.
+  if (
+    (siteCount > 1 && sitesPerShard === 1) ||
+    Math.ceil(siteCount / sitesPerShard) > maxShards
+  )
+    teamExploreFactBudgetExceeded();
+}
+
 function hasEffectiveFilter(
   filters?: FilterDocument,
 ): filters is FilterDocument {
@@ -53,7 +97,7 @@ export function scopedDatasetsForSites(
   window: QueryWindow,
   filters: FilterDocument,
   reservedBindings = 0,
-  options?: { readonly visitReportOnly?: boolean },
+  options?: { readonly visitReportOnly?: boolean; readonly maxShards?: number },
 ): Array<{
   readonly siteIds: string[];
   readonly dataset: ReturnType<typeof compileScopedDatasetSql>;
@@ -70,7 +114,7 @@ export function scopedDatasetsForSites(
       plan: metadata.plan,
       siteIds: ids,
       window,
-      ...options,
+      visitReportOnly: options?.visitReportOnly,
     });
   const oneSite = compile(siteIds.slice(0, 1));
   // Measure how often the CTE bundle binds each site ID. Visit-only plans
@@ -88,6 +132,11 @@ export function scopedDatasetsForSites(
   if (remaining < 0 || maxSitesPerQuery < 1) {
     throw new Error("team_dashboard_filter_binding_limit");
   }
+  guardTeamExploreShardCount(
+    siteIds.length,
+    maxSitesPerQuery,
+    options?.maxShards,
+  );
 
   const datasets: Array<{
     readonly siteIds: string[];
@@ -106,9 +155,11 @@ export function scopedDatasetsForSites(
 export function siteIdChunks(
   siteIds: readonly string[],
   reservedBindings = 0,
+  maxShards?: number,
 ): string[][] {
   const size = MAX_SITE_IDS_PER_D1_QUERY - reservedBindings;
   if (size < 1) throw new Error("team_dashboard_filter_binding_limit");
+  guardTeamExploreShardCount(siteIds.length, size, maxShards);
   const chunks: string[][] = [];
   for (let index = 0; index < siteIds.length; index += size) {
     chunks.push(siteIds.slice(index, index + size));

@@ -140,10 +140,10 @@ const twoDays = {
   timeZone: "UTC",
 };
 
-function crossSiteFixture() {
+function crossSiteFixture(totalSites = 99) {
   const db = createMigratedDatabase();
   const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
-  const ids = Array.from({ length: 99 }, (_, i) => `site-${i + 1}`);
+  const ids = Array.from({ length: totalSites }, (_, i) => `site-${i + 1}`);
   db.exec(`
     INSERT INTO users(id,email,username,system_role)
       VALUES ('owner','owner@example.test','owner','user');
@@ -1008,5 +1008,223 @@ describe("authorized cross-site Event Explore (migrated SQLite)", () => {
     } finally {
       f.db.exec("DELETE FROM events WHERE event_id GLOB 'extra-fixture-*'");
     }
+  });
+});
+
+describe("team Explore pooled physical fact budget (migrated SQLite)", () => {
+  let f: ReturnType<typeof crossSiteFixture>;
+  const time = createQueryTime(
+    from,
+    twoDays.endExclusiveMs,
+    "UTC",
+    twoDays.nowMs,
+  );
+  const comparison = {
+    referenceTime: createQueryTime(from - day, from, "UTC", twoDays.nowMs),
+  };
+  beforeAll(() => {
+    f = crossSiteFixture(589);
+  });
+  afterAll(() => f?.db.close());
+
+  function visitInput(
+    size: number,
+    overrides: Partial<VisitExploreQuery> = {},
+  ) {
+    return prepareScopedQuery("explore", {
+      source: "visit",
+      grain: "visit",
+      context: teamQueryContext(
+        "team",
+        "private-dashboard",
+        f.ids.slice(0, size),
+      ),
+      time,
+      comparison,
+      measures: [{ id: "n", operation: "metric", metric: "views" }],
+      ...overrides,
+    } satisfies VisitExploreQuery);
+  }
+
+  function eventInput(
+    size: number,
+    overrides: Partial<EventExploreQuery> = {},
+  ) {
+    return prepareScopedQuery("explore", {
+      source: "event",
+      grain: "event",
+      context: teamQueryContext(
+        "team",
+        "private-dashboard",
+        f.ids.slice(0, size),
+      ),
+      time,
+      comparison,
+      measures: [{ id: "n", operation: "count", entity: "event" }],
+      ...overrides,
+    } satisfies EventExploreQuery & { source: "event" });
+  }
+
+  it("does not change ordinary 99-site Visit or Event comparisons or discard the valid one-site tail", async () => {
+    f.trace.preparedSql.length = 0;
+    const visits = await queryAuthorizedVisitExploreFromD1(
+      f.env,
+      visitInput(99),
+      {},
+    );
+    expect(visits.value).toMatchObject({
+      rows: [{ measures: { n: 38 } }],
+      comparison: { rows: [{ measures: { n: 0 } }] },
+    });
+    expect(f.trace.preparedSql).toHaveLength(8);
+
+    f.trace.preparedSql.length = 0;
+    const events = await queryAuthorizedEventExploreFromD1(
+      f.env,
+      eventInput(99),
+      {},
+    );
+    expect(events.value).toMatchObject({
+      rows: [{ measures: { n: 0 } }],
+      comparison: { rows: [{ measures: { n: 0 } }] },
+    });
+    expect(f.trace.preparedSql).toHaveLength(12);
+  });
+
+  it("fits a 99-site Event-dependent Visit comparison with three actual statements per shard", async () => {
+    const name = Number(
+      f.db
+        .prepare(
+          "INSERT INTO event_names(site_pk,name) VALUES (1,'budget-probe')",
+        )
+        .run().lastInsertRowid,
+    );
+    const occurrence = from + 100;
+    f.db
+      .prepare(
+        `INSERT INTO events (
+      site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,node_count,payload_bytes
+    ) VALUES (1,'budget-dependency',?,?,?,'server','site-1-0',1,2)`,
+      )
+      .run(name, occurrence, occurrence);
+    f.trace.preparedSql.length = 0;
+    const input = visitInput(99, {
+      scopePreference: "event",
+      filters: parseFilterDsl(
+        'event.key eq "custom:budget-probe"',
+        analyticsFilterRegistry,
+      ),
+    });
+    const result = await queryAuthorizedVisitExploreFromD1(f.env, input, {});
+    expect(result.value).toMatchObject({
+      rows: [{ measures: { n: 1 } }],
+      comparison: { rows: [{ measures: { n: 0 } }] },
+    });
+    const factSql = f.trace.preparedSql.filter(
+      (sql) => !/created_at\s+AS\s+createdAtSeconds/i.test(sql),
+    );
+    expect(factSql).toHaveLength(18);
+    expect(
+      factSql.filter((sql) => /FROM events\s+WHERE site_pk IN/i.test(sql)),
+    ).toHaveLength(6);
+
+    // The collection predicate has its existing site-wide meaning. Check
+    // parity with the unchanged single-site reader before tracing the team's
+    // separate retained-history metadata lookup for its reference side.
+    const advancedFilter = parseFilterDsl(
+      'EVENT { $.key eq "custom:budget-probe" } exists',
+      analyticsFilterRegistry,
+    );
+    const baseline = await createD1SiteQueryRuntime({
+      env: f.env,
+      siteId: "site-1",
+    }).execute("explore", {
+      source: "visit",
+      grain: "visit",
+      context: siteQueryContext("site-1", "private-dashboard"),
+      time,
+      comparison,
+      measures: [{ id: "n", operation: "metric", metric: "views" }],
+      scopePreference: "event",
+      filters: advancedFilter,
+    });
+    const expected = {
+      rows: [{ measures: { n: 19 } }],
+      comparison: { rows: [{ measures: { n: 0 } }] },
+    };
+    expect(baseline).toMatchObject({ ok: true, data: expected });
+    f.trace.preparedSql.length = 0;
+    const advanced = visitInput(2, {
+      scopePreference: "event",
+      filters: advancedFilter,
+    });
+    const resolved = await queryAuthorizedVisitExploreFromD1(
+      f.env,
+      advanced,
+      {},
+    );
+    expect(resolved.value).toMatchObject(expected);
+    expect(
+      f.trace.preparedSql.filter((sql) =>
+        /created_at\s+AS\s+createdAtSeconds/i.test(sql),
+      ),
+    ).toHaveLength(1);
+    expect(
+      f.trace.preparedSql.filter(
+        (sql) => !/created_at\s+AS\s+createdAtSeconds/i.test(sql),
+      ),
+    ).toHaveLength(6);
+  });
+
+  it("uses all 24 reserved statements at the exact two-period boundary, then rejects empty over-budget ranges before any fact SQL", async () => {
+    const empty = {
+      time: createQueryTime(
+        from - 3 * day,
+        from - 2 * day,
+        "UTC",
+        twoDays.nowMs,
+      ),
+      comparison: {
+        referenceTime: createQueryTime(
+          from - 4 * day,
+          from - 3 * day,
+          "UTC",
+          twoDays.nowMs,
+        ),
+      },
+    };
+    f.trace.preparedSql.length = 0;
+    await queryAuthorizedVisitExploreFromD1(f.env, visitInput(588), {});
+    expect(f.trace.preparedSql).toHaveLength(24);
+    f.trace.preparedSql.length = 0;
+    await expect(
+      queryAuthorizedVisitExploreFromD1(f.env, visitInput(589, empty), {}),
+    ).rejects.toMatchObject({
+      domainError: { kind: "query-cost-exceeded" },
+    });
+    expect(f.trace.preparedSql).toHaveLength(0);
+    await queryAuthorizedVisitExploreFromD1(
+      f.env,
+      visitInput(589, { comparison: undefined }),
+      {},
+    );
+    expect(f.trace.preparedSql).toHaveLength(14);
+
+    f.trace.preparedSql.length = 0;
+    await queryAuthorizedEventExploreFromD1(f.env, eventInput(288), {});
+    expect(f.trace.preparedSql).toHaveLength(24);
+    f.trace.preparedSql.length = 0;
+    await expect(
+      queryAuthorizedEventExploreFromD1(f.env, eventInput(289, empty), {}),
+    ).rejects.toMatchObject({
+      domainError: { kind: "query-cost-exceeded" },
+    });
+    expect(f.trace.preparedSql).toHaveLength(0);
+    await queryAuthorizedEventExploreFromD1(
+      f.env,
+      { ...eventInput(289), comparison: undefined },
+      {},
+    );
+    expect(f.trace.preparedSql).toHaveLength(14);
   });
 });

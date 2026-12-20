@@ -58,7 +58,12 @@ import {
 import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
 import { reportSingleVisitSessionSql } from "./report-bounces";
 import { scopedDatasetFor } from "./scoped-dataset";
-import { scopedDatasetsForSites, siteIdChunks } from "./team";
+import {
+  createTeamExploreFactStatementBudget,
+  scopedDatasetsForSites,
+  siteIdChunks,
+  type TeamExploreFactStatementBudget,
+} from "./team";
 
 const MAX_VISITS = 20_000,
   MAX_GROUPS = 1_000,
@@ -423,19 +428,33 @@ export async function queryAuthorizedVisitExploreFromD1(
     siteIds,
     checked,
     guard,
-    (side) => readTeamVisitViews(env, siteIds, side, guard),
+    {
+      prepare: (current, reference) => {
+        const budget = createTeamExploreFactStatementBudget();
+        const currentPlan = planTeamVisitViews(siteIds, current, budget);
+        const referencePlan = reference
+          ? planTeamVisitViews(siteIds, reference, budget)
+          : undefined;
+        return (side) =>
+          readTeamVisitViews(
+            env,
+            side,
+            side === reference ? referencePlan : currentPlan,
+            guard,
+          );
+      },
+    },
   );
 }
 
-async function readTeamVisitViews(
-  env: Env,
+function planTeamVisitViews(
   siteIds: readonly string[],
   input: VisitExploreQuery,
-  guard: () => void,
-): Promise<ExploreRow[]> {
+  budget: TeamExploreFactStatementBudget,
+) {
   // An explicitly authorized empty team needs no retained-history coverage
   // or fact scan. Input and scope validation still run before this reader.
-  if (!siteIds.length) return [];
+  if (!siteIds.length) return undefined;
   const range = boundedReadRange(input);
 
   const filters = input.filters ?? EMPTY_FILTER_DOCUMENT;
@@ -451,7 +470,7 @@ async function readTeamVisitViews(
     invalid("filters", "scoped_dataset_metadata_required");
 
   const w = windowFor(input.time);
-  const { dims, dimSql, dimLimits, decode } = visitGroupPlan(input, w);
+  const dimensions = visitGroupPlan(input, w);
   const brush = input.factBrush;
   const reservedBindings = brush ? 2 : 0;
   let shards;
@@ -459,11 +478,14 @@ async function readTeamVisitViews(
     shards = usesScopedDataset
       ? scopedDatasetsForSites(siteIds, w, filters, reservedBindings, {
           visitReportOnly: true,
+          maxShards: budget.maxShards,
         })
-      : siteIdChunks(siteIds, reservedBindings).map((chunk) => ({
-          siteIds: chunk,
-          dataset: null,
-        }));
+      : siteIdChunks(siteIds, reservedBindings, budget.maxShards).map(
+          (chunk) => ({
+            siteIds: chunk,
+            dataset: null,
+          }),
+        );
   } catch (error) {
     if (
       error instanceof Error &&
@@ -472,6 +494,24 @@ async function readTeamVisitViews(
       expensive();
     throw error;
   }
+  budget.reserve(
+    shards.reduce(
+      (total, { dataset }) => total + (dataset?.visitReadsEventFacts ? 3 : 2),
+      0,
+    ),
+  );
+  return { range, w, dimensions, brush, shards };
+}
+
+async function readTeamVisitViews(
+  env: Env,
+  input: VisitExploreQuery,
+  plan: ReturnType<typeof planTeamVisitViews>,
+  guard: () => void,
+): Promise<ExploreRow[]> {
+  if (!plan) return [];
+  const { range, w, dimensions, brush, shards } = plan;
+  const { dims, dimSql, dimLimits, decode } = dimensions;
   const names = dimSql.map((d) => d.alias);
   const select = [...names, ...dimLimits, "count(*) AS views"].join(",");
   const groupBy = names.length ? `GROUP BY ${names.join(", ")}` : "";
@@ -697,13 +737,22 @@ function validateVisitExplore(input: VisitExploreQuery): void {
     });
 }
 
+type VisitExploreReader = (side: VisitExploreQuery) => Promise<ExploreRow[]>;
+
 async function presentVisitExplore(
   env: Env,
   identity: readonly string[],
   siteIds: readonly string[],
   input: VisitExploreQuery,
   guard: () => void,
-  read: (side: VisitExploreQuery) => Promise<ExploreRow[]>,
+  reader:
+    | VisitExploreReader
+    | {
+        prepare: (
+          current: VisitExploreQuery,
+          reference?: VisitExploreQuery,
+        ) => VisitExploreReader;
+      },
 ): Promise<TypedQueryProviderResult<ExploreResult>> {
   const limit = input.page?.limit ?? 50;
   if (input.page?.cursor && !input.authorizationFingerprint)
@@ -753,6 +802,23 @@ async function presentVisitExplore(
         : null,
   );
   guard();
+  // Team scopes must fit both fact plans before either is dispatched; the
+  // existing site reader still resolves its reference after the current page.
+  const teamReference =
+    typeof reader !== "function" && input.comparison
+      ? await referenceInput(
+          env,
+          siteIds,
+          input,
+          input.comparison.referenceTime,
+          guard,
+        )
+      : undefined;
+  if (typeof reader !== "function") guard();
+  const read =
+    typeof reader === "function"
+      ? reader
+      : reader.prepare(input, teamReference);
   const columns = visitExploreColumns(input);
   const rows = orderExploreRows(await read(input), columns, input.sort);
   const start = cursor ? rows.findIndex((r) => r.key === cursor.key) + 1 : 0;
@@ -764,13 +830,15 @@ async function presentVisitExplore(
     invalid("page", "authorization_fingerprint_required");
   let comparison: ExploreResult["comparison"];
   if (input.comparison) {
-    const ref = await referenceInput(
-      env,
-      siteIds,
-      input,
-      input.comparison.referenceTime,
-      guard,
-    );
+    const ref =
+      teamReference ??
+      (await referenceInput(
+        env,
+        siteIds,
+        input,
+        input.comparison.referenceTime,
+        guard,
+      ));
     guard();
     const refRows = orderExploreRows(await read(ref), columns, input.sort);
     if (refRows.length > limit) expensive();
