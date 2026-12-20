@@ -135,6 +135,44 @@ describe("shared browser CollectBatchV1 contract", () => {
       }
     },
   );
+  it("constrains Form Field to Visit association or anonymous standalone", () => {
+    const observation = {
+      ...collectBatchFixture.records[0],
+      name: "#form_field",
+      properties: {
+        formKey: "sample",
+        fieldKey: "topic",
+        fieldType: "text",
+        interactionCount: 1,
+        changed: false,
+      },
+      context: {
+        hostname: "example.test",
+        pathname: "/__insightflare_path_withheld__",
+      },
+    };
+    for (const identity of [
+      { kind: "standalone" },
+      { kind: "visit", visitId: "visit-a" },
+    ]) {
+      expect(
+        validateCollectBatchV1(batch([{ ...observation, identity }]), now).ok,
+      ).toBe(true);
+    }
+    for (const key of ["userId", "visitorId", "sessionId"]) {
+      expect(
+        validateCollectBatchV1(
+          batch([
+            {
+              ...observation,
+              identity: { kind: "standalone", [key]: "caller-id" },
+            },
+          ]),
+          now,
+        ).ok,
+      ).toBe(false);
+    }
+  });
   it.each(["#outbound_click", "outbound_click"])(
     "accepts authorized outbound observation %s with a matching hostname",
     (name) => {

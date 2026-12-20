@@ -11,6 +11,16 @@ import {
   type SiteScriptSettings,
   type SiteTrackingConfig,
 } from "@/lib/site-settings";
+import { hasConflictingBridgeMappings } from "@/lib/tracker-settings";
+
+export class ConflictingBridgeMappingsError extends Error {
+  constructor() {
+    super(
+      "Data Layer and Commerce mappings must use distinct sources and destinations",
+    );
+  }
+}
+
 const SITE_SETTINGS_CACHE_NAME = "insightflare-site-settings-cache";
 const SITE_SETTINGS_CACHE_TTL_SECONDS = 60 * 60;
 const SITE_SETTINGS_MAX_ID_LENGTH = 120;
@@ -237,9 +247,17 @@ export function previewSiteTrackingConfig(
     const preserved = { ...submittedFeatures } as Record<string, unknown>;
     for (const feature of [
       "notFound",
+      "commerce",
+      "dataLayer",
       "webMcp",
+      "internalLinks",
+      "contactLinks",
+      "shareTracking",
+      "cmp",
       "elementClick",
       "elementImpression",
+      "htmlMedia",
+      "siteSearch",
     ] as const) {
       const previous = existing?.trackerFeatures?.[feature];
       if (previous !== undefined && !Object.hasOwn(submittedFeatures, feature))
@@ -258,7 +276,7 @@ export function previewSiteTrackingConfig(
   ) {
     source.trackerFeatures = { ...updated, fileDownloads: previousDownloads };
   }
-  for (const f of ["formInteraction", "clipboard"] as const) {
+  for (const f of ["formInteraction", "clipboard", "formField"] as const) {
     const old = existing?.trackerFeatures?.[f];
     if (
       old !== undefined &&
@@ -273,7 +291,21 @@ export function previewSiteTrackingConfig(
   }
   // Preserve historic records missing a domain until repaired. Collection and
   // script endpoints retain their fail-closed domain guards.
-  return normalizeSiteTrackingConfig(source);
+  const normalized = normalizeSiteTrackingConfig(source);
+  const submitted =
+    input.settings && typeof input.settings === "object"
+      ? (input.settings as Record<string, unknown>).trackerFeatures
+      : undefined;
+  if (
+    submitted &&
+    typeof submitted === "object" &&
+    (Object.hasOwn(submitted, "commerce") ||
+      Object.hasOwn(submitted, "dataLayer")) &&
+    normalized.trackerFeatures &&
+    hasConflictingBridgeMappings(normalized.trackerFeatures)
+  )
+    throw new ConflictingBridgeMappingsError();
+  return normalized;
 }
 export async function upsertSiteTrackingConfig(
   env: Env,

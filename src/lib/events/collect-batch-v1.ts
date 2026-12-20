@@ -4,11 +4,17 @@
  * The authoritative server validates each public /submit batch atomically.
  */
 import { DOWNLOAD_WITHHELD_PATH, FILE_DOWNLOAD_NAME } from "./file-download";
+import { linkFeatureFor } from "./link-observations";
+import { isMediaEventName, MEDIA_WITHHELD_PATH } from "./media";
 import {
   isObservationPath,
   NOT_FOUND_EVENT_NAME,
   resolveEventName,
 } from "./registry";
+import {
+  SITE_SEARCH_EVENT_NAME,
+  SITE_SEARCH_WITHHELD_PATH,
+} from "./site-search";
 import { WEBMCP_EVENT_NAME, WEBMCP_WITHHELD_PATH } from "./webmcp";
 
 export const COLLECT_BATCH_VERSION = 1 as const;
@@ -82,6 +88,8 @@ interface CollectBase {
 }
 /** eventId is derived from recordId; no redundant caller-controlled ID. */
 export type CollectEventV1 = CollectBase & {
+  /** Optional projection source; never an authority to write revenue or system events. */
+  bridge?: "dataLayer" | "commerce";
   kind: "event";
   name: string;
   properties: CollectProperties;
@@ -363,7 +371,7 @@ function metrics(v: unknown): boolean {
 }
 const base = ["kind", "recordId", "occurredAt", "context"];
 const fields: Record<CollectRecordV1["kind"], readonly string[]> = {
-  event: [...base, "name", "properties", "identity"],
+  event: [...base, "name", "properties", "identity", "bridge"],
   pageview: [
     ...base,
     "visitId",
@@ -429,6 +437,13 @@ export function validateCollectBatchV1(
     if (!time(r.occurredAt, nowMs)) issue("occurredAt", "invalid_time");
     if (!context(r.context)) issue("context");
     if (kind === "event") {
+      if (
+        own(r, "bridge") &&
+        (!(r.bridge === "commerce" || r.bridge === "dataLayer") ||
+          typeof r.name !== "string" ||
+          /^[#@]/.test(r.name))
+      )
+        issue("bridge");
       if (!text(r.name, L.maxNameLength, true)) issue("name");
       else if (!resolveEventName(r.name, "browser").ok)
         issue("name", "reserved_event_name");
@@ -446,7 +461,8 @@ export function validateCollectBatchV1(
           issue("properties", "invalid_properties");
       }
       if (
-        (r.name === "#copy" ||
+        (r.name === "#form_field" ||
+          r.name === "#copy" ||
           r.name === "#form_start" ||
           r.name === "#form_submit") &&
         (!object(r.context) ||
@@ -455,6 +471,11 @@ export function validateCollectBatchV1(
       )
         issue("context");
       if (
+        r.name === "#form_field" &&
+        (!object(r.identity) || !only(r.identity, ["kind", "visitId"]))
+      )
+        issue("identity");
+      if (
         r.name === NOT_FOUND_EVENT_NAME &&
         (!object(r.context) ||
           !only(r.context, ["hostname", "pathname"]) ||
@@ -462,10 +483,20 @@ export function validateCollectBatchV1(
       )
         issue("context");
       if (
-        r.name === FILE_DOWNLOAD_NAME &&
+        (r.name === FILE_DOWNLOAD_NAME ||
+          linkFeatureFor(r.name) !== undefined) &&
         (!object(r.context) ||
           !only(r.context, ["hostname", "pathname"]) ||
           r.context.pathname !== DOWNLOAD_WITHHELD_PATH ||
+          !object(r.identity) ||
+          !only(r.identity, ["kind", "visitId"]))
+      )
+        issue("context");
+      if (
+        r.name === SITE_SEARCH_EVENT_NAME &&
+        (!object(r.context) ||
+          !only(r.context, ["hostname", "pathname"]) ||
+          r.context.pathname !== SITE_SEARCH_WITHHELD_PATH ||
           !object(r.identity) ||
           !only(r.identity, ["kind", "visitId"]))
       )
@@ -491,6 +522,20 @@ export function validateCollectBatchV1(
         (!object(r.identity) || !only(r.identity, ["kind", "visitId"]))
       )
         issue("identity");
+      if (isMediaEventName(r.name)) {
+        if (
+          !object(r.context) ||
+          !only(r.context, ["hostname", "pathname"]) ||
+          r.context.pathname !== MEDIA_WITHHELD_PATH
+        )
+          issue("context");
+        if (
+          !object(r.identity) ||
+          r.identity.kind !== "standalone" ||
+          !only(r.identity, ["kind"])
+        )
+          issue("identity");
+      }
       if (!identity(r.identity)) issue("identity");
       return;
     }

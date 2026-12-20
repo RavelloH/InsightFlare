@@ -18,6 +18,7 @@ import { useDashboardTimeWindow } from "@/components/dashboard/site-pages/common
 import { ElementObservationBreakdowns } from "@/components/dashboard/site-pages/events/element-observation-breakdown";
 import { EventFieldsCard } from "@/components/dashboard/site-pages/events/fields-card";
 import { FileDownloadReport } from "@/components/dashboard/site-pages/events/file-download-report";
+import { MediaReport } from "@/components/dashboard/site-pages/events/media-report";
 import { createEventMetricItems } from "@/components/dashboard/site-pages/events/metrics-components";
 import { NotFoundReport } from "@/components/dashboard/site-pages/events/not-found-report";
 import { ObservationReport } from "@/components/dashboard/site-pages/events/observation-reports";
@@ -34,11 +35,14 @@ import {
 import { useLiveSearchParams } from "@/lib/dashboard/client/history";
 import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
+import { isMediaReportKey } from "@/lib/dashboard/media-report-keys";
 import {
   CLIPBOARD_EVENT_KEY,
+  FORM_FIELD_EVENT_KEY,
   isFormReportKey,
 } from "@/lib/dashboard/observation-report-keys";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
+import { SITE_SEARCH_REPORT_KEY } from "@/lib/dashboard/site-search-report-key";
 import type { EventTypeDetailData } from "@/lib/dashboard-api/client/edge";
 import {
   ELEMENT_CLICK_KEY,
@@ -56,6 +60,8 @@ import type { FilterDocument, FilterScope } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
+import { FormFieldReportCard } from "./form-field-report";
+import { SiteSearchReport } from "./site-search-report";
 import { WebMcpReport } from "./webmcp-call-report";
 interface EventTypeDetailClientPageProps {
   locale: Locale;
@@ -395,17 +401,26 @@ export const EventTypeDetailClientPage = memo(
     const isOutbound = selectedEventKey === OUTBOUND_EVENT_KEY;
     const isNotFound = selectedEventKey === NOT_FOUND_EVENT_KEY;
     const isElementObservation = isElementObservationKey(selectedEventKey);
+    const isSiteSearch = selectedEventKey === SITE_SEARCH_REPORT_KEY;
     const isWebMcp = selectedEventKey === WEBMCP_EVENT_KEY;
     const isDownloads = selectedEventKey === FILE_DOWNLOAD_EVENT_KEY;
-    const reportTitle = isWebMcp
-      ? labels.webMcpReport.title
-      : isOutbound
-        ? labels.outbound.title
-        : isNotFound
-          ? labels.notFound.title
-          : isDownloads
-            ? labels.fileDownloads.title
-            : undefined;
+    const isMedia = isMediaReportKey(selectedEventKey);
+    const isFormField = selectedEventKey === FORM_FIELD_EVENT_KEY;
+    const reportTitle = isFormField
+      ? labels.formFieldReport.title
+      : isSiteSearch
+        ? labels.siteSearchReport.title
+        : isMedia
+          ? labels.mediaReport.title
+          : isWebMcp
+            ? labels.webMcpReport.title
+            : isOutbound
+              ? labels.outbound.title
+              : isNotFound
+                ? labels.notFound.title
+                : isDownloads
+                  ? labels.fileDownloads.title
+                  : undefined;
     const observationKind = isFormReportKey(selectedEventKey)
       ? "form"
       : selectedEventKey === CLIPBOARD_EVENT_KEY
@@ -546,7 +561,9 @@ export const EventTypeDetailClientPage = memo(
 
     // A failed 404 query is not a measured zero. Keep the ordinary event fallback unchanged.
     const missingReport =
-      (isNotFound || isDownloads) && error && !data?.current;
+      (isNotFound || isDownloads || isSiteSearch || isMedia || isFormField) &&
+      error &&
+      !data?.current;
     if (!eventName || missingReport) {
       return (
         <div className="mx-auto w-full max-w-[1400px] space-y-6 p-4 md:p-6">
@@ -614,6 +631,14 @@ export const EventTypeDetailClientPage = memo(
             </Card>
           ) : null}
 
+          {isFormField ? (
+            <FormFieldReportCard
+              labels={labels.formFieldReport}
+              report={detail.formFieldReport}
+              loading={loading}
+              locale={locale}
+            />
+          ) : null}
           {observationKind ? (
             <ObservationReport
               kind={observationKind}
@@ -754,6 +779,23 @@ export const EventTypeDetailClientPage = memo(
             />
           )}
 
+          {isSiteSearch && (
+            <SiteSearchReport
+              report={detail.siteSearchReport}
+              labels={labels.siteSearchReport}
+              locale={locale}
+              loading={loading}
+            />
+          )}
+          {isMedia && (
+            <MediaReport
+              siteId={siteId}
+              filters={requestFilters}
+              window={requestWindow}
+              labels={labels.mediaReport}
+              locale={locale}
+            />
+          )}
           {isWebMcp && (
             <WebMcpReport
               report={detail.webMcpReport}
@@ -771,7 +813,12 @@ export const EventTypeDetailClientPage = memo(
             />
           ) : null}
 
-          {!isWebMcp && !isNotFound && !isDownloads && !isElementObservation ? (
+          {!isSiteSearch &&
+          !isWebMcp &&
+          !isNotFound &&
+          !isDownloads &&
+          !isElementObservation &&
+          !isMedia ? (
             <OverviewPagesSection
               key={requestKey}
               locale={locale}
@@ -787,7 +834,7 @@ export const EventTypeDetailClientPage = memo(
             />
           ) : null}
 
-          {!isDownloads && !isWebMcp ? (
+          {!isDownloads && !isWebMcp && !isSiteSearch && !isMedia ? (
             <>
               <EventFieldsCard
                 locale={locale}

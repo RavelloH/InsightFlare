@@ -213,9 +213,31 @@ describe("system event registry", () => {
 
   it("describes registered events for catalogs and SDKs", () => {
     expect(describeSystemEvents()).toEqual([
+      ...[
+        ["#media_start", -110],
+        ["#media_pause", -111],
+        ["#media_progress", -112],
+        ["#media_end", -113],
+        ["#media_error", -114],
+      ].map(([name, id]) => ({
+        name,
+        id,
+        kind: "observation",
+        allowedSources: ["browser"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      })),
       {
         name: "#webmcp_call",
         id: -109,
+        kind: "observation",
+        allowedSources: ["browser"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      },
+      {
+        name: "#site_search",
+        id: -115,
         kind: "observation",
         allowedSources: ["browser"],
         schemaVersion: 1,
@@ -248,6 +270,10 @@ describe("system event registry", () => {
       ...[
         ["#element_click", -104],
         ["#element_impression", -105],
+        ["#internal_click", -121],
+        ["#contact_click", -122],
+        ["#share", -123],
+        ["#form_field", -124],
         ["#form_start", -106],
         ["#form_submit", -107],
         ["#copy", -108],

@@ -563,6 +563,129 @@ function preparedJourneyFilters(
 }
 
 describe("event detail D1 SQL", () => {
+  it("reports only system site-search counts, explicit known results and safe aliases", async () => {
+    const { env, d1 } = createSqliteEventEnv();
+    try {
+      const db = d1.database;
+      db.exec(
+        "INSERT INTO site_identities VALUES(2,'other'); INSERT OR IGNORE INTO event_names(id,site_pk,name) VALUES(-115,NULL,'#site_search'); INSERT INTO event_names(id,site_pk,name) VALUES(803,1,'#site_search')",
+      );
+      expect(
+        db
+          .prepare("SELECT id,name,site_pk FROM event_names WHERE id=-115")
+          .get(),
+      ).toEqual({ id: -115, name: "#site_search", site_pk: null });
+      const add = db.prepare(
+        "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,visit_id,properties_json) VALUES(?,?,?,?,NULL,?)",
+      );
+      async function request(eventKey: string, audience: QueryAudience) {
+        const u = new URL("https://fixture.test/api/private/event-type-detail");
+        u.search = new URLSearchParams({
+          eventKey,
+          from: String(window.startMs),
+          to: String(window.endExclusiveMs),
+          interval: "hour",
+          timeZone: "UTC",
+        }).toString();
+        const r = await handleEventTypeDetailContract(
+          env,
+          siteId,
+          u,
+          undefined,
+          siteQueryContext(siteId, audience),
+          { includeContext: false, includeBreakdowns: false },
+        );
+        const body = (await r.json()) as Record<string, unknown>;
+        expect(r.status, JSON.stringify(body)).toBe(
+          audience === "public-share" ? 400 : 200,
+        );
+        return { status: r.status, body };
+      }
+      const key = "system:#site_search";
+      expect(
+        (await request(key, "private-dashboard")).body.siteSearchReport,
+      ).toEqual({
+        searches: 0,
+        results: 0,
+        noResults: 0,
+        unknown: 0,
+        noResultRate: null,
+        aliases: [],
+      });
+      add.run(
+        1,
+        "url",
+        -115,
+        eventTime,
+        JSON.stringify({ method: "url", state: "unknown" }),
+      );
+      expect(
+        (await request(key, "private-dashboard")).body.siteSearchReport,
+      ).toMatchObject({
+        searches: 1,
+        unknown: 1,
+        noResultRate: null,
+      });
+      const rows = [
+        [
+          "zero",
+          { method: "app", state: "no_results", resultCount: 0, query: "docs" },
+        ],
+        [
+          "yes",
+          { method: "form", state: "results", resultCount: 6, query: "docs" },
+        ],
+        [
+          "unexpected",
+          { method: "app", state: "no_results", query: "user@example.test" },
+        ],
+        [
+          "forged-url",
+          {
+            method: "url",
+            state: "no_results",
+            resultCount: 0,
+            query: "url_alias",
+          },
+        ],
+      ] as const;
+      for (const [id, props] of rows)
+        add.run(1, id, -115, eventTime, JSON.stringify(props));
+      for (const [site, id, name, ts] of [
+        [1, "legacy", 803, eventTime],
+        [2, "other-site", -115, eventTime],
+        [1, "future", -115, window.endExclusiveMs],
+      ] as const)
+        add.run(
+          site,
+          id,
+          name,
+          ts,
+          JSON.stringify({
+            method: "app",
+            state: "no_results",
+            resultCount: 0,
+            query: "excluded",
+          }),
+        );
+      const result = await request(key, "private-dashboard");
+      expect(result.status).toBe(200);
+      expect(result.body.siteSearchReport).toEqual({
+        searches: 5,
+        results: 1,
+        noResults: 1,
+        unknown: 3,
+        noResultRate: 0.5,
+        aliases: [{ key: "docs", searches: 2 }],
+      });
+      expect(
+        (await request("custom:#site_search", "private-dashboard")).body,
+      ).not.toHaveProperty("siteSearchReport");
+      expect((await request(key, "public-share")).status).toBe(400);
+    } finally {
+      d1.close();
+    }
+  });
   it("isolates handler calls and computes nearest rank latency and known-outcome failure rate", async () => {
     const { env, d1 } = createSqliteEventEnv();
     try {

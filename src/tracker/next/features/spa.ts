@@ -28,6 +28,7 @@ const commit = () => {
 const schedule = () => {
   syncMode();
   clearTimeout(timer);
+  if (!allowed()) return;
   next = [location.href, Date.now()];
   timer = setTimeout(commit, 300);
 };

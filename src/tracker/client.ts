@@ -31,6 +31,14 @@ export interface InsightFlareV7Client extends Omit<
   /** Records intent for a configured stable file key, never a completed transfer. */
   reportFileDownload?(fileKey: string): boolean;
   /** Explicit, optional observation at an application-owned tool handler boundary. */
+  reportCommerce?(
+    action: import("../lib/events/commerce-bridge").CommerceAction,
+    input: Readonly<Record<string, unknown>>,
+  ): boolean;
+  reportDataLayer?(
+    source: string,
+    input: Readonly<Record<string, unknown>>,
+  ): boolean;
   beginWebMcpCall?(
     toolKey: string,
   ):
@@ -40,6 +48,18 @@ export interface InsightFlareV7Client extends Omit<
           "validation" | "permission" | "timeout" | "execution" | "unknown",
       ) => boolean)
     | undefined;
+  beginShare?(
+    channel: string,
+    contentKey?: string,
+  ): ((outcome: "completed" | "failed" | "cancelled") => boolean) | undefined;
+  setAnalyticsConsent?(
+    category: string,
+    state: "unknown" | "granted" | "denied",
+  ): void;
+  getAnalyticsConsent?(): {
+    state: "unknown" | "granted" | "denied";
+    timedOut: boolean;
+  };
   beginFormAttempt?(
     form: HTMLFormElement,
     nativeEvent?: Event,
@@ -47,6 +67,15 @@ export interface InsightFlareV7Client extends Omit<
   beginCopy?(
     element: Element,
   ): ((outcome: "intent" | "confirmed") => boolean) | undefined;
+  /** Confirm an app or marked-form search; executionKey stays local and must be non-personal. */
+  reportSiteSearch?(result: {
+    executionKey: string;
+    searchKey?: string;
+    resultCount?: number;
+    method?: "app" | "form";
+    /** Only matched to the configured approved vocabulary; never sent verbatim. */
+    keyword?: string;
+  }): boolean;
   flush(): void;
   setMode(mode: TrackerMode): void;
   getMode(): TrackerMode;

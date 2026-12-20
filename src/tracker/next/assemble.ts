@@ -74,6 +74,8 @@ export function assembleTracker(
   if (features.includes("deferred") !== Boolean(config.deferred)) {
     throw new TrackerAssemblyFailure("deferred_config_mismatch");
   }
+  if (features.includes("siteSearch") && !config.siteSearch)
+    throw new TrackerAssemblyFailure("invalid_config");
   if (features.includes("fileDownloads") && !config.fileDownloads) {
     throw new TrackerAssemblyFailure("file_downloads_config_mismatch");
   }
@@ -93,9 +95,20 @@ export function assembleTracker(
   // shipped fragments; undefined properties are omitted by JSON.stringify.
   const payload = {
     ...config,
+    internalLinks: features.includes("internalLinks")
+      ? config.internalLinks
+      : undefined,
+    contactLinks: features.includes("contactLinks")
+      ? config.contactLinks
+      : undefined,
+    shareTracking: features.includes("shareTracking")
+      ? config.shareTracking
+      : undefined,
+    cmp: features.includes("cmp") ? config.cmp : undefined,
     formInteraction: features.includes("formInteraction")
       ? config.formInteraction
       : undefined,
+    formField: features.includes("formField") ? config.formField : undefined,
     clipboard: features.includes("clipboard") ? config.clipboard : undefined,
     ignoreDnt: undefined,
     elementClick: features.includes("elementClick")
@@ -106,6 +119,10 @@ export function assembleTracker(
       : undefined,
     window: features.includes("lifecycle") ? config.window : undefined,
     vitals: features.includes("vitals") ? config.vitals : undefined,
+    htmlMedia: features.includes("htmlMedia") ? config.htmlMedia : undefined,
+    siteSearch: features.includes("siteSearch") ? config.siteSearch : undefined,
+    commerce: features.includes("commerce") ? config.commerce : undefined,
+    dataLayer: features.includes("dataLayer") ? config.dataLayer : undefined,
     webMcp: features.includes("webMcp") ? config.webMcp : undefined,
     notFound: features.includes("notFound") ? config.notFound : undefined,
     fileDownloads: features.includes("fileDownloads")

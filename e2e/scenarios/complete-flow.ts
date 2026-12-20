@@ -14,6 +14,7 @@ import { registerSitePluginLifecycle } from "./site-plugin-lifecycle";
 import { registerSystemLifecycleScenarios } from "./system-lifecycle";
 import { registerTeamSiteManagementScenarios } from "./team-site-management";
 import { registerTrackerExpansionBatchOne } from "./tracker-expansion-batch-one";
+import { registerTrackerExpansionBatchTwo } from "./tracker-expansion-batch-two";
 import {
   registerOverviewPreviewScenario,
   registerRealtimeRevocationScenario,
@@ -46,6 +47,7 @@ test.describe.serial("InsightFlare E2E", () => {
 test.describe("InsightFlare independent E2E", () => {
   registerSitePluginLifecycle(context);
   registerTrackerExpansionBatchOne(context);
+  registerTrackerExpansionBatchTwo(context);
   registerUiGalleryScenarios();
   registerOverviewPreviewScenario(context);
   registerRealtimeRevocationScenario(context);

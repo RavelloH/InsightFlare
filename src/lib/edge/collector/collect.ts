@@ -28,6 +28,14 @@ import type {
 import type { TrackerPayloadKind } from "@/lib/edge/types";
 import { jsonCloneRecord } from "@/lib/edge/utils";
 import {
+  acceptsCommerce,
+  type CommerceConfig,
+} from "@/lib/events/commerce-bridge";
+import {
+  acceptsDataLayer,
+  type DataLayerConfig,
+} from "@/lib/events/data-layer";
+import {
   ELEMENT_CLICK,
   ELEMENT_IMPRESSION,
   permitsElementObservation,
@@ -38,7 +46,22 @@ import {
   DOWNLOAD_WITHHELD_PATH,
   FILE_DOWNLOAD_NAME,
 } from "@/lib/events/file-download";
+import {
+  linkFeatureFor,
+  permitsLinkEvent,
+} from "@/lib/events/link-observations";
+import {
+  acceptsHtmlMedia,
+  type HtmlMediaConfig,
+  isMediaEventName,
+  MEDIA_WITHHELD_PATH,
+} from "@/lib/events/media";
 import { NOT_FOUND_EVENT_NAME } from "@/lib/events/registry";
+import {
+  acceptsSiteSearch,
+  SITE_SEARCH_EVENT_NAME,
+  SITE_SEARCH_WITHHELD_PATH,
+} from "@/lib/events/site-search";
 import { WEBMCP_EVENT_NAME, type WebMcpConfig } from "@/lib/events/webmcp";
 import { allowsFormCopyEvent } from "@/lib/form-copy-settings";
 import { assertContentSize, BODY_SIZE_LIMITS } from "@/lib/form-helpers";
@@ -52,7 +75,10 @@ import {
   TRACKER_404_WITHHELD_PATH,
   type TrackerFeatureSettings,
 } from "@/lib/tracker-settings";
-import type { FileDownloadConfig } from "@/tracker/next/config";
+import type {
+  FileDownloadConfig,
+  SiteSearchConfig,
+} from "@/tracker/next/config";
 const CORS_BASE_HEADERS = {
   "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
   "access-control-allow-headers": "content-type",
@@ -281,14 +307,22 @@ type CollectionDecision =
       scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
     };
 type CollectionPolicy = {
+  readonly links: Pick<
+    TrackerFeatureSettings,
+    "internalLinks" | "contactLinks" | "shareTracking"
+  >;
   readonly fileDownloads?: FileDownloadConfig;
+  readonly siteSearch?: false | SiteSearchConfig;
+  readonly commerce?: false | CommerceConfig;
+  readonly dataLayer?: false | DataLayerConfig;
   readonly webMcp?: false | WebMcpConfig;
   readonly elementClick: TrackerFeatureSettings["elementClick"];
   readonly elementImpression: TrackerFeatureSettings["elementImpression"];
   readonly formCopyFeatures: Pick<
     TrackerFeatureSettings,
-    "formInteraction" | "clipboard"
+    "formInteraction" | "clipboard" | "formField"
   >;
+  readonly htmlMedia?: HtmlMediaConfig | false;
   readonly notFoundEnabled: boolean;
   readonly notFoundPaths: readonly string[];
   readonly blockingRules: ReturnType<typeof parseBlockingRules>;
@@ -318,10 +352,15 @@ async function readCollectionPolicy(
       settings.trackerFeatures?.fileDownloads === true
         ? DEFAULT_FILE_DOWNLOADS
         : settings.trackerFeatures?.fileDownloads || undefined,
+    commerce: settings.trackerFeatures?.commerce,
+    dataLayer: settings.trackerFeatures?.dataLayer,
     webMcp: settings.trackerFeatures?.webMcp,
     elementClick: settings.trackerFeatures?.elementClick,
     elementImpression: settings.trackerFeatures?.elementImpression,
+    links: settings.trackerFeatures ?? {},
     formCopyFeatures: settings.trackerFeatures ?? {},
+    htmlMedia: settings.trackerFeatures?.htmlMedia,
+    siteSearch: settings.trackerFeatures?.siteSearch,
     notFoundEnabled: Boolean(settings.trackerFeatures?.notFound),
     notFoundPaths:
       typeof settings.trackerFeatures?.notFound === "object"
@@ -351,6 +390,7 @@ async function decideCollectionPolicy(
   supportedKinds: ReadonlySet<TrackerPayloadKind>,
   policyFor: ReadCollectionPolicy,
   source: IngestTracePayload["source"],
+  bridge?: "dataLayer" | "commerce",
 ): Promise<CollectionDecision> {
   const origin = parseOrigin(request);
   const originHostname = parseOriginHostname(origin);
@@ -420,7 +460,9 @@ async function decideCollectionPolicy(
   const isFormCopy =
     kind === "custom_event" &&
     typeof candidate.eventName === "string" &&
-    ["#copy", "#form_start", "#form_submit"].includes(candidate.eventName);
+    ["#form_field", "#copy", "#form_start", "#form_submit"].includes(
+      candidate.eventName,
+    );
   if (
     isFormCopy &&
     (source !== "submit" ||
@@ -521,19 +563,67 @@ async function decideCollectionPolicy(
     kind,
   );
   const eventData = candidate.eventData;
+  const link = linkFeatureFor(candidate.eventName);
   if (
     kind === "custom_event" &&
-    ((candidate.eventName === FILE_DOWNLOAD_NAME &&
+    isMediaEventName(candidate.eventName) &&
+    (source !== "submit" ||
+      !allowsPathless404(parsedBlockingRules) ||
+      requestContext.pathname !== MEDIA_WITHHELD_PATH ||
+      request.headers.get("sec-gpc") === "1" ||
+      request.headers.get("dnt") === "1" ||
+      !acceptsHtmlMedia(policy.htmlMedia, candidate.eventName, eventData))
+  )
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  if (
+    kind === "custom_event" &&
+    ((bridge &&
       (source !== "submit" ||
+        !allowsPathless404(parsedBlockingRules) ||
         request.headers.get("sec-gpc") === "1" ||
         request.headers.get("dnt") === "1" ||
-        requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
-        !allowsPathless404(parsedBlockingRules) ||
-        !acceptsFileDownload(
-          policy.fileDownloads,
-          eventData,
-          requestContext.hostname,
-        ))) ||
+        !(bridge === "commerce"
+          ? acceptsCommerce(policy.commerce, candidate.eventName, eventData)
+          : acceptsDataLayer(
+              policy.dataLayer,
+              candidate.eventName,
+              eventData,
+            )))) ||
+      (link &&
+        (source !== "submit" ||
+          request.headers.get("sec-gpc") === "1" ||
+          request.headers.get("dnt") === "1" ||
+          requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
+          !allowsPathless404(parsedBlockingRules) ||
+          !permitsLinkEvent(
+            link,
+            policy.links[link] || undefined,
+            eventData,
+          ))) ||
+      (candidate.eventName === FILE_DOWNLOAD_NAME &&
+        (source !== "submit" ||
+          request.headers.get("sec-gpc") === "1" ||
+          request.headers.get("dnt") === "1" ||
+          requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
+          !allowsPathless404(parsedBlockingRules) ||
+          !acceptsFileDownload(
+            policy.fileDownloads,
+            eventData,
+            requestContext.hostname,
+          ))) ||
+      (candidate.eventName === SITE_SEARCH_EVENT_NAME &&
+        (source !== "submit" ||
+          !allowsPathless404(parsedBlockingRules) ||
+          requestContext.pathname !== SITE_SEARCH_WITHHELD_PATH ||
+          request.headers.get("sec-gpc") === "1" ||
+          request.headers.get("dnt") === "1" ||
+          !acceptsSiteSearch(policy.siteSearch, eventData))) ||
       (candidate.eventName === WEBMCP_EVENT_NAME &&
         (source !== "submit" ||
           !policy.webMcp ||
@@ -767,6 +857,7 @@ export async function prepareCollectForward(
   options: {
     policyFor?: ReadCollectionPolicy;
     diagnostics?: "transport-only";
+    bridge?: "dataLayer" | "commerce";
   } = {},
 ): Promise<PreparedCollectForward> {
   const origin = parseOrigin(requestWithCf);
@@ -790,6 +881,7 @@ export async function prepareCollectForward(
       supportedKinds,
       policyFor,
       trace.source,
+      options.bridge,
     );
   const decision = logger
     ? await logger.measure("collect.policy", decide)

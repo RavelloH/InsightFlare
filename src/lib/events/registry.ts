@@ -26,6 +26,13 @@ import {
   fileDownloadProperties,
 } from "./file-download";
 import { FORM_COPY_EVENTS } from "./form-copy-observations";
+import { LINK_EVENTS } from "./link-observations";
+import { MEDIA_EVENT_IDS, type MediaEventName, mediaProperties } from "./media";
+import {
+  SITE_SEARCH_EVENT_ID,
+  SITE_SEARCH_EVENT_NAME,
+  siteSearchProperties,
+} from "./site-search";
 import { isLosslessSafeIntegerToken } from "./strict-json";
 import { WEBMCP_EVENT_ID, WEBMCP_EVENT_NAME, webMcpProperties } from "./webmcp";
 
@@ -161,7 +168,21 @@ function outboundProperties(properties: Record<string, unknown>): boolean {
   }
 }
 
+const MEDIA_EVENTS = (Object.keys(MEDIA_EVENT_IDS) as MediaEventName[]).map(
+  (name) =>
+    ({
+      name,
+      id: MEDIA_EVENT_IDS[name],
+      kind: "observation",
+      allowedSources: ["browser"],
+      schemaVersion: 1,
+      validate: (properties: Record<string, unknown>) =>
+        mediaProperties(name, properties),
+    }) as const,
+);
+
 export const SYSTEM_EVENTS = [
+  ...MEDIA_EVENTS,
   {
     name: WEBMCP_EVENT_NAME,
     id: WEBMCP_EVENT_ID,
@@ -169,6 +190,14 @@ export const SYSTEM_EVENTS = [
     allowedSources: ["browser"],
     schemaVersion: 1,
     validate: webMcpProperties,
+  },
+  {
+    name: SITE_SEARCH_EVENT_NAME,
+    id: SITE_SEARCH_EVENT_ID,
+    kind: "observation",
+    allowedSources: ["browser"],
+    schemaVersion: 1,
+    validate: siteSearchProperties,
   },
   {
     name: OUTBOUND_EVENT_NAME,
@@ -195,6 +224,7 @@ export const SYSTEM_EVENTS = [
     validate: notFoundProperties,
   },
   ...elementDefinitions,
+  ...LINK_EVENTS,
   ...FORM_COPY_EVENTS,
   {
     name: "@purchase",

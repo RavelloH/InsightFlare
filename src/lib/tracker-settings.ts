@@ -4,7 +4,6 @@
 // keep exactly the collection the v6 script performed. Outbound links and web
 // vitals stay governed by the existing `autoTrackOutboundLinks` and
 // `performanceSampleRate` settings, so there is a single source of truth.
-
 import type { ParsedBlockingRules } from "@/lib/blocking/contract";
 import {
   isElementClickConfig,
@@ -14,9 +13,12 @@ import {
   DEFAULT_FILE_DOWNLOADS,
   isFileDownloadConfig,
 } from "@/lib/events/file-download";
+import { type HtmlMediaConfig, isHtmlMediaConfig } from "@/lib/events/media";
+import { isSiteSearchConfig } from "@/lib/events/site-search";
 import { isWebMcpConfig, type WebMcpConfig } from "@/lib/events/webmcp";
 import type { SiteScriptSettings } from "@/lib/site-settings";
 import type {
+  CmpConfig,
   DeferredConfig,
   ElementClickConfig,
   ElementImpressionConfig,
@@ -24,9 +26,12 @@ import type {
   FormCopyConfig,
   QueueConfig,
   RuntimeConfig,
+  SiteSearchConfig,
   TrackerFeature,
 } from "@/tracker/next/config";
 
+import { type CommerceConfig, validCommerce } from "./events/commerce-bridge";
+import { type DataLayerConfig, validDataLayer } from "./events/data-layer";
 import { FORM_COPY_PLUGINS, validFormCopyConfig } from "./form-copy-settings";
 
 export const TRACKER_404_WITHHELD_PATH = "/__insightflare_path_withheld__";
@@ -56,13 +61,22 @@ export interface TrackerFeatureSettings {
   form: boolean;
   debug: boolean;
   /** Omitted on legacy sites, also disabled. No runtime activation here. */
+  htmlMedia?: false | HtmlMediaConfig;
+  cmp?: false | CmpConfig;
+  commerce?: false | CommerceConfig;
+  dataLayer?: false | DataLayerConfig;
   webMcp?: false | WebMcpConfig;
   formInteraction?: false | FormCopyConfig;
   clipboard?: false | FormCopyConfig;
+  formField?: false | FormCopyConfig;
   notFound?: boolean | TrackerNotFoundConfig;
+  internalLinks?: false | NonNullable<RuntimeConfig["internalLinks"]>;
+  contactLinks?: false | NonNullable<RuntimeConfig["contactLinks"]>;
+  shareTracking?: false | NonNullable<RuntimeConfig["shareTracking"]>;
   fileDownloads?: boolean | FileDownloadConfig;
   elementClick?: false | ElementClickConfig;
   elementImpression?: false | ElementImpressionConfig;
+  siteSearch?: false | SiteSearchConfig;
   deferred: false | { max: number; ttlSeconds: number };
   queue:
     false | { batch: number; waitMs: number; retries: number; max: number };
@@ -101,6 +115,25 @@ export const TRACKER_BOOLEAN_FEATURES = [
   "debug",
 ] as const;
 
+export const DEFAULT_CMP: CmpConfig = {
+  provider: "explicit",
+  category: "analytics",
+  timeoutMs: 10000,
+};
+function isCmp(value: unknown): value is CmpConfig {
+  const c = value as Partial<CmpConfig> | null;
+  return (
+    !!c &&
+    Object.keys(c).length === 3 &&
+    c.provider === "explicit" &&
+    typeof c.category === "string" &&
+    /^[a-z][a-z0-9_-]{0,39}$/.test(c.category) &&
+    typeof c.timeoutMs === "number" &&
+    Number.isInteger(c.timeoutMs) &&
+    c.timeoutMs >= 0 &&
+    c.timeoutMs <= 300000
+  );
+}
 function bool(input: unknown, fallback: boolean): boolean {
   return typeof input === "boolean" ? input : fallback;
 }
@@ -151,6 +184,7 @@ function isNotFoundSetting(
   return true;
 }
 
+import { LINK_PLUGINS, validLinkSettings } from "./events/link-observations";
 export function normalizeTrackerFeatureSettings(
   input: unknown,
 ): TrackerFeatureSettings {
@@ -159,6 +193,9 @@ export function normalizeTrackerFeatureSettings(
       ? (input as Record<string, unknown>)
       : {};
   const result = { ...DEFAULT_TRACKER_FEATURE_SETTINGS };
+  for (const f of LINK_PLUGINS)
+    if (source[f] === false || validLinkSettings(f, source[f]))
+      Object.assign(result, { [f]: source[f] });
   for (const feature of TRACKER_BOOLEAN_FEATURES) {
     result[feature] = bool(source[feature], result[feature]);
   }
@@ -173,6 +210,21 @@ export function normalizeTrackerFeatureSettings(
     isFileDownloadConfig(source.fileDownloads)
   )
     result.fileDownloads = source.fileDownloads;
+  if (source.htmlMedia === false) result.htmlMedia = false;
+  if (isHtmlMediaConfig(source.htmlMedia)) {
+    const c = source.htmlMedia;
+    result.htmlMedia = {
+      mediaKeys: [...c.mediaKeys],
+      mediaTypes: [...c.mediaTypes],
+      milestones: [...c.milestones],
+      reportPause: c.reportPause,
+    };
+  }
+  if (source.cmp === false || isCmp(source.cmp)) result.cmp = source.cmp;
+  if (source.commerce === false || validCommerce(source.commerce))
+    result.commerce = source.commerce;
+  if (source.dataLayer === false || validDataLayer(source.dataLayer))
+    result.dataLayer = source.dataLayer;
   if (source.webMcp === false) result.webMcp = false;
   if (isWebMcpConfig(source.webMcp))
     result.webMcp = { ...source.webMcp, toolKeys: [...source.webMcp.toolKeys] };
@@ -190,6 +242,8 @@ export function normalizeTrackerFeatureSettings(
     const v = source[f];
     if (validFormCopyConfig(v, f)) result[f] = v;
   }
+  if (source.siteSearch === false || isSiteSearchConfig(source.siteSearch))
+    result.siteSearch = source.siteSearch;
   result.deferred = option(source.deferred, DEFAULT_DEFERRED, (value) => ({
     max: int(value.max, DEFAULT_DEFERRED.max, 1, 500),
     ttlSeconds: int(
@@ -211,6 +265,20 @@ export function normalizeTrackerFeatureSettings(
   return result;
 }
 
+/** Two explicit adapters must not map overlapping source actions or ordinary destinations. */
+export function hasConflictingBridgeMappings(
+  features: Pick<TrackerFeatureSettings, "commerce" | "dataLayer">,
+): boolean {
+  const c = features.commerce,
+    d = features.dataLayer;
+  if (!c || !d) return false;
+  const destinations = Object.values(c.targets);
+  return d.rules.some(
+    (r) =>
+      Object.prototype.hasOwnProperty.call(c.targets, r.source) ||
+      destinations.includes(r.target),
+  );
+}
 /** Strict writes, tolerant reads for historical settings. */
 export function isTrackerFeatureSettings(
   input: unknown,
@@ -218,16 +286,36 @@ export function isTrackerFeatureSettings(
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const source = input as Record<string, unknown>;
   const normalized = normalizeTrackerFeatureSettings(source);
+  if (
+    Object.hasOwn(source, "commerce") &&
+    !Object.hasOwn(normalized, "commerce")
+  )
+    return false;
+  if (hasConflictingBridgeMappings(normalized)) return false;
   const hasNotFound = Object.hasOwn(source, "notFound");
   if (hasNotFound && !isNotFoundSetting(source.notFound)) return false;
   for (const f of FORM_COPY_PLUGINS)
     if (Object.hasOwn(source, f) && !validFormCopyConfig(source[f], f))
       return false;
+  for (const f of LINK_PLUGINS)
+    if (Object.hasOwn(source, f) && !Object.hasOwn(normalized, f)) return false;
   const hasDownloads = Object.hasOwn(source, "fileDownloads");
   if (
     hasDownloads &&
     typeof source.fileDownloads !== "boolean" &&
     !isFileDownloadConfig(source.fileDownloads)
+  )
+    return false;
+  const hasHtmlMedia = Object.hasOwn(source, "htmlMedia");
+  if (
+    hasHtmlMedia &&
+    source.htmlMedia !== false &&
+    !isHtmlMediaConfig(source.htmlMedia)
+  )
+    return false;
+  if (
+    Object.hasOwn(source, "dataLayer") &&
+    !Object.hasOwn(normalized, "dataLayer")
   )
     return false;
   const hasWebMcp = Object.hasOwn(source, "webMcp");
@@ -236,15 +324,28 @@ export function isTrackerFeatureSettings(
   for (const field of ["elementClick", "elementImpression"] as const)
     if (Object.hasOwn(source, field) && !Object.hasOwn(normalized, field))
       return false;
+  const hasSiteSearch = Object.hasOwn(source, "siteSearch");
+  if (
+    hasSiteSearch &&
+    source.siteSearch !== false &&
+    !isSiteSearchConfig(source.siteSearch)
+  )
+    return false;
   const fieldCount =
     FORM_COPY_PLUGINS.filter((f) => Object.hasOwn(source, f)).length +
     TRACKER_BOOLEAN_FEATURES.length +
     2 +
     Number(hasNotFound) +
+    LINK_PLUGINS.filter((f) => Object.hasOwn(source, f)).length +
     Number(hasDownloads) +
+    Number(Object.hasOwn(normalized, "cmp")) +
     Number(hasWebMcp) +
+    Number(hasHtmlMedia) +
+    Number(Object.hasOwn(normalized, "commerce")) +
+    Number(Object.hasOwn(normalized, "dataLayer")) +
     Number(Object.hasOwn(normalized, "elementClick")) +
-    Number(Object.hasOwn(normalized, "elementImpression"));
+    Number(Object.hasOwn(normalized, "elementImpression")) +
+    Number(hasSiteSearch);
   if (Object.keys(source).length !== fieldCount) return false;
   if (
     !TRACKER_BOOLEAN_FEATURES.every(
@@ -344,6 +445,11 @@ export function planTrackerBuild(input: {
       ? DEFAULT_FILE_DOWNLOADS
       : selected.fileDownloads);
   if (downloads) features.push("fileDownloads");
+  if (selected.cmp) features.push("cmp");
+  const commerce = input.pathless404 && selected.commerce;
+  if (commerce) features.push("commerce");
+  const dataLayer = input.pathless404 && selected.dataLayer;
+  if (dataLayer) features.push("dataLayer");
   const webMcp =
     selected.webMcp && input.pathless404 ? selected.webMcp : undefined;
   if (webMcp) features.push("webMcp");
@@ -353,6 +459,11 @@ export function planTrackerBuild(input: {
   if (impression && impression.markers.length)
     features.push("elementImpression");
   const bindings: Partial<RuntimeConfig> = {};
+  for (const f of LINK_PLUGINS)
+    if (input.pathless404 && selected[f]) {
+      features.push(f);
+      Object.assign(bindings, { [f]: selected[f] });
+    }
   for (const f of FORM_COPY_PLUGINS) {
     const v = selected[f];
     if (input.pathless404 && v && v.rules.length) {
@@ -360,10 +471,16 @@ export function planTrackerBuild(input: {
       bindings[f] = v;
     }
   }
+  const htmlMedia =
+    selected.htmlMedia && input.pathless404 ? selected.htmlMedia : undefined;
+  if (htmlMedia) features.push("htmlMedia");
+  const siteSearch = input.pathless404 && selected.siteSearch;
+  if (siteSearch) features.push("siteSearch");
   return {
     features,
     config: {
       ...bindings,
+      ...(selected.cmp ? { cmp: selected.cmp } : {}),
       site: input.siteId,
       token: input.collectToken,
       query: settings.trackQueryParams,
@@ -375,11 +492,15 @@ export function planTrackerBuild(input: {
       ...(deferred ? { deferred } : {}),
       ...(downloads ? { fileDownloads: downloads } : {}),
       ...(notFound ? { notFound } : {}),
+      ...(commerce ? { commerce } : {}),
+      ...(dataLayer ? { dataLayer } : {}),
       ...(webMcp ? { webMcp } : {}),
       ...(click && click.markers.length ? { elementClick: click } : {}),
       ...(impression && impression.markers.length
         ? { elementImpression: impression }
         : {}),
+      ...(htmlMedia ? { htmlMedia } : {}),
+      ...(siteSearch ? { siteSearch } : {}),
       ...(notFound && input.pathless404
         ? { pathless404: TRACKER_404_WITHHELD_PATH }
         : {}),

@@ -26,6 +26,8 @@ import {
   type CollectRecordV1,
   validateCollectBatchV1,
 } from "@/lib/events/collect-batch-v1";
+import { COMMERCE_PATH } from "@/lib/events/commerce-bridge";
+import { DATA_LAYER_PATH } from "@/lib/events/data-layer";
 import { type EventEnvelopeV1, jsonNodeCount } from "@/lib/events/protocol";
 import { resolveEventName } from "@/lib/events/registry";
 import { parseStrictJsonObject } from "@/lib/events/strict-json";
@@ -410,6 +412,18 @@ export async function handleSubmitRequest(
       logger?.warn("submit.filtered.origin_mismatch");
       continue;
     }
+    if (
+      record.kind === "event" &&
+      record.bridge &&
+      (record.context.pathname !==
+        (record.bridge === "commerce" ? COMMERCE_PATH : DATA_LAYER_PATH) ||
+        record.identity.kind !== "standalone" ||
+        Object.keys(record.identity).length !== 1 ||
+        Object.keys(record.context).some(
+          (k) => k !== "hostname" && k !== "pathname",
+        ))
+    )
+      continue;
     try {
       const payload = toLegacyPayload(batch, record);
       const prepared = await prepareCollectForward(
@@ -420,7 +434,11 @@ export async function handleSubmitRequest(
         trace,
         logger,
         SUBMIT_KINDS,
-        { policyFor: policy, diagnostics: "transport-only" },
+        {
+          policyFor: policy,
+          diagnostics: "transport-only",
+          bridge: record.kind === "event" ? record.bridge : undefined,
+        },
       );
       if (!prepared.forward) continue;
       const standalone =

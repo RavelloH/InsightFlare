@@ -219,6 +219,16 @@ export interface CanonicalEventTypeResult {
   readonly pagination: PaginationMeta;
 }
 
+export interface SiteSearchReport {
+  searches: number;
+  results: number;
+  noResults: number;
+  unknown: number;
+  noResultRate: number | null;
+  /** Configured aliases only; not the terms visitors typed. */
+  aliases: { key: string; searches: number }[];
+}
+
 export interface WebMcpCallReport {
   calls: number;
   outcomes: {
@@ -263,7 +273,27 @@ export interface CanonicalNotFoundReport {
   readonly unattributedEvents: number;
 }
 
+export interface FormFieldReport {
+  readonly observed: number;
+  readonly interacted: number | null;
+  readonly changed: number;
+  readonly unchanged: number;
+  readonly unknownChanged: number;
+  readonly passed: number;
+  readonly failed: number;
+  readonly unknownValidity: number;
+  readonly focusBuckets: readonly [number, number, number, number, number];
+  readonly fields: ReadonlyArray<{
+    formKey: string;
+    fieldKey: string;
+    observed: number;
+    avgInteractions: number | null;
+  }>;
+}
+
 export interface CanonicalEventTypeDetailResult {
+  readonly siteSearchReport?: SiteSearchReport;
+  readonly formFieldReport?: FormFieldReport;
   readonly webMcpReport?: WebMcpCallReport;
   readonly fileDownloadReport?: CanonicalFileDownloadReport;
   readonly notFoundReport?: CanonicalNotFoundReport | null;

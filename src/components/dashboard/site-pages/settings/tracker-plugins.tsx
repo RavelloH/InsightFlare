@@ -30,8 +30,11 @@ import {
   RiFingerprintLine,
   RiFocus3Line,
   RiPagesLine,
+  RiPlayCircleLine,
   RiRouteLine,
   RiSave3Line,
+  RiSearchLine,
+  RiShieldCheckLine,
   RiSpeedUpLine,
   RiStackLine,
   RiSurveyLine,
@@ -46,11 +49,18 @@ import {
   type HighlightedCodeLanguage,
 } from "@/components/code/highlighted-code";
 import {
+  type CommerceConfig,
+  validCommerce,
+} from "@/lib/events/commerce-bridge";
+import { validDataLayer } from "@/lib/events/data-layer";
+import {
   DEFAULT_FILE_DOWNLOADS,
   isFileDownloadConfig,
 } from "@/lib/events/file-download";
+import { isSiteSearchConfig } from "@/lib/events/site-search";
 import type { TrackingStrength } from "@/lib/site-settings";
 import {
+  DEFAULT_CMP,
   DEFAULT_DEFERRED,
   DEFAULT_QUEUE,
   isTrackerFeatureSettings,
@@ -58,6 +68,7 @@ import {
 } from "@/lib/tracker-settings";
 import type { FileDownloadConfig } from "@/tracker/next/config";
 import {
+  type SiteSearchConfig,
   TRACKER_RUNTIME_DISABLEABLE,
   type TrackerFeature,
 } from "@/tracker/next/config";
@@ -65,7 +76,14 @@ import { TRACKER_PLUGIN_BYTES } from "@/tracker/next/plugin-sizes.generated";
 
 type PluginCardFeature = TrackerFeature;
 
+import {
+  defaultLinkSettings,
+  validLinkSettings,
+} from "@/lib/events/link-observations";
 const pluginIcons = {
+  internalLinks: RiRouteLine,
+  contactLinks: RiCursorLine,
+  shareTracking: RiExternalLinkLine,
   visitor: RiFingerprintLine,
   hints: RiWindowLine,
   pageview: RiPagesLine,
@@ -76,11 +94,17 @@ const pluginIcons = {
   outbound: RiExternalLinkLine,
   notFound: RiFileWarningLine,
   fileDownloads: RiDownloadLine,
+  commerce: RiFileList3Line,
+  dataLayer: RiStackLine,
   webMcp: RiTerminalBoxLine,
+  cmp: RiShieldCheckLine,
   elementClick: RiFocus3Line,
   elementImpression: RiEyeLine,
   formInteraction: RiSurveyLine,
+  formField: RiFileList3Line,
   clipboard: RiClipboardLine,
+  htmlMedia: RiPlayCircleLine,
+  siteSearch: RiSearchLine,
   vitals: RiSpeedUpLine,
   debug: RiBugLine,
   deferred: RiTimeLine,
@@ -95,15 +119,23 @@ const pluginGroups = {
     "form",
     "outbound",
     "notFound",
+    "internalLinks",
+    "contactLinks",
+    "shareTracking",
     "fileDownloads",
+    "commerce",
+    "dataLayer",
     "webMcp",
     "elementClick",
     "elementImpression",
     "formInteraction",
+    "formField",
     "clipboard",
+    "htmlMedia",
+    "siteSearch",
   ],
   performance: ["vitals", "debug"],
-  advanced: ["deferred", "queue"],
+  advanced: ["deferred", "queue", "cmp"],
 } as const satisfies Record<string, readonly PluginCardFeature[]>;
 
 const pluginUsage = {
@@ -116,12 +148,21 @@ const pluginUsage = {
   form: "declarative",
   outbound: "automatic",
   notFound: "automatic",
+  internalLinks: "automatic",
+  contactLinks: "automatic",
+  shareTracking: "declarative",
   fileDownloads: "automatic",
+  commerce: "onDemand",
+  dataLayer: "onDemand",
   webMcp: "onDemand",
+  cmp: "consent",
   elementClick: "declarative",
   elementImpression: "declarative",
   formInteraction: "declarative",
+  formField: "declarative",
   clipboard: "declarative",
+  htmlMedia: "declarative",
+  siteSearch: "onDemand",
   vitals: "automatic",
   debug: "onDemand",
   deferred: "consent",
@@ -155,6 +196,30 @@ const pluginExamples: Partial<
       '<a download data-insightflare-file-key="handbook" href="/docs/manual.pdf">PDF</a>',
     language: "html",
   },
+  htmlMedia: {
+    source:
+      '<video controls data-insightflare-media-key="intro_video"></video>',
+    language: "html",
+  },
+  siteSearch: {
+    source:
+      'window.insightflare?.reportSiteSearch?.({\n  executionKey: "search_12",\n  searchKey: "docs",\n  resultCount: 0,\n});',
+    language: "javascript",
+  },
+  cmp: {
+    source: 'window.insightflare?.setAnalyticsConsent?.("analytics", state);',
+    language: "javascript",
+  },
+  commerce: {
+    source:
+      'window.insightflare?.reportCommerce?.("begin_checkout", { itemCount: 2 });',
+    language: "javascript",
+  },
+  dataLayer: {
+    source:
+      'window.insightflare?.reportDataLayer?.("sign_up", { method: "email" });',
+    language: "javascript",
+  },
   webMcp: {
     source:
       'const finish = window.insightflare?.beginWebMcpCall?.("search_docs");\ntry {\n  const result = await searchDocs(input);\n  finish?.("success");\n  return result;\n} catch (error) {\n  finish?.("failure");\n  throw error;\n}',
@@ -172,6 +237,11 @@ const pluginExamples: Partial<
   formInteraction: {
     source:
       '<form data-insightflare-form="signup">…</form>\n<script>\n// Inside your existing submit handler, before awaiting the result:\nconst finish = window.insightflare?.beginFormAttempt?.(form, event);\n// Only after the app confirms success:\nfinish?.("success");\n</script>',
+    language: "html",
+  },
+  formField: {
+    source:
+      '<form data-insightflare-form="contact"><select data-insightflare-field="topic"></select></form>',
     language: "html",
   },
   clipboard: {
@@ -238,6 +308,19 @@ type PluginsCopy = {
   sampleRate: string;
   sampleHint: string;
   downloadFields: Record<keyof FileDownloadConfig, string>;
+  htmlMediaFields: {
+    mediaKeys: string;
+    hint: string;
+    audio: string;
+    video: string;
+    milestones: string;
+    pause: string;
+  };
+  siteSearchFields: Record<
+    "searchKeys" | "routes" | "terms" | "routesHint" | "termsHint",
+    string
+  >;
+  cmpFields: { category: string; timeout: string };
   webMcpFields: {
     toolKeys: string;
     hint: string;
@@ -252,6 +335,7 @@ type PluginsCopy = {
   elementMaxObserved: string;
   bindingRules: string;
   bindingRulesHint: string;
+  fieldRulesHint: string;
   bindingTriggers: string;
   notFoundPaths: string;
   notFoundPathsHint: string;
@@ -579,8 +663,16 @@ export function TrackerPlugins({
   copy: PluginsCopy;
   loading: ReactNode;
 }) {
+  const [commerceDraft, setCommerceDraft] = useState<string>();
+  const [mappingDraft, setMappingDraft] = useState<string>();
   const deferredDraft = useRef<typeof value.deferred>(false);
   const queueDraft = useRef<typeof value.queue>(false);
+  const mediaDraft = useRef<typeof value.htmlMedia>(false);
+  const [mediaKeysDraft, setMediaKeysDraft] = useState<string>();
+  const savedSearchDraft = useRef<SiteSearchConfig | undefined>(undefined);
+  const [siteSearchDraft, setSiteSearchDraft] = useState<
+    Partial<Record<keyof SiteSearchConfig, string>>
+  >({});
   const webMcpDraft = useRef<typeof value.webMcp>(false);
   const [webMcpKeysDraft, setWebMcpKeysDraft] = useState<string>();
   const positiveSampleRate = useRef(100);
@@ -607,7 +699,7 @@ export function TrackerPlugins({
     Partial<Record<"elementClick" | "elementImpression", string>>
   >({});
   const [bindingDrafts, setBindingDrafts] = useState<
-    Partial<Record<"formInteraction" | "clipboard", string>>
+    Partial<Record<"formInteraction" | "clipboard" | "formField", string>>
   >({});
   const [notFoundPathsDraft, setNotFoundPaths] = useState<string>();
   const notFoundPaths =
@@ -621,6 +713,7 @@ export function TrackerPlugins({
       .map((line) => line.trim())
       .filter(Boolean);
   }
+  const [linkDraft, setLinkDraft] = useState<Record<string, string>>({});
   const [expandedFeature, setExpandedFeature] =
     useState<PluginCardFeature | null>(null);
 
@@ -714,6 +807,50 @@ export function TrackerPlugins({
         </TrackerPluginCard>
       );
     }
+    if (
+      feature === "internalLinks" ||
+      feature === "contactLinks" ||
+      feature === "shareTracking"
+    ) {
+      const config = value[feature] || defaultLinkSettings(feature);
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={!enabled || validLinkSettings(feature, config)}
+          onToggle={(checked) =>
+            onChange({ ...value, [feature]: checked ? config : false })
+          }
+        >
+          {Object.entries(config).map(([field, items]) => {
+            const id = feature + "-" + field;
+            return (
+              <div key={id}>
+                <Label htmlFor={id}>{field}</Label>
+                <textarea
+                  id={id}
+                  rows={3}
+                  className="border-input bg-transparent w-full border px-3 py-2 text-sm"
+                  disabled={locked || saving}
+                  value={linkDraft[id] ?? items.join("\n")}
+                  onChange={(event) => {
+                    const text = event.currentTarget.value;
+                    setLinkDraft((d) => ({ ...d, [id]: text }));
+                    onChange({
+                      ...value,
+                      [feature]: {
+                        ...config,
+                        [field]: configured404Paths(text),
+                      },
+                    });
+                  }}
+                />
+              </div>
+            );
+          })}
+        </TrackerPluginCard>
+      );
+    }
     if (feature === "fileDownloads") {
       return (
         <TrackerPluginCard
@@ -756,6 +893,400 @@ export function TrackerPlugins({
               </div>
             );
           })}
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "htmlMedia") {
+      const config = value.htmlMedia;
+      const textId = "site-settings-html-media-keys";
+      const fields = copy.htmlMediaFields;
+      const valid =
+        !config || isTrackerFeatureSettings({ ...saved, htmlMedia: config });
+      const update = (
+        changes: Partial<NonNullable<Exclude<typeof config, false>>>,
+      ) => {
+        if (config)
+          onChange({ ...value, htmlMedia: { ...config, ...changes } });
+      };
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={valid}
+          onToggle={(checked) => {
+            if (checked)
+              onChange({
+                ...value,
+                htmlMedia: mediaDraft.current || {
+                  mediaKeys: [],
+                  mediaTypes: ["audio", "video"],
+                  milestones: [25, 50, 75, 100],
+                  reportPause: true,
+                },
+              });
+            else {
+              if (config) mediaDraft.current = config;
+              const next = { ...value };
+              if (saved.htmlMedia === undefined) delete next.htmlMedia;
+              else next.htmlMedia = false;
+              onChange(next);
+            }
+          }}
+        >
+          {config && (
+            <div className="grid gap-3">
+              <Label htmlFor={textId}>{fields.mediaKeys}</Label>
+              <textarea
+                id={textId}
+                rows={3}
+                placeholder="intro_video"
+                aria-describedby={textId + "-hint"}
+                className="border-input bg-transparent w-full border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                value={mediaKeysDraft ?? config.mediaKeys.join("\n")}
+                onChange={(e) => {
+                  const text = e.currentTarget.value;
+                  setMediaKeysDraft(text);
+                  update({
+                    mediaKeys: text
+                      .split(/\r?\n/)
+                      .map((k) => k.trim())
+                      .filter(Boolean),
+                  });
+                }}
+              />
+              <p
+                id={textId + "-hint"}
+                className="text-xs text-muted-foreground"
+              >
+                {fields.hint}
+              </p>
+              <div className="grid grid-cols-2 gap-3">
+                {(["audio", "video"] as const).map((type) => (
+                  <Label className="flex items-center gap-2" key={type}>
+                    <Switch
+                      checked={config.mediaTypes.includes(type)}
+                      onCheckedChange={(on) =>
+                        update({
+                          mediaTypes: on
+                            ? [...config.mediaTypes, type]
+                            : config.mediaTypes.filter((t) => t !== type),
+                        })
+                      }
+                    />
+                    {fields[type]}
+                  </Label>
+                ))}
+              </div>
+              <div className="grid gap-2">
+                <p className="text-xs text-muted-foreground">
+                  {fields.milestones}
+                </p>
+                <div className="flex flex-wrap gap-3">
+                  {([25, 50, 75, 100] as const).map((step) => (
+                    <Label className="flex items-center gap-2" key={step}>
+                      <Switch
+                        checked={config.milestones.includes(step)}
+                        onCheckedChange={(on) =>
+                          update({
+                            milestones: on
+                              ? [...config.milestones, step].sort(
+                                  (a, b) => a - b,
+                                )
+                              : config.milestones.filter((v) => v !== step),
+                          })
+                        }
+                      />
+                      {step}%
+                    </Label>
+                  ))}
+                </div>
+              </div>
+              <Label className="flex items-center gap-2">
+                <Switch
+                  checked={config.reportPause}
+                  onCheckedChange={(reportPause) => update({ reportPause })}
+                />
+                {fields.pause}
+              </Label>
+            </div>
+          )}
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "siteSearch") {
+      const cfg = value.siteSearch;
+      const fields = copy.siteSearchFields;
+      const draft = (
+        field: keyof SiteSearchConfig,
+        text: string,
+        previous: SiteSearchConfig,
+      ) => {
+        const lines = configured404Paths(text);
+        if (field === "searchKeys") return { ...previous, searchKeys: lines };
+        if (field === "routes")
+          return {
+            ...previous,
+            routes: lines.map((line) => {
+              const [path, params, key, mode, ...rest] = line
+                .split("|")
+                .map((part) => part.trim());
+              return {
+                path: rest.length ? "" : path,
+                queryKeys:
+                  params === "-" || !params
+                    ? []
+                    : params.split(",").map((param) => param.trim()),
+                mode: mode as "url" | "app",
+                ...(key && key !== "-" ? { searchKey: key } : {}),
+              };
+            }),
+          };
+        return {
+          ...previous,
+          terms: lines.map((line) => {
+            const [term, alias, ...rest] = line
+              .split("|")
+              .map((part) => part.trim());
+            return { term, alias: rest.length ? "" : (alias ?? "") };
+          }),
+        };
+      };
+      const valid = !cfg || isSiteSearchConfig(cfg);
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={valid}
+          onToggle={(checked) => {
+            if (!checked) {
+              if (cfg) savedSearchDraft.current = cfg;
+              onChange({ ...value, siteSearch: false });
+              return;
+            }
+            const restored = (
+              ["searchKeys", "routes", "terms"] as const
+            ).reduce(
+              (previous, field) =>
+                siteSearchDraft[field] === undefined
+                  ? previous
+                  : draft(field, siteSearchDraft[field], previous),
+              savedSearchDraft.current ?? {
+                searchKeys: [],
+                routes: [],
+                terms: [],
+              },
+            );
+            onChange({ ...value, siteSearch: restored });
+          }}
+        >
+          {cfg &&
+            (
+              [
+                ["searchKeys", cfg.searchKeys.join("\n"), undefined],
+                [
+                  "routes",
+                  cfg.routes
+                    .map((route) =>
+                      [
+                        route.path,
+                        route.queryKeys.join(",") || "-",
+                        route.searchKey || "-",
+                        route.mode,
+                      ].join(" | "),
+                    )
+                    .join("\n"),
+                  fields.routesHint,
+                ],
+                [
+                  "terms",
+                  cfg.terms
+                    .map((term) => [term.term, term.alias].join(" | "))
+                    .join("\n"),
+                  fields.termsHint,
+                ],
+              ] as const
+            ).map(([field, raw, hint]) => {
+              const id = "site-settings-site-search-" + field;
+              return (
+                <div key={field} className="space-y-2">
+                  <Label htmlFor={id}>{fields[field]}</Label>
+                  <textarea
+                    id={id}
+                    rows={3}
+                    disabled={locked || saving}
+                    aria-invalid={!valid}
+                    aria-describedby={hint ? id + "-hint" : undefined}
+                    className="border-input bg-transparent w-full border px-3 py-2 text-sm"
+                    value={siteSearchDraft[field] ?? raw}
+                    onChange={(event) => {
+                      const text = event.currentTarget.value;
+                      setSiteSearchDraft((previous) => ({
+                        ...previous,
+                        [field]: text,
+                      }));
+                      onChange({
+                        ...value,
+                        siteSearch: draft(field, text, cfg),
+                      });
+                    }}
+                  />
+                  {hint && (
+                    <p
+                      id={id + "-hint"}
+                      className="text-xs text-muted-foreground"
+                    >
+                      {hint}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "cmp") {
+      const c = value.cmp;
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={!c || isTrackerFeatureSettings({ ...saved, cmp: c })}
+          onToggle={(on) =>
+            onChange({ ...value, cmp: on ? DEFAULT_CMP : false })
+          }
+        >
+          {c && (
+            <div className="grid gap-3">
+              <Label htmlFor="cmp-category">{copy.cmpFields.category}</Label>
+              <Input
+                id="cmp-category"
+                value={c.category}
+                onChange={(e) =>
+                  onChange({
+                    ...value,
+                    cmp: { ...c, category: e.currentTarget.value },
+                  })
+                }
+              />
+              <Label htmlFor="cmp-timeout">{copy.cmpFields.timeout}</Label>
+              <Input
+                id="cmp-timeout"
+                type="number"
+                min={0}
+                max={300000}
+                value={c.timeoutMs}
+                onChange={(e) =>
+                  onChange({
+                    ...value,
+                    cmp: { ...c, timeoutMs: Number(e.currentTarget.value) },
+                  })
+                }
+              />
+            </div>
+          )}
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "dataLayer") {
+      const cfg = value.dataLayer;
+      const example = {
+        maxPerMinute: 20,
+        rules: [
+          {
+            source: "sign_up",
+            target: "signup_intent",
+            fields: [
+              {
+                from: "method",
+                to: "method",
+                type: "enum" as const,
+                values: ["email", "social"],
+              },
+            ],
+          },
+        ],
+      };
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={!cfg || isTrackerFeatureSettings({ ...saved, dataLayer: cfg })}
+          onToggle={(checked) => {
+            setMappingDraft(undefined);
+            onChange({ ...value, dataLayer: checked ? example : false });
+          }}
+        >
+          {enabled && (
+            <textarea
+              aria-label={copy.labels.dataLayer + " JSON"}
+              rows={8}
+              className="w-full border bg-transparent p-2 font-mono text-xs"
+              disabled={locked || saving}
+              value={mappingDraft ?? JSON.stringify(cfg, null, 2)}
+              onChange={(e) => {
+                const raw = e.currentTarget.value;
+                setMappingDraft(raw);
+                let candidate: unknown;
+                try {
+                  candidate = JSON.parse(raw);
+                } catch {}
+                onChange({
+                  ...value,
+                  dataLayer: validDataLayer(candidate)
+                    ? candidate
+                    : { maxPerMinute: 20, rules: [] },
+                });
+              }}
+            />
+          )}
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "commerce") {
+      const cfg = value.commerce;
+      const example: CommerceConfig = {
+        maxPerMinute: 20,
+        quoteCurrency: false,
+        itemKeys: [],
+        categories: [],
+        targets: {
+          begin_checkout: "begin_checkout",
+          purchase_intent: "purchase_intent",
+        },
+      };
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={!cfg || isTrackerFeatureSettings({ ...saved, commerce: cfg })}
+          onToggle={(checked) => {
+            setCommerceDraft(undefined);
+            onChange({ ...value, commerce: checked ? example : false });
+          }}
+        >
+          {enabled && (
+            <textarea
+              aria-label={copy.labels.commerce + " JSON"}
+              rows={8}
+              className="w-full border bg-transparent p-2 font-mono text-xs"
+              disabled={locked || saving}
+              value={commerceDraft ?? JSON.stringify(cfg, null, 2)}
+              onChange={(e) => {
+                const raw = e.currentTarget.value;
+                setCommerceDraft(raw);
+                let candidate: unknown;
+                try {
+                  candidate = JSON.parse(raw);
+                } catch {}
+                onChange({
+                  ...value,
+                  commerce: validCommerce(candidate)
+                    ? candidate
+                    : { ...example, targets: {} },
+                });
+              }}
+            />
+          )}
         </TrackerPluginCard>
       );
     }
@@ -970,12 +1501,22 @@ export function TrackerPlugins({
         </TrackerPluginCard>
       );
     }
-    if (feature === "formInteraction" || feature === "clipboard") {
+    if (
+      feature === "formInteraction" ||
+      feature === "clipboard" ||
+      feature === "formField"
+    ) {
       const cfg = value[feature] || { rules: [] };
       const text =
         bindingDrafts[feature] ??
         cfg.rules
-          .map((r) => [r.key, r.type, r.selector].filter(Boolean).join(" "))
+          .map((r) =>
+            feature === "formField"
+              ? [r.formKey, r.key, r.type, r.valid ? "valid" : ""]
+                  .filter(Boolean)
+                  .join(" ")
+              : [r.key, r.type, r.selector].filter(Boolean).join(" "),
+          )
           .join("\n");
       const id = "site-settings-binding-" + feature;
       function parse(text: string) {
@@ -985,6 +1526,19 @@ export function TrackerPlugins({
           .filter(Boolean)
           .map((line) => {
             const [key, ...parts] = line.split(/\s+/);
+            if (feature === "formField") {
+              const [fieldKey, fieldType, valid, ...rest] = parts;
+              return {
+                formKey: key,
+                key: fieldKey || "",
+                type: fieldType || "",
+                ...(valid === "valid" && !rest.length
+                  ? { valid: true }
+                  : valid
+                    ? { type: "invalid" }
+                    : {}),
+              };
+            }
             const type =
               parts.length && !/^[.#]/.test(parts[0])
                 ? parts.shift()
@@ -1024,7 +1578,9 @@ export function TrackerPlugins({
               placeholder={
                 feature === "formInteraction"
                   ? "signup signup"
-                  : "snippet code .example-snippet"
+                  : feature === "formField"
+                    ? "contact topic select valid"
+                    : "snippet code .example-snippet"
               }
               onChange={(event) => {
                 const next = event.currentTarget.value;
@@ -1039,7 +1595,9 @@ export function TrackerPlugins({
               }}
             />
             <p id={id + "-hint"} className="text-xs text-muted-foreground">
-              {copy.bindingRulesHint}
+              {feature === "formField"
+                ? copy.fieldRulesHint
+                : copy.bindingRulesHint}
             </p>
             {feature === "formInteraction" && (
               <fieldset>

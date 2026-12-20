@@ -41,6 +41,7 @@ import {
 import { readTeamAccessForIdentity } from "@/lib/edge/auth/site-access";
 import { deleteLegacyEventCopies } from "@/lib/edge/events/deletion";
 import {
+  ConflictingBridgeMappingsError,
   deleteSiteScriptSettings,
   readSiteTrackingConfig,
   upsertSiteScriptSettings,
@@ -521,7 +522,10 @@ export async function handleSiteConfigAdmin(
       return jsonResponseFor(
         req,
         { ok: false, error: message },
-        error instanceof BlockingRulesValidationError ? 422 : 500,
+        error instanceof BlockingRulesValidationError ||
+          error instanceof ConflictingBridgeMappingsError
+          ? 422
+          : 500,
       );
     }
   }

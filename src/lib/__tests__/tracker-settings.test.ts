@@ -18,6 +18,114 @@ const settings = {
 };
 
 describe("tracker feature settings", () => {
+  it("bounds Site Search rules, preserves old-editor settings, and omits the plugin when original policy context is needed", () => {
+    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
+    const siteSearch = {
+      searchKeys: ["docs"],
+      routes: [
+        {
+          path: "/search",
+          mode: "url" as const,
+          queryKeys: ["q"],
+          searchKey: "docs",
+        },
+      ],
+      terms: [{ term: "pricing guide", alias: "pricing_help" }],
+    };
+    expect(isTrackerFeatureSettings({ ...base, siteSearch })).toBe(true);
+    for (const invalid of [
+      { ...siteSearch, termCollection: "full" },
+      {
+        ...siteSearch,
+        terms: [{ term: "alice@example.test", alias: "email" }],
+      },
+      {
+        ...siteSearch,
+        terms: [{ term: "digits 12345678901", alias: "phone" }],
+      },
+      {
+        ...siteSearch,
+        routes: [{ ...siteSearch.routes[0], path: "/search?q=secret" }],
+      },
+      {
+        ...siteSearch,
+        routes: [{ ...siteSearch.routes[0], queryKeys: ["q", "q"] }],
+      },
+      {
+        ...siteSearch,
+        routes: [{ ...siteSearch.routes[0], searchKey: "other" }],
+      },
+    ])
+      expect(isTrackerFeatureSettings({ ...base, siteSearch: invalid })).toBe(
+        false,
+      );
+    const persisted = normalizeSiteTrackingConfig({
+      siteId: "x",
+      siteDomain: "x.example",
+      trackerFeatures: { ...base, siteSearch },
+    });
+    expect(
+      previewSiteTrackingConfig("x", persisted, {
+        settings: { trackerFeatures: base },
+      }).trackerFeatures?.siteSearch,
+    ).toEqual(siteSearch);
+    const input = {
+      settings,
+      features: { ...base, siteSearch },
+      siteId: "x",
+      collectToken: "fixture",
+      sessionWindowMs: 1000,
+      euMode: false,
+    };
+    expect(planTrackerBuild(input).features).not.toContain("siteSearch");
+    expect(
+      planTrackerBuild({ ...input, pathless404: true }).config.siteSearch,
+    ).toEqual(siteSearch);
+  });
+  it("keeps ordinary bridges independent and rejects overlapping sources or targets", () => {
+    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
+    const commerce = {
+      maxPerMinute: 10,
+      quoteCurrency: false as const,
+      itemKeys: ["docs"],
+      categories: [],
+      targets: { view_item: "public_item_view" },
+    };
+    const layer = {
+      maxPerMinute: 10,
+      rules: [{ source: "sign_up", target: "signup_intent", fields: [] }],
+    };
+    expect(
+      isTrackerFeatureSettings({ ...base, dataLayer: layer, commerce }),
+    ).toBe(true);
+    for (const changed of [
+      { source: "view_item", target: "other" },
+      { source: "other", target: "public_item_view" },
+    ])
+      expect(
+        isTrackerFeatureSettings({
+          ...base,
+          dataLayer: { ...layer, rules: [{ ...changed, fields: [] }] },
+          commerce,
+        }),
+      ).toBe(false);
+    const build = (pathless404: boolean) =>
+      planTrackerBuild({
+        siteId: "one",
+        collectToken: "safe",
+        euMode: false,
+        sessionWindowMs: 1000,
+        settings,
+        features: { ...base, commerce, dataLayer: layer },
+        pathless404,
+      });
+    for (const name of ["commerce", "dataLayer"]) {
+      expect(build(false).features).not.toContain(name);
+      expect(build(false).config).not.toHaveProperty(name);
+      expect(build(true).features).toContain(name);
+    }
+  });
+
   it("strictly validates WebMCP opt-in, preserves old-editor writes and omits it for incompatible path rules", () => {
     const cfg = {
       toolKeys: ["search_docs"],
@@ -72,6 +180,57 @@ describe("tracker feature settings", () => {
       planTrackerBuild({ ...input, pathless404: true }).config.webMcp,
     ).toEqual(cfg);
   });
+  it("requires explicit HTML media keys, closed settings and compatible site policy", () => {
+    const htmlMedia = {
+      mediaKeys: ["intro_video"],
+      mediaTypes: ["video" as const],
+      milestones: [25 as const],
+      reportPause: true,
+    };
+    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
+    expect(normalizeTrackerFeatureSettings(base)).not.toHaveProperty(
+      "htmlMedia",
+    );
+    expect(isTrackerFeatureSettings({ ...base, htmlMedia })).toBe(true);
+    for (const invalid of [
+      true,
+      { ...htmlMedia, mediaKeys: [] },
+      { ...htmlMedia, mediaKeys: ["https://private/path"] },
+      { ...htmlMedia, mediaTypes: ["pdf"] },
+      { ...htmlMedia, milestones: [25, 25] },
+      { ...htmlMedia, milestones: [10] },
+    ]) {
+      expect(isTrackerFeatureSettings({ ...base, htmlMedia: invalid })).toBe(
+        false,
+      );
+      expect(
+        normalizeTrackerFeatureSettings({ ...base, htmlMedia: invalid }),
+      ).not.toHaveProperty("htmlMedia");
+    }
+    const existing = normalizeSiteTrackingConfig({
+      siteId: "one",
+      siteDomain: "one.example",
+      trackerFeatures: { ...base, htmlMedia },
+    });
+    expect(
+      previewSiteTrackingConfig("one", existing, {
+        settings: { trackerFeatures: base },
+      }).trackerFeatures?.htmlMedia,
+    ).toEqual(htmlMedia);
+    const input = {
+      siteId: "one",
+      collectToken: "t",
+      settings,
+      features: { ...base, htmlMedia },
+      euMode: false,
+      sessionWindowMs: 100,
+    };
+    expect(planTrackerBuild(input).config).not.toHaveProperty("htmlMedia");
+    expect(
+      planTrackerBuild({ ...input, pathless404: true }).config.htmlMedia,
+    ).toEqual(htmlMedia);
+  });
+
   it("defaults to the v6 collection set", () => {
     expect(normalizeTrackerFeatureSettings(undefined)).toEqual(
       DEFAULT_TRACKER_FEATURE_SETTINGS,

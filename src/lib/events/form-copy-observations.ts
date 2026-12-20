@@ -24,7 +24,46 @@ const validForm = (p: Properties) =>
   safeObservationKey(p.formKey) &&
   (!has(p, "formType") || one(p.formType, FORM_TYPES));
 
+export const FIELD_TYPES = [
+  "text",
+  "select",
+  "checkbox",
+  "radio",
+  "textarea",
+  "other",
+] as const;
 export const FORM_COPY_EVENTS = [
+  {
+    name: "#form_field",
+    id: -124,
+    kind: "observation",
+    allowedSources: ["browser"],
+    schemaVersion: 1,
+    validate: (p: Properties) =>
+      only(p, [
+        "formKey",
+        "fieldKey",
+        "fieldType",
+        "interactionCount",
+        "changed",
+        "valid",
+        "focusDurationMs",
+      ]) &&
+      safeObservationKey(p.formKey) &&
+      safeObservationKey(p.fieldKey) &&
+      one(p.fieldType, FIELD_TYPES) &&
+      typeof p.changed === "boolean" &&
+      (!has(p, "valid") || typeof p.valid === "boolean") &&
+      typeof p.interactionCount === "number" &&
+      Number.isSafeInteger(p.interactionCount) &&
+      p.interactionCount > 0 &&
+      p.interactionCount <= 1000 &&
+      (!has(p, "focusDurationMs") ||
+        (typeof p.focusDurationMs === "number" &&
+          Number.isSafeInteger(p.focusDurationMs) &&
+          p.focusDurationMs >= 0 &&
+          p.focusDurationMs <= 86400000)),
+  },
   {
     name: "#form_start",
     id: -106,

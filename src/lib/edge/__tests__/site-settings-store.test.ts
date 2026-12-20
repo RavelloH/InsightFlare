@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  ConflictingBridgeMappingsError,
   deleteSiteScriptSettings,
   normalizeSiteSettingsKey,
   readSiteScriptSettings,
@@ -11,6 +12,10 @@ import {
   upsertSiteTrackingConfigVersioned,
 } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
+import {
+  DEFAULT_TRACKER_FEATURE_SETTINGS,
+  isTrackerFeatureSettings,
+} from "@/lib/tracker-settings";
 function envWithKv(kv: Partial<KVNamespace>): Env {
   return { SITE_SETTINGS_KV: kv as KVNamespace } as Env;
 }
@@ -28,6 +33,64 @@ describe("edge site settings store", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("validates bridge ownership after keeping a setting omitted by an older editor", async () => {
+    const commerce = {
+      maxPerMinute: 10,
+      quoteCurrency: false,
+      itemKeys: ["docs"],
+      categories: [],
+      targets: { view_item: "public_item_view" },
+    };
+    const previous = {
+      siteDomain: "example.test",
+      trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, commerce },
+    };
+    const cache = cacheWithResponse();
+    vi.stubGlobal("caches", { open: vi.fn().mockResolvedValue(cache) });
+    const kv = {
+      get: vi.fn().mockResolvedValue(JSON.stringify(previous)),
+      put: vi.fn().mockResolvedValue(undefined),
+    };
+    const env = envWithKv(kv),
+      base = DEFAULT_TRACKER_FEATURE_SETTINGS;
+    const layer = (source: string, target: string) => ({
+      ...base,
+      dataLayer: { maxPerMinute: 10, rules: [{ source, target, fields: [] }] },
+    });
+    for (const invalidAfterMerge of [
+      layer("signup", "public_item_view"),
+      layer("view_item", "signup_intent"),
+    ]) {
+      expect(isTrackerFeatureSettings(invalidAfterMerge)).toBe(true);
+      await expect(
+        upsertSiteTrackingConfig(env, "site", {
+          settings: { trackerFeatures: invalidAfterMerge },
+        }),
+      ).rejects.toBeInstanceOf(ConflictingBridgeMappingsError);
+    }
+    expect(kv.put).not.toHaveBeenCalled();
+    expect(cache.put).not.toHaveBeenCalled();
+    const compatible = layer("signup", "signup_intent");
+    const saved = await upsertSiteTrackingConfig(env, "site", {
+      settings: { trackerFeatures: compatible },
+    });
+    expect(saved.trackerFeatures).toMatchObject({
+      commerce,
+      dataLayer: compatible.dataLayer,
+    });
+    expect(kv.put).toHaveBeenCalledTimes(1);
+    const override = await upsertSiteTrackingConfig(env, "site", {
+      settings: {
+        trackerFeatures: {
+          ...layer("signup", "public_item_view"),
+          commerce: false,
+        },
+      },
+    });
+    expect(override.trackerFeatures?.commerce).toBe(false);
+    expect(kv.put).toHaveBeenCalledTimes(2);
   });
 
   it("normalizes site setting keys", () => {

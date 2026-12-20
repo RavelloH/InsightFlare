@@ -2,12 +2,17 @@ import type { FormCopyConfig } from "@/tracker/next/config";
 
 import {
   COPY_TYPES,
+  FIELD_TYPES,
   FORM_TRIGGERS,
   FORM_TYPES,
   safeObservationKey,
 } from "./events/form-copy-observations";
 
-export const FORM_COPY_PLUGINS = ["formInteraction", "clipboard"] as const;
+export const FORM_COPY_PLUGINS = [
+  "formInteraction",
+  "clipboard",
+  "formField",
+] as const;
 export type FormCopyFeature = (typeof FORM_COPY_PLUGINS)[number];
 /** Only simple, developer-owned IDs/classes may stand in for an explicit data marker. */
 export function validFormCopyConfig(
@@ -24,6 +29,28 @@ export function validFormCopyConfig(
     )
   )
     return false;
+  if (feature === "formField") {
+    if (!Array.isArray(config.rules) || config.rules.length > 20) return false;
+    const keys = new Set<string>();
+    return config.rules.every((r) => {
+      if (
+        !r ||
+        typeof r !== "object" ||
+        Array.isArray(r) ||
+        Object.keys(r).some(
+          (k) => !["key", "type", "formKey", "valid"].includes(k),
+        ) ||
+        !safeObservationKey(r.key) ||
+        !safeObservationKey(r.formKey) ||
+        !FIELD_TYPES.some((t) => t === r.type) ||
+        (r.valid !== undefined && typeof r.valid !== "boolean") ||
+        keys.has(r.key)
+      )
+        return false;
+      keys.add(r.key);
+      return true;
+    });
+  }
   if (!Array.isArray(config.rules) || config.rules.length > 32) return false;
   if (
     config.startOn !== undefined &&
@@ -70,10 +97,26 @@ export function allowsFormCopyEvent(
   features: {
     formInteraction?: false | FormCopyConfig;
     clipboard?: false | FormCopyConfig;
+    formField?: false | FormCopyConfig;
   },
   name: string,
   data: unknown,
 ): boolean {
+  if (name === "#form_field") {
+    const c = features.formField,
+      p = data as Record<string, unknown>;
+    return (
+      !!c &&
+      !!p &&
+      c.rules.some(
+        (r) =>
+          r.key === p.fieldKey &&
+          r.formKey === p.formKey &&
+          r.type === p.fieldType &&
+          (p.valid === undefined || r.valid === true),
+      )
+    );
+  }
   const f = name === "#copy" ? "clipboard" : "formInteraction";
   const cfg = features[f];
   if (!cfg || !data || typeof data !== "object") return false;

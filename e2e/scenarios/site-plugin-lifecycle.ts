@@ -358,6 +358,9 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         nodes.map((card) => card.getAttribute("data-tracker-plugin")).sort(),
       );
       expect(cardKeys).toEqual([...TRACKER_FEATURES].sort());
+      await expect(
+        plugins.locator("#tracker-plugin-htmlMedia"),
+      ).not.toBeChecked();
       const webMcpCard = plugins.locator('[data-tracker-plugin="webMcp"]');
       await expect(webMcpCard.getByRole("switch")).not.toBeChecked();
       const groups = plugins.locator("[data-plugin-group]");

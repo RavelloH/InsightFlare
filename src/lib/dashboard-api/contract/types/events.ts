@@ -1,6 +1,8 @@
 import type {
   CanonicalFileDownloadReport,
   CanonicalNotFoundReport,
+  FormFieldReport,
+  SiteSearchReport,
   WebMcpCallReport,
 } from "@/lib/edge/analytics/contract/operation-results";
 
@@ -196,9 +198,11 @@ export interface EventTypeTrendPoint {
 }
 
 export interface EventTypeDetailData {
+  siteSearchReport?: SiteSearchReport;
   webMcpReport?: WebMcpCallReport;
   fileDownloadReport?: CanonicalFileDownloadReport;
   notFoundReport?: CanonicalNotFoundReport | null;
+  formFieldReport?: FormFieldReport;
   ok: boolean;
   eventName: string;
   summary: EventTypeSummaryMetrics;

@@ -72,6 +72,7 @@ export const S: {
   /** mode hooks, run in assembly order on every change and at boot */
   modes_: Array<(mode: Mode) => void>;
   locked_?: boolean;
+  modePolicy_?: (requested: Mode) => Mode;
   /** set while page-hide hooks run: requests must outlive the page */
   hiding_?: boolean;
   defer_?: (record: CaptureRecord) => void;
@@ -366,7 +367,9 @@ let observed: Mode | undefined;
 /** Unknown modes fail closed: nothing is collected or sent until a known
  * mode is set again. */
 export function setMode(mode: Mode) {
-  if (S.locked_ || S.mode_ == mode) return;
+  if (S.locked_) return;
+  if (S.modePolicy_) mode = S.modePolicy_(mode);
+  if (S.mode_ == mode) return;
   // Leaving "active" or disabling forgets everything collected so far.
   if (mode == "disabled" || S.mode_ == "active") {
     S.epoch_++;

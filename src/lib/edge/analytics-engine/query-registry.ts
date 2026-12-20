@@ -190,6 +190,7 @@ const SUBQUERY_TEMPLATES = [
   "event_type_detail.context_cards",
   "event_type_detail.not_found_report",
   "event_type_detail.download_report",
+  "event_type_detail.site_search_report",
   "event_type_context",
 ] as const;
 

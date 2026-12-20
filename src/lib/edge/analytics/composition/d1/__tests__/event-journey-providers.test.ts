@@ -102,6 +102,10 @@ import {
   querySessionDetailFromD1,
   queryVisitorDetailFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/journeys";
+vi.mock("@/lib/edge/analytics/providers/d1/internal/form-field-report", () => ({
+  readFormFieldReport: vi.fn(),
+}));
+import { readFormFieldReport } from "@/lib/edge/analytics/providers/d1/internal/form-field-report";
 import { readNotFoundReport } from "@/lib/edge/analytics/providers/d1/internal/not-found-report";
 import {
   readSiteSessionEvents,
@@ -410,6 +414,30 @@ describe("D1 event provider routing", () => {
     expect(queryEventTypeOverviewFromD1).toHaveBeenCalled();
   });
 
+  it("keeps the form-field report private and distinct from the same ordinary name", async () => {
+    const provider = registry(registerEventProviders).resolve(
+      "event-type-detail",
+    )!;
+    const ctx = siteQueryContext(siteId, "private-dashboard");
+    for (const args of [
+      { eventKey: "system:#form_field" },
+      { eventName: "#form_field", context: ctx },
+      { eventKey: "custom:#form_field", context: ctx },
+    ]) {
+      expect((await provider.execute(input(args))).value).not.toHaveProperty(
+        "formFieldReport",
+      );
+    }
+    expect(readFormFieldReport).not.toHaveBeenCalled();
+    expect(
+      (
+        await provider.execute(
+          input({ eventKey: "system:#form_field", context: ctx }),
+        )
+      ).value,
+    ).toHaveProperty("formFieldReport");
+    expect(readFormFieldReport).toHaveBeenCalledTimes(1);
+  });
   it("adds the 404 attribution report only for the registered identity on a private dashboard", async () => {
     const provider = registry(registerEventProviders).resolve(
       "event-type-detail",

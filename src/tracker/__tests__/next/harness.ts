@@ -23,6 +23,7 @@ export interface Sent {
 
 export interface LoadOptions {
   config?: Partial<RuntimeConfig>;
+  sampleClock?: () => number;
   options?: Record<string, unknown>;
   url?: string;
   doNotTrack?: string;
@@ -54,6 +55,19 @@ export const BASE_CONFIG: RuntimeConfig = {
 export function defaultConfig(features: readonly TrackerFeature[]) {
   return {
     ...BASE_CONFIG,
+    ...(features.includes("htmlMedia")
+      ? {
+          htmlMedia: {
+            mediaKeys: ["intro"],
+            mediaTypes: ["audio", "video"],
+            milestones: [25, 50, 75, 100],
+            reportPause: true,
+          },
+        }
+      : {}),
+    ...(features.includes("siteSearch")
+      ? { siteSearch: { searchKeys: [], routes: [], terms: [] } }
+      : {}),
     ...(features.includes("vitals") ? { vitals: 100 } : {}),
     ...(features.includes("fileDownloads")
       ? {
@@ -187,7 +201,7 @@ export function load(
     disconnect() {}
   }
   const performance = {
-    now: () => win.performance.now(),
+    now: opts.sampleClock ?? (() => win.performance.now()),
     getEntriesByType: () =>
       opts.performance && opts.performance !== "supported"
         ? []

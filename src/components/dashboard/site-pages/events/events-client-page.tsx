@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DetailModal } from "@insightflare/product-ui/detail-drawer";
 import { Button } from "@insightflare/ui/button";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
@@ -18,6 +18,7 @@ import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-q
 import { DETAIL_QUERY_PARAM } from "@/components/dashboard/site-pages/common/detail-query-param";
 import { useDashboardTimeWindow } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { EventTypeDetailClientPage } from "@/components/dashboard/site-pages/events/event-type-detail-client-page";
+import { LinkActivityReport } from "@/components/dashboard/site-pages/events/link-activity-report";
 import {
   createEventMetricItems,
   EventTrendStackedBarCard,
@@ -28,6 +29,7 @@ import { RevenueSection } from "@/components/dashboard/site-pages/events/revenue
 import { parseOverviewCardFilters } from "@/components/dashboard/site-pages/overview/overview-filter-model";
 import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview/pages-section";
 import { type OverviewPagesSectionCardData } from "@/components/dashboard/site-pages/overview/types";
+import { useHydrated } from "@/hooks/use-hydrated";
 import { useHydrated } from "@/hooks/use-hydrated";
 import {
   EVENT_INITIAL_TREND_LIMIT,
@@ -48,11 +50,14 @@ import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query"
 import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
+import { MEDIA_REPORT_KEYS } from "@/lib/dashboard/media-report-keys";
 import {
   CLIPBOARD_EVENT_KEY,
+  FORM_FIELD_EVENT_KEY,
   FORM_SUBMIT_EVENT_KEY,
 } from "@/lib/dashboard/observation-report-keys";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
+import { SITE_SEARCH_REPORT_KEY } from "@/lib/dashboard/site-search-report-key";
 import type {
   EventsSummaryData,
   EventsTrendData,
@@ -303,6 +308,7 @@ export function EventsClientPage({
   const queryReady = useDashboardQueryReady();
   const transport = useDashboardDeferredReadTransport(deferredReads);
   const labels = messages.events;
+  const [linkActivityOpen, setLinkActivityOpen] = useState(false);
   const searchParams = useLiveSearchParams();
   const detailEventName = searchParams.get(DETAIL_QUERY_PARAM)?.trim() || "";
   const openedDetailFromListRef = useRef(false);
@@ -439,11 +445,32 @@ export function EventsClientPage({
         subtitle={messages.events.subtitle}
         actions={
           <div className="flex flex-wrap gap-2">
+            {!siteId.startsWith("public:") ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!hydrated}
+                aria-expanded={linkActivityOpen}
+                aria-controls="event-link-activity"
+                onClick={() => setLinkActivityOpen((v) => !v)}
+              >
+                {labels.linkActivity.title}
+              </Button>
+            ) : null}
             {!siteId.startsWith("public:")
               ? (
                   [
                     [NOT_FOUND_EVENT_KEY, messages.events.notFound.title],
+                    [
+                      SITE_SEARCH_REPORT_KEY,
+                      messages.events.siteSearchReport.title,
+                    ],
                     [WEBMCP_EVENT_KEY, messages.events.webMcpReport.title],
+                    [MEDIA_REPORT_KEYS.start, labels.mediaReport.title],
+                    [
+                      FORM_FIELD_EVENT_KEY,
+                      messages.events.formFieldReport.title,
+                    ],
                     [
                       FORM_SUBMIT_EVENT_KEY,
                       labels.observationReports.formTitle,
@@ -518,6 +545,18 @@ export function EventsClientPage({
         }
       />
 
+      {!siteId.startsWith("public:") && linkActivityOpen ? (
+        <div id="event-link-activity">
+          <LinkActivityReport
+            initialKind="internal"
+            siteId={siteId}
+            window={timeWindow}
+            filters={filters}
+            labels={labels.linkActivity}
+            locale={locale}
+          />
+        </div>
+      ) : null}
       <MetricSummaryGrid
         items={createEventMetricItems({
           locale,

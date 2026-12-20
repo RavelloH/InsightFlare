@@ -23,11 +23,16 @@ import {
 } from "@/lib/dashboard/client/utils";
 import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { eventDisplayLabel } from "@/lib/dashboard/event-display";
-import { isObservationReportKey } from "@/lib/dashboard/observation-report-keys";
+import { isMediaReportKey } from "@/lib/dashboard/media-report-keys";
+import {
+  FORM_FIELD_EVENT_KEY,
+  isObservationReportKey,
+} from "@/lib/dashboard/observation-report-keys";
 import {
   parseFilterDocumentFromSearchParams,
   type TimeWindow,
 } from "@/lib/dashboard/query-state";
+import { SITE_SEARCH_REPORT_KEY } from "@/lib/dashboard/site-search-report-key";
 import type {
   EventField,
   EventFieldValuesData,
@@ -194,11 +199,13 @@ export async function fetchEventsTrend(
 // Only explicitly supported system reports use typed keys here; ordinary names
 // retain their legacy treatment even when they contain a colon.
 function eventSelectorParams(eventName: string): Record<string, string> {
-  return eventName === WEBMCP_EVENT_KEY ||
+  return eventName === SITE_SEARCH_REPORT_KEY ||
+    eventName === WEBMCP_EVENT_KEY ||
     eventName === OUTBOUND_EVENT_KEY ||
     eventName === NOT_FOUND_EVENT_KEY ||
     isElementObservationKey(eventName) ||
     eventName === FILE_DOWNLOAD_EVENT_KEY ||
+    isMediaReportKey(eventName) ||
     isObservationReportKey(eventName)
     ? { eventKey: eventName }
     : { eventName };
@@ -284,7 +291,11 @@ export async function fetchEventTypeDetail(
   window: TimeWindow,
   eventName: string,
   filters?: FilterDocument,
-  options?: { signal?: AbortSignal; preserveErrors?: boolean },
+  options?: {
+    signal?: AbortSignal;
+    preserveErrors?: boolean;
+    typedEventSelector?: boolean;
+  },
 ): Promise<EventTypeDetailData> {
   const normalizedEventName = eventName.trim();
   if (!normalizedEventName) {
@@ -297,7 +308,9 @@ export async function fetchEventTypeDetail(
       to: window.to,
       timeZone: window.timeZone,
       interval: window.interval,
-      ...eventSelectorParams(normalizedEventName),
+      ...(options?.typedEventSelector
+        ? { eventKey: normalizedEventName }
+        : eventSelectorParams(normalizedEventName)),
       includeContext: "false",
       includeBreakdowns: "false",
     },
@@ -315,8 +328,11 @@ export async function fetchEventTypeDetail(
       );
   if (options?.preserveErrors) return request;
   if (
+    normalizedEventName === SITE_SEARCH_REPORT_KEY ||
+    isMediaReportKey(normalizedEventName) ||
     normalizedEventName === WEBMCP_EVENT_KEY ||
     normalizedEventName === NOT_FOUND_EVENT_KEY ||
+    normalizedEventName === FORM_FIELD_EVENT_KEY ||
     normalizedEventName === FILE_DOWNLOAD_EVENT_KEY
   )
     return request;
@@ -430,6 +446,7 @@ export async function fetchEventTypeFieldValues(
     signal?: AbortSignal;
     resolvedScope?: FilterScope;
     preserveErrors?: boolean;
+    typedEventSelector?: boolean;
   },
 ): Promise<EventFieldValuesData> {
   const normalizedEventName = eventName?.trim() ?? "";
@@ -447,7 +464,9 @@ export async function fetchEventTypeFieldValues(
           to: window.to,
           timeZone: window.timeZone,
           ...(normalizedEventName
-            ? eventSelectorParams(normalizedEventName)
+            ? options?.typedEventSelector
+              ? { eventKey: normalizedEventName }
+              : eventSelectorParams(normalizedEventName)
             : {}),
           fieldPath: normalizedFieldPath,
           fieldValueType,

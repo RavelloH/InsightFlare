@@ -1,7 +1,7 @@
 import { capture, live, off, S, settle } from "../kernel";
 import type { FormCopyConfig, FormCopyRule } from "../config";
 
-export type BindingFeature = "formInteraction" | "clipboard";
+export type BindingFeature = "formInteraction" | "clipboard" | "formField";
 // Two counters per feature/view: admitted and dropped. Counters never include labels or content.
 let lastVisit = S.visit_,
   lastHref = "",
@@ -105,7 +105,7 @@ export function bindInteraction(
     permit_: permit,
     emit_: (
       name: string,
-      properties: Record<string, string | number | undefined>,
+      properties: Record<string, string | number | boolean | undefined>,
     ) => {
       settle();
       if (!permit()) return false;
@@ -119,7 +119,7 @@ export function bindInteraction(
         {
           kind: "event",
           name,
-          properties: properties as Record<string, string | number>,
+          properties: properties as Record<string, string | number | boolean>,
           identity:
             visit && visit.href_ === href
               ? { kind: "visit", visitId: visit.id_ }

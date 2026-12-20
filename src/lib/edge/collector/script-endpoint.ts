@@ -223,12 +223,20 @@ export async function handleTrackerScriptRequest(
   let pathless404 = false;
   if (
     notFound ||
+    trackerFeatures.commerce ||
+    trackerFeatures.dataLayer ||
     trackerFeatures.webMcp ||
     trackerFeatures.elementClick ||
     trackerFeatures.elementImpression ||
+    trackerFeatures.internalLinks ||
+    trackerFeatures.contactLinks ||
+    trackerFeatures.shareTracking ||
     trackerFeatures.fileDownloads ||
     trackerFeatures.formInteraction ||
-    trackerFeatures.clipboard
+    trackerFeatures.clipboard ||
+    trackerFeatures.htmlMedia ||
+    trackerFeatures.siteSearch ||
+    trackerFeatures.formField
   ) {
     const rule = parseBlockingRules(settings);
     pathless404 = allowsPathless404(rule);
