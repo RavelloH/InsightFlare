@@ -2,6 +2,7 @@ import { brotliCompressSync, gzipSync } from "node:zlib";
 
 import { expect, test } from "@playwright/test";
 
+import { TRACKER_FEATURES } from "../../src/tracker/next/config";
 import { apiRequest } from "../support/api";
 import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
@@ -352,11 +353,26 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         exact: true,
       });
       const cards = plugins.locator("[data-tracker-plugin]");
-      await expect(cards).toHaveCount(14);
+      await expect(cards).toHaveCount(TRACKER_FEATURES.length);
+      const cardKeys = await cards.evaluateAll((nodes) =>
+        nodes.map((card) => card.getAttribute("data-tracker-plugin")).sort(),
+      );
+      expect(cardKeys).toEqual([...TRACKER_FEATURES].sort());
       const webMcpCard = plugins.locator('[data-tracker-plugin="webMcp"]');
       await expect(webMcpCard.getByRole("switch")).not.toBeChecked();
-      await expect(plugins.locator("[data-plugin-group]")).toHaveCount(4);
-      await expect(plugins.locator("[data-plugin-row]")).toHaveCount(7);
+      const groups = plugins.locator("[data-plugin-group]");
+      await expect(groups).toHaveCount(4);
+      for (const group of await groups.all()) {
+        const groupCards = await group.locator("[data-tracker-plugin]").count();
+        const rows = group.locator("[data-plugin-row]");
+        expect(groupCards).toBeGreaterThan(0);
+        await expect(rows).toHaveCount(Math.ceil(groupCards / 2));
+        for (const [index, row] of (await rows.all()).entries()) {
+          await expect(row.locator("[data-tracker-plugin]")).toHaveCount(
+            index === Math.floor(groupCards / 2) ? 1 : 2,
+          );
+        }
+      }
       for (const card of await cards.all()) {
         await expect(card.locator("[data-slot=card-title]")).not.toBeEmpty();
         await expect(card.locator("[data-plugin-name]")).toHaveText(
