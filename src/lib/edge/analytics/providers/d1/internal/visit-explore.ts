@@ -398,6 +398,8 @@ const TEAM_VISIT_ATOM_SQL = {
   views: "count(*)",
   sessions:
     "count(DISTINCT CASE WHEN trim(coalesce(f.session_id,''))<>'' THEN json_array(f.site_pk,f.session_id) END)",
+  bounces:
+    "count(DISTINCT CASE WHEN bs.session_id IS NOT NULL THEN json_array(f.site_pk,f.session_id) END)",
   visitors:
     "count(DISTINCT CASE WHEN trim(coalesce(f.visitor_id,''))<>'' THEN json_array(f.site_pk,f.visitor_id) END)",
   totalDurationMs: "TOTAL(f.explore_duration)",
@@ -412,6 +414,7 @@ type TeamVisitAtoms = {
 const teamVisitAtomNames = Object.keys(TEAM_VISIT_ATOM_SQL) as TeamVisitAtom[];
 const supportedTeamVisitMetrics: ReadonlySet<ComparisonMetricKey> = new Set([
   ...teamVisitAtomNames,
+  "bounceRate",
   "avgDurationMs",
   "viewsPerSession",
 ]);
@@ -526,7 +529,9 @@ function planTeamVisitAggregates(
   const w = windowFor(input.time);
   const dimensions = visitGroupPlan(input, w);
   const brush = input.factBrush;
-  const reservedBindings = brush ? 2 : 0;
+  const atoms = teamVisitAtomsFor(input);
+  const reservedBindings =
+    (brush ? 2 : 0) + (atoms.includes("bounces") ? 2 : 0);
   let shards;
   try {
     shards = usesScopedDataset
@@ -560,7 +565,7 @@ function planTeamVisitAggregates(
     dimensions,
     brush,
     shards,
-    atoms: teamVisitAtomsFor(input),
+    atoms,
   };
 }
 
@@ -574,7 +579,8 @@ async function readTeamVisitAggregates(
   const { range, w, dimensions, brush, shards, atoms } = plan;
   const { dims, dimSql, dimLimits, decode } = dimensions;
   const names = dimSql.map((d) => d.alias);
-  const usesSessions = atoms.includes("sessions");
+  const usesBounces = atoms.includes("bounces");
+  const usesSessions = usesBounces || atoms.includes("sessions");
   const usesVisitors = atoms.includes("visitors");
   const usesDurationSum = atoms.includes("totalDurationMs");
   const qualifiedColumns = [
@@ -599,6 +605,20 @@ async function readTeamVisitAggregates(
         ]
       : []),
   ].join(",");
+  // Qualification (including factBrush) determines the contributing sessions,
+  // never their bounce status. Probe at most two raw visits in the report
+  // window per distinct candidate, sharing the single-site eligibility test.
+  const bounceCte = usesBounces
+    ? `, bounce_sessions AS MATERIALIZED (
+        SELECT q.site_pk, q.session_id FROM qualified q
+        WHERE trim(coalesce(q.session_id,''))<>''
+        GROUP BY q.site_pk,q.session_id
+        HAVING ${reportSingleVisitSessionSql("q.session_id", "q.site_pk")}
+      )`
+    : "";
+  const bounceJoin = usesBounces
+    ? "LEFT JOIN bounce_sessions bs ON bs.site_pk=f.site_pk AND bs.session_id=f.session_id"
+    : "";
   const groupBy = names.length ? `GROUP BY ${names.join(", ")}` : "";
   let visits = 0,
     candidates = 0,
@@ -658,14 +678,15 @@ async function readTeamVisitAggregates(
         FROM ${dataset?.visitRelation ?? "visit_source"} q
         ${brush ? "WHERE q.started_at >= ? AND q.started_at < ?" : ""}
         LIMIT ${MAX_VISITS + 1}
-      )
+      )${bounceCte}
       SELECT ${select}, (SELECT count(*) FROM qualified) AS candidate_count
-      FROM qualified f ${groupBy} LIMIT ${MAX_GROUPS + 1}`;
+      FROM qualified f ${bounceJoin} ${groupBy} LIMIT ${MAX_GROUPS + 1}`;
     const bindings = [
       ...(dataset
         ? dataset.bindings.map((b) => b.value)
         : visitSourceBindingsForSites(chunk, w)),
       ...(brush ? [brush.fromMs, brush.toMs] : []),
+      ...(usesBounces ? [w.startMs, w.endExclusiveMs] : []),
     ];
     if (new TextEncoder().encode(sql).byteLength > D1_MAX_SQL_UTF8_BYTES)
       expensive();
@@ -705,6 +726,7 @@ async function readTeamVisitAggregates(
           atoms: {
             views: 0,
             sessions: 0,
+            bounces: 0,
             visitors: 0,
             totalDurationMs: 0,
             durationViews: 0,
@@ -726,7 +748,7 @@ async function readTeamVisitAggregates(
 
   return [...groups].map(([key, { dimensions, atoms }]) => {
     const measures: Record<string, number | null> = Object.create(null);
-    const metrics: ComparisonRawMetrics = { ...atoms, events: 0, bounces: 0 };
+    const metrics: ComparisonRawMetrics = { ...atoms, events: 0 };
     for (const m of input.measures) {
       measures[m.id] = numeric(
         m.operation === "metric"

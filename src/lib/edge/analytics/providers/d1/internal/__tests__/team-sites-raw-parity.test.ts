@@ -599,6 +599,105 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
     }
   });
 
+  it("counts real report-window bounces for qualified site-local sessions before merging the rate", async () => {
+    // The same local ID is a multi-page session on site-2, but one bounce on
+    // each of sites 3 and 99. A same-ID second page on the exclusive boundary
+    // belongs only to the reference window. Group-level filtering or a brush
+    // cannot turn either multi-page session into a bounce.
+    f.db.exec("SAVEPOINT team_bounce_fixture");
+    try {
+      const add = f.db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,status,started_at,last_activity_at,pathname,hostname
+      ) VALUES (?,?,?,?,'visitor','complete',?,?,?,'example.test')`);
+      for (const [site, sid, offset, path] of [
+        [2, "shared", 1, "/entry"],
+        [2, "shared", 12, "/hidden"],
+        [3, "shared", 2, "/entry"],
+        [99, "shared", 3, "/entry"],
+        [2, "boundary", 5, "/entry"],
+        [2, "boundary", day, "/entry"],
+        [2, "boundary", day + 12, "/hidden"],
+        [99, " ", 6, "/entry"],
+      ] as const) {
+        add.run(
+          site,
+          `site-${site}`,
+          `bounce-${site}-${offset}`,
+          sid,
+          from + offset,
+          from + offset,
+          path,
+        );
+      }
+      const ids = f.ids;
+      const input = {
+        time: createQueryTime(from, from + day, "UTC", twoDays.nowMs),
+        comparison: {
+          referenceTime: createQueryTime(
+            from + day,
+            from + 2 * day,
+            "UTC",
+            twoDays.nowMs,
+          ),
+        },
+        dimensions: [],
+        measures: [
+          { id: "pv", operation: "metric", metric: "bounces" },
+          { id: "sessions", operation: "metric", metric: "sessions" },
+          { id: "rate", operation: "metric", metric: "bounceRate" },
+        ],
+        filters: parseFilterDsl(
+          'page.path eq "/entry"',
+          analyticsFilterRegistry,
+        ),
+        scopePreference: "event",
+        factBrush: { source: "visit", fromMs: from, toMs: from + 10 },
+      } satisfies Partial<VisitExploreQuery>;
+      const runtime = createD1TeamQueryRuntime({ env: f.env });
+      const compared = await runtime.execute("explore", teamVisit(ids, input));
+      expect(compared).toMatchObject({
+        ok: true,
+        data: {
+          rows: [{ measures: { pv: 3, sessions: 4, rate: 0.75 } }],
+          comparison: { rows: [{ measures: { pv: 0, sessions: 1, rate: 0 } }] },
+        },
+      });
+      const group = await queryAuthorizedVisitExploreFromD1(
+        f.env,
+        teamVisit(ids, {
+          ...input,
+          dimensions: [{ id: "site", field: { kind: "visit", field: "site" } }],
+          comparison: undefined,
+        }),
+        {},
+      );
+      expect(
+        Object.fromEntries(
+          group.value.rows.map((row) => [
+            row.dimensions.site?.kind === "value"
+              ? row.dimensions.site.value
+              : "",
+            row.measures,
+          ]),
+        ),
+      ).toEqual({
+        "site-2": { pv: 1, sessions: 2, rate: 0.5 },
+        "site-3": { pv: 1, sessions: 1, rate: 1 },
+        "site-99": { pv: 1, sessions: 1, rate: 1 },
+      });
+      const empty = await queryAuthorizedVisitExploreFromD1(
+        f.env,
+        teamVisit(["site-5"], input),
+        {},
+      );
+      expect(empty.value.rows.map((row) => row.measures)).toEqual([
+        { pv: 0, sessions: 0, rate: null },
+      ]);
+    } finally {
+      f.db.exec("ROLLBACK TO team_bounce_fixture; RELEASE team_bounce_fixture");
+    }
+  });
+
   it("keeps timed counts but refuses unproven fractional or overflowing duration totals", async () => {
     const update = f.db.prepare(
       "UPDATE visits SET duration_ms=? WHERE visit_id=?",
@@ -722,7 +821,13 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
       queryAuthorizedVisitExploreFromD1(
         f.env,
         teamVisit(f.ids, {
-          measures: [{ id: "pv", operation: "metric", metric: "bounces" }],
+          measures: [
+            {
+              id: "pv",
+              operation: "count_distinct",
+              field: { kind: "visit", field: "pathname" },
+            },
+          ],
         }),
         {},
       ),
@@ -1450,6 +1555,54 @@ describe("team Explore pooled physical fact budget (migrated SQLite)", () => {
         (sql) => !/created_at\s+AS\s+createdAtSeconds/i.test(sql),
       ),
     ).toHaveLength(6);
+  });
+
+  it("reserves both raw bounce-window binds before dispatch without increasing fact statement count", async () => {
+    const measures = [
+      { id: "n", operation: "metric", metric: "bounceRate" },
+    ] as const;
+    for (const [size, reads] of [
+      [99, 8],
+      [576, 24],
+    ] as const) {
+      f.trace.preparedSql.length = 0;
+      f.trace.bindings.length = 0;
+      const result = await queryAuthorizedVisitExploreFromD1(
+        f.env,
+        visitInput(size, { measures: [...measures] }),
+        {},
+      );
+      expect(result.value).toMatchObject({
+        rows: [{ measures: { n: 0 } }],
+        comparison: { rows: [{ measures: { n: null } }] },
+      });
+      expect(f.trace.preparedSql).toHaveLength(reads);
+      expect(Math.max(...f.trace.bindings.map((b) => b.length))).toBe(100);
+      const aggregates = f.trace.preparedSql.filter((sql) =>
+        sql.includes("bounce_fact"),
+      );
+      expect(aggregates).toHaveLength(reads / 2);
+      if (size === 99) {
+        const index = f.trace.preparedSql.indexOf(aggregates[0]!);
+        const details = f.db
+          .prepare("EXPLAIN QUERY PLAN " + aggregates[0]!)
+          .all(...f.trace.bindings[index]!)
+          .map((row) => row.detail)
+          .join("\n");
+        expect(details).toMatch(
+          /SEARCH bounce_fact USING (?:COVERING )?INDEX [^\n]+site_pk=\? AND session_id=\? AND started_at>\? AND started_at<\?/i,
+        );
+      }
+    }
+    f.trace.preparedSql.length = 0;
+    await expect(
+      queryAuthorizedVisitExploreFromD1(
+        f.env,
+        visitInput(577, { measures: [...measures] }),
+        {},
+      ),
+    ).rejects.toMatchObject({ domainError: { kind: "query-cost-exceeded" } });
+    expect(f.trace.preparedSql).toHaveLength(0);
   });
 
   it("uses all 24 reserved statements at the exact two-period boundary, then rejects empty over-budget ranges before any fact SQL", async () => {
