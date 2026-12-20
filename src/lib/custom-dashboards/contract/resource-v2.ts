@@ -126,6 +126,18 @@ export const privateCanvasSourcePreviewRequestSchema = z.strictObject({
   source: dataSourceSchema,
 });
 
+export const privateCanvasSourceSaveRequestSchema = z.strictObject({
+  expectedRevision: updateDashboardInputSchema.shape.expectedRevision.max(
+    Number.MAX_SAFE_INTEGER - 1,
+  ),
+  source: dataSourceSchema,
+});
+
+// jsonResponseFor adds requestId and timestamp to the success envelope.
+export const privateCanvasSourceSaveResponseSchema = z.object({
+  revision: z.number().int().min(2),
+});
+
 export function parseCanvasCardSelection(search: URLSearchParams) {
   const names = [
     "timeRange",

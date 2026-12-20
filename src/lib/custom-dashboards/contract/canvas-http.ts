@@ -36,6 +36,8 @@ export function canvasDashboardNavigationHref(
   return path.pathname + path.search + path.hash;
 }
 
+export const PRIVATE_CANVAS_SOURCE_SAVE_VIEW = "source";
+
 export const CANVAS_CARD_BATCH_LIMIT = 12;
 type CanvasReadVersion =
   "2" | `${typeof PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION}`;

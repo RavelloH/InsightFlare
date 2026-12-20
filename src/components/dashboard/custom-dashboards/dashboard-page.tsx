@@ -81,6 +81,7 @@ import {
   DashboardRequestError,
   deleteDashboard,
   privateScopedCanvasDashboardDetailQueryOptions,
+  savePrivateCanvasCardSource,
   updateCanvasDashboard,
 } from "@/lib/custom-dashboards/client/api";
 import {
@@ -90,8 +91,10 @@ import {
 import {
   type DashboardCardV2,
   type DashboardConfigV2,
+  keepsPrivateScopedCanvasSource,
   type PrivateCanvasPreviewCard,
   privateCanvasSourcePreviewQuery,
+  samePrivateCanvasSource,
   withPrivateCanvasPreviewSource,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type {
@@ -1720,6 +1723,59 @@ function PrivateScopedCanvasBody({
     [userId, dashboard.teamId, dashboard.id, dashboard.revision, preview],
   );
   const editorCopy = messages.customDashboards.editor;
+  const queryClient = useQueryClient();
+  const refreshSavedSource = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: dashboardKeys.privateScopedCanvasDetail(
+          userId,
+          team.id,
+          dashboard.id,
+        ),
+        exact: true,
+      }),
+      queryClient.invalidateQueries({
+        queryKey: dashboardKeys.list(userId, team.id),
+        exact: true,
+      }),
+    ]);
+  };
+  const saveSource = useMutation({
+    mutationFn: ({ card, source }: NonNullable<typeof preview>) =>
+      savePrivateCanvasCardSource(dashboard.id, card.id, {
+        expectedRevision: dashboard.revision,
+        source,
+      }),
+    onSuccess: async () => {
+      await refreshSavedSource();
+      toast.success(messages.customDashboards.toasts.saved);
+    },
+    onError: async (error) => {
+      if (
+        error instanceof DashboardRequestError &&
+        error.code === "dashboard_revision_conflict"
+      )
+        toast.error(messages.customDashboards.toasts.conflict);
+      else errorToast(messages, error);
+      await refreshSavedSource();
+    },
+  });
+  const previewCard = preview ? cards.get(preview.card.id) : undefined;
+  const savedSource = previewCard
+    ? privateCanvasSourcePreviewQuery(previewCard)?.source
+    : undefined;
+  const keepsScopedSource = preview
+    ? keepsPrivateScopedCanvasSource(
+        dashboard.config,
+        preview.card.id,
+        preview.source,
+      )
+    : true;
+  const canSaveSource =
+    preview &&
+    savedSource &&
+    keepsScopedSource &&
+    !samePrivateCanvasSource(savedSource, preview.source);
   const previewHint = canvasCopy(locale, "sourcePreviewHint");
   const sources = catalog.loading
     ? []
@@ -1736,7 +1792,9 @@ function PrivateScopedCanvasBody({
         title={dashboard.name}
         subtitle={[
           dashboard.description,
-          messages.siteAnnotations.readOnly,
+          candidates.length
+            ? canvasCopy(locale, "sourceEditingOnly")
+            : messages.siteAnnotations.readOnly,
           ...sources,
         ]
           .filter(Boolean)
@@ -1797,14 +1855,31 @@ function PrivateScopedCanvasBody({
                 {editorCopy.preview}: {catalog.label(preview.source)} ·{" "}
                 {previewHint}
               </p>
+              {canSaveSource ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={saveSource.isPending}
+                  onClick={() => saveSource.mutate(preview)}
+                >
+                  {saveSource.isPending ? <Spinner /> : null}
+                  {canvasCopy(locale, "saveSource")}
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
+                disabled={saveSource.isPending}
                 onClick={() => setPreview(null)}
               >
                 {canvasCopy(locale, "restoreSavedSource")}
               </Button>
+              {!keepsScopedSource ? (
+                <p className="text-sm text-muted-foreground">
+                  {canvasCopy(locale, "keepScopedSource")}
+                </p>
+              ) : null}
             </div>
           ) : null}
         </div>

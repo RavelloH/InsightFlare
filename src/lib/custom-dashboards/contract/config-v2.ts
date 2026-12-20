@@ -398,6 +398,35 @@ export const privateScopedDashboardConfigSchema = z
 export type PrivateScopedDashboardConfig = z.output<
   typeof privateScopedDashboardConfigSchema
 >;
+/** A private V3 config must still contain at least one scoped Explore query.
+ * A temporary preview has no such storage restriction. */
+export function keepsPrivateScopedCanvasSource(
+  config: PrivateScopedDashboardConfig,
+  cardId: string,
+  source: DataSource,
+): boolean {
+  return (
+    source.type !== "site" ||
+    config.cards.some(
+      (card) =>
+        card.id !== cardId &&
+        card.queries.some(
+          (query) => query.kind === "explore" && query.source.type !== "site",
+        ),
+    )
+  );
+}
+
+export function samePrivateCanvasSource(a: DataSource, b: DataSource): boolean {
+  if (a.type === "site") return b.type === "site" && a.siteId === b.siteId;
+  if (a.type === "team") return b.type === "team" && a.teamId === b.teamId;
+  return (
+    b.type === "sites" &&
+    JSON.stringify([...a.siteIds].sort()) ===
+      JSON.stringify([...b.siteIds].sort())
+  );
+}
+
 export const dashboardConfigInputSchema = z.union([
   dashboardConfigV2Schema,
   dashboardConfigSchema,

@@ -605,7 +605,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       await expect(
         canvas.getByRole("heading", { name: dashboardName }),
       ).toBeVisible();
-      await expect(canvas).toContainText("Read-only access");
+      await expect(canvas).toContainText(
+        "Only supported data sources can be changed.",
+      );
       await expect(canvas).toContainText(a.name);
       await expect(canvas).toContainText(b.name);
       await expect(canvas).not.toContainText(c.name);

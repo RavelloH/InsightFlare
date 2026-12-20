@@ -9,6 +9,7 @@ import {
   canvasSavedCardBatchRequest,
   canvasSavedCardRequest,
   createCanvasCardBatchStreamDecoder,
+  PRIVATE_CANVAS_SOURCE_SAVE_VIEW,
 } from "@/lib/custom-dashboards/contract/canvas-http";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type { DashboardConfigV2 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -28,6 +29,8 @@ import {
   type CanvasDashboardDetail,
   type createCanvasDashboardInputSchema,
   type DashboardTransportDetail,
+  type privateCanvasSourceSaveRequestSchema,
+  privateCanvasSourceSaveResponseSchema,
   type PrivateScopedCanvasDashboardResponse,
   privateScopedCanvasDashboardResponseSchema,
   type updateCanvasDashboardInputSchema,
@@ -409,6 +412,30 @@ export async function previewPrivateCanvasCardSource(
   if (response?.data?.cardId !== cardId)
     throw new DashboardRequestError(502, "request_failed");
   return response.data;
+}
+
+/** An explicit owner-only source edit. On success the caller re-reads the
+ * authoritative V3 detail instead of retaining a client-side draft. */
+export async function savePrivateCanvasCardSource(
+  dashboardId: string,
+  cardId: string,
+  input: z.input<typeof privateCanvasSourceSaveRequestSchema>,
+): Promise<{ revision: number }> {
+  const { path, params } = canvasSavedCardRequest(
+    dashboardId,
+    cardId,
+    {},
+    privateScopedVersion,
+  );
+  params.view = PRIVATE_CANVAS_SOURCE_SAVE_VIEW;
+  const response = await request<unknown>(
+    `${path}?${new URLSearchParams(params)}`,
+    { method: "PATCH", body: JSON.stringify(input) },
+  );
+  const parsed = privateCanvasSourceSaveResponseSchema.safeParse(response);
+  if (!parsed.success || parsed.data.revision !== input.expectedRevision + 1)
+    throw new DashboardRequestError(502, "request_failed");
+  return parsed.data;
 }
 
 export async function readPrivateScopedCanvasCardBatch(
