@@ -1,11 +1,60 @@
+import { S, settle } from "../kernel";
 import { listen } from "./listen";
 import "./observation";
 import type { RuntimeConfig } from "../config";
-import { onActivation, emitLink, markedKey } from "./linkActivation";
+import {
+  onActivation,
+  emitLink,
+  linkAllowed,
+  markedKey,
+} from "./linkActivation";
 declare const cfg: RuntimeConfig;
 const p = cfg.internalLinks!;
+const feature = "internalLinks";
+let enter:
+  { anchor: Element; epoch: number; visit: typeof S.visit_ } | undefined;
+// Firefox can use detail=1 even for the default action of a trusted Enter.
+// The key only classifies the matching click; it never emits a record itself.
+listen("keydown", feature, (event) => {
+  const key = event as KeyboardEvent;
+  if (!key.isTrusted || key.key !== "Enter" || key.repeat || key.isComposing)
+    return;
+  settle();
+  const el = key.target;
+  if (
+    !linkAllowed(feature) ||
+    !(el instanceof Element) ||
+    !el.isConnected ||
+    el.closest("[data-insightflare-ignore],[data-insightflare-private]")
+  )
+    return;
+  const anchor = el.closest("a[href]");
+  if (!anchor) return;
+  const arm = (enter = { anchor, epoch: S.epoch_, visit: S.visit_ });
+  // The native default action follows keydown in this task; do not retain
+  // the marker into an unrelated action even if the key was cancelled.
+  setTimeout(() => {
+    if (enter === arm) enter = undefined;
+  }, 0);
+});
+listen("pointerdown", feature, (event) => {
+  if (event.isTrusted) enter = undefined;
+});
+S.modes_.push(() => {
+  enter = undefined;
+});
 onActivation(listen, "internalLinks", (el, e) => {
   const a = el.closest<HTMLAnchorElement>("a[href]");
+  const pending = enter;
+  enter = undefined;
+  if (pending) settle();
+  const keyboard =
+    e.type === "click" &&
+    (e.detail === 0 ||
+      (pending &&
+        pending.anchor === a &&
+        pending.epoch === S.epoch_ &&
+        pending.visit === S.visit_));
   const href = a?.getAttribute("href")?.trim();
   if (
     !a ||
@@ -68,7 +117,7 @@ onActivation(listen, "internalLinks", (el, e) => {
         : !target || target === "_self"
           ? "same_tab"
           : "other",
-    method: e.detail === 0 ? "keyboard" : "link",
+    method: keyboard ? "keyboard" : "link",
     ...markedKey(a, "data-insightflare-key", p.keys, "elementKey"),
   };
   if (remote) properties.host = a.hostname;
