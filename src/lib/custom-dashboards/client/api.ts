@@ -156,6 +156,13 @@ export const dashboardKeys = {
     [...dashboardKeys.all(userId), "list", teamId ?? "personal"] as const,
   canvasDetail: (userId: string, id: string) =>
     [...dashboardKeys.all(userId), "canvas-detail", id] as const,
+  privateScopedCanvasDetail: (userId: string, teamId: string, id: string) =>
+    [
+      ...dashboardKeys.all(userId),
+      "private-scoped-canvas-detail",
+      teamId,
+      id,
+    ] as const,
   detail: (userId: string, id: string) =>
     [...dashboardKeys.all(userId), "detail", id] as const,
 };
@@ -332,6 +339,29 @@ export async function getPrivateScopedCanvasDashboard(
   if (!parsed.success || parsed.data.dashboard.id !== id)
     throw new DashboardRequestError(502, "request_failed");
   return parsed.data;
+}
+
+export function privateScopedCanvasDashboardDetailQueryOptions(
+  userId: string,
+  teamId: string,
+  id: string,
+) {
+  return queryOptions({
+    queryKey: dashboardKeys.privateScopedCanvasDetail(userId, teamId, id),
+    queryFn: async ({ signal }) => {
+      const snapshot = await getPrivateScopedCanvasDashboard(id, signal);
+      if (
+        snapshot.dashboard.teamId !== teamId ||
+        snapshot.dashboard.ownerUserId !== userId
+      )
+        throw new DashboardRequestError(404, "dashboard_not_found");
+      return snapshot;
+    },
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: "always",
+    retry: false,
+  });
 }
 
 export async function readPrivateScopedCanvasCard(

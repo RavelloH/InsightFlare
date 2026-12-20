@@ -1,7 +1,9 @@
 import {
   type CanvasCardSelection,
+  DashboardRequestError,
   readCanvasCard,
   readCanvasCardBatch,
+  readPrivateScopedCanvasCardBatch,
 } from "@/lib/custom-dashboards/client/api";
 import { createCanvasCardBatcher } from "@/lib/custom-dashboards/client/canvas-card-batcher";
 import type { DashboardConfigV2 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -15,6 +17,7 @@ export interface CanvasReadHost {
   /** This host schedules its saved reads together; wrapping each card first
    * would split the subscription wave at the client concurrency boundary. */
   readonly coalescesSavedReads?: boolean;
+  readonly privateScoped?: boolean;
   readonly cacheScope: readonly [
     host: string,
     viewer: string,
@@ -30,6 +33,35 @@ export interface CanvasReadHost {
       readonly transport?: PrivateReadTransport;
     },
   ) => Promise<CanvasCardRead>;
+}
+
+/** No draft or deferred V2 transport is valid for the scoped read-only page. */
+export function privateScopedDashboardCanvasReadHost(
+  viewer: string,
+  teamId: string,
+  dashboardId: string,
+  revision: number,
+): CanvasReadHost {
+  const readSaved = createCanvasCardBatcher<CanvasCardRead>(
+    (ids, selection, signal) =>
+      scheduleCardRead(signal, () =>
+        readPrivateScopedCanvasCardBatch(dashboardId, ids, selection, signal),
+      ),
+  );
+  return {
+    coalescesSavedReads: true,
+    privateScoped: true,
+    cacheScope: [
+      `private-scoped-dashboard:${teamId}`,
+      viewer,
+      dashboardId,
+      revision,
+    ],
+    read: (cardId, selection, { signal, draft }) =>
+      draft
+        ? Promise.reject(new DashboardRequestError(422, "invalid_dashboard"))
+        : readSaved(cardId, selection, signal),
+  };
 }
 
 export function dashboardCanvasReadHost(

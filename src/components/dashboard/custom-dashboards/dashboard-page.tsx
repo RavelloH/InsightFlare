@@ -79,15 +79,18 @@ import {
   dashboardKeys,
   DashboardRequestError,
   deleteDashboard,
+  privateScopedCanvasDashboardDetailQueryOptions,
   updateCanvasDashboard,
 } from "@/lib/custom-dashboards/client/api";
 import {
   type DashboardCardV2,
   type DashboardConfigV2,
+  type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type {
   CanvasDashboardDetail,
   DashboardTransportDetail,
+  PrivateScopedCanvasDashboardResponse,
 } from "@/lib/custom-dashboards/contract/resource-v2";
 import {
   BASE_LAYOUT_COLUMNS,
@@ -157,7 +160,10 @@ import {
   restoreCanvasExpand,
 } from "./canvas-expand-focus";
 import { canvasPresetHeaderGlyph } from "./canvas-preset-glyph";
-import { dashboardCanvasReadHost } from "./canvas-read-host";
+import {
+  dashboardCanvasReadHost,
+  privateScopedDashboardCanvasReadHost,
+} from "./canvas-read-host";
 import { filterFromCanvasMark } from "./canvas-selection-client";
 import { scheduleCardRead, siteGoalsQueryOptions } from "./card-data";
 import { CardChromeProvider } from "./card-shell";
@@ -212,7 +218,9 @@ function errorToast(messages: AppMessages, error: unknown) {
 }
 
 /** The card's chart glyph, the same one the chart list shows. */
-function canvasHeaderIcon(card: DashboardCardV2) {
+function canvasHeaderIcon(
+  card: Pick<PrivateCanvasPreviewCard, "visualization">,
+) {
   const id =
     card.visualization.mode === "preset"
       ? card.visualization.presetId
@@ -460,6 +468,58 @@ function CopyResourceSelect({
   );
 }
 
+function useCanvasSavedDefaults(
+  dashboardId: string,
+  defaults: DashboardConfigV2["defaults"],
+  searchParams: URLSearchParams,
+  appliedDefaults: { current: string | null },
+) {
+  const { range: currentRange } = useDashboardQuery();
+  const { setRange, setUiFilters, setScopePreference } =
+    useDashboardQueryControls();
+  const defaultRange = defaults.range.preset;
+  const [rangeApplied, setRangeApplied] = useState(
+    () => appliedDefaults.current === dashboardId,
+  );
+  useEffect(() => {
+    if (appliedDefaults.current !== dashboardId) {
+      appliedDefaults.current = dashboardId;
+      if (currentRange !== defaultRange) setRange(defaultRange);
+      if (!hasExplicitFilter(searchParams)) {
+        const { filterDsl, scopePreference } = defaults;
+        try {
+          const filters = filterDsl.trim()
+            ? parseFilterDsl(filterDsl, analyticsFilterRegistry, {
+                audience: "private-dashboard",
+              })
+            : { version: FILTER_DOCUMENT_VERSION, root: null };
+          const scope = filters.root ? scopePreference : "auto";
+          setUiFilters(attachFilterScopePreference(filters, scope), filterDsl);
+          setScopePreference(scope);
+        } catch {
+          // Keep historical configurations editable without inheriting another dashboard's filter.
+          setUiFilters({ version: FILTER_DOCUMENT_VERSION, root: null }, "");
+          setScopePreference("auto");
+        }
+      }
+    }
+    setRangeApplied(true);
+    // The ref guard applies defaults once per dashboard; later runs (new
+    // search params, setters, defaults after a save) only confirm the range.
+  }, [
+    appliedDefaults,
+    currentRange,
+    defaults,
+    dashboardId,
+    defaultRange,
+    searchParams,
+    setRange,
+    setScopePreference,
+    setUiFilters,
+  ]);
+  return rangeApplied;
+}
+
 function DashboardBody({
   dashboard,
   userId,
@@ -627,49 +687,15 @@ function DashboardBody({
     filters: currentFilters,
     scopePreference: currentScope,
   } = useDashboardQuery();
-  const { setRange, setUiFilters, setScopePreference, refreshWindow } =
-    useDashboardQueryControls();
+  const { setUiFilters, refreshWindow } = useDashboardQueryControls();
   const defaultFilters = withoutCanvasTimeBrush(currentFilters);
   const hasTemporaryBrush = defaultFilters !== currentFilters;
-  const [rangeApplied, setRangeApplied] = useState(
-    () => appliedDefaults.current === dashboard.id,
-  );
-  useEffect(() => {
-    if (appliedDefaults.current !== dashboard.id) {
-      appliedDefaults.current = dashboard.id;
-      if (currentRange !== defaultRange) setRange(defaultRange);
-      if (!hasExplicitFilter(searchParams)) {
-        const { filterDsl, scopePreference } = dashboard.config.defaults;
-        try {
-          const filters = filterDsl.trim()
-            ? parseFilterDsl(filterDsl, analyticsFilterRegistry, {
-                audience: "private-dashboard",
-              })
-            : { version: FILTER_DOCUMENT_VERSION, root: null };
-          const scope = filters.root ? scopePreference : "auto";
-          setUiFilters(attachFilterScopePreference(filters, scope), filterDsl);
-          setScopePreference(scope);
-        } catch {
-          // Keep historical configurations editable without inheriting another dashboard's filter.
-          setUiFilters({ version: FILTER_DOCUMENT_VERSION, root: null }, "");
-          setScopePreference("auto");
-        }
-      }
-    }
-    setRangeApplied(true);
-    // The ref guard applies defaults once per dashboard; later runs (new
-    // search params, setters, defaults after a save) only confirm the range.
-  }, [
-    appliedDefaults,
-    currentRange,
-    dashboard.config.defaults,
+  const rangeApplied = useCanvasSavedDefaults(
     dashboard.id,
-    defaultRange,
+    dashboard.config.defaults,
     searchParams,
-    setRange,
-    setScopePreference,
-    setUiFilters,
-  ]);
+    appliedDefaults,
+  );
 
   const liveSearch = useLiveSearchParams().toString();
   const selection = refreshSelection(
@@ -1531,6 +1557,159 @@ function DashboardBody({
     </div>
   );
   return content;
+}
+
+type PrivateScopedDashboard = PrivateScopedCanvasDashboardResponse["dashboard"];
+
+/** Same dashboard headline, grid, header controls and renderers, without
+ * mounting the V2 editing, copy or save state. */
+function PrivateScopedCanvasBody({
+  dashboard,
+  team,
+  userId,
+  locale,
+  messages,
+  appliedDefaults,
+}: {
+  readonly dashboard: PrivateScopedDashboard;
+  readonly team: CatalogTeam;
+  readonly userId: string;
+  readonly locale: Locale;
+  readonly messages: AppMessages;
+  readonly appliedDefaults: { current: string | null };
+}) {
+  const searchParams = useSearchParams();
+  const rangeApplied = useCanvasSavedDefaults(
+    dashboard.id,
+    dashboard.config.defaults,
+    searchParams,
+    appliedDefaults,
+  );
+  const { queryReady } = useDashboardQuery();
+  const selection = useCanvasCardSelection();
+  const teamCatalog = useMemo(() => [team], [team]);
+  const catalog = useSourceCatalog(userId, teamCatalog, team.id);
+  const host = useMemo(
+    () =>
+      privateScopedDashboardCanvasReadHost(
+        userId,
+        dashboard.teamId,
+        dashboard.id,
+        dashboard.revision,
+      ),
+    [userId, dashboard.teamId, dashboard.id, dashboard.revision],
+  );
+  const cards = useMemo(
+    () => new Map(dashboard.config.cards.map((card) => [card.id, card])),
+    [dashboard.config.cards],
+  );
+  const sources = catalog.loading
+    ? []
+    : [
+        ...new Set(
+          dashboard.config.cards.flatMap((card) =>
+            card.queries.map((query) => catalog.label(query.source)),
+          ),
+        ),
+      ];
+  return (
+    <div className="space-y-4" data-private-scoped-canvas="">
+      <PageHeading
+        title={dashboard.name}
+        subtitle={[
+          dashboard.description,
+          messages.annotations.readOnly,
+          ...sources,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      />
+      <DashboardReadTransportProvider
+        ready={rangeApplied && queryReady}
+        reads={null}
+      >
+        <DashboardGrid
+          layout={dashboard.config.layout}
+          renderCard={(placement) => {
+            const card = cards.get(placement.cardId);
+            if (!card) return null;
+            return (
+              <CardChromeProvider value={{ icon: canvasHeaderIcon(card) }}>
+                <CanvasCard
+                  card={card}
+                  size={placement.size}
+                  locale={locale}
+                  messages={messages}
+                  host={host}
+                  selection={selection}
+                  sourceLabel={catalog.label}
+                />
+              </CardChromeProvider>
+            );
+          }}
+        />
+      </DashboardReadTransportProvider>
+    </div>
+  );
+}
+
+export function PrivateScopedCanvasPage({
+  dashboardId,
+  userId,
+  team,
+  locale,
+  messages,
+}: {
+  readonly dashboardId: string;
+  readonly userId: string;
+  readonly team: CatalogTeam;
+  readonly locale: Locale;
+  readonly messages: AppMessages;
+}) {
+  const copy = messages.customDashboards;
+  const appliedDefaults = useRef<string | null>(null);
+  const query = useQuery({
+    ...privateScopedCanvasDashboardDetailQueryOptions(
+      userId,
+      team.id,
+      dashboardId,
+    ),
+    enabled: typeof window !== "undefined",
+  });
+  const state =
+    query.isPending || query.fetchStatus !== "idle"
+      ? "loading"
+      : query.isError || !query.data
+        ? query.error instanceof DashboardRequestError &&
+          query.error.status === 404
+          ? "missing"
+          : "error"
+        : "ready";
+  // Do not retain the previous sources or chart tree in an exit animation
+  // while current authorization is being checked.
+  if (state === "ready" && query.data)
+    return (
+      <PrivateScopedCanvasBody
+        key={`${query.data.dashboard.id}:${query.data.dashboard.revision}`}
+        dashboard={query.data.dashboard}
+        userId={userId}
+        team={team}
+        locale={locale}
+        messages={messages}
+        appliedDefaults={appliedDefaults}
+      />
+    );
+  if (state === "loading")
+    return (
+      <div className="flex min-h-64 items-center justify-center">
+        <Spinner className="size-6" />
+      </div>
+    );
+  return (
+    <p className="py-16 text-center text-sm text-muted-foreground">
+      {state === "missing" ? copy.notFound : copy.loadFailed}
+    </p>
+  );
 }
 
 export function CustomDashboardPage({

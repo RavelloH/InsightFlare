@@ -274,7 +274,12 @@ describe("dashboard resource API", () => {
     });
     expect(listing.status).toBe(200);
     expect(listing.json.items).toEqual([
-      expect.objectContaining({ id, canEdit: false, canDelete: false }),
+      expect.objectContaining({
+        id,
+        canEdit: false,
+        canDelete: false,
+        privateScopedConfigVersion: 3,
+      }),
     ]);
     expect(listing.json.items[0]).not.toHaveProperty("config");
     const detail = await get("?configVersion=3");

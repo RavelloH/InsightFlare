@@ -1,7 +1,8 @@
 import type { DatasetColumn, TypedDataset } from "@/lib/analytics/dataset";
 import type {
-  DashboardCardV2,
   DashboardQueryV2,
+  PrivateCanvasPreviewCard,
+  PrivateCanvasQuery,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { Locale } from "@/lib/i18n/config";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
@@ -9,7 +10,7 @@ import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import { canvasMeasureName } from "./canvas-card-heading";
 import { canvasValueLabel } from "./canvas-editor-copy";
 
-type Explore = Extract<DashboardQueryV2, { kind: "explore" }>;
+type Explore = Extract<PrivateCanvasQuery, { kind: "explore" }>;
 type Statistic = {
   readonly operation: string;
   readonly percentile?: number;
@@ -103,7 +104,7 @@ function fixedColumnLabels(
  * name the data already carries is kept unless the card overrides it.
  */
 export function relabelCanvasDatasets(
-  card: DashboardCardV2,
+  card: PrivateCanvasPreviewCard,
   datasets: readonly TypedDataset[],
   locale: Locale,
 ): readonly TypedDataset[] {

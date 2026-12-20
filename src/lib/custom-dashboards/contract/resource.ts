@@ -8,6 +8,8 @@ export type DashboardVisibility = (typeof DASHBOARD_VISIBILITIES)[number];
 /** Navigation metadata only: never includes config or analytics. */
 export interface DashboardSummary {
   readonly id: string;
+  /** Owner-only navigation hint for a private team dashboard. No config or sources. */
+  readonly privateScopedConfigVersion?: 3;
   /** null for personal dashboards. */
   readonly teamId: string | null;
   readonly visibility: DashboardVisibility;

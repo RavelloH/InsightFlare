@@ -10,7 +10,10 @@ import type { CanvasReadHost } from "@/components/dashboard/custom-dashboards/ca
 import type { SourceCatalog } from "@/components/dashboard/custom-dashboards/source-catalog";
 import { type DatasetTable, datasetValue } from "@/lib/analytics/dataset";
 import type { CanvasCardSelection } from "@/lib/custom-dashboards/contract/canvas-http";
-import { dashboardConfigV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
+import {
+  dashboardConfigV2Schema,
+  privateCanvasPreviewCardSchema,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import { getMessages } from "@/lib/i18n/messages";
 
 // Leave editor, typed data query, chart compile and Metric plot real. Strip
@@ -141,6 +144,76 @@ function projectHost(resource: string, count: number) {
     }),
   } satisfies CanvasReadHost;
 }
+
+it("renders a genuine scoped card through the real Canvas display and clears stale values on denied reads", async () => {
+  await import("../canvas-plot-basic");
+  const node = document.createElement("div");
+  document.body.appendChild(node);
+  const root = createRoot(node);
+  const client = new QueryClient();
+  const base = projectHost("private-scope-team-a", 241);
+  const scopedHost = { ...base, privateScoped: true };
+  const scopedCard = privateCanvasPreviewCardSchema.parse({
+    ...card,
+    queries: [
+      {
+        kind: "explore",
+        id: "visits",
+        source: { type: "sites", siteIds: ["one", "two"] },
+        context: { filterMode: "inherit" },
+        definition: {
+          source: "visit",
+          measures: [{ id: "value", operation: "metric", metric: "views" }],
+        },
+      },
+    ],
+  });
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <LayerManagerProvider>
+            <CanvasCard
+              card={scopedCard}
+              host={scopedHost}
+              size="cube"
+              locale="en"
+              messages={messages}
+              selection={selection}
+            />
+          </LayerManagerProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    await vi.waitFor(
+      async () => {
+        await act(async () => {
+          await vi.dynamicImportSettled();
+        });
+        expect(
+          node.querySelector("[data-canvas-scalar-display]")?.textContent,
+        ).toBe("241");
+      },
+      { timeout: 12000 },
+    );
+    expect(base.read).toHaveBeenCalledWith(
+      "card",
+      selection,
+      expect.objectContaining({ draft: undefined }),
+    );
+    base.read.mockRejectedValueOnce(new Error("dashboard_not_found"));
+    await act(async () =>
+      client.refetchQueries({ queryKey: ["custom-dashboard", "canvas-card"] }),
+    );
+    await vi.waitFor(() =>
+      expect(node.querySelector("[data-canvas-scalar-display]")).toBeNull(),
+    );
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+    node.remove();
+  }
+});
 
 it("passes the project host's exact draft to the shared real editor and renders only its isolated Card Data", async () => {
   // Warm the real lazy renderer before opening the editor in jsdom.

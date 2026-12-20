@@ -679,7 +679,20 @@ async function list(
     }),
   );
   return jsonResponseFor(request, {
-    items: rows.results.map((row) => summary(toRow(row), session, access)),
+    items: rows.results.map((raw) => {
+      const row = toRow(raw);
+      const metadata = summary(row, session, access);
+      return row.teamId &&
+        row.visibility === "private" &&
+        metadata.isOwner &&
+        row.configVersion === PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION
+        ? {
+            ...metadata,
+            privateScopedConfigVersion:
+              PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+          }
+        : metadata;
+    }),
   });
 }
 

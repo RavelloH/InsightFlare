@@ -8,8 +8,8 @@ import type { CanvasCardSelection } from "@/lib/custom-dashboards/client/api";
 import { canvasCardReadIdentity } from "@/lib/custom-dashboards/contract/canvas-http";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type {
-  DashboardCardV2,
   DashboardConfigV2,
+  PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
@@ -66,8 +66,8 @@ export const CANVAS_REALTIME_REFRESH_MS = 30_000;
 
 export function useCanvasCardData(input: {
   host: CanvasReadHost;
-  card: DashboardCardV2;
-  savedCard?: DashboardCardV2;
+  card: PrivateCanvasPreviewCard;
+  savedCard?: PrivateCanvasPreviewCard;
   selection: CanvasCardSelection;
   draftConfig?: DashboardConfigV2;
   enabled: boolean;
@@ -109,7 +109,12 @@ export function useCanvasCardData(input: {
         : scheduleCardRead(signal, read);
     },
     enabled: input.enabled && input.card.queries.length > 0,
-    staleTime: realtime ? CANVAS_REALTIME_REFRESH_MS : 60_000,
+    staleTime: input.host.privateScoped
+      ? 0
+      : realtime
+        ? CANVAS_REALTIME_REFRESH_MS
+        : 60_000,
+    gcTime: input.host.privateScoped ? 0 : undefined,
     // A realtime figure keeps itself current; the rest of the card reads
     // with it, so a card is always one consistent read.
     refetchInterval: realtime ? CANVAS_REALTIME_REFRESH_MS : false,
@@ -130,8 +135,8 @@ export function CanvasCard({
   onSelect,
   sourceLabel,
 }: {
-  readonly card: DashboardCardV2;
-  readonly savedCard?: DashboardCardV2;
+  readonly card: PrivateCanvasPreviewCard;
+  readonly savedCard?: PrivateCanvasPreviewCard;
   readonly draftConfig?: DashboardConfigV2;
   readonly host: CanvasReadHost;
   readonly selection: CanvasCardSelection;
@@ -155,28 +160,56 @@ export function CanvasCard({
     enabled: ready,
     transport,
   });
-  const title = canvasDefaultTitle(card, messages, read.data?.datasets);
+  // Do not keep showing a formerly authorized result during a scoped
+  // revalidation or after the server rejects it.
+  const data =
+    host.privateScoped && (read.fetchStatus !== "idle" || read.isError)
+      ? undefined
+      : read.data;
+  const title = canvasDefaultTitle(card, messages, data?.datasets);
   const seriesLabels = useMemo(
-    () => canvasSeriesLabels(card, sourceLabel, messages, read.data?.datasets),
-    [card, sourceLabel, messages, read.data?.datasets],
+    () => canvasSeriesLabels(card, sourceLabel, messages, data?.datasets),
+    [card, sourceLabel, messages, data?.datasets],
   );
   const datasets = useMemo(
-    () => relabelCanvasDatasets(card, read.data?.datasets ?? [], locale),
-    [card, read.data?.datasets, locale],
+    () => relabelCanvasDatasets(card, data?.datasets ?? [], locale),
+    [card, data?.datasets, locale],
   );
   const reference = useMemo(
-    () =>
-      relabelCanvasDatasets(card, read.data?.referenceDatasets ?? [], locale),
-    [card, read.data?.referenceDatasets, locale],
+    () => relabelCanvasDatasets(card, data?.referenceDatasets ?? [], locale),
+    [card, data?.referenceDatasets, locale],
   );
   const noQuery = card.queries.length === 0;
-  const issue = read.data?.queries.find((query) => query.status === "error");
-  const transformIssue = read.data?.transformIssues[0];
-  const referenceBudgetExceeded = read.data?.queries.some(
+  const issue = data?.queries.find((query) => query.status === "error");
+  const transformIssue = data?.transformIssues[0];
+  const referenceBudgetExceeded = data?.queries.some(
     (query) =>
       query.status === "partial" &&
       query.referenceReason === "query_budget_exceeded",
   );
+  if (
+    host.privateScoped &&
+    (read.fetchStatus !== "idle" ||
+      read.isError ||
+      data?.status === "unavailable")
+  ) {
+    // Unmount the previous graph rather than fading a revoked value out.
+    return (
+      <CardShell
+        title={title}
+        messages={messages}
+        status={
+          read.isError
+            ? "error"
+            : read.fetchStatus !== "idle"
+              ? "loading"
+              : "unavailable"
+        }
+      >
+        {null}
+      </CardShell>
+    );
+  }
   return (
     <div
       className="h-full min-h-0 min-w-0"
@@ -206,9 +239,9 @@ export function CanvasCard({
               ? "ready"
               : read.isError
                 ? "error"
-                : !read.data
+                : !data
                   ? "loading"
-                  : read.data.status === "unavailable"
+                  : data.status === "unavailable"
                     ? "unavailable"
                     : "ready"
           }
@@ -229,8 +262,8 @@ export function CanvasCard({
           focus={focus}
           seriesLabels={seriesLabels}
           onSelect={
-            onSelect && read.data?.datasets.length
-              ? (mark) => onSelect(mark, read.data.datasets)
+            onSelect && data?.datasets.length
+              ? (mark) => onSelect(mark, data.datasets)
               : undefined
           }
         />

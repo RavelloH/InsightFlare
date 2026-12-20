@@ -21,6 +21,7 @@ import {
   dashboardDetailQueryOptions,
   dashboardListQueryOptions,
 } from "@/lib/custom-dashboards/client/api";
+import { canvasDashboardNavigationHref } from "@/lib/custom-dashboards/contract/canvas-http";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import Link from "@/lib/router";
@@ -69,7 +70,9 @@ export function CustomDashboardsSidebarGroup({
                   isActive={item.id === activeDashboardId}
                   tooltip={item.name}
                 >
-                  <Link href={hrefFor(item.id)}>
+                  <Link
+                    href={canvasDashboardNavigationHref(hrefFor(item.id), item)}
+                  >
                     <RiDashboardLine />
                     <span className="truncate">{item.name}</span>
                     {item.visibility === "team" ? (

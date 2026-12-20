@@ -1,8 +1,8 @@
 import type { TypedDataset } from "@/lib/analytics/dataset";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type {
-  DashboardCardV2,
   DashboardQueryV2,
+  PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { AppMessages } from "@/lib/i18n/messages";
 
@@ -41,7 +41,7 @@ export function canvasMeasureName(
 }
 
 /** The fixed query a dataset reads from, through any transforms over it. */
-function leadQuery(card: DashboardCardV2, datasetId: string) {
+function leadQuery(card: PrivateCanvasPreviewCard, datasetId: string) {
   const seen = new Set<string>();
   let id: string | undefined = datasetId;
   while (id !== undefined && !seen.has(id)) {
@@ -54,7 +54,7 @@ function leadQuery(card: DashboardCardV2, datasetId: string) {
 }
 
 /** A computed figure's own name, when the card gives one. */
-function formulaLabel(card: DashboardCardV2, datasetId: string) {
+function formulaLabel(card: PrivateCanvasPreviewCard, datasetId: string) {
   const transform = card.transforms.find((item) => item.id === datasetId);
   return transform?.kind === "formula"
     ? transform.params.outputs[0]?.label
@@ -66,7 +66,7 @@ function formulaLabel(card: DashboardCardV2, datasetId: string) {
  * named for the reader. An explore or spec card has no default.
  */
 export function canvasDefaultTitle(
-  card: DashboardCardV2,
+  card: PrivateCanvasPreviewCard,
   messages: AppMessages,
   datasets: readonly TypedDataset[] = [],
 ): string {
@@ -114,7 +114,7 @@ export function canvasDefaultTitle(
  * query's own label always wins.
  */
 export function canvasSeriesLabels(
-  card: DashboardCardV2,
+  card: PrivateCanvasPreviewCard,
   sourceLabel: ((source: DataSource) => string) | undefined,
   messages: AppMessages,
   datasets: readonly TypedDataset[] = [],

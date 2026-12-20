@@ -5,16 +5,30 @@ import {
   CANVAS_CARD_BATCH_LIMIT,
   CANVAS_CARD_BATCH_STREAM_TYPE,
   type CanvasCardBatchStreamLine,
+  canvasDashboardNavigationHref,
   canvasSavedCardBatchRequest,
   canvasSavedCardRequest,
   createCanvasCardBatchStreamDecoder,
   encodeCanvasCardBatchStreamLine,
   parseCanvasCardBatchIds,
+  requestsPrivateScopedCanvas,
 } from "@/lib/custom-dashboards/contract/canvas-http";
 import { parseCanvasCardSelection } from "@/lib/custom-dashboards/contract/resource-v2";
 import { previousComparisonWindow } from "@/lib/dashboard/comparison-query";
 
 describe("authorized Canvas comparison wire", () => {
+  it("links only metadata-marked private teams to the exact versioned page", () => {
+    const href = "/zh/app/team/dashboards/board?filter%5Bcountry%5D=CN";
+    expect(canvasDashboardNavigationHref(href, {})).toBe(href);
+    const scoped = canvasDashboardNavigationHref(href, {
+      privateScopedConfigVersion: 3,
+    });
+    expect(scoped).toBe(href + "&configVersion=3");
+    expect(requestsPrivateScopedCanvas(scoped.split("?")[1]!)).toBe(true);
+    expect(
+      requestsPrivateScopedCanvas("?configVersion=3&configVersion=2"),
+    ).toBe(false);
+  });
   it("accepts only bounded distinct saved-card IDs, with one canonical read selection", () => {
     const selection = {
       comparison: "off",

@@ -1,12 +1,40 @@
 import type { AnalyticsTimeRangeInputDto } from "@/lib/api-v1/contract/dto/analytics";
 import type { DashboardInterval } from "@/lib/dashboard/query-state";
 
-import type {
-  DashboardCardV2,
+import {
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  type PrivateCanvasPreviewCard,
 } from "./config-v2";
-import type { DashboardErrorCode } from "./resource";
+import type { DashboardErrorCode, DashboardSummary } from "./resource";
 import type { CanvasReferenceSelection } from "./resource-v2";
+
+const scopedVersion = String(PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION);
+
+/** Only the explicitly versioned team route may opt into the private reader. */
+export function requestsPrivateScopedCanvas(search: string | URLSearchParams) {
+  const params =
+    typeof search === "string" ? new URLSearchParams(search) : search;
+  return (
+    params.getAll("configVersion").length === 1 &&
+    params.get("configVersion") === scopedVersion
+  );
+}
+
+export function canvasDashboardNavigationHref(
+  href: string,
+  dashboard: Pick<DashboardSummary, "privateScopedConfigVersion">,
+): string {
+  if (
+    dashboard.privateScopedConfigVersion !==
+    PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION
+  )
+    return href;
+  const base = "https://dashboard.invalid";
+  const path = new URL(href, base);
+  if (path.origin !== base) return href;
+  path.searchParams.set("configVersion", scopedVersion);
+  return path.pathname + path.search + path.hash;
+}
 
 export const CANVAS_CARD_BATCH_LIMIT = 12;
 type CanvasReadVersion =
@@ -119,7 +147,7 @@ export interface CanvasCardSelection {
 }
 
 /** Keep presentational edits instantaneous while invalidating changes to actual Card Data work. */
-export function canvasCardReadIdentity(card: DashboardCardV2): string {
+export function canvasCardReadIdentity(card: PrivateCanvasPreviewCard): string {
   const visual = card.visualization;
   const preset = visual.mode === "preset" ? visual.presetId : undefined;
   return JSON.stringify([card.queries, card.transforms, preset === "text"]);
