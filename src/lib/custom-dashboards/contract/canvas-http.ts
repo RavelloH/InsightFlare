@@ -1,11 +1,16 @@
 import type { AnalyticsTimeRangeInputDto } from "@/lib/api-v1/contract/dto/analytics";
 import type { DashboardInterval } from "@/lib/dashboard/query-state";
 
-import type { DashboardCardV2 } from "./config-v2";
+import type {
+  DashboardCardV2,
+  PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+} from "./config-v2";
 import type { DashboardErrorCode } from "./resource";
 import type { CanvasReferenceSelection } from "./resource-v2";
 
 export const CANVAS_CARD_BATCH_LIMIT = 12;
+type CanvasReadVersion =
+  "2" | `${typeof PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION}`;
 
 export type CanvasCardBatchItem<T> =
   | { readonly cardId: string; readonly data: T }
@@ -89,7 +94,7 @@ export function createCanvasCardBatchStreamDecoder<T>() {
 
 export function parseCanvasCardBatchIds(
   params: URLSearchParams,
-  expectedVersion: "2" | "3" = "2",
+  expectedVersion: CanvasReadVersion = "2",
 ): string[] | null {
   const ids = params.getAll("cardId");
   return params.get("configVersion") === expectedVersion &&
@@ -124,9 +129,10 @@ export function canvasSavedCardRequest(
   dashboardId: string,
   cardId: string,
   selection: CanvasCardSelection,
+  configVersion: CanvasReadVersion = "2",
 ) {
   const params: Record<string, string> = {
-    configVersion: "2",
+    configVersion,
     view: "data",
     cardId,
   };
@@ -150,11 +156,13 @@ export function canvasSavedCardBatchRequest(
   dashboardId: string,
   cardIds: readonly [string, ...string[]],
   selection: CanvasCardSelection,
+  configVersion: CanvasReadVersion = "2",
 ) {
   const { path, params } = canvasSavedCardRequest(
     dashboardId,
     cardIds[0],
     selection,
+    configVersion,
   );
   const search = new URLSearchParams(params);
   search.set("view", "data-batch");

@@ -8,7 +8,10 @@ import {
   DashboardRequestError,
   deleteDashboard,
   getDashboard,
+  getPrivateScopedCanvasDashboard,
   listDashboards,
+  readPrivateScopedCanvasCard,
+  readPrivateScopedCanvasCardBatch,
   updateDashboard,
 } from "@/lib/custom-dashboards/client/api";
 import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
@@ -68,6 +71,52 @@ describe("dashboard client API", () => {
       ["/api/private/dashboards", "POST", "application/json"],
       ["/api/private/dashboards/d1", "PATCH", "application/json"],
       ["/api/private/dashboards/d1", "DELETE", null],
+    ]);
+  });
+
+  it("does not normalize V2 into scoped storage, retry as V2, or expose a denied response", async () => {
+    const portable = stubFetch(200, {
+      dashboard: { id: "old", configVersion: 2, config: { version: 2 } },
+    });
+    await expect(getPrivateScopedCanvasDashboard("old")).rejects.toMatchObject({
+      status: 502,
+      code: "request_failed",
+    });
+    expect(portable.mock.calls.map(([url]) => url)).toEqual([
+      "/api/private/dashboards/old?configVersion=3",
+    ]);
+    const denied = stubFetch(404, { error: { code: "dashboard_not_found" } });
+    await expect(
+      getPrivateScopedCanvasDashboard("private"),
+    ).rejects.toMatchObject({
+      status: 404,
+      code: "dashboard_not_found",
+    });
+    expect(denied).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a different card or a batch in a different order", async () => {
+    const single = stubFetch(200, { data: { cardId: "other" } });
+    await expect(
+      readPrivateScopedCanvasCard("owned", "requested", {}),
+    ).rejects.toMatchObject({ status: 502, code: "request_failed" });
+    expect(single.mock.calls.map(([url]) => url)).toEqual([
+      "/api/private/dashboards/owned?configVersion=3&view=data&cardId=requested",
+    ]);
+    const mismatch = stubFetch(200, {
+      cards: [
+        {
+          cardId: "second",
+          error: { status: 404, code: "dashboard_not_found" },
+        },
+        { cardId: "first", data: { cardId: "first" } },
+      ],
+    });
+    await expect(
+      readPrivateScopedCanvasCardBatch("owned", ["first", "second"], {}),
+    ).rejects.toMatchObject({ status: 502, code: "request_failed" });
+    expect(mismatch.mock.calls.map(([url]) => url)).toEqual([
+      "/api/private/dashboards/owned?configVersion=3&view=data-batch&cardId=first&cardId=second",
     ]);
   });
 

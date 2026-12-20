@@ -14,6 +14,7 @@ import type { DashboardConfigV2 } from "@/lib/custom-dashboards/contract/config-
 import {
   isDashboardConfigV2,
   migrateDashboardConfigV1,
+  PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type {
   CreateDashboardInput,
@@ -22,11 +23,13 @@ import type {
   DashboardResponse,
   UpdateDashboardInput,
 } from "@/lib/custom-dashboards/contract/resource";
-import type {
-  CanvasDashboardDetail,
-  createCanvasDashboardInputSchema,
-  DashboardTransportDetail,
-  updateCanvasDashboardInputSchema,
+import {
+  type CanvasDashboardDetail,
+  type createCanvasDashboardInputSchema,
+  type DashboardTransportDetail,
+  type PrivateScopedCanvasDashboardResponse,
+  privateScopedCanvasDashboardResponseSchema,
+  type updateCanvasDashboardInputSchema,
 } from "@/lib/custom-dashboards/contract/resource-v2";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
@@ -311,6 +314,78 @@ export async function readCanvasCard(
 }
 
 type CanvasBatchItem = CanvasCardBatchItem<CanvasCardRead>;
+
+const privateScopedVersion =
+  `${PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION}` as const;
+
+/** Opt-in private reads only. Deliberately bypass the V2 editor's normalizer,
+ * persisted query keys and SSR/deferred transport. */
+export async function getPrivateScopedCanvasDashboard(
+  id: string,
+  signal?: AbortSignal,
+): Promise<PrivateScopedCanvasDashboardResponse> {
+  const response = await request<unknown>(
+    `${BASE}/${encodeURIComponent(id)}?configVersion=${privateScopedVersion}`,
+    { signal },
+  );
+  const parsed = privateScopedCanvasDashboardResponseSchema.safeParse(response);
+  if (!parsed.success || parsed.data.dashboard.id !== id)
+    throw new DashboardRequestError(502, "request_failed");
+  return parsed.data;
+}
+
+export async function readPrivateScopedCanvasCard(
+  dashboardId: string,
+  cardId: string,
+  selection: CanvasCardSelection,
+  signal?: AbortSignal,
+): Promise<CanvasCardRead> {
+  const { path, params } = canvasSavedCardRequest(
+    dashboardId,
+    cardId,
+    selection,
+    privateScopedVersion,
+  );
+  const response = await request<{ data?: CanvasCardRead } | null>(
+    `${path}?${new URLSearchParams(params)}`,
+    { signal },
+  );
+  if (response?.data?.cardId !== cardId)
+    throw new DashboardRequestError(502, "request_failed");
+  return response.data;
+}
+
+export async function readPrivateScopedCanvasCardBatch(
+  dashboardId: string,
+  cardIds: readonly [string, ...string[]],
+  selection: CanvasCardSelection,
+  signal?: AbortSignal,
+): Promise<readonly CanvasBatchItem[]> {
+  const path = canvasSavedCardBatchRequest(
+    dashboardId,
+    cardIds,
+    selection,
+    privateScopedVersion,
+  );
+  const response = await request<{ cards?: CanvasBatchItem[] } | null>(path, {
+    signal,
+    headers: { accept: "application/json" },
+  });
+  const cards = response?.cards;
+  if (
+    !Array.isArray(cards) ||
+    cards.length !== cardIds.length ||
+    cards.some((item, index) => {
+      const id = cardIds[index];
+      return (
+        item?.cardId !== id ||
+        ("data" in item ? item.data?.cardId !== id : !item.error?.code)
+      );
+    })
+  )
+    throw new DashboardRequestError(502, "request_failed");
+  return cards;
+}
 
 /** Reads the NDJSON batch representation, reporting each item as it arrives.
  * A response without a terminal line, or with a malformed line, is a failed

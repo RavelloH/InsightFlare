@@ -9,7 +9,9 @@ import {
   dashboardConfigInputSchema,
   type DashboardConfigV2,
   dashboardConfigV2Schema,
+  PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
   privateCanvasPreviewCardSchema,
+  privateScopedDashboardConfigSchema,
 } from "./config-v2";
 import {
   createDashboardInputSchema,
@@ -40,6 +42,34 @@ export type CanvasDashboardDetail = Omit<
   storedConfigVersion: 1 | 2;
 };
 export type DashboardTransportDetail = DashboardDetail | CanvasDashboardDetail;
+
+/** Only the explicitly versioned private GET returns this shape. Keeping it
+ * out of the portable detail union prevents an old editor from relabeling a
+ * scoped definition as V2 when it reloads. */
+export const privateScopedCanvasDashboardResponseSchema = z.object({
+  dashboard: z.strictObject({
+    id: z.string().min(1).max(120),
+    teamId: z.string().min(1).max(120),
+    visibility: z.literal("private"),
+    name: z.string(),
+    description: z.string(),
+    icon: z.string(),
+    ownerUserId: z.string().min(1),
+    ownerName: z.string(),
+    isOwner: z.literal(true),
+    canEdit: z.literal(false),
+    canDelete: z.literal(false),
+    revision: z.number().int().min(1),
+    createdAt: z.number().int(),
+    updatedAt: z.number().int(),
+    configVersion: z.literal(PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION),
+    storedConfigVersion: z.literal(PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION),
+    config: privateScopedDashboardConfigSchema,
+  }),
+});
+export type PrivateScopedCanvasDashboardResponse = z.output<
+  typeof privateScopedCanvasDashboardResponseSchema
+>;
 
 export const canvasReferenceSelectionSchema = z
   .strictObject({

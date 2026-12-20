@@ -1,9 +1,14 @@
 import type { DatabaseSync } from "node:sqlite";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { dispatchApiV1CoreRoute } from "@/lib/api-v1/application/core-dispatcher";
+import {
+  getPrivateScopedCanvasDashboard,
+  readPrivateScopedCanvasCard,
+  readPrivateScopedCanvasCardBatch,
+} from "@/lib/custom-dashboards/client/api";
 import {
   DASHBOARD_CONFIG_VERSION,
   dashboardConfigSchema,
@@ -284,22 +289,23 @@ describe("dashboard resource API", () => {
         canDelete: false,
       },
     });
+    const selection = {
+      timeRange: {
+        kind: "absolute",
+        from: new Date(now - 10000).toISOString(),
+        to: new Date(now).toISOString(),
+        timeZone: "UTC",
+      },
+      reference: { mode: "previous", filterDsl: 'page.path eq "/match"' },
+    } as const;
     const query =
       "?" +
       new URLSearchParams({
         configVersion: "3",
         view: "data",
         cardId: "read-only-card",
-        timeRange: JSON.stringify({
-          kind: "absolute",
-          from: new Date(now - 10000).toISOString(),
-          to: new Date(now).toISOString(),
-          timeZone: "UTC",
-        }),
-        reference: JSON.stringify({
-          mode: "previous",
-          filterDsl: 'page.path eq "/match"',
-        }),
+        timeRange: JSON.stringify(selection.timeRange),
+        reference: JSON.stringify(selection.reference),
       });
     const countFacts = () =>
       trace.preparedSql.filter((sql) => factStatement.test(sql)).length;
@@ -402,6 +408,66 @@ describe("dashboard resource API", () => {
     const foreign = await get(query, "owner");
     expect(foreign.status).toBe(404);
     expect(JSON.stringify(await foreign.json())).not.toContain("site-a2");
+
+    // Wire the actual browser request adapter to the real private backend;
+    // responses still come from the migrated SQLite database in this test.
+    const transport = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (path, init) =>
+        handleDashboards(
+          new Request(new URL(String(path), "https://app.test"), init),
+          instrumented,
+          { dashboardId: id, session: session("member") },
+        ),
+      );
+    try {
+      await expect(getPrivateScopedCanvasDashboard(id)).resolves.toEqual({
+        dashboard: expect.objectContaining({
+          configVersion: 3,
+          storedConfigVersion: 3,
+          config,
+          canEdit: false,
+        }),
+      });
+      await expect(
+        readPrivateScopedCanvasCard(id, "read-only-card", selection),
+      ).resolves.toMatchObject({
+        status: "ok",
+        queries: [{ status: "ok", current: values(2), reference: values(1) }],
+      });
+      await expect(
+        readPrivateScopedCanvasCardBatch(
+          id,
+          ["same-query-card", "does-not-exist", "read-only-card"],
+          selection,
+        ),
+      ).resolves.toEqual([
+        expect.objectContaining({
+          cardId: "same-query-card",
+          data: expect.anything(),
+        }),
+        {
+          cardId: "does-not-exist",
+          error: { status: 404, code: "dashboard_not_found" },
+        },
+        expect.objectContaining({
+          cardId: "read-only-card",
+          data: expect.anything(),
+        }),
+      ]);
+      expect(transport.mock.calls).toHaveLength(3);
+      for (const [path, init] of transport.mock.calls) {
+        expect(
+          new URL(String(path), "https://app.test").searchParams.getAll(
+            "configVersion",
+          ),
+        ).toEqual(["3"]);
+        expect(init?.method ?? "GET").toBe("GET");
+        expect(init?.cache).toBe("no-store");
+      }
+    } finally {
+      transport.mockRestore();
+    }
 
     database
       .prepare(
