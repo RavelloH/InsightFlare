@@ -22,6 +22,7 @@ import {
   type EdgeSessionClaims,
   requireSession,
 } from "@/lib/edge/auth/session-auth";
+import type * as SettingsStoreModule from "@/lib/edge/sites/settings-store";
 import {
   deleteSiteScriptSettings,
   readSiteScriptSettings,
@@ -61,7 +62,8 @@ vi.mock("@/lib/edge/auth/session-auth", async (importOriginal) => ({
   ...(await importOriginal<typeof SessionAuthModule>()),
   requireSession: vi.fn(),
 }));
-vi.mock("@/lib/edge/sites/settings-store", () => ({
+vi.mock("@/lib/edge/sites/settings-store", async (importOriginal) => ({
+  ...(await importOriginal<typeof SettingsStoreModule>()),
   deleteSiteScriptSettings: vi.fn(),
   readSiteTrackingConfig: vi.fn(),
   readSiteScriptSettings: vi.fn(),
