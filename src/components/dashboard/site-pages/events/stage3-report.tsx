@@ -19,6 +19,23 @@ import type { FilterDocument } from "@/lib/filter-contract";
 import type { AppMessages } from "@/lib/i18n/messages";
 type Input = { siteId: string; window: TimeWindow; filters: FilterDocument };
 type Labels = AppMessages["events"]["stage3Reports"];
+
+/** Keep the selection exhaustive and the translated report groups explicit. */
+export function selectStage3ReportLabels(
+  labels: Labels,
+  kind: Stage3ReportKind,
+) {
+  switch (kind) {
+    case "pwa":
+      return labels.pwa;
+    case "print":
+      return labels.print;
+    case "network":
+      return labels.network;
+    case "files":
+      return labels.files;
+  }
+}
 type Shape = {
   key: string;
   path: string;
@@ -166,7 +183,7 @@ export function Stage3Report({
   locale,
   ...input
 }: Input & { kind: Stage3ReportKind; labels: Labels; locale: string }) {
-  const panel = labels[kind];
+  const panel = selectStage3ReportLabels(labels, kind);
   const q = useQuery({
     queryKey: [
       "stage3-observations",

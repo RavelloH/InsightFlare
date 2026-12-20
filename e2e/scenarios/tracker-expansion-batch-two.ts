@@ -363,6 +363,22 @@ export function registerTrackerExpansionBatchTwo(x: E2eContext) {
         exact: true,
       });
       const formKey = "system:#form_field";
+      const verifyAndCloseReport = async (key: string, metric: string) => {
+        await expect
+          .poll(() => new URL(page.url()).searchParams.get("detail"))
+          .toBe(key);
+        await expect(
+          page.getByText(metric, { exact: true }).first(),
+        ).toBeVisible();
+        await page
+          .getByRole("button", { name: "Back to Events", exact: true })
+          .click();
+        await expect
+          .poll(() => new URL(page.url()).searchParams.get("detail"))
+          .toBeNull();
+        // This real control is disabled until Events hydration completes.
+        await expect(linkActivityButton).toBeEnabled();
+      };
       const verifyReport = async (
         key: string,
         label: string,
@@ -383,26 +399,13 @@ export function registerTrackerExpansionBatchTwo(x: E2eContext) {
           open(),
         ]);
         expect(response.status(), label + " private report").toBe(200);
-        await expect
-          .poll(() => new URL(page.url()).searchParams.get("detail"))
-          .toBe(key);
-        await expect(
-          page.getByText(metric, { exact: true }).first(),
-        ).toBeVisible();
         if (key === formKey) {
           const report = (await response.json()) as {
             formFieldReport?: { observed: number };
           };
           expect(report.formFieldReport?.observed).toBe(1);
         }
-        await page
-          .getByRole("button", { name: "Back to Events", exact: true })
-          .click();
-        await expect
-          .poll(() => new URL(page.url()).searchParams.get("detail"))
-          .toBeNull();
-        // This real control is disabled until Events hydration completes.
-        await expect(linkActivityButton).toBeEnabled();
+        await verifyAndCloseReport(key, metric);
       };
 
       // Check a real direct link (including close without a history entry),
@@ -421,7 +424,15 @@ export function registerTrackerExpansionBatchTwo(x: E2eContext) {
           "href",
           new RegExp("detail=" + key.replace("#", "%23")),
         );
-        await verifyReport(key, label, metric, () => link.click());
+        if (key === formKey) {
+          // The cold link above already verified this exact private HTTP
+          // payload. A warm re-open uses React Query's successful cache; it
+          // must show the same typed report without requiring another fetch.
+          await link.click();
+          await verifyAndCloseReport(key, metric);
+        } else {
+          await verifyReport(key, label, metric, () => link.click());
+        }
       }
       await linkActivityButton.click();
       await expect(

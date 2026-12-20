@@ -93,18 +93,33 @@ it("keeps typed selectors, units, unknowns and privacy in all four private panel
   try {
     await act(async () => draw("pwa"));
     await wait();
+    expect(host.textContent).toContain(labels.pwa.title);
+    expect(host.textContent).toContain(labels.pwa.note);
+    for (const label of labels.pwa.fields)
+      expect(host.textContent).toContain(label);
     expect(host.textContent).toContain(labels.values.app_confirmed);
     expect(host.textContent).toContain(labels.values.accepted);
     await act(async () => draw("print"));
     await wait();
     expect(host.textContent).toContain(labels.values.dialog_closed);
+    expect(host.textContent).toContain(labels.print.title);
     expect(host.textContent).toContain(labels.print.note);
+    for (const label of labels.print.fields)
+      expect(host.textContent).toContain(label);
     await act(async () => draw("network"));
     await wait();
+    expect(host.textContent).toContain(labels.network.title);
+    expect(host.textContent).toContain(labels.network.note);
+    for (const label of labels.network.fields)
+      expect(host.textContent).toContain(label);
     expect(host.textContent).toContain("0 ms");
     expect(host.textContent).toContain(labels.values["false"]);
     await act(async () => draw("files"));
     await wait();
+    expect(host.textContent).toContain(labels.files.title);
+    expect(host.textContent).toContain(labels.files.note);
+    for (const label of labels.files.fields)
+      expect(host.textContent).toContain(label);
     expect(host.textContent).toContain("100");
     expect(host.textContent).toContain("resume");
     expect(host.textContent).not.toContain("name@example.com");

@@ -25,7 +25,10 @@ import { ObservationReport } from "@/components/dashboard/site-pages/events/obse
 import { OutboundBreakdown } from "@/components/dashboard/site-pages/events/outbound-breakdown";
 import { EventPageHeader } from "@/components/dashboard/site-pages/events/page-header";
 import { EventRecordsSection } from "@/components/dashboard/site-pages/events/records-section";
-import { Stage3Report } from "@/components/dashboard/site-pages/events/stage3-report";
+import {
+  selectStage3ReportLabels,
+  Stage3Report,
+} from "@/components/dashboard/site-pages/events/stage3-report";
 import { parseOverviewCardFilters } from "@/components/dashboard/site-pages/overview/overview-filter-model";
 import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview/pages-section";
 import {
@@ -573,7 +576,7 @@ export const EventTypeDetailClientPage = memo(
         <div className="mx-auto w-full max-w-[1400px] space-y-6 p-4 md:p-6">
           <EventPageHeader
             messages={messages}
-            title={labels.stage3Reports[stage3].title}
+            title={selectStage3ReportLabels(labels.stage3Reports, stage3).title}
             subtitle={messages.events.typeDetailSubtitle}
             backHref={eventsPath}
             backLabel={messages.events.backToEvents}
