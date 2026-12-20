@@ -3,6 +3,12 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { DetailModal } from "@insightflare/product-ui/detail-drawer";
 import { Button } from "@insightflare/ui/button";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
+import {
+  ResponsiveDropdownMenu,
+  ResponsiveDropdownMenuContent,
+  ResponsiveDropdownMenuItem,
+  ResponsiveDropdownMenuTrigger,
+} from "@insightflare/ui/responsive-dropdown-menu";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
@@ -46,6 +52,10 @@ import type {
   EventsSummaryData,
   EventsTrendData,
 } from "@/lib/dashboard-api/client/edge";
+import {
+  ELEMENT_CLICK_KEY,
+  ELEMENT_IMPRESSION_KEY,
+} from "@/lib/edge/analytics/contract/element-observation-report";
 import {
   NOT_FOUND_EVENT_KEY,
   OUTBOUND_EVENT_KEY,
@@ -454,8 +464,32 @@ export function EventsClientPage({
               size="sm"
               onClick={() => openEventType(OUTBOUND_EVENT_KEY)}
             >
-              {messages.events.outbound.title}
+              {labels.outbound.title}
             </Button>
+            {!siteId.startsWith("public:") && (
+              <ResponsiveDropdownMenu modal={false}>
+                <ResponsiveDropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm">
+                    {labels.elementObservations.report}
+                  </Button>
+                </ResponsiveDropdownMenuTrigger>
+                <ResponsiveDropdownMenuContent
+                  title={labels.elementObservations.report}
+                  align="end"
+                >
+                  <ResponsiveDropdownMenuItem
+                    onSelect={() => openEventType(ELEMENT_CLICK_KEY)}
+                  >
+                    {labels.elementObservations.clickTitle}
+                  </ResponsiveDropdownMenuItem>
+                  <ResponsiveDropdownMenuItem
+                    onSelect={() => openEventType(ELEMENT_IMPRESSION_KEY)}
+                  >
+                    {labels.elementObservations.impressionTitle}
+                  </ResponsiveDropdownMenuItem>
+                </ResponsiveDropdownMenuContent>
+              </ResponsiveDropdownMenu>
+            )}
           </div>
         }
       />

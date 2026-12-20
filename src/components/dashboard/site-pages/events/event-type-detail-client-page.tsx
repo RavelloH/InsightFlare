@@ -15,6 +15,7 @@ import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/ann
 import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import { JourneyDetailStateSwitch } from "@/components/dashboard/journeys/journey-detail-state";
 import { useDashboardTimeWindow } from "@/components/dashboard/site-pages/common/use-dashboard-query";
+import { ElementObservationBreakdowns } from "@/components/dashboard/site-pages/events/element-observation-breakdown";
 import { EventFieldsCard } from "@/components/dashboard/site-pages/events/fields-card";
 import { createEventMetricItems } from "@/components/dashboard/site-pages/events/metrics-components";
 import { NotFoundReport } from "@/components/dashboard/site-pages/events/not-found-report";
@@ -33,6 +34,10 @@ import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-quer
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { EventTypeDetailData } from "@/lib/dashboard-api/client/edge";
+import {
+  ELEMENT_CLICK_KEY,
+  isElementObservationKey,
+} from "@/lib/edge/analytics/contract/element-observation-report";
 import {
   eventTargetFromKey,
   eventTargetKey,
@@ -379,6 +384,7 @@ export const EventTypeDetailClientPage = memo(
     );
     const isOutbound = selectedEventKey === OUTBOUND_EVENT_KEY;
     const isNotFound = selectedEventKey === NOT_FOUND_EVENT_KEY;
+    const isElementObservation = isElementObservationKey(selectedEventKey);
     const comparisonDetail = data?.comparison;
     const comparisonLabel = comparisonLabelForEventDetail(
       messages,
@@ -551,12 +557,18 @@ export const EventTypeDetailClientPage = memo(
               ? labels.outbound.title
               : isNotFound
                 ? labels.notFound.title
-                : detail.eventName || eventName
+                : isElementObservation
+                  ? selectedEventKey === ELEMENT_CLICK_KEY
+                    ? labels.elementObservations.clickTitle
+                    : labels.elementObservations.impressionTitle
+                  : detail.eventName || eventName
           }
           subtitle={
             isOutbound
               ? labels.outbound.subtitle
-              : messages.events.typeDetailSubtitle
+              : isElementObservation
+                ? labels.elementObservations.subtitle
+                : messages.events.typeDetailSubtitle
           }
           backHref={eventsPath}
           backLabel={messages.events.backToEvents}
@@ -678,7 +690,20 @@ export const EventTypeDetailClientPage = memo(
             </>
           ) : null}
 
-          {!isNotFound ? (
+          {isElementObservation && (
+            <ElementObservationBreakdowns
+              siteId={siteId}
+              eventKey={selectedEventKey}
+              window={requestWindow}
+              filters={requestFilters}
+              labels={labels}
+              comparison={comparisonQuery}
+              currentLabel={messages.dashboardHeader.compareCurrentPeriod}
+              comparisonLabel={comparisonLabel}
+            />
+          )}
+
+          {!isElementObservation && !isNotFound ? (
             <OverviewPagesSection
               key={requestKey}
               locale={locale}
@@ -704,16 +729,18 @@ export const EventTypeDetailClientPage = memo(
             loading={loading}
           />
 
-          <EventRecordsSection
-            locale={locale}
-            messages={messages}
-            labels={labels}
-            siteId={siteId}
-            pathname={eventsPath}
-            window={requestWindow}
-            filters={requestFilters}
-            eventName={eventName}
-          />
+          {!isElementObservation && (
+            <EventRecordsSection
+              locale={locale}
+              messages={messages}
+              labels={labels}
+              siteId={siteId}
+              pathname={eventsPath}
+              window={requestWindow}
+              filters={requestFilters}
+              eventName={eventName}
+            />
+          )}
         </div>
       </div>
     );

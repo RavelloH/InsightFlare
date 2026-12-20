@@ -275,6 +275,8 @@ export interface CanonicalEventField {
 }
 
 export interface CanonicalEventFieldValue {
+  readonly identifiableVisitors?: number;
+  readonly eventsWithoutVisitor?: number;
   readonly value: string | number | boolean | null;
   readonly events: number;
   readonly occurrences: number;

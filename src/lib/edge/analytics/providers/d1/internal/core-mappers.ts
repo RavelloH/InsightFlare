@@ -238,6 +238,12 @@ export function mapEventFieldValue(row: EventFieldValueRow) {
   }
   return {
     value,
+    ...(row.identifiableVisitors === undefined
+      ? {}
+      : { identifiableVisitors: Number(row.identifiableVisitors) }),
+    ...(row.eventsWithoutVisitor === undefined
+      ? {}
+      : { eventsWithoutVisitor: Number(row.eventsWithoutVisitor) }),
     events: Number(row.events ?? 0),
     occurrences: Number(row.occurrences ?? 0),
     firstSeenAt: Number(row.firstSeenAt ?? 0),

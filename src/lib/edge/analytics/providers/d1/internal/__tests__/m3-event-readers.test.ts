@@ -5,8 +5,16 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
-import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
-import { mapEventRecord } from "@/lib/edge/analytics/providers/d1/internal/core-mappers";
+import {
+  attachScopedFilterMetadata,
+  createQueryTime,
+  createScopedFilterPlan,
+  EMPTY_FILTER_DOCUMENT,
+} from "@/lib/edge/analytics/contract";
+import {
+  mapEventFieldValue,
+  mapEventRecord,
+} from "@/lib/edge/analytics/providers/d1/internal/core-mappers";
 import {
   queryEventFieldsFromD1,
   queryEventFieldValuesPageFromD1,
@@ -182,6 +190,173 @@ describe("M3 event readers", () => {
       country: "DE",
     });
     expect(page.rows[3]).toMatchObject({ pathname: "", country: null });
+  });
+
+  it("ranks element observations by exact system key, filtered range, and visitor coverage", async () => {
+    expect(
+      db
+        .prepare(
+          "SELECT id, site_pk, name FROM event_names WHERE id IN (-104, -105) ORDER BY id DESC",
+        )
+        .all(),
+    ).toEqual([
+      { id: -104, site_pk: null, name: "#element_click" },
+      { id: -105, site_pk: null, name: "#element_impression" },
+    ]);
+    const historical = db
+      .prepare(
+        "INSERT INTO event_names(site_pk,name) VALUES (7,'#element_click') RETURNING id",
+      )
+      .get() as { id: number };
+    const facts = [
+      { eventId: "click-1", visitId: "v1" },
+      { eventId: "click-2", visitId: "v1" },
+      { eventId: "click-no-id" },
+      {
+        eventId: "click-second-key",
+        visitId: "v1",
+        properties: { elementKey: "secondary", group: "pricing" },
+      },
+      { eventId: "click-ungrouped", properties: { elementKey: "ungrouped" } },
+      { eventId: "click-outside", occurredAt: WINDOW.endExclusiveMs },
+      { eventId: "foreign", sitePk: 8 },
+      { eventId: "ordinary", eventNameId: historical.id },
+      { eventId: "impression", eventNameId: -105 },
+    ];
+    for (const f of facts)
+      insertFixtureEvent(db, {
+        sitePk: 7,
+        eventNameId: -104,
+        occurredAt: 6000,
+        properties: { elementKey: "primary", group: "pricing" },
+        ...f,
+      });
+    const get = (
+      field: string,
+      filter = "",
+      target: Parameters<typeof queryEventFieldValuesPageFromD1>[4] = {
+        system: true,
+        name: "#element_click",
+      },
+      limit = 10,
+      search?: string,
+    ) =>
+      queryEventFieldValuesPageFromD1(
+        env,
+        SITE,
+        WINDOW,
+        filter
+          ? parseFilterDsl(filter, analyticsFilterRegistry)
+          : EMPTY_FILTER_DOCUMENT,
+        target,
+        field,
+        "string",
+        limit,
+        search,
+      ).then((r) => ({ ...r, items: r.items.map(mapEventFieldValue) }));
+    expect((await get("/elementKey")).items).toMatchObject([
+      {
+        value: "primary",
+        events: 3,
+        identifiableVisitors: 1,
+        eventsWithoutVisitor: 1,
+      },
+      {
+        value: "secondary",
+        events: 1,
+        identifiableVisitors: 1,
+        eventsWithoutVisitor: 0,
+      },
+      {
+        value: "ungrouped",
+        events: 1,
+        identifiableVisitors: 0,
+        eventsWithoutVisitor: 1,
+      },
+    ]);
+    expect((await get("/group")).items).toMatchObject([
+      {
+        value: "pricing",
+        events: 4,
+        identifiableVisitors: 1,
+        eventsWithoutVisitor: 1,
+      },
+    ]);
+    expect(
+      (await get("/group", 'event.payload("/elementKey") eq "secondary"'))
+        .items,
+    ).toMatchObject([
+      {
+        value: "pricing",
+        events: 1,
+        identifiableVisitors: 1,
+        eventsWithoutVisitor: 0,
+      },
+    ]);
+    expect(
+      (await get("/elementKey", 'event.key eq "system:#element_impression"'))
+        .items,
+    ).toEqual([]);
+    expect(
+      (
+        await get("/elementKey", "", {
+          system: true,
+          name: "#element_impression",
+        })
+      ).items,
+    ).toMatchObject([
+      {
+        value: "primary",
+        events: 1,
+        identifiableVisitors: 0,
+        eventsWithoutVisitor: 1,
+      },
+    ]);
+    const filter = parseFilterDsl(
+      'event.payload("/elementKey") eq "secondary"',
+      analyticsFilterRegistry,
+    );
+    const plan = createScopedFilterPlan("event-field-values", filter, "event");
+    if (!plan) throw Error("Missing event scope plan");
+    const scoped = attachScopedFilterMetadata(filter, {
+      requestedScope: "event",
+      resolvedScope: plan.scope,
+      plan,
+      siteIds: [SITE],
+      time: createQueryTime(
+        WINDOW.startMs,
+        WINDOW.endExclusiveMs,
+        "UTC",
+        WINDOW.nowMs,
+      ),
+    });
+    const result = await queryEventFieldValuesPageFromD1(
+      env,
+      SITE,
+      WINDOW,
+      scoped,
+      { system: true, name: "#element_click" },
+      "/group",
+      "string",
+      10,
+    );
+    expect(result.items).toMatchObject([
+      {
+        stringValue: "pricing",
+        events: 1,
+        identifiableVisitors: 1,
+        eventsWithoutVisitor: 0,
+      },
+    ]);
+    const raw = await get("/elementKey", "", "#element_click");
+    expect(raw.items[0]).toMatchObject({ value: "primary", events: 1 });
+    expect(raw.items[0]).not.toHaveProperty("identifiableVisitors");
+    expect(
+      (await get("/elementKey", "", undefined, 1)).pagination.hasMore,
+    ).toBe(true);
+    expect(
+      (await get("/elementKey", "", undefined, 10, "second")).items,
+    ).toMatchObject([{ value: "secondary", events: 1 }]);
   });
 
   it("keeps historical ordinary filters and destination data separate from the system event", async () => {

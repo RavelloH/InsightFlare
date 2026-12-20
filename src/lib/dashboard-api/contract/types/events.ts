@@ -174,6 +174,9 @@ export interface EventField {
 }
 
 export interface EventFieldValueStat {
+  /** Present only for the registered element key/group rankings. */
+  identifiableVisitors?: number;
+  eventsWithoutVisitor?: number;
   value: string | number | boolean | null;
   events: number;
   occurrences: number;

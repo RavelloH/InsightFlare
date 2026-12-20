@@ -43,6 +43,7 @@ import type {
   JourneyEventDetailData,
   OverviewTabData,
 } from "@/lib/dashboard-api/client/edge";
+import { isElementObservationKey } from "@/lib/edge/analytics/contract/element-observation-report";
 import {
   NOT_FOUND_EVENT_KEY,
   OUTBOUND_EVENT_KEY,
@@ -190,7 +191,9 @@ export async function fetchEventsTrend(
 // Only explicitly supported system reports use typed keys here; ordinary names
 // retain their legacy treatment even when they contain a colon.
 function eventSelectorParams(eventName: string): Record<string, string> {
-  return eventName === OUTBOUND_EVENT_KEY || eventName === NOT_FOUND_EVENT_KEY
+  return eventName === OUTBOUND_EVENT_KEY ||
+    eventName === NOT_FOUND_EVENT_KEY ||
+    isElementObservationKey(eventName)
     ? { eventKey: eventName }
     : { eventName };
 }
