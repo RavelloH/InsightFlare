@@ -38,8 +38,6 @@ export interface SiteSettingsConfig extends Omit<
   blockingRules?: SiteSettingsJsonValue;
   /** Server-only exact aliases; never included in script settings. */
   ingestPathRules?: SiteSettingsJsonValue;
-  /** Explicit opt-in URL field projection for v7 collection. */
-  urlParameterPolicy?: SiteSettingsJsonValue;
   /** Explicit owner opt-in to the precompiled page URL hook. */
   pageUrlHookEnabled?: boolean;
   /** Bounded ordinary-event projection used only by trusted /submit. */
@@ -300,12 +298,6 @@ export function normalizeSiteTrackingConfig(
       : {}),
     ...(source.ingestPathRules !== undefined
       ? { ingestPathRules: source.ingestPathRules as SiteSettingsJsonValue }
-      : {}),
-    ...(source.urlParameterPolicy !== undefined
-      ? {
-          urlParameterPolicy:
-            source.urlParameterPolicy as SiteSettingsJsonValue,
-        }
       : {}),
     ...(typeof source.pageUrlHookEnabled === "boolean"
       ? { pageUrlHookEnabled: source.pageUrlHookEnabled }

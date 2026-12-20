@@ -443,77 +443,43 @@ describe("edge site settings store", () => {
     );
   });
 
-  it("persists an explicit URL policy and rejects incompatible blocking edits in either order", async () => {
-    const site = "url-policy-site";
-    const data = new Map([
-      [site, JSON.stringify({ siteDomain: "example.com" })],
-    ]);
-    const put = vi.fn(async (key: string, value: string) => {
-      data.set(key, value);
+  it("rejects unready URL parameter policy without changing the active blocking rules", async () => {
+    const initial = JSON.stringify({
+      siteDomain: "example.com",
+      blockingRules: [
+        { version: 2, data: { queryParameters: ["internal-key"] } },
+      ],
     });
-    const env = envWithKv({
-      get: vi.fn(async (key: string) => data.get(key) ?? null),
-      put,
-    });
-    const urlParameterPolicy = {
-      query: { mode: "allow", keep: ["utm_source"], redact: ["note"] },
+    const kv = {
+      get: vi.fn().mockResolvedValue(initial),
+      put: vi.fn().mockResolvedValue(undefined),
     };
-    expect(
-      await upsertSiteTrackingConfig(env, site, {
-        settings: { urlParameterPolicy },
-        blockingPatch: { paths: ["/private"] },
-      }),
-    ).toMatchObject({ urlParameterPolicy });
-    expect(await readSiteTrackingConfig(env, site)).toMatchObject({
-      urlParameterPolicy,
-    });
-    expect(await readSiteScriptSettings(env, site)).not.toHaveProperty(
-      "urlParameterPolicy",
-    );
-    await upsertSiteTrackingConfig(env, site, {
-      settings: { trackHash: false },
-    });
-    expect(await readSiteTrackingConfig(env, site)).toMatchObject({
-      urlParameterPolicy,
-    });
-    for (const blockingPatch of [
-      { queryParameters: ["utm_*"] },
-      { referrers: ["partner.example.com"] },
-    ]) {
-      const policyStored = data.get(site);
-      await expect(
-        upsertSiteTrackingConfig(env, site, { blockingPatch }),
-      ).rejects.toThrow(/conflicts with query or referrer/);
-      expect(data.get(site)).toBe(policyStored);
-
-      await upsertSiteTrackingConfig(env, site, {
-        settings: { urlParameterPolicy: false },
-        blockingPatch,
-      });
-      const rulesStored = data.get(site);
-      await expect(
-        upsertSiteTrackingConfig(env, site, {
-          settings: { urlParameterPolicy },
-        }),
-      ).rejects.toThrow(/conflicts with query or referrer/);
-      expect(data.get(site)).toBe(rulesStored);
-      await upsertSiteTrackingConfig(env, site, {
-        settings: { urlParameterPolicy },
-        blockingPatch: { queryParameters: [], referrers: [] },
-      });
-    }
+    const env = envWithKv(kv);
+    const projection = {
+      query: { mode: "allow", keep: ["utm_source"], redact: [] },
+    };
     await expect(
-      upsertSiteTrackingConfig(env, site, {
-        settings: {
-          urlParameterPolicy: {
-            query: { mode: "allow", keep: ["x"], redact: ["x"] },
-          },
-        },
+      upsertSiteTrackingConfig(env, "site-1", {
+        settings: { urlParameterPolicy: projection },
       }),
-    ).rejects.toThrow(/^Invalid URL parameter policy$/);
-    expect(await readSiteTrackingConfig(env, site)).toMatchObject({
-      urlParameterPolicy,
+    ).rejects.toThrow(
+      /^URL parameter filtering is not available for live collection$/,
+    );
+    expect(kv.put).not.toHaveBeenCalled();
+    const allowed = await upsertSiteTrackingConfig(env, "site-1", {
+      settings: { urlParameterPolicy: false },
+      blockingPatch: { referrers: ["partner.example.com"] },
     });
+    expect(allowed).not.toHaveProperty("urlParameterPolicy");
+    expect(allowed.blockingRules).toEqual([
+      {
+        version: 2,
+        data: {
+          queryParameters: ["internal-key"],
+          referrers: ["partner.example.com"],
+        },
+      },
+    ]);
   });
 
   it("stores blocking field patches in one canonical v2 layer", async () => {

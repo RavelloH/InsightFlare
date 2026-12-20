@@ -1,7 +1,6 @@
 import { applyBlockingRulesPatch, parseBlockingRules } from "@/lib/blocking";
 import { assertIngestPathRules } from "@/lib/edge/ingest/processing/path-rules";
 import type { Env } from "@/lib/edge/types";
-import { prepareUrlParameterPolicy } from "@/lib/ingest-path-rules";
 import { compileOrdinaryEventRules } from "@/lib/ordinary-event-rules";
 import {
   assertExpectedVersion,
@@ -21,6 +20,12 @@ export class ConflictingBridgeMappingsError extends Error {
     super(
       "Data Layer and Commerce mappings must use distinct sources and destinations",
     );
+  }
+}
+
+export class UrlParameterPolicyUnavailableError extends Error {
+  constructor() {
+    super("URL parameter filtering is not available for live collection");
   }
 }
 
@@ -130,9 +135,6 @@ function serializeSiteTrackingConfig(
   if (settings.ingestPathRules !== undefined) {
     payload.ingestPathRules = settings.ingestPathRules;
   }
-  if (settings.urlParameterPolicy !== undefined) {
-    payload.urlParameterPolicy = settings.urlParameterPolicy;
-  }
   if (settings.trackerFeatures !== undefined) {
     payload.trackerFeatures = settings.trackerFeatures;
   }
@@ -237,6 +239,16 @@ export function previewSiteTrackingConfig(
   existing: SiteTrackingConfig | null,
   input: { siteDomain?: unknown; settings?: unknown; blockingPatch?: unknown },
 ): SiteTrackingConfig {
+  const requested = input.settings;
+  if (
+    requested &&
+    typeof requested === "object" &&
+    "urlParameterPolicy" in requested &&
+    requested.urlParameterPolicy !== undefined &&
+    requested.urlParameterPolicy !== false
+  )
+    throw new UrlParameterPolicyUnavailableError();
+
   let source: Record<string, unknown> = {
     ...(existing ?? {}),
     ...(input.settings && typeof input.settings === "object"
@@ -324,11 +336,6 @@ export function previewSiteTrackingConfig(
   // Preserve historic records missing a domain until repaired. Collection and
   // script endpoints retain their fail-closed domain guards.
   const normalized = normalizeSiteTrackingConfig(source);
-  if (normalized.urlParameterPolicy !== undefined)
-    prepareUrlParameterPolicy(
-      normalized.urlParameterPolicy,
-      parseBlockingRules(normalized),
-    );
   if (normalized.ingestEventRules !== undefined)
     compileOrdinaryEventRules(
       normalized.ingestEventRules,

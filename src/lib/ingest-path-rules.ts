@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-import type { ParsedBlockingRules } from "./blocking/contract";
 import {
   compileUrlParameterProjection,
   isUrlParameterKey,
@@ -181,32 +180,6 @@ export function parseUrlParameterPolicy(input: unknown): UrlParameterPolicy {
   }
   if ((!policy.query && !policy.hash) || total > 32)
     throw Error("invalid_url_parameter_policy");
-  return policy;
-}
-
-export class UrlParameterPolicyError extends Error {}
-
-export function prepareUrlParameterPolicy(
-  input: unknown,
-  blocking: ParsedBlockingRules,
-): UrlParameterPolicy | undefined {
-  if (input === undefined || input === false) return;
-  let policy: UrlParameterPolicy;
-  try {
-    policy = parseUrlParameterPolicy(input);
-  } catch {
-    throw new UrlParameterPolicyError("Invalid URL parameter policy");
-  }
-  // Browsers cannot withhold facts a blocking rule still needs. Apply this
-  // to the merged policy and recheck on both issuance and ingestion.
-  if (
-    !blocking.ok ||
-    blocking.fields.queryParameters.rules.length > 0 ||
-    blocking.fields.referrers.rules.length > 0
-  )
-    throw new UrlParameterPolicyError(
-      "URL parameter filtering conflicts with query or referrer blocking rules",
-    );
   return policy;
 }
 

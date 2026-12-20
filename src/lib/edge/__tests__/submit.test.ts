@@ -395,131 +395,33 @@ describe("/submit version-independent contract", () => {
     ).not.toMatch(/products|cart/);
   });
 
-  it("projects cached-v7 URL context before forwarding and retains external attribution", async () => {
-    const [original, event] = records();
-    const route = {
-      ...original,
-      navigation: "route",
-      previousVisitId: "prior-visit",
-      context: {
-        ...context,
-        query: "?utm_source=known&private=fixture-query&note=fixture-note",
-        hash: "#panel=show&private=fixture-hash",
-        referrerUrl:
-          "https://example.com/previous?utm_source=known&private=fixture-prior#panel=previous&private=fixture-old-hash",
-      },
-    };
-    const config = {
+  it("keeps the existing URL and previous Visit behavior if a dormant settings key is present", async () => {
+    const legacy = {
       ...settings,
       urlParameterPolicy: {
-        query: { mode: "allow", keep: ["utm_source"], redact: ["note"] },
-        hash: { mode: "allow", keep: ["panel"], redact: [] },
+        query: { mode: "allow", keep: ["utm_source"], redact: [] },
       },
-    } satisfies SiteTrackingConfig;
-    const external = "https://partner.example.com/source?tag=external-kept";
-    readSettings.mockResolvedValue(config);
+    };
+    readSettings.mockResolvedValueOnce(legacy);
+    const [pv] = records();
+    const contextWithUrl = {
+      ...context,
+      query: "?fixture=visible",
+      hash: "#panel=details",
+    };
     const response = await submit(
-      req(
-        await batch([
-          route,
-          {
-            ...event,
-            context: {
-              ...context,
-              query: "?private=fixture-event",
-              referrerUrl: external,
-            },
-          },
-        ]),
-        {
-          collectorUrl: "https://collector.test/submit?ref=fixture-endpoint",
-          headers: {
-            referer: "https://example.com/previous?private=fixture-header",
-            referrer: "https://example.com/?private=fixture-other-header",
-          },
-          origin: "https://example.com",
-        },
-      ),
+      req(await batch([{ ...pv, context: contextWithUrl }]), {
+        origin: "https://example.com",
+        headers: { referer: "https://example.com/prior?fixture=ordinary" },
+      }),
     );
     expect(response.status).toBe(204);
-    expect(readSettings).toHaveBeenCalledTimes(1);
-    const observed = sent();
-    expect(observed).toHaveLength(2);
-    expect(observed[0].body).toMatchObject({
-      exactPriorVisit: true,
-      request: { url: "https://collector.test/submit" },
-      client: {
-        query: "?utm_source=known&note=redacted",
-        hash: "#panel=show",
-        previousVisitId: "prior-visit",
-        referrerUrl:
-          "https://example.com/previous?utm_source=known#panel=previous",
-      },
-    });
-    expect(observed[0].body.request.headers).not.toHaveProperty("referer");
-    expect(observed[0].body.request.headers).not.toHaveProperty("referrer");
-    expect(observed[1].body.client).toMatchObject({
-      query: "",
-      referrerUrl: external,
-    });
-    expect(JSON.stringify(observed)).not.toContain("fixture-");
-    expect(
-      JSON.stringify(env.REQUEST_ANALYTICS.writeDataPoint.mock.calls),
-    ).not.toContain("fixture-");
-
-    fetchMock.mockClear();
-    await handleCollectRequest(
-      req(
-        {
-          kind: "pageview",
-          siteId: "site-1",
-          collectToken: await issueCollectToken({
-            env,
-            siteId: "site-1",
-            ip: IP,
-          }),
-          visitId: "legacy-policy",
-          ...route.context,
-        },
-        {
-          origin: "https://example.com",
-          collectorUrl: "https://collector.test/collect",
-        },
-      ),
-      env as never,
-      { waitUntil: vi.fn() } as never,
+    const [observed] = sent();
+    expect(observed.body.client).toMatchObject(contextWithUrl);
+    expect(observed.body.request.headers.referer).toBe(
+      "https://example.com/prior?fixture=ordinary",
     );
-    expect(sent()[0].body.client.query).toBe(route.context.query);
-    expect(sent()[0].body).not.toHaveProperty("exactPriorVisit");
-  });
-
-  it("privately drops v7 data under malformed or conflicting stored URL policies", async () => {
-    const valid = {
-      query: { mode: "allow", keep: ["known"], redact: [] },
-    };
-    for (const broken of [
-      { ...settings, urlParameterPolicy: { query: [] } },
-      {
-        ...settings,
-        urlParameterPolicy: valid,
-        blockingRules: [{ version: 2, data: { queryParameters: ["known"] } }],
-      },
-      {
-        ...settings,
-        urlParameterPolicy: valid,
-        blockingRules: [
-          { version: 2, data: { referrers: ["partner.example.com"] } },
-        ],
-      },
-    ] satisfies SiteTrackingConfig[]) {
-      readSettings.mockResolvedValueOnce(broken);
-      const response = await submit(
-        req(await batch(), { origin: "https://example.com" }),
-      );
-      expect(response.status).toBe(204);
-      expect(await response.text()).toBe("");
-      expect(sent()).toHaveLength(0);
-    }
+    expect(observed.body).not.toHaveProperty("exactPriorVisit");
   });
 
   it("preserves legacy forwarding and rejects malformed alias configuration without relaxing blocking", async () => {
