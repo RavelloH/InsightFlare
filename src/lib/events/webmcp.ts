@@ -3,6 +3,7 @@
  * Never accept arbitrary result, input, exception, principal or URL fields.
  */
 export const WEBMCP_EVENT_NAME = "#webmcp_call";
+export const WEBMCP_EVENT_KEY = "system:#webmcp_call";
 export const WEBMCP_EVENT_ID = -109;
 export const WEBMCP_WITHHELD_PATH = "/__insightflare_path_withheld__";
 

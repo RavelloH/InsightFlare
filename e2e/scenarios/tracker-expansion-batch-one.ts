@@ -416,6 +416,7 @@ export function registerTrackerExpansionBatchOne(x: E2eContext) {
       const off = await exercise(disabledId, false);
       for (const encoding of ["raw", "gzip", "brotli"] as const)
         expect(on[encoding]).toBeGreaterThan(off[encoding]);
+      console.log("[SDK batch one script bytes]", JSON.stringify({ on, off }));
       await testInfo.attach("batch-one-served-script-sizes", {
         contentType: "application/json",
         body: JSON.stringify(
@@ -486,6 +487,56 @@ export function registerTrackerExpansionBatchOne(x: E2eContext) {
           key + " isolated from opt-out site",
         ).toBe(0);
       }
+
+      // Navigate the same private system-event links exposed to a site owner.
+      const reportsURL =
+        origin + "/en/app/" + username + "/batch-one-on/events";
+      for (const [label, key, identifyingText] of [
+        [
+          "File download intents",
+          "system:#file_download",
+          "Approved local paths",
+        ],
+        ["Form interaction", "system:#form_submit", "App-reported successes"],
+        ["Clipboard activity", "system:#copy", "Confirmed by the app"],
+        ["WebMCP tool calls", "system:#webmcp_call", "Timed calls"],
+      ] as const) {
+        await page.goto(reportsURL);
+        const link = page.getByRole("link", { name: label, exact: true });
+        const [response] = await Promise.all([
+          page.waitForResponse(
+            (response) => {
+              const url = new URL(response.url());
+              return (
+                url.pathname === "/api/private/event-type-detail" &&
+                url.searchParams.get("eventKey") === key
+              );
+            },
+            { timeout: 25_000 },
+          ),
+          link.click(),
+        ]);
+        expect(response.status()).toBe(200);
+        await expect
+          .poll(() => new URL(page.url()).searchParams.get("detail"))
+          .toBe(key);
+        await expect(
+          page.getByText(identifyingText, { exact: true }).first(),
+        ).toBeVisible();
+      }
+      await page.goto(reportsURL);
+      await page
+        .getByRole("button", { name: "Element reports", exact: true })
+        .click();
+      await page
+        .getByRole("menuitem", { name: "Element impressions", exact: true })
+        .click();
+      await expect
+        .poll(() => new URL(page.url()).searchParams.get("detail"))
+        .toBe("system:#element_impression");
+      await expect(
+        page.getByText("Elements by event count", { exact: true }),
+      ).toBeVisible();
     } finally {
       expect((await setClock(oldClock)).status).toBe(200);
     }

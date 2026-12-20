@@ -65,6 +65,7 @@ import {
   NOT_FOUND_EVENT_KEY,
   OUTBOUND_EVENT_KEY,
 } from "@/lib/edge/analytics/contract/event-identity";
+import { WEBMCP_EVENT_KEY } from "@/lib/events/webmcp";
 import type { FilterDocument } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -440,6 +441,7 @@ export function EventsClientPage({
               ? (
                   [
                     [NOT_FOUND_EVENT_KEY, messages.events.notFound.title],
+                    [WEBMCP_EVENT_KEY, messages.events.webMcpReport.title],
                     [
                       FORM_SUBMIT_EVENT_KEY,
                       labels.observationReports.formTitle,

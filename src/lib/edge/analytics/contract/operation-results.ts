@@ -219,6 +219,20 @@ export interface CanonicalEventTypeResult {
   readonly pagination: PaginationMeta;
 }
 
+export interface WebMcpCallReport {
+  calls: number;
+  outcomes: {
+    success: number;
+    failure: number;
+    cancelled: number;
+    unknown: number;
+  };
+  failureRate: number | null;
+  durationSamples: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  tools: { key: string; calls: number }[];
+}
 export interface CanonicalFileDownloadReport {
   readonly fileKeys: readonly CanonicalDownloadRanking[];
   readonly extensions: readonly CanonicalDownloadRanking[];
@@ -250,6 +264,7 @@ export interface CanonicalNotFoundReport {
 }
 
 export interface CanonicalEventTypeDetailResult {
+  readonly webMcpReport?: WebMcpCallReport;
   readonly fileDownloadReport?: CanonicalFileDownloadReport;
   readonly notFoundReport?: CanonicalNotFoundReport | null;
   readonly eventName: string;

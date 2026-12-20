@@ -563,6 +563,106 @@ function preparedJourneyFilters(
 }
 
 describe("event detail D1 SQL", () => {
+  it("isolates handler calls and computes nearest rank latency and known-outcome failure rate", async () => {
+    const { env, d1 } = createSqliteEventEnv();
+    try {
+      const db = d1.database;
+      db.exec(
+        "INSERT INTO site_identities VALUES(2,'second'); INSERT INTO event_names(id,site_pk,name) VALUES(-109,NULL,'#webmcp_call'),(802,1,'#webmcp_call')",
+      );
+      const add = db.prepare(
+        "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,visit_id,properties_json) VALUES(?,?,?,?,NULL,?)",
+      );
+      const request = async (key: string, audience: QueryAudience) => {
+        const u = new URL("https://fixture.test/api/private/event-type-detail");
+        u.search = new URLSearchParams({
+          eventKey: key,
+          from: String(window.startMs),
+          to: String(window.endExclusiveMs),
+          timeZone: "UTC",
+          interval: "hour",
+        }).toString();
+        const r = await handleEventTypeDetailContract(
+          env,
+          siteId,
+          u,
+          undefined,
+          siteQueryContext(siteId, audience),
+          { includeContext: false, includeBreakdowns: false },
+        );
+        return {
+          status: r.status,
+          body: (await r.json()) as Record<string, unknown>,
+        };
+      };
+      const system = "system:#webmcp_call";
+      expect(
+        (await request(system, "private-dashboard")).body.webMcpReport,
+      ).toMatchObject({
+        calls: 0,
+        failureRate: null,
+        p50Ms: null,
+        p95Ms: null,
+      });
+      for (const [i, outcome] of [
+        "success",
+        "failure",
+        "unknown",
+        "cancelled",
+        "success",
+      ].entries()) {
+        add.run(
+          1,
+          "m" + i,
+          -109,
+          eventTime,
+          JSON.stringify({
+            toolKey: i === 0 ? "b" : "a",
+            outcome,
+            durationMs: [0, 30, undefined, 10, 50][i],
+            invocation: "app_adapter",
+          }),
+        );
+      }
+      for (const [site, id, name, time] of [
+        [1, "legacy", 802, eventTime],
+        [2, "other", -109, eventTime],
+        [1, "future", -109, window.endExclusiveMs],
+      ] as const) {
+        add.run(
+          site,
+          id,
+          name,
+          time,
+          JSON.stringify({
+            toolKey: "exclude",
+            outcome: "failure",
+            durationMs: 100000,
+          }),
+        );
+      }
+      const result = await request(system, "private-dashboard");
+      expect(result.status).toBe(200);
+      expect(result.body.webMcpReport).toEqual({
+        calls: 5,
+        outcomes: { success: 2, failure: 1, unknown: 1, cancelled: 1 },
+        failureRate: 1 / 3,
+        durationSamples: 4,
+        p50Ms: 10,
+        p95Ms: 50,
+        tools: [
+          { key: "a", calls: 4 },
+          { key: "b", calls: 1 },
+        ],
+      });
+      expect(
+        (await request("custom:#webmcp_call", "private-dashboard")).body,
+      ).not.toHaveProperty("webMcpReport");
+      expect((await request(system, "public-share")).status).toBe(400);
+    } finally {
+      d1.close();
+    }
+  });
   it("ranks download intents by approved dimensions and exposes only real linked referring domains", async () => {
     const { env, d1 } = createSqliteEventEnv();
     try {

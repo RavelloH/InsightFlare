@@ -51,9 +51,12 @@ import {
   NOT_FOUND_EVENT_KEY,
   OUTBOUND_EVENT_KEY,
 } from "@/lib/edge/analytics/contract/event-identity";
+import { WEBMCP_EVENT_KEY } from "@/lib/events/webmcp";
 import type { FilterDocument, FilterScope } from "@/lib/filter-contract/index";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+
+import { WebMcpReport } from "./webmcp-call-report";
 interface EventTypeDetailClientPageProps {
   locale: Locale;
   messages: AppMessages;
@@ -392,14 +395,17 @@ export const EventTypeDetailClientPage = memo(
     const isOutbound = selectedEventKey === OUTBOUND_EVENT_KEY;
     const isNotFound = selectedEventKey === NOT_FOUND_EVENT_KEY;
     const isElementObservation = isElementObservationKey(selectedEventKey);
+    const isWebMcp = selectedEventKey === WEBMCP_EVENT_KEY;
     const isDownloads = selectedEventKey === FILE_DOWNLOAD_EVENT_KEY;
-    const reportTitle = isOutbound
-      ? labels.outbound.title
-      : isNotFound
-        ? labels.notFound.title
-        : isDownloads
-          ? labels.fileDownloads.title
-          : undefined;
+    const reportTitle = isWebMcp
+      ? labels.webMcpReport.title
+      : isOutbound
+        ? labels.outbound.title
+        : isNotFound
+          ? labels.notFound.title
+          : isDownloads
+            ? labels.fileDownloads.title
+            : undefined;
     const observationKind = isFormReportKey(selectedEventKey)
       ? "form"
       : selectedEventKey === CLIPBOARD_EVENT_KEY
@@ -748,6 +754,14 @@ export const EventTypeDetailClientPage = memo(
             />
           )}
 
+          {isWebMcp && (
+            <WebMcpReport
+              report={detail.webMcpReport}
+              labels={labels.webMcpReport}
+              locale={locale}
+              loading={loading}
+            />
+          )}
           {isDownloads ? (
             <FileDownloadReport
               report={detail.fileDownloadReport}
@@ -757,7 +771,7 @@ export const EventTypeDetailClientPage = memo(
             />
           ) : null}
 
-          {!isNotFound && !isDownloads && !isElementObservation ? (
+          {!isWebMcp && !isNotFound && !isDownloads && !isElementObservation ? (
             <OverviewPagesSection
               key={requestKey}
               locale={locale}
@@ -773,7 +787,7 @@ export const EventTypeDetailClientPage = memo(
             />
           ) : null}
 
-          {!isDownloads ? (
+          {!isDownloads && !isWebMcp ? (
             <>
               <EventFieldsCard
                 locale={locale}

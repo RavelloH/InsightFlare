@@ -50,6 +50,7 @@ import {
   NOT_FOUND_EVENT_KEY,
   OUTBOUND_EVENT_KEY,
 } from "@/lib/edge/analytics/contract/event-identity";
+import { WEBMCP_EVENT_KEY } from "@/lib/events/webmcp";
 import type { FilterDocument, FilterScope } from "@/lib/filter-contract";
 export { eventDisplayLabel };
 function withEventDisplayLabels<T extends { label: string; kind?: string }>(
@@ -193,7 +194,8 @@ export async function fetchEventsTrend(
 // Only explicitly supported system reports use typed keys here; ordinary names
 // retain their legacy treatment even when they contain a colon.
 function eventSelectorParams(eventName: string): Record<string, string> {
-  return eventName === OUTBOUND_EVENT_KEY ||
+  return eventName === WEBMCP_EVENT_KEY ||
+    eventName === OUTBOUND_EVENT_KEY ||
     eventName === NOT_FOUND_EVENT_KEY ||
     isElementObservationKey(eventName) ||
     eventName === FILE_DOWNLOAD_EVENT_KEY ||
@@ -313,6 +315,7 @@ export async function fetchEventTypeDetail(
       );
   if (options?.preserveErrors) return request;
   if (
+    normalizedEventName === WEBMCP_EVENT_KEY ||
     normalizedEventName === NOT_FOUND_EVENT_KEY ||
     normalizedEventName === FILE_DOWNLOAD_EVENT_KEY
   )

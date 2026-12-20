@@ -1,6 +1,7 @@
 import type {
   CanonicalFileDownloadReport,
   CanonicalNotFoundReport,
+  WebMcpCallReport,
 } from "@/lib/edge/analytics/contract/operation-results";
 
 import type { PaginatedCollection } from "./pagination";
@@ -195,6 +196,7 @@ export interface EventTypeTrendPoint {
 }
 
 export interface EventTypeDetailData {
+  webMcpReport?: WebMcpCallReport;
   fileDownloadReport?: CanonicalFileDownloadReport;
   notFoundReport?: CanonicalNotFoundReport | null;
   ok: boolean;
