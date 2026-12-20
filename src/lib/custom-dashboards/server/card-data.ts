@@ -1511,6 +1511,11 @@ type CanvasExecute = <T>(
   sourceAuthority?: readonly unknown[],
 ) => Promise<T>;
 
+// Card execution never needs the rest of the persisted dashboard definition.
+export type CanvasReadableConfig = Pick<
+  DashboardConfigV2,
+  "defaults" | "layout"
+>;
 type CanvasReadableQuery = PrivateCanvasPreviewCard["queries"][number];
 type ResolvedCanvasRead = <T>(
   authority: readonly unknown[],
@@ -1519,7 +1524,7 @@ type ResolvedCanvasRead = <T>(
 ) => Promise<T>;
 
 function comparisonMode(
-  config: DashboardConfigV2,
+  config: CanvasReadableConfig,
   query: Pick<DashboardQueryV2, "context">,
 ) {
   const { comparison } = query.context;
@@ -1547,9 +1552,9 @@ function headerReference(
 }
 
 function referenceConfig(
-  config: DashboardConfigV2,
+  config: CanvasReadableConfig,
   header: CanvasHeaderReference,
-): DashboardConfigV2 {
+): CanvasReadableConfig {
   return header.filters
     ? {
         ...config,
@@ -1575,7 +1580,7 @@ export class CanvasRequestWindowError extends Error {
 }
 
 function canvasGlobalWindow(
-  config: DashboardConfigV2,
+  config: CanvasReadableConfig,
   options: CanvasCardReadOptions,
 ) {
   if (options.timeRange === undefined)
@@ -1612,7 +1617,7 @@ function absoluteCanvasRange(window: TimeWindow) {
 }
 
 async function exploreCanvasQuery(
-  config: DashboardConfigV2,
+  config: CanvasReadableConfig,
   query: Extract<CanvasReadableQuery, { kind: "explore" }>,
   global: TimeWindow,
   options: CanvasCardReadOptions,
@@ -1888,7 +1893,7 @@ async function exploreCanvasQuery(
 }
 
 async function fixedCanvasQuery(
-  config: DashboardConfigV2,
+  config: CanvasReadableConfig,
   query: Exclude<DashboardQueryV2, { kind: "explore" }>,
   sourceCard: Pick<DashboardCardV2, "id">,
   options: CanvasCardReadOptions,
@@ -2069,7 +2074,7 @@ async function fixedCanvasQuery(
  * transformed results. Each subscriber passes trusted authority independently.
  */
 export async function readCanvasCardData(
-  config: DashboardConfigV2,
+  config: CanvasReadableConfig,
   card: PrivateCanvasPreviewCard,
   options: CanvasCardReadOptions,
 ): Promise<CanvasCardRead> {

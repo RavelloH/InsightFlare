@@ -128,10 +128,12 @@ export function parseCanvasCardSelection(search: URLSearchParams) {
   return result.success ? result.data : null;
 }
 
-export function applyCanvasCardSelection(
-  config: DashboardConfigV2,
+export function applyCanvasCardSelection<
+  T extends Pick<DashboardConfigV2, "defaults">,
+>(
+  config: T,
   selection: z.output<typeof canvasCardSelectionSchema>,
-): DashboardConfigV2 {
+): Omit<T, "defaults"> & Pick<DashboardConfigV2, "defaults"> {
   return {
     ...config,
     defaults: {

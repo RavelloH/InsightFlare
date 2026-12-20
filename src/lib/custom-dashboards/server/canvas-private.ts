@@ -1,9 +1,6 @@
 import { z } from "zod";
 
-import type {
-  DashboardConfigV2,
-  PrivateCanvasPreviewCard,
-} from "@/lib/custom-dashboards/contract/config-v2";
+import type { PrivateCanvasPreviewCard } from "@/lib/custom-dashboards/contract/config-v2";
 import { isCategoryDimension } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
 import {
@@ -42,6 +39,7 @@ import {
 } from "./canvas-host";
 import {
   type CanvasCardReadOptions,
+  type CanvasReadableConfig,
   type DashboardQueryInput,
   readCanvasCardData,
 } from "./card-data";
@@ -65,9 +63,9 @@ export function readPrivateCanvasCardData(
   input: {
     readonly session: EdgeSessionClaims;
     readonly dashboardTeamId: string | null;
-    readonly config: DashboardConfigV2;
+    readonly config: CanvasReadableConfig;
     readonly card: PrivateCanvasPreviewCard;
-    /** Only the authenticated route's validated private preview may opt in. */
+    /** Only an authenticated route with validated private sources may opt in. */
     readonly allowScopedVisitExplore?: boolean;
     readonly timeRange?: unknown;
     readonly interval?: CanvasCardReadOptions["interval"];

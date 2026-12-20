@@ -22,6 +22,8 @@ import {
   isDashboardConfigV2,
   migrateDashboardConfigV1,
   normalizeDashboardConfig,
+  normalizePrivateCanvasConfig,
+  PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
   type PrivateCanvasPreviewCard,
   type PrivateScopedDashboardConfig,
   serializeDashboardConfigV2,
@@ -57,7 +59,11 @@ import {
 import { parseCanvasFactBrushSelection } from "@/lib/custom-dashboards/query/canvas-fact-brush";
 import { dimensionsFor } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
-import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
+import type { readPrivateCanvasCardData as ReadPrivateCanvasCardData } from "@/lib/custom-dashboards/server/canvas-private";
+import type {
+  CanvasCardRead,
+  CanvasReadableConfig,
+} from "@/lib/custom-dashboards/server/card-data";
 import {
   add,
   and,
@@ -238,6 +244,8 @@ function summary(
   access: TeamAccess | null,
 ): DashboardSummary {
   const isOwner = row.ownerUserId === session.userId;
+  const readOnly =
+    row.configVersion === PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION;
   return {
     id: row.id,
     teamId: row.teamId,
@@ -248,9 +256,10 @@ function summary(
     ownerUserId: row.ownerUserId,
     ownerName: row.ownerName,
     isOwner,
-    canEdit: isOwner,
+    canEdit: !readOnly && isOwner,
     canDelete:
-      isOwner || (row.visibility === "team" && access?.canManage === true),
+      !readOnly &&
+      (isOwner || (row.visibility === "team" && access?.canManage === true)),
     revision: row.revision,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -942,6 +951,134 @@ function canvasCardBatchStream(
   });
 }
 
+function canvasSelectionReadInput(
+  session: EdgeSessionClaims,
+  dashboardTeamId: string | null,
+  config: CanvasReadableConfig,
+  selection: ReturnType<typeof parseCanvasCardSelection>,
+) {
+  const reference = parseCanvasCardReference(selection?.reference);
+  const selectedFilter = parseCanvasFactBrushSelection(selection?.filterDsl);
+  if (!selection || reference === null || !selectedFilter) return null;
+  return {
+    session,
+    dashboardTeamId,
+    config: applyCanvasCardSelection(config, {
+      ...selection,
+      filterDsl: selectedFilter.filterDsl,
+    }),
+    factBrush: selectedFilter.factBrush,
+    timeRange: selection.timeRange,
+    interval: selection.interval,
+    reference,
+    nowMs: appNow(),
+  };
+}
+
+type SingleCanvasCardInput = Parameters<typeof ReadPrivateCanvasCardData>[2];
+
+const privateCanvasNoStore = { "cache-control": "no-store" };
+
+async function readSinglePrivateCanvasCard(
+  request: Request,
+  env: Env,
+  input: SingleCanvasCardInput,
+  headers?: Record<string, string>,
+): Promise<Response> {
+  const [{ readPrivateCanvasCardData }, { CanvasRequestWindowError }] =
+    await Promise.all([
+      import("@/lib/custom-dashboards/server/canvas-private"),
+      import("@/lib/custom-dashboards/server/card-data"),
+    ]);
+  try {
+    const data = await readPrivateCanvasCardData(request, env, input);
+    return jsonResponseFor(request, { data }, 200, headers);
+  } catch (error) {
+    if (input.timeRange && error instanceof CanvasRequestWindowError)
+      return fail(request, 400, error.code);
+    throw error;
+  }
+}
+
+/** Only the version-aware, read-only private transport can receive this
+ * storage format. Do not expose it to existing V2 clients or silently persist
+ * it through old save paths. */
+async function readPrivateScopedDashboard(
+  request: Request,
+  env: Env,
+  session: EdgeSessionClaims,
+  row: DashboardRow,
+  access: TeamAccess | null,
+  params: URLSearchParams,
+): Promise<Response> {
+  const { teamId } = row;
+  if (
+    !teamId ||
+    !access ||
+    row.visibility !== "private" ||
+    row.ownerUserId !== session.userId
+  )
+    return fail(request, 404, "dashboard_not_found");
+
+  const version = String(PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION);
+  const view = params.get("view");
+  if (
+    request.method !== "GET" ||
+    params.getAll("configVersion").length !== 1 ||
+    params.get("configVersion") !== version ||
+    (view !== null && view !== "data") ||
+    params.getAll("view").length > 1
+  )
+    return fail(request, 422, "invalid_dashboard");
+
+  const saved = normalizePrivateCanvasConfig(row.configJson, row.configVersion);
+  if (!saved.ok || saved.kind !== "private-scoped")
+    return fail(request, 422, "invalid_dashboard");
+  if (
+    !(await validateSourceAccess(request, env, session, teamId, [
+      ...configSources(saved.config).values(),
+    ]))
+  )
+    return fail(request, 404, "dashboard_not_found");
+
+  if (view === null) {
+    const dashboard = {
+      ...summary(row, session, access),
+      configVersion: saved.storedVersion,
+      storedConfigVersion: saved.storedVersion,
+      config: saved.config,
+    };
+    return jsonResponseFor(request, { dashboard }, 200, privateCanvasNoStore);
+  }
+
+  const cardId = params.get("cardId");
+  if (
+    !cardId ||
+    !/^[A-Za-z0-9_-]{1,64}$/.test(cardId) ||
+    params.getAll("cardId").length !== 1
+  )
+    return fail(request, 400, "invalid_dashboard");
+  const card = saved.config.cards.find((entry) => entry.id === cardId);
+  if (!card) return fail(request, 404, "dashboard_not_found");
+  const input = canvasSelectionReadInput(
+    session,
+    teamId,
+    saved.config,
+    parseCanvasCardSelection(params),
+  );
+  if (!input) return fail(request, 400, "invalid_dashboard");
+  return readSinglePrivateCanvasCard(
+    request,
+    env,
+    {
+      ...input,
+      card,
+      allowScopedVisitExplore: true,
+    },
+    privateCanvasNoStore,
+  );
+}
+
 async function canvasCardData(
   request: Request,
   env: Env,
@@ -1030,23 +1167,13 @@ async function canvasCardData(
       selection = draftSelection;
     }
   }
-  const reference = parseCanvasCardReference(selection?.reference);
-  const selectedFilter = parseCanvasFactBrushSelection(selection?.filterDsl);
-  if (!selection || reference === null || !selectedFilter)
-    return fail(request, 400, "invalid_dashboard");
-  const input = {
+  const input = canvasSelectionReadInput(
     session,
-    dashboardTeamId: row.teamId,
-    config: applyCanvasCardSelection(config, {
-      ...selection,
-      filterDsl: selectedFilter.filterDsl,
-    }),
-    factBrush: selectedFilter.factBrush,
-    timeRange: selection.timeRange,
-    interval: selection.interval,
-    reference,
-    nowMs: appNow(),
-  };
+    row.teamId,
+    config,
+    selection,
+  );
+  if (!input) return fail(request, 400, "invalid_dashboard");
   if (batchIds) {
     const [{ readPrivateCanvasCardData }, { readCanvasCardBatch }] =
       await Promise.all([
@@ -1075,23 +1202,11 @@ async function canvasCardData(
   const card =
     scopedDraftCard ?? config.cards.find((entry) => entry.id === cardId);
   if (!card) return fail(request, 404, "dashboard_not_found");
-  const [{ readPrivateCanvasCardData }, { CanvasRequestWindowError }] =
-    await Promise.all([
-      import("@/lib/custom-dashboards/server/canvas-private"),
-      import("@/lib/custom-dashboards/server/card-data"),
-    ]);
-  try {
-    const data = await readPrivateCanvasCardData(request, env, {
-      ...input,
-      card,
-      allowScopedVisitExplore: scopedDraftCard !== undefined,
-    });
-    return jsonResponseFor(request, { data });
-  } catch (error) {
-    if (selection.timeRange && error instanceof CanvasRequestWindowError)
-      return fail(request, 400, error.code);
-    throw error;
-  }
+  return readSinglePrivateCanvasCard(request, env, {
+    ...input,
+    card,
+    allowScopedVisitExplore: scopedDraftCard !== undefined,
+  });
 }
 
 /** Private dashboard resource API (session-authenticated). */
@@ -1116,6 +1231,15 @@ export async function handleDashboards(
     ? await authorizeRead(request, env, session, row)
     : null;
   if (!row || !authorized) return fail(request, 404, "dashboard_not_found");
+  if (row.configVersion === PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION)
+    return readPrivateScopedDashboard(
+      request,
+      env,
+      session,
+      row,
+      authorized.access,
+      url.searchParams,
+    );
   if (
     (url.searchParams.get("view") === "data" &&
       (request.method === "GET" || request.method === "POST")) ||

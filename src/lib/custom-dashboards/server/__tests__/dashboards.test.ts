@@ -7,10 +7,13 @@ import { dispatchApiV1CoreRoute } from "@/lib/api-v1/application/core-dispatcher
 import {
   DASHBOARD_CONFIG_VERSION,
   dashboardConfigSchema,
+  type DataSource,
 } from "@/lib/custom-dashboards/contract/config";
 import {
   dashboardConfigV2Schema,
   migrateDashboardConfigV1,
+  PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  privateScopedDashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { demoOverviewConfig } from "@/lib/custom-dashboards/demo/store";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
@@ -22,7 +25,10 @@ import {
   type DashboardAccess,
   runDashboardResource,
 } from "@/lib/custom-dashboards/server/resource-service";
-import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import {
+  createSqliteD1Database,
+  type SqliteD1Trace,
+} from "@/lib/db/__tests__/sqlite-d1";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
 import type { Env } from "@/lib/edge/types";
@@ -142,7 +148,238 @@ async function createTeamDashboard(
   return created.json.dashboard as { id: string; revision: number };
 }
 
+function persistedScopedConfig(source: Exclude<DataSource, { type: "site" }>) {
+  return privateScopedDashboardConfigSchema.parse({
+    version: PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+    defaults: {},
+    layout: {
+      baseColumns: 6,
+      items: [{ cardId: "read-only-card", size: "cube" }],
+    },
+    cards: [
+      {
+        id: "read-only-card",
+        queries: [
+          {
+            kind: "explore",
+            id: "visit-count",
+            source,
+            context: { filterMode: "inherit" },
+            definition: {
+              source: "visit",
+              measures: [{ id: "views", operation: "metric", metric: "views" }],
+            },
+          },
+        ],
+        transforms: [],
+        visualization: {
+          mode: "preset",
+          presetId: "metric",
+          presetVersion: 1,
+          bindings: { value: [{ datasetId: "visit-count", fieldId: "views" }] },
+        },
+      },
+    ],
+  });
+}
+
+function insertReadOnlyScopedDashboard(
+  database: DatabaseSync,
+  id: string,
+  ownerId: string,
+  teamId: string,
+  source: Exclude<DataSource, { type: "site" }>,
+) {
+  const config = persistedScopedConfig(source);
+  database
+    .prepare(
+      "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,?,?,'private','Scoped read only',?,?,1)",
+    )
+    .run(id, ownerId, teamId, JSON.stringify(config), config.version);
+  return config;
+}
+
+const factStatement =
+  /\b(?:visits|events|visit_hourly_rollups|event_hourly_rollups)\b/i;
+
 describe("dashboard resource API", () => {
+  it("reads a persisted private team card with its exact current scope and leaves old clients read-only", async () => {
+    const { database, env } = fixture();
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const instrumented = {
+      ...env,
+      DB: createSqliteD1Database(database, trace),
+    };
+    const id = "12345678-1234-4123-8123-123456789abc";
+    const config = insertReadOnlyScopedDashboard(
+      database,
+      id,
+      "member",
+      "team-a",
+      {
+        type: "sites",
+        siteIds: ["site-a2", "site-a1"],
+      },
+    );
+    const saved = () =>
+      database
+        .prepare(
+          "SELECT config_json,config_version,revision FROM dashboards WHERE id=?",
+        )
+        .get(id);
+    const before = saved();
+    database.exec(
+      "INSERT INTO site_identities(site_id) VALUES ('site-a1'), ('site-a2'), ('site-b1')",
+    );
+    const now = Date.now();
+    const insert = database.prepare(
+      "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) SELECT site_pk,site_id,?1,?1,?1,?2,?3,?3,'complete','fixture.test' FROM site_identities WHERE site_id=?4",
+    );
+    expect(
+      insert.run("a1-current", "/match", now - 1000, "site-a1").changes,
+    ).toBe(1);
+    expect(
+      insert.run("a2-current", "/other", now - 2500, "site-a2").changes,
+    ).toBe(1);
+    expect(
+      insert.run("a2-previous", "/match", now - 12500, "site-a2").changes,
+    ).toBe(1);
+    expect(
+      insert.run("separate-team", "/match", now - 1500, "site-b1").changes,
+    ).toBe(1);
+    const get = (query: string, who = "member") =>
+      handleDashboards(
+        new Request("https://app.test/api/private/dashboards/" + id + query),
+        instrumented,
+        { dashboardId: id, session: session(who) },
+      );
+    const listing = await call(instrumented, "member", "GET", {
+      query: "?teamId=team-a",
+    });
+    expect(listing.status).toBe(200);
+    expect(listing.json.items).toEqual([
+      expect.objectContaining({ id, canEdit: false, canDelete: false }),
+    ]);
+    const detail = await get("?configVersion=3");
+    expect(detail.status).toBe(200);
+    expect(detail.headers.get("cache-control")).toBe("no-store");
+    expect(await detail.json()).toMatchObject({
+      dashboard: {
+        id,
+        configVersion: 3,
+        config,
+        canEdit: false,
+        canDelete: false,
+      },
+    });
+    const query =
+      "?" +
+      new URLSearchParams({
+        configVersion: "3",
+        view: "data",
+        cardId: "read-only-card",
+        timeRange: JSON.stringify({
+          kind: "absolute",
+          from: new Date(now - 10000).toISOString(),
+          to: new Date(now).toISOString(),
+          timeZone: "UTC",
+        }),
+        reference: JSON.stringify({
+          mode: "previous",
+          filterDsl: 'page.path eq "/match"',
+        }),
+      });
+    const read = await get(query);
+    expect(read.status).toBe(200);
+    expect(read.headers.get("cache-control")).toBe("no-store");
+    const values = (value: number) => ({
+      rows: [{ values: { views: { kind: "value", value } } }],
+    });
+    expect(await read.json()).toMatchObject({
+      data: {
+        status: "ok",
+        queries: [
+          {
+            status: "ok",
+            current: values(2),
+            reference: values(1),
+          },
+        ],
+      },
+    });
+    expect(trace.preparedSql.some((sql) => factStatement.test(sql))).toBe(true);
+    for (const oldQuery of [
+      "",
+      "?configVersion=2",
+      "?configVersion=3&view=data-batch",
+    ]) {
+      const old = await get(oldQuery);
+      expect(old.status).toBe(422);
+      expect(await old.json()).not.toHaveProperty("dashboard");
+    }
+    for (const method of ["PATCH", "DELETE", "POST"])
+      expect(
+        (
+          await call(instrumented, "member", method, {
+            id,
+            query,
+            body: { config, expectedRevision: 1 },
+          })
+        ).status,
+      ).toBe(422);
+    const foreign = await get(query, "owner");
+    expect(foreign.status).toBe(404);
+    expect(JSON.stringify(await foreign.json())).not.toContain("site-a2");
+
+    database
+      .prepare(
+        "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='member'",
+      )
+      .run('["site-a1"]');
+    trace.preparedSql.length = 0;
+    for (const revokedQuery of ["?configVersion=3", query]) {
+      const revoked = await get(revokedQuery);
+      expect(revoked.status).toBe(404);
+      const body = await revoked.json();
+      expect(body).toMatchObject({ error: { code: "dashboard_not_found" } });
+      expect(JSON.stringify(body)).not.toContain("site-a2");
+    }
+    expect(
+      trace.preparedSql.some((statement) => factStatement.test(statement)),
+    ).toBe(false);
+    expect(saved()).toEqual(before);
+  });
+
+  it("returns typed empty for a readable persisted team source with no sites", async () => {
+    const { database, env } = fixture();
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const instrumented = {
+      ...env,
+      DB: createSqliteD1Database(database, trace),
+    };
+    database.exec(
+      "INSERT INTO teams(id,name,slug,owner_user_id) VALUES ('empty-team','Empty','empty-team','owner'); INSERT INTO team_members(team_id,user_id,role,site_ids_json) VALUES ('empty-team','owner','owner','[]')",
+    );
+    const id = "12345678-1234-4123-8123-123456789abd";
+    insertReadOnlyScopedDashboard(database, id, "owner", "empty-team", {
+      type: "team",
+      teamId: "empty-team",
+    });
+    const response = await call(instrumented, "owner", "GET", {
+      id,
+      query: "?configVersion=3&view=data&cardId=read-only-card",
+    });
+    expect(response.status).toBe(200);
+    expect(response.json.data).toMatchObject({
+      status: "ok",
+      queriesExecuted: 1,
+      datasets: [{ columns: [{ id: "views" }], rows: [] }],
+    });
+    expect(
+      trace.preparedSql.some((statement) => factStatement.test(statement)),
+    ).toBe(false);
+  });
+
   it("normalizes stored V1 without writes and atomically upgrades only on a configuration edit", async () => {
     const { env, database } = fixture();
     const id = "00000000-0000-4000-8000-000000000050";
