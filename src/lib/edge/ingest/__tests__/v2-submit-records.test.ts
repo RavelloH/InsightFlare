@@ -88,7 +88,8 @@ function fixture(realtime = false, migrated = false) {
   if (!migrated) d1.db.exec(readFileSync("docs/schema.sql", "utf8"));
   d1.db.exec("INSERT INTO site_identities(site_pk,site_id) VALUES (1,'site')");
   const db = createDatabaseRuntime(d1 as unknown as D1Database);
-  const writeDataPoint = vi.fn<(point: { blobs?: string[] }) => void>();
+  const writeDataPoint =
+    vi.fn<(point: { indexes?: string[]; blobs?: string[] }) => void>();
   const env = {
     DAILY_SALT_SECRET: "test-secret",
     SESSION_WINDOW_MINUTES: "30",
@@ -112,6 +113,8 @@ function fixture(realtime = false, migrated = false) {
   };
   let engine = new LogDoEngine(host);
   return {
+    storage,
+    host,
     get engine() {
       return engine;
     },
@@ -1194,6 +1197,266 @@ describe("submit records in the LogDO engine", () => {
         { event_id: "trusted-server" },
       ]);
     } finally {
+      f.close();
+    }
+  });
+
+  it("keeps committed facts and rollups without guessing standalone analytics after a local WAL acknowledgment fails", async () => {
+    const f = fixture(true, true);
+    try {
+      const first = standaloneBrowserEvent("wal-ack-uncertain");
+      expect((await sendEvents(f, first)).status).toBe(202);
+      f.storage.db.exec(
+        `CREATE TRIGGER fault_ack BEFORE UPDATE ON wal
+         WHEN instr(substr(new.p, length(old.p) + 1), '"k":"ack"') > 0
+         BEGIN SELECT RAISE(ABORT, 'ack_fault'); END`,
+      );
+      await expect(f.engine.forceFlush()).rejects.toThrow("ack_fault");
+      expect(f.d1.db.prepare("SELECT event_id FROM events").all()).toEqual([
+        { event_id: first.eventId },
+      ]);
+      expect(f.writeDataPoint).not.toHaveBeenCalled();
+      expect(f.state().cursor).toBe(0);
+      f.storage.db.exec("DROP TRIGGER fault_ack");
+      f.restart();
+      await f.engine.forceFlush();
+      expect((await sendEvents(f, first, first)).status).toBe(202);
+      await f.engine.forceFlush();
+      f.engine.storageEngine.checkpoint();
+      f.restart();
+      const second = standaloneBrowserEvent("after-ack-recovery");
+      expect((await sendEvents(f, second)).status).toBe(202);
+      await f.engine.forceFlush();
+      expect(
+        f.writeDataPoint.mock.calls.map(([point]) => point.blobs?.[1]),
+      ).toEqual([second.eventId]);
+      expect(
+        f.socketSend.mock.calls.filter(
+          ([body]) =>
+            body.includes(first.eventId) || body.includes(second.eventId),
+        ),
+      ).toEqual([]);
+      const hour = Math.floor(now / HOUR_MS);
+      expect(
+        (
+          await runEventAggregation({
+            db: createDatabaseRuntime(f.env.DB),
+            now: (hour + 13) * HOUR_MS,
+            limits: { steps: 24 },
+          })
+        ).failed,
+      ).toBe(0);
+      expect(
+        f.d1.db.prepare("SELECT event_count FROM event_hourly_rollups").all(),
+      ).toEqual([{ event_count: 2 }]);
+      expect(
+        f.d1.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM events WHERE visit_id IS NULL AND session_id IS NULL AND visitor_id IS NULL AND user_id IS NULL",
+          )
+          .get(),
+      ).toEqual({ n: 2 });
+    } finally {
+      f.close();
+    }
+  });
+
+  it("keeps public batch validation, site-local identity and independently counted standalone effects across cold replay", async () => {
+    const f = fixture(true, true);
+    const otherStorage = new DurableSqlHarness();
+    try {
+      const otherSite = "another-site";
+      f.d1.db
+        .prepare("INSERT INTO site_identities(site_pk,site_id) VALUES (2,?)")
+        .run(otherSite);
+      initializeWalSchema(otherStorage);
+      initializeWalMeta(otherStorage);
+      const db = createDatabaseRuntime(f.env.DB);
+      const otherHost: LogDoHost = {
+        ...f.host,
+        storage: otherStorage,
+        siteId: otherSite,
+        resolveDatabase: async () => ({ db, sitePk: 2 }),
+      };
+      let other = new LogDoEngine(otherHost);
+      const forward = vi.fn(
+        async (id: string, url: string, init: RequestInit) => {
+          if (new URL(url).pathname !== "/events")
+            throw Error("unexpected destination");
+          const res = await (id === "site" ? f.engine : other).ingestEvents(
+            new Request(url, init),
+          );
+          return res;
+        },
+      );
+      const env = {
+        ...f.env,
+        SITE_SETTINGS_KV: {
+          get: async () =>
+            JSON.stringify({
+              siteDomain: "example.com",
+              trackingStrength: "strong",
+              botProtectionEnabled: false,
+            }),
+        },
+        INGEST_DO: {
+          idFromName: (id: string) => id,
+          get: (id: string) => ({
+            fetch: (url: string, init: RequestInit) => forward(id, url, init),
+          }),
+        },
+      } as unknown as Env;
+      const ip = "203.0.113.5";
+      const shared = "same-local-event";
+      const record = {
+        kind: "event",
+        recordId: shared,
+        occurredAt: now,
+        name: "newsletter_signup",
+        properties: {},
+        identity: { kind: "standalone" },
+        context: { hostname: "example.com", pathname: "/newsletter" },
+      };
+      const send = async (id: string, records: (typeof record)[]) => {
+        const collectToken = await issueCollectToken({ env, siteId: id, ip });
+        return handleSubmitRequest(
+          new Request("https://collector.example/submit", {
+            method: "POST",
+            headers: { origin: "https://example.com", "cf-connecting-ip": ip },
+            body: JSON.stringify({
+              version: 1,
+              siteId: id,
+              collectToken,
+              records,
+            }),
+          }),
+          env,
+        );
+      };
+      const invalid = await send("site", [record, record]);
+      expect(invalid.status).toBe(422);
+      expect(await invalid.text()).toContain("duplicate_record_id");
+      expect(forward).not.toHaveBeenCalled();
+      for (const id of ["site", otherSite]) {
+        expect((await send(id, [record])).status).toBe(204);
+        expect((await send(id, [record])).status).toBe(204);
+      }
+      expect(forward).toHaveBeenCalledTimes(4);
+      expect(f.writeDataPoint).not.toHaveBeenCalled();
+      const sql: { query: string; binds: number }[] = [];
+      const prepare = f.d1.prepare.bind(f.d1);
+      const traced = vi.spyOn(f.d1, "prepare").mockImplementation((query) => {
+        const row = { query, binds: 0 };
+        sql.push(row);
+        const statement = prepare(query);
+        const bind = statement.bind.bind(statement);
+        vi.spyOn(statement, "bind").mockImplementation((...params) => {
+          row.binds = params.length;
+          return bind(...params);
+        });
+        return statement;
+      });
+      const beforeBatches = f.d1.batchCalls;
+      await f.engine.forceFlush();
+      await other.forceFlush();
+      traced.mockRestore();
+      const flushBatches = f.d1.batchCalls - beforeBatches;
+      expect(flushBatches).toBe(2);
+      expect(
+        sql.filter(({ query }) => query.includes("RETURNING event_id")),
+      ).toHaveLength(2);
+      expect(
+        sql.filter(({ query }) => query.includes("e.event_id IN (")),
+      ).toHaveLength(2);
+      expect(Math.max(...sql.map(({ binds }) => binds))).toBeLessThanOrEqual(
+        100,
+      );
+      // Resource evidence describes these two fresh local flushes only.
+      if (process.env.INSIGHTFLARE_E2E_COST_TRACE === "1")
+        console.info("standalone-fresh-two-sites", {
+          statements: sql.length,
+          batches: flushBatches,
+          totalBinds: sql.reduce((total, row) => total + row.binds, 0),
+          maxBinds: Math.max(...sql.map(({ binds }) => binds)),
+        });
+      const effects = () =>
+        f.writeDataPoint.mock.calls
+          .filter(([row]) => row.blobs?.[1] === shared)
+          .map(([row]) => row.indexes?.[0])
+          .sort();
+      expect(effects()).toEqual([otherSite, "site"]);
+      const facts = () =>
+        f.d1.db
+          .prepare(
+            "SELECT site_pk, event_id,visit_id,session_id,visitor_id,user_id FROM events ORDER BY site_pk",
+          )
+          .all();
+      const expected = [1, 2].map((site_pk) => ({
+        site_pk,
+        event_id: shared,
+        visit_id: null,
+        session_id: null,
+        visitor_id: null,
+        user_id: null,
+      }));
+      expect(facts()).toEqual(expected);
+      f.setTime(now + 31 * 60_000);
+      await f.engine.alarm();
+      await other.alarm();
+      f.engine.storageEngine.checkpoint();
+      other.storageEngine.checkpoint();
+      f.restart();
+      other = new LogDoEngine(otherHost);
+      expect([
+        f.state().events.has(shared),
+        other.storageEngine.state.events.has(shared),
+      ]).toEqual([false, false]);
+      // Replay already prepared facts to examine D1 duplicate identity, not the public
+      // 30s client-clock normalization (tested separately above).
+      const duplicate = standaloneBrowserEvent(shared);
+      for (const [id, engine] of [
+        ["site", f.engine],
+        [otherSite, other],
+      ] as const) {
+        const r = await engine.ingestEvents(
+          new Request("https://internal/events", {
+            method: "POST",
+            body: JSON.stringify({
+              siteId: id,
+              events: [duplicate, duplicate],
+            }),
+          }),
+        );
+        expect(r.status).toBe(202);
+        await engine.forceFlush();
+      }
+      expect(effects()).toEqual([otherSite, "site"]);
+      expect(facts()).toEqual(expected);
+      expect(
+        f.socketSend.mock.calls.filter(([body]) => body.includes(shared)),
+      ).toEqual([]);
+      const hour = Math.floor(now / HOUR_MS);
+      expect(
+        (
+          await runEventAggregation({
+            db,
+            now: (hour + 13) * HOUR_MS,
+            limits: { steps: 24 },
+          })
+        ).failed,
+      ).toBe(0);
+      expect(
+        f.d1.db
+          .prepare(
+            "SELECT site_pk,event_count FROM event_hourly_rollups ORDER BY site_pk",
+          )
+          .all(),
+      ).toEqual([
+        { site_pk: 1, event_count: 1 },
+        { site_pk: 2, event_count: 1 },
+      ]);
+    } finally {
+      otherStorage.close();
       f.close();
     }
   });
