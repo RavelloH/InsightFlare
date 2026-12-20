@@ -136,7 +136,7 @@ it("reads all eleven converted V1 Demo dashboards through the browser Worker car
       };
       expect(dashboard.storedConfigVersion).toBe(1);
       expect(dashboard.config.cards).toHaveLength(fixture.config.cards.length);
-      for (const card of dashboard.config.cards) {
+      for (const [index, card] of dashboard.config.cards.entries()) {
         const name = fixture.name + " / " + card.id;
         const params = new URLSearchParams({
           view: "data",
@@ -149,6 +149,8 @@ it("reads all eleven converted V1 Demo dashboards through the browser Worker car
         checkedCards++;
         if (card.visualization.mode !== "preset") throw new Error(name);
         const preset = card.visualization.presetId;
+        // Conversion keeps the cards in their V1 order.
+        const v1Type = fixture.config.cards[index]?.visualization.type;
         represented.add(preset);
         expect(data.cardId, name).toBe(card.id);
         if (preset === "text") {
@@ -171,12 +173,12 @@ it("reads all eleven converted V1 Demo dashboards through the browser Worker car
             query.shape === "category-series" &&
             isCategoryDimension(dimension) &&
             measure &&
-            (!categoryChecks.has(dimension) || preset === "table")
+            (!categoryChecks.has(dimension) || v1Type === "table")
           ) {
             // Existing private Web query, not #258's narrower public projection.
             await privateCategory(current, siteId, dimension, measure);
             categoryChecks.add(dimension);
-            if (preset === "table") {
+            if (v1Type === "table") {
               expect(current.columns.map(({ id }) => id)).toEqual(
                 expect.arrayContaining(["views", "visitors", "sessions"]),
               );
@@ -298,9 +300,11 @@ it("reads all eleven converted V1 Demo dashboards through the browser Worker car
       }
     }
     expect(checkedCards).toBe(148);
-    // Every preset but metric-list and radar, which the presets no longer
-    // use; the "All card types" showcase still exercises both.
-    expect(represented.size).toBe(14);
+    // Every converted preset but metric-list and radar, which the presets
+    // no longer use (the "All card types" showcase still exercises both);
+    // V1 rankings read as tables.
+    expect(represented.size).toBe(13);
+    expect(represented.has("ranking")).toBe(false);
     expect(represented.has("metric-list")).toBe(false);
     expect(represented.has("radar")).toBe(false);
     expect(categoryChecks.has("event.name")).toBe(true);

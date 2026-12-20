@@ -86,7 +86,6 @@ export function recommendedPresets(
       "area",
       "time-bar",
       "category-bar",
-      "ranking",
       "donut",
       "table",
       "metric",
@@ -104,7 +103,6 @@ export function recommendedPresets(
     const timeCharts: readonly string[] = ["line", "area", "time-bar"];
     const categoryCharts: readonly string[] = [
       "category-bar",
-      "ranking",
       "donut",
       "geo-map",
     ];

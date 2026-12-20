@@ -21,6 +21,7 @@ import {
   canvasNumber,
   formatCanvasFieldCell,
 } from "./canvas-view-model";
+import { canvasValueText } from "./category-labels";
 
 /**
  * Field readers shared by the preset plots: one value, label or tick text per
@@ -39,12 +40,13 @@ export function label(
 ) {
   return !f
     ? ""
-    : formatCanvasFieldCell(
-        canvasFieldValue(f, row),
-        props.locale,
-        f,
-        props.model.visual,
-      );
+    : (canvasValueText(f, row, props.locale, props.model.visual) ??
+        formatCanvasFieldCell(
+          canvasFieldValue(f, row),
+          props.locale,
+          f,
+          props.model.visual,
+        ));
 }
 export function role(props: CanvasPlotProps, key: string) {
   return props.model.roles[key]?.[0];

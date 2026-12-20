@@ -7227,7 +7227,6 @@
                                               "range-band",
                                               "bump",
                                               "category-bar",
-                                              "ranking",
                                               "dumbbell",
                                               "slope",
                                               "lollipop",
@@ -7396,6 +7395,13 @@
                                                 "minimum": 1,
                                                 "maximum": 1000
                                               },
+                                              "shading": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "show",
+                                                  "hide"
+                                                ]
+                                              },
                                               "waffleCells": {
                                                 "type": "integer",
                                                 "minimum": 10,
@@ -7554,6 +7560,26 @@
                                                     "label": {
                                                       "type": "string",
                                                       "maxLength": 120
+                                                    },
+                                                    "valueDisplay": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "plain",
+                                                        "mono",
+                                                        "path",
+                                                        "domain",
+                                                        "link",
+                                                        "channel",
+                                                        "browser",
+                                                        "os",
+                                                        "device",
+                                                        "language",
+                                                        "country",
+                                                        "continent",
+                                                        "region",
+                                                        "city",
+                                                        "timezone"
+                                                      ]
                                                     },
                                                     "format": {
                                                       "type": "string",
@@ -8147,6 +8173,26 @@
                                                       "type": "string",
                                                       "maxLength": 120
                                                     },
+                                                    "valueDisplay": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "plain",
+                                                        "mono",
+                                                        "path",
+                                                        "domain",
+                                                        "link",
+                                                        "channel",
+                                                        "browser",
+                                                        "os",
+                                                        "device",
+                                                        "language",
+                                                        "country",
+                                                        "continent",
+                                                        "region",
+                                                        "city",
+                                                        "timezone"
+                                                      ]
+                                                    },
                                                     "format": {
                                                       "type": "string",
                                                       "enum": [
@@ -8321,7 +8367,6 @@
                                               "range-band",
                                               "bump",
                                               "category-bar",
-                                              "ranking",
                                               "dumbbell",
                                               "slope",
                                               "lollipop",
@@ -11700,6 +11745,13 @@
                                           "type": "integer",
                                           "minimum": 1,
                                           "maximum": 1000
+                                        },
+                                        "shading": {
+                                          "type": "string",
+                                          "enum": [
+                                            "show",
+                                            "hide"
+                                          ]
                                         },
                                         "waffleCells": {
                                           "type": "integer",
@@ -76528,6 +76580,26 @@
                   "type": "string",
                   "maxLength": 120
                 },
+                "valueDisplay": {
+                  "type": "string",
+                  "enum": [
+                    "plain",
+                    "mono",
+                    "path",
+                    "domain",
+                    "link",
+                    "channel",
+                    "browser",
+                    "os",
+                    "device",
+                    "language",
+                    "country",
+                    "continent",
+                    "region",
+                    "city",
+                    "timezone"
+                  ]
+                },
                 "format": {
                   "type": "string",
                   "enum": [
@@ -76750,7 +76822,6 @@
           "range-band",
           "bump",
           "category-bar",
-          "ranking",
           "dumbbell",
           "slope",
           "lollipop",

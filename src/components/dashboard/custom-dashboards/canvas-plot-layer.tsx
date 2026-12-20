@@ -43,6 +43,7 @@ import {
   hasCanvasCompletePartition,
   sameCanvasDataset,
 } from "./canvas-view-model";
+import { canvasCellText, canvasValueText } from "./category-labels";
 
 type Mark =
   | "bar"
@@ -377,12 +378,13 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
     cell: DatasetValue,
     row: Parameters<typeof canvasFieldValue>[1],
   ) => {
-    const label = row?.values.label;
-    const text =
-      label?.kind === "value" && typeof label.value === "string"
-        ? label.value
-        : formatCanvasCell(cell, props.locale, x.column);
-    labels.set(key, text);
+    labels.set(
+      key,
+      (row
+        ? canvasValueText(x, row, props.locale, props.model.visual)
+        : canvasCellText(x, cell, props.locale, props.model.visual)) ??
+        formatCanvasCell(cell, props.locale, x.column),
+    );
   };
   if (preset === "range-band") {
     const lower = dataRole(props, "lower"),
@@ -512,7 +514,13 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
             layer = {
               ...base,
               key: `${base.key}-${named.size}`,
-              label: formatCanvasCell(group, props.locale, series.column),
+              label:
+                canvasValueText(
+                  series,
+                  row,
+                  props.locale,
+                  props.model.visual,
+                ) ?? formatCanvasCell(group, props.locale, series.column),
               color: appearance.color,
               // V1 draws every series solid: a dash means comparison only.
               step: options.interpolation === "step",
@@ -882,7 +890,11 @@ export function specPlane(
           shape: glyph,
         });
       }
-      labels.set(id, formatCanvasCell(xCell, props.locale, x.column));
+      labels.set(
+        id,
+        canvasValueText(x, row, props.locale, props.model.visual) ??
+          formatCanvasCell(xCell, props.locale, x.column),
+      );
       exact.set(
         JSON.stringify([id, layer.id]),
         [
@@ -979,7 +991,9 @@ function AxisChart({
             ? [
                 {
                   key: createDatasetKey([cell]),
-                  label: formatCanvasCell(cell, props.locale, field.column),
+                  label:
+                    canvasCellText(field, cell, props.locale, visual) ??
+                    formatCanvasCell(cell, props.locale, field.column),
                   select: {
                     kind: "category" as const,
                     field: field.ref,
@@ -1103,7 +1117,12 @@ export function CanvasLayerPlot(props: CanvasPlotProps) {
             plane ? (
               <div key={key} className="flex min-h-0 min-w-0 flex-col">
                 <h4 className="truncate px-2 text-xs">
-                  {formatCanvasCell(value, props.locale, by.column)}
+                  {canvasCellText(
+                    by,
+                    value,
+                    props.locale,
+                    props.model.visual,
+                  ) ?? formatCanvasCell(value, props.locale, by.column)}
                 </h4>
                 <AxisChart plane={{ ...plane, sharedDomain }} props={props} />
               </div>

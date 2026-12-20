@@ -264,7 +264,6 @@ const SCAFFOLDS: Record<
     visit: { queries: [category("page.path")] },
     event: pagesRecipe,
   },
-  ranking: { visit: { queries: [category("page.path")] }, event: pagesRecipe },
   lollipop: { visit: { queries: [category("page.path")] }, event: pagesRecipe },
   pareto: { visit: { queries: [category("page.path")] }, event: pagesRecipe },
   dumbbell: {

@@ -1,5 +1,6 @@
 import type { ColumnRef } from "@/lib/analytics/dataset";
 import {
+  CANVAS_VALUE_DISPLAYS,
   type ColorReference,
   getCanvasPreset,
   presetVisualizationSchema,
@@ -16,6 +17,7 @@ import {
   type PresetVisual,
 } from "./canvas-editor-model";
 import { AdvancedOptions, Choice, TextField } from "./canvas-form-parts";
+import { canvasAutoValueDisplay } from "./category-labels";
 
 type Style = PresetVisual["overrides"][number]["style"];
 type Format = NonNullable<Style["format"]>;
@@ -77,7 +79,7 @@ const sameRef = (a: ColumnRef, b: ColumnRef) =>
 
 /**
  * How each field in the chart is named and written: its name on legends and
- * axes, number format, decimals and unit. Stored as the chart's per-field
+ * axes, number format, decimals and unit, and how a text field's values read. Stored as the chart's per-field
  * overrides, so it works for every chart.
  */
 export function FieldDisplay({
@@ -97,6 +99,7 @@ export function FieldDisplay({
     canvasCopy(locale, key);
   const messages: AppMessages = getRuntimeMessages(locale);
   const formats = messages.customDashboards.canvas.formats;
+  const valueDisplays = messages.customDashboards.canvas.valueDisplays;
   const axes = messages.customDashboards.canvas.spec.axes;
   // Only the styles this chart draws are offered.
   const drawn = getCanvasPreset(visual.presetId)?.fieldStyles ?? [];
@@ -193,13 +196,42 @@ export function FieldDisplay({
                   maxLength={120}
                   onChange={(label) => setStyle(ref, { label })}
                 />
-                <TextField
-                  label={`${copy("displayUnit")} · ${heading}`}
-                  shownLabel={copy("displayUnit")}
-                  value={style.displayUnit ?? ""}
-                  maxLength={32}
-                  onChange={(displayUnit) => setStyle(ref, { displayUnit })}
-                />
+                {field?.column.type === "string" ? (
+                  <Choice
+                    label={`${copy("valueDisplay")} · ${heading}`}
+                    shownLabel={copy("valueDisplay")}
+                    value={style.valueDisplay ?? "auto"}
+                    options={[
+                      {
+                        id: "auto",
+                        label: formatI18nTemplate(copy("valueDisplayAuto"), {
+                          kind: valueDisplays[
+                            canvasAutoValueDisplay(field.column)
+                          ],
+                        }),
+                      },
+                      ...CANVAS_VALUE_DISPLAYS.map((id) => ({
+                        id,
+                        label: valueDisplays[id],
+                      })),
+                    ]}
+                    onChange={(display) =>
+                      setStyle(ref, {
+                        valueDisplay: CANVAS_VALUE_DISPLAYS.find(
+                          (id) => id === display,
+                        ),
+                      })
+                    }
+                  />
+                ) : (
+                  <TextField
+                    label={`${copy("displayUnit")} · ${heading}`}
+                    shownLabel={copy("displayUnit")}
+                    value={style.displayUnit ?? ""}
+                    maxLength={32}
+                    onChange={(displayUnit) => setStyle(ref, { displayUnit })}
+                  />
+                )}
               </>
             ) : (
               <>

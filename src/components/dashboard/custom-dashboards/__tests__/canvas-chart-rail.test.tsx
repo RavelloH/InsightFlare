@@ -17,15 +17,15 @@ vi.mock("@insightflare/ui/auto-resizer", () => ({
 }));
 
 describe("chart registry tree", () => {
-  it("derives 8 categories, 30 families and 48 charts, each in one place", () => {
+  it("derives 8 categories, 29 families and 47 charts, each in one place", () => {
     const tree = canvasChartTree();
     expect(tree).toHaveLength(8);
-    expect(tree.flatMap(({ groups }) => groups)).toHaveLength(30);
+    expect(tree.flatMap(({ groups }) => groups)).toHaveLength(29);
     const leaves = tree.flatMap(({ groups }) =>
       groups.flatMap(({ presets }) => presets),
     );
-    expect(leaves).toHaveLength(48);
-    expect(new Set(leaves).size).toBe(48);
+    expect(leaves).toHaveLength(47);
+    expect(new Set(leaves).size).toBe(47);
     expect([...leaves].sort()).toEqual(P3_PRESETS.map(({ id }) => id).sort());
     for (const { category, groups } of tree)
       for (const group of groups) {
@@ -33,7 +33,7 @@ describe("chart registry tree", () => {
         for (const id of group.presets)
           expect(getCanvasPreset(id)?.category).toBe(category);
       }
-    expect(CANVAS_GROUPS).toHaveLength(30);
+    expect(CANVAS_GROUPS).toHaveLength(29);
   });
 
   it("restores step, streamgraph, violin and slope as charts drawn by their family", () => {

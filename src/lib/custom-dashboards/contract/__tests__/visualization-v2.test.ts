@@ -22,9 +22,9 @@ import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations"
 const ref = (fieldId: string) => ({ datasetId: "query", fieldId });
 
 describe("Canvas preset contract", () => {
-  it("declares exactly 48 versioned presets with coherent role and size metadata", () => {
-    expect(P3_PRESETS).toHaveLength(48);
-    expect(new Set(P3_PRESETS.map((preset) => preset.id)).size).toBe(48);
+  it("declares exactly 47 versioned presets with coherent role and size metadata", () => {
+    expect(P3_PRESETS).toHaveLength(47);
+    expect(new Set(P3_PRESETS.map((preset) => preset.id)).size).toBe(47);
     for (const preset of P3_PRESETS) {
       expect(preset.allowedSizes).toContain(preset.defaultSize);
       for (const size of preset.allowedSizes)
@@ -164,6 +164,40 @@ describe("Canvas preset contract", () => {
         expect.objectContaining({ code: "SCALE_DOMAIN" }),
       ]),
     });
+  });
+
+  it("shows a value display only on text fields", () => {
+    const table = (fieldId: string) =>
+      visualizationV2Schema.parse({
+        mode: "preset",
+        presetId: "table",
+        presetVersion: 1,
+        bindings: { dimensions: [ref("cc")], measures: [ref("views")] },
+        overrides: [{ ref: ref(fieldId), style: { valueDisplay: "country" } }],
+      });
+    const resolve = ({ fieldId }: { fieldId: string }) => ({
+      type: fieldId === "cc" ? "string" : "integer",
+    });
+    expect(compileCanvasVisualization(table("cc"), "fat", resolve).ok).toBe(
+      true,
+    );
+    expect(
+      compileCanvasVisualization(table("views"), "fat", resolve),
+    ).toMatchObject({
+      ok: false,
+      issues: [
+        expect.objectContaining({
+          code: "FIELD_TYPE",
+          path: ["overrides", 0, "style", "valueDisplay"],
+        }),
+      ],
+    });
+    expect(() =>
+      visualizationV2Schema.parse({
+        ...table("cc"),
+        overrides: [{ ref: ref("cc"), style: { valueDisplay: "flag" } }],
+      }),
+    ).toThrow();
   });
 });
 

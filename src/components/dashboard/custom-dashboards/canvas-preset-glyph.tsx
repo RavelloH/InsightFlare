@@ -16,7 +16,6 @@ const paths = {
   "range-band": "M3 8l4-3 5 2 5-3M3 14l4-4 5 3 5-3M3 11l4-3 5 2 5-3",
   bump: "M4 6h3l6 8h3M4 14h3l6-8h3M3 10h14",
   "category-bar": "M4 3v14M4 5h10v2H4m0 2h13v2H4m0 2h6v2H4",
-  ranking: "M7 5h10M7 10h8M7 15h6M3 5h1M3 10h1M3 15h1",
   dumbbell: "M5 6h9m-6 7h8M4 6h.01M15 6h.01M7 13h.01M17 13h.01",
   lollipop: "M3 4v12M3 6h11M3 10h7M3 14h13M14 6h.01M10 10h.01M16 14h.01",
   "diverging-bar": "M10 3v14m0-12H4v2h6m0 2h7v2h-7m0 2H7v2h3",

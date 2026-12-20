@@ -135,6 +135,34 @@ export function canvasFieldValue(
     : MISSING_DATASET_VALUE;
 }
 
+/**
+ * The value a row shows for a field. A fixed report keys each row by a
+ * canonical value and names it in its display-label column (a site's id by
+ * its name, an event's key by its readable name), as the analysis pages
+ * show it; the key stays the value to filter and align by. Anything else
+ * shows its own value.
+ */
+export function canvasShownValue(
+  field: CanvasBoundField | undefined,
+  row: DatasetRow | undefined,
+): DatasetValue {
+  const cell = canvasFieldValue(field, row);
+  if (!field || !row || field.column.role !== "dimension") return cell;
+  const { columns } = field.dataset;
+  const named = columns.find(
+    ({ semanticType }) => semanticType === "display-label",
+  );
+  const keys = columns.filter(
+    (column) => column.role === "dimension" && column !== named,
+  );
+  if (!named || keys.length !== 1 || keys[0]!.id !== field.column.id)
+    return cell;
+  const label = readDatasetValue(row, named.id);
+  return label.kind === "value" && typeof label.value === "string"
+    ? label
+    : cell;
+}
+
 export function canvasScalar(
   field: CanvasBoundField | undefined,
 ): DatasetValue {

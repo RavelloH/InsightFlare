@@ -5142,7 +5142,6 @@ paths:
                                             - range-band
                                             - bump
                                             - category-bar
-                                            - ranking
                                             - dumbbell
                                             - slope
                                             - lollipop
@@ -5275,6 +5274,11 @@ paths:
                                               type: integer
                                               minimum: 1
                                               maximum: 1000
+                                            shading:
+                                              type: string
+                                              enum:
+                                                - show
+                                                - hide
                                             waffleCells:
                                               type: integer
                                               minimum: 10
@@ -5393,6 +5397,24 @@ paths:
                                                   label:
                                                     type: string
                                                     maxLength: 120
+                                                  valueDisplay:
+                                                    type: string
+                                                    enum:
+                                                      - plain
+                                                      - mono
+                                                      - path
+                                                      - domain
+                                                      - link
+                                                      - channel
+                                                      - browser
+                                                      - os
+                                                      - device
+                                                      - language
+                                                      - country
+                                                      - continent
+                                                      - region
+                                                      - city
+                                                      - timezone
                                                   format:
                                                     type: string
                                                     enum:
@@ -5839,6 +5861,24 @@ paths:
                                                   label:
                                                     type: string
                                                     maxLength: 120
+                                                  valueDisplay:
+                                                    type: string
+                                                    enum:
+                                                      - plain
+                                                      - mono
+                                                      - path
+                                                      - domain
+                                                      - link
+                                                      - channel
+                                                      - browser
+                                                      - os
+                                                      - device
+                                                      - language
+                                                      - country
+                                                      - continent
+                                                      - region
+                                                      - city
+                                                      - timezone
                                                   format:
                                                     type: string
                                                     enum:
@@ -5970,7 +6010,6 @@ paths:
                                             - range-band
                                             - bump
                                             - category-bar
-                                            - ranking
                                             - dumbbell
                                             - slope
                                             - lollipop
@@ -8429,6 +8468,11 @@ paths:
                                         type: integer
                                         minimum: 1
                                         maximum: 1000
+                                      shading:
+                                        type: string
+                                        enum:
+                                          - show
+                                          - hide
                                       waffleCells:
                                         type: integer
                                         minimum: 10
@@ -54569,6 +54613,24 @@ components:
               label:
                 type: string
                 maxLength: 120
+              valueDisplay:
+                type: string
+                enum:
+                  - plain
+                  - mono
+                  - path
+                  - domain
+                  - link
+                  - channel
+                  - browser
+                  - os
+                  - device
+                  - language
+                  - country
+                  - continent
+                  - region
+                  - city
+                  - timezone
               format:
                 type: string
                 enum:
@@ -54741,7 +54803,6 @@ components:
         - range-band
         - bump
         - category-bar
-        - ranking
         - dumbbell
         - slope
         - lollipop

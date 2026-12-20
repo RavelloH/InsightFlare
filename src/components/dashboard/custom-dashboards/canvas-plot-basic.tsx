@@ -26,7 +26,6 @@ import {
   type DatasetValue,
   datasetValue,
   readDatasetValue,
-  type TypedDataset,
 } from "@/lib/analytics/dataset";
 import type { CanvasPresetOptions } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { percentFormatWithOneDecimal } from "@/lib/dashboard/format";
@@ -56,11 +55,19 @@ import {
   canvasRawNumericLabel,
   canvasScalar,
   canvasShareWhole,
+  canvasShownValue,
   formatCanvasCell,
   formatCanvasFieldCell,
   hasCanvasCompletePartition,
   sameCanvasDataset,
 } from "./canvas-view-model";
+import {
+  canvasValueContent,
+  canvasValueDisplay,
+  canvasValueText,
+  CategoryLabel,
+  presentCategory,
+} from "./category-labels";
 import { CARD_TABLE_CLASS } from "./category-table";
 import { HoverHint } from "./hover-hint";
 import { comparisonColorAt, OTHER_COLOR } from "./palette";
@@ -71,11 +78,10 @@ function legend(
   field: CanvasBoundField,
   row: DatasetRow,
 ) {
-  const cell = canvasFieldValue(field, row);
-  const label = row.values.label;
-  return label?.kind === "value" && typeof label.value === "string"
-    ? label.value
-    : formatCanvasCell(cell, props.locale, field.column);
+  return (
+    canvasValueText(field, row, props.locale, props.model.visual) ??
+    formatCanvasCell(canvasFieldValue(field, row), props.locale, field.column)
+  );
 }
 
 function NoPlot({ props }: { readonly props: CanvasPlotProps }) {
@@ -502,6 +508,7 @@ function radialData(props: CanvasPlotProps, reference = false) {
         key: createDatasetKey([key]),
         value: v.value,
         label: legend(props, cat, row),
+        content: canvasValueContent(cat, row, props.locale, props.model.visual),
         typed: key,
       },
     ];
@@ -513,10 +520,11 @@ function radialData(props: CanvasPlotProps, reference = false) {
   if (!share || !(Number.isFinite(total) && total > 0)) return [];
   const copy = props.messages.customDashboards;
   return [
-    ...rows.map(({ key, value, label, typed }, i) => ({
+    ...rows.map(({ key, value, label, content, typed }, i) => ({
       key,
       value,
       label,
+      content,
       share: value / total,
       color: resolveCanvasColor(undefined, {
         scope: cat.column.dimensionIdentity ?? cat.column.id,
@@ -710,11 +718,9 @@ function tableFields(
 ): readonly CanvasBoundField[] {
   const roles = reference ? model.referenceRoles : model.roles;
   const chosen =
-    model.presetId === "ranking"
-      ? [...(roles.category ?? []), ...(roles.value ?? [])]
-      : model.presetId === "table"
-        ? [...(roles.dimensions ?? []), ...(roles.measures ?? [])]
-        : Object.values(roles).flat();
+    model.presetId === "table"
+      ? [...(roles.dimensions ?? []), ...(roles.measures ?? [])]
+      : Object.values(roles).flat();
   if (chosen.length)
     return [
       ...new Map(
@@ -775,32 +781,8 @@ function groupTableFields(
   }));
 }
 
-function rawGrid(
-  dataset: TypedDataset,
-  fields: readonly CanvasBoundField[],
-  rank = false,
-) {
-  const measure = fields.find(({ column }) => column.role === "measure");
-  const rows =
-    rank && measure
-      ? [...dataset.rows].sort(
-          (a, b) =>
-            (canvasNumber(canvasFieldValue(measure, b), measure.column)
-              ?.value ?? -Infinity) -
-              (canvasNumber(canvasFieldValue(measure, a), measure.column)
-                ?.value ?? -Infinity) ||
-            createDatasetKey(a.key).localeCompare(createDatasetKey(b.key)),
-        )
-      : dataset.rows;
-  return rows;
-}
-
-/** A ranking's previous length: a thin gold line along the row's foot. */
+/** A row's previous share: a thin gold line along the row's foot. */
 const TABLE_REFERENCE = canvasComparisonColor(0, 1);
-
-/** Canvas tables size each value column to its content, so a narrow card
- * keeps room for the labels; the shared card tables fix their widths. */
-const FIT_COLUMN = "w-px whitespace-nowrap";
 
 interface CanvasTableRow {
   readonly key: string;
@@ -808,19 +790,36 @@ interface CanvasTableRow {
 }
 
 /** A cell's text, with its exact number on hover when the shown text is
- * rounded or cut short. */
+ * rounded or cut short; a text value reads as its field's value display
+ * says, with its icon. */
 function CanvasTableText({
   field,
   row,
   model,
   locale,
+  messages,
 }: {
   readonly field: CanvasBoundField;
   readonly row: DatasetRow;
   readonly model: CanvasPlotProps["model"];
   readonly locale: CanvasPlotProps["locale"];
+  readonly messages: CanvasPlotProps["messages"];
 }) {
   const cell = canvasFieldValue(field, row);
+  const shown = canvasShownValue(field, row);
+  const display = canvasValueDisplay(field, model.visual);
+  if (shown.kind === "value" && typeof shown.value === "string")
+    return display === "plain" ? (
+      <HoverHint content={shown.value} whenTruncated>
+        <span data-value-state={shown.kind} className="block truncate">
+          {shown.value}
+        </span>
+      </HoverHint>
+    ) : (
+      <CategoryLabel
+        presentation={presentCategory(display, shown.value, locale, messages)}
+      />
+    );
   const text = formatCanvasFieldCell(cell, locale, field, model.visual);
   const exact = canvasRawNumericLabel(cell, field);
   return (
@@ -836,7 +835,7 @@ function CanvasTableText({
 }
 
 /**
- * The ranking and data table presets, and every card's data view, in the
+ * The table preset, and every card's data view, in the
  * same card table as the analysis rankings: sticky sortable header, share
  * bar with the previous period's gold line, change columns under the
  * header comparison, click-to-filter and rows added as the end scrolls
@@ -876,11 +875,6 @@ export function CanvasDataTable({
     "zh-tw": ["\u76ee\u524d", "\u6bd4\u8f03"],
     ja: ["\u73fe\u5728", "\u6bd4\u8f03"],
   }[locale];
-  const rank = model.presetId === "ranking";
-  const rows = useMemo(
-    () => (dataset && fields ? rawGrid(dataset, fields, rank) : []),
-    [dataset, fields, rank],
-  );
   // Under the header comparison each measure gains a change column; a
   // one-column card keeps only the first so the values stay readable.
   const narrow = size === "cube" || size === "tall";
@@ -894,12 +888,8 @@ export function CanvasDataTable({
     }
     return out;
   }, [fields, active?.reference, narrow, model, locale, messages]);
-  const displayLimit =
-    model.visual.mode === "preset"
-      ? model.visual.options.displayLimit
-      : undefined;
-  const limited = displayLimit && !focus ? rows.slice(0, displayLimit) : rows;
-  if (!active || !dataset || !fields?.length || !rows.length)
+  const options = model.visual.mode === "preset" ? model.visual.options : {};
+  if (!active || !dataset || !fields?.length || !dataset.rows.length)
     return (
       <p className="px-4 text-sm text-muted-foreground">
         {messages.common.noData}
@@ -912,10 +902,7 @@ export function CanvasDataTable({
     TabbedDataTableTab<string>,
     ...TabbedDataTableTab<string>[],
   ];
-  // A ranking shades each row by its first measure, like the V1 tables.
-  const barField = rank
-    ? fields.find((f) => f.column.role === "measure")
-    : undefined;
+  const firstMeasure = fields.find((f) => f.column.role === "measure");
   const measureOf = (f: CanvasBoundField, row: DatasetRow) =>
     canvasNumber(canvasFieldValue(f, row), f.column)?.value;
   const priorOf = (f: CanvasBoundField, key: string) =>
@@ -938,7 +925,6 @@ export function CanvasDataTable({
     if (change)
       return {
         key: `${f.ref.fieldId}:change`,
-        widthClassName: FIT_COLUMN,
         label: messages.common.change,
         getValue: (row) => changeOf(f, row),
         format: (_value, row) => {
@@ -964,7 +950,6 @@ export function CanvasDataTable({
       label: f.column.label,
       getValue: (row) => (measure ? (measureOf(f, row.row) ?? NaN) : NaN),
       sortable: measure,
-      widthClassName: FIT_COLUMN,
       align: measure ? "end" : "start",
       className: measure ? "font-mono tabular-nums" : undefined,
       format: (_value, row) => (
@@ -973,44 +958,62 @@ export function CanvasDataTable({
           row={row.row}
           model={model}
           locale={locale}
+          messages={messages}
         />
       ),
     };
   });
-  // A ranking keeps its rank order under its first measure; other tables
-  // keep the source order until a header is pressed.
+  // Rows rank by the first measure, as on the analysis pages, unless they
+  // run along time, which keeps its order until a header is pressed.
   const applied: TabbedDataTableSortState<string> | null =
     sort ??
-    (rank && barField
-      ? { key: barField.ref.fieldId, direction: "desc" }
+    (firstMeasure && labelField.column.type !== "instant"
+      ? { key: firstMeasure.ref.fieldId, direction: "desc" }
       : null);
   const appliedColumn = applied
     ? columns.find((column) => column.key === applied.key)
     : undefined;
-  const tableRows = limited.map((row) => ({
+  const tableRows = dataset.rows.map((row) => ({
     key: createDatasetKey(row.key),
     row,
   }));
-  const sorted = appliedColumn
+  const ordered = appliedColumn
     ? [...tableRows].sort((a, b) => {
         const left = appliedColumn.getValue(a, "");
         const right = appliedColumn.getValue(b, "");
         // Missing values stay last in either direction.
         if (Number.isNaN(left) || Number.isNaN(right))
           return Number(Number.isNaN(left)) - Number(Number.isNaN(right));
-        return (left - right) * (applied?.direction === "asc" ? 1 : -1);
+        return (
+          (left - right) * (applied?.direction === "asc" ? 1 : -1) ||
+          a.key.localeCompare(b.key)
+        );
       })
     : tableRows;
+  // The display limit keeps the first rows in the order shown.
+  const sorted =
+    options.displayLimit && !focus
+      ? ordered.slice(0, options.displayLimit)
+      : ordered;
+  // Each row is shaded by its share of the sorted measure, or of the first
+  // measure while the order is the source's or a change column's.
+  const shadeField =
+    model.presetId === "table" && options.shading !== "hide"
+      ? (fields.find(
+          (f) =>
+            f.column.role === "measure" && f.ref.fieldId === appliedColumn?.key,
+        ) ?? firstMeasure)
+      : undefined;
   const filterable =
     onSelect &&
-    (rank || model.presetId === "table") &&
+    model.presetId === "table" &&
     !active.reference &&
     labelField.column.role === "dimension" &&
     labelField.column.type !== "instant"
       ? onSelect
       : undefined;
   return (
-    <div className="flex min-h-0 flex-1 flex-col pb-3">
+    <div className="flex min-h-0 flex-1 flex-col">
       <TabbedDataTableView
         tabs={tabs}
         value={active.id}
@@ -1037,17 +1040,12 @@ export function CanvasDataTable({
         }}
         hasMore={sorted.length > shown}
         onLoadMore={() => setShown((n) => n + TABLE_BATCH)}
-        progress={barField ? barField.ref.fieldId : false}
-        progressBasis="max"
+        progress={shadeField ? shadeField.ref.fieldId : false}
         progressReference={
-          barField ? (row) => priorOf(barField, row.key)?.value : undefined
+          shadeField ? (row) => priorOf(shadeField, row.key)?.value : undefined
         }
         progressReferenceColor={TABLE_REFERENCE}
-        className={cn(
-          "min-h-0 flex-1",
-          CARD_TABLE_CLASS,
-          "[&_table]:table-auto [&_thead_button>span]:hidden",
-        )}
+        className={cn("min-h-0 flex-1", CARD_TABLE_CLASS)}
         viewportClassName="min-h-0 flex-1 max-h-none"
         getRowKey={(row) => row.key}
         getRowInteractive={() => filterable !== undefined}
@@ -1067,6 +1065,7 @@ export function CanvasDataTable({
             row={row.row}
             model={model}
             locale={locale}
+            messages={messages}
           />
         )}
       />
@@ -1141,8 +1140,10 @@ function pivotGrid(props: CanvasPlotProps) {
     pivCols.set(
       ck,
       colFields
-        .map((f) =>
-          formatCanvasCell(canvasFieldValue(f, row), props.locale, f.column),
+        .map(
+          (f) =>
+            canvasValueText(f, row, props.locale, props.model.visual) ??
+            formatCanvasCell(canvasFieldValue(f, row), props.locale, f.column),
         )
         .join(" · "),
     );

@@ -91,7 +91,7 @@ describe("chart scaffolds", () => {
     for (const id of [
       "metric",
       "line",
-      "ranking",
+      "category-bar",
       "donut",
       "geo-map",
       "heatmap",

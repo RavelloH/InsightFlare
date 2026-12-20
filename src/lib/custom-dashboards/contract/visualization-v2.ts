@@ -52,7 +52,6 @@ export const CANVAS_GROUPS = [
   { id: "bump", category: "trend" },
   { id: "category-comparison", category: "comparison" },
   { id: "paired-comparison", category: "comparison" },
-  { id: "ranking", category: "comparison" },
   { id: "range-bar", category: "comparison" },
   { id: "waterfall", category: "comparison" },
   { id: "pareto", category: "comparison" },
@@ -360,20 +359,6 @@ export const P3_PRESETS = [
       category: { min: 1, max: 1, kind: "dimension" },
       value: { min: 1, max: 8, kind: "numeric" },
       series: { min: 0, max: 1, kind: "dimension" },
-    },
-  },
-  {
-    id: "ranking",
-    version: 1,
-    category: "comparison",
-    group: "ranking",
-    family: "table",
-    allowedSizes: ["cube", "fat", "tall", "bigCube"],
-    defaultSize: "tall",
-    options: { displayLimit: true },
-    roles: {
-      category: { min: 1, max: 1, kind: "dimension" },
-      value: { min: 1, max: 1, kind: "numeric" },
     },
   },
   {
@@ -850,9 +835,9 @@ export const P3_PRESETS = [
     category: "content",
     group: "table",
     family: "table",
-    allowedSizes: ["fat", "tall", "bigCube"],
+    allowedSizes: ["cube", "fat", "tall", "bigCube"],
     defaultSize: "bigCube",
-    options: { displayLimit: true },
+    options: { displayLimit: true, shading: true },
     roles: {
       dimensions: { min: 0, max: 12, kind: "dimension" },
       measures: { min: 0, max: 12, kind: "numeric" },
@@ -1003,8 +988,33 @@ export type ColorReference = z.infer<typeof colorReferenceSchema>;
 const rangeSchema = z
   .strictObject({ min: numeric, max: numeric })
   .refine((range) => range.min < range.max, { message: "expected min < max" });
+/**
+ * How a text field's values read: as on the analysis pages for the kind of
+ * value it holds (decoded paths, favicons, flags, translated names), or as
+ * they are. Unset, the field's source decides.
+ */
+export const CANVAS_VALUE_DISPLAYS = [
+  "plain",
+  "mono",
+  "path",
+  "domain",
+  "link",
+  "channel",
+  "browser",
+  "os",
+  "device",
+  "language",
+  "country",
+  "continent",
+  "region",
+  "city",
+  "timezone",
+] as const;
+export type CanvasValueDisplay = (typeof CANVAS_VALUE_DISPLAYS)[number];
+
 const overrideSchema = z.strictObject({
   label: z.string().max(120).optional(),
+  valueDisplay: z.enum(CANVAS_VALUE_DISPLAYS).optional(),
   format: z
     .enum([
       "auto",
@@ -1050,6 +1060,8 @@ const optionsSchema = z.strictObject({
   densityLayout: z.enum(["curve", "violin"]).optional(),
   pairLayout: z.enum(["dumbbell", "slope"]).optional(),
   displayLimit: z.number().int().min(1).max(1000).optional(),
+  /** A table's share shading behind each row; shown unless hidden. */
+  shading: z.enum(["show", "hide"]).optional(),
   waffleCells: z.number().int().min(10).max(100).optional(),
   /**
    * Coloured bands, by ascending start. A meter draws them; a metric tile
@@ -1238,6 +1250,8 @@ export function mapLegacyPreset(
     if (options.style === "area") return "area";
     return "line";
   }
+  // A ranking is a table sorted by its value, with share shading.
+  if (type === "ranking") return "table";
   return type;
 }
 
@@ -1862,6 +1876,15 @@ export function compileCanvasVisualization(
           "INVALID_LAYOUT",
           "This chart does not draw this field style.",
         );
+  for (const [index, { ref, style }] of input.overrides.entries()) {
+    const field = style.valueDisplay ? resolve?.(ref) : undefined;
+    if (field && field.type !== "string" && field.type !== "unknown")
+      issue(
+        ["overrides", index, "style", "valueDisplay"],
+        "FIELD_TYPE",
+        "Value display applies to text fields.",
+      );
+  }
   for (const [index, { ref, style }] of input.overrides.entries()) {
     if (!style.displayUnit) continue;
     const field = resolve?.(ref);

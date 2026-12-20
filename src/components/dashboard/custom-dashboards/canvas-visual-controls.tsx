@@ -108,6 +108,7 @@ const ENUM_OPTION_VALUES = {
   interpolation: ["linear", "step", "monotone"],
   densityLayout: ["curve", "violin"],
   pairLayout: ["dumbbell", "slope"],
+  shading: ["show", "hide"],
 } as const satisfies Partial<Record<CanvasOptionKey, readonly CanvasChoice[]>>;
 type EnumOption = keyof typeof ENUM_OPTION_VALUES;
 const isEnumOption = (key: CanvasOptionKey): key is EnumOption =>

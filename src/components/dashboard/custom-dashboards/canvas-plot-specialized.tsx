@@ -39,6 +39,7 @@ import {
   formatCanvasCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
+import { canvasValueText } from "./category-labels";
 
 interface CanvasSpecializedProps {
   readonly model: CanvasViewModel;
@@ -186,7 +187,9 @@ function CanvasGeo({ model, locale, messages, focus }: CanvasSpecializedProps) {
       place.kind === "value" && typeof place.value === "string"
         ? place.value.trim().toUpperCase()
         : null;
-    const locationLabel = formatCanvasCell(place, locale, location.column);
+    const locationLabel =
+      canvasValueText(location, row, locale, model.visual) ??
+      formatCanvasCell(place, locale, location.column);
     return {
       country,
       key: `${country ?? locationLabel}:${index}`,

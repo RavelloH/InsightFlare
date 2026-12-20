@@ -362,6 +362,7 @@ const TRAFFIC_COUNTS = ["views", "visitors", "sessions"] as const;
 
 function addRoles(
   roles: Record<string, ColumnRef[]>,
+  type: DashboardCard["visualization"]["type"],
   preset: PresetId,
   slotType: NonNullable<DashboardCard["slots"][string]["type"]>,
   datasetId: string,
@@ -385,7 +386,6 @@ function addRoles(
       add("value", "value");
       break;
     case "category-bar":
-    case "ranking":
       add("category", "category", true);
       add("value", "value");
       break;
@@ -396,8 +396,10 @@ function addRoles(
       break;
     case "table":
       add("dimensions", shape === "category-series" ? "category" : "dimension");
-      // A V1 table of a traffic breakdown showed all three counts.
+      // A V1 table of a traffic breakdown showed all three counts; a V1
+      // ranking showed its one value.
       if (
+        type === "table" &&
         shape === "category-series" &&
         slotType.definitionId.startsWith("traffic.")
       )
@@ -623,7 +625,7 @@ export function migrateDashboardCardV1(card: DashboardCard): DashboardCardV2 {
         if (!fits(1)) continue;
         queries.push(fixed(binding, slot.type));
       }
-      addRoles(bindings, presetId, slot.type, binding.id);
+      addRoles(bindings, type, presetId, slot.type, binding.id);
     }
   }
   if (presetId === "metric") {

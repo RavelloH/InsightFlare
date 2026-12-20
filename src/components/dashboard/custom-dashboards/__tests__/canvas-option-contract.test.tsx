@@ -92,6 +92,7 @@ const TRIALS: Record<string, readonly unknown[]> = {
   target: [1, 1e9],
   zeroBaseline: [true],
   interpolation: ["monotone", "linear"],
+  shading: ["hide", "show"],
   displayLimit: [1, 2],
   waffleCells: [20, 100],
   threshold: [

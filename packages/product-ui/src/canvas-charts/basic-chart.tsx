@@ -539,6 +539,8 @@ export function CanvasMetricTileChart({
 export interface CanvasShareSlice extends DonutChartDataPoint {
   /** The formatted share, e.g. "12.3%". */
   readonly shareText: string;
+  /** Drawn in the list in place of the label, such as an icon before it. */
+  readonly content?: ReactNode;
   /** Change against the previous period, shown in the full list. */
   readonly change?: ReactNode;
 }
@@ -615,9 +617,13 @@ export function CanvasShareRingChart({
               className="size-2 shrink-0"
               style={{ background: slice.color }}
             />
-            <HoverHint content={slice.label} whenTruncated>
-              <span className="min-w-0 flex-1 truncate">{slice.label}</span>
-            </HoverHint>
+            {slice.content ? (
+              <span className="min-w-0 flex-1">{slice.content}</span>
+            ) : (
+              <HoverHint content={slice.label} whenTruncated>
+                <span className="min-w-0 flex-1 truncate">{slice.label}</span>
+              </HoverHint>
+            )}
             <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
               {slice.shareText}
             </span>

@@ -1,44 +1,131 @@
-import { act, createElement } from "react";
-import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 
+import type { CanvasBoundField } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import {
-  type CategoryPresentation,
-  useCategoryPresentation,
+  canvasAutoValueDisplay,
+  canvasValueDisplay,
+  presentCategory,
 } from "@/components/dashboard/custom-dashboards/category-labels";
+import type { DatasetColumn } from "@/lib/analytics/dataset";
+import {
+  type CanvasValueDisplay,
+  presetVisualizationSchema,
+} from "@/lib/custom-dashboards/contract/visualization-v2";
 import { getMessages } from "@/lib/i18n/messages";
 
-function present(dimension: string, raw: string): CategoryPresentation {
-  const messages = getMessages("zh");
-  let result: CategoryPresentation | null = null;
-  function Probe() {
-    result = useCategoryPresentation(dimension, "zh", messages)(raw);
-    return null;
-  }
-  const root = createRoot(document.createElement("div"));
-  act(() => root.render(createElement(Probe)));
-  act(() => root.unmount());
-  if (!result) throw new Error("hook did not render");
-  return result;
-}
+const present = (display: CanvasValueDisplay, raw: string) =>
+  presentCategory(display, raw, "zh", getMessages("zh"));
+
+const column = (
+  dimensionIdentity: string | undefined,
+  role: DatasetColumn["role"] = "dimension",
+  type: DatasetColumn["type"] = "string",
+) => ({ id: "c", role, type, dimensionIdentity }) as DatasetColumn;
+
+describe("automatic value display", () => {
+  it("reads a fixed report's dimension and an Explore field's", () => {
+    expect(canvasAutoValueDisplay(column("geo.country"))).toBe("country");
+    expect(canvasAutoValueDisplay(column("page.entry"))).toBe("path");
+    expect(
+      canvasAutoValueDisplay(column(JSON.stringify(["visit", "referrerHost"]))),
+    ).toBe("domain");
+    expect(
+      canvasAutoValueDisplay(column(JSON.stringify(["visit", "os"]))),
+    ).toBe("os");
+    expect(
+      canvasAutoValueDisplay(column(JSON.stringify(["event", "key"]))),
+    ).toBe("mono");
+  });
+
+  it("keeps report roles, properties, numbers and measures plain", () => {
+    for (const identity of [
+      "funnel-step",
+      "display-label",
+      "site",
+      JSON.stringify(["property", "plan", "string"]),
+      JSON.stringify(["visit", "utmSource"]),
+      "[not json",
+      undefined,
+    ])
+      expect(canvasAutoValueDisplay(column(identity)), identity).toBe("plain");
+    expect(canvasAutoValueDisplay(column("geo.country", "measure"))).toBe(
+      "plain",
+    );
+    expect(
+      canvasAutoValueDisplay(column("geo.country", "dimension", "integer")),
+    ).toBe("plain");
+  });
+
+  it("lets the card choose, for text fields only", () => {
+    const field = (type: DatasetColumn["type"] = "string") =>
+      ({
+        ref: { datasetId: "d", fieldId: "c" },
+        column: column(
+          JSON.stringify(["property", "cc", "string"]),
+          "dimension",
+          type,
+        ),
+      }) as CanvasBoundField;
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "table",
+      presetVersion: 1,
+      overrides: [
+        {
+          ref: { datasetId: "d", fieldId: "c" },
+          style: { valueDisplay: "country" },
+        },
+      ],
+    });
+    expect(canvasValueDisplay(field(), visual)).toBe("country");
+    expect(canvasValueDisplay(field("integer"), visual)).toBe("plain");
+    expect(canvasValueDisplay(field(), { ...visual, overrides: [] })).toBe(
+      "plain",
+    );
+  });
+});
+
+describe("category labels", () => {
+  it("translates channels and countries, with their icons", () => {
+    const channel = present("channel", "organic_search");
+    expect(channel.label).toBe(
+      getMessages("zh").overview.channelLabels.organic_search,
+    );
+    expect(channel.icon).toBeTruthy();
+    const country = present("country", "JP");
+    expect(country.label).toBe("日本");
+    expect(country.icon).toBeTruthy();
+  });
+
+  it("decodes paths into the mono face and keeps plain values as they are", () => {
+    const path = present("path", "/%E6%96%87");
+    expect(path.label).toBe("/文");
+    expect(path.mono).toBe(true);
+    expect(present("plain", "")).toMatchObject({ label: "", icon: null });
+    expect(present("mono", "signup")).toMatchObject({
+      label: "signup",
+      mono: true,
+    });
+  });
+});
 
 describe("geo category labels", () => {
   it("reads region keys like the overview, with the country translated", () => {
-    const region = present("geo.region", "US::CA::California");
+    const region = present("region", "US::CA::California");
     expect(region.label).toBe("美国 > California");
     expect(region.node).toBeTruthy();
     expect(region.mono).toBe(false);
   });
 
   it("reads city keys like the overview instead of showing the raw key", () => {
-    const city = present("geo.city", "GB::ENG::England::London");
+    const city = present("city", "GB::ENG::England::London");
     expect(city.label).not.toContain("::");
     expect(city.label).toContain("英国");
     expect(city.node).toBeTruthy();
   });
 
   it("names time zones in the reader's language with their offset", () => {
-    const zone = present("geo.timezone", "Asia/Tokyo");
+    const zone = present("timezone", "Asia/Tokyo");
     expect(zone.label).not.toBe("Asia/Tokyo");
     expect(zone.label).toContain("日本标准时间");
     expect(zone.label).toContain("UTC+09:00");

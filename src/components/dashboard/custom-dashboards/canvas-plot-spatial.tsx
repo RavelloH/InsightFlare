@@ -16,6 +16,7 @@ import {
   type DatasetValue,
 } from "@/lib/analytics/dataset";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
+import type { VisualizationV2 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
@@ -58,6 +59,7 @@ import {
   formatCanvasCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
+import { canvasValueText } from "./category-labels";
 
 interface CanvasSpatialProps {
   readonly model: CanvasViewModel;
@@ -129,8 +131,12 @@ function label(
   field: CanvasBoundField,
   row: DatasetRow,
   locale: Locale,
+  visual: VisualizationV2,
 ): string {
-  return formatCanvasCell(canvasFieldValue(field, row), locale, field.column);
+  return (
+    canvasValueText(field, row, locale, visual) ??
+    formatCanvasCell(canvasFieldValue(field, row), locale, field.column)
+  );
 }
 
 function fieldKey(field: CanvasBoundField, row: DatasetRow): string {
@@ -144,7 +150,11 @@ function coordinate(values: readonly number[], value: number): number {
   return max > min ? (value - min) / (max - min) : 0.5;
 }
 
-function mappedColor(field: CanvasBoundField | undefined, locale: Locale) {
+function mappedColor(
+  field: CanvasBoundField | undefined,
+  locale: Locale,
+  visual: VisualizationV2,
+) {
   if (!field) return undefined;
   const quantitative = ["integer", "number", "decimal"].includes(
     field.column.type,
@@ -188,7 +198,7 @@ function mappedColor(field: CanvasBoundField | undefined, locale: Locale) {
           : 1,
       missing,
       pattern: !quantitative && !missing ? appearance.linePattern : undefined,
-      text: `${field.column.label}: ${label(field, row, locale)}`,
+      text: `${field.column.label}: ${label(field, row, locale, visual)}`,
     };
   };
 }
@@ -211,6 +221,7 @@ function matrixPlot(
   box: CanvasSpatialBox,
 ): SpatialScene | null {
   const { model, size, focus, locale } = props;
+  const visual = model.visual;
   const x = model.roles[model.presetId === "histogram-2d" ? "binX" : "x"]?.[0];
   const y = model.roles[model.presetId === "histogram-2d" ? "binY" : "y"]?.[0];
   const v =
@@ -229,7 +240,7 @@ function matrixPlot(
     !sameCanvasDataset(colorField ? [x, y, v, colorField] : [x, y, v])
   )
     return null;
-  const mapping = mappedColor(colorField, locale);
+  const mapping = mappedColor(colorField, locale, model.visual);
   const previous = previousOf(props, v);
   // A weekday-by-hour heatmap reads as active hours: hours across and
   // weekdays down, without changing which value sits in which cell.
@@ -243,8 +254,8 @@ function matrixPlot(
   const all = v.dataset.rows.map((row) => ({
     row,
     key: createDatasetKey([canvasFieldValue(x, row), canvasFieldValue(y, row)]),
-    label: `${label(x, row, locale)} × ${label(y, row, locale)}`,
-    exact: label(v, row, locale),
+    label: `${label(x, row, locale, visual)} × ${label(y, row, locale, visual)}`,
+    exact: label(v, row, locale, visual),
     value: rowValue(v, row),
   }));
   // Never aggregate duplicate cells implicitly. A pivot/group transform must name a valid reducer.
@@ -264,10 +275,10 @@ function matrixPlot(
     if (activeHours && field === x) {
       const day = rowValue(x, row);
       return day == null
-        ? label(x, row, locale)
+        ? label(x, row, locale, visual)
         : weekday.format(WEEK_ORIGIN + day * DAY);
     }
-    return label(field, row, locale);
+    return label(field, row, locale, visual);
   };
   const sortKeys = (field: CanvasBoundField) => {
     const keys = [...new Set(visible.map(({ row }) => fieldKey(field, row)))];
@@ -515,7 +526,7 @@ function matrixPlot(
                   ? [
                       {
                         label: colorField.column.label,
-                        value: label(colorField, row, locale),
+                        value: label(colorField, row, locale, visual),
                       },
                     ]
                   : []),
@@ -607,6 +618,7 @@ function calendarPlot(
   name: string,
   box: CanvasSpatialBox,
 ): SpatialScene | null {
+  const visual = model.visual;
   const time = model.roles.date?.[0];
   const value = model.roles.value?.[0];
   if (!time || !value || !sameCanvasDataset([time, value])) return null;
@@ -621,8 +633,8 @@ function calendarPlot(
     rows.set(civil, {
       row,
       key: String(civil),
-      label: label(time, row, locale),
-      exact: label(value, row, locale),
+      label: label(time, row, locale, visual),
+      exact: label(value, row, locale, visual),
       value: rowValue(value, row),
     });
   }
@@ -762,6 +774,7 @@ function weightedRows(
   fields: readonly CanvasBoundField[],
   weight: CanvasBoundField,
   locale: Locale,
+  visual: VisualizationV2,
 ): WeightedLeaf[] | null {
   if (fields.length === 0 || !sameCanvasDataset([...fields, weight]))
     return null;
@@ -770,13 +783,13 @@ function weightedRows(
     const number = rowValue(weight, row);
     if (number == null || number < 0) return null;
     const keyParts = fields.map((field) => canvasFieldValue(field, row));
-    const labels = fields.map((field) => label(field, row, locale));
+    const labels = fields.map((field) => label(field, row, locale, visual));
     rows.push({
       key: createDatasetKey(keyParts),
       keyParts,
       labels,
       label: labels.join(" / "),
-      exact: label(weight, row, locale),
+      exact: label(weight, row, locale, visual),
       weight: number,
       source: row,
     });
@@ -793,7 +806,7 @@ function wafflePlot(
   const weight = model.roles.weight?.[0];
   const category = model.roles.category?.[0];
   if (!weight || !category) return null;
-  const rows = weightedRows([category], weight, locale);
+  const rows = weightedRows([category], weight, locale, model.visual);
   if (!rows) return null;
   const total = rows.reduce((sum, row) => sum + row.weight, 0);
   if (!(total > 0) || !Number.isFinite(total)) return null;
@@ -978,12 +991,12 @@ function hierarchyPlot(
   const dimensions = fields.filter(
     (field): field is CanvasBoundField => !!field,
   );
-  const rows = weightedRows(dimensions, weight, locale);
+  const rows = weightedRows(dimensions, weight, locale, model.visual);
   if (!rows) return null;
   const colorField = model.roles.color?.[0];
   if (colorField && !sameCanvasDataset([...dimensions, weight, colorField]))
     return null;
-  const mapping = mappedColor(colorField, locale);
+  const mapping = mappedColor(colorField, locale, model.visual);
   const colorByKey = new Map(
     rows.map((row) => [row.key, mapping?.(row.source)]),
   );
@@ -1181,12 +1194,12 @@ export function canvasHierarchyScene(
   const dimensions = model.roles.hierarchy ?? [];
   const weight = model.roles.weight?.[0];
   if (!weight || dimensions.length === 0) return null;
-  const rows = weightedRows(dimensions, weight, locale);
+  const rows = weightedRows(dimensions, weight, locale, model.visual);
   if (!rows) return null;
   const colorField = model.roles.color?.[0];
   if (colorField && !sameCanvasDataset([...dimensions, weight, colorField]))
     return null;
-  const mapping = mappedColor(colorField, locale);
+  const mapping = mappedColor(colorField, locale, model.visual);
   const colorByKey = new Map(
     rows.map((row) => [row.key, mapping?.(row.source)]),
   );

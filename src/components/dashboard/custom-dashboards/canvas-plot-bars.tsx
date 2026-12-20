@@ -50,6 +50,7 @@ import {
   hasCanvasCompletePartition,
   sameCanvasDataset,
 } from "./canvas-view-model";
+import { canvasValueContent } from "./category-labels";
 import { OTHER_COLOR } from "./palette";
 
 export type {
@@ -662,16 +663,33 @@ export function canvasBarsScene(
 
 /** The legend under each scene: ratio names its segments, columns their lines. */
 function barsLegend(props: CanvasPlotProps, scene: CanvasBarsScene) {
-  if (scene.kind === "ratio")
-    // The bar has no labels of its own, so the legend names each colour.
+  if (scene.kind === "ratio") {
+    // The bar has no labels of its own, so the legend names each colour,
+    // each row's segment as its list row reads.
+    const base = measured(props);
     return plotLegend(
       props,
-      scene.segments.map(({ key, color, tip }) => ({
-        key,
-        label: tip.title,
-        color,
-      })),
+      scene.segments.map(({ key, color, tip }) => {
+        const row = /^s\d+$/.test(key)
+          ? base?.rows[Number(key.slice(1))]?.row
+          : undefined;
+        return {
+          key,
+          label: tip.title,
+          color,
+          content:
+            base && row
+              ? canvasValueContent(
+                  base.cat,
+                  row,
+                  props.locale,
+                  props.model.visual,
+                )
+              : undefined,
+        };
+      }),
     );
+  }
   if (scene.kind === "columns") return { legend: scene.legend, more: 0 };
   return {
     legend:

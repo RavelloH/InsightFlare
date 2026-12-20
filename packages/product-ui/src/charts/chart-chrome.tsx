@@ -281,6 +281,8 @@ export function ChartTooltipBoxRow({ row }: { readonly row: ChartTooltipRow }) {
 export interface ChartLegendItem {
   readonly key: string;
   readonly label: string;
+  /** Drawn in place of the label text, such as an icon before the name. */
+  readonly content?: ReactNode;
   readonly color: string;
   /** Comparison or user-dashed series: a short dashed line, not a square. */
   readonly dashed?: boolean;
@@ -335,9 +337,13 @@ export function ChartLegend({
         const content = (
           <>
             <ChartLegendSwatch color={item.color} dashed={item.dashed} />
-            <HoverHint content={item.label} whenTruncated>
-              <span className="max-w-48 truncate">{item.label}</span>
-            </HoverHint>
+            {item.content ? (
+              <span className="max-w-48 min-w-0">{item.content}</span>
+            ) : (
+              <HoverHint content={item.label} whenTruncated>
+                <span className="max-w-48 truncate">{item.label}</span>
+              </HoverHint>
+            )}
           </>
         );
         return (

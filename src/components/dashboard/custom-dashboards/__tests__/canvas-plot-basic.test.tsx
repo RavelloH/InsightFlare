@@ -7,6 +7,7 @@ import {
   CanvasBasicPlot,
   CanvasDataTable,
 } from "@/components/dashboard/custom-dashboards/canvas-plot-basic";
+import { label } from "@/components/dashboard/custom-dashboards/canvas-plot-fields";
 import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import {
   type DatasetColumn,
@@ -285,6 +286,7 @@ describe("Canvas presets in the V1 anatomy", () => {
     size: "cube" | "fat" | "tall" | "bigCube",
     rows = share.rows,
     plotSize = size,
+    options: Record<string, unknown> = {},
   ) => {
     const model = buildCanvasViewModel(
       presetVisualizationSchema.parse({
@@ -292,6 +294,7 @@ describe("Canvas presets in the V1 anatomy", () => {
         presetId,
         presetVersion: 1,
         bindings,
+        options,
       }),
       [
         {
@@ -454,24 +457,193 @@ describe("Canvas presets in the V1 anatomy", () => {
     expect(single).not.toContain(">x</span>");
   });
 
-  it("shades ranking rows by their first measure and aligns measures right", () => {
-    const rows = three;
-    const ranking = draw(
-      "ranking",
-      { category: [ref("c")], value: [ref("v")] },
-      "tall",
-      rows,
-    );
-    expect(ranking).toContain("background-size:100.00% 100%");
-    expect(ranking).toContain("background-size:25.00% 100%");
-    expect(ranking).toContain("text-right font-mono");
-    const table = draw(
-      "table",
-      { dimensions: [ref("c")], measures: [ref("v")] },
-      "tall",
-      rows,
-    );
-    expect(table).not.toContain("background-size:");
+  it("ranks table rows by their first measure, shaded by share", () => {
+    const bindings = { dimensions: [ref("c")], measures: [ref("v")] };
+    const table = draw("table", bindings, "cube", three);
+    // C 4, A 3, B 1 of 8, in that order.
+    expect(table).toContain("background-size:50.00% 100%");
+    expect(table).toContain("background-size:37.50% 100%");
+    expect(table).toContain("background-size:12.50% 100%");
+    expect(table.indexOf(">C<")).toBeLessThan(table.indexOf(">A<"));
+    expect(table.indexOf(">A<")).toBeLessThan(table.indexOf(">B<"));
     expect(table).toContain("text-right font-mono");
+    // The fixed card layout: no column sized to its content.
+    expect(table).not.toContain("w-px");
+    const plain = draw("table", bindings, "cube", three, "cube", {
+      shading: "hide",
+    });
+    expect(plain).not.toContain("background-size:");
+    // The display limit keeps the top rows of that order.
+    const top = draw("table", bindings, "cube", three, "cube", {
+      displayLimit: 2,
+    });
+    expect(top).toContain(">C<");
+    expect(top).toContain(">A<");
+    expect(top).not.toContain(">B<");
+  });
+
+  it("reads table categories as the analysis pages do", () => {
+    const country = {
+      ...dimension("c"),
+      dimensionIdentity: JSON.stringify(["visit", "country"]),
+    };
+    const rows = ["JP", "FR"].map((code, i) => ({
+      key: [value(code)],
+      values: { c: value(code), v: value(2 - i) },
+    }));
+    const model = buildCanvasViewModel(
+      presetVisualizationSchema.parse({
+        mode: "preset",
+        presetId: "table",
+        presetVersion: 1,
+        bindings: { dimensions: [ref("c")], measures: [ref("v")] },
+      }),
+      [{ ...share, columns: [country, { ...measure, id: "v" }], rows }],
+      [],
+      "fat",
+    );
+    const html = renderToStaticMarkup(
+      <CanvasBasicPlot
+        model={model}
+        size="fat"
+        locale="en"
+        messages={messages}
+      />,
+    );
+    expect(html).toContain(">Japan<");
+    expect(html).toContain(">France<");
+    expect(html).not.toContain(">JP<");
+  });
+
+  it("shows a property's values the way the card chooses", () => {
+    const property = {
+      ...dimension("c"),
+      dimensionIdentity: JSON.stringify(["property", "cc", "string"]),
+    };
+    const rows = ["JP"].map((code) => ({
+      key: [value(code)],
+      values: { c: value(code), v: value(1) },
+    }));
+    const draw = (valueDisplay?: string) =>
+      renderToStaticMarkup(
+        <CanvasBasicPlot
+          model={buildCanvasViewModel(
+            presetVisualizationSchema.parse({
+              mode: "preset",
+              presetId: "table",
+              presetVersion: 1,
+              bindings: { dimensions: [ref("c")], measures: [ref("v")] },
+              overrides: valueDisplay
+                ? [{ ref: ref("c"), style: { valueDisplay } }]
+                : [],
+            }),
+            [{ ...share, columns: [property, { ...measure, id: "v" }], rows }],
+            [],
+            "fat",
+          )}
+          size="fat"
+          locale="en"
+          messages={messages}
+        />,
+      );
+    expect(draw()).toContain(">JP<");
+    expect(draw("country")).toContain(">Japan<");
+  });
+
+  it("reads chart categories as the analysis pages do", () => {
+    const country = { ...dimension("c"), dimensionIdentity: "geo.country" };
+    const rows = ["JP", "FR"].map((code, i) => ({
+      key: [value(code)],
+      values: { c: value(code), v: value(2 - i) },
+    }));
+    const datasets = [
+      {
+        ...share,
+        columns: [country, { ...measure, id: "v" }],
+        rows,
+        totals: { v: value(3) },
+      },
+    ];
+    const draw = (presetId: string, bindings: object) =>
+      renderToStaticMarkup(
+        <CanvasBasicPlot
+          model={buildCanvasViewModel(
+            presetVisualizationSchema.parse({
+              mode: "preset",
+              presetId,
+              presetVersion: 1,
+              bindings,
+            }),
+            datasets,
+            [],
+            "fat",
+          )}
+          size="fat"
+          locale="en"
+          messages={messages}
+        />,
+      );
+    const donut = draw("donut", {
+      category: [ref("c")],
+      weight: [ref("v")],
+    });
+    expect(donut).toContain(">Japan<");
+    expect(donut).not.toContain(">JP<");
+    // Axes, tooltips and other legends read the same text.
+    const model = buildCanvasViewModel(
+      presetVisualizationSchema.parse({
+        mode: "preset",
+        presetId: "category-bar",
+        presetVersion: 1,
+        bindings: { category: [ref("c")], value: [ref("v")] },
+      }),
+      datasets,
+      [],
+      "fat",
+    );
+    const [field] = model.roles.category ?? [];
+    expect(label({ model, locale: "en" }, field, rows[0]!)).toBe("Japan");
+  });
+
+  it("names a report's keys by its display labels, as V1 did", () => {
+    const site = { ...dimension("c"), dimensionIdentity: "site" };
+    const label = { ...dimension("label"), semanticType: "display-label" };
+    const rows = [
+      ["demo-site-001", "Corporate Website"],
+      ["demo-site-002", "Store"],
+    ].map(([id, name], i) => ({
+      key: [value(id)],
+      values: { c: value(id), label: value(name), v: value(2 - i) },
+    }));
+    const draw = (columns: readonly DatasetColumn[]) =>
+      renderToStaticMarkup(
+        <CanvasBasicPlot
+          model={buildCanvasViewModel(
+            presetVisualizationSchema.parse({
+              mode: "preset",
+              presetId: "table",
+              presetVersion: 1,
+              bindings: { dimensions: [ref("c")], measures: [ref("v")] },
+            }),
+            [{ ...share, columns, rows }],
+            [],
+            "fat",
+          )}
+          size="fat"
+          locale="en"
+          messages={messages}
+        />,
+      );
+    const named = draw([site, label, { ...measure, id: "v" }]);
+    expect(named).toContain(">Corporate Website<");
+    expect(named).not.toContain(">demo-site-001<");
+    // A second dimension makes the label no longer name the row's key.
+    const crossed = draw([
+      site,
+      label,
+      dimension("s"),
+      { ...measure, id: "v" },
+    ]);
+    expect(crossed).toContain(">demo-site-001<");
   });
 });
