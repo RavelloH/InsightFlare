@@ -361,17 +361,17 @@
     },
     {
       "id": "scoped_visit_scalars",
-      "intent": "Get exact raw views, site-local distinct sessions or visitors, or a named Event count, or rank views by authorized site.",
+      "intent": "Get exact raw views, site-local distinct sessions or visitors, or a named Event count, or report views by authorized site or local reporting hour.",
       "scope": "team",
       "requiredContext": ["approved subject", "time range"],
       "preparation": ["team.analytics.schema"],
       "operations": ["team.analytics.explore"],
       "decisionBranches": [
-        "Use mode=discover for the chosen subject before calling the operation. Select one discovered capability: visit.views, visit.sessions, visit.site_local_visitors, event.count or visit.views_by_site. A named Event needs one custom:<name> or system:<registered name> key. Ranking is the only site dimension and requires 1 to 50 authorized sites; no filters, time buckets or comparisons.",
+        "Use mode=discover for the chosen subject before calling the operation. Select one discovered capability: visit.views, visit.sessions, visit.site_local_visitors, event.count, visit.views_by_site or visit.views_by_hour. A named Event needs one custom:<name> or system:<registered name> key. Ranking requires 1 to 50 authorized sites; hourly series requires an absolute range with explicit IANA zone and at most 100 complete reporting-hour buckets. No filters, arbitrary grouping or comparisons.",
         "Validate and explain admit the same static plan as execute without reading facts. If the execute fact budget is exceeded, shorten the time range or select fewer sites.",
         "Use the credential's existing team; an explicit site set needs 2–50 distinct accessible sites. Reject rather than silently omit an explicit inaccessible site."
       ],
-      "result": "Report the exact count and window. Distinct metrics sum per-site distinct counts and must not be added across windows or treated as cross-site unique identities. Null means the authorized team site set is empty; zero means no qualifying facts or identities for that metric. Unlinked Events contribute on their own site and occurrence time; no historical all-event rollups. Ranking shows only sites with observed views and returns opaque site IDs, not display names."
+      "result": "Report the exact count and window. Distinct metrics sum per-site distinct counts and must not be added across windows or treated as cross-site unique identities. Null means the authorized team site set is empty; zero means no qualifying facts or identities for that metric. Unlinked Events contribute on their own site and occurrence time; no historical all-event rollups. Rankings return stable site IDs, not names. Hourly rows omit gaps and include UTC start/end and offset, so repeated local hours remain distinct."
     },
     {
       "id": "page_referrer_and_filter_exploration",

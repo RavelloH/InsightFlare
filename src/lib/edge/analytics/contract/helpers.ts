@@ -130,7 +130,9 @@ export function hasFilters(
 ): boolean {
   return Boolean(filters?.root);
 }
-function subDayBucketClock(widthMs: number, zone: ReportingTimeZone) {
+/** Read the exact historical offset at a real instant. The same offset
+ * defines reporting-hour boundaries and describes the two sides of a fold. */
+export function createCalendarUtcOffsetReader(zone: ReportingTimeZone) {
   // Use the offset at a real instant, not the inverse of a wall-clock time.
   // The inverse is ambiguous in a fold and may not exist in a gap.
   const formatter =
@@ -140,7 +142,7 @@ function subDayBucketClock(widthMs: number, zone: ReportingTimeZone) {
           timeZone: zone,
           timeZoneName: "longOffset",
         });
-  const offsetAt = (ms: number) => {
+  return (ms: number): number => {
     if (!formatter) return 0;
     const name = formatter
       .formatToParts(ms)
@@ -153,10 +155,13 @@ function subDayBucketClock(widthMs: number, zone: ReportingTimeZone) {
     const [, sign, hours, minutes, seconds] = match;
     return (
       (sign === "-" ? -1 : 1) *
-      (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds ?? 0)) *
-      1000
+      (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds ?? 0))
     );
   };
+}
+function subDayBucketClock(widthMs: number, zone: ReportingTimeZone) {
+  const offsetAtSeconds = createCalendarUtcOffsetReader(zone);
+  const offsetAt = (ms: number) => offsetAtSeconds(ms) * 1000;
   const floorAtOffset = (ms: number, offset: number) =>
     Math.floor((ms + offset) / widthMs) * widthMs - offset;
 

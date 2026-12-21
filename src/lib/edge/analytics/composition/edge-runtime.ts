@@ -1,6 +1,7 @@
 export { prepareScopedApiEventCount } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
 export {
   inspectRawVisitScalar,
+  prepareScopedApiVisitHourly,
   prepareScopedApiVisitSiteRanking,
 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 

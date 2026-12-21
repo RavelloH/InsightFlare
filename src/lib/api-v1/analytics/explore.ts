@@ -38,6 +38,7 @@ import {
   createEdgeTeamAnalyticsRuntime,
   inspectRawVisitScalar,
   prepareScopedApiEventCount,
+  prepareScopedApiVisitHourly,
   prepareScopedApiVisitSiteRanking,
 } from "@/lib/edge/analytics/composition/edge-runtime";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
@@ -520,6 +521,7 @@ export async function runScopedExplore(
       };
 
     const ranking = input.query.capability === "visit.views_by_site";
+    const hourly = input.query.capability === "visit.views_by_hour";
     if (ranking && !canRankSites) {
       const empty = snapshot.siteIds.length === 0;
       const code = empty ? "validation_failed" : "query_too_expensive";
@@ -563,6 +565,7 @@ export async function runScopedExplore(
     const initialContext =
       subject.type === "site" &&
       !ranking &&
+      !hourly &&
       input.query.capability !== "event.count"
         ? siteQueryContext(subject.siteId, "api-v1")
         : teamQueryContext(principal.teamId, "api-v1", snapshot.siteIds);
@@ -629,6 +632,42 @@ export async function runScopedExplore(
         prepared,
         planned.plannedFactStatements,
         async () => scopedScalarResult(prepared, await planned.execute()),
+      );
+    }
+    if (input.query.capability === "visit.views_by_hour") {
+      const authorizationFingerprint = await scopedAuthorization();
+      const planned = prepareScopedApiVisitHourly(
+        env,
+        snapshot,
+        {
+          source: "visit",
+          grain: "visit",
+          measures: [{ id: "views", operation: "metric", metric: "views" }],
+          dimensions: [
+            { id: "hour", field: { kind: "visit", field: "visitedAt" } },
+          ],
+          interval: "hour",
+          filters: EMPTY_FILTER_DOCUMENT,
+          scopePreference: "auto",
+          authorizationFingerprint,
+          context,
+          time,
+        },
+        execution,
+      );
+      const prepared = {
+        ...window,
+        capability: SCOPED_EXPLORE_CAPABILITIES["visit.views_by_hour"],
+        possibleBuckets: planned.possibleBuckets,
+      };
+      return await completeScopedExplore(
+        mode,
+        prepared,
+        planned.plannedFactStatements,
+        async () => ({
+          ok: true,
+          data: { ...prepared, mode: "execute", rows: await planned.execute() },
+        }),
       );
     }
     if (input.query.capability === "visit.views_by_site") {

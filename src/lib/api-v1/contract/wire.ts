@@ -6,6 +6,7 @@ import {
   SCOPED_EXPLORE_SUBJECT_TYPES,
   ScopedExploreCapabilitySchema,
   ScopedExploreScalarCapabilitySchema,
+  ScopedVisitHourlyCapabilitySchema,
   ScopedVisitSiteRankingCapabilitySchema,
 } from "@/lib/api-v1/contract/dto/explore";
 import {
@@ -15,6 +16,7 @@ import {
 import {
   ExploreColumnSchema,
   ExploreRowSchema,
+  SCOPED_VISIT_HOURLY_MAX_BUCKETS,
   SCOPED_VISIT_SITE_RANKING_MAX_SITES,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import {
@@ -83,6 +85,14 @@ export function apiV1SuccessEnvelopeSchema<
 const scopedExploreSubject = {
   subjectType: z.enum(SCOPED_EXPLORE_SUBJECT_TYPES),
 };
+const scopedPossibleHourBuckets = z
+  .number()
+  .int()
+  .min(1)
+  .max(SCOPED_VISIT_HOURLY_MAX_BUCKETS)
+  .describe(
+    "All possible complete reporting-hour buckets in the requested window, including omitted intervals.",
+  );
 const scopedExploreWindow = {
   ...scopedExploreSubject,
   capability: ScopedExploreCapabilitySchema,
@@ -102,11 +112,13 @@ export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
     z.strictObject({
       ...scopedExploreWindow,
       mode: z.literal("validate"),
+      possibleBuckets: scopedPossibleHourBuckets.optional(),
       valid: z.literal(true),
     }),
     z.strictObject({
       ...scopedExploreWindow,
       mode: z.literal("explain"),
+      possibleBuckets: scopedPossibleHourBuckets.optional(),
       plannedFactStatements: z.number().int().nonnegative(),
       checksFactVolumeAtExecution: z.literal(true),
     }),
@@ -131,6 +143,27 @@ export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
         .max(SCOPED_VISIT_SITE_RANKING_MAX_SITES)
         .describe(
           "Complete ranked set of sites with observed views. Missing sites are not zero-filled; no page or cursor.",
+        ),
+    }),
+    z.strictObject({
+      ...scopedExploreSubject,
+      timeRange: scopedExploreWindow.timeRange,
+      mode: z.literal("execute"),
+      capability: ScopedVisitHourlyCapabilitySchema,
+      possibleBuckets: scopedPossibleHourBuckets,
+      rows: z
+        .array(
+          z.strictObject({
+            bucketStart: z.string().datetime(),
+            bucketEndExclusive: z.string().datetime(),
+            utcOffsetSeconds: z.number().int(),
+            views: z.number().int().positive(),
+          }),
+        )
+        .max(SCOPED_VISIT_HOURLY_MAX_BUCKETS)
+        .nullable()
+        .describe(
+          "Positive observed raw counts ordered by UTC. Missing buckets are not zero-filled. Null means the verified team has no authorized sites.",
         ),
     }),
   ]),

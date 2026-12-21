@@ -931,7 +931,23 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         maxSites: 50,
         zeroCountRows: false,
       } as const;
-      const capabilities = [...scalars, ranking];
+      const hourly = {
+        ...commonCapability,
+        id: "visit.views_by_hour",
+        shape: "series",
+        metric: "views",
+        dimension: "visitedAt",
+        granularity: "hour",
+        bucketKey: "utc",
+        timeZoneRequired: true,
+        missingBuckets: "omitted",
+        maxBuckets: 100,
+        label: "Views by reporting hour",
+        semanticType: "visit-count-by-reporting-hour",
+        additiveAcrossTime: true,
+      } as const;
+      const capabilities = [...scalars, ranking, hourly];
+      const noRanking = [...scalars, hourly];
       const noReads = factStatements();
       expect(noReads).toBe(0);
       for (const [subject, key, planned, canRank] of [
@@ -942,7 +958,7 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         [team, empty, 0, false],
       ] as const) {
         expect(await read({ mode: "discover", subject }, key)).toEqual({
-          capabilities: canRank ? capabilities : scalars,
+          capabilities: canRank ? capabilities : noRanking,
           mode: "discover",
           subjectType: subject.type,
         });
@@ -1633,7 +1649,7 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         expect(
           await read({ mode: "discover", subject: team }, key),
         ).toMatchObject({
-          capabilities: allowed ? capabilities : scalars,
+          capabilities: allowed ? capabilities : noRanking,
         });
         const result = await payload(
           "discover",
@@ -1644,7 +1660,7 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
           (result as { items: readonly { id: string }[] }).items.map(
             ({ id }) => id,
           ),
-        ).toEqual((allowed ? capabilities : scalars).map(({ id }) => id));
+        ).toEqual((allowed ? capabilities : noRanking).map(({ id }) => id));
       }
       for (const mode of ["validate", "explain", "execute"]) {
         const selectedRank = { mode, subject: sites, query: rankQuery };
@@ -1770,6 +1786,264 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       expect(JSON.stringify(rankBeforeRename)).not.toMatch(
         /display name|Same name|fixture.example.test|foreign-site/,
       );
+
+      const hourMs = 3600_000;
+      const fold = Date.parse("2026-11-01T05:00:00Z");
+      const foldWindow = {
+        kind: "absolute",
+        from: "2026-11-01T01:00:00-04:00",
+        to: "2026-11-01T04:00:00-05:00",
+        timeZone: "America/New_York",
+      };
+      const hourQuery = {
+        capability: "visit.views_by_hour",
+        timeRange: foldWindow,
+      };
+      for (const [pk, siteId, id, start] of [
+        [1, "s1", "start", fold],
+        [1, "s1", "first", fold + 1800_000],
+        [1, "s1", "second", fold + 2 * hourMs - 1],
+        [2, "s2", "second-site", fold + hourMs],
+        [3, "s3", "ungranted-gap", fold + 2 * hourMs],
+        [2000, "foreign-site", "foreign-gap", fold + 2 * hourMs],
+        [1, "s1", "after-gap", fold + 3 * hourMs],
+        [2, "s2", "after-gap-b", fold + 4 * hourMs - 1],
+        [1, "s1", "before", fold - 1],
+        [1, "s1", "exclusive", fold + 4 * hourMs],
+      ] as const)
+        seed.run(pk, siteId, "hour-" + id, "s", "u", start, start);
+      const plannedHours = factStatements();
+      for (const mode of ["validate", "explain"] as const) {
+        const request = { mode, subject: sites, query: hourQuery };
+        const result = await read(request, distinctGrant);
+        expect(result).toMatchObject({
+          capability: hourly,
+          possibleBuckets: 4,
+          timeRange: {
+            from: "2026-11-01T05:00:00.000Z",
+            to: "2026-11-01T09:00:00.000Z",
+            timeZone: foldWindow.timeZone,
+          },
+          ...(mode === "explain"
+            ? { plannedFactStatements: 2 }
+            : { valid: true }),
+        });
+        expect(await mcpRead(request, oauth)).toEqual(result);
+      }
+      for (const mode of ["validate", "explain", "execute"]) {
+        const deniedHour = {
+          mode,
+          subject: { type: "sites", siteIds: ["s1", "foreign-site"] },
+          query: hourQuery,
+        };
+        await denied(deniedHour, whole, 404, "resource_not_found");
+        await mcpError(
+          "query_scoped_explore",
+          { request: deniedHour },
+          oauth,
+          "unavailable",
+        );
+        for (const edge of [
+          { from: "2026-11-01T05:30:00Z" },
+          { to: "2026-11-01T08:30:00Z" },
+        ]) {
+          const clipped = {
+            mode,
+            subject: sites,
+            query: {
+              ...hourQuery,
+              timeRange: { ...foldWindow, ...edge },
+            },
+          };
+          await denied(clipped, distinctGrant, 400, "validation_failed");
+          await mcpError(
+            "query_scoped_explore",
+            { request: clipped },
+            oauth,
+            "invalid_input",
+          );
+        }
+        for (const invalidQuery of [
+          { ...hourQuery, timeRange: { ...foldWindow, timeZone: undefined } },
+          { ...hourQuery, timeRange: { ...foldWindow, timeZone: "+05:30" } },
+          {
+            ...hourQuery,
+            timeRange: { ...foldWindow, timeZone: "Not/A_Zone" },
+          },
+          {
+            ...hourQuery,
+            timeRange: { kind: "preset", preset: "yesterday", timeZone: "UTC" },
+          },
+          { ...hourQuery, comparison: true },
+          { ...hourQuery, interval: "minute" },
+          { ...hourQuery, filter: 'page.path eq "/"' },
+          { ...hourQuery, page: { limit: 1 } },
+        ]) {
+          const invalidHour = { mode, subject: sites, query: invalidQuery };
+          await denied(invalidHour, distinctGrant, 400, "validation_failed");
+          await mcpError(
+            "query_scoped_explore",
+            { request: invalidHour },
+            oauth,
+          );
+        }
+      }
+      expect(factStatements()).toBe(plannedHours);
+      const foldRequest = { mode: "execute", subject: sites, query: hourQuery };
+      const expectedFold = [
+        {
+          bucketStart: "2026-11-01T05:00:00.000Z",
+          bucketEndExclusive: "2026-11-01T06:00:00.000Z",
+          utcOffsetSeconds: -14400,
+          views: 2,
+        },
+        {
+          bucketStart: "2026-11-01T06:00:00.000Z",
+          bucketEndExclusive: "2026-11-01T07:00:00.000Z",
+          utcOffsetSeconds: -18000,
+          views: 2,
+        },
+        {
+          bucketStart: "2026-11-01T08:00:00.000Z",
+          bucketEndExclusive: "2026-11-01T09:00:00.000Z",
+          utcOffsetSeconds: -18000,
+          views: 2,
+        },
+      ];
+      const sqlStart = trace.preparedSql.length;
+      const foldResult = await read(foldRequest, distinctGrant);
+      expect(foldResult).toMatchObject({
+        capability: hourly,
+        rows: expectedFold,
+        possibleBuckets: 4,
+      });
+      expect(await mcpRead(foldRequest, oauth)).toEqual(foldResult);
+      expect(factStatements() - plannedHours).toBe(4);
+      expect(trace.preparedSql.slice(sqlStart).join("\n")).not.toMatch(
+        /\b(?:event|visit)_hourly_rollups\b/,
+      );
+      expect(
+        await mcpRead({ ...foldRequest, subject: team }, oauth, "tenant"),
+      ).toEqual({
+        ...foldResult,
+        subjectType: "team",
+      });
+      expect(
+        await read({ ...foldRequest, subject: team }, empty),
+      ).toMatchObject({
+        possibleBuckets: 4,
+        rows: null,
+      });
+      expect(
+        await read(
+          { ...foldRequest, subject: { type: "site", siteId: "s4" } },
+          whole,
+        ),
+      ).toMatchObject({
+        possibleBuckets: 4,
+        rows: [],
+      });
+
+      const spring = Date.parse("2026-03-08T06:00:00Z");
+      seed.run(1, "s1", "hour-spring-first", "s", "u", spring, spring);
+      seed.run(
+        1,
+        "s1",
+        "hour-spring-next",
+        "s",
+        "u",
+        spring + hourMs,
+        spring + hourMs,
+      );
+      expect(
+        await mcpRead(
+          {
+            ...foldRequest,
+            subject: site,
+            query: {
+              ...hourQuery,
+              timeRange: {
+                ...foldWindow,
+                from: "2026-03-08T01:00:00-05:00",
+                to: "2026-03-08T04:00:00-04:00",
+              },
+            },
+          },
+          oauth,
+        ),
+      ).toMatchObject({
+        possibleBuckets: 2,
+        rows: [
+          {
+            bucketStart: "2026-03-08T06:00:00.000Z",
+            bucketEndExclusive: "2026-03-08T07:00:00.000Z",
+            utcOffsetSeconds: -18000,
+            views: 1,
+          },
+          {
+            bucketStart: "2026-03-08T07:00:00.000Z",
+            bucketEndExclusive: "2026-03-08T08:00:00.000Z",
+            utcOffsetSeconds: -14400,
+            views: 1,
+          },
+        ],
+      });
+
+      const kathmandu = Date.parse("2026-08-01T00:15:00Z");
+      for (let i = 0; i < 101; i++) {
+        const timestamp = kathmandu + i * hourMs;
+        seed.run(1, "s1", "hour-limit-" + i, "s", "u", timestamp, timestamp);
+      }
+      const localHours = (count: number) => ({
+        kind: "absolute",
+        from: new Date(kathmandu).toISOString(),
+        to: new Date(kathmandu + count * hourMs).toISOString(),
+        timeZone: "Asia/Kathmandu",
+      });
+      const exactHours = { ...hourQuery, timeRange: localHours(100) };
+      const before100 = factStatements();
+      expect(
+        await read(
+          { mode: "explain", subject: sites, query: exactHours },
+          distinctGrant,
+        ),
+      ).toMatchObject({
+        possibleBuckets: 100,
+        plannedFactStatements: 2,
+      });
+      expect(factStatements()).toBe(before100);
+      const allHours = await mcpRead(
+        { ...foldRequest, query: exactHours },
+        oauth,
+      );
+      expect(allHours).toMatchObject({
+        possibleBuckets: 100,
+        rows: Array.from({ length: 100 }, (_, i) => ({
+          bucketStart: new Date(kathmandu + i * hourMs).toISOString(),
+          bucketEndExclusive: new Date(
+            kathmandu + (i + 1) * hourMs,
+          ).toISOString(),
+          utcOffsetSeconds: 20700,
+          views: 1,
+        })),
+      });
+      expect(factStatements() - before100).toBe(2);
+      const before101 = factStatements();
+      for (const mode of ["validate", "explain", "execute"]) {
+        const request = {
+          mode,
+          subject: sites,
+          query: { ...hourQuery, timeRange: localHours(101) },
+        };
+        await denied(request, distinctGrant, 422, "query_too_expensive");
+        await mcpError(
+          "query_scoped_explore",
+          { request },
+          oauth,
+          "query_too_expensive",
+        );
+      }
+      expect(factStatements()).toBe(before101);
 
       const eventFrom = from + 3 * 3600_000;
       const eventTo = eventFrom + 3600_000;
@@ -2125,6 +2399,22 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       ).toMatchObject({
         rows: [{ siteId: "s1", views: 2 }],
       });
+      const beforeHourRecheck = factStatements();
+      await mcpError(
+        "query_scoped_explore",
+        { request: foldRequest },
+        oauth,
+        "unavailable",
+      );
+      expect(factStatements()).toBe(beforeHourRecheck);
+      expect(
+        await mcpRead({ ...foldRequest, subject: team }, oauth, "tenant"),
+      ).toMatchObject({
+        rows: expectedFold.map((bucket, index) => ({
+          ...bucket,
+          views: index === 0 ? 2 : 1,
+        })),
+      });
       const beforeEventRecheck = factStatements();
       await mcpError(
         "query_scoped_explore",
@@ -2214,6 +2504,30 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         await read({ mode: "execute", subject: team, query }, whole),
       ).toMatchObject({ value: 100 });
       expect(factStatements() - beforeLimit).toBe(24);
+      const beforeHourPhysical = factStatements();
+      expect(
+        await read({ mode: "explain", subject: team, query: hourQuery }, whole),
+      ).toMatchObject({
+        possibleBuckets: 4,
+        plannedFactStatements: 24,
+      });
+      expect(factStatements()).toBe(beforeHourPhysical);
+      expect(
+        await mcpRead({ ...foldRequest, subject: team }, whole),
+      ).toMatchObject({
+        possibleBuckets: 4,
+        rows: [
+          ...expectedFold.slice(0, 2),
+          {
+            bucketStart: "2026-11-01T07:00:00.000Z",
+            bucketEndExclusive: "2026-11-01T08:00:00.000Z",
+            utcOffsetSeconds: -18000,
+            views: 1,
+          },
+          expectedFold[2],
+        ],
+      });
+      expect(factStatements() - beforeHourPhysical).toBe(24);
       db.exec(
         "INSERT INTO sites(id,team_id,name,domain) VALUES ('s1177','tenant','Same name','n1177.example.test')",
       );
@@ -2233,6 +2547,16 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
             "query_too_expensive",
           );
         }
+      for (const mode of ["validate", "explain", "execute"]) {
+        const request = { mode, subject: team, query: hourQuery };
+        await denied(request, whole, 422, "query_too_expensive");
+        await mcpError(
+          "query_scoped_explore",
+          { request },
+          whole,
+          "query_too_expensive",
+        );
+      }
       expect(factStatements()).toBe(beforeOver);
       db.prepare(
         `WITH RECURSIVE bulk(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM bulk WHERE n<20000)
@@ -2275,6 +2599,27 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         "query_too_expensive",
       );
       expect(factStatements() - beforeDenseRank).toBe(2);
+      const denseHourBefore = factStatements();
+      const denseHour = {
+        mode: "execute",
+        subject: sites,
+        query: {
+          ...hourQuery,
+          timeRange: {
+            ...inputRange,
+            to: new Date(from + hourMs).toISOString(),
+          },
+        },
+      };
+      await denied(denseHour, distinctGrant, 422, "query_too_expensive");
+      expect(factStatements() - denseHourBefore).toBe(1);
+      await mcpError(
+        "query_scoped_explore",
+        { request: denseHour },
+        distinctGrant,
+        "query_too_expensive",
+      );
+      expect(factStatements() - denseHourBefore).toBe(2);
       expect(
         Math.max(...trace.bindings.map((binding) => binding.length)),
       ).toBeLessThanOrEqual(100);

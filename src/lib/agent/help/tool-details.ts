@@ -94,17 +94,19 @@ export const toolDetails = {
       "Count views or sum site-local distinct sessions or visitors, without filters or grouping.",
       "Count occurrences of one exact ordinary or registered system event across accessible sites.",
       "Rank observed views across at most 50 authorized sites, using stable site IDs.",
+      "Read an exact raw Visit series over complete reporting hours, including both sides of a daylight-saving fold.",
     ],
     parameters: {
       request:
-        "Shared scoped Explore request with subject, validate/explain/execute mode, and a capability from discovery: visit.views, visit.sessions, visit.site_local_visitors, event.count with one exact eventKey, or visit.views_by_site for a site ranking.",
+        "Shared scoped Explore request with subject, validate/explain/execute mode, and a capability from discovery: visit.views, visit.sessions, visit.site_local_visitors, event.count with one exact eventKey, visit.views_by_site for a site ranking, or visit.views_by_hour for an hourly series.",
       teamId:
         "Required for OAuth team selection. API keys derive the team from the credential.",
     },
     result:
-      "Execute returns an exact scalar value or a complete site ranking for the effective half-open range. For scalar metrics, zero means there were no qualifying observations or identities; a verified empty API-key team returns null. Explain counts planned fact statements, excluding authorization metadata reads.",
+      "Execute returns an exact scalar value, complete site ranking, or hourly rows for the effective half-open range. For scalar metrics, zero means there were no qualifying observations or identities; a verified empty API-key team returns null. Explain counts planned fact statements, excluding authorization metadata reads.",
     limitations: [
-      "No filters, compare, arbitrary dimensions, time buckets, Session/Visitor fact queries, public shares or batch mode.",
+      "No filters, compare, arbitrary dimensions or intervals, Session/Visitor fact queries, public shares or batch mode.",
+      "visit.views_by_hour needs an absolute range with an explicit IANA time zone and at most 100 complete reporting-hour buckets. Start and end are UTC keys; utcOffsetSeconds distinguishes repeated local hours. Missing observations are not zero-filled. possibleBuckets counts calendar buckets, not collected data. A verified empty API-key team returns null rows.",
       "visit.views_by_site fixes the site dimension and sorts by views descending, then stable site ID ascending for ties. Sites without observed views are omitted. No names, pagination, or partial ranking; narrow the subject if the authorized team has more than 50 sites.",
       "For event.count, use custom:<name> or system:<registered name> (custom:@purchase and system:@purchase are separate). The count uses the Event's own site and occurrence time, whether linked to a Visit or standalone. No all-event rollups or payloads are available here.",
       "Session and visitor IDs are distinct within each site for the full window. Totals are sums of those site-local counts, not cross-site unique people, and do not add across time buckets.",

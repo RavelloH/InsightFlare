@@ -134,6 +134,37 @@ paths:
                           properties:
                             capability:
                               type: string
+                              const: visit.views_by_hour
+                            timeRange:
+                              type: object
+                              properties:
+                                from:
+                                  $ref: "#/components/schemas/IsoDateTime"
+                                to:
+                                  $ref: "#/components/schemas/IsoDateTime"
+                                kind:
+                                  type: string
+                                  const: absolute
+                                timeZone:
+                                  type: string
+                                  minLength: 1
+                                  maxLength: 64
+                              required:
+                                - from
+                                - to
+                                - kind
+                                - timeZone
+                              additionalProperties: false
+                              description: Half-open absolute window of at most 100 complete reporting-hour
+                                buckets.
+                          required:
+                            - capability
+                            - timeRange
+                          additionalProperties: false
+                        - type: object
+                          properties:
+                            capability:
+                              type: string
                               const: event.count
                             eventKey:
                               type: string
@@ -489,6 +520,85 @@ paths:
                                     - maxSites
                                     - zeroCountRows
                                   additionalProperties: false
+                                - type: object
+                                  properties:
+                                    provenance:
+                                      type: string
+                                      const: raw
+                                    precision:
+                                      type: string
+                                      const: exact
+                                    filters:
+                                      type: boolean
+                                      const: false
+                                    comparison:
+                                      type: boolean
+                                      const: false
+                                    id:
+                                      type: string
+                                      const: visit.views_by_hour
+                                    shape:
+                                      type: string
+                                      const: series
+                                    source:
+                                      type: string
+                                      const: visit
+                                    grain:
+                                      type: string
+                                      const: visit
+                                    metric:
+                                      type: string
+                                      const: views
+                                    label:
+                                      type: string
+                                      const: Views by reporting hour
+                                    semanticType:
+                                      type: string
+                                      const: visit-count-by-reporting-hour
+                                    additiveAcrossTime:
+                                      type: boolean
+                                      const: true
+                                      description: Whether to sum this metric across non-overlapping time buckets.
+                                        Read one full window for distinct
+                                        counts.
+                                    dimension:
+                                      type: string
+                                      const: visitedAt
+                                    granularity:
+                                      type: string
+                                      const: hour
+                                    bucketKey:
+                                      type: string
+                                      const: utc
+                                    timeZoneRequired:
+                                      type: boolean
+                                      const: true
+                                    missingBuckets:
+                                      type: string
+                                      const: omitted
+                                    maxBuckets:
+                                      type: number
+                                      const: 100
+                                  required:
+                                    - provenance
+                                    - precision
+                                    - filters
+                                    - comparison
+                                    - id
+                                    - shape
+                                    - source
+                                    - grain
+                                    - metric
+                                    - label
+                                    - semanticType
+                                    - additiveAcrossTime
+                                    - dimension
+                                    - granularity
+                                    - bucketKey
+                                    - timeZoneRequired
+                                    - missingBuckets
+                                    - maxBuckets
+                                  additionalProperties: false
                         required:
                           - subjectType
                           - mode
@@ -503,7 +613,7 @@ paths:
                               - sites
                               - team
                           capability:
-                            $ref: "#/components/schemas/TeamAnalyticsExploreCapability7"
+                            $ref: "#/components/schemas/TeamAnalyticsExploreCapability8"
                           eventKey:
                             description: Exact requested key for event.count only.
                             type: string
@@ -512,6 +622,12 @@ paths:
                           mode:
                             type: string
                             const: validate
+                          possibleBuckets:
+                            type: integer
+                            minimum: 1
+                            maximum: 100
+                            description: All possible complete reporting-hour buckets in the requested
+                              window, including omitted intervals.
                           valid:
                             type: boolean
                             const: true
@@ -531,7 +647,7 @@ paths:
                               - sites
                               - team
                           capability:
-                            $ref: "#/components/schemas/TeamAnalyticsExploreCapability7"
+                            $ref: "#/components/schemas/TeamAnalyticsExploreCapability8"
                           eventKey:
                             description: Exact requested key for event.count only.
                             type: string
@@ -540,6 +656,12 @@ paths:
                           mode:
                             type: string
                             const: explain
+                          possibleBuckets:
+                            type: integer
+                            minimum: 1
+                            maximum: 100
+                            description: All possible complete reporting-hour buckets in the requested
+                              window, including omitted intervals.
                           plannedFactStatements:
                             type: integer
                             minimum: 0
@@ -564,7 +686,7 @@ paths:
                               - sites
                               - team
                           capability:
-                            $ref: "#/components/schemas/TeamAnalyticsExploreCapability6"
+                            $ref: "#/components/schemas/TeamAnalyticsExploreCapability7"
                           eventKey:
                             description: Exact requested key for event.count only.
                             type: string
@@ -625,6 +747,68 @@ paths:
                           - timeRange
                           - mode
                           - capability
+                          - rows
+                        additionalProperties: false
+                      - type: object
+                        properties:
+                          subjectType:
+                            type: string
+                            enum:
+                              - site
+                              - sites
+                              - team
+                          timeRange:
+                            $ref: "#/components/schemas/AnalyticsValue2"
+                          mode:
+                            type: string
+                            const: execute
+                          capability:
+                            $ref: "#/components/schemas/TeamAnalyticsExploreCapability4"
+                          possibleBuckets:
+                            type: integer
+                            minimum: 1
+                            maximum: 100
+                            description: All possible complete reporting-hour buckets in the requested
+                              window, including omitted intervals.
+                          rows:
+                            anyOf:
+                              - maxItems: 100
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    bucketStart:
+                                      type: string
+                                      format: date-time
+                                      pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$
+                                    bucketEndExclusive:
+                                      type: string
+                                      format: date-time
+                                      pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$
+                                    utcOffsetSeconds:
+                                      type: integer
+                                      minimum: -9007199254740991
+                                      maximum: 9007199254740991
+                                    views:
+                                      type: integer
+                                      exclusiveMinimum: 0
+                                      maximum: 9007199254740991
+                                  required:
+                                    - bucketStart
+                                    - bucketEndExclusive
+                                    - utcOffsetSeconds
+                                    - views
+                                  additionalProperties: false
+                              - type: "null"
+                            description: Positive observed raw counts ordered by UTC. Missing buckets are
+                              not zero-filled. Null means the verified team has
+                              no authorized sites.
+                        required:
+                          - subjectType
+                          - timeRange
+                          - mode
+                          - capability
+                          - possibleBuckets
                           - rows
                         additionalProperties: false
                   meta:
@@ -53824,6 +54008,85 @@ components:
           const: false
         id:
           type: string
+          const: visit.views_by_hour
+        shape:
+          type: string
+          const: series
+        source:
+          type: string
+          const: visit
+        grain:
+          type: string
+          const: visit
+        metric:
+          type: string
+          const: views
+        label:
+          type: string
+          const: Views by reporting hour
+        semanticType:
+          type: string
+          const: visit-count-by-reporting-hour
+        additiveAcrossTime:
+          type: boolean
+          const: true
+          description: Whether to sum this metric across non-overlapping time buckets.
+            Read one full window for distinct counts.
+        dimension:
+          type: string
+          const: visitedAt
+        granularity:
+          type: string
+          const: hour
+        bucketKey:
+          type: string
+          const: utc
+        timeZoneRequired:
+          type: boolean
+          const: true
+        missingBuckets:
+          type: string
+          const: omitted
+        maxBuckets:
+          type: number
+          const: 100
+      required:
+        - provenance
+        - precision
+        - filters
+        - comparison
+        - id
+        - shape
+        - source
+        - grain
+        - metric
+        - label
+        - semanticType
+        - additiveAcrossTime
+        - dimension
+        - granularity
+        - bucketKey
+        - timeZoneRequired
+        - missingBuckets
+        - maxBuckets
+      additionalProperties: false
+    TeamAnalyticsExploreCapability5:
+      type: object
+      properties:
+        provenance:
+          type: string
+          const: raw
+        precision:
+          type: string
+          const: exact
+        filters:
+          type: boolean
+          const: false
+        comparison:
+          type: boolean
+          const: false
+        id:
+          type: string
           const: event.count
         shape:
           type: string
@@ -53866,7 +54129,7 @@ components:
         - additiveAcrossTime
         - eventKeyRequired
       additionalProperties: false
-    TeamAnalyticsExploreCapability5:
+    TeamAnalyticsExploreCapability6:
       type: object
       properties:
         provenance:
@@ -58012,12 +58275,12 @@ components:
           - sessions
           - visitors
         additionalProperties: false
-    TeamAnalyticsExploreCapability6:
+    TeamAnalyticsExploreCapability7:
       oneOf:
-        - $ref: "#/components/schemas/TeamAnalyticsExploreCapability5"
+        - $ref: "#/components/schemas/TeamAnalyticsExploreCapability6"
         - $ref: "#/components/schemas/TeamAnalyticsExploreCapability2"
         - $ref: "#/components/schemas/TeamAnalyticsExploreCapability3"
-        - $ref: "#/components/schemas/TeamAnalyticsExploreCapability4"
+        - $ref: "#/components/schemas/TeamAnalyticsExploreCapability5"
     SavedFiltersTarget:
       oneOf:
         - type: object
@@ -58090,10 +58353,11 @@ components:
           required:
             - type
           additionalProperties: false
-    TeamAnalyticsExploreCapability7:
+    TeamAnalyticsExploreCapability8:
       oneOf:
-        - $ref: "#/components/schemas/TeamAnalyticsExploreCapability6"
+        - $ref: "#/components/schemas/TeamAnalyticsExploreCapability7"
         - $ref: "#/components/schemas/TeamAnalyticsExploreCapability"
+        - $ref: "#/components/schemas/TeamAnalyticsExploreCapability4"
   securitySchemes:
     BearerAuth:
       type: http

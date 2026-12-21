@@ -13,6 +13,8 @@ import type { TypedQueryProviderResult } from "@/lib/edge/analytics/application/
 import {
   analyticsFilterRegistry,
   attachScopedFilterMetadata,
+  buildCalendarBucketPlan,
+  createCalendarUtcOffsetReader,
   EMPTY_FILTER_DOCUMENT,
   filterFingerprint,
   prepareScopedQuery,
@@ -29,6 +31,7 @@ import {
   type ExploreRow,
   ExploreVisitParamsSchema,
   type SCOPED_VISIT_DISTINCT_METRICS,
+  SCOPED_VISIT_HOURLY_MAX_BUCKETS,
   scopedVisitDistinctSemanticType,
   type VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
@@ -59,6 +62,7 @@ import {
   buildVisitSourceCteForSites,
   queryD1All,
   type QueryWindow,
+  type TimeBucket,
   timeBucketCase,
   timeBucketTimestamp,
   visitSourceBindings,
@@ -204,10 +208,15 @@ function numeric(v: unknown, integer = false): number | null {
     invalid("measures", "unsafe_measure_value");
   return Object.is(v, -0) ? 0 : v;
 }
+interface VisitGroupPlanOptions {
+  readonly canonicalSiteKey?: boolean;
+  readonly timeBuckets?: TimeBucket[];
+}
+
 function visitGroupPlan(
   input: VisitExploreQuery,
   w: QueryWindow,
-  canonicalSiteKey = false,
+  options?: VisitGroupPlanOptions,
 ) {
   const width = w.endExclusiveMs - w.startMs;
   if (
@@ -216,7 +225,7 @@ function visitGroupPlan(
   )
     expensive();
   const buckets = input.interval
-    ? buildTimeBuckets(w, input.interval)
+    ? (options?.timeBuckets ?? buildTimeBuckets(w, input.interval))
     : undefined;
   if (buckets && (!buckets.length || buckets.length > MAX_GROUPS)) expensive();
   const dims = input.dimensions ?? [];
@@ -225,7 +234,7 @@ function visitGroupPlan(
     const value =
       field.field === "visitedAt" && buckets
         ? timeBucketCase(buckets, `q.${ident}`, { compactUniform: true }).sql
-        : field.field === "site" && canonicalSiteKey
+        : field.field === "site" && options?.canonicalSiteKey
           ? // The legacy denormalized Visit.site_id is not the site authority.
             "(SELECT si.site_id FROM site_identities si WHERE si.site_pk = q.site_pk)"
           : `q.${ident}`;
@@ -243,8 +252,11 @@ function visitGroupPlan(
       dims[i]?.field.field === "visitedAt" &&
       buckets &&
       typeof raw === "number"
-    )
+    ) {
+      if (options?.timeBuckets && !buckets[raw])
+        invalid("dimensions", "invalid_time_bucket");
       return { kind: "value", value: timeBucketTimestamp(buckets, raw) };
+    }
     if (typeof raw === "string") return { kind: "value", value: raw };
     return invalid("dimensions", "invalid_dimension_value");
   };
@@ -571,13 +583,11 @@ export function inspectRawVisitScalar(input: VisitExploreQuery): number {
   return (plan?.shards.length ?? 0) * 2;
 }
 
-/** Use the same exact raw set reducer; this bounded public adapter is
- * the only consumer that asks it for the canonical opaque site dimension. */
-export function prepareScopedApiVisitSiteRanking(
-  env: Env,
+function guardScopedApiVisitGroup(
   snapshot: SemanticSubjectDomain,
   input: VisitExploreQuery,
   execution: EventExploreExecution,
+  grouping: "site" | "hour",
 ) {
   const guard = () => guardEventExploreExecution(execution);
   guard();
@@ -589,7 +599,6 @@ export function prepareScopedApiVisitSiteRanking(
       kind: "capability-denied",
       capability: "explore",
     });
-  if (!canRankScopedVisitSites(snapshot.siteIds.length)) expensive();
   const [measure] = input.measures;
   const [dimension] = input.dimensions ?? [];
   if (
@@ -599,11 +608,16 @@ export function prepareScopedApiVisitSiteRanking(
     measure?.operation !== "metric" ||
     measure.metric !== "views" ||
     input.dimensions?.length !== 1 ||
-    dimension?.field.field !== "site" ||
-    input.sort?.id !== measure.id ||
-    input.sort?.direction !== "desc" ||
+    !dimension ||
+    (grouping === "site"
+      ? dimension.field.field !== "site" ||
+        input.sort?.id !== measure.id ||
+        input.sort?.direction !== "desc" ||
+        input.interval !== undefined
+      : dimension.field.field !== "visitedAt" ||
+        input.sort !== undefined ||
+        input.interval !== "hour") ||
     input.statistics?.length ||
-    input.interval ||
     input.page ||
     input.comparison ||
     input.factBrush ||
@@ -614,8 +628,25 @@ export function prepareScopedApiVisitSiteRanking(
     input.time.filterRange ||
     input.scopePreference !== "auto"
   )
-    invalid("query", "unsupported_scoped_visit_site_ranking");
+    invalid("query", "unsupported_scoped_visit_group");
   validateVisitExplore(input);
+  return { guard, measureId: measure.id, dimensionId: dimension.id };
+}
+
+/** Use the exact set reducer and canonical opaque site dimension. */
+export function prepareScopedApiVisitSiteRanking(
+  env: Env,
+  snapshot: SemanticSubjectDomain,
+  input: VisitExploreQuery,
+  execution: EventExploreExecution,
+) {
+  const { guard, measureId, dimensionId } = guardScopedApiVisitGroup(
+    snapshot,
+    input,
+    execution,
+    "site",
+  );
+  if (!canRankScopedVisitSites(snapshot.siteIds.length)) expensive();
   const plan = planTeamVisitAggregates(
     snapshot.siteIds,
     input,
@@ -632,8 +663,8 @@ export function prepareScopedApiVisitSiteRanking(
       guard();
       const seen = new Set<string>();
       const rows = result.map((row) => {
-        const key = row.dimensions[dimension.id];
-        const views = row.measures[measure.id];
+        const key = row.dimensions[dimensionId];
+        const views = row.measures[measureId];
         if (
           key?.kind !== "value" ||
           typeof key.value !== "string" ||
@@ -659,11 +690,120 @@ export function prepareScopedApiVisitSiteRanking(
   };
 }
 
+/** Plan the complete calendar once, then reuse its exact UTC boundaries
+ * in the canonical Visit set reducer. No filling gaps or paging the series. */
+export function prepareScopedApiVisitHourly(
+  env: Env,
+  snapshot: SemanticSubjectDomain,
+  input: VisitExploreQuery,
+  execution: EventExploreExecution,
+) {
+  const { guard, measureId, dimensionId } = guardScopedApiVisitGroup(
+    snapshot,
+    input,
+    execution,
+    "hour",
+  );
+  boundedReadRange(input);
+  const { range, reportingTimeZone } = input.time;
+  const rejectWindow = () => {
+    throw new AnalyticsProviderDomainError({
+      kind: "invalid-input",
+      issues: [
+        {
+          path: "query.timeRange",
+          code: "unsupported_hourly_window",
+          message:
+            "Use a half-open window aligned to complete local-hour boundaries in the reporting time zone.",
+        },
+      ],
+    });
+  };
+  if (/^[+-]/.test(reportingTimeZone)) rejectWindow();
+  let calendar: ReturnType<typeof buildCalendarBucketPlan>;
+  try {
+    calendar = buildCalendarBucketPlan({
+      range,
+      granularity: "hour",
+      reportingTimeZone,
+      maxBuckets: SCOPED_VISIT_HOURLY_MAX_BUCKETS,
+    });
+  } catch (error) {
+    if (error instanceof RangeError) return rejectWindow();
+    throw error;
+  }
+  if (calendar.truncated) expensive();
+  if (
+    calendar.buckets[0]?.startMs !== range.startMs ||
+    calendar.buckets.at(-1)?.endExclusiveMs !== range.endExclusiveMs
+  )
+    rejectWindow();
+  const timeBuckets = calendar.buckets.map((bucket) => ({
+    ...bucket,
+    timestampMs: bucket.startMs,
+  }));
+  const plan = planTeamVisitAggregates(
+    snapshot.siteIds,
+    input,
+    createTeamExploreFactStatementBudget(),
+    { timeBuckets },
+  );
+  guard();
+  const byStart = new Map<number, TimeBucket>(
+    timeBuckets.map((bucket) => [bucket.startMs, bucket]),
+  );
+  return {
+    possibleBuckets: timeBuckets.length,
+    plannedFactStatements: (plan?.shards.length ?? 0) * 2,
+    execute: async () => {
+      guard();
+      if (!plan) return null;
+      const result = await readTeamVisitAggregates(env, input, plan, guard);
+      guard();
+      const offsetAt = createCalendarUtcOffsetReader(reportingTimeZone);
+      const seen = new Set<number>();
+      const rows = result.map((row) => {
+        const key = row.dimensions[dimensionId];
+        const views = row.measures[measureId];
+        const bucket =
+          key?.kind === "value" && typeof key.value === "number"
+            ? byStart.get(key.value)
+            : undefined;
+        if (
+          !bucket ||
+          seen.has(bucket.startMs) ||
+          typeof views !== "number" ||
+          !Number.isSafeInteger(views) ||
+          views < 1
+        )
+          throw new AnalyticsProviderDomainError({
+            kind: "data-unavailable",
+            retryable: false,
+          });
+        seen.add(bucket.startMs);
+        return {
+          bucket,
+          views,
+          utcOffsetSeconds: offsetAt(bucket.startMs),
+        };
+      });
+      return rows
+        .sort((a, b) => a.bucket.startMs - b.bucket.startMs)
+        .map(({ bucket, views, utcOffsetSeconds }) => ({
+          bucketStart: new Date(bucket.startMs).toISOString(),
+          bucketEndExclusive: new Date(bucket.endExclusiveMs).toISOString(),
+          utcOffsetSeconds,
+          views,
+        }));
+    },
+  };
+}
+
 function planTeamVisitAggregates(
   siteIds: readonly string[],
   input: VisitExploreQuery,
   budget: TeamExploreFactStatementBudget,
-  options?: { readonly canonicalSiteKey: boolean },
+  options?: VisitGroupPlanOptions,
 ) {
   // An explicitly authorized empty team needs no retained-history coverage
   // or fact scan. Input and scope validation still run before this reader.
@@ -683,7 +823,7 @@ function planTeamVisitAggregates(
     invalid("filters", "scoped_dataset_metadata_required");
 
   const w = windowFor(input.time);
-  const dimensions = visitGroupPlan(input, w, options?.canonicalSiteKey);
+  const dimensions = visitGroupPlan(input, w, options);
   const brush = input.factBrush;
   const atoms = teamVisitAtomsFor(input);
   const reservedBindings =

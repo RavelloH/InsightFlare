@@ -1,15 +1,18 @@
 import { z } from "zod";
 
 import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity";
+import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
 import { EventTargetInputSchema } from "@/lib/edge/analytics/contract/operations/events";
 import {
   ExploreEventParamsSchema,
   ExploreVisitParamsSchema,
   SCOPED_VISIT_DISTINCT_METRICS,
+  SCOPED_VISIT_HOURLY_MAX_BUCKETS,
   SCOPED_VISIT_SITE_RANKING_MAX_SITES,
 } from "@/lib/edge/analytics/contract/operations/explore";
 
 import {
+  AbsoluteTimeRangeDtoSchema,
   AnalyticsTimeRangeInputDtoSchema,
   SiteAnalyticsQueryBaseDtoSchema,
 } from "./analytics";
@@ -82,12 +85,28 @@ const scopedVisitSiteRanking = {
   maxSites: SCOPED_VISIT_SITE_RANKING_MAX_SITES,
   zeroCountRows: false,
 } as const;
+const scopedVisitHourly = {
+  ...scopedVisitScalar,
+  id: "visit.views_by_hour",
+  shape: "series",
+  metric: "views",
+  dimension: "visitedAt",
+  granularity: "hour",
+  bucketKey: "utc",
+  timeZoneRequired: true,
+  missingBuckets: "omitted",
+  maxBuckets: SCOPED_VISIT_HOURLY_MAX_BUCKETS,
+  label: "Views by reporting hour",
+  semanticType: "visit-count-by-reporting-hour",
+  additiveAcrossTime: true,
+} as const;
 export const SCOPED_EXPLORE_CAPABILITIES = {
   [scopedVisitViews.id]: scopedVisitViews,
   [scopedVisitSessions.id]: scopedVisitSessions,
   [scopedVisitVisitors.id]: scopedVisitVisitors,
   [scopedEventCount.id]: scopedEventCount,
   [scopedVisitSiteRanking.id]: scopedVisitSiteRanking,
+  [scopedVisitHourly.id]: scopedVisitHourly,
 } as const;
 type ScopedExploreCapability =
   (typeof SCOPED_EXPLORE_CAPABILITIES)[keyof typeof SCOPED_EXPLORE_CAPABILITIES];
@@ -132,9 +151,22 @@ export const ScopedVisitSiteRankingCapabilitySchema = capabilitySchema(
   maxSites: z.literal(scopedVisitSiteRanking.maxSites),
   zeroCountRows: z.literal(scopedVisitSiteRanking.zeroCountRows),
 });
+export const ScopedVisitHourlyCapabilitySchema = capabilitySchema(
+  scopedVisitHourly,
+).extend({
+  id: z.literal(scopedVisitHourly.id),
+  shape: z.literal(scopedVisitHourly.shape),
+  dimension: z.literal(scopedVisitHourly.dimension),
+  granularity: z.literal(scopedVisitHourly.granularity),
+  bucketKey: z.literal(scopedVisitHourly.bucketKey),
+  timeZoneRequired: z.literal(scopedVisitHourly.timeZoneRequired),
+  missingBuckets: z.literal(scopedVisitHourly.missingBuckets),
+  maxBuckets: z.literal(scopedVisitHourly.maxBuckets),
+});
 export const ScopedExploreCapabilitySchema = z.discriminatedUnion("id", [
   ScopedExploreScalarCapabilitySchema,
   ScopedVisitSiteRankingCapabilitySchema,
+  ScopedVisitHourlyCapabilitySchema,
 ]);
 export const SCOPED_EXPLORE_SUBJECT_TYPES = ["site", "sites", "team"] as const;
 const scopedSiteId = z.string().min(1).max(120);
@@ -160,6 +192,20 @@ export function scopedExploreEventTarget(key: string) {
 const scopedExploreTimeRange = AnalyticsTimeRangeInputDtoSchema.describe(
   "Half-open raw report window, up to 90 days. Execution also checks actual fact volume.",
 );
+const scopedHourlyTimeRange = AbsoluteTimeRangeDtoSchema.extend({
+  kind: z.literal("absolute"),
+  timeZone: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .refine((zone) => !/^[+-]/.test(zone) && isReportingTimeZone(zone), {
+      message:
+        "Use an explicit IANA time zone, such as America/New_York or UTC.",
+    }),
+}).describe(
+  "Half-open absolute window of at most 100 complete reporting-hour buckets.",
+);
 const scopedExploreQuery = z.discriminatedUnion("capability", [
   z.strictObject({
     capability: z.enum([
@@ -169,6 +215,10 @@ const scopedExploreQuery = z.discriminatedUnion("capability", [
       scopedVisitSiteRanking.id,
     ]),
     timeRange: scopedExploreTimeRange,
+  }),
+  z.strictObject({
+    capability: z.literal(scopedVisitHourly.id),
+    timeRange: scopedHourlyTimeRange,
   }),
   z.strictObject({
     capability: z.literal(scopedEventCount.id),
