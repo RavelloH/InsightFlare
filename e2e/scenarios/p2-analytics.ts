@@ -1549,6 +1549,28 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         page.getByRole("button", { name: /^(Edit|Save)$/ }),
       ).toHaveCount(0);
 
+      if (paired) {
+        // Put the current filter in explicit URL state through the real Filter
+        // action. Merely loading a saved default leaves it in memory; the
+        // pre-existing header URL sync clears that implicit state on Compare.
+        await page.getByRole("button", { name: "Filter", exact: true }).click();
+        const current = page.getByRole("dialog", {
+          name: "Filters",
+          exact: true,
+        });
+        const currentExpression = current.getByRole("textbox", {
+          name: "Filter expression",
+          exact: true,
+        });
+        await expect(currentExpression).toHaveValue(currentFilter);
+        await current
+          .getByRole("button", { name: "Apply Filters", exact: true })
+          .click();
+        await expect(current).toBeHidden();
+        await expect(page).toHaveURL((url) =>
+          [...url.searchParams.keys()].some((key) => key.startsWith("filter[")),
+        );
+      }
       await page.getByRole("button", { name: "Compare", exact: true }).click();
       await page.getByText("Previous period", { exact: true }).click();
       if (paired) {
