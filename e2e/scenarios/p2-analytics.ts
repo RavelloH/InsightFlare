@@ -366,32 +366,45 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await privateCanvasScenario({ baseURL, browser, page }, "ranking");
   });
 
+  test("DAG DST private Visit hourly preview: repeated local hour and exclusive bound", async ({
+    baseURL,
+    browser,
+    page,
+  }) => {
+    await privateCanvasScenario({ baseURL, browser, page }, "dst");
+  });
+
   async function privateCanvasScenario(
     {
       baseURL,
       browser,
       page,
     }: { baseURL: string | undefined; browser: Browser; page: Page },
-    scenario: "existing" | "views" | "visitors" | "ranking",
+    scenario: "existing" | "views" | "visitors" | "ranking" | "dst",
   ) {
     test.setTimeout(180_000);
     const convert = scenario !== "existing";
     const visitors = scenario === "visitors";
     const ranking = scenario === "ranking";
-    const slug = ranking
-      ? "a1-ranking"
-      : visitors
-        ? "a1-visitors"
-        : convert
-          ? "a1-convert"
-          : "a1-canvas";
-    const dashboardId = ranking
-      ? "34567890-1234-4234-8234-123456789ab8"
-      : visitors
-        ? "34567890-1234-4234-8234-123456789ab9"
-        : convert
-          ? "34567890-1234-4234-8234-123456789abf"
-          : "34567890-1234-4234-8234-123456789abc";
+    const dst = scenario === "dst";
+    const slug = dst
+      ? "a1-dst"
+      : ranking
+        ? "a1-ranking"
+        : visitors
+          ? "a1-visitors"
+          : convert
+            ? "a1-convert"
+            : "a1-canvas";
+    const dashboardId = dst
+      ? "34567890-1234-4234-8234-123456789ab7"
+      : ranking
+        ? "34567890-1234-4234-8234-123456789ab8"
+        : visitors
+          ? "34567890-1234-4234-8234-123456789ab9"
+          : convert
+            ? "34567890-1234-4234-8234-123456789abf"
+            : "34567890-1234-4234-8234-123456789abc";
     const dashboardName = ranking
       ? "A1 authorized ranking"
       : visitors
@@ -527,13 +540,12 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     };
     const now = Date.now();
     const day = 86400000;
-    const visit = (
+    const visitAt = (
       siteId: string,
       id: string,
-      daysAgo: number,
+      time: number,
       visitorId = id,
     ) => {
-      const time = now - daysAgo * day;
       // Existing cases share the setup but may also run in the same suite.
       const identity = sqlText(slug + "-" + id);
       return (
@@ -554,6 +566,16 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         ";"
       );
     };
+    const visit = (
+      siteId: string,
+      id: string,
+      daysAgo: number,
+      visitorId?: string,
+    ) => visitAt(siteId, id, now - daysAgo * day, visitorId);
+    const foldStart = Date.parse("2026-11-01T05:00:00Z");
+    const secondFold = Date.parse("2026-11-01T06:00:00Z");
+    const foldEnd = Date.parse("2026-11-01T07:00:00Z");
+    const halfHour = 30 * 60_000;
     const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
       sql: [
         "INSERT OR IGNORE INTO site_identities(site_id) VALUES " +
@@ -582,6 +604,15 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
               visit(b.id, "rank-b-repeat", 2),
               visit(c.id, "rank-inaccessible-repeat", 2),
               visit(c.id, "rank-inaccessible-top", 3),
+            ]
+          : []),
+        ...(dst
+          ? [
+              visitAt(a.id, "first-local-0130", foldStart + halfHour),
+              visitAt(b.id, "second-local-0130", secondFold + halfHour),
+              visitAt(a.id, "before", foldStart - 1),
+              visitAt(b.id, "exclusive-end", foldEnd),
+              visitAt(c.id, "not-authorized", secondFold + halfHour),
             ]
           : []),
         "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(" +
@@ -624,10 +655,118 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         });
       };
       await setMemberSites(
-        convert && !ranking ? [a.id, b.id, c.id] : [a.id, b.id],
+        convert && !ranking && !dst ? [a.id, b.id, c.id] : [a.id, b.id],
       );
       await signIn(page, dashboardOwner, password);
       await page.goto(teamPath, { waitUntil: "domcontentloaded" });
+
+      if (dst) {
+        // Read through the real scoped Visit draft endpoint in Chromium. No
+        // product activation, default timezone mutation, or mock result.
+        const timeZone = "America/New_York";
+        const localTimes = await page.evaluate(
+          ({ stamps, timeZone }) => {
+            const f = new Intl.DateTimeFormat("en-GB", {
+              timeZone,
+              hour: "2-digit",
+              minute: "2-digit",
+              timeZoneName: "shortOffset",
+            });
+            return stamps.map((stamp) => f.format(stamp));
+          },
+          {
+            stamps: [foldStart + halfHour, secondFold + halfHour, foldEnd],
+            timeZone,
+          },
+        );
+        expect(localTimes).toEqual([
+          "01:30 GMT-4",
+          "01:30 GMT-5",
+          "02:00 GMT-5",
+        ]);
+
+        const detail = detailPath + "?configVersion=2";
+        const before = await apiRequest(page, "GET", detail);
+        expect(before.status).toBe(200);
+        const readDraft = (start: number) =>
+          apiRequest(page, "POST", detail + "&view=data&cardId=" + cardId, {
+            timeRange: {
+              kind: "absolute",
+              from: new Date(start).toISOString(),
+              to: new Date(foldEnd).toISOString(),
+              timeZone,
+            },
+            draftCard: {
+              id: cardId,
+              title: "Visits by hour",
+              queries: [
+                {
+                  kind: "explore",
+                  id: "hourly",
+                  source: { type: "team", teamId: team.id },
+                  context: { filterMode: "inherit", comparison: "never" },
+                  definition: {
+                    source: "visit",
+                    dimensions: [
+                      {
+                        id: "at",
+                        field: { kind: "visit", field: "visitedAt" },
+                      },
+                    ],
+                    interval: "hour",
+                    measures: [
+                      { id: "views", operation: "metric", metric: "views" },
+                    ],
+                    sort: { id: "at", direction: "asc" },
+                  },
+                },
+              ],
+              transforms: [],
+              visualization: {
+                mode: "preset",
+                presetId: "table",
+                presetVersion: 1,
+                bindings: {
+                  dimensions: [{ datasetId: "hourly", fieldId: "at" }],
+                  measures: [{ datasetId: "hourly", fieldId: "views" }],
+                },
+              },
+            },
+          });
+        const check = async (start: number, buckets: number[]) => {
+          const result = await readDraft(start);
+          expect(result.status, JSON.stringify(result.payload)).toBe(200);
+          expect(result.payload.data).toMatchObject({
+            status: "ok",
+            queriesExecuted: 1,
+            referenceDatasets: [],
+            datasets: [
+              {
+                id: "hourly",
+                metadata: {
+                  factSource: "visit",
+                  grain: "hour",
+                  precision: "exact",
+                  provenance: "raw",
+                  completeness: "complete",
+                  window: { fromMs: start, toMs: foldEnd, timeZone },
+                },
+                rows: buckets.map((value) => ({
+                  key: [{ kind: "value", value }],
+                  values: {
+                    at: { kind: "value", value },
+                    views: { kind: "value", value: 1 },
+                  },
+                })),
+              },
+            ],
+          });
+        };
+        await check(foldStart, [foldStart, secondFold]);
+        await check(secondFold + 15 * 60_000, [secondFold]);
+        expect(await apiRequest(page, "GET", detail)).toEqual(before);
+        return;
+      }
 
       const scopedRequests: {
         method: string;
@@ -779,7 +918,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             url.searchParams.get("configVersion") === "3",
         );
         const table = page.locator(
-          "[data-private-scoped-canvas] [data-canvas-preset=table]",
+          "[data-private-scoped-canvas] [data-canvas-preset=table][data-canvas-density]",
         );
         const cells = table.locator("tbody tr td");
         await expect(cells).toHaveText([
