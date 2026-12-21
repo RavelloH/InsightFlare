@@ -374,6 +374,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await privateCanvasScenario({ baseURL, browser, page }, "paired");
   });
 
+  test("DAG A1 fixed Views: nine saved private sites in one logical read", async ({
+    baseURL,
+    browser,
+    page,
+  }) => {
+    await privateCanvasScenario({ baseURL, browser, page }, "fixed-views");
+  });
+
   test("DAG DST private Visit hourly preview: repeated local hour and exclusive bound", async ({
     baseURL,
     browser,
@@ -409,57 +417,67 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       | "ranking"
       | "dst"
       | "hourly-bars"
-      | "paired",
+      | "paired"
+      | "fixed-views",
   ) {
     test.setTimeout(180_000);
     const paired = scenario === "paired";
-    const convert = scenario !== "existing" && !paired;
+    const fixedViews = scenario === "fixed-views";
+    const convert = scenario !== "existing" && !paired && !fixedViews;
     const visitors = scenario === "visitors";
     const ranking = scenario === "ranking";
     const dst = scenario === "dst";
     const hourlyBars = scenario === "hourly-bars";
-    const slug = hourlyBars
-      ? "a1-hourly-bars"
-      : dst
-        ? "a1-dst"
+    const slug = fixedViews
+      ? "a1-fixed-views"
+      : hourlyBars
+        ? "a1-hourly-bars"
+        : dst
+          ? "a1-dst"
+          : ranking
+            ? "a1-ranking"
+            : visitors
+              ? "a1-visitors"
+              : paired
+                ? "a1-paired"
+                : convert
+                  ? "a1-convert"
+                  : "a1-canvas";
+    const dashboardId = fixedViews
+      ? "34567890-1234-4234-8234-123456789ab4"
+      : hourlyBars
+        ? "34567890-1234-4234-8234-123456789ab6"
+        : dst
+          ? "34567890-1234-4234-8234-123456789ab7"
+          : ranking
+            ? "34567890-1234-4234-8234-123456789ab8"
+            : visitors
+              ? "34567890-1234-4234-8234-123456789ab9"
+              : paired
+                ? "34567890-1234-4234-8234-123456789ab5"
+                : convert
+                  ? "34567890-1234-4234-8234-123456789abf"
+                  : "34567890-1234-4234-8234-123456789abc";
+    const dashboardName = fixedViews
+      ? "A1 saved fixed Views"
+      : hourlyBars
+        ? "A1 bounded hourly bars"
         : ranking
-          ? "a1-ranking"
+          ? "A1 authorized ranking"
           : visitors
-            ? "a1-visitors"
+            ? "A1 identity metric"
             : paired
-              ? "a1-paired"
-              : convert
-                ? "a1-convert"
-                : "a1-canvas";
-    const dashboardId = hourlyBars
-      ? "34567890-1234-4234-8234-123456789ab6"
-      : dst
-        ? "34567890-1234-4234-8234-123456789ab7"
+              ? "A1 paired Visit comparison"
+              : "A1 scoped visits";
+    const cardTitle = fixedViews
+      ? "Fixed views across nine sites"
+      : hourlyBars
+        ? "Visits by local hour"
         : ranking
-          ? "34567890-1234-4234-8234-123456789ab8"
+          ? "Views by site"
           : visitors
-            ? "34567890-1234-4234-8234-123456789ab9"
-            : paired
-              ? "34567890-1234-4234-8234-123456789ab5"
-              : convert
-                ? "34567890-1234-4234-8234-123456789abf"
-                : "34567890-1234-4234-8234-123456789abc";
-    const dashboardName = hourlyBars
-      ? "A1 bounded hourly bars"
-      : ranking
-        ? "A1 authorized ranking"
-        : visitors
-          ? "A1 identity metric"
-          : paired
-            ? "A1 paired Visit comparison"
-            : "A1 scoped visits";
-    const cardTitle = hourlyBars
-      ? "Visits by local hour"
-      : ranking
-        ? "Views by site"
-        : visitors
-          ? "Visitor summary"
-          : "A1 real visit count";
+            ? "Visitor summary"
+            : "A1 real visit count";
     const metricId = visitors ? "visitors" : "views";
     const cardId = "scoped-visit-count";
     const teamPath = "/en/app/" + slug + "-team";
@@ -518,7 +536,15 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const a = await createSite("A");
     const b = await createSite("B");
     const c = await createSite("C");
+    const fixedSites = [a.id, b.id];
+    if (fixedViews)
+      for (const suffix of ["D", "E", "F", "G", "H", "I", "J"])
+        fixedSites.push((await createSite(suffix)).id);
 
+    const hour = 3_600_000;
+    const fixedStart =
+      Math.floor((Date.now() - 10 * hour) / hour) * hour + 15 * 60_000;
+    const fixedEnd = fixedStart + 2 * hour;
     const foldStart = Date.parse("2026-11-01T05:00:00Z");
     const secondFold = Date.parse("2026-11-01T06:00:00Z");
     const foldEnd = Date.parse("2026-11-01T07:00:00Z");
@@ -534,7 +560,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     // Seed only the initial dashboard and facts in this isolated Worker. All
     // conversions, subsequent edits, sign-ins and membership changes use product paths.
     const config = {
-      version: convert ? 2 : 3,
+      version: convert || fixedViews ? 2 : 3,
       defaults: {
         range: { preset: "7d" },
         ...(paired ? { filterDsl: currentFilter } : {}),
@@ -548,57 +574,69 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           id: cardId,
           title: cardTitle,
           queries: [
-            {
-              kind: "explore",
-              id: "visit-count",
-              source: convert
-                ? { type: "site", siteId: a.id }
-                : {
-                    type: "sites",
-                    siteIds: paired ? [a.id, b.id].sort() : [a.id, b.id],
+            fixedViews
+              ? {
+                  kind: "fixed",
+                  id: "visit-count",
+                  source: { type: "sites", siteIds: [...fixedSites].sort() },
+                  definitionId: "traffic.views",
+                  shape: "scalar",
+                  context: {
+                    filterMode: "inherit",
+                    range: { preset: "custom", from: fixedStart, to: fixedEnd },
                   },
-              context: {
-                filterMode: "inherit",
-                ...(ranking || hourlyBars ? { comparison: "never" } : {}),
-                ...(hourlyBars
-                  ? {
-                      range: {
-                        preset: "custom",
-                        from: foldStart,
-                        to: hourlyEnd,
+                }
+              : {
+                  kind: "explore",
+                  id: "visit-count",
+                  source: convert
+                    ? { type: "site", siteId: a.id }
+                    : {
+                        type: "sites",
+                        siteIds: paired ? [a.id, b.id].sort() : [a.id, b.id],
                       },
-                    }
-                  : {}),
-              },
-              definition: {
-                source: "visit",
-                ...(hourlyBars
-                  ? {
-                      interval: "hour",
-                      dimensions: [
-                        {
-                          id: "at",
-                          field: { kind: "visit", field: "visitedAt" },
-                        },
-                      ],
-                      sort: { id: "at", direction: "asc" },
-                    }
-                  : ranking
-                    ? {
-                        dimensions: [
-                          {
-                            id: "project",
-                            field: { kind: "visit", field: "site" },
+                  context: {
+                    filterMode: "inherit",
+                    ...(ranking || hourlyBars ? { comparison: "never" } : {}),
+                    ...(hourlyBars
+                      ? {
+                          range: {
+                            preset: "custom",
+                            from: foldStart,
+                            to: hourlyEnd,
                           },
-                        ],
-                        sort: { id: "views", direction: "desc" },
-                      }
-                    : {}),
-                measures: [
-                  { id: metricId, operation: "metric", metric: metricId },
-                ],
-              },
-            },
+                        }
+                      : {}),
+                  },
+                  definition: {
+                    source: "visit",
+                    ...(hourlyBars
+                      ? {
+                          interval: "hour",
+                          dimensions: [
+                            {
+                              id: "at",
+                              field: { kind: "visit", field: "visitedAt" },
+                            },
+                          ],
+                          sort: { id: "at", direction: "asc" },
+                        }
+                      : ranking
+                        ? {
+                            dimensions: [
+                              {
+                                id: "project",
+                                field: { kind: "visit", field: "site" },
+                              },
+                            ],
+                            sort: { id: "views", direction: "desc" },
+                          }
+                        : {}),
+                    measures: [
+                      { id: metricId, operation: "metric", metric: metricId },
+                    ],
+                  },
+                },
           ],
           transforms: [],
           visualization: hourlyBars
@@ -628,7 +666,12 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
                   presetId: "metric",
                   presetVersion: 1,
                   bindings: {
-                    value: [{ datasetId: "visit-count", fieldId: metricId }],
+                    value: [
+                      {
+                        datasetId: "visit-count",
+                        fieldId: fixedViews ? "value" : metricId,
+                      },
+                    ],
                   },
                 },
         },
@@ -673,8 +716,25 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
       sql: [
         "INSERT OR IGNORE INTO site_identities(site_id) VALUES " +
-          [a.id, b.id, c.id].map((id) => "(" + sqlText(id) + ")").join(",") +
+          (fixedViews ? [...fixedSites, c.id] : [a.id, b.id, c.id])
+            .map((id) => "(" + sqlText(id) + ")")
+            .join(",") +
           ";",
+        ...(fixedViews
+          ? [
+              ...fixedSites.map((siteId, index) =>
+                visitAt(
+                  siteId,
+                  "selected-" + index,
+                  fixedStart + 1000 * index,
+                  "shared-id",
+                ),
+              ),
+              visitAt(a.id, "before", fixedStart - 1),
+              visitAt(b.id, "exclusive-end", fixedEnd),
+              visitAt(c.id, "not-granted", fixedStart + 1000),
+            ]
+          : []),
         visit(
           a.id,
           "a1-current-a",
@@ -780,12 +840,93 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         });
       };
       await setMemberSites(
-        convert && !ranking && !dst && !hourlyBars
-          ? [a.id, b.id, c.id]
-          : [a.id, b.id],
+        fixedViews
+          ? fixedSites
+          : convert && !ranking && !dst && !hourlyBars
+            ? [a.id, b.id, c.id]
+            : [a.id, b.id],
       );
       await signIn(page, dashboardOwner, password);
       await page.goto(teamPath, { waitUntil: "domcontentloaded" });
+
+      if (fixedViews) {
+        const detail = detailPath + "?configVersion=2";
+        const readSaved = () =>
+          apiRequest<{ dashboard: unknown }>(page, "GET", detail);
+        const before = await readSaved();
+        expect(before.status).toBe(200);
+        expect(before.payload.dashboard).toMatchObject({
+          configVersion: 2,
+          storedConfigVersion: 2,
+          revision: 1,
+          config: {
+            version: 2,
+            cards: [{ id: cardId, queries: config.cards[0]!.queries }],
+          },
+        });
+        const requestMethods: string[] = [];
+        page.on("request", (request) => {
+          if (new URL(request.url()).pathname === detailPath)
+            requestMethods.push(request.method());
+        });
+        // The legacy V2 page can consume a real SSR deferred read on hard
+        // refresh. Verify the rendered page, then independently inspect the
+        // same authenticated Worker adapter without assuming one UI transport.
+        async function verifyData() {
+          const response = await apiRequest<{ data: unknown }>(
+            page,
+            "GET",
+            detail + "&view=data&cardId=" + cardId,
+          );
+          expect(response.status).toBe(200);
+          expect(response.payload.data).toMatchObject({
+            cardId,
+            queriesExecuted: 1,
+            queryLimit: 8,
+            status: "ok",
+            referenceDatasets: [],
+            datasets: [
+              {
+                columns: [{ id: "value", unit: "count" }],
+                rows: [{ values: { value: { kind: "value", value: 9 } } }],
+                totals: { value: { kind: "value", value: 9 } },
+                metadata: {
+                  factSource: "fixed",
+                  precision: "exact",
+                  completeness: "complete",
+                  window: { fromMs: fixedStart, toMs: fixedEnd },
+                  provider: {
+                    sources: fixedSites.map(() => ({ source: "raw" })),
+                  },
+                },
+              },
+            ],
+          });
+        }
+        const link = page.getByRole("link", {
+          name: dashboardName,
+          exact: true,
+        });
+        await expect(link).not.toHaveAttribute(
+          "href",
+          /[?&]configVersion=3(?:&|$)/,
+        );
+        await link.click();
+        const metric = page.locator("[data-canvas-scalar-display]");
+        await expect(
+          page.getByRole("heading", { name: cardTitle, exact: true }),
+        ).toBeVisible();
+        await expect(metric).toHaveText("9");
+        await verifyData();
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await expect(metric).toHaveText("9");
+        await verifyData();
+        const after = await readSaved();
+        expect(after.status).toBe(200);
+        expect(after.payload.dashboard).toEqual(before.payload.dashboard);
+        expect(requestMethods.every((method) => method === "GET")).toBe(true);
+        return;
+      }
 
       if (dst) {
         // Read through the real scoped Visit draft endpoint in Chromium. No
