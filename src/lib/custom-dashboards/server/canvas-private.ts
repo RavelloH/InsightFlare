@@ -6,6 +6,7 @@ import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { SCOPED_EXPLORE_CAPABILITIES } from "@/lib/api-v1/contract/dto/explore";
 import {
   type DashboardCardV2,
+  privateCanvasIndependentVisitMetric,
   type PrivateCanvasPreviewCard,
   type PrivateCanvasQuery,
   type PrivateScopedDashboardConfig,
@@ -30,6 +31,7 @@ import {
   guardEventExploreExecution,
 } from "@/lib/edge/analytics/application/event-explore-policy";
 import {
+  createD1TeamQueryRuntime,
   executeD1PrivateVisitPair,
   planD1PrivateRawFixedViews,
 } from "@/lib/edge/analytics/composition/d1/create-team-runtime";
@@ -46,6 +48,7 @@ import {
   EMPTY_FILTER_DOCUMENT,
   type QueryContext,
   queryPolicyForAudience,
+  type QueryTime,
   type SiteId,
   siteQueryContext,
   type TeamId,
@@ -254,6 +257,8 @@ type PrivateCanvasCardHostInput = {
   readonly scheduler?: CanvasCardReadOptions["scheduler"];
 };
 
+type ScopedViewsRequest = NonNullable<ReturnType<typeof getScopedViewsRequest>>;
+
 /** Private Dashboard context must already have authenticated its dashboard
  * resource. Each concrete data source (including legacy operands) is then
  * checked again through the existing site/team authorization gates. */
@@ -407,6 +412,83 @@ const alignmentRequests = new WeakMap<
   }
 >();
 
+function getScopedViewsRequest(
+  request: Request,
+  env: Env,
+  input: Pick<PrivateCanvasCardHostInput, "nowMs" | "scheduler">,
+) {
+  let state = alignmentRequests.get(request);
+  if (!state) {
+    state = {
+      env,
+      execution: {
+        signal: request.signal,
+        capturedAtMs: input.nowMs ?? appNow(),
+        deadlineMs: Date.now() + EVENT_EXPLORE_DEADLINE_MS,
+      },
+      scheduler:
+        input.scheduler ??
+        createCanvasRequestScheduler({ retainSettled: true }),
+    };
+    alignmentRequests.set(request, state);
+  }
+  return env === state.env &&
+    (!input.scheduler || input.scheduler === state.scheduler) &&
+    (input.nowMs === undefined || input.nowMs === state.execution.capturedAtMs)
+    ? state
+    : null;
+}
+
+function scopedViewsOperation(time: QueryTime) {
+  return [
+    "private-current-visit-views-v1",
+    "raw",
+    "exact",
+    time.range,
+    time.reportingTimeZone,
+    time.capturedAtMs,
+  ] as const;
+}
+
+/** Internal proof of the ordinary saved-card reader on the shared raw
+ * meter. No production transport can select this executor. */
+export async function readPrivateCanvasMeteredVisitViewsProof(
+  request: Request,
+  env: Env,
+  input: Omit<
+    PrivateCanvasCardHostInput,
+    "card" | "config" | "allowScopedExplore" | "ownerDraftNativeReads"
+  > & {
+    readonly config: PrivateScopedDashboardConfig;
+    readonly cardId: string;
+  },
+) {
+  const parsed = privateScopedDashboardConfigSchema.safeParse(input.config);
+  if (!parsed.success || !input.dashboardTeamId || input.factBrush) return null;
+  const config = parsed.data;
+  const card = config.cards.find(({ id }) => id === input.cardId);
+  if (!card || privateCanvasIndependentVisitMetric(card) !== "views")
+    return null;
+  const [query] = card.queries;
+  if (!query || query.source.type === "site") return null;
+  const state = getScopedViewsRequest(request, env, input);
+  if (!state) return null;
+  const host = privateCanvasCardHost(
+    request,
+    env,
+    {
+      ...input,
+      config,
+      card,
+      nowMs: state.execution.capturedAtMs,
+      scheduler: state.scheduler,
+      allowScopedExplore: true,
+    },
+    state,
+  );
+  return readCanvasCardData(config, card, host);
+}
+
 /** Internal staged read only. The caller must already have the authenticated
  * owner's stored V3 config, as for the other private Canvas proofs. Never
  * publish half an alignment, or mistake an unavailable input for zero. */
@@ -433,28 +515,10 @@ export async function readPrivateCanvasVisitAlignmentProof(
     input.factBrush
   )
     return { ok: false, code: "scoped_alignment_unavailable" } as const;
-  let state = alignmentRequests.get(request);
-  if (!state) {
-    state = {
-      env,
-      execution: {
-        signal: request.signal,
-        capturedAtMs: input.nowMs ?? appNow(),
-        deadlineMs: Date.now() + EVENT_EXPLORE_DEADLINE_MS,
-      },
-      scheduler:
-        input.scheduler ??
-        createCanvasRequestScheduler({ retainSettled: true }),
-    };
-    alignmentRequests.set(request, state);
-  }
-  const { execution, scheduler } = state;
-  if (
-    env !== state.env ||
-    (input.scheduler && input.scheduler !== scheduler) ||
-    (input.nowMs !== undefined && input.nowMs !== execution.capturedAtMs)
-  )
+  const state = getScopedViewsRequest(request, env, input);
+  if (!state)
     return { ok: false, code: "scoped_alignment_unavailable" } as const;
+  const { execution, scheduler } = state;
   const config = parsed.data;
   const host = privateCanvasCardHost(request, env, {
     ...input,
@@ -508,12 +572,7 @@ export async function readPrivateCanvasVisitAlignmentProof(
         filters: EMPTY_FILTER_DOCUMENT,
         time,
       };
-      const operation = [
-        "private-visit-alignment-v1",
-        "exact",
-        { ...definition, measures: scalar.measures },
-        time,
-      ] as const;
+      const operation = scopedViewsOperation(time);
       return {
         id: query.id,
         physicalId,
@@ -536,7 +595,7 @@ export async function readPrivateCanvasVisitAlignmentProof(
       const result = await scheduler.request(
         leaf.identity,
         leaf.operation,
-        async (signal) => pair.read(index, signal),
+        async (signal) => pair.read(index, { signal }),
         execution.signal,
       );
       const data = result.value;
@@ -636,6 +695,7 @@ function privateCanvasCardHost(
   request: Request,
   env: Env,
   input: PrivateCanvasCardHostInput,
+  scopedViews?: ScopedViewsRequest,
 ): CanvasCardReadOptions & {
   readonly resolveScopedSubject: (
     source: CanvasScopedExploreSource,
@@ -844,13 +904,36 @@ function privateCanvasCardHost(
           snapshot: scoped.subject,
           context: teamQueryContext(teamId, audience, siteIds),
           identity: scoped.identity,
-          executor: createEdgeTeamAnalyticsRuntime({
-            env,
-            teamId,
-            allowedSiteIds: siteIds,
-          }),
+          executor: scopedViews
+            ? createD1TeamQueryRuntime({
+                env,
+                privateCurrentVisitViews: async (query, subscriber) => {
+                  guardEventExploreExecution(subscriber);
+                  const key = canonicalCanvasQueryKey([
+                    scoped.identity,
+                    scopedViewsOperation(query.time),
+                  ]);
+                  // The normal card owns its scheduler slot already. Join
+                  // the D1 permit directly instead of re-entering that queue.
+                  const plan = preparePrivateVisitAlignment(
+                    env,
+                    [{ key, subject: scoped.subject, query }],
+                    scopedViews.execution,
+                  );
+                  return plan.read(0, subscriber);
+                },
+              })
+            : createEdgeTeamAnalyticsRuntime({
+                env,
+                teamId,
+                allowedSiteIds: siteIds,
+              }),
           secrets: env,
-          executePair: (run) => executeD1PrivateVisitPair({ env }, run),
+          ...(scopedViews
+            ? {}
+            : {
+                executePair: (run) => executeD1PrivateVisitPair({ env }, run),
+              }),
         };
       }, nowMs)
     : undefined;

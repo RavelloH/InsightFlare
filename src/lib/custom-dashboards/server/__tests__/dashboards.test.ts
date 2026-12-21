@@ -36,7 +36,9 @@ import { demoOverviewConfig } from "@/lib/custom-dashboards/demo/store";
 import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
 import {
+  readPrivateCanvasCardData,
   readPrivateCanvasFusedVisitMetricDemandProof,
+  readPrivateCanvasMeteredVisitViewsProof,
   readPrivateCanvasPairedDemandProof,
   readPrivateCanvasVisitAlignmentProof,
 } from "@/lib/custom-dashboards/server/canvas-private";
@@ -3409,6 +3411,100 @@ describe("dashboard resource API", () => {
     });
     expect(facts()).toHaveLength(10);
 
+    const ordinaryCard = buildPrivateCanvasVisitCard(
+      "ordinary-views",
+      "",
+      team,
+    );
+    const zeroCard = buildPrivateCanvasVisitCard("empty-views", "", fresh);
+    if (!ordinaryCard || !zeroCard)
+      throw new Error("Expected ordinary Views cards");
+    const mixed = await load(
+      privateScopedDashboardConfigSchema.parse({
+        ...twin,
+        layout: {
+          ...twin.layout,
+          items: [
+            ...twin.layout.items,
+            { cardId: ordinaryCard.id, size: "cube" },
+            { cardId: zeroCard.id, size: "cube" },
+          ],
+        },
+        cards: [...twin.cards, ordinaryCard, zeroCard],
+      }),
+    );
+    const normalInput = {
+      session: session("member"),
+      dashboardTeamId: "team-a",
+      timeRange,
+      nowMs: to + 1,
+      config: mixed,
+    };
+    const normal = (
+      request: Request,
+      selectedWindow = timeRange,
+      cardId = ordinaryCard.id,
+    ) =>
+      readPrivateCanvasMeteredVisitViewsProof(request, actual, {
+        ...normalInput,
+        timeRange: selectedWindow,
+        cardId,
+      });
+    const teamSavedCard = mixed.cards.find(({ id }) => id === ordinaryCard.id)!;
+    const baseline = await readPrivateCanvasCardData(
+      new Request("https://app.test/dag-proof"),
+      actual,
+      { ...normalInput, card: teamSavedCard, allowScopedExplore: true },
+    );
+    expect(baseline).toMatchObject({
+      status: "ok",
+      queriesExecuted: 1,
+      datasets: expect.arrayContaining([
+        expect.objectContaining({
+          rows: [{ key: [], values: { views: datasetValue(9) } }],
+        }),
+      ]),
+    });
+    for (const order of ["normal-first", "graph-first", "concurrent"]) {
+      trace.preparedSql.length = 0;
+      const mixedRequest = new Request("https://app.test/dag-proof");
+      const graph = () =>
+        read(mixed, mixedRequest, { cardId: "difference-card" });
+      const results =
+        order === "normal-first"
+          ? ([await normal(mixedRequest), await graph()] as const)
+          : order === "graph-first"
+            ? await (async () => {
+                const computed = await graph();
+                return [await normal(mixedRequest), computed] as const;
+              })()
+            : await Promise.all([normal(mixedRequest), graph()]);
+      expect(results[0]).toEqual(baseline);
+      if (!results[1].ok) throw new Error(JSON.stringify(results[1]));
+      expect(
+        results[1].datasets.find(({ id }) => id === "difference"),
+      ).toMatchObject({
+        rows: [{ key: [], values: { "views-difference": datasetValue(4) } }],
+      });
+      expect(facts()).toHaveLength(4);
+    }
+    trace.preparedSql.length = 0;
+    expect(
+      await normal(
+        new Request("https://app.test/dag-proof"),
+        timeRange,
+        zeroCard.id,
+      ),
+    ).toMatchObject({
+      status: "ok",
+      datasets: expect.arrayContaining([
+        expect.objectContaining({
+          rows: [{ key: [], values: { views: datasetValue(0) } }],
+        }),
+      ]),
+    });
+    expect(facts()).toHaveLength(2);
+
     // One logical request can spend 24 real statements in total. Trying to
     // spend four with two remaining must neither run nor strand those two.
     trace.preparedSql.length = 0;
@@ -3435,11 +3531,12 @@ describe("dashboard resource API", () => {
       code: "query-cost-exceeded",
     });
     expect(facts()).toHaveLength(22);
-    expect(
-      await read(configForSubset(fresh), budgeted, {
-        timeRange: windowAt(1),
-      }),
-    ).toMatchObject({ ok: true, plannedFactStatements: 2 });
+    expect(await normal(budgeted, windowAt(5))).toMatchObject({ status: "ok" });
+    expect(facts()).toHaveLength(24);
+    expect(await read(saved, budgeted, { timeRange: windowAt(5) })).toEqual({
+      ok: false,
+      code: "query-cost-exceeded",
+    });
     expect(facts()).toHaveLength(24);
     expect(await read(saved, budgeted)).toMatchObject({
       ok: true,
@@ -3472,6 +3569,12 @@ describe("dashboard resource API", () => {
       ).toEqual({
         ok: false,
         code: "not-found",
+      });
+      expect(facts()).toHaveLength(3);
+      expect(await normal(unavailable, timeRange, zeroCard.id)).toMatchObject({
+        status: "unavailable",
+        queries: [{ status: "error", code: "not-found" }],
+        datasets: [],
       });
       expect(facts()).toHaveLength(3);
       const alternate = {
@@ -3524,6 +3627,10 @@ describe("dashboard resource API", () => {
       expect(await read(configForSubset(fresh), cancelled)).toEqual({
         ok: false,
         code: "request-cancelled",
+      });
+      expect(await normal(cancelled)).toMatchObject({
+        status: "unavailable",
+        datasets: [],
       });
       expect(facts()).toHaveLength(cancelledDispatch);
     } finally {

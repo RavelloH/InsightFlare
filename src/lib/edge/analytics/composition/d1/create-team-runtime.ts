@@ -1,6 +1,7 @@
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
   EVENT_EXPLORE_DEADLINE_MS,
+  type EventExploreExecution,
   guardEventExploreExecution,
 } from "@/lib/edge/analytics/application/event-explore-policy";
 import {
@@ -22,6 +23,7 @@ import {
   type QueryContext,
   type QueryTime,
 } from "@/lib/edge/analytics/contract";
+import type { VisitExploreQuery } from "@/lib/edge/analytics/contract/operations/explore";
 import {
   matchesPrivateScopedExploreSubject,
   type SemanticSubjectDomain,
@@ -42,6 +44,11 @@ import { readTeamTimeseries } from "@/lib/edge/analytics/providers/d1/operations
 import type { Env } from "@/lib/edge/types";
 interface D1TeamRuntimeBindings {
   readonly env: Env;
+  /** Internal authenticated Canvas proof only; never selected by the DTO. */
+  readonly privateCurrentVisitViews?: (
+    query: VisitExploreQuery,
+    execution: EventExploreExecution,
+  ) => ReturnType<typeof queryAuthorizedVisitExploreFromD1>;
 }
 function timeWindow(time: QueryTime) {
   return {
@@ -135,6 +142,24 @@ function buildD1TeamProviderRegistry(
           ),
         };
         guardEventExploreExecution(bounded);
+        if (options.privateCurrentVisitViews) {
+          if (request.source !== "visit" || privateVisitPairSide)
+            throw new AnalyticsProviderDomainError({
+              kind: "unsupported-operation",
+              operation: "explore",
+            });
+          // A truly authorized empty scope has no physical statement to meter.
+          if (
+            request.context.subject.kind === "team" &&
+            !request.context.subject.authorizedSiteIds.length
+          )
+            return queryAuthorizedVisitExploreFromD1(
+              options.env,
+              request,
+              bounded,
+            );
+          return options.privateCurrentVisitViews(request, bounded);
+        }
         if (request.source === "visit")
           return queryAuthorizedVisitExploreFromD1(
             options.env,
@@ -184,6 +209,15 @@ function buildD1TeamProviderRegistry(
       }),
     );
 
+  if (options.privateCurrentVisitViews)
+    registry.useMiddleware(async (operation, input, next) => {
+      if (operation !== "explore")
+        throw new AnalyticsProviderDomainError({
+          kind: "unsupported-operation",
+          operation,
+        });
+      return next(input);
+    });
   registry.useMiddleware(requireTeamExploreDispatch);
   registry.useMiddleware(d1FilterSqlHistoryMiddleware(options.env));
   return registry;

@@ -608,9 +608,7 @@ type ScopedAlignmentInput = {
   readonly query: VisitExploreQuery;
 };
 
-type ScopedAlignmentRead = (
-  signal: AbortSignal,
-) => Promise<TypedQueryProviderResult<ExploreResult>>;
+type ScopedAlignmentRead = () => Promise<ExploreRow[]>;
 
 const scopedAlignmentRequests = new WeakMap<
   EventExploreExecution,
@@ -625,15 +623,16 @@ const scopedAlignmentRequests = new WeakMap<
  * before dispatch. Even cancelled/failed reads cannot regain that budget. */
 export function preparePrivateVisitAlignment(
   env: Env,
-  sides: readonly [ScopedAlignmentInput, ScopedAlignmentInput],
+  sides: readonly [ScopedAlignmentInput, ScopedAlignmentInput?],
   execution: EventExploreExecution & { readonly capturedAtMs: number },
 ) {
+  const live = sides.filter((side) => side !== undefined);
   const guard = () => guardEventExploreExecution(execution);
   guard();
   const { teamId } = sides[0].subject;
   if (
     !teamId ||
-    sides.some(
+    live.some(
       ({ subject, query }) =>
         subject.teamId !== teamId ||
         !subject.siteIds.length ||
@@ -647,20 +646,31 @@ export function preparePrivateVisitAlignment(
     });
   if (
     !canRankScopedSites(
-      new Set(sides.flatMap(({ subject }) => subject.siteIds)).size,
+      new Set(live.flatMap(({ subject }) => subject.siteIds)).size,
     )
   )
     expensive();
   const current = sides[0].query.time;
-  for (const { query } of sides) {
-    validateRawVisitScalar(query);
+  function physicalQuery(query: VisitExploreQuery): VisitExploreQuery {
+    const {
+      page,
+      scopePlan,
+      authorizationFingerprint: _fingerprint,
+      ...physical
+    } = query;
     if (
-      query.measures[0]?.operation !== "metric" ||
-      query.measures[0].metric !== "views" ||
-      query.scopePlan ||
+      page?.cursor ||
+      (scopePlan &&
+        (scopePlan.scope !== "event" ||
+          scopePlan.mode !== "observation" ||
+          scopePlan.membership.kind !== "observation" ||
+          scopePlan.membership.expression !== null ||
+          scopePlan.requiredSources.size > 0 ||
+          scopePlan.requiresRawSource)) ||
       query.time.fullHistory ||
       query.time.readRange ||
       query.time.filterRange ||
+      query.time.filterRangeEmpty ||
       query.time.range.startMs !== current.range.startMs ||
       query.time.range.endExclusiveMs !== current.range.endExclusiveMs ||
       query.time.reportingTimeZone !== current.reportingTimeZone ||
@@ -668,7 +678,21 @@ export function preparePrivateVisitAlignment(
       query.time.capturedAtMs !== execution.capturedAtMs
     )
       invalid("query", "unsupported_private_visit_alignment");
+    validateRawVisitScalar(physical);
+    const [measure] = query.measures;
+    if (measure?.operation !== "metric" || measure.metric !== "views")
+      invalid("query", "unsupported_private_visit_alignment");
+    return {
+      ...physical,
+      filters: EMPTY_FILTER_DOCUMENT,
+      measures: [{ ...measure, id: "views" }],
+    };
   }
+  // Validate both even if their exact physical keys have already settled.
+  const physical = live.map((side) => ({
+    side,
+    query: physicalQuery(side.query),
+  }));
   let state = scopedAlignmentRequests.get(execution);
   if (!state) {
     state = {
@@ -689,7 +713,10 @@ export function preparePrivateVisitAlignment(
       plannedFactStatements += statements;
     },
   };
-  function prepare({ key, subject, query }: ScopedAlignmentInput) {
+  function prepare(
+    { key, subject }: ScopedAlignmentInput,
+    query: VisitExploreQuery,
+  ) {
     const existing = admitted.get(key) ?? pending.get(key);
     if (existing) return existing;
     const plan = planTeamVisitAggregates(
@@ -701,55 +728,69 @@ export function preparePrivateVisitAlignment(
       },
     );
     let outcome: ReturnType<ScopedAlignmentRead> | undefined;
-    const read: ScopedAlignmentRead = (signal) => {
-      const bounded = {
-        ...execution,
-        signal: execution.signal
-          ? AbortSignal.any([execution.signal, signal])
-          : signal,
-      };
-      const check = () => guardEventExploreExecution(bounded);
-      check();
-      // The scheduler deduplicates its subscriptions. Also make the physical
-      // permit single-use, even when a scheduler does not retain settlements.
-      return (outcome ??= presentVisitExplore(
-        env,
-        ["private-visit-alignment-v1", teamId],
-        subject.siteIds,
-        query,
-        check,
-        async (side) => {
-          const rows = await readTeamVisitAggregates(env, side, plan, check);
-          const [row] = rows;
-          const id = side.measures[0]!.id;
-          const value = row?.measures[id];
-          if (
-            rows.length !== 1 ||
-            row?.key !== "[]" ||
-            Object.keys(row.dimensions).length !== 0 ||
-            typeof value !== "number" ||
-            !Number.isSafeInteger(value) ||
-            value < 0
-          )
-            throw new AnalyticsProviderDomainError({
-              kind: "data-unavailable",
-              retryable: false,
-            });
-          return rows;
-        },
-      ));
+    const read: ScopedAlignmentRead = () => {
+      guard();
+      // The physical permit belongs to the logical Request, not to an
+      // individual card's scheduler subscription or deadline.
+      return (outcome ??= (async () => {
+        const rows = await readTeamVisitAggregates(env, query, plan, guard);
+        const [row] = rows;
+        const value = row?.measures.views;
+        if (
+          rows.length !== 1 ||
+          row?.key !== "[]" ||
+          Object.keys(row.dimensions).length !== 0 ||
+          typeof value !== "number" ||
+          !Number.isSafeInteger(value) ||
+          value < 0
+        )
+          throw new AnalyticsProviderDomainError({
+            kind: "data-unavailable",
+            retryable: false,
+          });
+        return rows;
+      })());
     };
     pending.set(key, read);
     return read;
   }
-  const prepared = [prepare(sides[0]), prepare(sides[1])] as const;
+  const prepared = physical.map(({ side, query }) => prepare(side, query));
   budget.reserve(plannedFactStatements);
   for (const [key, read] of pending) admitted.set(key, read);
   return {
     queriesAdmitted: pending.size,
     plannedFactStatements,
-    read(index: 0 | 1, signal: AbortSignal) {
-      return prepared[index](signal);
+    read(index: 0 | 1, subscriber: EventExploreExecution) {
+      const side = sides[index];
+      const permit = prepared[index];
+      if (!side || !permit)
+        invalid("query", "unsupported_private_visit_alignment");
+      const check = () => {
+        guard();
+        guardEventExploreExecution(subscriber);
+      };
+      check();
+      const id = side.query.measures[0]!.id;
+      return presentVisitExplore(
+        env,
+        [
+          live.length === 1
+            ? "visit-explore-team-v1"
+            : "private-visit-alignment-v1",
+          teamId,
+        ],
+        side.subject.siteIds,
+        side.query,
+        check,
+        async () => {
+          const rows = await permit();
+          check();
+          return rows.map((row) => ({
+            ...row,
+            measures: { [id]: row.measures.views! },
+          }));
+        },
+      );
     },
   };
 }
