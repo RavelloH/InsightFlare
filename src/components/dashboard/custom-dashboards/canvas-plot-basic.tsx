@@ -187,8 +187,8 @@ function MetricPlot(props: CanvasPlotProps) {
         ? null
         : (prior - domain.min) / (domain.max - domain.min);
     const priorMark =
-      priorRatio !== null && priorRatio >= 0 && priorRatio <= 1
-        ? priorRatio
+      priorRatio !== null && Number.isFinite(priorRatio)
+        ? Math.min(1, Math.max(0, priorRatio))
         : null;
     const priorLabel =
       priorField && prior !== undefined

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
 
 import {
@@ -305,6 +305,117 @@ export interface ChartLegendItem {
   readonly pressed?: boolean;
 }
 
+const CHART_LEGEND_COLUMN_GAP = 16;
+const CHART_LEGEND_ITEM_GAP = 6;
+const CHART_LEGEND_SWATCH_WIDTH = 10;
+const CHART_LEGEND_MAX_LABEL_WIDTH = 192;
+
+interface ChartLegendLayout {
+  readonly signature: string;
+  readonly itemWidths: readonly number[];
+  readonly rowSizes: readonly number[];
+}
+
+/**
+ * Pack the measured legend entries with the smallest horizontal gap, then
+ * divide that minimum row count as evenly as the entry widths allow.
+ */
+function balancedLegendRows(
+  itemWidths: readonly number[],
+  availableWidth: number,
+) {
+  if (!itemWidths.length) return [];
+
+  let minimumRows = 1;
+  let packedWidth = 0;
+  let packedCount = 0;
+  for (const width of itemWidths) {
+    const nextWidth = packedCount
+      ? packedWidth + CHART_LEGEND_COLUMN_GAP + width
+      : width;
+    if (packedCount && nextWidth > availableWidth) {
+      minimumRows += 1;
+      packedWidth = width;
+      packedCount = 1;
+    } else {
+      packedWidth = nextWidth;
+      packedCount += 1;
+    }
+  }
+
+  const prefixWidths = [0];
+  for (const width of itemWidths) {
+    prefixWidths.push(prefixWidths[prefixWidths.length - 1]! + width);
+  }
+
+  for (
+    let rowCount = minimumRows;
+    rowCount <= itemWidths.length;
+    rowCount += 1
+  ) {
+    const memo = new Map<string, { score: number; sizes: number[] } | null>();
+    const idealSize = itemWidths.length / rowCount;
+    const findRows = (
+      start: number,
+      remainingRows: number,
+    ): { score: number; sizes: number[] } | null => {
+      if (remainingRows === 0) {
+        return start === itemWidths.length ? { score: 0, sizes: [] } : null;
+      }
+      const memoKey = `${start}:${remainingRows}`;
+      if (memo.has(memoKey)) return memo.get(memoKey)!;
+
+      const maxSize = itemWidths.length - start - remainingRows + 1;
+      let best: { score: number; sizes: number[] } | null = null;
+      for (let size = maxSize; size >= 1; size -= 1) {
+        const textWidth = prefixWidths[start + size]! - prefixWidths[start]!;
+        const rowWidth = textWidth + CHART_LEGEND_COLUMN_GAP * (size - 1);
+        if (rowWidth > availableWidth) continue;
+        const tail = findRows(start + size, remainingRows - 1);
+        if (!tail) continue;
+        const score = (size - idealSize) ** 2 + tail.score;
+        if (!best || score < best.score - 1e-9) {
+          best = { score, sizes: [size, ...tail.sizes] };
+        }
+      }
+      memo.set(memoKey, best);
+      return best;
+    };
+
+    const rows = findRows(0, rowCount);
+    if (rows) return rows.sizes;
+  }
+
+  return itemWidths.map(() => 1);
+}
+
+function legendEntryWidths(
+  labels: readonly string[],
+  swatchCount: number,
+  list: HTMLElement,
+) {
+  const style = window.getComputedStyle(list);
+  const fontSize = Number.parseFloat(style.fontSize) || 12;
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  if (context) {
+    context.font =
+      style.font || `${fontSize}px ${style.fontFamily || "sans-serif"}`;
+  }
+
+  return labels.map((label, index) => {
+    const measuredTextWidth = context
+      ? context.measureText(label).width
+      : label.length * fontSize * 0.6;
+    const textWidth = Math.min(CHART_LEGEND_MAX_LABEL_WIDTH, measuredTextWidth);
+    const swatchWidth =
+      index < swatchCount
+        ? CHART_LEGEND_SWATCH_WIDTH + CHART_LEGEND_ITEM_GAP
+        : 0;
+    return textWidth + swatchWidth;
+  });
+}
+
 /** The legend swatch alone: an 8x8 square or a 10px solid/dashed line. */
 export function ChartLegendSwatch({
   color,
@@ -354,50 +465,159 @@ export function ChartLegend({
   readonly more?: number;
   readonly onToggle?: (key: string) => void;
 }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const entryCount = items.length + Number(more > 0);
+  const signature =
+    JSON.stringify([
+      ...items.map((item) => [item.key, item.label]),
+      more > 0 ? `+${more}` : null,
+    ]) ?? "";
+  const [layout, setLayout] = useState<ChartLegendLayout | null>(null);
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const update = () => {
+      const availableWidth = Math.max(0, list.clientWidth - 16);
+      const labels = [
+        ...items.map((item) => item.label),
+        ...(more > 0 ? [`+${more}`] : []),
+      ];
+      const widths = legendEntryWidths(labels, items.length, list);
+      const next = {
+        signature,
+        itemWidths: widths,
+        rowSizes: balancedLegendRows(widths, availableWidth),
+      };
+      setLayout((current) => {
+        if (
+          current?.signature === next.signature &&
+          current.itemWidths.length === next.itemWidths.length &&
+          current.rowSizes.length === next.rowSizes.length &&
+          current.itemWidths.every(
+            (width, index) => width === next.itemWidths[index],
+          ) &&
+          current.rowSizes.every((size, index) => size === next.rowSizes[index])
+        ) {
+          return current;
+        }
+        return next;
+      });
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [items, more, signature]);
   if (!items.length) return null;
+  const layoutIsCurrent =
+    layout?.signature === signature &&
+    layout.itemWidths.length === entryCount &&
+    layout.rowSizes.reduce((sum, size) => sum + size, 0) === entryCount;
+  const rowSizes = layoutIsCurrent ? layout.rowSizes : [entryCount];
+  const itemWidths = layoutIsCurrent ? layout.itemWidths : null;
+  const entries = [
+    ...items.map((item) => ({ type: "item" as const, item })),
+    ...(more > 0 ? [{ type: "more" as const, count: more }] : []),
+  ];
+  let rowStart = 0;
+  const rows = rowSizes.map((size) => {
+    const row = {
+      start: rowStart,
+      entries: entries.slice(rowStart, rowStart + size),
+    };
+    rowStart += size;
+    return row;
+  });
   return (
-    <ul className="flex shrink-0 flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-2 text-xs text-muted-foreground">
-      {items.map((item) => {
-        const content = (
-          <>
-            <ChartLegendSwatch
-              color={item.color}
-              dashed={item.dashed}
-              line={item.line}
-            />
-            {item.content ? (
-              <span className="max-w-48 min-w-0">{item.content}</span>
-            ) : (
-              <HoverHint content={item.label} whenTruncated>
-                <span className="max-w-48 truncate">{item.label}</span>
-              </HoverHint>
-            )}
-          </>
-        );
-        return (
-          <li key={item.key} className="min-w-0">
-            {onToggle ? (
-              <button
-                type="button"
-                className={
-                  "inline-flex min-w-0 items-center gap-1.5" +
-                  (item.pressed === false ? " opacity-50" : "")
-                }
-                aria-pressed={item.pressed ?? true}
-                onClick={() => onToggle(item.key)}
+    <div
+      ref={listRef}
+      role="list"
+      className="flex w-full shrink-0 flex-col gap-y-1 px-2 pt-2 text-xs text-muted-foreground"
+    >
+      {rows.map((row, rowIndex) => (
+        <div
+          key={rowIndex}
+          role="presentation"
+          className={
+            layoutIsCurrent
+              ? "flex w-full gap-x-4"
+              : "flex w-full flex-wrap justify-center gap-x-4 gap-y-1"
+          }
+        >
+          {row.entries.map((entry, indexInRow) => {
+            const index = row.start + indexInRow;
+            const measuredWidth = itemWidths?.[index];
+            const itemStyle =
+              measuredWidth === undefined
+                ? undefined
+                : {
+                    flexBasis: `${measuredWidth}px`,
+                    flexGrow: 1,
+                    flexShrink: 1,
+                  };
+            if (entry.type === "more") {
+              return (
+                <div
+                  key="more"
+                  role="listitem"
+                  className="flex min-w-0 justify-center"
+                  style={itemStyle}
+                >
+                  +{entry.count}
+                </div>
+              );
+            }
+
+            const { item } = entry;
+            const content = (
+              <>
+                <ChartLegendSwatch
+                  color={item.color}
+                  dashed={item.dashed}
+                  line={item.line}
+                />
+                {item.content ? (
+                  <span className="max-w-48 min-w-0">{item.content}</span>
+                ) : (
+                  <HoverHint content={item.label} whenTruncated>
+                    <span className="max-w-48 min-w-0 truncate">
+                      {item.label}
+                    </span>
+                  </HoverHint>
+                )}
+              </>
+            );
+            return (
+              <div
+                key={item.key}
+                role="listitem"
+                className="flex min-w-0 justify-center"
+                style={itemStyle}
               >
-                {content}
-              </button>
-            ) : (
-              <span className="inline-flex min-w-0 items-center gap-1.5">
-                {content}
-              </span>
-            )}
-          </li>
-        );
-      })}
-      {more > 0 ? <li>+{more}</li> : null}
-    </ul>
+                {onToggle ? (
+                  <button
+                    type="button"
+                    className={
+                      "inline-flex w-full max-w-full min-w-0 items-center justify-center gap-1.5" +
+                      (item.pressed === false ? " opacity-50" : "")
+                    }
+                    aria-pressed={item.pressed ?? true}
+                    onClick={() => onToggle(item.key)}
+                  >
+                    {content}
+                  </button>
+                ) : (
+                  <span className="inline-flex max-w-full min-w-0 items-center justify-center gap-1.5">
+                    {content}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
   );
 }
 

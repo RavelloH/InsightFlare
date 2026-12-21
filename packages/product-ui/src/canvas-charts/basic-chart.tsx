@@ -496,6 +496,48 @@ export function CanvasMeterChart({
           aria-label={valueLabel}
           className="mt-auto flex w-full shrink-0 flex-col gap-1.5"
         >
+          {priorLegendLabel || outOfRange ? (
+            <div className="flex min-w-0 items-center justify-between gap-2 text-[0.6875rem] leading-4 text-muted-foreground">
+              {priorLegendLabel ? (
+                <HoverHint content={priorLegendLabel} whenTruncated>
+                  <span className="min-w-0 truncate">{priorLegendLabel}</span>
+                </HoverHint>
+              ) : null}
+              {outOfRange ? (
+                <span className="shrink-0">
+                  {min} – {max}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          {priorMark !== null ? (
+            <ChartContainer className="aspect-auto h-1 min-h-0 w-full min-w-0">
+              <BarChart
+                data={[{ key: "previous", actual: priorMark * 100 }]}
+                layout="vertical"
+                margin={{ top: 0, right: 0, bottom: 0, left: 0 }}
+                barCategoryGap={0}
+              >
+                <XAxis type="number" domain={[0, 100]} hide />
+                <YAxis type="category" dataKey="key" hide />
+                <Bar
+                  data-canvas-reference
+                  dataKey="actual"
+                  fill={priorColor}
+                  fillOpacity={0.8}
+                  barSize={4}
+                  background={{
+                    fill: "var(--muted)",
+                    y: 0,
+                    height: 4,
+                    stroke: "var(--border)",
+                    strokeOpacity: 0.5,
+                  }}
+                  isAnimationActive={false}
+                />
+              </BarChart>
+            </ChartContainer>
+          ) : null}
           <ChartContainer className="aspect-auto h-6 min-h-0 w-full min-w-0">
             <BarChart
               data={[
@@ -539,7 +581,10 @@ export function CanvasMeterChart({
                         ];
                   })
                 : null}
-              {targetRatio != null && targetRatio >= 0 && targetRatio <= 1 ? (
+              {kind !== "progress" &&
+              targetRatio != null &&
+              targetRatio >= 0 &&
+              targetRatio <= 1 ? (
                 <ReferenceLine
                   x={targetRatio * 100}
                   stroke="var(--foreground)"
@@ -549,41 +594,8 @@ export function CanvasMeterChart({
               ) : null}
             </BarChart>
           </ChartContainer>
-          {priorMark !== null ? (
-            <ChartContainer className="aspect-auto h-1 min-h-0 w-full min-w-0">
-              <BarChart
-                data={[{ key: "previous", actual: priorMark * 100 }]}
-                layout="vertical"
-                margin={{ top: 0, right: 0, bottom: 0, left: 0 }}
-                barCategoryGap={0}
-              >
-                <XAxis type="number" domain={[0, 100]} hide />
-                <YAxis type="category" dataKey="key" hide />
-                <Bar
-                  data-canvas-reference
-                  dataKey="actual"
-                  fill={priorColor}
-                  fillOpacity={0.8}
-                  barSize={4}
-                  background={{
-                    fill: "var(--muted)",
-                    y: 0,
-                    height: 4,
-                    stroke: "var(--border)",
-                    strokeOpacity: 0.5,
-                  }}
-                  isAnimationActive={false}
-                />
-              </BarChart>
-            </ChartContainer>
-          ) : null}
         </div>
       </HoverHint>
-      {outOfRange && (
-        <span className="text-xs text-muted-foreground">
-          {min} – {max}
-        </span>
-      )}
     </div>
   );
 }
