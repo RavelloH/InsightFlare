@@ -1,7 +1,8 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { showcaseCardCases } from "@/components/dashboard/custom-dashboards/__tests__/canvas-showcase-cases";
+import * as canvasRuntime from "@/lib/analytics/canvas-transforms";
 import type { DatasetColumn } from "@/lib/analytics/dataset";
 import {
   applyPrivateCanvasVisitProject,
@@ -10,7 +11,10 @@ import {
   privateCanvasPreviewCardSchema,
   privateCanvasVisitProjectState,
 } from "@/lib/custom-dashboards/contract/config-v2";
-import { inferCanvasCardSchema } from "@/lib/custom-dashboards/query/canvas-card-schema";
+import {
+  compileScopedVisitAlignment,
+  inferCanvasCardSchema,
+} from "@/lib/custom-dashboards/query/canvas-card-schema";
 import { readDemoCanvasCardData } from "@/lib/demo/runtime/canvas-card-data";
 
 const NOW = Date.parse("2026-12-16T16:00:00Z");
@@ -25,7 +29,226 @@ const shape = (column: DatasetColumn) => ({
   dimensionIdentity: column.dimensionIdentity ?? null,
 });
 
+const reportWindow = { fromMs: NOW - 3_600_000, toMs: NOW, timeZone: "UTC" };
+
+function scopedAlignmentCard() {
+  const team = buildPrivateCanvasVisitCard("scoped", "Separate totals", {
+    type: "team",
+    teamId: "tenant",
+  });
+  const subset = buildPrivateCanvasVisitCard("chosen", "", {
+    type: "sites",
+    siteIds: ["s1", "s2"],
+  });
+  if (!team || !subset) throw new Error("Expected two allowed Views shapes");
+  return privateCanvasPreviewCardSchema.parse({
+    ...team,
+    queries: [team.queries[0], { ...subset.queries[0], id: "chosen-views" }],
+    transforms: [
+      {
+        id: "named-team",
+        kind: "project",
+        inputs: ["visit-views"],
+        params: {
+          fields: [{ fieldId: "views", as: "team-views", label: "Team Views" }],
+        },
+      },
+      {
+        id: "aligned",
+        kind: "align",
+        inputs: ["named-team", "chosen-views"],
+        params: {
+          mode: "inner",
+          broadcast: "right",
+          keys: [],
+          matchAbsent: "never",
+          rightFields: [{ fieldId: "views", as: "chosen-views" }],
+        },
+      },
+    ],
+    visualization: {
+      mode: "preset",
+      presetId: "metric-list",
+      presetVersion: 1,
+      bindings: {
+        values: [
+          { datasetId: "aligned", fieldId: "team-views" },
+          { datasetId: "aligned", fieldId: "chosen-views" },
+        ],
+      },
+    },
+  });
+}
+
 describe("static card schema", () => {
+  it("compiles two scoped totals through Project and scalar Align without running the row evaluator", () => {
+    const runtime = vi
+      .spyOn(canvasRuntime, "executeCanvasTransforms")
+      .mockImplementation(() => {
+        throw new Error("The static compiler may not materialize sample rows");
+      });
+    try {
+      const card = scopedAlignmentCard();
+      const compiled = compileScopedVisitAlignment(card, reportWindow);
+      if (!compiled.ok) throw new Error(JSON.stringify(compiled.issue));
+      const { plan } = compiled;
+      expect(plan.card).toEqual(card);
+      expect(plan.window).toEqual(reportWindow);
+      expect(plan.card.queries.map(({ source }) => source)).toEqual([
+        { type: "team", teamId: "tenant" },
+        { type: "sites", siteIds: ["s1", "s2"] },
+      ]);
+      expect(plan.roots).toEqual([
+        { datasetId: "aligned", fieldId: "team-views" },
+        { datasetId: "aligned", fieldId: "chosen-views" },
+      ]);
+      const originalColumn = plan.columns.get("visit-views")?.[0];
+      expect(originalColumn).toMatchObject({
+        id: "views",
+        type: "integer",
+        role: "measure",
+        aggregation: "views",
+        nullable: false,
+      });
+      expect(plan.columns.get("aligned")).toEqual([
+        { ...originalColumn, id: "team-views", label: "Team Views" },
+        { ...originalColumn, id: "chosen-views" },
+      ]);
+      expect(runtime).not.toHaveBeenCalled();
+    } finally {
+      runtime.mockRestore();
+    }
+  });
+
+  it("locates missing fields and duplicate outputs before any row evaluation for scoped Align", () => {
+    const runtime = vi
+      .spyOn(canvasRuntime, "executeCanvasTransforms")
+      .mockImplementation(() => {
+        throw new Error("An invalid shape must not be executed");
+      });
+    try {
+      const card = scopedAlignmentCard();
+      const [project, align] = card.transforms;
+      if (project?.kind !== "project" || align?.kind !== "align")
+        throw new Error("Expected Project and Align");
+      const cases = [
+        {
+          transforms: [
+            { ...project, params: { fields: [{ fieldId: "absent" }] } },
+            align,
+          ],
+          code: "unknown_field",
+          path: ["transforms", 0, "params", "fields", 0, "fieldId"],
+        },
+        {
+          transforms: [
+            project,
+            {
+              ...align,
+              params: {
+                ...align.params,
+                rightFields: [{ fieldId: "absent", as: "chosen-views" }],
+              },
+            },
+          ],
+          code: "unknown_field",
+          path: ["transforms", 1, "params", "rightFields", 0, "fieldId"],
+        },
+        {
+          transforms: [
+            project,
+            {
+              ...align,
+              params: {
+                ...align.params,
+                rightFields: [{ fieldId: "views", as: "team-views" }],
+              },
+            },
+          ],
+          code: "duplicate_field",
+          path: ["transforms", 1, "params", "rightFields"],
+        },
+      ] as const;
+      for (const item of cases) {
+        const candidate = privateCanvasPreviewCardSchema.parse({
+          ...card,
+          transforms: item.transforms,
+        });
+        expect(
+          compileScopedVisitAlignment(candidate, reportWindow),
+        ).toMatchObject({
+          ok: false,
+          issue: { code: item.code, path: item.path },
+        });
+      }
+      expect(runtime).not.toHaveBeenCalled();
+    } finally {
+      runtime.mockRestore();
+    }
+  });
+
+  it("does not admit independent comparison, mixed windows or a single-root card into scoped Align", () => {
+    const card = scopedAlignmentCard();
+    const [team, chosen] = card.queries;
+    const changed = privateCanvasPreviewCardSchema.parse({
+      ...card,
+      queries: [
+        team,
+        { ...chosen, context: { ...chosen?.context, comparison: "previous" } },
+      ],
+    });
+    expect(compileScopedVisitAlignment(changed, reportWindow)).toMatchObject({
+      ok: false,
+      issue: { code: "unsupported_shape", path: ["queries", 1] },
+    });
+    const override = privateCanvasPreviewCardSchema.parse({
+      ...card,
+      queries: [
+        team,
+        { ...chosen, context: { ...chosen?.context, range: { preset: "7d" } } },
+      ],
+    });
+    expect(compileScopedVisitAlignment(override, reportWindow)).toMatchObject({
+      ok: false,
+      issue: { code: "unsupported_shape", path: ["queries", 1] },
+    });
+    const tooManySites = privateCanvasPreviewCardSchema.parse({
+      ...card,
+      queries: [team, chosen].map((query, index) => ({
+        ...query,
+        source: {
+          type: "sites",
+          siteIds: Array.from({ length: 30 }, (_, site) => index + "-" + site),
+        },
+      })),
+    });
+    expect(
+      compileScopedVisitAlignment(tooManySites, reportWindow),
+    ).toMatchObject({
+      ok: false,
+      issue: { code: "budget", path: ["queries"] },
+    });
+    expect(
+      compileScopedVisitAlignment(card, { ...reportWindow, fromMs: NOW }),
+    ).toMatchObject({
+      ok: false,
+      issue: { path: ["timeRange"] },
+    });
+    const single = buildPrivateCanvasVisitCard("unchanged", "", {
+      type: "team",
+      teamId: "tenant",
+    });
+    if (!single) throw new Error("Expected the ordinary single-root card");
+    expect(compileScopedVisitAlignment(single, reportWindow)).toMatchObject({
+      ok: false,
+      issue: { path: ["queries"] },
+    });
+    expect(inferCanvasCardSchema(single).get("visit-views")).toMatchObject({
+      status: "known",
+      kind: "table",
+    });
+  });
+
   it("infers a transparent named scoped Views Project without widening the Visitors shape", () => {
     const source = { type: "sites", siteIds: ["a", "b"] } as const;
     const card = buildPrivateCanvasVisitCard("card", "", {

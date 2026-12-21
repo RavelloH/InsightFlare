@@ -104,9 +104,9 @@ export function canvasTable(
 }
 
 export function getCanvasColumn(
-  table: DatasetTable,
+  table: Pick<DatasetTable, "columns">,
   id: string,
-  meter: CanvasTransformMeter,
+  meter: Pick<CanvasTransformMeter, "path">,
 ): DatasetColumn {
   return (
     table.columns.find((c) => c.id === id) ??
@@ -133,7 +133,7 @@ export function assertCanvasNumericColumn(
 
 export function uniqueCanvasColumns(
   columns: readonly DatasetColumn[],
-  meter: CanvasTransformMeter,
+  meter: Pick<CanvasTransformMeter, "path">,
 ): void {
   if (new Set(columns.map((c) => c.id)).size !== columns.length) {
     failCanvasTransform(

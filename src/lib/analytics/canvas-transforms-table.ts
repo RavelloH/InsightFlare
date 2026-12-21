@@ -518,20 +518,49 @@ export function castCanonicalRows(
   );
 }
 
-export function projectCanvasRows(
+type CanvasColumns = Pick<DatasetTable, "columns">;
+type CanvasColumnPath = Pick<CanvasTransformMeter, "path">;
+
+function columnPath(
+  location: CanvasColumnPath,
+  precise: boolean,
+  suffix: readonly (number | string)[],
+): CanvasColumnPath {
+  return precise ? { path: [...location.path, ...suffix] } : location;
+}
+
+/** Pure column contract, shared by the static compiler and the row evaluator. */
+export function projectCanvasColumns(
   node: Operation<"project">,
-  input: DatasetTable,
-  meter: CanvasTransformMeter,
-): DatasetTable {
-  const columns = node.params.fields.map((field) => {
-    const source = getCanvasColumn(input, field.fieldId, meter);
+  input: CanvasColumns,
+  location: CanvasColumnPath,
+  precise = false,
+): DatasetColumn[] {
+  const columns = node.params.fields.map((field, index) => {
+    const source = getCanvasColumn(
+      input,
+      field.fieldId,
+      columnPath(location, precise, ["params", "fields", index, "fieldId"]),
+    );
     return {
       ...source,
       id: field.as ?? field.fieldId,
       label: field.label ?? source.label,
     };
   });
-  uniqueCanvasColumns(columns, meter);
+  uniqueCanvasColumns(
+    columns,
+    columnPath(location, precise, ["params", "fields"]),
+  );
+  return columns;
+}
+
+export function projectCanvasRows(
+  node: Operation<"project">,
+  input: DatasetTable,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  const columns = projectCanvasColumns(node, input, meter);
   meter.reserve(input.rows.length, columns.length);
   const rows = input.rows.map((row) => ({
     key: row.key,
@@ -617,6 +646,40 @@ export function filterCanvasRows(
   return deriveCanvasTable(node.id, input, input.columns, rows);
 }
 
+/** Projection only; key checks and actual scalar cardinality stay at runtime. */
+export function alignCanvasColumns(
+  node: Operation<"align">,
+  left: CanvasColumns,
+  right: CanvasColumns,
+  location: CanvasColumnPath,
+  precise = false,
+) {
+  const rightFields =
+    node.params.rightFields ??
+    right.columns.map((col) => ({ fieldId: col.id, as: col.id }));
+  const columns = [
+    ...left.columns,
+    ...rightFields.map((field, index) => ({
+      ...getCanvasColumn(
+        right,
+        field.fieldId,
+        columnPath(location, precise, [
+          "params",
+          "rightFields",
+          index,
+          "fieldId",
+        ]),
+      ),
+      id: field.as,
+    })),
+  ];
+  uniqueCanvasColumns(
+    columns,
+    columnPath(location, precise, ["params", "rightFields"]),
+  );
+  return { columns, rightFields };
+}
+
 export function alignCanvasTables(
   node: Operation<"align">,
   left: DatasetTable,
@@ -624,17 +687,7 @@ export function alignCanvasTables(
   meter: CanvasTransformMeter,
 ): DatasetTable {
   const p = node.params;
-  const rightFields =
-    p.rightFields ??
-    right.columns.map((col) => ({ fieldId: col.id, as: col.id }));
-  const columns = [
-    ...left.columns,
-    ...rightFields.map((field) => ({
-      ...getCanvasColumn(right, field.fieldId, meter),
-      id: field.as,
-    })),
-  ];
-  uniqueCanvasColumns(columns, meter);
+  const { columns, rightFields } = alignCanvasColumns(node, left, right, meter);
   const keyIds = {
     left: p.keys.map((pair) => pair.left),
     right: p.keys.map((pair) => pair.right),

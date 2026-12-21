@@ -6,27 +6,40 @@ import {
   type CanvasDemandTransform,
   isCanvasDemandTransform,
 } from "@/lib/analytics/canvas-transforms-schema";
-import type { CanvasTransformIssue } from "@/lib/analytics/canvas-transforms-support";
-import { isCanvasPivotGeneratedFieldId } from "@/lib/analytics/canvas-transforms-table";
+import {
+  CanvasTransformFailure,
+  type CanvasTransformIssue,
+  failCanvasTransform,
+} from "@/lib/analytics/canvas-transforms-support";
+import {
+  alignCanvasColumns,
+  isCanvasPivotGeneratedFieldId,
+  projectCanvasColumns,
+} from "@/lib/analytics/canvas-transforms-table";
 import {
   type ColumnRef,
   columnRefSchema,
   type DatasetColumn,
   type DatasetMetadata,
   type DatasetTable,
+  type DatasetWindow,
 } from "@/lib/analytics/dataset";
+import { DASHBOARD_LIMITS } from "@/lib/custom-dashboards/contract/config";
 import {
   type DashboardCardV2,
   dashboardCardV2Schema,
   type DashboardQueryV2,
   type PrivateCanvasPreviewCard,
+  privateCanvasPreviewCardSchema,
   type PrivateCanvasQuery,
+  samePrivateCanvasSource,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { ResolvedVisualField } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
   eventExploreColumns,
   visitExploreColumns,
 } from "@/lib/edge/analytics/contract/event-explore-presentation";
+import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
 import { normalizeExploreEventTarget } from "@/lib/edge/analytics/contract/operations/explore";
 
 import { canvasExploreColumns } from "./canvas-explore-dataset";
@@ -115,6 +128,230 @@ function queryColumns(query: PrivateCanvasQuery): {
     columns,
     ...(query.shape === "matrix" ? { grain: "day-of-week/hour" } : {}),
   };
+}
+
+type ScopedVisitAlignmentPlan = {
+  readonly card: PrivateCanvasPreviewCard;
+  readonly window: DatasetWindow;
+  readonly columns: ReadonlyMap<string, readonly DatasetColumn[]>;
+  readonly roots: readonly [ColumnRef, ColumnRef];
+};
+
+/** Closed, shape-only plan for two scoped Visits totals. No authority, facts,
+ * read budget or proof of runtime cardinality is obtained from this result.
+ * Both leaves inherit the one already-resolved report window. */
+export function compileScopedVisitAlignment(
+  candidate: PrivateCanvasPreviewCard,
+  window: DatasetWindow,
+):
+  | { ok: true; plan: ScopedVisitAlignmentPlan }
+  | { ok: false; issue: CanvasTransformIssue } {
+  try {
+    if (
+      !Number.isSafeInteger(window.fromMs) ||
+      !Number.isSafeInteger(window.toMs) ||
+      new Date(window.fromMs).getTime() !== window.fromMs ||
+      new Date(window.toMs).getTime() !== window.toMs ||
+      window.fromMs >= window.toMs ||
+      !isReportingTimeZone(window.timeZone)
+    )
+      failCanvasTransform(
+        "unsupported_shape",
+        ["timeRange"],
+        "Expected one valid report window",
+      );
+    const parsed = privateCanvasPreviewCardSchema.safeParse(candidate);
+    if (!parsed.success)
+      failCanvasTransform(
+        "invalid_transform",
+        parsed.error.issues[0]?.path.map(String) ?? [],
+        "Invalid stored card graph",
+      );
+    const card = parsed.data;
+    const [firstQuery, secondQuery] = card.queries;
+    if (card.queries.length !== 2 || !firstQuery || !secondQuery)
+      failCanvasTransform(
+        "unsupported_shape",
+        ["queries"],
+        "Expected exactly two scoped Visits queries",
+      );
+    if (
+      samePrivateCanvasSource(firstQuery.source, secondQuery.source) ||
+      (firstQuery.source.type === "team" && secondQuery.source.type === "team")
+    )
+      failCanvasTransform(
+        "unsupported_shape",
+        ["queries", 1, "source"],
+        "Use two different selections within one team",
+      );
+    const knownSites = new Set(
+      card.queries.flatMap(({ source }) =>
+        source.type === "sites" ? source.siteIds : [],
+      ),
+    );
+    if (knownSites.size > DASHBOARD_LIMITS.sitesPerSource)
+      failCanvasTransform(
+        "budget",
+        ["queries"],
+        "Explicit sources exceed the combined site limit",
+      );
+    const columns = new Map<string, readonly DatasetColumn[]>();
+    const lineage = new Map<string, string>();
+    const projectedLeaves = new Set<string>();
+    let firstMetric: DatasetColumn | undefined;
+    for (const [index, query] of card.queries.entries()) {
+      if (
+        query.kind !== "explore" ||
+        query.source.type === "site" ||
+        query.definition.source !== "visit"
+      )
+        failCanvasTransform(
+          "unsupported_shape",
+          ["queries", index],
+          "Expected scoped Visit.views",
+        );
+      const { definition, context } = query;
+      const [measure] = definition.measures;
+      if (
+        definition.measures.length !== 1 ||
+        measure?.operation !== "metric" ||
+        measure.metric !== "views" ||
+        definition.dimensions.length !== 0 ||
+        definition.statistics?.length ||
+        definition.interval ||
+        definition.sort ||
+        context.filterMode !== "independent" ||
+        context.filterDsl ||
+        context.operandFilterDsl ||
+        context.scopePreference !== "auto" ||
+        context.range ||
+        context.comparison !== "never"
+      )
+        failCanvasTransform(
+          "unsupported_shape",
+          ["queries", index],
+          "Expected one unfiltered current Views scalar using the dashboard window",
+        );
+      const { columns: fields } = queryColumns(query);
+      const [field] = fields;
+      if (
+        fields.length !== 1 ||
+        !field ||
+        field.role !== "measure" ||
+        field.type !== "integer" ||
+        field.aggregation !== "views" ||
+        field.nullable ||
+        (firstMetric && firstMetric.unit !== field.unit)
+      )
+        failCanvasTransform(
+          "unsupported_shape",
+          ["queries", index, "definition", "measures"],
+          "Incompatible Views columns",
+        );
+      firstMetric ??= field;
+      columns.set(query.id, fields);
+      lineage.set(query.id, query.id);
+    }
+
+    const align = card.transforms.at(-1);
+    if (!align || align.kind !== "align" || card.transforms.length > 3)
+      failCanvasTransform(
+        "unsupported_shape",
+        ["transforms"],
+        "Expected optional Projects followed by one scalar Align",
+      );
+    for (const [index, node] of card.transforms.slice(0, -1).entries()) {
+      const [input] = node.inputs;
+      const path = ["transforms", index] as const;
+      const fields = input ? columns.get(input) : undefined;
+      if (
+        node.kind !== "project" ||
+        !input ||
+        !fields ||
+        lineage.get(input) !== input ||
+        projectedLeaves.has(input) ||
+        node.params.fields.length !== 1 ||
+        !align.inputs.includes(node.id)
+      )
+        failCanvasTransform(
+          "unsupported_shape",
+          path,
+          "Expected one named field from each original query",
+        );
+      columns.set(
+        node.id,
+        projectCanvasColumns(node, { columns: fields }, { path }, true),
+      );
+      lineage.set(node.id, input);
+      projectedLeaves.add(input);
+    }
+    const [left, right] = align.inputs;
+    const leftColumns = left ? columns.get(left) : undefined;
+    const rightColumns = right ? columns.get(right) : undefined;
+    const alignPath = ["transforms", card.transforms.length - 1] as const;
+    if (
+      !left ||
+      !right ||
+      !leftColumns ||
+      !rightColumns ||
+      lineage.get(left) === lineage.get(right) ||
+      align.params.broadcast !== "right" ||
+      align.params.mode !== "inner" ||
+      align.params.matchAbsent !== "never" ||
+      align.params.keys.length ||
+      align.params.rightFields?.length !== 1
+    )
+      failCanvasTransform(
+        "unsupported_shape",
+        [...alignPath, "params"],
+        "Use one explicit right scalar field and two different inputs",
+      );
+    const output = alignCanvasColumns(
+      align,
+      { columns: leftColumns },
+      { columns: rightColumns },
+      { path: alignPath },
+      true,
+    ).columns;
+    const visual = card.visualization;
+    const roots = visual.mode === "preset" ? visual.bindings.values : undefined;
+    const [first, second] = roots ?? [];
+    if (
+      visual.mode !== "preset" ||
+      visual.presetId !== "metric-list" ||
+      visual.overrides.length ||
+      Object.keys(visual.bindings).length !== 1 ||
+      roots?.length !== 2 ||
+      !first ||
+      !second ||
+      first.fieldId === second.fieldId
+    )
+      failCanvasTransform(
+        "unsupported_shape",
+        ["visualization", "bindings"],
+        "Display both aligned Views values separately",
+      );
+    for (const [index, ref] of [first, second].entries()) {
+      if (
+        ref.datasetId !== align.id ||
+        !output.some(({ id }) => id === ref.fieldId)
+      )
+        failCanvasTransform(
+          "unknown_field",
+          ["visualization", "bindings", "values", index],
+          "Unknown aligned Views field",
+        );
+    }
+    columns.set(align.id, output);
+    return {
+      ok: true,
+      plan: { card, window: { ...window }, columns, roots: [first, second] },
+    };
+  } catch (error) {
+    if (error instanceof CanvasTransformFailure)
+      return { ok: false, issue: error.issue };
+    throw error;
+  }
 }
 
 export interface CanvasDemandPlan {
