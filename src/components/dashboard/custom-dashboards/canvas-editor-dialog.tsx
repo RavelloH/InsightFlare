@@ -586,7 +586,9 @@ function ScopedProjectEditor({
                     ...card,
                     transforms,
                     visualization:
-                      !transforms.length && base?.queryId
+                      !transforms.length &&
+                      base?.queryId &&
+                      card.visualization.mode === "preset"
                         ? {
                             ...card.visualization,
                             bindings: {

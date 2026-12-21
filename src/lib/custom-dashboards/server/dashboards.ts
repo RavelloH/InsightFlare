@@ -1347,7 +1347,8 @@ async function editPrivateCanvasVisitProject(
       currentRevision: row.revision,
     });
   const card = applyPrivateCanvasVisitProject(before, project);
-  if (!card) return fail(request, 422, "invalid_dashboard");
+  if (!card || card.visualization.mode !== "preset")
+    return fail(request, 422, "invalid_dashboard");
   if (preview?.success) {
     const input = canvasSelectionReadInput(
       session,
@@ -1370,7 +1371,7 @@ async function editPrivateCanvasVisitProject(
   )
     return fail(request, 400, "invalid_dashboard");
 
-  // Preserve the unnormalized old document byte-for-value outside this
+  // Preserve the unnormalized document values outside this
   // card's transform and its single metric binding.
   const raw: unknown = JSON.parse(row.configJson);
   if (
