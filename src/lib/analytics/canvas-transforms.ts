@@ -141,6 +141,73 @@ function formulaIssue(
     issues.push(issue);
 }
 
+/** Resolve a named expression and its field without executing a sample row.
+ * Decimal representation can still depend on the actual runtime values. */
+export function planNamedCanvasFormulaOutput(
+  columns: readonly DatasetColumn[],
+  output: FormulaNode["params"]["outputs"][number],
+  index: number,
+  path: CanvasTransformIssue["path"],
+) {
+  if (columns.some((column) => column.id === output.fieldId)) {
+    failCanvasTransform(
+      "duplicate_field",
+      [...path, "params", "outputs", index, "fieldId"],
+      "Formula output would overwrite an existing field",
+    );
+  }
+  const available = new Map(columns.map((column) => [column.id, column]));
+  const definition = Object.fromEntries(
+    output.variables.map(({ name, ref }) => {
+      const column = available.get(ref.fieldId);
+      if (!column)
+        return failCanvasTransform(
+          "unknown_field",
+          [...path, "params", "outputs", index],
+          "Unknown formula operand field",
+        );
+      return [name, column];
+    }),
+  );
+  const compiled = compileCanvasFormula(output.expression, definition);
+  if (!compiled.ok) {
+    return failCanvasTransform(
+      "invalid_formula",
+      [...path, "params", "outputs", index, "expression"],
+      compiled.issue.code + " at character " + compiled.issue.offset,
+    );
+  }
+  const { program } = compiled;
+  const used = output.variables.filter(({ name }) =>
+    program.variables.includes(name),
+  );
+  const column = (hasExact: boolean): DatasetColumn => ({
+    id: output.fieldId,
+    label: output.label ?? output.fieldId,
+    role: "measure",
+    type:
+      program.type.kind === "number"
+        ? program.type.unit.dimension === "instant"
+          ? "instant"
+          : hasExact
+            ? "decimal"
+            : "number"
+        : program.type.kind === "absent"
+          ? "number"
+          : program.type.kind,
+    unit:
+      program.type.kind === "number" && program.type.unit.id !== "unitless"
+        ? program.type.unit.id
+        : null,
+    nullable: true,
+    aggregation: "formula",
+    additivity: "non-additive",
+    semanticType:
+      program.type.kind === "number" ? program.type.unit.dimension : null,
+  });
+  return { program, used, column };
+}
+
 function namedFormula(
   node: FormulaNode,
   input: DatasetTable,
@@ -157,37 +224,11 @@ function namedFormula(
   const totals = input.totals ? { ...input.totals } : undefined;
   let precisionDiagnostic = false;
   for (const [index, output] of node.params.outputs.entries()) {
-    if (columns.some((column) => column.id === output.fieldId)) {
-      failCanvasTransform(
-        "duplicate_field",
-        [...meter.path, "params", "outputs", index, "fieldId"],
-        "Formula output would overwrite an existing field",
-      );
-    }
-    const available = new Map(columns.map((column) => [column.id, column]));
-    const definition = Object.fromEntries(
-      output.variables.map(({ name, ref }) => {
-        const column = available.get(ref.fieldId);
-        if (!column)
-          return failCanvasTransform(
-            "unknown_field",
-            [...meter.path, "params", "outputs", index],
-            "Unknown formula operand field",
-          );
-        return [name, column];
-      }),
-    );
-    const compiled = compileCanvasFormula(output.expression, definition);
-    if (!compiled.ok) {
-      return failCanvasTransform(
-        "invalid_formula",
-        [...meter.path, "params", "outputs", index, "expression"],
-        compiled.issue.code + " at character " + compiled.issue.offset,
-      );
-    }
-    const { program } = compiled;
-    const used = output.variables.filter(({ name }) =>
-      program.variables.includes(name),
+    const { program, used, column } = planNamedCanvasFormulaOutput(
+      columns,
+      output,
+      index,
+      meter.path,
     );
     let hasExact = false;
     function evaluate(values: Readonly<Record<string, DatasetValue>>) {
@@ -236,31 +277,7 @@ function namedFormula(
         enumerable: true,
       });
     }
-    const field: DatasetColumn = {
-      id: output.fieldId,
-      label: output.label ?? output.fieldId,
-      role: "measure",
-      type:
-        program.type.kind === "number"
-          ? program.type.unit.dimension === "instant"
-            ? "instant"
-            : hasExact
-              ? "decimal"
-              : "number"
-          : program.type.kind === "absent"
-            ? "number"
-            : program.type.kind,
-      unit:
-        program.type.kind === "number" && program.type.unit.id !== "unitless"
-          ? program.type.unit.id
-          : null,
-      nullable: true,
-      aggregation: "formula",
-      additivity: "non-additive",
-      semanticType:
-        program.type.kind === "number" ? program.type.unit.dimension : null,
-    };
-    columns.push(field);
+    columns.push(column(hasExact));
   }
   const table = deriveCanvasTable(node.id, input, columns, rows, { totals });
   return precisionDiagnostic

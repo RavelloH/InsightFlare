@@ -533,13 +533,34 @@ export async function readPrivateCanvasVisitAlignmentProof(
       output.rows[0]?.key.length
     )
       return { ok: false, code: "data-unavailable" } as const;
+    const published = [...transformed.datasets.values()];
+    if (plan.roots.length === 1) {
+      const cell = output.rows[0]?.values[plan.roots[0].fieldId];
+      if (
+        transformed.issues.length ||
+        output.metadata.completeness !== "complete" ||
+        output.metadata.precision !== "exact" ||
+        cell?.kind !== "value" ||
+        typeof cell.value !== "number" ||
+        !Number.isSafeInteger(cell.value)
+      )
+        return { ok: false, code: "data-unavailable" } as const;
+      // A displayed difference is one signed scalar, not a population total.
+      published[published.indexOf(output)] = {
+        kind: output.kind,
+        id: output.id,
+        metadata: output.metadata,
+        columns: output.columns,
+        rows: output.rows,
+      };
+    }
     return {
       ok: true,
       window: plan.window,
       roots: plan.roots,
       queriesExecuted: 2,
       plannedFactStatements: pair.plannedFactStatements,
-      datasets: [...transformed.datasets.values()],
+      datasets: published,
     } as const;
   } catch (error) {
     if (request.signal.aborted)

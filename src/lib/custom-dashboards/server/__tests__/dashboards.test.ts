@@ -3160,6 +3160,121 @@ describe("dashboard resource API", () => {
     });
     expect(facts()).toHaveLength(4);
 
+    function differenceConfig(
+      config: typeof saved,
+      a = "team-views",
+      b = "subset-views",
+      expression = "a - b",
+    ) {
+      return privateScopedDashboardConfigSchema.parse({
+        ...config,
+        cards: config.cards.map((card) =>
+          card.id !== chart.id
+            ? card
+            : {
+                ...card,
+                transforms: [
+                  ...card.transforms,
+                  {
+                    id: "difference",
+                    kind: "formula",
+                    inputs: ["aligned"],
+                    params: {
+                      dialect: "expr-v1",
+                      outputs: [
+                        {
+                          fieldId: "views-difference",
+                          label: "Difference in views",
+                          expression,
+                          variables: [
+                            {
+                              name: "a",
+                              ref: { datasetId: "aligned", fieldId: a },
+                            },
+                            {
+                              name: "b",
+                              ref: { datasetId: "aligned", fieldId: b },
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                ],
+                visualization: {
+                  mode: "preset",
+                  presetId: "metric",
+                  presetVersion: 1,
+                  bindings: {
+                    value: [
+                      { datasetId: "difference", fieldId: "views-difference" },
+                    ],
+                  },
+                },
+              },
+        ),
+      });
+    }
+    for (const [config, delta] of [
+      [differenceConfig(saved), 4],
+      [differenceConfig(saved, "subset-views", "team-views"), -4],
+      [differenceConfig(configForSubset(fresh)), 9],
+    ] as const) {
+      trace.preparedSql.length = 0;
+      const calculated = await read(config);
+      if (!calculated.ok) throw new Error(JSON.stringify(calculated));
+      expect(calculated).toMatchObject({
+        roots: [{ datasetId: "difference", fieldId: "views-difference" }],
+        queriesExecuted: 2,
+        plannedFactStatements: 4,
+        window: { fromMs: from, toMs: to, timeZone: "America/New_York" },
+      });
+      const terminal = calculated.datasets.find(
+        ({ id }) => id === "difference",
+      );
+      expect(terminal).toMatchObject({
+        metadata: {
+          completeness: "complete",
+          precision: "exact",
+          provenance: "derived",
+        },
+        rows: [
+          { key: [], values: { "views-difference": datasetValue(delta) } },
+        ],
+        columns: expect.arrayContaining([
+          expect.objectContaining({
+            id: "views-difference",
+            aggregation: "formula",
+            unit: null,
+            type: "number",
+            additivity: "non-additive",
+          }),
+        ]),
+      });
+      expect(terminal).not.toHaveProperty("totals");
+      expect(terminal?.metadata).not.toHaveProperty("analysis");
+      expect(terminal?.metadata).not.toHaveProperty("totalBasis");
+      expect(terminal?.metadata).not.toHaveProperty("additivePartitionFields");
+      expect(facts()).toHaveLength(4);
+    }
+    trace.preparedSql.length = 0;
+    await expect(
+      read(differenceConfig(saved, "absent")),
+    ).resolves.toMatchObject({
+      ok: false,
+      issue: {
+        code: "unknown_field",
+        path: ["transforms", 2, "params", "outputs", 0, "variables", 0, "ref"],
+      },
+    });
+    await expect(
+      read(differenceConfig(saved, "team-views", "subset-views", "a + b")),
+    ).resolves.toMatchObject({
+      ok: false,
+      issue: { code: "unsupported_shape" },
+    });
+    expect(facts()).toHaveLength(0);
+
     trace.preparedSql.length = 0;
     await expect(
       read(configForSubset(subset, "missing")),
@@ -3181,6 +3296,10 @@ describe("dashboard resource API", () => {
     ).resolves.toEqual({ ok: false, code: "request-cancelled" });
     expect(facts()).toEqual([]);
     grant.run(JSON.stringify(allowed.filter((siteId) => siteId !== "site-a2")));
+    await expect(read(differenceConfig(saved))).resolves.toEqual({
+      ok: false,
+      code: "capability-denied",
+    });
     await expect(read()).resolves.toEqual({
       ok: false,
       code: "capability-denied",

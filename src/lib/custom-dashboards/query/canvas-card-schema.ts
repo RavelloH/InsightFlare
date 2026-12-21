@@ -1,6 +1,9 @@
 import { z } from "zod";
 
-import { executeCanvasTransforms } from "@/lib/analytics/canvas-transforms";
+import {
+  executeCanvasTransforms,
+  planNamedCanvasFormulaOutput,
+} from "@/lib/analytics/canvas-transforms";
 import {
   CANVAS_TRANSFORM_LIMITS,
   type CanvasDemandTransform,
@@ -134,7 +137,7 @@ type ScopedVisitAlignmentPlan = {
   readonly card: PrivateCanvasPreviewCard;
   readonly window: DatasetWindow;
   readonly columns: ReadonlyMap<string, readonly DatasetColumn[]>;
-  readonly roots: readonly [ColumnRef, ColumnRef];
+  readonly roots: readonly [ColumnRef, ColumnRef] | readonly [ColumnRef];
 };
 
 /** Closed, shape-only plan for two scoped Visits totals. No authority, facts,
@@ -253,14 +256,19 @@ export function compileScopedVisitAlignment(
       lineage.set(query.id, query.id);
     }
 
-    const align = card.transforms.at(-1);
-    if (!align || align.kind !== "align" || card.transforms.length > 3)
+    const terminal = card.transforms.at(-1);
+    const formula = terminal?.kind === "formula" ? terminal : undefined;
+    const alignIndex = card.transforms.length - (formula ? 2 : 1);
+    const align = card.transforms[alignIndex];
+    if (!align || align.kind !== "align" || alignIndex > 2)
       failCanvasTransform(
         "unsupported_shape",
         ["transforms"],
         "Expected optional Projects followed by one scalar Align",
       );
-    for (const [index, node] of card.transforms.slice(0, -1).entries()) {
+    for (const [index, node] of card.transforms
+      .slice(0, alignIndex)
+      .entries()) {
       const [input] = node.inputs;
       const path = ["transforms", index] as const;
       const fields = input ? columns.get(input) : undefined;
@@ -288,7 +296,7 @@ export function compileScopedVisitAlignment(
     const [left, right] = align.inputs;
     const leftColumns = left ? columns.get(left) : undefined;
     const rightColumns = right ? columns.get(right) : undefined;
-    const alignPath = ["transforms", card.transforms.length - 1] as const;
+    const alignPath = ["transforms", alignIndex] as const;
     if (
       !left ||
       !right ||
@@ -313,7 +321,68 @@ export function compileScopedVisitAlignment(
       { path: alignPath },
       true,
     ).columns;
+    columns.set(align.id, output);
     const visual = card.visualization;
+    if (formula) {
+      const path = ["transforms", alignIndex + 1] as const;
+      const [result] = formula.params.outputs;
+      if (
+        formula.inputs.length !== 1 ||
+        formula.inputs[0] !== align.id ||
+        formula.params.dialect !== "expr-v1" ||
+        formula.params.outputs.length !== 1 ||
+        !result ||
+        result.expression !== "a - b" ||
+        result.variables.length !== 2 ||
+        output.length !== 2 ||
+        output.some((field) => field.type !== "integer" || field.unit != null)
+      )
+        failCanvasTransform(
+          "unsupported_shape",
+          path,
+          "Expected a difference of the two aligned Views fields",
+        );
+      const operandFields = new Set<string>();
+      for (const [index, variable] of result.variables.entries()) {
+        if (
+          (variable.name !== "a" && variable.name !== "b") ||
+          variable.ref.datasetId !== align.id ||
+          !output.some((field) => field.id === variable.ref.fieldId) ||
+          operandFields.has(variable.ref.fieldId)
+        )
+          failCanvasTransform(
+            "unknown_field",
+            [...path, "params", "outputs", 0, "variables", index, "ref"],
+            "Expected two distinct aligned Views operands",
+          );
+        operandFields.add(variable.ref.fieldId);
+      }
+      const planned = planNamedCanvasFormulaOutput(output, result, 0, path);
+      const field = planned.column(false);
+      const value =
+        visual.mode === "preset" ? visual.bindings.value : undefined;
+      const root = value?.[0];
+      if (
+        visual.mode !== "preset" ||
+        visual.presetId !== "metric" ||
+        visual.overrides.length ||
+        Object.keys(visual.bindings).length !== 1 ||
+        value?.length !== 1 ||
+        !root ||
+        root.datasetId !== formula.id ||
+        root.fieldId !== field.id
+      )
+        failCanvasTransform(
+          "unsupported_shape",
+          ["visualization", "bindings"],
+          "Display the signed difference in Views",
+        );
+      columns.set(formula.id, [...output, field]);
+      return {
+        ok: true,
+        plan: { card, window: { ...window }, columns, roots: [root] },
+      };
+    }
     const roots = visual.mode === "preset" ? visual.bindings.values : undefined;
     const [first, second] = roots ?? [];
     if (
@@ -342,7 +411,6 @@ export function compileScopedVisitAlignment(
           "Unknown aligned Views field",
         );
     }
-    columns.set(align.id, output);
     return {
       ok: true,
       plan: { card, window: { ...window }, columns, roots: [first, second] },

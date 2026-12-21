@@ -120,6 +120,68 @@ describe("static card schema", () => {
     }
   });
 
+  it("infers the scoped signed difference field without querying or evaluating sample rows", () => {
+    const runtime = vi
+      .spyOn(canvasRuntime, "executeCanvasTransforms")
+      .mockImplementation(() => {
+        throw new Error("Static inference executed data");
+      });
+    try {
+      const base = scopedAlignmentCard();
+      const formula = {
+        id: "difference",
+        kind: "formula",
+        inputs: ["aligned"],
+        params: {
+          dialect: "expr-v1",
+          outputs: [
+            {
+              fieldId: "delta",
+              label: "Difference in views",
+              expression: "a - b",
+              variables: [
+                {
+                  name: "a",
+                  ref: { datasetId: "aligned", fieldId: "team-views" },
+                },
+                {
+                  name: "b",
+                  ref: { datasetId: "aligned", fieldId: "chosen-views" },
+                },
+              ],
+            },
+          ],
+        },
+      };
+      const candidate = privateCanvasPreviewCardSchema.parse({
+        ...base,
+        transforms: [...base.transforms, formula],
+        visualization: {
+          mode: "preset",
+          presetId: "metric",
+          presetVersion: 1,
+          bindings: { value: [{ datasetId: "difference", fieldId: "delta" }] },
+        },
+      });
+      const result = compileScopedVisitAlignment(candidate, reportWindow);
+      if (!result.ok) throw new Error(JSON.stringify(result));
+      expect(result.plan.roots).toEqual([
+        { datasetId: "difference", fieldId: "delta" },
+      ]);
+      expect(result.plan.columns.get("difference")?.at(-1)).toMatchObject({
+        id: "delta",
+        label: "Difference in views",
+        type: "number",
+        unit: null,
+        aggregation: "formula",
+        additivity: "non-additive",
+      });
+      expect(runtime).not.toHaveBeenCalled();
+    } finally {
+      runtime.mockRestore();
+    }
+  });
+
   it("locates missing fields and duplicate outputs before any row evaluation for scoped Align", () => {
     const runtime = vi
       .spyOn(canvasRuntime, "executeCanvasTransforms")
