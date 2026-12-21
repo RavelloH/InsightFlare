@@ -501,7 +501,7 @@ function normalizeScopedPageObservations(
       root.target.field === "page.path" &&
       root.operator === "eq" &&
       typeof root.value === "string"
-      ? { field: root.target.field, operator: root.operator, value: root.value }
+      ? { field: "page.path", operator: root.operator, value: root.value }
       : null;
   } catch (error) {
     if (error instanceof FilterValidationError) return null;
