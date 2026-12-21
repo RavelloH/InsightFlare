@@ -15,9 +15,12 @@ export function sitePksFromSiteIdsSql(
     throw new RangeError("siteCount must be a positive integer");
   }
   const placeholders = Array.from({ length: siteCount }, () => "?").join(", ");
-  const tenant =
-    authority === "team"
-      ? " AND site_id IN (SELECT id FROM sites WHERE team_id = ?)"
-      : "";
-  return `(SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders})${tenant})`;
+  // The live ownership row is authoritative. A newly created site may
+  // have no compact identity until its first fact, but still counts toward
+  // the authorized set. Fact IN subqueries can only match non-NULL keys.
+  if (authority === "team")
+    return `(SELECT si.site_pk FROM sites s
+      LEFT JOIN site_identities si ON si.site_id = s.id
+      WHERE s.id IN (${placeholders}) AND s.team_id = ?)`;
+  return `(SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`;
 }

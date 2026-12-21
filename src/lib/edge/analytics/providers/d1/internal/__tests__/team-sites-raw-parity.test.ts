@@ -815,7 +815,20 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
   it("reaggregates real current raw site partition states in the Canvas DAG against a direct SQLite oracle", async () => {
     const local = crossSiteFixture(100);
     try {
-      local.db.exec("DELETE FROM visits");
+      local.db.exec(`DELETE FROM visits;
+        -- A new site can be owned and visible before its first compact identity.
+        INSERT INTO sites(id,team_id,name,domain,created_at)
+          VALUES ('site-101','team','Fresh site','site-101.example.test',101);`);
+      expect(
+        local.db.prepare("SELECT id FROM sites WHERE id='site-101'").get()?.id,
+      ).toBe("site-101");
+      expect(
+        local.db
+          .prepare(
+            "SELECT site_pk FROM site_identities WHERE site_id='site-101'",
+          )
+          .get(),
+      ).toBeUndefined();
       const add = local.db.prepare(`INSERT INTO visits(
         site_pk,site_id,visit_id,session_id,visitor_id,status,started_at,last_activity_at,pathname,hostname
       ) VALUES (?,?,?,?,'visitor','complete',?,?,?,'example.test')`);
@@ -895,7 +908,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
           .filter((n) => n !== null);
         expect(factBinds.every((n) => n <= 100)).toBe(true);
         if (factReads === 4) expect(factBinds).toEqual([98, 100, 7, 9]);
-        expect(factSql.every((sql) => sql.includes("WHERE team_id = ?"))).toBe(
+        expect(factSql.every((sql) => sql.includes("AND s.team_id = ?"))).toBe(
           true,
         );
         expect(source.table.columns.map(({ id }) => id)).toEqual([
@@ -963,6 +976,8 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
       await execute(["site-1"], 1, 2);
       await execute(["site-99"], 0, 2);
       await execute(["site-3"], null, 2);
+      await execute(["site-101"], null, 2);
+      await execute(["site-1", "site-99", "site-101"], 0.2, 2);
       await execute([], null, 0);
       const dual = await execute(["site-1", "site-99"], 0.2, 2);
       await execute(

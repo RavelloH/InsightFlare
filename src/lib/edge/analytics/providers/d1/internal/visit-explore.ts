@@ -895,8 +895,7 @@ export async function readVisitBounceRatePartitionsFromD1(
       // same tenant predicate in case membership changes after this probe.
       const [grant] = await queryD1All<{ n: number }>(
         env,
-        `SELECT count(*) AS n FROM site_identities
-          WHERE site_pk IN ${sitePksFromSiteIdsSql(shard.length, "team")}`,
+        `SELECT count(*) AS n FROM ${sitePksFromSiteIdsSql(shard.length, "team")}`,
         [...shard, teamId],
       );
       guard();
