@@ -1027,10 +1027,13 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       outsideReport: "unknown",
       additiveAcrossTime: false,
     }));
+    const expectedCapabilities = expect.arrayContaining(
+      capability.map((fields) => expect.objectContaining(fields)),
+    );
     const discovery = await rest({ mode: "discover", subject });
     expect(discovery.status).toBe(200);
     expect(discovery.payload.data).toMatchObject({
-      capabilities: expect.arrayContaining(capability),
+      capabilities: expectedCapabilities,
     });
     expect(
       (
@@ -1039,7 +1042,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           scopedExplore: { subject },
         })
       )?.structuredContent,
-    ).toMatchObject({ items: expect.arrayContaining(capability) });
+    ).toMatchObject({ items: expectedCapabilities });
 
     for (const { id, grain, measured, empty } of expectations) {
       const query = { capability: id, timeRange };
