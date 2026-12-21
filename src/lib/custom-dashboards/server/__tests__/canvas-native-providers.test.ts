@@ -877,52 +877,54 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
     }
   }
 
+  function nativeGuardGate() {
+    let release!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { promise, release };
+  }
+
   function holdNativeGuard(env: Env) {
-    const original = env.DB;
-    const gate = new Map<
-      string,
-      ReturnType<typeof Promise.withResolvers<undefined>>
-    >();
+    const prepare = env.DB.prepare.bind(env.DB);
+    const gate = new Map<string, ReturnType<typeof nativeGuardGate>>();
     const seen: string[] = [];
     let active = 0;
     let max = 0;
-    env.DB = {
-      ...original,
-      prepare(sql: string) {
-        const statement = original.prepare(sql);
-        if (!/SELECT count\(\*\) AS n FROM \(SELECT 1 FROM visits/i.test(sql))
-          return statement;
-        let site = "";
-        const bind = statement.bind.bind(statement);
-        const all = statement.all.bind(statement);
-        statement.bind = (...values: unknown[]) => {
-          site = String(values[0]);
-          return bind(...values);
-        };
-        statement.all = async function <T>() {
-          const waiting = gate.get(site) ?? Promise.withResolvers<undefined>();
-          gate.set(site, waiting);
-          seen.push(site);
-          active++;
-          max = Math.max(max, active);
-          try {
-            await waiting.promise;
-            return await all<T>();
-          } finally {
-            active--;
-          }
-        };
+    vi.spyOn(env.DB, "prepare").mockImplementation((sql) => {
+      const statement = prepare(sql);
+      if (!/SELECT count\(\*\) AS n FROM \(SELECT 1 FROM visits/i.test(sql))
         return statement;
-      },
-    };
+      let site = "";
+      const bind = statement.bind.bind(statement);
+      const all = statement.all.bind(statement);
+      statement.bind = (...values: unknown[]) => {
+        site = String(values[0]);
+        return bind(...values);
+      };
+      statement.all = async function <T>() {
+        const waiting = gate.get(site) ?? nativeGuardGate();
+        gate.set(site, waiting);
+        seen.push(site);
+        active++;
+        max = Math.max(max, active);
+        try {
+          await waiting.promise;
+          return await all<T>();
+        } finally {
+          active--;
+        }
+      };
+      return statement;
+    });
     return {
       seen,
       active: () => active,
       max: () => max,
       release(site: string) {
-        const waiting = gate.get(site) ?? Promise.withResolvers<undefined>();
+        const waiting = gate.get(site) ?? nativeGuardGate();
         gate.set(site, waiting);
-        waiting.resolve(undefined);
+        waiting.release();
       },
     };
   }
