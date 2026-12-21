@@ -207,7 +207,8 @@ export function deriveCanvasTable(
   options?: Pick<DatasetTable, "totals"> & {
     readonly additionalInputs?: readonly DatasetTable[];
     readonly totalProof?: CanvasTotalProof;
-    readonly metadataGrain?: "scalar" | "fixed-session-band";
+    readonly metadataGrain?:
+      "scalar" | "fixed-session-band" | "fixed-visitor-band";
   },
 ): DatasetTable {
   const inputs = [source, ...(options?.additionalInputs ?? [])];

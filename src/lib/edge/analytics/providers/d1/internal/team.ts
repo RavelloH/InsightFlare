@@ -1,4 +1,4 @@
-import { RawObservedSessionHistogramPartitions } from "@/lib/analytics/dataset";
+import { RawObservedHistogramPartitions } from "@/lib/analytics/dataset";
 import {
   createD1DatabaseClient,
   createDatabaseRuntime,
@@ -1268,14 +1268,17 @@ export function prepareInternalObservedPagePathHistogram<
 
 /** Internal Query→DAG state from the same fixed-bin compiler. The captured
  * native shard rows are not routed through any product or serialized result. */
-export async function readScopedSessionHistogramPartitionsFromD1(
+export async function readScopedObservedHistogramPartitionsFromD1<
+  Grain extends ObservedPageEntityGrain,
+>(
+  grain: Grain,
   env: Env,
   context: QueryContext,
   subject: SemanticSubjectDomain,
   time: SemanticTemporalDomains,
   datasetId: string,
   execution: EventExploreExecution = {},
-): Promise<RawObservedSessionHistogramPartitions> {
+): Promise<RawObservedHistogramPartitions> {
   const now = execution.now ?? Date.now;
   const bounded = {
     ...execution,
@@ -1293,11 +1296,14 @@ export async function readScopedSessionHistogramPartitionsFromD1(
   };
   const partitions: Array<
     Parameters<
-      typeof RawObservedSessionHistogramPartitions.fromSealedReport
-    >[3][number]
+      typeof RawObservedHistogramPartitions.fromSealedReport
+    >[4][number]
   > = [];
+  const keys = Object.keys(
+    OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS[grain],
+  ) as Array<keyof ObservedPageEntityBuckets<Grain>>;
   const plan = prepareObservedHistogram(
-    "session",
+    grain,
     env,
     subject,
     context,
@@ -1305,16 +1311,23 @@ export async function readScopedSessionHistogramPartitionsFromD1(
     bounded,
     matchesPrivateObservedHistogramSubject(context, subject),
     undefined,
-    (siteIds, { candidate_pages, one, two, threeToFive, sixPlus }) => {
-      partitions.push({
-        siteIds,
-        scannedPages: candidate_pages,
-        counts: { one, two, threeToFive, sixPlus },
-      });
+    (siteIds, row) => {
+      const counts: Record<string, number> = {};
+      for (const key of keys) {
+        const count = row[key];
+        if (typeof count !== "number")
+          throw new AnalyticsProviderDomainError({
+            kind: "data-unavailable",
+            retryable: false,
+          });
+        counts[String(key)] = count;
+      }
+      partitions.push({ siteIds, scannedPages: row.candidate_pages, counts });
     },
   );
   await plan.execute();
-  const result = RawObservedSessionHistogramPartitions.fromSealedReport(
+  const result = RawObservedHistogramPartitions.fromSealedReport(
+    grain,
     datasetId,
     window,
     expected,

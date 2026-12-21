@@ -1177,12 +1177,12 @@ export function compileObservedPageEntityHistogramShard<
   siteIds: readonly SiteId[],
   remainingPages: number,
   pagePredicate?: ObservedPagePathEquality,
-  sealedSessionScope?: true,
+  sealedScope?: true,
 ): CompiledQuery<ObservedPageEntityHistogramShard<Grain>> {
-  if (sealedSessionScope && (grain !== "session" || pagePredicate))
+  if (sealedScope && pagePredicate)
     throw new AnalyticsRelationalLoweringError(
       "histogram.scope",
-      "Only the unfiltered Session observation may carry this scope seal.",
+      "Only an unfiltered report observation may carry this scope seal.",
     );
   const candidates = lowerObservedPageEntityShard(
     grain,
@@ -1231,7 +1231,7 @@ export function compileObservedPageEntityHistogramShard<
     groupBy: {},
     aggregates: { candidate_pages: sum(pages), ...counts },
   });
-  const seal = sealedSessionScope
+  const seal = sealedScope
     ? (() => {
         // Count owned site records, not compact identities. A fresh owned site
         // still belongs to the requested domain but has no matching Page key.

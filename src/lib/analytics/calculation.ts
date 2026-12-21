@@ -125,60 +125,97 @@ export function finalizeVisitSiteMetric(
 }
 
 /** Closed inclusive ranges over observed views within one Session report. */
-export const OBSERVED_SESSION_VIEW_BANDS = {
-  one: { min: 1, max: 1 },
-  two: { min: 2, max: 2 },
-  threeToFive: { min: 3, max: 5 },
-  sixPlus: { min: 6, max: null },
-} as const;
+export const OBSERVED_SESSION_VIEW_BANDS = Object.freeze({
+  one: Object.freeze({ min: 1, max: 1 } as const),
+  two: Object.freeze({ min: 2, max: 2 } as const),
+  threeToFive: Object.freeze({ min: 3, max: 5 } as const),
+  sixPlus: Object.freeze({ min: 6, max: null } as const),
+});
 
-export type ObservedSessionViewBand = keyof typeof OBSERVED_SESSION_VIEW_BANDS;
-export const OBSERVED_SESSION_VIEW_BAND_IDS = Object.freeze(
-  Object.keys(OBSERVED_SESSION_VIEW_BANDS) as ObservedSessionViewBand[],
-);
-export type ObservedSessionBandCounts = Readonly<
-  Record<ObservedSessionViewBand, number>
->;
-const exactSessionBands: unique symbol = Symbol("exactSessionBands");
-export type ObservedSessionBandState = Readonly<{
-  [exactSessionBands]: true;
-  counts: ObservedSessionBandCounts;
+/** Closed inclusive ranges over distinct observed Session keys for a Visitor. */
+export const OBSERVED_VISITOR_SESSION_BANDS = Object.freeze({
+  zero: Object.freeze({ min: 0, max: 0 } as const),
+  one: Object.freeze({ min: 1, max: 1 } as const),
+  two: Object.freeze({ min: 2, max: 2 } as const),
+  threePlus: Object.freeze({ min: 3, max: null } as const),
+});
+
+export type ObservedFixedBandGrain = "session" | "visitor";
+type ObservedFixedBandRecipe = {
+  readonly fieldId: string;
+  readonly valueLabel: string;
+  readonly semanticType: string;
+  readonly bands: Readonly<
+    Record<string, { readonly min: number; readonly max: number | null }>
+  >;
+};
+export const OBSERVED_FIXED_BAND_RECIPES: Readonly<
+  Record<ObservedFixedBandGrain, ObservedFixedBandRecipe>
+> = Object.freeze({
+  session: Object.freeze({
+    fieldId: "observedSessions",
+    valueLabel: "Observed sessions",
+    semanticType: "observed-site-local-sessions",
+    bands: OBSERVED_SESSION_VIEW_BANDS,
+  }),
+  visitor: Object.freeze({
+    fieldId: "observedVisitors",
+    valueLabel: "Observed site-local visitors",
+    semanticType: "observed-site-local-visitors",
+    bands: OBSERVED_VISITOR_SESSION_BANDS,
+  }),
+});
+
+type FixedBandCounts = Readonly<Record<string, number>>;
+const exactFixedBands: unique symbol = Symbol("exactFixedBands");
+export type ObservedFixedBandState = Readonly<{
+  [exactFixedBands]: true;
+  grain: ObservedFixedBandGrain;
+  counts: FixedBandCounts;
   population: number;
 }>;
 
-export function accumulateObservedSessionBands(
-  counts: ObservedSessionBandCounts,
-): ObservedSessionBandState | null {
-  if (
-    Object.keys(counts).length !== OBSERVED_SESSION_VIEW_BAND_IDS.length ||
-    OBSERVED_SESSION_VIEW_BAND_IDS.some((band) => !Object.hasOwn(counts, band))
-  )
-    return null;
-  const { one, two, threeToFive, sixPlus } = counts;
-  const values = [one, two, threeToFive, sixPlus];
-  if (values.some((n) => !Number.isSafeInteger(n) || n < 0)) return null;
-  const population = values.reduce((sum, n) => sum + n, 0);
+export function accumulateObservedFixedBands(
+  grain: ObservedFixedBandGrain,
+  counts: FixedBandCounts,
+): ObservedFixedBandState | null {
+  if (!Object.hasOwn(OBSERVED_FIXED_BAND_RECIPES, grain)) return null;
+  const ids = Object.keys(OBSERVED_FIXED_BAND_RECIPES[grain].bands);
+  if (Object.keys(counts).length !== ids.length) return null;
+  let population = 0;
+  const ordered: Record<string, number> = {};
+  for (const id of ids) {
+    const n = Object.hasOwn(counts, id) ? counts[id] : undefined;
+    if (n === undefined || !Number.isSafeInteger(n) || n < 0) return null;
+    ordered[id] = n;
+    population += n;
+  }
   if (!Number.isSafeInteger(population)) return null;
   return Object.freeze({
-    [exactSessionBands]: true as const,
-    counts: Object.freeze({ one, two, threeToFive, sixPlus }),
+    [exactFixedBands]: true as const,
+    grain,
+    counts: Object.freeze(ordered),
     population,
   });
 }
 
-export function mergeObservedSessionBands(
-  left: ObservedSessionBandState,
-  right: ObservedSessionBandState,
-): ObservedSessionBandState | null {
-  return accumulateObservedSessionBands({
-    one: left.counts.one + right.counts.one,
-    two: left.counts.two + right.counts.two,
-    threeToFive: left.counts.threeToFive + right.counts.threeToFive,
-    sixPlus: left.counts.sixPlus + right.counts.sixPlus,
-  });
+export function mergeObservedFixedBands(
+  left: ObservedFixedBandState,
+  right: ObservedFixedBandState,
+): ObservedFixedBandState | null {
+  if (left.grain !== right.grain) return null;
+  return accumulateObservedFixedBands(
+    left.grain,
+    Object.fromEntries(
+      Object.keys(OBSERVED_FIXED_BAND_RECIPES[left.grain].bands).map((id) => [
+        id,
+        left.counts[id]! + right.counts[id]!,
+      ]),
+    ),
+  );
 }
 
-export function finalizeObservedSessionBands(state: ObservedSessionBandState) {
+export function finalizeObservedFixedBands(state: ObservedFixedBandState) {
   return {
     observedCount: state.population,
     buckets: state.population === 0 ? null : state.counts,

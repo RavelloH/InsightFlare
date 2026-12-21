@@ -49,9 +49,9 @@ import {
   datasetValue,
   MISSING_DATASET_VALUE,
   NULL_DATASET_VALUE,
-  observedSessionBandColumns,
-  observedSessionBandRows,
-  type RawObservedSessionHistogramPartitions,
+  observedFixedBandColumns,
+  observedFixedBandRows,
+  type RawObservedHistogramPartitions,
   type RawVisitSiteMetricPartitions,
   type TypedDataset,
 } from "./dataset";
@@ -70,7 +70,7 @@ export type CanvasTransformExecution =
 type FormulaNode = Extract<CanvasTransform, { kind: "formula" }>;
 type CanvasRuntimeNode = CanvasTransform | CanvasRuntimeReaggregate;
 type InternalMetricProof =
-  RawVisitSiteMetricPartitions | RawObservedSessionHistogramPartitions;
+  RawVisitSiteMetricPartitions | RawObservedHistogramPartitions;
 
 function formulaIssue(
   issues: CanvasTransformIssue[],
@@ -405,13 +405,16 @@ function reaggregateScopedMetric(
         : "The input has no trusted, complete site-partition state for this metric",
     );
   const field = getCanvasColumn(input, fieldId, meter);
-  if (result.shape === "session-fixed-bands") {
-    const columns = observedSessionBandColumns(as);
+  if (result.shape === "observed-fixed-bands") {
+    const columns = observedFixedBandColumns(result.grain, as);
     uniqueCanvasColumns(columns, meter);
-    const rows = observedSessionBandRows(result.buckets, as);
+    const rows = observedFixedBandRows(result.grain, result.buckets, as);
     meter.reserve(rows.length, columns.length);
     return deriveCanvasTable(node.id, input, columns, rows, {
-      metadataGrain: "fixed-session-band",
+      metadataGrain:
+        result.grain === "session"
+          ? "fixed-session-band"
+          : "fixed-visitor-band",
     });
   }
   meter.reserve(1, 1);

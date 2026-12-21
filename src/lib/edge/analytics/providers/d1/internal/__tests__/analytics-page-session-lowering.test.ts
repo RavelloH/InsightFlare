@@ -67,7 +67,7 @@ import {
   readObservedSessionEvidenceFacts,
   readObservedSessionFacts,
   readObservedVisitorFacts,
-  readScopedSessionHistogramPartitionsFromD1,
+  readScopedObservedHistogramPartitionsFromD1,
   resolveObservedSessionEvidenceWindow,
 } from "@/lib/edge/analytics/providers/d1/internal/team";
 import type { Env } from "@/lib/edge/types";
@@ -6342,7 +6342,8 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         const { subject, context } = observedHistogramScope(ids);
         f.trace.preparedSql.length = 0;
         f.trace.bindings.length = 0;
-        const source = await readScopedSessionHistogramPartitionsFromD1(
+        const source = await readScopedObservedHistogramPartitionsFromD1(
+          "session",
           f.env,
           context,
           subject,
@@ -6473,7 +6474,8 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
       });
       f.trace.preparedSql.length = 0;
       await expect(
-        readScopedSessionHistogramPartitionsFromD1(
+        readScopedObservedHistogramPartitionsFromD1(
+          "session",
           f.env,
           selected.context,
           selected.subject,
@@ -6502,7 +6504,8 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         },
       });
       await expect(
-        readScopedSessionHistogramPartitionsFromD1(
+        readScopedObservedHistogramPartitionsFromD1(
+          "session",
           f.env,
           context,
           subject,
@@ -6517,7 +6520,8 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
       });
       const tooMany = observedHistogramScope([...f.ids, "s961"]);
       await expect(
-        readScopedSessionHistogramPartitionsFromD1(
+        readScopedObservedHistogramPartitionsFromD1(
+          "session",
           f.env,
           tooMany.context,
           tooMany.subject,
@@ -6528,7 +6532,8 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
       expect(factSql(f.trace)).toHaveLength(0);
 
       const boundary = observedHistogramScope(f.ids);
-      const empty = await readScopedSessionHistogramPartitionsFromD1(
+      const empty = await readScopedObservedHistogramPartitionsFromD1(
+        "session",
         f.env,
         boundary.context,
         boundary.subject,
@@ -6549,7 +6554,8 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
       for (let i = 0; i <= OBSERVED_PAGE_ENTITY_MAX_CANDIDATES; i++)
         f.insert.run(1, "s1", `blank-${i}`, " ", from, from);
       await expect(
-        readScopedSessionHistogramPartitionsFromD1(
+        readScopedObservedHistogramPartitionsFromD1(
+          "session",
           f.env,
           context,
           subject,
@@ -6558,6 +6564,202 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         ),
       ).rejects.toMatchObject({ domainError: { kind: "query-cost-exceeded" } });
       expect(factSql(f.trace)).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("reaggregates the sealed site-local Visitor's distinct observed Session counts without mixing the Session grain", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 960);
+      db.exec(`INSERT INTO sites(id,team_id,name,domain)
+        VALUES ('fresh','tenant','Fresh','fresh.example.test');`);
+      const add = db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname
+      ) VALUES (?,?,?,?,?,'/',?,?,'complete','fixture.example.test')`);
+      for (const [site, page, visitor, session, at] of [
+        [1, "zero", "shared-visitor", " ", from],
+        [1, "one-first", "v-one", "shared-session", from + 30 * 60_000],
+        [1, "one-fold-copy", "v-one", "shared-session", from + 90 * 60_000],
+        [2, "two-first", "shared-visitor", "shared-session", from],
+        [2, "two-second", "shared-visitor", "another-session", from + 1],
+        [3, "zero-only", "v-zero", "", from],
+        [99, "more-first", "shared-visitor", "shared-session", from],
+        [99, "more-second", "shared-visitor", "another-session", from + 1],
+        [99, "more-third", "shared-visitor", "third-session", from + 2],
+        [99, "no-visitor", " ", "not-attributed", from + 3],
+        [1, "exclusive", "shared-visitor", "after-report", to],
+        [2, "before", "shared-visitor", "before-report", from - 1],
+        [9999, "foreign", "shared-visitor", "not-granted", from],
+      ] as const)
+        add.run(
+          site,
+          site === 9999 ? "foreign-site" : `s${site}`,
+          page,
+          session,
+          visitor,
+          at,
+          at,
+        );
+
+      const node = {
+        id: "merged",
+        kind: "reaggregate" as const,
+        inputs: ["bands"],
+        params: { fieldId: "observedVisitors", as: "visitors" },
+      };
+      expect(canvasTransformSchema.safeParse(node).success).toBe(false);
+      for (const [ids, expected, statements] of [
+        [[], [0, 0, 0, 0], 0],
+        [["fresh"], [0, 0, 0, 0], 1],
+        [["s1"], [1, 1, 0, 0], 1],
+        [["s1", "s2"], [1, 1, 1, 0], 1],
+        [["s3"], [1, 0, 0, 0], 1],
+        [f.ids.slice(0, 50), [2, 1, 1, 0], 2],
+        [f.ids.slice(0, 99).reverse(), [2, 1, 1, 1], 3],
+        [f.ids, [2, 1, 1, 1], 24],
+      ] as const) {
+        const { subject, context } = observedHistogramScope(ids);
+        f.trace.preparedSql.length = 0;
+        f.trace.bindings.length = 0;
+        const proof = await readScopedObservedHistogramPartitionsFromD1(
+          "visitor",
+          f.env,
+          context,
+          subject,
+          time,
+          "bands",
+        );
+        const queries = factSql(f.trace);
+        expect(queries).toHaveLength(statements);
+        expect(
+          queries.every(
+            (sql) => sql.match(/\bFROM\s+"visits"/gi)?.length === 1,
+          ),
+        ).toBe(true);
+        const factBindings = queries.map(
+          (sql) => f.trace.bindings[f.trace.preparedSql.indexOf(sql)]!.length,
+        );
+        expect(factBindings.every((n) => n <= D1_MAX_BOUND_PARAMETERS)).toBe(
+          true,
+        );
+        if (ids.length === 99) {
+          expect(factBindings).toEqual([99, 99, 57]);
+          for (const sql of queries) {
+            const bindings =
+              f.trace.bindings[f.trace.preparedSql.indexOf(sql)]!;
+            expect(
+              explainQueryPlan(db, { sql, bindings }).some((detail) =>
+                detail.includes("site_pk=? AND started_at>? AND started_at<?"),
+              ),
+            ).toBe(true);
+          }
+        }
+        if (ids.length === 960)
+          expect(factBindings).toEqual(Array.from({ length: 24 }, () => 99));
+        expect(
+          queries.every(
+            (sql) => Buffer.byteLength(sql, "utf8") <= D1_MAX_SQL_UTF8_BYTES,
+          ),
+        ).toBe(true);
+        expect(Object.isFrozen(proof.table.columns)).toBe(true);
+        expect(JSON.stringify(proof)).toBe("{}");
+        expect(JSON.stringify(proof.table)).not.toContain("shared-visitor");
+        const result = executeInternalScopedMetricDag(proof, [node]);
+        expect(result.ok).toBe(true);
+        if (!result.ok) throw new Error(result.issue.message);
+        const output = result.datasets.get("merged")!;
+        expect(output.metadata).toMatchObject({
+          grain: "fixed-visitor-band",
+          precision: "exact",
+        });
+        expect(output.columns[3]).toMatchObject({
+          id: "visitors",
+          semanticType: "observed-site-local-visitors",
+          additivity: "non-additive",
+          unit: "count",
+        });
+        if (ids.length) {
+          const oracle = db
+            .prepare(
+              `WITH per_visitor AS (
+            SELECT site_pk,visitor_id,
+              count(DISTINCT CASE WHEN trim(COALESCE(session_id,'')) <> '' THEN session_id END) AS n
+            FROM visits WHERE started_at >= ? AND started_at < ?
+              AND site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${ids.map(() => "?").join(",")}))
+              AND trim(COALESCE(visitor_id,'')) <> ''
+            GROUP BY site_pk, visitor_id
+          )
+          SELECT count(*) FILTER (WHERE n=0) AS a, count(*) FILTER (WHERE n=1) AS b,
+                 count(*) FILTER (WHERE n=2) AS c, count(*) FILTER (WHERE n>=3) AS d
+          FROM per_visitor`,
+            )
+            .get(from, to, ...ids)!;
+          expect(Object.values(oracle)).toEqual(expected);
+        }
+        if (!expected.some(Boolean)) expect(output.rows).toEqual([]);
+        else {
+          expect(output.rows.map((row) => row.values.visitors)).toEqual(
+            expected.map(datasetValue),
+          );
+          expect(output.rows.map((row) => row.values.maximumInclusive)).toEqual(
+            [0, 1, 2, null].map(datasetValue),
+          );
+        }
+        if (ids.length === 2)
+          expect(
+            executeInternalScopedMetricDag(proof, [
+              {
+                ...node,
+                params: { fieldId: "observedSessions", as: "incorrect" },
+              },
+            ]),
+          ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+      }
+
+      const active = observedHistogramScope(["s1", "s2"]);
+      await expect(
+        preparePrivateCanvasObservedHistogram(
+          "visitor",
+          f.env,
+          active.subject,
+          active.context,
+          time,
+          {},
+        ).execute(),
+      ).resolves.toEqual({
+        status: "observed",
+        observedCount: 3,
+        buckets: { zero: 1, one: 1, two: 1, threePlus: 0 },
+      });
+
+      f.trace.preparedSql.length = 0;
+      const overflow = observedHistogramScope([...f.ids, "s961"]);
+      await expect(
+        readScopedObservedHistogramPartitionsFromD1(
+          "visitor",
+          f.env,
+          overflow.context,
+          overflow.subject,
+          time,
+          "bands",
+        ),
+      ).rejects.toMatchObject({ domainError: { kind: "query-cost-exceeded" } });
+      const foreign = observedHistogramScope(["s1", "foreign-site"]);
+      await expect(
+        readScopedObservedHistogramPartitionsFromD1(
+          "visitor",
+          f.env,
+          foreign.context,
+          foreign.subject,
+          time,
+          "bands",
+        ),
+      ).rejects.toMatchObject({
+        domainError: { kind: "not-found", resource: "site" },
+      });
+      expect(factSql(f.trace)).toHaveLength(0);
     } finally {
       db.close();
     }

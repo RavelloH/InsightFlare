@@ -12,7 +12,7 @@ import {
   type DatasetRow,
   type DatasetTable,
   type DatasetValue,
-  RawObservedSessionHistogramPartitions,
+  RawObservedHistogramPartitions,
   RawVisitSiteMetricPartitions,
 } from "@/lib/analytics/dataset";
 
@@ -1862,7 +1862,8 @@ describe("internal sealed Session observed fixed bands", () => {
     counts: { ...counts, one: 0, threeToFive: 1 },
   };
   const source = () =>
-    RawObservedSessionHistogramPartitions.fromSealedReport(
+    RawObservedHistogramPartitions.fromSealedReport(
+      "session",
       "bands",
       report,
       ["a", "b"],
@@ -1876,13 +1877,13 @@ describe("internal sealed Session observed fixed bands", () => {
   };
 
   it("requires unique, complete partitions and refuses contradictory atom evidence", () => {
-    const make = RawObservedSessionHistogramPartitions.fromSealedReport;
-    expect(make("bands", report, ["a", "b"], [a])).toBeNull();
-    expect(make("bands", report, ["a", "b"], [a, a])).toBeNull();
-    expect(make("bands", report, ["a"], [a, b])).toBeNull();
-    expect(make("bands", report, ["a", "a"], [a])).toBeNull();
+    const make = RawObservedHistogramPartitions.fromSealedReport;
+    expect(make("session", "bands", report, ["a", "b"], [a])).toBeNull();
+    expect(make("session", "bands", report, ["a", "b"], [a, a])).toBeNull();
+    expect(make("session", "bands", report, ["a"], [a, b])).toBeNull();
+    expect(make("session", "bands", report, ["a", "a"], [a])).toBeNull();
     expect(
-      make("bands", report, ["a"], [{ ...a, scannedPages: 0 }]),
+      make("session", "bands", report, ["a"], [{ ...a, scannedPages: 0 }]),
     ).toBeNull();
     expect(
       make(
@@ -1894,10 +1895,10 @@ describe("internal sealed Session observed fixed bands", () => {
     ).toBeNull();
     const foreignBand = { ...a.counts, threePlus: 1 };
     expect(
-      make("bands", report, ["a"], [{ ...a, counts: foreignBand }]),
+      make("session", "bands", report, ["a"], [{ ...a, counts: foreignBand }]),
     ).toBeNull();
     const proof = source();
-    const same = make("bands", report, ["a", "b"], [a, b])!;
+    const same = make("session", "bands", report, ["a", "b"], [a, b])!;
     const left = executeInternalScopedMetricDag(proof, [node]);
     const right = executeInternalScopedMetricDag(same, [node]);
     expect(read(left, "merged")).toEqual(read(right, "merged"));
@@ -1905,7 +1906,8 @@ describe("internal sealed Session observed fixed bands", () => {
 
   it("refuses a finalized or copied table, other time windows, and colliding output fields", () => {
     const proof = source();
-    const another = RawObservedSessionHistogramPartitions.fromSealedReport(
+    const another = RawObservedHistogramPartitions.fromSealedReport(
+      "session",
       "bands",
       { ...report, fromMs: 5 },
       ["a", "b"],
@@ -1940,5 +1942,36 @@ describe("internal sealed Session observed fixed bands", () => {
         { ...node, params: { ...node.params, as: "band" } },
       ]),
     ).toMatchObject({ ok: false, issue: { code: "duplicate_field" } });
+  });
+});
+
+it("does not combine replayed Visitor shards or reinterpret Visitor bands as Session bands", () => {
+  const window = { fromMs: 1, toMs: 2, timeZone: "UTC" };
+  const v = {
+    siteIds: ["site"],
+    scannedPages: 1,
+    counts: { zero: 1, one: 0, two: 0, threePlus: 0 },
+  };
+  const s = {
+    siteIds: ["site"],
+    scannedPages: 1,
+    counts: { one: 1, two: 0, threeToFive: 0, sixPlus: 0 },
+  };
+  const make = RawObservedHistogramPartitions.fromSealedReport;
+  expect(make("visitor", "bands", window, ["site"], [v, v])).toBeNull();
+  expect(make("visitor", "bands", window, ["site", "other"], [v])).toBeNull();
+  expect(make("session", "bands", window, ["site"], [v])).toBeNull();
+  expect(make("visitor", "bands", window, ["site"], [s])).toBeNull();
+  const visitor = make("visitor", "bands", window, ["site"], [v])!;
+  const session = make("session", "bands", window, ["site"], [s])!;
+  expect(
+    visitor.reaggregate(session.table, "observedVisitors", () => {}),
+  ).toEqual({
+    kind: "unsupported",
+  });
+  expect(
+    session.reaggregate(visitor.table, "observedSessions", () => {}),
+  ).toEqual({
+    kind: "unsupported",
   });
 });

@@ -1,16 +1,15 @@
 import { z } from "zod";
 
 import {
-  accumulateObservedSessionBands,
+  accumulateObservedFixedBands,
   accumulateVisitSiteMetric,
-  finalizeObservedSessionBands,
+  finalizeObservedFixedBands,
   finalizeVisitSiteMetric,
-  mergeObservedSessionBands,
+  mergeObservedFixedBands,
   mergeVisitSiteMetricStates,
-  OBSERVED_SESSION_VIEW_BAND_IDS,
-  OBSERVED_SESSION_VIEW_BANDS,
-  type ObservedSessionBandCounts,
-  type ObservedSessionBandState,
+  OBSERVED_FIXED_BAND_RECIPES,
+  type ObservedFixedBandGrain,
+  type ObservedFixedBandState,
   RAW_VISIT_SITE_METRIC_RECIPES,
   type RawVisitSiteMetric,
   type VisitSiteMetricState,
@@ -366,29 +365,33 @@ export class RawVisitSiteMetricPartitions {
   }
 }
 
-export function observedSessionBandRows(
-  buckets: ObservedSessionBandCounts | null,
+export function observedFixedBandRows(
+  grain: ObservedFixedBandGrain,
+  buckets: Readonly<Record<string, number>> | null,
   countField: string,
 ): readonly DatasetRow[] {
   if (!buckets) return [];
-  return OBSERVED_SESSION_VIEW_BAND_IDS.map((band) => {
-    const { min, max } = OBSERVED_SESSION_VIEW_BANDS[band];
-    const key = datasetValue(band);
-    return {
-      key: [key],
-      values: {
-        band: key,
-        minimum: datasetValue(min),
-        maximumInclusive: datasetValue(max),
-        [countField]: datasetValue(buckets[band]),
-      },
-    };
-  });
+  return Object.entries(OBSERVED_FIXED_BAND_RECIPES[grain].bands).map(
+    ([band, { min, max }]) => {
+      const key = datasetValue(band);
+      return {
+        key: [key],
+        values: {
+          band: key,
+          minimum: datasetValue(min),
+          maximumInclusive: datasetValue(max),
+          [countField]: datasetValue(buckets[band]),
+        },
+      };
+    },
+  );
 }
 
-export function observedSessionBandColumns(
+export function observedFixedBandColumns(
+  grain: ObservedFixedBandGrain,
   countField: string,
 ): readonly DatasetColumn[] {
+  const recipe = OBSERVED_FIXED_BAND_RECIPES[grain];
   return [
     {
       id: "band",
@@ -399,7 +402,7 @@ export function observedSessionBandColumns(
       nullable: false,
       aggregation: null,
       additivity: "unknown",
-      semanticType: "observed-session-view-band",
+      semanticType: grain + "-observed-fixed-band",
     },
     ...(["minimum", "maximumInclusive"] as const).map((id): DatasetColumn => ({
       id,
@@ -410,35 +413,37 @@ export function observedSessionBandColumns(
       nullable: id === "maximumInclusive",
       aggregation: null,
       additivity: "unknown",
-      semanticType: "observed-session-view-band-bound",
+      semanticType: grain + "-observed-fixed-band-bound",
     })),
     {
       id: countField,
-      label: "Observed sessions",
+      label: recipe.valueLabel,
       role: "measure",
       type: "integer",
       unit: "count",
       nullable: false,
-      aggregation: "state:observed-session-view-bands",
+      aggregation: "state:" + grain + "-observed-fixed-bands",
       // A finalized count is not proof of disjoint site-local populations.
       additivity: "non-additive",
-      semanticType: "observed-site-local-sessions",
+      semanticType: recipe.semanticType,
     },
   ];
 }
 
 /** Request-local proof minted only from successful, fully sealed raw D1
- * shards of one unfiltered report-only Session observation. The source table
+ * shards of one unfiltered report-only entity observation. The source table
  * has synthetic partition ordinals and finished bands, never site/entity IDs. */
-export class RawObservedSessionHistogramPartitions {
-  static readonly fieldId = "observedSessions";
+export class RawObservedHistogramPartitions {
+  readonly #grain: ObservedFixedBandGrain;
   readonly #table: DatasetTable;
-  readonly #states: readonly ObservedSessionBandState[];
+  readonly #states: readonly ObservedFixedBandState[];
 
   private constructor(
     table: DatasetTable,
-    states: readonly ObservedSessionBandState[],
+    states: readonly ObservedFixedBandState[],
+    grain: ObservedFixedBandGrain,
   ) {
+    this.#grain = grain;
     this.#table = table;
     this.#states = states;
   }
@@ -448,21 +453,22 @@ export class RawObservedSessionHistogramPartitions {
   }
 
   static fromSealedReport(
+    grain: ObservedFixedBandGrain,
     id: string,
     window: DatasetWindow,
     authorizedSiteIds: readonly string[],
     partitions: readonly {
       readonly siteIds: readonly string[];
       readonly scannedPages: number;
-      readonly counts: ObservedSessionBandCounts;
+      readonly counts: Readonly<Record<string, number>>;
     }[],
-  ): RawObservedSessionHistogramPartitions | null {
+  ): RawObservedHistogramPartitions | null {
     const expected = new Set(authorizedSiteIds);
     const consumed = new Set<string>();
-    const states: ObservedSessionBandState[] = [];
+    const states: ObservedFixedBandState[] = [];
     const rows: DatasetRow[] = [];
-    const field = RawObservedSessionHistogramPartitions.fieldId;
     if (
+      !Object.hasOwn(OBSERVED_FIXED_BAND_RECIPES, grain) ||
       expected.size !== authorizedSiteIds.length ||
       expected.has("") ||
       !Number.isSafeInteger(window.fromMs) ||
@@ -472,6 +478,7 @@ export class RawObservedSessionHistogramPartitions {
     )
       return null;
 
+    const field = OBSERVED_FIXED_BAND_RECIPES[grain].fieldId;
     for (const [
       index,
       { siteIds, counts, scannedPages },
@@ -481,7 +488,7 @@ export class RawObservedSessionHistogramPartitions {
         if (!expected.has(siteId) || consumed.has(siteId)) return null;
         consumed.add(siteId);
       }
-      const state = accumulateObservedSessionBands(counts);
+      const state = accumulateObservedFixedBands(grain, counts);
       if (
         !state ||
         !Number.isSafeInteger(scannedPages) ||
@@ -490,8 +497,9 @@ export class RawObservedSessionHistogramPartitions {
         return null;
       states.push(state);
       const partition = Object.freeze(datasetValue(index + 1));
-      for (const row of observedSessionBandRows(
-        finalizeObservedSessionBands(state).buckets,
+      for (const row of observedFixedBandRows(
+        grain,
+        finalizeObservedFixedBands(state).buckets,
         field,
       )) {
         rows.push(
@@ -527,9 +535,9 @@ export class RawObservedSessionHistogramPartitions {
         additivity: "unknown",
         semanticType: null,
       },
-      ...observedSessionBandColumns(field),
+      ...observedFixedBandColumns(grain, field),
     ];
-    return new RawObservedSessionHistogramPartitions(
+    return new RawObservedHistogramPartitions(
       Object.freeze({
         id,
         kind: "table",
@@ -540,11 +548,12 @@ export class RawObservedSessionHistogramPartitions {
           precision: "exact",
           completeness: "complete",
           provenance: "raw",
-          grain: "session-site-partitioned-bands",
+          grain: grain + "-site-partitioned-bands",
           window: Object.freeze({ ...window }),
         }),
       }),
       Object.freeze(states),
+      grain,
     );
   }
 
@@ -555,31 +564,35 @@ export class RawObservedSessionHistogramPartitions {
   ):
     | {
         readonly kind: "exact";
-        readonly shape: "session-fixed-bands";
-        readonly buckets: ObservedSessionBandCounts | null;
+        readonly shape: "observed-fixed-bands";
+        readonly grain: ObservedFixedBandGrain;
+        readonly buckets: Readonly<Record<string, number>> | null;
       }
     | { readonly kind: "unsupported" | "unsafe-integer" } {
     if (
       source !== this.#table ||
-      fieldId !== RawObservedSessionHistogramPartitions.fieldId
+      fieldId !== OBSERVED_FIXED_BAND_RECIPES[this.#grain].fieldId
     )
       return { kind: "unsupported" };
-    let state = accumulateObservedSessionBands({
-      one: 0,
-      two: 0,
-      threeToFive: 0,
-      sixPlus: 0,
-    })!;
+    let state = accumulateObservedFixedBands(
+      this.#grain,
+      Object.fromEntries(
+        Object.keys(OBSERVED_FIXED_BAND_RECIPES[this.#grain].bands).map(
+          (id) => [id, 0],
+        ),
+      ),
+    )!;
     for (const next of this.#states) {
       charge();
-      const merged = mergeObservedSessionBands(state, next);
+      const merged = mergeObservedFixedBands(state, next);
       if (!merged) return { kind: "unsafe-integer" };
       state = merged;
     }
     return {
       kind: "exact",
-      shape: "session-fixed-bands",
-      buckets: finalizeObservedSessionBands(state).buckets,
+      shape: "observed-fixed-bands",
+      grain: this.#grain,
+      buckets: finalizeObservedFixedBands(state).buckets,
     };
   }
 }
