@@ -358,29 +358,50 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await privateCanvasScenario({ baseURL, browser, page }, "visitors");
   });
 
+  test("DAG A1l private site ranking: stable keys and authorized display names", async ({
+    baseURL,
+    browser,
+    page,
+  }) => {
+    await privateCanvasScenario({ baseURL, browser, page }, "ranking");
+  });
+
   async function privateCanvasScenario(
     {
       baseURL,
       browser,
       page,
     }: { baseURL: string | undefined; browser: Browser; page: Page },
-    scenario: "existing" | "views" | "visitors",
+    scenario: "existing" | "views" | "visitors" | "ranking",
   ) {
     test.setTimeout(180_000);
     const convert = scenario !== "existing";
     const visitors = scenario === "visitors";
-    const slug = visitors
-      ? "a1-visitors"
-      : convert
-        ? "a1-convert"
-        : "a1-canvas";
-    const dashboardId = visitors
-      ? "34567890-1234-4234-8234-123456789ab9"
-      : convert
-        ? "34567890-1234-4234-8234-123456789abf"
-        : "34567890-1234-4234-8234-123456789abc";
-    const dashboardName = visitors ? "A1 identity metric" : "A1 scoped visits";
-    const cardTitle = visitors ? "Visitor summary" : "A1 real visit count";
+    const ranking = scenario === "ranking";
+    const slug = ranking
+      ? "a1-ranking"
+      : visitors
+        ? "a1-visitors"
+        : convert
+          ? "a1-convert"
+          : "a1-canvas";
+    const dashboardId = ranking
+      ? "34567890-1234-4234-8234-123456789ab8"
+      : visitors
+        ? "34567890-1234-4234-8234-123456789ab9"
+        : convert
+          ? "34567890-1234-4234-8234-123456789abf"
+          : "34567890-1234-4234-8234-123456789abc";
+    const dashboardName = ranking
+      ? "A1 authorized ranking"
+      : visitors
+        ? "A1 identity metric"
+        : "A1 scoped visits";
+    const cardTitle = ranking
+      ? "Views by site"
+      : visitors
+        ? "Visitor summary"
+        : "A1 real visit count";
     const metricId = visitors ? "visitors" : "views";
     const cardId = "scoped-visit-count";
     const teamPath = "/en/app/" + slug + "-team";
@@ -425,7 +446,10 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         "/api/private/admin/sites",
         {
           teamId: team.id,
-          name: "A1 Source " + suffix,
+          name:
+            ranking && suffix !== "C"
+              ? "Same ranking name"
+              : "A1 Source " + suffix,
           domain: slug + "-" + suffix.toLowerCase() + ".example.test",
           publicEnabled: false,
         },
@@ -454,9 +478,23 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
               source: convert
                 ? { type: "site", siteId: a.id }
                 : { type: "sites", siteIds: [a.id, b.id] },
-              context: { filterMode: "inherit" },
+              context: {
+                filterMode: "inherit",
+                ...(ranking ? { comparison: "never" } : {}),
+              },
               definition: {
                 source: "visit",
+                ...(ranking
+                  ? {
+                      dimensions: [
+                        {
+                          id: "project",
+                          field: { kind: "visit", field: "site" },
+                        },
+                      ],
+                      sort: { id: "views", direction: "desc" },
+                    }
+                  : {}),
                 measures: [
                   { id: metricId, operation: "metric", metric: metricId },
                 ],
@@ -464,14 +502,26 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             },
           ],
           transforms: [],
-          visualization: {
-            mode: "preset",
-            presetId: "metric",
-            presetVersion: 1,
-            bindings: {
-              value: [{ datasetId: "visit-count", fieldId: metricId }],
-            },
-          },
+          visualization: ranking
+            ? {
+                mode: "preset",
+                presetId: "table",
+                presetVersion: 1,
+                bindings: {
+                  dimensions: [
+                    { datasetId: "visit-count", fieldId: "project" },
+                  ],
+                  measures: [{ datasetId: "visit-count", fieldId: "views" }],
+                },
+              }
+            : {
+                mode: "preset",
+                presetId: "metric",
+                presetVersion: 1,
+                bindings: {
+                  value: [{ datasetId: "visit-count", fieldId: metricId }],
+                },
+              },
         },
       ],
     };
@@ -484,7 +534,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       visitorId = id,
     ) => {
       const time = now - daysAgo * day;
-      const identity = sqlText(id);
+      // Existing cases share the setup but may also run in the same suite.
+      const identity = sqlText(slug + "-" + id);
       return (
         "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) " +
         "SELECT site_pk,site_id," +
@@ -525,6 +576,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           : []),
         visit(b.id, "a1-reference-b", 10),
         visit(c.id, "a1-excluded-c", 1),
+        ...(ranking
+          ? [
+              visit(a.id, "rank-a-repeat", 1),
+              visit(b.id, "rank-b-repeat", 2),
+              visit(c.id, "rank-inaccessible-repeat", 2),
+              visit(c.id, "rank-inaccessible-top", 3),
+            ]
+          : []),
         "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(" +
           [
             sqlText(dashboardId),
@@ -564,7 +623,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           siteIds,
         });
       };
-      await setMemberSites(convert ? [a.id, b.id, c.id] : [a.id, b.id]);
+      await setMemberSites(
+        convert && !ranking ? [a.id, b.id, c.id] : [a.id, b.id],
+      );
       await signIn(page, dashboardOwner, password);
       await page.goto(teamPath, { waitUntil: "domcontentloaded" });
 
@@ -641,6 +702,122 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
 
       const link = page.getByRole("link", { name: dashboardName, exact: true });
       const scopeHref = /[?&]configVersion=3(?:&|$)/;
+      if (ranking) {
+        const ids = [a.id, b.id].sort();
+        await expect(link).not.toHaveAttribute("href", scopeHref);
+        await link.click();
+        await page
+          .getByRole("button", {
+            name: "Switch to multi-site sources",
+            exact: true,
+          })
+          .click();
+        const dialog = page.getByRole("dialog", {
+          name: "Switch to multi-site sources",
+        });
+        await dialog
+          .getByRole("combobox", { name: "Source", exact: true })
+          .click();
+        await page
+          .getByRole("option", {
+            name: "Whole team (accessible sites)",
+            exact: true,
+          })
+          .click();
+        await dialog
+          .getByRole("button", { name: "Review source", exact: true })
+          .click();
+        const saved = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            response.request().method() === "PATCH" &&
+            url.pathname === detailPath &&
+            url.searchParams.get("configVersion") === "3" &&
+            url.searchParams.get("view") === "convert-source"
+          );
+        });
+        const firstBatch = waitForScoped("data-batch");
+        await dialog
+          .getByRole("button", { name: "Confirm conversion", exact: true })
+          .click();
+        const converted = await saved;
+        expect(converted.status()).toBe(200);
+        expect(await converted.json()).toMatchObject({ revision: 2 });
+        const verifyStableKeys = async (
+          response: Awaited<ReturnType<typeof waitForScoped>>,
+        ) => {
+          expect(response.status()).toBe(200);
+          const payload = await response.json();
+          expect(payload).toMatchObject({
+            cards: [
+              {
+                cardId,
+                data: {
+                  status: "ok",
+                  referenceDatasets: [],
+                  datasets: [
+                    {
+                      rows: ids.map((id) => ({
+                        key: [{ kind: "value", value: id }],
+                        values: {
+                          project: { kind: "value", value: id },
+                          views: { kind: "value", value: 2 },
+                        },
+                      })),
+                    },
+                  ],
+                },
+              },
+            ],
+          });
+          expect(JSON.stringify(payload)).not.toContain(c.id);
+        };
+        await verifyStableKeys(await firstBatch);
+        await expect(page).toHaveURL(
+          (url) =>
+            url.pathname === dashboardPath &&
+            url.searchParams.get("configVersion") === "3",
+        );
+        const table = page.locator(
+          "[data-private-scoped-canvas] [data-canvas-preset=table]",
+        );
+        const cells = table.locator("tbody tr td");
+        await expect(cells).toHaveText([
+          "Same ranking name",
+          "2",
+          "Same ranking name",
+          "2",
+        ]);
+        await expect(table).not.toContainText(c.name);
+        const renamed = await apiRequest<{ id: string; name: string }>(
+          managing,
+          "PATCH",
+          "/api/private/admin/sites",
+          {
+            siteId: ids[0],
+            name: "Zulu ranking name",
+          },
+        );
+        expect(renamed.status).toBe(200);
+        expect(renamed.payload.data).toMatchObject({
+          id: ids[0],
+          name: "Zulu ranking name",
+        });
+        const reloadBatch = waitForScoped("data-batch");
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await verifyStableKeys(await reloadBatch);
+        // The renamed first site sorts after the second by label, but its
+        // stable provider rank stays first and each authorized row survives.
+        await expect(cells).toHaveText([
+          "Zulu ranking name",
+          "2",
+          "Same ranking name",
+          "2",
+        ]);
+        await expect(table).not.toContainText(c.name);
+        for (const id of ids) await expect(table).not.toContainText(id);
+        return;
+      }
       if (visitors) {
         await expect(link).not.toHaveAttribute("href", scopeHref);
         await link.click();
