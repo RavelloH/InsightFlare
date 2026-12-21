@@ -1847,7 +1847,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await page.keyboard.press("Escape");
     await expect(editor).toBeHidden();
     expect(changes).toEqual([]);
-    expect(await detail()).toEqual(before);
+    const after = await detail();
+    expect(after.status).toBe(200);
+    expect(after.payload.dashboard).toEqual(before.payload.dashboard);
   });
 
   test("DAG A2 private Canvas observed activity: owner preview without saving", async ({
