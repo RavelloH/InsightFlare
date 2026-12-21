@@ -89,21 +89,25 @@ import type {
 } from "@/lib/custom-dashboards/server/card-data";
 import {
   add,
+  aggregate,
   and,
   compileD1Mutation,
   compileD1Query,
+  count,
   createD1DatabaseClient,
   deleteFrom,
   eq,
   filter,
   inList,
   insert,
+  inSubquery,
   isNull,
   join,
   limit,
   or,
   param,
   project,
+  scalar,
   scan,
   schema,
   sort,
@@ -114,7 +118,11 @@ import { D1_MAX_BOUND_PARAMETERS } from "@/lib/db/d1-budget";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import { canAccessMemberSite } from "@/lib/edge/auth/member-site-access";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
-import { readTeamAccessForIdentity } from "@/lib/edge/auth/site-access";
+import {
+  readTeamAccessForIdentity,
+  readTeamAccessSnapshot,
+  type TeamAccessGrant,
+} from "@/lib/edge/auth/site-access";
 import {
   currentInvocationLogger,
   errorLogData,
@@ -1199,7 +1207,77 @@ async function savePrivateCanvasSource(
   );
 }
 
-/** Keep both authoring actions on the existing owner, team, private format
+type PrivateCanvasWriteGrant = {
+  readonly grant: TeamAccessGrant;
+  readonly siteIds: readonly string[];
+};
+
+function currentPrivateCanvasGrant(
+  userId: string,
+  teamId: string,
+  { grant, siteIds }: PrivateCanvasWriteGrant,
+) {
+  const teams = scan(schema.teams);
+  const sites = scan(schema.sites);
+  // Compare the exact authority that passed the canonical checks. A
+  // concurrent edit to the grant may cause a conservative conflict.
+  const current = (() => {
+    if (grant.kind === "system-admin") {
+      const users = scan(schema.users);
+      const admins = filter(
+        users,
+        eq(users.columns.system_role, param("admin")),
+      );
+      return inSubquery(
+        param(userId),
+        project(admins, { id: admins.columns.id }),
+      );
+    }
+    if (grant.kind === "team-owner") {
+      const owned = filter(
+        teams,
+        eq(teams.columns.owner_user_id, param(userId)),
+      );
+      return inSubquery(
+        param(teamId),
+        project(owned, { id: owned.columns.id }),
+      );
+    }
+    const members = scan(schema.team_members);
+    const matching = filter(
+      members,
+      and(
+        eq(members.columns.team_id, param(teamId)),
+        eq(members.columns.role, param(grant.role)),
+        grant.siteIdsJson === null
+          ? isNull(members.columns.site_ids_json)
+          : eq(members.columns.site_ids_json, param(grant.siteIdsJson)),
+      ),
+    );
+    return inSubquery(
+      param(userId),
+      project(matching, { id: matching.columns.user_id }),
+    );
+  })();
+  const sameTeam = inSubquery(
+    param(teamId),
+    project(teams, { id: teams.columns.id }),
+  );
+  if (!siteIds.length) return and(current, sameTeam);
+  const sameSites = aggregate(
+    filter(
+      sites,
+      and(
+        eq(sites.columns.team_id, param(teamId)),
+        inList(sites.columns.id, siteIds),
+      ),
+    ),
+    { groupBy: {}, aggregates: { total: count() } },
+  );
+  return and(current, sameTeam, eq(scalar(sameSites), param(siteIds.length)));
+}
+
+/** Keep authoring actions on the existing owner, team, private format
  * and revision comparison. A failed compare never discloses the new row. */
 async function updatePrivateScopedCanvasConfig(
   env: Env,
@@ -1211,7 +1289,9 @@ async function updatePrivateScopedCanvasConfig(
   tag:
     | "dashboards.private_scoped_source.update"
     | "dashboards.private_visit_card.update"
-    | "dashboards.private_visit_project.update",
+    | "dashboards.private_visit_project.update"
+    | "dashboards.private_canvas_card.update",
+  writeGrant?: PrivateCanvasWriteGrant,
 ) {
   const updated = await db(env).run(
     compileD1Mutation(
@@ -1229,6 +1309,12 @@ async function updatePrivateScopedCanvasConfig(
           eq(columns.visibility, param("private")),
           eq(columns.config_version, param(row.configVersion)),
           eq(columns.revision, param(expectedRevision)),
+          ...(writeGrant
+            ? [
+                eq(columns.config_json, param(row.configJson)),
+                currentPrivateCanvasGrant(session.userId, teamId, writeGrant),
+              ]
+            : []),
         ),
       })),
       { tag },
@@ -1437,9 +1523,14 @@ const privateScopedCanvasDataDraft =
       privateCanvasSourceSaveRequestSchema.shape.expectedRevision,
   });
 
-/** Use the ordinary card-data action and response for this closed draft. A
- * preview never issues a Dashboard UPDATE or changes the stored read route. */
-async function previewPrivateScopedCanvasData(
+const privateScopedCanvasDataSave = privateScopedCanvasDataDraft.pick({
+  expectedRevision: true,
+  draftCard: true,
+});
+
+/** The same closed graph may be previewed or saved through the private
+ * owner card selector. A preview never issues a Dashboard UPDATE. */
+async function editPrivateScopedCanvasData(
   request: Request,
   env: Env,
   session: EdgeSessionClaims,
@@ -1452,7 +1543,10 @@ async function previewPrivateScopedCanvasData(
   if (!before) return fail(request, 404, "dashboard_not_found");
   const body = await readBody(request);
   if (body instanceof Response) return body;
-  const parsed = privateScopedCanvasDataDraft.safeParse(body);
+  const saving = request.method === "PATCH";
+  const parsed = (
+    saving ? privateScopedCanvasDataSave : privateScopedCanvasDataDraft
+  ).safeParse(body);
   if (!parsed.success) return fail(request, 400, "invalid_dashboard");
   const { expectedRevision, draftCard, ...selection } = parsed.data;
   if (expectedRevision !== row.revision)
@@ -1462,6 +1556,8 @@ async function previewPrivateScopedCanvasData(
   if (draftCard.id !== before.id)
     return fail(request, 400, "invalid_dashboard");
 
+  const alignment = compileScopedVisitAlignmentGraph(draftCard);
+  if (!alignment.ok) return fail(request, 422, "invalid_dashboard");
   const candidate = privateScopedDashboardConfigSchema.safeParse({
     ...saved,
     cards: saved.cards.map((card) =>
@@ -1483,6 +1579,19 @@ async function previewPrivateScopedCanvasData(
     ))
   )
     return fail(request, 400, "dashboard_source_out_of_scope");
+  if (saving)
+    return savePrivateScopedCanvasData(
+      request,
+      env,
+      session,
+      row,
+      teamId,
+      saved,
+      candidate.data,
+      before,
+      alignment.plan.card,
+      expectedRevision,
+    );
   const input = canvasSelectionReadInput(
     session,
     teamId,
@@ -1558,8 +1667,137 @@ async function previewPrivateScopedCanvasData(
   }
 }
 
-/** Only the version-aware owner path can read, preview or replace a single
- * source. Never expose this format to V2 clients or persist preview input. */
+async function savePrivateScopedCanvasData(
+  request: Request,
+  env: Env,
+  session: EdgeSessionClaims,
+  row: DashboardRow,
+  teamId: string,
+  saved: PrivateScopedDashboardConfig,
+  candidate: PrivateScopedDashboardConfig,
+  before: PrivateCanvasPreviewCard,
+  card: PrivateCanvasPreviewCard,
+  expectedRevision: number,
+): Promise<Response> {
+  if (
+    (!privateCanvasVisitProjectState(before) &&
+      !compileScopedVisitAlignmentGraph(before).ok) ||
+    card.title !== before.title ||
+    card.description !== before.description
+  )
+    return fail(request, 422, "invalid_dashboard");
+
+  const { layout } = saved;
+  const sizes = [
+    ...layout.items
+      .filter(({ cardId }) => cardId === card.id)
+      .map(({ size }) => size),
+    ...Object.values(layout.overrides).flatMap((override) => {
+      const size = override?.sizes[card.id];
+      return size ? [size] : [];
+    }),
+  ];
+  const resolvers = canvasSchemaResolvers(inferCanvasCardSchema(card));
+  if (
+    !sizes.length ||
+    sizes.some(
+      (size) =>
+        !compileCanvasVisualization(
+          card.visualization,
+          size,
+          resolvers.field,
+          resolvers.kind,
+        ).ok,
+    )
+  )
+    return fail(request, 422, "dashboard_incomplete_card");
+
+  // Keep the raw stored metadata, layout and all unrelated cards intact.
+  const raw: unknown = JSON.parse(row.configJson);
+  if (
+    !raw ||
+    typeof raw !== "object" ||
+    !("cards" in raw) ||
+    !Array.isArray(raw.cards)
+  )
+    return fail(request, 422, "invalid_dashboard");
+  const index = saved.cards.findIndex(({ id }) => id === card.id);
+  const target: unknown = raw.cards[index];
+  if (
+    !target ||
+    typeof target !== "object" ||
+    !("id" in target) ||
+    target.id !== card.id
+  )
+    return fail(request, 422, "invalid_dashboard");
+  raw.cards[index] = {
+    ...target,
+    queries: card.queries,
+    transforms: card.transforms,
+    visualization: card.visualization,
+  };
+  const configJson = JSON.stringify(raw);
+  const checked = normalizePrivateCanvasConfig(
+    configJson,
+    PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  );
+  if (!checked.ok)
+    return checked.reason === "too_large"
+      ? fail(request, 413, "dashboard_too_large")
+      : fail(request, 422, "invalid_dashboard");
+
+  const sources = [
+    ...configSources(saved).values(),
+    ...configSources(candidate).values(),
+  ];
+  const scopedSites = [
+    ...new Set(
+      sources.flatMap((source) =>
+        source.type === "site"
+          ? [source.siteId]
+          : source.type === "sites"
+            ? source.siteIds
+            : [],
+      ),
+    ),
+  ];
+  const access = await readTeamAccessSnapshot(env, teamId, session);
+  const allowedSiteIds = access?.allowedSiteIds;
+  if (
+    !access ||
+    sources.some(
+      (source) => source.type === "team" && source.teamId !== teamId,
+    ) ||
+    (allowedSiteIds &&
+      scopedSites.some(
+        (siteId) => !canAccessMemberSite(allowedSiteIds, siteId),
+      ))
+  )
+    return fail(request, 404, "dashboard_not_found");
+
+  if (
+    !(await updatePrivateScopedCanvasConfig(
+      env,
+      session,
+      row,
+      teamId,
+      expectedRevision,
+      configJson,
+      "dashboards.private_canvas_card.update",
+      { grant: access.grant, siteIds: scopedSites },
+    ))
+  )
+    return fail(request, 409, "dashboard_revision_conflict");
+  return jsonResponseFor(
+    request,
+    { revision: expectedRevision + 1 },
+    200,
+    privateCanvasNoStore,
+  );
+}
+
+/** Only the version-aware owner path can read, preview or edit scoped cards.
+ * Never expose this stored format to V1 or V2 clients. */
 async function readPrivateScopedDashboard(
   request: Request,
   env: Env,
@@ -1582,7 +1820,9 @@ async function readPrivateScopedDashboard(
   const read =
     request.method === "GET" &&
     (view === null || view === "data" || view === "data-batch");
-  const dataPreview = request.method === "POST" && view === "data";
+  const dataEdit =
+    (request.method === "POST" || request.method === "PATCH") &&
+    view === "data";
   const sourcePreview = request.method === "POST" && view === "source-preview";
   const observedPreview =
     request.method === "POST" && view === PRIVATE_CANVAS_OBSERVED_PREVIEW_VIEW;
@@ -1597,7 +1837,7 @@ async function readPrivateScopedDashboard(
       view === PRIVATE_CANVAS_VISIT_PROJECT_SAVE_VIEW);
   if (
     (!read &&
-      !dataPreview &&
+      !dataEdit &&
       !sourcePreview &&
       !sourceSave &&
       !observedPreview &&
@@ -1619,10 +1859,10 @@ async function readPrivateScopedDashboard(
   )
     return fail(request, 404, "dashboard_not_found");
 
-  if (dataPreview) {
+  if (dataEdit) {
     const cardId = privateScopedCanvasCardId(params);
     const response = cardId
-      ? await previewPrivateScopedCanvasData(
+      ? await editPrivateScopedCanvasData(
           request,
           env,
           session,
@@ -1964,6 +2204,14 @@ export async function handleDashboards(
       url.searchParams,
     );
   const params = url.searchParams;
+  if (
+    request.method === "PATCH" &&
+    params.getAll("view").includes("data") &&
+    params
+      .getAll("configVersion")
+      .includes(String(PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION))
+  )
+    return fail(request, 422, "invalid_dashboard");
   // A private authoring PATCH must not enter either the normal portable
   // update or a conversion branch, even with another selector appended.
   if (

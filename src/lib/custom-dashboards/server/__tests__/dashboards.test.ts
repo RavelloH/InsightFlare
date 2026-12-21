@@ -3616,7 +3616,7 @@ describe("dashboard resource API", () => {
     // The owner may preview a closed draft using the existing V3 card-data
     // action without replacing the stored card or touching a sibling.
     const record = database.prepare(
-      "SELECT config_json, config_version, revision FROM dashboards WHERE id=?",
+      "SELECT config_json, config_version, revision, updated_at FROM dashboards WHERE id=?",
     );
     const original = record.get(dashboardId);
     const path = "https://app.test/api/private/dashboards/" + dashboardId;
@@ -3917,6 +3917,226 @@ describe("dashboard resource API", () => {
       writes: [],
     });
     expect(record.get(dashboardId)).toEqual(original);
+    // Store through the ordinary owner resource, not the fixture SQL used
+    // above to build test vectors, and reload through the unchanged GETs.
+    const writeSql = /^\s*UPDATE\s+"?dashboards"?\s/i;
+    const saveAuthored = async (
+      payload: unknown,
+      actor = session("member"),
+      candidateEnv = actual,
+    ) => {
+      trace.preparedSql.length = 0;
+      const response = await handleDashboards(
+        new Request(
+          path + "?configVersion=3&view=data&cardId=" + teamSavedCard.id,
+          {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload),
+          },
+        ),
+        candidateEnv,
+        { session: actor, dashboardId },
+      );
+      return {
+        status: response.status,
+        cache: response.headers.get("cache-control"),
+        json: await response.json(),
+        writes: trace.preparedSql.filter((sql) => writeSql.test(sql)),
+        facts: facts().length,
+      };
+    };
+    const payload = { expectedRevision: 1, draftCard: dualDraft };
+    const restoreGrant = () => grant.run(JSON.stringify(allowed));
+    expect(
+      await saveAuthored({ ...payload, expectedRevision: 2 }),
+    ).toMatchObject({ status: 409, writes: [], facts: 0 });
+    expect(await saveAuthored({ ...payload, timeRange })).toMatchObject({
+      status: 400,
+      writes: [],
+      facts: 0,
+    });
+    expect(
+      await saveAuthored({
+        ...payload,
+        draftCard: { ...dualDraft, title: "changed" },
+      }),
+    ).toMatchObject({ status: 422, writes: [], facts: 0 });
+    expect(await saveAuthored(payload, session("outsider"))).toMatchObject({
+      status: 404,
+      writes: [],
+      facts: 0,
+    });
+    grant.run(JSON.stringify(["site-a1"]));
+    try {
+      expect(await saveAuthored(payload)).toMatchObject({
+        status: 404,
+        writes: [],
+        facts: 0,
+      });
+    } finally {
+      restoreGrant();
+    }
+    const role = database.prepare(
+      "UPDATE users SET system_role=? WHERE id='member'",
+    );
+    const move = database.prepare(
+      "UPDATE sites SET team_id=? WHERE id='site-a2'",
+    );
+    const actor = session("member");
+    for (const change of [
+      {
+        before: () => {},
+        mutate: () => grant.run(JSON.stringify(["site-a1"])),
+        after: restoreGrant,
+        actor,
+      },
+      {
+        before: () => {},
+        mutate: () => move.run("team-b"),
+        after: () => move.run("team-a"),
+        actor,
+      },
+      {
+        before: () => role.run("admin"),
+        mutate: () => role.run("user"),
+        after: () => role.run("user"),
+        actor: { ...actor, systemRole: "admin" as const },
+      },
+    ]) {
+      change.before();
+      let candidateChanges: number | undefined;
+      const dbBinding = createSqliteD1Database(database, trace);
+      const raceEnv = {
+        ...actual,
+        DB: {
+          ...dbBinding,
+          prepare(sql: string) {
+            const stmt = dbBinding.prepare(sql);
+            if (!writeSql.test(sql)) return stmt;
+            change.mutate();
+            const run = stmt.run.bind(stmt);
+            stmt.run = async <T>() => {
+              const output = await run<T>();
+              candidateChanges = output.meta.changes;
+              return output;
+            };
+            return stmt;
+          },
+        },
+      };
+      try {
+        expect(
+          await saveAuthored(payload, change.actor, raceEnv),
+        ).toMatchObject({
+          status: 409,
+          cache: "no-store",
+          writes: [expect.stringMatching(writeSql)],
+          facts: 0,
+        });
+        expect(candidateChanges).toBe(0);
+        expect(record.get(dashboardId)).toEqual(original);
+      } finally {
+        change.after();
+      }
+    }
+    const restoreOriginal = database.prepare(
+      "UPDATE dashboards SET config_json=?,revision=?,updated_at=? WHERE id=?",
+    );
+    const originalRow = original as {
+      config_json: string;
+      revision: number;
+      updated_at: number;
+    };
+    try {
+      expect(await saveAuthored(payload)).toMatchObject({
+        status: 200,
+        cache: "no-store",
+        writes: [expect.stringMatching(writeSql)],
+        facts: 0,
+        json: { revision: 2 },
+      });
+      const persisted = record.get(dashboardId) as {
+        config_json: string;
+        revision: number;
+        config_version: number;
+      };
+      expect(persisted).toMatchObject({ revision: 2, config_version: 3 });
+      const originalJson = JSON.parse(originalRow.config_json);
+      const persistedJson = JSON.parse(persisted.config_json);
+      const index = mixed.cards.findIndex((c) => c.id === teamSavedCard.id);
+      expect(persistedJson).toEqual({
+        ...originalJson,
+        cards: originalJson.cards.map((raw: object, i: number) =>
+          i === index
+            ? {
+                ...raw,
+                queries: dualDraft.queries,
+                transforms: dualDraft.transforms,
+                visualization: dualDraft.visualization,
+              }
+            : raw,
+        ),
+      });
+      const savedDual = await getSavedCards([teamSavedCard.id]);
+      expect(savedDual).toMatchObject({
+        status: 200,
+        cache: "no-store",
+        facts: 4,
+        writes: [],
+      });
+      expect(deltaValue(savedDual.json.data)).toEqual(datasetValue(4));
+      const storedPair = await getSavedCards([teamSavedCard.id, chart.id]);
+      expect(storedPair).toMatchObject({
+        status: 200,
+        cache: "no-store",
+        facts: 4,
+        writes: [],
+      });
+      expect(deltaValue(storedPair.json.cards?.[0]?.data)).toEqual(
+        datasetValue(4),
+      );
+      const alignedSibling = storedPair.json.cards?.[1]?.data;
+      expect(alignedSibling?.status).toBe("ok");
+      expect(
+        alignedSibling?.datasets.find((d) => d.id === "aligned")?.rows[0]
+          ?.values,
+      ).toEqual({
+        "team-views": datasetValue(9),
+        "subset-views": datasetValue(5),
+      });
+
+      // The ordinary reader still treats distinct field aliases as distinct
+      // read identities. Only the common Team leaf is reused in this pair.
+      const aliasedPair = await getSavedCards([
+        teamSavedCard.id,
+        "difference-card",
+      ]);
+      expect(aliasedPair).toMatchObject({
+        status: 200,
+        cache: "no-store",
+        facts: 6,
+        writes: [],
+      });
+      expect(aliasedPair.json.cards?.map((c) => deltaValue(c.data))).toEqual([
+        datasetValue(4),
+        datasetValue(4),
+      ]);
+      expect(await saveAuthored(payload)).toMatchObject({
+        status: 409,
+        writes: [],
+        facts: 0,
+      });
+      expect(record.get(dashboardId)).toEqual(persisted);
+    } finally {
+      restoreOriginal.run(
+        originalRow.config_json,
+        originalRow.revision,
+        originalRow.updated_at,
+        dashboardId,
+      );
+    }
+
     const equal = configForSubset({
       type: "sites",
       siteIds: ["site-a1", "site-a2", "site-a3"],
@@ -4649,6 +4869,8 @@ describe("dashboard resource API", () => {
       for (const view of [
         "?configVersion=3&view=add-visit-card",
         "?configVersion=3&view=convert-source&view=add-visit-card",
+        "?configVersion=3&view=data&cardId=card",
+        "?configVersion=2&configVersion=3&view=data&cardId=card",
       ]) {
         const denied = await call(env, "owner", "PATCH", {
           id,
