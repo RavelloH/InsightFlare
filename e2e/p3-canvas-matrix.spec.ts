@@ -5,6 +5,7 @@ import { stripVTControlCharacters } from "node:util";
 import { expect, type Page, test } from "@playwright/test";
 import { z } from "zod";
 
+import { P3_PRESETS } from "../src/lib/custom-dashboards/contract/visualization-v2";
 import {
   assertP3LocalOrigin,
   checkP3RuntimeData,
@@ -17,6 +18,7 @@ import {
 } from "./support/p3-canvas-browser";
 import {
   createP3Matrix,
+  P3_EVIDENCE_PROFILES,
   type P3EvidenceCase,
   type P3Fixture,
   type P3Manifest,
@@ -361,7 +363,13 @@ test("P3 matrix: real query results, responsive geometry and keyboard Focus", as
     });
   }
   const summary = summarizeP3Matrix(matrix);
-  expect(summary.presets).toBe(48);
+  expect(matrix.cases.map(({ id }) => id).sort()).toEqual(
+    P3_PRESETS.flatMap(({ id, allowedSizes }) =>
+      allowedSizes.flatMap((size) =>
+        P3_EVIDENCE_PROFILES.map((profile) => [id, size, profile].join("/")),
+      ),
+    ).sort(),
+  );
   expect(errorLog, "Browser page exceptions").toHaveLength(0);
   expect(checks.anonymousCardData, "Anonymous visibility boundary").not.toBe(
     "failed",
@@ -391,7 +399,7 @@ test("P3 matrix: real query results, responsive geometry and keyboard Focus", as
   }
 });
 
-test("P3 Dashboard stress: c999 real viewport, progressive 48-card load and local browser samples", async ({
+test("P3 Dashboard stress: c999 real viewport, progressive full catalog load and local browser samples", async ({
   browser,
   baseURL,
 }, testInfo) => {
@@ -491,7 +499,12 @@ test("P3 Dashboard stress: c999 real viewport, progressive 48-card load and loca
       "6",
     );
     const cards = page.locator("[data-dashboard-columns] [data-card-id]");
-    await expect(cards).toHaveCount(48);
+    await expect(cards).toHaveCount(cases.length);
+    expect(
+      await cards.evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute("data-card-id")).sort(),
+      ),
+    ).toEqual(cases.map(({ preset }) => preset).sort());
     await expect(
       page.locator("[data-canvas-preset][data-canvas-density]").first(),
     ).toBeVisible({ timeout: 15_000 });
@@ -584,7 +597,13 @@ test("P3 Dashboard stress: c999 real viewport, progressive 48-card load and loca
     samples.failed,
     "See per-preset actual geometry misses in the stress record",
   ).toHaveLength(0);
-  expect(samples.rendered).toHaveLength(48);
+  expect(
+    samples.rendered
+      .map(({ observedPreset, profile }) => [observedPreset, profile].join("/"))
+      .sort(),
+  ).toEqual(
+    cases.map(({ preset, profile }) => [preset, profile].join("/")).sort(),
+  );
   for (const batch of samples.actualWorkerBatchReplies) {
     expect(batch.status, "Saved Canvas batch transport succeeds").toBe(200);
     expect(

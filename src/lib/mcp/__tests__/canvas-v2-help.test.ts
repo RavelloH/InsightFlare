@@ -141,6 +141,57 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
       cursor: string | null;
       hasMore: boolean;
     };
+    // The frozen Canvas base (db60b2cc) already represented Ranking through
+    // the Table preset. Keep the complete canonical catalog in its original order.
+    const canvasBaseline = [
+      "metric",
+      "metric-list",
+      "gauge",
+      "bullet",
+      "progress",
+      "line",
+      "step",
+      "area",
+      "streamgraph",
+      "time-bar",
+      "combo",
+      "range-band",
+      "bump",
+      "category-bar",
+      "dumbbell",
+      "slope",
+      "lollipop",
+      "diverging-bar",
+      "range-bar",
+      "waterfall",
+      "pareto",
+      "radar",
+      "pie",
+      "donut",
+      "ratio-bar",
+      "waffle",
+      "treemap",
+      "sunburst",
+      "icicle",
+      "mosaic",
+      "histogram",
+      "box-plot",
+      "cdf",
+      "density",
+      "violin",
+      "histogram-2d",
+      "scatter",
+      "bubble",
+      "heatmap",
+      "bubble-matrix",
+      "calendar-heatmap",
+      "geo-map",
+      "funnel",
+      "retention",
+      "table",
+      "pivot-table",
+      "text",
+    ];
     const collected: Page["items"] = [];
     let cursor: string | undefined;
     for (let i = 0; i < 3; i++) {
@@ -156,7 +207,10 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
       cursor = guide.presets.cursor ?? undefined;
       expect(guide.presets.hasMore).toBe(i < 2);
     }
-    expect(collected).toHaveLength(48);
+    const ids = collected.map(({ id }) => id);
+    expect(ids).toEqual(canvasBaseline);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(cursor).toBeUndefined();
     expect(collected).toEqual(P3_PRESETS);
     expect(read({ search: "histogram-2d" })).toMatchObject({
       presets: {
