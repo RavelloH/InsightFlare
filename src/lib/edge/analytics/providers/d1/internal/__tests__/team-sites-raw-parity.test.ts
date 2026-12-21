@@ -1285,6 +1285,170 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
     }
   });
 
+  it("appends two valid result branches of one authorized native read without deduplicating or certifying their population", async () => {
+    const local = crossSiteFixture(100);
+    try {
+      local.db.exec(`DELETE FROM visits;
+        INSERT INTO teams(id,name,slug,owner_user_id)
+          VALUES ('other','Other','other','owner');
+        UPDATE sites SET team_id='other' WHERE id='site-100';`);
+      const add = local.db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,status,
+        started_at,last_activity_at,pathname,hostname
+      ) VALUES (?,?,?,'session','visitor','complete',?,?,'/','example.test')`);
+      for (const [pk, views] of [
+        [1, 4],
+        [2, 7],
+        [3, 7],
+        [99, 8],
+        [100, 17],
+      ] as const)
+        for (let index = 0; index < views; index++)
+          add.run(
+            pk,
+            "site-" + pk,
+            `union-${pk}-${index}`,
+            from + index,
+            from + index,
+          );
+      add.run(2, "site-2", "outside-union", from + day, from + day);
+      const time = createQueryTime(from, from + day, "UTC", twoDays.nowMs);
+      const filter = (id: string, operator: "ge" | "le") => ({
+        id,
+        kind: "filter" as const,
+        inputs: ["sites"],
+        params: {
+          mode: "all" as const,
+          predicates: [{ fieldId: "views", operator, value: 7 }],
+        },
+      });
+      const sort = (id: string, source: string) => ({
+        id,
+        kind: "sort" as const,
+        inputs: [source],
+        params: {
+          order: [
+            {
+              fieldId: "site",
+              direction: "asc" as const,
+              absent: "last" as const,
+            },
+          ],
+        },
+      });
+      const append = {
+        id: "appended",
+        kind: "union" as const,
+        inputs: ["left", "right"],
+        params: { mode: "append" as const },
+      };
+      const graph = [
+        filter("a", "ge"),
+        sort("left", "a"),
+        filter("b", "le"),
+        sort("right", "b"),
+        append,
+      ];
+      const ids = local.ids.slice(0, 99).reverse();
+      const domain = createSemanticSubjectDomain({
+        origin: "team",
+        teamId: "team" as TeamId,
+        siteIds: ids.map((id) => id as SiteId),
+      });
+      const proof = await readRawVisitSiteMetricPartitionsFromD1(
+        local.env,
+        domain,
+        {
+          context: teamQueryContext(
+            "team",
+            "private-dashboard",
+            domain.siteIds,
+          ),
+          time,
+          authorizationFingerprint: "fixture-owner",
+        },
+        "sites",
+        "views",
+      );
+      const factReads = () =>
+        local.trace.preparedSql.filter((sql) => /\bFROM visits\b/i.test(sql));
+      expect(factReads()).toHaveLength(4);
+      const oldReadCount = local.trace.preparedSql.length;
+      const result = executeInternalScopedMetricDag(proof, graph);
+      if (!result.ok) throw new Error(JSON.stringify(result.issue));
+      const rows = result.datasets.get("appended")!;
+      const oracle = local.db
+        .prepare(
+          `WITH counts AS (
+          SELECT v.site_id AS site, COUNT(*) AS views
+          FROM visits AS v JOIN sites AS s ON s.id = v.site_id
+          WHERE s.team_id='team'
+            AND v.site_id IN (${ids.map(() => "?").join(",")})
+            AND v.started_at>=? AND v.started_at<?
+          GROUP BY v.site_id
+        )
+        SELECT 0 AS ordinal, site, views FROM counts WHERE views>=7
+        UNION ALL
+        SELECT 1 AS ordinal, site, views FROM counts WHERE views<=7
+        ORDER BY ordinal, site COLLATE BINARY`,
+        )
+        .all(...ids, from, from + day);
+      expect(oracle.map(({ site }) => site)).toEqual([
+        "site-2",
+        "site-3",
+        "site-99",
+        "site-1",
+        "site-2",
+        "site-3",
+      ]);
+      expect(rows.rows).toEqual(
+        oracle.map(({ ordinal, site, views }) => ({
+          key: [datasetValue(ordinal as number), datasetValue(site as string)],
+          values: {
+            site: datasetValue(site as string),
+            views: datasetValue(views as number),
+          },
+        })),
+      );
+      expect(rows.metadata).toMatchObject({
+        precision: "exact",
+        completeness: "unknown",
+        provenance: "derived",
+        window: { fromMs: from, toMs: from + day, timeZone: "UTC" },
+        appendSelection: {
+          kind: "append",
+          order: "left-right",
+          leftRows: 3,
+          rightRows: 3,
+          siteKeyUniqueness: "not-proven",
+          population: "unproven",
+        },
+      });
+      expect(rows.metadata.totalBasis).toBeUndefined();
+      expect(rows.metadata.additivePartitionFields).toBeUndefined();
+      expect(rows.metadata.analysis).toBeUndefined();
+      expect(rows.totals).toBeUndefined();
+      expect(rows.columns.find(({ id }) => id === "views")?.additivity).toBe(
+        "non-additive",
+      );
+      expect(
+        executeInternalScopedMetricDag(proof, [
+          ...graph,
+          {
+            id: "merged",
+            kind: "reaggregate",
+            inputs: ["appended"],
+            params: { fieldId: "views", as: "total" },
+          },
+        ]),
+      ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+      expect(local.trace.preparedSql).toHaveLength(oldReadCount);
+      expect(factReads()).toHaveLength(4);
+    } finally {
+      local.db.close();
+    }
+  });
+
   it("limits complete authorized Visit site counts after global aggregation and explicit site-ID ties", async () => {
     const local = crossSiteFixture(100);
     try {

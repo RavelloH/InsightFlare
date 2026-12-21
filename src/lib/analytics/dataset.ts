@@ -216,6 +216,15 @@ export interface DatasetMetadata {
     readonly returnedRows: number;
     readonly omittedRows: number;
   };
+  /** Counts input row occurrences, never distinct site or population coverage. */
+  readonly appendSelection?: {
+    readonly kind: "append";
+    readonly order: "left-right";
+    readonly leftRows: number;
+    readonly rightRows: number;
+    readonly siteKeyUniqueness: "not-proven";
+    readonly population: "unproven";
+  };
   /** Unpublished private description; never contains runtime proof or raw state. */
   readonly analysis?: PrivateVisitViewsAnalysis;
   /** Display label from this fixed query's already authorized resource; never an identifier. */

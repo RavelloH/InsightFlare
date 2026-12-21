@@ -14,7 +14,8 @@ import {
   makeCanvasTransformMeter,
 } from "@/lib/analytics/canvas-transforms-support";
 import {
-  nativeVisitTopColumns,
+  appendNativeVisitRows,
+  nativeVisitCountColumns,
   topNativeVisitRows,
 } from "@/lib/analytics/canvas-transforms-table";
 import {
@@ -161,12 +162,12 @@ describe("internal native Top eligibility", () => {
         tie: "site-id-asc" as const,
       },
     };
-    expect(nativeVisitTopColumns(source.columns)).toEqual({
+    expect(nativeVisitCountColumns(source.columns)).toEqual({
       site: source.columns[0],
       views: source.columns[1],
     });
     expect(
-      nativeVisitTopColumns([measure("views"), dim("label")]),
+      nativeVisitCountColumns([measure("views"), dim("label")]),
     ).toBeUndefined();
     const last = source.rows[1]!;
     for (const [input, code] of [
@@ -242,6 +243,176 @@ describe("internal native Top eligibility", () => {
         code: "invalid_transform",
         path: ["transforms", 0, "params", "tie"],
       },
+    });
+  });
+});
+
+describe("internal native append eligibility", () => {
+  const window = { fromMs: 0, toMs: 100, timeZone: "UTC" };
+  const project = (id: string, fields = ["site", "views"]) => ({
+    id,
+    kind: "project" as const,
+    inputs: ["root"],
+    params: { fields: fields.map((fieldId) => ({ fieldId })) },
+  });
+  const append = {
+    id: "appended",
+    kind: "union" as const,
+    inputs: ["left", "right"],
+    params: { mode: "append" as const },
+  };
+
+  it("preserves measured zero occurrences without inventing missing or empty rows", () => {
+    const proof = RawVisitSiteMetricPartitions.fromCompleteCurrentRaw(
+      "views",
+      "root",
+      window,
+      ["zero", "no_row"],
+      [{ siteId: "zero", count: 0 }],
+    )!;
+    const graph = [project("left"), project("right"), append];
+    expect(canvasTransformSchema.safeParse(append).success).toBe(false);
+    const out = executeInternalScopedMetricDag(proof, graph);
+    if (!out.ok) throw new Error(JSON.stringify(out.issue));
+    expect(out.datasets.get("appended")?.rows).toEqual([
+      { key: [v(0), v("zero")], values: { site: v("zero"), views: v(0) } },
+      { key: [v(1), v("zero")], values: { site: v("zero"), views: v(0) } },
+    ]);
+    const empty = RawVisitSiteMetricPartitions.fromCompleteCurrentRaw(
+      "views",
+      "root",
+      window,
+      [],
+      [],
+    )!;
+    const blank = executeInternalScopedMetricDag(empty, graph);
+    if (!blank.ok) throw new Error(JSON.stringify(blank.issue));
+    expect(blank.datasets.get("appended")).toMatchObject({
+      rows: [],
+      metadata: {
+        completeness: "unknown",
+        appendSelection: { leftRows: 0, rightRows: 0 },
+      },
+    });
+    expect(blank.datasets.get("appended")?.totals).toBeUndefined();
+  });
+
+  it("rejects incompatible report windows and invalid occurrences without coercing values", () => {
+    const { table: source } =
+      RawVisitSiteMetricPartitions.fromCompleteCurrentRaw(
+        "views",
+        "root",
+        window,
+        ["a"],
+        [{ siteId: "a", count: 2 }],
+      )!;
+    const row = source.rows[0]!;
+    for (const [other, code] of [
+      [
+        {
+          ...source,
+          metadata: { ...source.metadata, window: { ...window, toMs: 99 } },
+        },
+        "incompatible_keys",
+      ],
+      [
+        {
+          ...source,
+          metadata: {
+            ...source.metadata,
+            window: { ...window, timeZone: "Asia/Shanghai" },
+          },
+        },
+        "incompatible_keys",
+      ],
+      [
+        {
+          ...source,
+          metadata: { ...source.metadata, precision: "unknown" as const },
+        },
+        "incompatible_keys",
+      ],
+      [{ ...source, rows: [row, row] }, "non_unique_key"],
+      [
+        {
+          ...source,
+          rows: [{ ...row, values: { ...row.values, views: missing } }],
+        },
+        "precision",
+      ],
+    ] as const) {
+      try {
+        appendNativeVisitRows(
+          append,
+          source,
+          other,
+          makeCanvasTransformMeter()(0),
+        );
+        throw new Error("An unsupported append input was admitted");
+      } catch (error) {
+        expect(error).toBeInstanceOf(CanvasTransformFailure);
+        expect((error as CanvasTransformFailure).issue.code).toBe(code);
+      }
+    }
+  });
+
+  it("rejects other branches, different field order and oversized materialization on one meter", () => {
+    const proof = RawVisitSiteMetricPartitions.fromCompleteCurrentRaw(
+      "views",
+      "root",
+      window,
+      ["a"],
+      [{ siteId: "a", count: 2 }],
+    )!;
+    expect(
+      executeInternalScopedMetricDag(proof, [
+        project("left"),
+        project("right", ["views", "site"]),
+        append,
+      ]),
+    ).toMatchObject({
+      ok: false,
+      issue: { code: "incompatible_keys", path: ["transforms", 2, "inputs"] },
+    });
+    expect(
+      executeInternalScopedMetricDag(proof, [
+        project("left"),
+        {
+          id: "right",
+          kind: "top",
+          inputs: ["root"],
+          params: { limit: 1, order: "views-desc", tie: "site-id-asc" },
+        },
+        append,
+      ]),
+    ).toMatchObject({
+      ok: false,
+      issue: { code: "unsupported_shape", path: ["transforms", 2, "inputs"] },
+    });
+    expect(
+      executeCanvasTransforms(
+        [proof.table],
+        [append as unknown as CanvasTransform],
+      ),
+    ).toMatchObject({ ok: false, issue: { code: "invalid_transform" } });
+
+    const sites = Array.from({ length: 501 }, (_, index) => "site-" + index);
+    const many = RawVisitSiteMetricPartitions.fromCompleteCurrentRaw(
+      "views",
+      "root",
+      window,
+      sites,
+      sites.map((siteId) => ({ siteId, count: 1 })),
+    )!;
+    expect(
+      executeInternalScopedMetricDag(many, [
+        project("left"),
+        project("right"),
+        append,
+      ]),
+    ).toMatchObject({
+      ok: false,
+      issue: { code: "budget", path: ["transforms", 2] },
     });
   });
 });

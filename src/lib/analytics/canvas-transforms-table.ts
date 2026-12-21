@@ -1,5 +1,6 @@
 import type {
   CanvasRuntimeTop,
+  CanvasRuntimeUnion,
   CanvasTransform,
 } from "./canvas-transforms-schema";
 import {
@@ -27,6 +28,7 @@ import {
   type DatasetRow,
   type DatasetTable,
   type DatasetValue,
+  datasetValue,
   MISSING_DATASET_VALUE,
   NULL_DATASET_VALUE,
 } from "./dataset";
@@ -43,7 +45,7 @@ const cell = (value: string | number | boolean): DatasetValue => ({
 
 /** Pure known columns for the closed raw site score. The runtime still
  * requires the original provider table and verifies actual identity cells. */
-export function nativeVisitTopColumns(columns: readonly DatasetColumn[]) {
+export function nativeVisitCountColumns(columns: readonly DatasetColumn[]) {
   const site = columns.find(({ id }) => id === "site");
   const views = columns.find(({ id }) => id === "views");
   if (
@@ -58,6 +60,47 @@ export function nativeVisitTopColumns(columns: readonly DatasetColumn[]) {
   )
     return undefined;
   return { site, views };
+}
+
+function verifyNativeVisitRows(
+  input: DatasetTable,
+  fields: NonNullable<ReturnType<typeof nativeVisitCountColumns>>,
+  meter: CanvasTransformMeter,
+  keyPath: readonly (string | number)[],
+  measurePath: readonly (string | number)[],
+): void {
+  const keys = new Set<string>();
+  for (const row of input.rows) {
+    meter.charge(1);
+    const identity = canvasValue(row, fields.site.id);
+    const value = canvasValue(row, fields.views.id);
+    if (
+      identity.kind !== "value" ||
+      typeof identity.value !== "string" ||
+      !/^[A-Za-z0-9_-]{1,120}$/.test(identity.value) ||
+      row.key.length !== 1 ||
+      row.key[0]?.kind !== "value" ||
+      row.key[0].value !== identity.value ||
+      keys.has(identity.value)
+    )
+      return failCanvasTransform(
+        "non_unique_key",
+        keyPath,
+        "Input requires unique comparable canonical site keys",
+      );
+    if (
+      value.kind !== "value" ||
+      typeof value.value !== "number" ||
+      !Number.isSafeInteger(value.value) ||
+      value.value < 0
+    )
+      return failCanvasTransform(
+        "precision",
+        measurePath,
+        "Input requires exact nonnegative view counts",
+      );
+    keys.add(identity.value);
+  }
 }
 
 /** Run only after complete existing native site aggregation. Limits must
@@ -79,45 +122,20 @@ export function topNativeVisitRows(
       meter.path,
       "Top requires exact raw Visit site counts",
     );
-  const fields = nativeVisitTopColumns(input.columns);
+  const fields = nativeVisitCountColumns(input.columns);
   if (!fields)
     return failCanvasTransform(
       "unsupported_shape",
       meter.path,
       "Top requires native Visit views and a stable site key",
     );
-  const keys = new Set<string>();
-  for (const row of input.rows) {
-    meter.charge(1);
-    const identity = canvasValue(row, fields.site.id);
-    const value = canvasValue(row, fields.views.id);
-    if (
-      identity.kind !== "value" ||
-      typeof identity.value !== "string" ||
-      !/^[A-Za-z0-9_-]{1,120}$/.test(identity.value) ||
-      row.key.length !== 1 ||
-      row.key[0]?.kind !== "value" ||
-      row.key[0].value !== identity.value ||
-      keys.has(identity.value)
-    )
-      return failCanvasTransform(
-        "non_unique_key",
-        [...meter.path, "params", "tie"],
-        "Top requires unique comparable canonical site keys",
-      );
-    if (
-      value.kind !== "value" ||
-      typeof value.value !== "number" ||
-      !Number.isSafeInteger(value.value) ||
-      value.value < 0
-    )
-      return failCanvasTransform(
-        "precision",
-        [...meter.path, "params", "order"],
-        "Top requires exact nonnegative view counts",
-      );
-    keys.add(identity.value);
-  }
+  verifyNativeVisitRows(
+    input,
+    fields,
+    meter,
+    [...meter.path, "params", "tie"],
+    [...meter.path, "params", "order"],
+  );
   meter.reserve(input.rows.length, input.columns.length);
   const rows = sortCanvasRows(
     input.rows,
@@ -146,6 +164,101 @@ export function topNativeVisitRows(
         upstreamRows: input.rows.length,
         returnedRows: rows.length,
         omittedRows: omitted,
+      }),
+    },
+  };
+}
+
+/** The runtime has already pinned both inputs to one authorized source. */
+export function appendNativeVisitRows(
+  node: CanvasRuntimeUnion,
+  left: DatasetTable,
+  right: DatasetTable,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  requireCompleteCanvasTable(left, meter);
+  requireCompleteCanvasTable(right, meter);
+  const first = nativeVisitCountColumns(left.columns);
+  const second = nativeVisitCountColumns(right.columns);
+  const lw = left.metadata.window;
+  const rw = right.metadata.window;
+  if (
+    !first ||
+    !second ||
+    !lw ||
+    !rw ||
+    lw.fromMs !== rw.fromMs ||
+    lw.toMs !== rw.toMs ||
+    lw.timeZone !== rw.timeZone ||
+    left.metadata.precision !== "exact" ||
+    right.metadata.precision !== "exact" ||
+    left.metadata.factSource !== "visit" ||
+    right.metadata.factSource !== "visit" ||
+    left.metadata.grain !== right.metadata.grain ||
+    left.columns.some((column, index) => {
+      const other = right.columns[index];
+      return (
+        !other ||
+        column.id !== other.id ||
+        column.role !== other.role ||
+        column.type !== other.type ||
+        column.unit !== other.unit ||
+        column.nullable !== other.nullable ||
+        column.dimensionIdentity !== other.dimensionIdentity ||
+        column.semanticType !== other.semanticType ||
+        column.aggregation !== other.aggregation
+      );
+    })
+  )
+    return failCanvasTransform(
+      "incompatible_keys",
+      [...meter.path, "inputs"],
+      "Append requires matching native Visit site fields, exactness and report window",
+    );
+  // Reserve the entire materialized result before allocating any row copies.
+  meter.reserve(left.rows.length + right.rows.length, left.columns.length);
+  verifyNativeVisitRows(
+    left,
+    first,
+    meter,
+    [...meter.path, "inputs", 0],
+    [...meter.path, "inputs", 0],
+  );
+  verifyNativeVisitRows(
+    right,
+    second,
+    meter,
+    [...meter.path, "inputs", 1],
+    [...meter.path, "inputs", 1],
+  );
+  const rows = [left, right].flatMap((input, side) => {
+    const ordinal = datasetValue(side);
+    return input.rows.map(({ key, values }) => ({
+      key: [ordinal, ...key],
+      values,
+    }));
+  });
+  const columns = left.columns.map((column) =>
+    column.role === "measure"
+      ? { ...column, additivity: "non-additive" as const }
+      : column,
+  );
+  const output = deriveCanvasTable(node.id, left, columns, rows, {
+    additionalInputs: [right],
+  });
+  return {
+    ...output,
+    metadata: {
+      ...output.metadata,
+      completeness: "unknown",
+      cursor: null,
+      appendSelection: Object.freeze({
+        kind: "append",
+        order: "left-right",
+        leftRows: left.rows.length,
+        rightRows: right.rows.length,
+        siteKeyUniqueness: "not-proven",
+        population: "unproven",
       }),
     },
   };

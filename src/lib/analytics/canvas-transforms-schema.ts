@@ -118,6 +118,15 @@ export const canvasRuntimeTopSchema = transform(
 
 export type CanvasRuntimeTop = z.output<typeof canvasRuntimeTopSchema>;
 
+/** Closed append proof, deliberately outside the saved graph union. */
+export const canvasRuntimeUnionSchema = transform(
+  "union",
+  2,
+  z.strictObject({ mode: z.literal("append") }),
+);
+
+export type CanvasRuntimeUnion = z.output<typeof canvasRuntimeUnionSchema>;
+
 /** Shared operator parameter entry for the existing persisted union and the
  * bounded internal demand lane. Runtime still uses the same evaluator. */
 const demandOperatorSchemas = {

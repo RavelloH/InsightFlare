@@ -12,6 +12,8 @@ import {
   canvasRuntimeReaggregateSchema,
   type CanvasRuntimeTop,
   canvasRuntimeTopSchema,
+  type CanvasRuntimeUnion,
+  canvasRuntimeUnionSchema,
   type CanvasTransform,
   canvasTransformSchema,
 } from "./canvas-transforms-schema";
@@ -32,8 +34,10 @@ import {
 } from "./canvas-transforms-support";
 import {
   alignCanvasTables,
+  appendNativeVisitRows,
   filterCanvasRows,
   groupCanvasRows,
+  nativeVisitCountColumns,
   pivotCanvasRows,
   projectCanvasRows,
   splitCanvasSeries,
@@ -74,7 +78,10 @@ export type CanvasTransformExecution =
 
 type FormulaNode = Extract<CanvasTransform, { kind: "formula" }>;
 type CanvasRuntimeNode =
-  CanvasTransform | CanvasRuntimeReaggregate | CanvasRuntimeTop;
+  | CanvasTransform
+  | CanvasRuntimeReaggregate
+  | CanvasRuntimeTop
+  | CanvasRuntimeUnion;
 type InternalMetricProof =
   | RawVisitSiteMetricPartitions
   | RawObservedHistogramPartitions
@@ -498,12 +505,25 @@ function verifyCanvasInputs(
   }
 }
 
+function isOriginalNativeVisitRows(
+  proof: InternalMetricProof | undefined,
+  table: DatasetTable,
+) {
+  return (
+    proof instanceof RawVisitSiteMetricPartitions &&
+    proof.table === table &&
+    table.metadata.analysis?.grain === "site" &&
+    table.metadata.analysis.metric === "visit.views"
+  );
+}
+
 function evaluateCanvasNode(
   node: CanvasRuntimeNode,
   source: readonly DatasetTable[],
   meter: CanvasTransformMeter,
   issues: CanvasTransformIssue[],
   proof?: InternalMetricProof,
+  sameNativeSource?: ReadonlySet<DatasetTable>,
 ): DatasetTable {
   const first = source[0];
   if (!first)
@@ -518,12 +538,7 @@ function evaluateCanvasNode(
       table = reaggregateScopedMetric(node, first, proof, meter);
       break;
     case "top":
-      if (
-        !(proof instanceof RawVisitSiteMetricPartitions) ||
-        proof.table !== first ||
-        first.metadata.analysis?.grain !== "site" ||
-        first.metadata.analysis.metric !== "visit.views"
-      )
+      if (!isOriginalNativeVisitRows(proof, first))
         return failCanvasTransform(
           "unsupported_shape",
           meter.path,
@@ -531,6 +546,17 @@ function evaluateCanvasNode(
         );
       table = topNativeVisitRows(node, first, meter);
       break;
+    case "union": {
+      const second = source[1]!;
+      if (!sameNativeSource?.has(first) || !sameNativeSource.has(second))
+        return failCanvasTransform(
+          "unsupported_shape",
+          [...meter.path, "inputs"],
+          "Append requires two branches of one authorized native Visit read",
+        );
+      table = appendNativeVisitRows(node, first, second, meter);
+      break;
+    }
     case "align":
       table = alignCanvasTables(node, first, source[1]!, meter);
       break;
@@ -598,6 +624,9 @@ function run(
   const depths = new Map(inputs.map((input) => [input.id, 0]));
   const issues: CanvasTransformIssue[] = [];
   const verifiedInputs = new Set<TypedDataset>();
+  const sameNativeSource = new Set<DatasetTable>();
+  if (proof && isOriginalNativeVisitRows(proof, proof.table))
+    sameNativeSource.add(proof.table);
   for (const [index, raw] of transforms.entries()) {
     const meter = makeMeter(index);
     meter.charge(0);
@@ -606,7 +635,9 @@ function run(
         ? canvasRuntimeReaggregateSchema.safeParse(raw)
         : proof && raw?.kind === "top"
           ? canvasRuntimeTopSchema.safeParse(raw)
-          : canvasTransformSchema.safeParse(raw);
+          : proof && raw?.kind === "union"
+            ? canvasRuntimeUnionSchema.safeParse(raw)
+            : canvasTransformSchema.safeParse(raw);
     if (!parsed.success) {
       const first = parsed.error.issues[0];
       return failCanvasTransform(
@@ -632,7 +663,25 @@ function run(
         meter.path,
         "Transform dependency depth exceeded",
       );
-    const table = evaluateCanvasNode(node, source, meter, issues, proof);
+    const table = evaluateCanvasNode(
+      node,
+      source,
+      meter,
+      issues,
+      proof,
+      sameNativeSource,
+    );
+    // Only these existing operations preserve row occurrences of that same
+    // native input. This request-local permission does not travel as metadata.
+    if (
+      (node.kind === "project" ||
+        node.kind === "filter" ||
+        node.kind === "sort") &&
+      source.length === 1 &&
+      sameNativeSource.has(source[0]!) &&
+      nativeVisitCountColumns(table.columns)
+    )
+      sameNativeSource.add(table);
     available.set(node.id, table);
     depths.set(node.id, depth);
   }
