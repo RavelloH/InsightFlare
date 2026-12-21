@@ -17,7 +17,10 @@ import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import { EditorIssueList, schemaIssues } from "./canvas-editor-issues";
-import type { BindableField } from "./canvas-editor-model";
+import {
+  type BindableField,
+  scopedVisitDifference,
+} from "./canvas-editor-model";
 import { Growing, Reveal, Row } from "./canvas-editor-motion";
 import { CanvasLegacyFormulaControl } from "./canvas-legacy-formula-control";
 import { Parameters } from "./canvas-transform-parameters";
@@ -51,7 +54,117 @@ type TransformControlsProps = {
     }
 );
 
-export function CanvasTransformControls(props: TransformControlsProps) {
+type ScopedDifferenceControls = {
+  readonly scope: "scoped-alignment";
+  readonly card: PrivateCanvasPreviewCard;
+  readonly locale: Locale;
+  readonly sourceLabels: readonly [string, string];
+  readonly orderLabel: string;
+  readonly onChange: (transforms: CanvasTransform[]) => void;
+};
+
+export function CanvasTransformControls(
+  props: TransformControlsProps | ScopedDifferenceControls,
+) {
+  return props.scope === "scoped-alignment" ? (
+    <ScopedDifferenceTransforms {...props} />
+  ) : (
+    <EditableCanvasTransforms {...props} />
+  );
+}
+
+function ScopedDifferenceTransforms({
+  card,
+  locale,
+  sourceLabels,
+  orderLabel,
+  onChange,
+}: ScopedDifferenceControls) {
+  const diff = scopedVisitDifference(card);
+  if (!diff) return null;
+  const { align, formula, output } = diff;
+  const copy = getRuntimeMessages(locale).customDashboards.canvas.transforms;
+  const imported = align.params.rightFields?.[0];
+  const rightField = imported?.as ?? imported?.fieldId;
+  const a = output.variables.find((v) => v.name === "a");
+  const b = output.variables.find((v) => v.name === "b");
+  if (!a || !b) return null;
+  const firstSourceId = card.queries[0]?.id;
+  const originalLeft = card.transforms.find(
+    (node) => node.id === align.inputs[0],
+  );
+  const leftIsFirst =
+    (originalLeft?.inputs[0] ?? align.inputs[0]) === firstSourceId;
+  const first = (a.ref.fieldId !== rightField) === leftIsFirst;
+  return (
+    <div className="grid gap-3">
+      {card.transforms.map((step, index) => (
+        <Row
+          key={step.id}
+          id={step.id}
+          className="grid gap-2 border border-border px-3 py-2"
+        >
+          <span className="text-sm font-medium">
+            {formatI18nTemplate(copy.stepLabel, { index: index + 1 })} ·{" "}
+            {copy[step.kind as Kind]}
+          </span>
+          {step.kind === "project" && (
+            <span className="text-xs text-muted-foreground">
+              {step.params.fields[0]?.label}
+            </span>
+          )}
+          {step.kind === "align" && (
+            <span className="text-xs text-muted-foreground">
+              {sourceLabels.join(" + ")}
+            </span>
+          )}
+          {step.kind === "formula" && (
+            <Pick
+              label={orderLabel}
+              value={first ? "first" : "second"}
+              options={[
+                {
+                  value: "first",
+                  label: `${sourceLabels[0]} − ${sourceLabels[1]}`,
+                },
+                {
+                  value: "second",
+                  label: `${sourceLabels[1]} − ${sourceLabels[0]}`,
+                },
+              ]}
+              onChange={(value) => {
+                if ((value === "first") === first) return;
+                onChange(
+                  card.transforms.map((node) =>
+                    node.id === formula.id
+                      ? {
+                          ...formula,
+                          params: {
+                            ...formula.params,
+                            outputs: [
+                              {
+                                ...output,
+                                variables: output.variables.map((v) => ({
+                                  ...v,
+                                  ref: v.name === "a" ? b.ref : a.ref,
+                                })),
+                              },
+                            ],
+                          },
+                        }
+                      : node,
+                  ),
+                );
+              }}
+            />
+          )}
+        </Row>
+      ))}
+    </div>
+  );
+}
+
+function EditableCanvasTransforms(props: TransformControlsProps) {
   const { card, fields, locale, datasetLabel = (id) => id, onChange } = props;
   const portable = props.scope !== "scoped-project" ? props : null;
   const kinds: readonly Kind[] = portable ? KINDS : ["project"];

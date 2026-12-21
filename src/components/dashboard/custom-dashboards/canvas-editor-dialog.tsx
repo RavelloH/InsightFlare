@@ -1,8 +1,13 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
+import { Button } from "@insightflare/ui/button";
 import { RiBarChartBoxLine } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
-import type { CanvasCardSelection } from "@/lib/custom-dashboards/client/api";
+import {
+  type CanvasCardSelection,
+  DashboardRequestError,
+} from "@/lib/custom-dashboards/client/api";
+import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import {
   type DashboardCardV2,
   type DashboardConfigV2,
@@ -45,7 +50,11 @@ import { canvasCopy } from "./canvas-editor-copy";
 import type { HintAction } from "./canvas-editor-diagnostics";
 import { type Copy, FieldMapping, PreviewHints } from "./canvas-editor-fields";
 import { EditorIssueList } from "./canvas-editor-issues";
-import { type RecipeFact } from "./canvas-editor-model";
+import {
+  type RecipeFact,
+  scopedVisitDifference,
+  withScopedVisitSecondSource,
+} from "./canvas-editor-model";
 import {
   preferredSite,
   recommendedPresets,
@@ -74,6 +83,7 @@ import {
 import { CanvasQueryEditor } from "./canvas-query-editor";
 import {
   type CanvasReadHost,
+  privateScopedCanvasDraftHost,
   privateScopedCanvasVisitProjectHost,
 } from "./canvas-read-host";
 import { CanvasTransformControls } from "./canvas-transform-controls";
@@ -416,6 +426,10 @@ function PortableCanvasEditorDialog({
   );
 }
 
+export type ScopedCardEdit =
+  | { readonly kind: "project"; readonly project: PrivateCanvasVisitProject }
+  | { readonly kind: "draft"; readonly card: PrivateCanvasPreviewCard };
+
 type ScopedProjectEditorProps = {
   readonly mode: "scoped-project";
   readonly open: boolean;
@@ -431,7 +445,12 @@ type ScopedProjectEditorProps = {
   readonly messages: AppMessages;
   readonly selection: CanvasCardSelection;
   readonly saving: boolean;
-  readonly onSubmit: (project: PrivateCanvasVisitProject) => void;
+  readonly renderSecondSource?: (
+    source: DataSource,
+    approve: (source: DataSource) => void,
+    permits: (source: DataSource) => boolean,
+  ) => ReactNode;
+  readonly onSubmit: (edit: ScopedCardEdit) => void;
 };
 
 export function CanvasEditorDialog(
@@ -464,6 +483,7 @@ function ScopedProjectEditor({
   messages,
   selection,
   saving,
+  renderSecondSource,
   onSubmit,
 }: ScopedProjectEditorProps) {
   const copy: Copy = (key) => canvasCopy(locale, key);
@@ -472,30 +492,47 @@ function ScopedProjectEditor({
   const card = history.value;
   const visual = card.visualization;
   const draft = useMemo(() => privateCanvasVisitProjectState(card), [card]);
+  const difference = useMemo(() => scopedVisitDifference(card), [card]);
+  const [choosingSecond, setChoosingSecond] = useState(false);
+  const supported = Boolean(draft || difference);
   const base = useMemo(
     () => privateCanvasVisitProjectState(initialCard),
     [initialCard],
   );
   const host = useMemo(
     () =>
-      privateScopedCanvasVisitProjectHost(
-        viewer,
-        teamId,
-        dashboardId,
-        revision,
-        card.id,
-        draft?.project ?? null,
-      ),
-    [viewer, teamId, dashboardId, revision, card.id, draft],
+      difference
+        ? privateScopedCanvasDraftHost(
+            viewer,
+            teamId,
+            dashboardId,
+            revision,
+            card,
+          )
+        : privateScopedCanvasVisitProjectHost(
+            viewer,
+            teamId,
+            dashboardId,
+            revision,
+            card.id,
+            draft?.project ?? null,
+          ),
+    [viewer, teamId, dashboardId, revision, card, draft, difference],
   );
   const read = useCanvasCardData({
     host,
     card,
     selection,
-    enabled: Boolean(open && draft),
+    enabled: open && supported,
   });
+  const terminalPreview =
+    read.error instanceof DashboardRequestError &&
+    (read.error.code === "dashboard_revision_conflict" ||
+      read.error.code === "dashboard_not_found")
+      ? read.error.code
+      : null;
   const response =
-    draft && read.fetchStatus === "idle" && !read.isError
+    supported && read.fetchStatus === "idle" && !read.isError
       ? read.data
       : undefined;
   const datasets = useMemo(
@@ -524,7 +561,7 @@ function ScopedProjectEditor({
     id === base?.queryId
       ? copy("scopedVisitMetricViews")
       : dashboard.canvas.transforms.project;
-  const status = !draft
+  const status = !supported
     ? "unavailable"
     : read.isError
       ? "error"
@@ -536,11 +573,26 @@ function ScopedProjectEditor({
   const dirty = JSON.stringify(card) !== JSON.stringify(initialCard);
   const changed =
     JSON.stringify(draft?.project) !== JSON.stringify(base?.project);
+  const signedValue =
+    difference &&
+    response?.datasets.find((d) => d.id === difference.formula.id)?.rows[0]
+      ?.values[difference.output.fieldId];
   const canApply = Boolean(
-    draft?.project && dirty && changed && response?.status === "ok" && !saving,
+    dirty &&
+    !saving &&
+    !choosingSecond &&
+    response?.status === "ok" &&
+    (difference
+      ? signedValue?.kind === "value" &&
+        typeof signedValue.value === "number" &&
+        Number.isSafeInteger(signedValue.value)
+      : draft?.project && changed),
   );
   const submit = () => {
-    if (canApply && draft?.project) onSubmit(draft.project);
+    if (!canApply) return;
+    if (difference) onSubmit({ kind: "draft", card });
+    else if (draft?.project)
+      onSubmit({ kind: "project", project: draft.project });
   };
   const [confirmClose, setConfirmClose] = useState(false);
   const requestClose = (next: boolean) => {
@@ -562,7 +614,11 @@ function ScopedProjectEditor({
         onOpenChange={requestClose}
         icon={RiBarChartBoxLine}
         title={dashboard.editor.editTitle}
-        description={copy("scopedProjectSourceLocked")}
+        description={copy(
+          difference
+            ? "scopedDifferenceDescription"
+            : "scopedProjectSourceLocked",
+        )}
         labels={{
           configure: dashboard.editor.configure,
           preview: dashboard.editor.preview,
@@ -578,42 +634,105 @@ function ScopedProjectEditor({
           />
         }
         configure={
-          <fieldset disabled={saving} className="grid gap-4">
+          <fieldset
+            disabled={saving || Boolean(terminalPreview)}
+            className="grid gap-4"
+          >
             <FormSection title={copy("pipeline")} section="pipeline">
               <p className="text-sm text-muted-foreground">
                 {catalog.label(initialCard.queries[0]!.source)}
               </p>
-              <CanvasTransformControls
-                scope="scoped-project"
-                card={card}
-                fields={fields}
-                locale={locale}
-                datasetLabel={labelOf}
-                onChange={(transforms) =>
-                  history.set(
-                    {
-                      ...card,
-                      transforms,
-                      visualization:
-                        !transforms.length &&
-                        base?.queryId &&
-                        card.visualization.mode === "preset"
-                          ? {
-                              ...card.visualization,
-                              bindings: {
-                                value: [
-                                  { datasetId: base.queryId, fieldId: "views" },
-                                ],
-                              },
-                            }
-                          : card.visualization,
+              {renderSecondSource &&
+                supported &&
+                (choosingSecond ? (
+                  renderSecondSource(
+                    card.queries[1]?.source ?? card.queries[0]!.source,
+                    (source) => {
+                      const next = withScopedVisitSecondSource(card, source);
+                      if (!next) return;
+                      if (JSON.stringify(next) !== JSON.stringify(card))
+                        history.set(next, { checkpoint: true });
+                      setChoosingSecond(false);
                     },
-                    { checkpoint: true },
+                    (source) =>
+                      Boolean(withScopedVisitSecondSource(card, source)),
                   )
-                }
-              />
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="w-fit"
+                    onClick={() => setChoosingSecond(true)}
+                  >
+                    {copy(
+                      difference
+                        ? "scopedEditSecondSource"
+                        : "scopedAddSecondSource",
+                    )}
+                  </Button>
+                ))}
+              {choosingSecond && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="w-fit"
+                  onClick={() => setChoosingSecond(false)}
+                >
+                  {dashboard.editor.cancel}
+                </Button>
+              )}
+              {difference ? (
+                <CanvasTransformControls
+                  scope="scoped-alignment"
+                  card={card}
+                  locale={locale}
+                  sourceLabels={[
+                    catalog.label(card.queries[0]!.source),
+                    catalog.label(card.queries[1]!.source),
+                  ]}
+                  orderLabel={copy("scopedDifferenceOrder")}
+                  onChange={(transforms) =>
+                    history.set({ ...card, transforms }, { checkpoint: true })
+                  }
+                />
+              ) : (
+                <CanvasTransformControls
+                  scope="scoped-project"
+                  card={card}
+                  fields={fields}
+                  locale={locale}
+                  datasetLabel={labelOf}
+                  onChange={(transforms) =>
+                    history.set(
+                      {
+                        ...card,
+                        transforms,
+                        visualization:
+                          !transforms.length &&
+                          base?.queryId &&
+                          card.visualization.mode === "preset"
+                            ? {
+                                ...card.visualization,
+                                bindings: {
+                                  value: [
+                                    {
+                                      datasetId: base.queryId,
+                                      fieldId: "views",
+                                    },
+                                  ],
+                                },
+                              }
+                            : card.visualization,
+                      },
+                      { checkpoint: true },
+                    )
+                  }
+                />
+              )}
             </FormSection>
-            {visual.mode === "preset" ? (
+            {!difference && visual.mode === "preset" ? (
               <FieldMapping
                 visual={visual}
                 fields={fields}
@@ -636,11 +755,11 @@ function ScopedProjectEditor({
               status,
               datasets,
               reference: [],
-              requested: Boolean(draft),
+              requested: supported && !terminalPreview,
               pending: read.isFetching,
               changed: false,
-              invalid: !draft,
-              note: draft ? copy("scopedVisitsCardNote") : undefined,
+              invalid: !supported,
+              note: supported ? copy("scopedVisitsCardNote") : undefined,
             }}
             size={size}
             title={card.title || copy("scopedVisitMetricViews")}
@@ -652,7 +771,13 @@ function ScopedProjectEditor({
           />
         }
         notice={
-          !draft && card.transforms.length ? (
+          terminalPreview ? (
+            <p role="alert" className="text-sm text-muted-foreground">
+              {terminalPreview === "dashboard_not_found"
+                ? dashboard.notFound
+                : dashboard.toasts.conflict}
+            </p>
+          ) : !supported && card.transforms.length ? (
             <p className="text-sm text-muted-foreground">
               {copy("scopedProjectIncomplete")}
             </p>

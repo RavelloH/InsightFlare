@@ -778,6 +778,17 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await privateCanvasScenario({ baseURL, browser, page }, "author-project");
   });
 
+  test("DAG A6 private owner edits and saves a two-source Views difference", async ({
+    baseURL,
+    browser,
+    page,
+  }) => {
+    await privateCanvasScenario(
+      { baseURL, browser, page },
+      "author-difference",
+    );
+  });
+
   test("DAG A6 private owner saves the per-site Visitors sum", async ({
     baseURL,
     browser,
@@ -2689,7 +2700,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       | "author-visits"
       | "author-focus"
       | "author-visitors"
-      | "author-project",
+      | "author-project"
+      | "author-difference",
   ) {
     test.setTimeout(180_000);
     const paired = scenario === "paired";
@@ -2697,18 +2709,20 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const authorFocus = scenario === "author-focus";
     const authorVisitors = scenario === "author-visitors";
     const authorProject = scenario === "author-project";
+    const authorDifference = scenario === "author-difference";
     const authorVisits =
       scenario === "author-visits" ||
       authorFocus ||
       authorVisitors ||
-      authorProject;
+      authorProject ||
+      authorDifference;
     const convert =
       scenario !== "existing" && !paired && !fixedViews && !authorVisits;
     const visitors = scenario === "visitors";
     const ranking = scenario === "ranking";
     const dst = scenario === "dst";
     const hourlyBars = scenario === "hourly-bars";
-    const slug = authorVisits
+    const scenarioSlug = authorVisits
       ? authorFocus
         ? "a6-author-focus"
         : authorVisitors
@@ -2731,7 +2745,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
                   : convert
                     ? "a1-convert"
                     : "a1-canvas";
-    const dashboardId = authorVisits
+    const slug = authorDifference ? "a6-author-difference" : scenarioSlug;
+    const scenarioDashboardId = authorVisits
       ? authorFocus
         ? "34567890-1234-4234-8234-123456789ab1"
         : authorVisitors
@@ -2754,7 +2769,10 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
                   : convert
                     ? "34567890-1234-4234-8234-123456789abf"
                     : "34567890-1234-4234-8234-123456789abc";
-    const dashboardName = authorVisits
+    const dashboardId = authorDifference
+      ? "34567890-1234-4234-8234-123456789abe"
+      : scenarioDashboardId;
+    const scenarioDashboardName = authorVisits
       ? authorVisitors
         ? "A6 scoped Visitors creation"
         : authorProject
@@ -2771,6 +2789,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
               : paired
                 ? "A1 paired Visit comparison"
                 : "A1 scoped visits";
+    const dashboardName = authorDifference
+      ? "A6 two-source Visits edit"
+      : scenarioDashboardName;
     const cardTitle = fixedViews
       ? "Fixed views across nine sites"
       : hourlyBars
@@ -3094,6 +3115,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           undefined,
           paired ? currentPath : undefined,
         ),
+        ...(authorDifference
+          ? [1, 2, 3].map((n) => visit(c.id, "a6-additional-c-" + n, n))
+          : []),
         ...(paired
           ? [
               visit(a.id, "current-wrong-path", 1, undefined, referencePath),
@@ -3170,7 +3194,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       await setMemberSites(
         fixedViews
           ? fixedSites
-          : convert && !ranking && !dst && !hourlyBars
+          : authorDifference || (convert && !ranking && !dst && !hourlyBars)
             ? [a.id, b.id, c.id]
             : [a.id, b.id],
       );
@@ -3523,6 +3547,139 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           },
         });
         const original = beforeDashboard.config;
+        if (authorDifference) {
+          const title = "Scoped two-source Visits";
+          const setup = await apiRequest<{ cardId: string }>(
+            page,
+            "PATCH",
+            detailPath + "?configVersion=3&view=add-visit-card",
+            {
+              expectedRevision: 1,
+              title,
+              source: { type: "team", teamId: team.id },
+            },
+          );
+          expect(setup.status).toBe(200);
+          const id = setup.payload.cardId;
+          if (!id) throw new Error("Missing scoped scalar fixture");
+          const baseline = (await readSaved()).payload.dashboard!;
+          expect(baseline.revision).toBe(2);
+          await page.reload({ waitUntil: "domcontentloaded" });
+          const edit = canvas.locator(
+            '[data-edit-scoped-visit-project="' + id + '"]',
+          );
+          await expect(edit).toBeEnabled();
+          await edit.click();
+          const dialog = page.getByRole("dialog", {
+            name: "Edit card",
+            exact: true,
+          });
+          const previewMetric = dialog.locator(
+            "[data-card-editor-preview] [data-canvas-scalar-display]",
+          );
+          const done = dialog.getByRole("button", {
+            name: "Done",
+            exact: true,
+          });
+          const responseFor = (method: string) =>
+            page.waitForResponse((response) => {
+              const url = new URL(response.url());
+              return (
+                url.pathname === detailPath &&
+                url.searchParams.get("configVersion") === "3" &&
+                url.searchParams.get("view") === "data" &&
+                url.searchParams.get("cardId") === id &&
+                response.request().method() === method
+              );
+            });
+          await expect(previewMetric).toHaveText("9");
+          await expect(done).toBeDisabled();
+          await dialog
+            .getByRole("button", { name: "Add a second source", exact: true })
+            .click();
+          await dialog
+            .getByRole("combobox", { name: "Source", exact: true })
+            .click();
+          await page
+            .getByRole("option", { name: "Data sources", exact: true })
+            .click();
+          await dialog
+            .getByRole("checkbox", { name: "A1 Source A", exact: true })
+            .check();
+          await expect(
+            dialog.getByRole("button", {
+              name: "Use this source",
+              exact: true,
+            }),
+          ).toBeDisabled();
+          await dialog
+            .getByRole("checkbox", { name: "A1 Source B", exact: true })
+            .check();
+          const authored = responseFor("POST");
+          await dialog
+            .getByRole("button", { name: "Use this source", exact: true })
+            .click();
+          const read = await authored;
+          expect(read.status()).toBe(200);
+          expect(read.request().postDataJSON()).toMatchObject({
+            expectedRevision: 2,
+            draftCard: {
+              id,
+              queries: [
+                { source: { type: "team", teamId: team.id } },
+                { source: { type: "sites", siteIds: [a.id, b.id].sort() } },
+              ],
+            },
+          });
+          await expect(previewMetric).toHaveText("4");
+          await dialog
+            .getByRole("button", { name: "Undo", exact: true })
+            .click();
+          await expect(previewMetric).toHaveText("9");
+          await expect(done).toBeDisabled();
+          expect((await readSaved()).payload.dashboard).toEqual(baseline);
+          await dialog
+            .getByRole("button", { name: "Redo", exact: true })
+            .click();
+          await expect(previewMetric).toHaveText("4");
+          await dialog
+            .getByRole("combobox", { name: "Difference order", exact: true })
+            .click();
+          const reverse = responseFor("POST");
+          await page.getByRole("option").nth(1).click();
+          const reversed = await reverse;
+          expect(reversed.status()).toBe(200);
+          await expect(previewMetric).toHaveText(/^[−-]4$/);
+          await expect(done).toBeEnabled();
+          const writing = responseFor("PATCH");
+          await done.click();
+          const written = await writing;
+          expect(written.status()).toBe(200);
+          const { draftCard } = reversed.request().postDataJSON();
+          expect(written.request().postDataJSON()).toEqual({
+            expectedRevision: 2,
+            draftCard,
+          });
+          await expect(dialog).toBeHidden();
+          const saved = (await readSaved()).payload.dashboard!;
+          expect(saved.revision).toBe(3);
+          expect(saved.config).toEqual({
+            ...baseline.config,
+            cards: [...baseline.config.cards.slice(0, -1), draftCard],
+          });
+          expect(
+            scopedRequests.filter(
+              ({ method, view }) => method === "PATCH" && view === "data",
+            ),
+          ).toHaveLength(1);
+          await page.reload({ waitUntil: "domcontentloaded" });
+          const card = canvas.locator('[data-card-id="' + id + '"]');
+          await expect(card.locator("[data-canvas-scalar-display]")).toHaveText(
+            /^[−-]4$/,
+          );
+          await expect(edit).toBeEnabled();
+          return;
+        }
         if (authorProject) {
           const title = "Scoped original Visits";
           const named = "Reviewed visits";

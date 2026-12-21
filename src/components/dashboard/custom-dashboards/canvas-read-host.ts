@@ -2,6 +2,7 @@ import {
   type CanvasCardSelection,
   DashboardRequestError,
   previewPrivateCanvasCardSource,
+  previewPrivateCanvasDraft,
   previewPrivateCanvasVisitProject,
   readCanvasCard,
   readCanvasCardBatch,
@@ -11,6 +12,7 @@ import { createCanvasCardBatcher } from "@/lib/custom-dashboards/client/canvas-c
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type {
   DashboardConfigV2,
+  PrivateCanvasPreviewCard,
   PrivateCanvasVisitProject,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
@@ -128,6 +130,38 @@ export function privateScopedCanvasVisitProjectHost(
             revision,
             project,
             selection,
+            signal,
+          ),
+  };
+}
+
+/** Never share a saved or portable preview cache with a scoped edit. */
+export function privateScopedCanvasDraftHost(
+  viewer: string,
+  teamId: string,
+  dashboardId: string,
+  revision: number,
+  card: PrivateCanvasPreviewCard,
+): CanvasReadHost {
+  return {
+    privateScoped: true,
+    cacheScope: [
+      JSON.stringify(["private-scoped-draft", teamId, card]),
+      viewer,
+      dashboardId,
+      revision,
+    ],
+    read: (cardId, selection, { signal, draft }) =>
+      draft || cardId !== card.id
+        ? Promise.reject(new DashboardRequestError(422, "invalid_dashboard"))
+        : previewPrivateCanvasDraft(
+            dashboardId,
+            revision,
+            card,
+            {
+              timeRange: selection.timeRange,
+              interval: selection.interval,
+            },
             signal,
           ),
   };

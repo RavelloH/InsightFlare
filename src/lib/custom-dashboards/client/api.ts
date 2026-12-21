@@ -22,6 +22,7 @@ import {
   isDashboardConfigV2,
   migrateDashboardConfigV1,
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  type PrivateCanvasPreviewCard,
   type PrivateCanvasVisitProject,
   samePrivateCanvasSource,
 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -550,6 +551,53 @@ export async function savePrivateCanvasVisitProject(
   const response = await request<unknown>(
     `${path}?${new URLSearchParams(params)}`,
     { method: "PATCH", body: JSON.stringify({ expectedRevision, project }) },
+  );
+  const parsed = privateCanvasSourceSaveResponseSchema.safeParse(response);
+  if (!parsed.success || parsed.data.revision !== expectedRevision + 1)
+    throw new DashboardRequestError(502, "request_failed");
+  return parsed.data;
+}
+
+export async function previewPrivateCanvasDraft(
+  dashboardId: string,
+  expectedRevision: number,
+  draftCard: PrivateCanvasPreviewCard,
+  selection: CanvasCardSelection,
+  signal: AbortSignal,
+): Promise<CanvasCardRead> {
+  const { path, params } = canvasSavedCardRequest(
+    dashboardId,
+    draftCard.id,
+    {},
+    privateScopedVersion,
+  );
+  const response = await request<{ data?: CanvasCardRead } | null>(
+    `${path}?${new URLSearchParams(params)}`,
+    {
+      method: "POST",
+      signal,
+      body: JSON.stringify({ ...selection, expectedRevision, draftCard }),
+    },
+  );
+  if (response?.data?.cardId !== draftCard.id)
+    throw new DashboardRequestError(502, "request_failed");
+  return response.data;
+}
+
+export async function savePrivateCanvasDraft(
+  dashboardId: string,
+  expectedRevision: number,
+  draftCard: PrivateCanvasPreviewCard,
+): Promise<{ revision: number }> {
+  const { path, params } = canvasSavedCardRequest(
+    dashboardId,
+    draftCard.id,
+    {},
+    privateScopedVersion,
+  );
+  const response = await request<unknown>(
+    `${path}?${new URLSearchParams(params)}`,
+    { method: "PATCH", body: JSON.stringify({ expectedRevision, draftCard }) },
   );
   const parsed = privateCanvasSourceSaveResponseSchema.safeParse(response);
   if (!parsed.success || parsed.data.revision !== expectedRevision + 1)

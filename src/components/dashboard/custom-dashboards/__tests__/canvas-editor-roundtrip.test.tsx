@@ -8,12 +8,17 @@ import { afterEach, expect, it, vi } from "vitest";
 import { CanvasEditorDialog } from "@/components/dashboard/custom-dashboards/canvas-editor-dialog";
 import type { CanvasReadHost } from "@/components/dashboard/custom-dashboards/canvas-read-host";
 import type { SourceCatalog } from "@/components/dashboard/custom-dashboards/source-catalog";
+import { datasetValue } from "@/lib/analytics/dataset";
+import { savePrivateCanvasDraft } from "@/lib/custom-dashboards/client/api";
 import type { CanvasCardSelection } from "@/lib/custom-dashboards/contract/canvas-http";
-import type {
-  DashboardCardV2,
-  DashboardConfigV2,
+import {
+  buildPrivateCanvasVisitCard,
+  type DashboardCardV2,
+  type DashboardConfigV2,
+  type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
+import { compileScopedVisitAlignmentGraph } from "@/lib/custom-dashboards/query/canvas-card-schema";
 import { readDemoCanvasCardData } from "@/lib/demo/runtime/canvas-card-data";
 import { getMessages } from "@/lib/i18n/messages";
 
@@ -197,6 +202,189 @@ async function openAndApply(
  * stay empty.
  */
 const KNOWN_ROUNDTRIP_GAPS: Record<string, string[]> = {};
+
+it("authors a reversible second scoped source and saves only the exact accepted preview", async () => {
+  const initial = buildPrivateCanvasVisitCard("scoped", "Visits", {
+    type: "team",
+    teamId: "demo-team-001",
+  })!;
+  const node = document.createElement("div");
+  document.body.appendChild(node);
+  const root = createRoot(node);
+  cleanups.push(async () => {
+    await act(async () => root.unmount());
+    node.remove();
+    vi.unstubAllGlobals();
+  });
+  const requests: {
+    url: URL;
+    method: string;
+    body: { expectedRevision: number; draftCard?: PrivateCanvasPreviewCard };
+  }[] = [];
+  let release: () => void = () => undefined;
+  const waiting = new Promise<void>((done) => {
+    release = done;
+  });
+  const fetch = vi.fn(async (raw: string, init: RequestInit) => {
+    const url = new URL(raw, "https://app.test");
+    const body = JSON.parse(
+      String(init.body),
+    ) as (typeof requests)[number]["body"];
+    const method = init.method ?? "GET";
+    requests.push({ url, method, body });
+    if (method === "PATCH") return Response.json({ revision: 4 });
+    const card = body.draftCard;
+    if (!card)
+      return Response.json({
+        data: {
+          cardId: initial.id,
+          status: "ok",
+          queries: [],
+          datasets: [],
+          referenceDatasets: [],
+          transformIssues: [],
+        },
+      });
+    await waiting;
+    const compiled = compileScopedVisitAlignmentGraph(card);
+    if (!compiled.ok) throw Error("Expected exact compiled authored draft");
+    const [ref] = compiled.plan.roots;
+    return Response.json({
+      data: {
+        cardId: card.id,
+        status: "ok",
+        queries: [],
+        referenceDatasets: [],
+        transformIssues: [],
+        datasets: [
+          {
+            id: ref.datasetId,
+            kind: "table",
+            columns: compiled.plan.columns.get(ref.datasetId),
+            rows: [{ key: [], values: { [ref.fieldId]: datasetValue(4) } }],
+            metadata: {
+              factSource: "visit",
+              provenance: "derived",
+              precision: "exact",
+              completeness: "complete",
+            },
+          },
+        ],
+      },
+    });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const submissions: Promise<{ revision: number }>[] = [];
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={new QueryClient()}>
+        <LayerManagerProvider>
+          <TooltipProvider>
+            <CanvasEditorDialog
+              mode="scoped-project"
+              open
+              onOpenChange={() => undefined}
+              initialCard={initial}
+              size="cube"
+              viewer="owner"
+              teamId="demo-team-001"
+              dashboardId="board"
+              revision={3}
+              catalog={catalog}
+              locale="en"
+              messages={messages}
+              selection={{ ...selection, reference: { mode: "previous" } }}
+              saving={false}
+              renderSecondSource={(existing, apply, permits) => {
+                expect(permits(existing)).toBe(false);
+                const selected = {
+                  type: "sites" as const,
+                  siteIds: ["a", "b"],
+                };
+                return (
+                  <button
+                    type="button"
+                    disabled={!permits(selected)}
+                    onClick={() => apply(selected)}
+                  >
+                    Use this source
+                  </button>
+                );
+              }}
+              onSubmit={(edit) => {
+                if (edit.kind !== "draft")
+                  throw Error("unexpected old Project API");
+                submissions.push(savePrivateCanvasDraft("board", 3, edit.card));
+              }}
+            />
+          </TooltipProvider>
+        </LayerManagerProvider>
+      </QueryClientProvider>,
+    ),
+  );
+  const button = (name: string) => {
+    const found = [...node.querySelectorAll("button")].find(
+      (b) =>
+        b.getAttribute("aria-label") === name || b.textContent?.trim() === name,
+    );
+    if (!found) throw Error("Expected button " + name);
+    return found;
+  };
+  const click = async (name: string) => act(async () => button(name).click());
+  const sync = async () =>
+    act(async () => {
+      await vi.dynamicImportSettled();
+    });
+  await vi.waitFor(async () => {
+    await sync();
+    expect(
+      requests.find(
+        (r) => r.url.searchParams.get("view") === "visit-project-preview",
+      ),
+    ).toBeDefined();
+  });
+  await click("Add a second source");
+  await click("Use this source");
+  await vi.waitFor(async () => {
+    await sync();
+    expect(requests.some((r) => r.body.draftCard)).toBe(true);
+  });
+  expect(button("Done").disabled).toBe(true);
+  expect(requests.every((r) => r.method !== "PATCH")).toBe(true);
+  await act(async () => release());
+  await vi.waitFor(async () => {
+    await sync();
+    expect(button("Done").disabled).toBe(false);
+  });
+  await click("Undo");
+  expect(button("Done").disabled).toBe(true);
+  expect(button("Add a second source")).toBeDefined();
+  expect(requests.every((r) => r.method !== "PATCH")).toBe(true);
+  await click("Redo");
+  await vi.waitFor(async () => {
+    await sync();
+    expect(button("Done").disabled).toBe(false);
+  });
+  await click("Done");
+  expect(await Promise.all(submissions)).toEqual([{ revision: 4 }]);
+  const preview = requests
+    .filter((r) => r.method === "POST" && r.body.draftCard)
+    .at(-1)!;
+  const [saved] = requests.filter((r) => r.method === "PATCH");
+  expect(requests.filter((r) => r.method === "PATCH")).toHaveLength(1);
+  expect(saved?.url.href).toBe(preview.url.href);
+  expect(saved?.url.searchParams.get("view")).toBe("data");
+  expect(saved?.url.searchParams.get("configVersion")).toBe("3");
+  expect(saved?.body).toEqual({
+    expectedRevision: 3,
+    draftCard: preview.body.draftCard,
+  });
+  expect(preview.body).not.toHaveProperty("reference");
+  expect(preview.body.draftCard?.queries[1]?.source).toEqual({
+    type: "sites",
+    siteIds: ["a", "b"],
+  });
+}, 10000);
 
 it("opening a showcase card and saving it unchanged keeps its config", async () => {
   const outcomes: Record<string, string[]> = {};

@@ -85,6 +85,7 @@ import {
   previewPrivateCanvasObservedActivity,
   privateScopedCanvasDashboardDetailQueryOptions,
   savePrivateCanvasCardSource,
+  savePrivateCanvasDraft,
   savePrivateCanvasVisitProject,
   updateCanvasDashboard,
 } from "@/lib/custom-dashboards/client/api";
@@ -106,7 +107,6 @@ import {
   privateCanvasConversionCard,
   type PrivateCanvasPreviewCard,
   privateCanvasSourcePreviewQuery,
-  type PrivateCanvasVisitProject,
   privateCanvasVisitProjectState,
   samePrivateCanvasSource,
   withPrivateCanvasPreviewSource,
@@ -182,6 +182,8 @@ import {
 import { CanvasCard, useCanvasCardSelection } from "./canvas-card";
 import { canvasDefaultTitle } from "./canvas-card-heading";
 import { canvasChartLabel, canvasCopy } from "./canvas-editor-copy";
+import type { ScopedCardEdit } from "./canvas-editor-dialog";
+import { scopedVisitDifference } from "./canvas-editor-model";
 import {
   type CanvasExpandTrigger,
   rememberCanvasExpand,
@@ -1787,6 +1789,7 @@ function PrivateCanvasSourceChooser({
   onEdit,
   renderAfter,
   controlledChoice,
+  acceptSource,
 }: {
   readonly source: DataSource;
   readonly catalog: SourceCatalog;
@@ -1799,6 +1802,7 @@ function PrivateCanvasSourceChooser({
   readonly actionLabel?: string;
   readonly onEdit?: () => void;
   readonly renderAfter?: (source: DataSource | null) => ReactNode;
+  readonly acceptSource?: (source: DataSource) => boolean;
   readonly controlledChoice?: {
     readonly value: ScopedSourceChoice;
     readonly onChange: (value: ScopedSourceChoice) => void;
@@ -1820,6 +1824,10 @@ function PrivateCanvasSourceChooser({
   const updateChoice = controlledChoice?.onChange ?? setInternalChoice;
   const sites = catalog.sites.filter((site) => site.teamId === team.id);
   const selected = siteIds.filter((id) => sites.some((site) => site.id === id));
+  const editableIds = acceptSource ? siteIds : selected;
+  const incomplete = Boolean(
+    acceptSource && !wholeTeam && selected.length !== siteIds.length,
+  );
   const chosen: DataSource | null = wholeTeam
     ? { type: "team", teamId: team.id }
     : selected.length > 1
@@ -1849,8 +1857,8 @@ function PrivateCanvasSourceChooser({
               <Checkbox
                 checked={selected.includes(site.id)}
                 disabled={
-                  selected.length >= DASHBOARD_LIMITS.sitesPerSource &&
-                  !selected.includes(site.id)
+                  editableIds.length >= DASHBOARD_LIMITS.sitesPerSource &&
+                  !editableIds.includes(site.id)
                 }
                 onCheckedChange={(checked) => {
                   onEdit?.();
@@ -1858,8 +1866,8 @@ function PrivateCanvasSourceChooser({
                     wholeTeam,
                     siteIds:
                       checked === true
-                        ? [...selected, site.id]
-                        : selected.filter((id) => id !== site.id),
+                        ? [...editableIds, site.id]
+                        : editableIds.filter((id) => id !== site.id),
                   });
                 }}
               />
@@ -1868,13 +1876,22 @@ function PrivateCanvasSourceChooser({
           ))}
         </fieldset>
       ) : null}
+      {incomplete && (
+        <p role="alert" className="text-sm text-muted-foreground">
+          {messages.customDashboards.toasts.outOfScope}
+        </p>
+      )}
       <Button
         type="button"
         size="sm"
         variant="outline"
         className="w-fit"
         disabled={
-          previewDisabled || !chosen || (conversion && chosen.type === "site")
+          previewDisabled ||
+          !chosen ||
+          incomplete ||
+          (conversion && chosen.type === "site") ||
+          (acceptSource && !acceptSource(chosen))
         }
         onClick={() => chosen && onPreview(chosen)}
       >
@@ -2318,7 +2335,12 @@ function PrivateScopedCanvasBody({
       if (terminal === "authority") void refreshSavedSource();
     },
   });
-  const [projectCardId, setProjectCardId] = useState<string | null>(null);
+  const [editTarget, setEditTarget] = useState<{
+    cardId: string;
+    revision: number;
+  } | null>(null);
+  const projectCardId =
+    editTarget?.revision === dashboard.revision ? editTarget.cardId : null;
   const targetProjectCard = projectCardId
     ? cards.get(projectCardId)
     : undefined;
@@ -2329,26 +2351,30 @@ function PrivateScopedCanvasBody({
     retry: false,
     mutationFn: ({
       cardId,
-      project,
+      revision,
+      edit,
     }: {
       cardId: string;
-      project: PrivateCanvasVisitProject;
+      revision: number;
+      edit: ScopedCardEdit;
     }) =>
-      savePrivateCanvasVisitProject(
-        dashboard.id,
-        cardId,
-        dashboard.revision,
-        project,
-      ),
+      edit.kind === "project"
+        ? savePrivateCanvasVisitProject(
+            dashboard.id,
+            cardId,
+            revision,
+            edit.project,
+          )
+        : savePrivateCanvasDraft(dashboard.id, revision, edit.card),
     onSuccess: async () => {
-      setProjectCardId(null);
+      setEditTarget(null);
       await refreshSavedSource();
       toast.success(messages.customDashboards.toasts.saved);
     },
     onError: (error) => {
       const terminal = terminalPrivateVisitDraftError(error);
       if (!terminal) return errorToast(messages, error);
-      setProjectCardId(null);
+      setEditTarget(null);
       const copy = messages.customDashboards;
       toast.error(
         terminal === "authority"
@@ -2618,7 +2644,10 @@ function PrivateScopedCanvasBody({
               !activePreview &&
               !catalog.loading &&
               !catalog.unavailable &&
-              Boolean(privateCanvasVisitProjectState(card));
+              Boolean(
+                privateCanvasVisitProjectState(card) ||
+                scopedVisitDifference(card),
+              );
             return (
               <CardChromeProvider
                 value={{
@@ -2635,7 +2664,12 @@ function PrivateScopedCanvasBody({
                         saveSource.isPending ||
                         saveProject.isPending
                       }
-                      onClick={() => setProjectCardId(card.id)}
+                      onClick={() =>
+                        setEditTarget({
+                          cardId: card.id,
+                          revision: dashboard.revision,
+                        })
+                      }
                     >
                       <RiEditLine />
                     </Button>
@@ -2657,34 +2691,54 @@ function PrivateScopedCanvasBody({
           }}
         />
       </DashboardReadTransportProvider>
-      {targetProjectCard &&
+      {editTarget &&
+      targetProjectCard &&
       targetProjectSize &&
       rangeApplied &&
       queryReady &&
       !catalog.loading &&
       !catalog.unavailable &&
-      privateCanvasVisitProjectState(targetProjectCard) ? (
+      (privateCanvasVisitProjectState(targetProjectCard) ||
+        scopedVisitDifference(targetProjectCard)) ? (
         <Suspense fallback={null}>
           <CanvasEditorDialog
-            key={targetProjectCard.id}
+            key={`${targetProjectCard.id}:${editTarget.revision}`}
             mode="scoped-project"
             open
             onOpenChange={(open) => {
-              if (!open) setProjectCardId(null);
+              if (!open) setEditTarget(null);
             }}
             initialCard={targetProjectCard}
             size={targetProjectSize}
             viewer={userId}
             teamId={team.id}
             dashboardId={dashboard.id}
-            revision={dashboard.revision}
+            revision={editTarget.revision}
             catalog={catalog}
             locale={locale}
             messages={messages}
             selection={selection}
             saving={saveProject.isPending}
-            onSubmit={(project) =>
-              saveProject.mutate({ cardId: targetProjectCard.id, project })
+            renderSecondSource={(source, approve, permits) => (
+              <PrivateCanvasSourceChooser
+                source={source}
+                catalog={catalog}
+                team={team}
+                locale={locale}
+                messages={messages}
+                conversion
+                actionLabel={canvasCopy(locale, "scopedUseSecondSource")}
+                onPreview={approve}
+                acceptSource={permits}
+                previewDisabled={saveProject.isPending}
+              />
+            )}
+            onSubmit={(edit) =>
+              saveProject.mutate({
+                cardId: targetProjectCard.id,
+                revision: editTarget.revision,
+                edit,
+              })
             }
           />
         </Suspense>
