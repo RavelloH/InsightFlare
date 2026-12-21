@@ -306,9 +306,9 @@ export async function readPrivateCanvasDemandProof(
   );
 }
 
-// A second independent provider pair would allocate another 24 statements.
-// Reserve this internal lane once per real authenticated request, even if a
-// cancelled/invalid pair had unspent work. Identical sides still dedupe.
+// This internal demand surface still reads one selected comparison pair.
+// Its D1 reservation now belongs to the shared request meter; other admitted
+// card shapes can use the remaining statements.
 const requestedCanvasPairs = new WeakSet<Request>();
 
 /** Internal proof only. Same precondition as the ordinary private reader:
@@ -334,16 +334,26 @@ export async function readPrivateCanvasPairedDemandProof(
   if (!card) return { ok: false, code: "demand_pair_unavailable" };
   if (requestedCanvasPairs.has(request))
     return { ok: false, code: "demand_pair_request_limit" };
+  const state = getScopedViewsRequest(request, env, input);
+  if (!state) return { ok: false, code: "demand_pair_unavailable" };
   requestedCanvasPairs.add(request);
   return readInternalPairedCanvasDemand(
     config,
     card,
-    privateCanvasCardHost(request, env, {
-      ...input,
-      config,
-      card,
-      allowScopedExplore: true,
-    }),
+    privateCanvasCardHost(
+      request,
+      env,
+      {
+        ...input,
+        config,
+        card,
+        nowMs: state.execution.capturedAtMs,
+        scheduler: state.scheduler,
+        allowScopedExplore: true,
+      },
+      undefined,
+      state.execution,
+    ),
     input.includePeriodComparison,
   );
 }
@@ -696,6 +706,7 @@ function privateCanvasCardHost(
   env: Env,
   input: PrivateCanvasCardHostInput,
   scopedViews?: ScopedViewsRequest,
+  pairedVisitRequest?: ScopedViewsRequest["execution"],
 ): CanvasCardReadOptions & {
   readonly resolveScopedSubject: (
     source: CanvasScopedExploreSource,
@@ -923,16 +934,25 @@ function privateCanvasCardHost(
                   return plan.read(0, subscriber);
                 },
               })
-            : createEdgeTeamAnalyticsRuntime({
-                env,
-                teamId,
-                allowedSiteIds: siteIds,
-              }),
+            : pairedVisitRequest
+              ? createD1TeamQueryRuntime({
+                  env,
+                  privateSharedVisitRequest: pairedVisitRequest,
+                })
+              : createEdgeTeamAnalyticsRuntime({
+                  env,
+                  teamId,
+                  allowedSiteIds: siteIds,
+                }),
           secrets: env,
           ...(scopedViews
             ? {}
             : {
-                executePair: (run) => executeD1PrivateVisitPair({ env }, run),
+                executePair: (run) =>
+                  executeD1PrivateVisitPair(
+                    { env, privateSharedVisitRequest: pairedVisitRequest },
+                    run,
+                  ),
               }),
         };
       }, nowMs)

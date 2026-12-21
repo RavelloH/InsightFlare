@@ -107,11 +107,30 @@ export function createTeamExploreFactStatementBudget() {
       if (statements > remaining) teamExploreFactBudgetExceeded();
       remaining -= statements;
     },
+    /** Synchronous preparation only. No caller can dispatch a reader until
+     * this succeeds, and a rejected group consumes no physical allowance. */
+    planAtomically<T>(
+      prepare: (staging: TeamExploreFactStatementBudget) => T,
+    ): T {
+      let available = remaining;
+      const result = prepare({
+        get maxShards() {
+          return Math.floor(available / 2);
+        },
+        reserve(statements) {
+          if (statements > available) teamExploreFactBudgetExceeded();
+          available -= statements;
+        },
+      });
+      remaining = available;
+      return result;
+    },
   };
 }
-export type TeamExploreFactStatementBudget = ReturnType<
-  typeof createTeamExploreFactStatementBudget
->;
+export interface TeamExploreFactStatementBudget {
+  readonly maxShards: number;
+  reserve(statements: number): void;
+}
 
 function guardTeamExploreShardCount(
   siteCount: number,

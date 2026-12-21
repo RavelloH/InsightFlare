@@ -1756,6 +1756,7 @@ describe("dashboard resource API", () => {
       to: new Date(now).toISOString(),
       timeZone: "UTC",
     };
+    let selectedConfig = config;
     async function demanded(
       mode: "same" | "previous",
       currentDsl: string,
@@ -1776,8 +1777,8 @@ describe("dashboard resource API", () => {
         target,
         {
           config: {
-            ...config,
-            defaults: { ...config.defaults, filterDsl: currentDsl },
+            ...selectedConfig,
+            defaults: { ...selectedConfig.defaults, filterDsl: currentDsl },
           },
           cardId,
           session: session("member"),
@@ -2066,6 +2067,112 @@ describe("dashboard resource API", () => {
       },
     });
     expect(factReads()).toHaveLength(24);
+
+    const scalarCard = buildPrivateCanvasVisitCard("metered-views", "", {
+      type: "sites",
+      siteIds: ["site-a1", "site-a2"],
+    });
+    if (!scalarCard) throw new Error("Missing scoped Views fixture");
+    const portfolio = privateScopedDashboardConfigSchema.parse({
+      ...config,
+      layout: {
+        ...config.layout,
+        items: [
+          ...config.layout.items,
+          { cardId: scalarCard.id, size: "cube" },
+        ],
+      },
+      cards: [...config.cards, scalarCard],
+    });
+    const fixtureConfig = database.prepare(
+      "UPDATE dashboards SET config_json=? WHERE id=?",
+    );
+    fixtureConfig.run(JSON.stringify(portfolio), id);
+    selectedConfig = portfolio;
+    const ordinary = (request: Request, offset = 0) =>
+      readPrivateCanvasMeteredVisitViewsProof(request, traced, {
+        config: portfolio,
+        cardId: scalarCard.id,
+        session: session("member"),
+        dashboardTeamId: "team-a",
+        timeRange: {
+          ...absolute,
+          from: new Date(now - 10_000 - offset * 1_000).toISOString(),
+        },
+        nowMs: now,
+      });
+    const boundedPair = (
+      request: Request,
+      mode: "same" | "previous" = "previous",
+    ) => demanded(mode, "", "", traced, undefined, absolute, request);
+    try {
+      trace.preparedSql.length = 0;
+      const twoSpent = new Request(
+        "https://app.test/api/private/dashboards/" + id,
+      );
+      expect(await ordinary(twoSpent)).toMatchObject({ status: "ok" });
+      expect(factReads()).toHaveLength(2);
+      expect(await boundedPair(twoSpent)).toMatchObject({
+        roots: [
+          {
+            side: "current",
+            outcome: { status: "failed", code: "query-cost-exceeded" },
+          },
+          { side: "reference", outcome: { status: "blocked" } },
+        ],
+      });
+      expect(factReads()).toHaveLength(0);
+      // Invalid pair admission does not leave a current-side reservation.
+      for (let i = 1; i <= 11; i++) {
+        expect(await ordinary(twoSpent, i)).toMatchObject({ status: "ok" });
+      }
+      expect(factReads()).toHaveLength(22);
+      expect(await ordinary(twoSpent, 12)).toMatchObject({
+        status: "unavailable",
+        queries: [{ status: "error", code: "query-cost-exceeded" }],
+      });
+      expect(factReads()).toHaveLength(22);
+
+      const pairFirst = new Request(
+        "https://app.test/api/private/dashboards/" + id,
+      );
+      expect(await boundedPair(pairFirst)).toMatchObject({
+        ok: true,
+        roots: pairedRoots(4, 2),
+      });
+      expect(factReads()).toHaveLength(24);
+      expect(await ordinary(pairFirst)).toMatchObject({
+        status: "unavailable",
+        queries: [{ status: "error", code: "query-cost-exceeded" }],
+      });
+      expect(factReads()).toHaveLength(24);
+
+      // Equal windows use one ordinary canonical reader, not the provider
+      // pair. It must still obey the same request's remaining 10 statements.
+      trace.preparedSql.length = 0;
+      const sameWindow = new Request(
+        "https://app.test/api/private/dashboards/" + id,
+      );
+      for (let i = 0; i < 7; i++) {
+        expect(await ordinary(sameWindow, i)).toMatchObject({ status: "ok" });
+      }
+      expect(factReads()).toHaveLength(14);
+      expect(await boundedPair(sameWindow, "same")).toMatchObject({
+        roots: [
+          {
+            side: "current",
+            outcome: { status: "failed", code: "query-cost-exceeded" },
+          },
+          { side: "reference", outcome: { status: "blocked" } },
+        ],
+      });
+      expect(factReads()).toHaveLength(0);
+      expect(await ordinary(sameWindow, 7)).toMatchObject({ status: "ok" });
+      expect(factReads()).toHaveLength(2);
+    } finally {
+      selectedConfig = config;
+      fixtureConfig.run(JSON.stringify(config), id);
+    }
 
     authorize(589);
     const expensive = await read();

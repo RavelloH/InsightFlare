@@ -44,6 +44,10 @@ import { readTeamTimeseries } from "@/lib/edge/analytics/providers/d1/operations
 import type { Env } from "@/lib/edge/types";
 interface D1TeamRuntimeBindings {
   readonly env: Env;
+  /** Internal paired-Visit Canvas proof; preserves canonical page/filter planning. */
+  readonly privateSharedVisitRequest?: Parameters<
+    typeof queryAuthorizedVisitExploreFromD1
+  >[4];
   /** Internal authenticated Canvas proof only; never selected by the DTO. */
   readonly privateCurrentVisitViews?: (
     query: VisitExploreQuery,
@@ -166,8 +170,9 @@ function buildD1TeamProviderRegistry(
             request,
             bounded,
             privateVisitPairSide,
+            options.privateSharedVisitRequest,
           );
-        if (privateVisitPairSide)
+        if (privateVisitPairSide || options.privateSharedVisitRequest)
           throw new AnalyticsProviderDomainError({
             kind: "unsupported-operation",
             operation: "explore",
@@ -209,7 +214,7 @@ function buildD1TeamProviderRegistry(
       }),
     );
 
-  if (options.privateCurrentVisitViews)
+  if (options.privateCurrentVisitViews || options.privateSharedVisitRequest)
     registry.useMiddleware(async (operation, input, next) => {
       if (operation !== "explore")
         throw new AnalyticsProviderDomainError({
@@ -233,7 +238,9 @@ export function executeD1PrivateVisitPair<T extends { readonly ok: boolean }>(
   options: D1TeamRuntimeBindings,
   run: (side: 0 | 1, executor: AnalyticsQueryExecutor) => Promise<T>,
 ): Promise<[T, T]> {
-  const plan = createPrivateVisitComparisonPlan();
+  const plan = createPrivateVisitComparisonPlan(
+    options.privateSharedVisitRequest,
+  );
   async function launch(side: 0 | 1) {
     const runtime = createAnalyticsQueryRuntime(
       buildD1TeamProviderRegistry(options, undefined, plan.prepare(side)),

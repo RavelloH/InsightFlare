@@ -491,6 +491,7 @@ export async function queryAuthorizedVisitExploreFromD1(
   input: VisitExploreQuery,
   execution: EventExploreExecution,
   pairedSide?: PrivateVisitComparisonSide,
+  scopedRequest?: ScopedVisitRequestExecution,
 ): Promise<TypedQueryProviderResult<ExploreResult>> {
   const guard = () => guardEventExploreExecution(execution);
   guard();
@@ -513,6 +514,8 @@ export async function queryAuthorizedVisitExploreFromD1(
     },
   };
   validateVisitExplore(checked);
+  if (scopedRequest && checked.time.capturedAtMs !== scopedRequest.capturedAtMs)
+    invalid("timeRange", "unsupported_private_visit_alignment");
   const authority = checked.authorizationFingerprint;
   if (pairedSide && (!authority || !isPrivatePairedVisitScalar(checked)))
     invalid("comparison", "unsupported_private_visit_comparison");
@@ -545,18 +548,24 @@ export async function queryAuthorizedVisitExploreFromD1(
               return (side) => readTeamVisitAggregates(env, side, plan, guard);
             },
           });
-        const budget = createTeamExploreFactStatementBudget();
-        const currentPlan = planTeamVisitAggregates(siteIds, current, budget);
-        const referencePlan = reference
-          ? planTeamVisitAggregates(siteIds, reference, budget)
-          : undefined;
-        return (side) =>
-          readTeamVisitAggregates(
-            env,
-            side,
-            side === reference ? referencePlan : currentPlan,
-            guard,
-          );
+        const prepare = (
+          budget: TeamExploreFactStatementBudget,
+        ): VisitExploreReader => {
+          const currentPlan = planTeamVisitAggregates(siteIds, current, budget);
+          const referencePlan = reference
+            ? planTeamVisitAggregates(siteIds, reference, budget)
+            : undefined;
+          return (side) =>
+            readTeamVisitAggregates(
+              env,
+              side,
+              side === reference ? referencePlan : currentPlan,
+              guard,
+            );
+        };
+        return scopedRequest
+          ? planScopedCanvasVisitFacts(scopedRequest, prepare)
+          : prepare(createTeamExploreFactStatementBudget());
       },
     },
   );
@@ -610,13 +619,37 @@ type ScopedAlignmentInput = {
 
 type ScopedAlignmentRead = () => Promise<ExploreRow[]>;
 
+type ScopedVisitRequestExecution = EventExploreExecution & {
+  readonly capturedAtMs: number;
+};
+
 const scopedAlignmentRequests = new WeakMap<
-  EventExploreExecution,
+  ScopedVisitRequestExecution,
   {
-    readonly budget: TeamExploreFactStatementBudget;
+    readonly budget: ReturnType<typeof createTeamExploreFactStatementBudget>;
     readonly admitted: Map<string, ScopedAlignmentRead>;
   }
 >();
+
+function scopedAlignmentState(execution: ScopedVisitRequestExecution) {
+  let state = scopedAlignmentRequests.get(execution);
+  if (!state) {
+    state = {
+      budget: createTeamExploreFactStatementBudget(),
+      admitted: new Map(),
+    };
+    scopedAlignmentRequests.set(execution, state);
+  }
+  return state;
+}
+
+function planScopedCanvasVisitFacts<T>(
+  execution: ScopedVisitRequestExecution,
+  prepare: (budget: TeamExploreFactStatementBudget) => T,
+) {
+  guardEventExploreExecution(execution);
+  return scopedAlignmentState(execution).budget.planAtomically(prepare);
+}
 
 /** This internal proof shares the ordinary 24-statement D1 meter across
  * staged graphs over one execution object. Reserve both sides atomically
@@ -624,7 +657,7 @@ const scopedAlignmentRequests = new WeakMap<
 export function preparePrivateVisitAlignment(
   env: Env,
   sides: readonly [ScopedAlignmentInput, ScopedAlignmentInput?],
-  execution: EventExploreExecution & { readonly capturedAtMs: number },
+  execution: ScopedVisitRequestExecution,
 ) {
   const live = sides.filter((side) => side !== undefined);
   const guard = () => guardEventExploreExecution(execution);
@@ -693,15 +726,7 @@ export function preparePrivateVisitAlignment(
     side,
     query: physicalQuery(side.query),
   }));
-  let state = scopedAlignmentRequests.get(execution);
-  if (!state) {
-    state = {
-      budget: createTeamExploreFactStatementBudget(),
-      admitted: new Map(),
-    };
-    scopedAlignmentRequests.set(execution, state);
-  }
-  const { budget, admitted } = state;
+  const { budget, admitted } = scopedAlignmentState(execution);
   const pending = new Map<string, ScopedAlignmentRead>();
   let plannedFactStatements = 0;
   const stagingBudget: TeamExploreFactStatementBudget = {
@@ -1877,7 +1902,9 @@ function comparisonSlot<T>() {
 
 /** Run independent existing validation for both filters before admitting
  * their exact D1 plans. Reference facts still wait for successful current. */
-export function createPrivateVisitComparisonPlan() {
+export function createPrivateVisitComparisonPlan(
+  scopedRequest?: ScopedVisitRequestExecution,
+) {
   const slots = [
     comparisonSlot<PreparePrivateVisitSide | null>(),
     comparisonSlot<PreparePrivateVisitSide | null>(),
@@ -1898,21 +1925,27 @@ export function createPrivateVisitComparisonPlan() {
           kind: "capability-denied",
           capability: "explore",
         });
-      const budget = createTeamExploreFactStatementBudget();
-      const reader = current.prepare(budget);
-      if (!reference) return [{ reader }, null];
-      try {
-        return [{ reader }, { reader: reference.prepare(budget) }];
-      } catch (error) {
-        // Only an independently invalid reference keeps a current result.
-        // Budget exhaustion/cancellation must fail shared admission.
-        if (
-          error instanceof AnalyticsProviderDomainError &&
-          error.domainError.kind === "invalid-input"
-        )
-          return [{ reader }, { error }];
-        throw error;
-      }
+      const prepare = (
+        budget: TeamExploreFactStatementBudget,
+      ): readonly [Planned, Planned] => {
+        const reader = current.prepare(budget);
+        if (!reference) return [{ reader }, null];
+        try {
+          return [{ reader }, { reader: reference.prepare(budget) }];
+        } catch (error) {
+          // Only an independently invalid reference keeps a current result.
+          // Budget exhaustion/cancellation must fail shared admission.
+          if (
+            error instanceof AnalyticsProviderDomainError &&
+            error.domainError.kind === "invalid-input"
+          )
+            return [{ reader }, { error }];
+          throw error;
+        }
+      };
+      return scopedRequest
+        ? planScopedCanvasVisitFacts(scopedRequest, prepare)
+        : prepare(createTeamExploreFactStatementBudget());
     },
   );
   return {
