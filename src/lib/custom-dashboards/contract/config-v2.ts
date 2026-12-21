@@ -417,6 +417,46 @@ export function keepsPrivateScopedCanvasSource(
   );
 }
 
+/** The only portable configuration that the limited private editor can take over. */
+export function privateCanvasConversionCard(config: DashboardConfigV2) {
+  const [card] = config.cards;
+  if (
+    config.cards.length !== 1 ||
+    !card ||
+    card.transforms.length ||
+    config.defaults.filterDsl ||
+    config.defaults.scopePreference !== "auto"
+  )
+    return null;
+  const query = privateCanvasSourcePreviewQuery(card);
+  if (
+    !query ||
+    query.source.type !== "site" ||
+    query.definition.source !== "visit" ||
+    query.context.filterDsl ||
+    query.context.operandFilterDsl ||
+    query.context.scopePreference !== "auto" ||
+    query.definition.dimensions.length ||
+    query.definition.interval ||
+    query.definition.sort ||
+    query.definition.measures.length !== 1
+  )
+    return null;
+  const measure = query.definition.measures[0];
+  const visual = card.visualization;
+  if (
+    !measure ||
+    visual.mode !== "preset" ||
+    visual.presetId !== "metric" ||
+    Object.keys(visual.bindings).length !== 1 ||
+    visual.bindings.value?.length !== 1 ||
+    visual.bindings.value[0]?.datasetId !== query.id ||
+    visual.bindings.value[0]?.fieldId !== measure.id
+  )
+    return null;
+  return { card, source: query.source };
+}
+
 export function samePrivateCanvasSource(a: DataSource, b: DataSource): boolean {
   if (a.type === "site") return b.type === "site" && a.siteId === b.siteId;
   if (a.type === "team") return b.type === "team" && a.teamId === b.teamId;

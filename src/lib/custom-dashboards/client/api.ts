@@ -9,6 +9,7 @@ import {
   canvasSavedCardBatchRequest,
   canvasSavedCardRequest,
   createCanvasCardBatchStreamDecoder,
+  PRIVATE_CANVAS_CONVERSION_VIEW,
   PRIVATE_CANVAS_SOURCE_SAVE_VIEW,
 } from "@/lib/custom-dashboards/contract/canvas-http";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
@@ -420,6 +421,7 @@ export async function savePrivateCanvasCardSource(
   dashboardId: string,
   cardId: string,
   input: z.input<typeof privateCanvasSourceSaveRequestSchema>,
+  action: "save" | "convert" = "save",
 ): Promise<{ revision: number }> {
   const { path, params } = canvasSavedCardRequest(
     dashboardId,
@@ -427,7 +429,10 @@ export async function savePrivateCanvasCardSource(
     {},
     privateScopedVersion,
   );
-  params.view = PRIVATE_CANVAS_SOURCE_SAVE_VIEW;
+  params.view =
+    action === "convert"
+      ? PRIVATE_CANVAS_CONVERSION_VIEW
+      : PRIVATE_CANVAS_SOURCE_SAVE_VIEW;
   const response = await request<unknown>(
     `${path}?${new URLSearchParams(params)}`,
     { method: "PATCH", body: JSON.stringify(input) },

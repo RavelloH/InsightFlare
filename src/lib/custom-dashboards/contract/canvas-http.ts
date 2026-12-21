@@ -37,6 +37,7 @@ export function canvasDashboardNavigationHref(
 }
 
 export const PRIVATE_CANVAS_SOURCE_SAVE_VIEW = "source";
+export const PRIVATE_CANVAS_CONVERSION_VIEW = "convert-source";
 
 export const CANVAS_CARD_BATCH_LIMIT = 12;
 type CanvasReadVersion =

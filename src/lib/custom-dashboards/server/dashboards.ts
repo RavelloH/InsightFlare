@@ -7,6 +7,7 @@ import {
   type CanvasCardBatchStreamLine,
   encodeCanvasCardBatchStreamLine,
   parseCanvasCardBatchIds,
+  PRIVATE_CANVAS_CONVERSION_VIEW,
   PRIVATE_CANVAS_SOURCE_SAVE_VIEW,
 } from "@/lib/custom-dashboards/contract/canvas-http";
 import {
@@ -26,6 +27,7 @@ import {
   normalizeDashboardConfig,
   normalizePrivateCanvasConfig,
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  privateCanvasConversionCard,
   type PrivateCanvasPreviewCard,
   privateCanvasSourcePreviewQuery,
   type PrivateScopedDashboardConfig,
@@ -1075,6 +1077,7 @@ function replaceStoredPrivateCanvasSource(
   configJson: string,
   cardIndex: number,
   source: DataSource,
+  converting: boolean,
 ): string | null {
   const raw: unknown = JSON.parse(configJson);
   if (
@@ -1095,6 +1098,11 @@ function replaceStoredPrivateCanvasSource(
     return null;
   const query: unknown = card.queries[0];
   if (!query || typeof query !== "object" || !("source" in query)) return null;
+  if (converting) {
+    if (!("version" in raw) || raw.version !== DASHBOARD_CONFIG_VERSION_V2)
+      return null;
+    raw.version = PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION;
+  }
   query.source = source;
   return JSON.stringify(raw);
 }
@@ -1105,7 +1113,7 @@ async function savePrivateCanvasSource(
   session: EdgeSessionClaims,
   row: DashboardRow,
   teamId: string,
-  saved: PrivateScopedDashboardConfig,
+  saved: PrivateScopedDashboardConfig | DashboardConfigV2,
   cardId: string,
 ): Promise<Response> {
   const cardIndex = saved.cards.findIndex((card) => card.id === cardId);
@@ -1127,7 +1135,9 @@ async function savePrivateCanvasSource(
     !draft ||
     !candidate ||
     !previousSource ||
-    !keepsPrivateScopedCanvasSource(saved, cardId, candidate) ||
+    (saved.version === DASHBOARD_CONFIG_VERSION_V2
+      ? candidate.type === "site"
+      : !keepsPrivateScopedCanvasSource(saved, cardId, candidate)) ||
     samePrivateCanvasSource(previousSource, candidate)
   )
     return fail(request, 400, "invalid_dashboard");
@@ -1142,11 +1152,12 @@ async function savePrivateCanvasSource(
     row.configJson,
     cardIndex,
     candidate,
+    saved.version === DASHBOARD_CONFIG_VERSION_V2,
   );
   if (!configJson) return fail(request, 400, "invalid_dashboard");
   const normalized = normalizePrivateCanvasConfig(
     configJson,
-    row.configVersion,
+    PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
   );
   if (!normalized.ok)
     return normalized.reason === "too_large"
@@ -1158,6 +1169,7 @@ async function savePrivateCanvasSource(
       update(schema.dashboards, (columns) => ({
         set: {
           config_json: configJson,
+          config_version: PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
           revision: add(columns.revision, param(1)),
           updated_at: unixepoch(),
         },
@@ -1166,10 +1178,7 @@ async function savePrivateCanvasSource(
           eq(columns.owner_user_id, param(session.userId)),
           eq(columns.team_id, param(teamId)),
           eq(columns.visibility, param("private")),
-          eq(
-            columns.config_version,
-            param(PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION),
-          ),
+          eq(columns.config_version, param(row.configVersion)),
           eq(columns.revision, param(expectedRevision)),
         ),
       })),
@@ -1480,6 +1489,48 @@ export async function handleDashboards(
       authorized.access,
       url.searchParams,
     );
+  const params = url.searchParams;
+  if (params.getAll("view").includes(PRIVATE_CANVAS_CONVERSION_VIEW)) {
+    if (
+      row.configVersion !== DASHBOARD_CONFIG_VERSION_V2 ||
+      request.method !== "PATCH" ||
+      params.getAll("view").length !== 1 ||
+      params.getAll("configVersion").length !== 1 ||
+      params.get("configVersion") !==
+        String(PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION)
+    )
+      return fail(request, 422, "invalid_dashboard");
+    if (
+      !row.teamId ||
+      !authorized.access ||
+      row.visibility !== "private" ||
+      row.ownerUserId !== session.userId
+    )
+      return fail(request, 404, "dashboard_not_found");
+    const current = normalizeDashboardConfig(row.configJson, row.configVersion);
+    const cardId = privateScopedCanvasCardId(params);
+    if (
+      !current.ok ||
+      !cardId ||
+      privateCanvasConversionCard(current.config)?.card.id !== cardId
+    )
+      return fail(request, 400, "invalid_dashboard");
+    if (
+      !(await validateSourceAccess(request, env, session, row.teamId, [
+        ...configSources(current.config).values(),
+      ]))
+    )
+      return fail(request, 404, "dashboard_not_found");
+    return savePrivateCanvasSource(
+      request,
+      env,
+      session,
+      row,
+      row.teamId,
+      current.config,
+      cardId,
+    );
+  }
   // The explicit private source selector must not fall back to V1/V2 PATCH.
   if (url.searchParams.getAll("view").includes(PRIVATE_CANVAS_SOURCE_SAVE_VIEW))
     return fail(request, 422, "invalid_dashboard");

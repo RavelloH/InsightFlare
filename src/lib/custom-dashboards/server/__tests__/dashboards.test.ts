@@ -1006,6 +1006,179 @@ describe("dashboard resource API", () => {
     }
   });
 
+  it("explicitly converts one owned private portable Visit metric without rewriting other stored fields", async () => {
+    const { database, env } = fixture();
+    const id = "12345678-1234-4123-8123-123456789ac8";
+    const cardId = "visit-scalar";
+    const asTeam = { type: "team", teamId: "team-a" } as const;
+    const nextSource = {
+      type: "sites",
+      siteIds: ["site-a1", "site-a2"],
+    } as const;
+    const scoped = persistedScopedConfig(asTeam, [cardId]);
+    const [card] = scoped.cards;
+    const raw = {
+      version: 2,
+      defaults: {},
+      layout: scoped.layout,
+      cards: [
+        {
+          id: cardId,
+          queries: card!.queries.map((q) => ({
+            ...q,
+            source: { type: "site", siteId: "site-a1" },
+          })),
+          transforms: [],
+          visualization: card!.visualization,
+        },
+      ],
+    };
+    const insert = database.prepare(
+      "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,'member','team-a','private','My original',?,2,1)",
+    );
+    insert.run(id, JSON.stringify(raw));
+    const get = () =>
+      database
+        .prepare(
+          "SELECT name,revision,config_version,config_json FROM dashboards WHERE id=?",
+        )
+        .get(id);
+    const before = get();
+    const path = "?configVersion=3&view=convert-source&cardId=" + cardId;
+    const valid = { source: asTeam, expectedRevision: 1 };
+    const write = (
+      body: unknown,
+      actor = "member",
+      query = path,
+      context = env,
+    ) => call(context, actor, "PATCH", { id, query, body });
+    for (const source of [
+      { type: "site", siteId: "site-a1" },
+      { type: "team", teamId: "team-b" },
+      { type: "sites", siteIds: ["site-a1", "site-b1"] },
+    ]) {
+      expect((await write({ ...valid, source })).status).toBe(400);
+    }
+    expect((await write({ ...valid, config: raw })).status).toBe(400);
+    expect((await write(valid, "admin")).status).toBe(404);
+    expect((await write(valid, "member", path + "&view=source")).status).toBe(
+      422,
+    );
+    expect((await write({ ...valid, expectedRevision: 2 })).status).toBe(409);
+    expect(
+      (
+        await write(
+          valid,
+          "member",
+          path.replace("configVersion=3", "configVersion=2"),
+        )
+      ).status,
+    ).toBe(422);
+    database
+      .prepare(
+        "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='member'",
+      )
+      .run('["site-a2"]');
+    expect((await write(valid)).status).toBe(404);
+    database
+      .prepare(
+        "UPDATE team_members SET site_ids_json='[]' WHERE team_id='team-a' AND user_id='member'",
+      )
+      .run();
+    expect(get()).toEqual(before);
+    const setConfig = database.prepare(
+      "UPDATE dashboards SET config_json=? WHERE id=?",
+    );
+    const other = { ...raw.cards[0]!, id: "different-card" };
+    for (const invalid of [
+      {
+        ...raw,
+        cards: [...raw.cards, other],
+        layout: {
+          ...raw.layout,
+          items: [...raw.layout.items, { cardId: other.id, size: "cube" }],
+        },
+      },
+      { ...raw, defaults: { filterDsl: "path==/not-silently-reinterpreted" } },
+      {
+        ...raw,
+        cards: raw.cards.map((c) => ({
+          ...c,
+          visualization: { ...c.visualization, presetId: "table" },
+        })),
+      },
+    ]) {
+      setConfig.run(JSON.stringify(invalid), id);
+      expect((await write(valid)).status).toBe(400);
+      expect(get()?.config_json).toBe(JSON.stringify(invalid));
+    }
+    setConfig.run(JSON.stringify(raw), id);
+    const racing = {
+      ...env,
+      DB: {
+        ...env.DB,
+        prepare(sql: string) {
+          if (/^UPDATE\b/i.test(sql))
+            database
+              .prepare("UPDATE dashboards SET revision=2 WHERE id=?")
+              .run(id);
+          return env.DB.prepare(sql);
+        },
+      } as typeof env.DB,
+    };
+    expect((await write(valid, "member", path, racing)).status).toBe(409);
+    expect(get()).toEqual({ ...before, revision: 2 });
+    const transport = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (path, init) =>
+        handleDashboards(
+          new Request(new URL(String(path), "https://app.test"), init),
+          env,
+          { session: session("member"), dashboardId: id },
+        ),
+      );
+    try {
+      await expect(
+        savePrivateCanvasCardSource(
+          id,
+          cardId,
+          {
+            expectedRevision: 2,
+            source: { type: "sites", siteIds: ["site-a2", "site-a1"] },
+          },
+          "convert",
+        ),
+      ).resolves.toEqual({ revision: 3 });
+      expect(get()).toEqual({
+        name: "My original",
+        revision: 3,
+        config_version: 3,
+        config_json: JSON.stringify({
+          ...raw,
+          version: 3,
+          cards: raw.cards.map((c) => ({
+            ...c,
+            queries: c.queries.map((q) => ({ ...q, source: nextSource })),
+          })),
+        }),
+      });
+      await expect(getPrivateScopedCanvasDashboard(id)).resolves.toMatchObject({
+        dashboard: {
+          id,
+          storedConfigVersion: 3,
+          revision: 3,
+          config: {
+            cards: [{ id: cardId, queries: [{ source: nextSource }] }],
+          },
+        },
+      });
+      expect((await write(valid)).status).toBe(422);
+      expect((await call(env, "member", "GET", { id })).status).toBe(422);
+    } finally {
+      transport.mockRestore();
+    }
+  });
+
   it("does not route a private scoped source selector into a portable dashboard write", async () => {
     const { database, env } = fixture();
     const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };

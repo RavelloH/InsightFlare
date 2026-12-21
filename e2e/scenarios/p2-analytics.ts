@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Page, test } from "@playwright/test";
 
 import { buildGoalSeed } from "../../scripts/e2e/seed-goal";
 import { apiRequest } from "../support/api";
@@ -340,16 +340,37 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     browser,
     page,
   }) => {
+    await privateCanvasScenario({ baseURL, browser, page }, false);
+  });
+  test("DAG A1 explicit source conversion: single-site owner, persisted selection and revocation", async ({
+    baseURL,
+    browser,
+    page,
+  }) => {
+    await privateCanvasScenario({ baseURL, browser, page }, true);
+  });
+
+  async function privateCanvasScenario(
+    {
+      baseURL,
+      browser,
+      page,
+    }: { baseURL: string | undefined; browser: Browser; page: Page },
+    convert: boolean,
+  ) {
     test.setTimeout(180_000);
-    const dashboardId = "34567890-1234-4234-8234-123456789abc";
+    const slug = convert ? "a1-convert" : "a1-canvas";
+    const dashboardId = convert
+      ? "34567890-1234-4234-8234-123456789abf"
+      : "34567890-1234-4234-8234-123456789abc";
     const dashboardName = "A1 scoped visits";
     const cardId = "scoped-visit-count";
-    const teamPath = "/en/app/a1-canvas-team";
+    const teamPath = "/en/app/" + slug + "-team";
     const dashboardPath = teamPath + "/dashboards/" + dashboardId;
     const detailPath = "/api/private/dashboards/" + dashboardId;
     const password = "a1-canvas-browser-test-password";
-    const teamOwner = "a1-canvas-team-owner";
-    const dashboardOwner = "a1-canvas-dashboard-owner";
+    const teamOwner = slug + "-team-owner";
+    const dashboardOwner = slug + "-dashboard-owner";
 
     await signIn(page, "admin", context.adminPassword);
     const createUser = async (username: string, teamSlug: string) => {
@@ -374,10 +395,10 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       });
       return created.payload.data!;
     };
-    const { team } = await createUser(teamOwner, "a1-canvas-team");
+    const { team } = await createUser(teamOwner, slug + "-team");
     const { id: ownerId } = await createUser(
       dashboardOwner,
-      "a1-canvas-owner-workspace",
+      slug + "-owner-workspace",
     );
     const createSite = async (suffix: string) => {
       const result = await apiRequest<{ id: string; name: string }>(
@@ -387,7 +408,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         {
           teamId: team.id,
           name: "A1 Source " + suffix,
-          domain: "a1-canvas-" + suffix.toLowerCase() + ".example.test",
+          domain: slug + "-" + suffix.toLowerCase() + ".example.test",
           publicEnabled: false,
         },
       );
@@ -398,11 +419,10 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const b = await createSite("B");
     const c = await createSite("C");
 
-    // Only the currently write-disabled V3 row and its example Visit facts
-    // are seeded through the existing isolated Worker test control. Login
-    // and every membership change use the normal product surfaces.
+    // Seed only the initial dashboard and facts in this isolated Worker. All
+    // conversions, subsequent edits, sign-ins and membership changes use product paths.
     const config = {
-      version: 3,
+      version: convert ? 2 : 3,
       defaults: { range: { preset: "7d" } },
       layout: { baseColumns: 6, items: [{ cardId, size: "cube" }] },
       cards: [
@@ -413,7 +433,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             {
               kind: "explore",
               id: "visit-count",
-              source: { type: "sites", siteIds: [a.id, b.id] },
+              source: convert
+                ? { type: "site", siteId: a.id }
+                : { type: "sites", siteIds: [a.id, b.id] },
               context: { filterMode: "inherit" },
               definition: {
                 source: "visit",
@@ -475,7 +497,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             "'private'",
             sqlText(dashboardName),
             sqlText(JSON.stringify(config)),
-            3,
+            config.version,
             1,
           ].join(",") +
           ");",
@@ -506,7 +528,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           siteIds,
         });
       };
-      await setMemberSites([a.id, b.id]);
+      await setMemberSites(convert ? [a.id, b.id, c.id] : [a.id, b.id]);
       await signIn(page, dashboardOwner, password);
       await page.goto(teamPath, { waitUntil: "domcontentloaded" });
 
@@ -582,10 +604,82 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       };
 
       const link = page.getByRole("link", { name: dashboardName, exact: true });
-      await expect(link).toHaveAttribute("href", /[?&]configVersion=3(?:&|$)/);
+      const scopeHref = /[?&]configVersion=3(?:&|$)/;
+      if (convert) {
+        await expect(link).not.toHaveAttribute("href", scopeHref);
+        await link.click();
+        await page
+          .getByRole("button", { name: "Switch to multi-site sources" })
+          .click();
+        const dialog = page.getByRole("dialog", {
+          name: "Switch to multi-site sources",
+        });
+        await dialog
+          .getByRole("combobox", { name: "Source", exact: true })
+          .click();
+        await page
+          .getByRole("option", {
+            name: "Whole team (accessible sites)",
+            exact: true,
+          })
+          .click();
+        await dialog.getByRole("button", { name: "Review source" }).click();
+        await expect(dialog).toContainText("cannot use the standard editor");
+        expect(scopedRequests.some((r) => r.method === "PATCH")).toBe(false);
+        const saved = page.waitForResponse(
+          (r) =>
+            r.request().method() === "PATCH" &&
+            new URL(r.url()).searchParams.get("view") === "convert-source",
+        );
+        await dialog
+          .getByRole("button", { name: "Confirm conversion" })
+          .click();
+        const converted = await saved;
+        expect(converted.status()).toBe(200);
+        expect(await converted.json()).toEqual({ revision: 2 });
+        const canvas = page.locator("[data-private-scoped-canvas]");
+        await expect(canvas.locator("[data-canvas-scalar-display]")).toHaveText(
+          "3",
+        );
+        await canvas.getByRole("button", { name: /Preview.*Source/ }).click();
+        await canvas
+          .getByRole("combobox", { name: "Source", exact: true })
+          .click();
+        await page
+          .getByRole("option", { name: "Data sources", exact: true })
+          .click();
+        for (const site of [a, b])
+          await canvas
+            .getByRole("checkbox", { name: site.name, exact: true })
+            .click();
+        await canvas
+          .getByRole("button", { name: "Preview", exact: true })
+          .click();
+        await expect(canvas.locator("[data-canvas-scalar-display]")).toHaveText(
+          "2",
+        );
+        const savedSource = page.waitForResponse(
+          (r) =>
+            r.request().method() === "PATCH" &&
+            new URL(r.url()).searchParams.get("view") === "source",
+        );
+        await canvas
+          .getByRole("button", { name: "Save source", exact: true })
+          .click();
+        const updated = await savedSource;
+        expect(updated.status()).toBe(200);
+        expect(await updated.json()).toEqual({ revision: 3 });
+        expect(scopedRequests.filter((r) => r.method === "PATCH")).toEqual([
+          { method: "PATCH", view: "convert-source", version: "3" },
+          { method: "PATCH", view: "source", version: "3" },
+        ]);
+      } else {
+        await expect(link).toHaveAttribute("href", scopeHref);
+      }
       const detail = waitForScoped(null);
       const initialBatch = waitForScoped("data-batch");
-      await link.click();
+      if (convert) await page.reload({ waitUntil: "domcontentloaded" });
+      else await link.click();
       await expect(page).toHaveURL(
         (url) =>
           url.pathname === dashboardPath &&
@@ -648,13 +742,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       expect(scopedRequests.slice(afterRevocation)).toEqual([
         { method: "GET", version: "3", view: null },
       ]);
-      expect(
-        scopedRequests.every(
-          ({ method, version }) => method === "GET" && version === "3",
-        ),
-      ).toBe(true);
+      if (!convert)
+        expect(
+          scopedRequests.every(
+            ({ method, version }) => method === "GET" && version === "3",
+          ),
+        ).toBe(true);
     } finally {
       await teamOwnerContext.close();
     }
-  });
+  }
 }

@@ -84,6 +84,7 @@ import {
   savePrivateCanvasCardSource,
   updateCanvasDashboard,
 } from "@/lib/custom-dashboards/client/api";
+import { canvasDashboardNavigationHref } from "@/lib/custom-dashboards/contract/canvas-http";
 import {
   DASHBOARD_LIMITS,
   type DataSource,
@@ -92,6 +93,8 @@ import {
   type DashboardCardV2,
   type DashboardConfigV2,
   keepsPrivateScopedCanvasSource,
+  PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  privateCanvasConversionCard,
   type PrivateCanvasPreviewCard,
   privateCanvasSourcePreviewQuery,
   samePrivateCanvasSource,
@@ -870,8 +873,85 @@ function DashboardBody({
   ].filter(Boolean);
   const automatic = isAutomaticLayout(config.layout, columns);
 
+  const conversionTeam =
+    dashboard.canEdit &&
+    dashboard.isOwner &&
+    dashboard.visibility === "private" &&
+    dashboard.storedConfigVersion === 2
+      ? catalog.teams.find((team) => team.id === dashboard.teamId)
+      : undefined;
+  const convertible = conversionTeam
+    ? privateCanvasConversionCard(dashboard.config)
+    : null;
+  const [conversionOpen, setConversionOpen] = useState(false);
+  const [conversionSource, setConversionSource] = useState<DataSource | null>(
+    null,
+  );
+  const convert = useMutation({
+    mutationFn: (source: DataSource) => {
+      if (!convertible || !conversionTeam || source.type === "site")
+        throw new Error("invalid_dashboard");
+      return savePrivateCanvasCardSource(
+        dashboard.id,
+        convertible.card.id,
+        {
+          expectedRevision: dashboard.revision,
+          source,
+        },
+        "convert",
+      );
+    },
+    onSuccess: () => {
+      const params = new URLSearchParams(searchParams);
+      params.delete("edit");
+      const href = canvasDashboardNavigationHref(
+        links.dashboard(dashboard.id) + "?" + params.toString(),
+        {
+          privateScopedConfigVersion: PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+        },
+      );
+      setConversionOpen(false);
+      void queryClient.invalidateQueries({
+        queryKey: dashboardKeys.list(userId, dashboard.teamId),
+        exact: true,
+      });
+      queryClient.removeQueries({
+        queryKey: dashboardKeys.canvasDetail(userId, dashboard.id),
+        exact: true,
+      });
+      navigateWithTransition(router, href, { replace: true });
+    },
+    onError: async (error) => {
+      if (
+        error instanceof DashboardRequestError &&
+        error.code === "dashboard_revision_conflict"
+      ) {
+        toast.error(copy.toasts.conflict);
+        setConversionOpen(false);
+        await queryClient.invalidateQueries({
+          queryKey: dashboardKeys.canvasDetail(userId, dashboard.id),
+          exact: true,
+        });
+      } else {
+        errorToast(messages, error);
+      }
+    },
+  });
+
   const viewActions = (
     <>
+      {convertible && conversionTeam && !catalog.loading ? (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            setConversionSource(null);
+            setConversionOpen(true);
+          }}
+        >
+          {canvasCopy(locale, "convertSource")}
+        </Button>
+      ) : null}
       {dashboard.canEdit ? (
         <Button type="button" onClick={() => setDraft(dashboard.config)}>
           <RiEditLine data-icon="inline-start" />
@@ -1538,6 +1618,55 @@ function DashboardBody({
         </ResponsiveDialogContent>
       </ResponsiveDialog>
 
+      {convertible && conversionTeam ? (
+        <ResponsiveDialog
+          open={conversionOpen}
+          onOpenChange={setConversionOpen}
+        >
+          <ResponsiveDialogContent desktopClassName="max-w-md">
+            <ResponsiveDialogHeader>
+              <ResponsiveDialogTitle icon={RiSettings3Line}>
+                {canvasCopy(locale, "convertSource")}
+              </ResponsiveDialogTitle>
+            </ResponsiveDialogHeader>
+            {conversionSource ? (
+              <>
+                <p className="text-sm">
+                  {canvasCopy(locale, "convertSourceWarning")}
+                </p>
+                <p className="text-sm font-medium">
+                  {catalog.label(conversionSource)}
+                </p>
+                <ResponsiveDialogFooter>
+                  <Button
+                    variant="outline"
+                    disabled={convert.isPending}
+                    onClick={() => setConversionSource(null)}
+                  >
+                    {copy.actions.cancel}
+                  </Button>
+                  <Button
+                    disabled={convert.isPending}
+                    onClick={() => convert.mutate(conversionSource)}
+                  >
+                    {canvasCopy(locale, "confirmConversion")}
+                  </Button>
+                </ResponsiveDialogFooter>
+              </>
+            ) : (
+              <PrivateCanvasSourceChooser
+                source={convertible.source}
+                catalog={catalog}
+                team={conversionTeam}
+                locale={locale}
+                messages={messages}
+                onPreview={setConversionSource}
+                conversion
+              />
+            )}
+          </ResponsiveDialogContent>
+        </ResponsiveDialog>
+      ) : null}
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
@@ -1580,6 +1709,7 @@ function PrivateCanvasSourceChooser({
   locale,
   messages,
   onPreview,
+  conversion = false,
 }: {
   readonly source: DataSource;
   readonly catalog: SourceCatalog;
@@ -1587,6 +1717,7 @@ function PrivateCanvasSourceChooser({
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly onPreview: (source: DataSource) => void;
+  readonly conversion?: boolean;
 }) {
   const copy = messages.customDashboards.editor;
   const [wholeTeam, setWholeTeam] = useState(source.type === "team");
@@ -1646,10 +1777,10 @@ function PrivateCanvasSourceChooser({
         size="sm"
         variant="outline"
         className="w-fit"
-        disabled={!chosen}
+        disabled={!chosen || (conversion && chosen.type === "site")}
         onClick={() => chosen && onPreview(chosen)}
       >
-        {copy.preview}
+        {conversion ? canvasCopy(locale, "reviewSource") : copy.preview}
       </Button>
     </div>
   );
