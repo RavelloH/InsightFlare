@@ -54,6 +54,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
       "For event.count and event.count_by_site, pass one exact namespaced eventKey such as custom:checkout or system:@purchase. Validation does not prove the event has occurred.",
       "For a complete ranking, use visit.views_by_site or event.count_by_site on 1 to 50 authorized sites. Rows return site IDs and counts only; there are no zero-filled sites.",
       "For visit.views_by_hour, choose a half-open absolute range aligned to complete local-hour boundaries, 100 buckets maximum. Use UTC bucket boundaries, not a repeated local label, as keys.",
+      "For session.observed_views_histogram, use one report window and read only observed views per site-local Session. Do not infer lifetime depth; empty returns null buckets, unlike zeros in measured bands.",
       "For distinct counts use one full window; do not sum across time buckets or interpret site-local visitors as cross-site unique people.",
       "Validate and explain read no analytics facts. Execute still checks actual fact volume. The range end is exclusive.",
     ],

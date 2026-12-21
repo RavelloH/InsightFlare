@@ -3,6 +3,7 @@ import {
   createDatabaseRuntime,
   D1_MAX_BOUND_PARAMETERS,
   D1_MAX_SQL_UTF8_BYTES,
+  D1StatementBudgetError,
 } from "@/lib/db";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
@@ -21,6 +22,7 @@ import {
 } from "@/lib/edge/analytics/contract";
 import {
   matchesPrivateScopedExploreSubject,
+  matchesScopedApiExploreSubject,
   type SemanticSubjectDomain,
 } from "@/lib/edge/analytics/engine/semantic/subject";
 import {
@@ -38,9 +40,11 @@ import type { Env } from "@/lib/edge/types";
 
 import {
   compileObservedPageEntityShard,
+  compileObservedSessionHistogramShard,
   isObservedPageEntityTime,
   OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
   type ObservedPageEntityCandidateRow,
+  type ObservedSessionViewBuckets,
 } from "./analytics-page-session-lowering";
 import type { ObservedPageEntityGrain } from "./analytics-relational-storage";
 import type {
@@ -910,6 +914,151 @@ async function readObservedPageEntityFacts<
     evidence: "report-only" as const,
     outsideReport: "unknown" as const,
     facts,
+  };
+}
+
+type ObservedSessionHistogram =
+  | {
+      readonly status: "empty";
+      readonly reason: "empty_subject" | "no_observed_sessions";
+      readonly observedSessionCount: 0;
+      readonly buckets: null;
+    }
+  | {
+      readonly status: "observed";
+      readonly observedSessionCount: number;
+      readonly buckets: ObservedSessionViewBuckets;
+    };
+
+const SCOPED_SESSION_REPORT_MAX_MS = 90 * 86_400_000;
+
+/** Only aggregate results may leave D1 for this specific public projection.
+ * The separate internal entity relation is never made available to API users. */
+export function prepareScopedApiSessionHistogram(
+  env: Env,
+  subject: SemanticSubjectDomain,
+  context: QueryContext,
+  time: SemanticTemporalDomains,
+  execution: EventExploreExecution,
+) {
+  const { teamId } = subject;
+  if (!teamId || !matchesScopedApiExploreSubject(context, subject))
+    throw new AnalyticsProviderDomainError({
+      kind: "not-found",
+      resource: "site",
+    });
+  const guard = () => guardEventExploreExecution(execution);
+  guard();
+  if (!isObservedPageEntityTime(time))
+    throw new AnalyticsProviderDomainError({
+      kind: "invalid-input",
+      issues: [
+        {
+          path: "query.timeRange",
+          code: "session_facts_report_equals_evidence",
+        },
+      ],
+    });
+  if (
+    time.candidate.endExclusiveMs - time.candidate.startMs >
+    Math.min(
+      context.policy.limits.maxRangeMs ?? Infinity,
+      SCOPED_SESSION_REPORT_MAX_MS,
+    )
+  )
+    teamExploreFactBudgetExceeded();
+
+  const snapshot = {
+    ...subject,
+    teamId,
+    siteIds: Object.freeze([...subject.siteIds]),
+  };
+  const frozenTime = createSemanticTemporalDomains(time);
+  const compile = (ids: readonly SiteId[], remainingPages: number) => {
+    try {
+      return compileObservedSessionHistogramShard(
+        snapshot,
+        frozenTime,
+        ids,
+        remainingPages,
+      );
+    } catch (error) {
+      if (error instanceof D1StatementBudgetError)
+        teamExploreFactBudgetExceeded();
+      throw error;
+    }
+  };
+  const limit = OBSERVED_PAGE_ENTITY_MAX_CANDIDATES;
+  const sample = snapshot.siteIds.length
+    ? compile(snapshot.siteIds.slice(0, 1), limit)
+    : null;
+  // Measure the fixed cost from the actual compiled statement before
+  // establishing the shard width; subtract the sample site + two bounds.
+  // Each site's native binding appears once in the canonical Page carrier.
+  const reserved = sample ? Math.max(0, sample.bindings!.length - 3) : 0;
+  const chunks = siteIdChunks(snapshot.siteIds, reserved).map((ids) =>
+    ids.map((id) => id as SiteId),
+  );
+  createTeamExploreFactStatementBudget().reserve(chunks.length);
+  const plan = chunks.map((ids) => {
+    guard();
+    return { ids, fullBudgetStatement: compile(ids, limit) };
+  });
+
+  return {
+    plannedFactStatements: plan.length,
+    async execute(): Promise<ObservedSessionHistogram> {
+      guard();
+      if (!plan.length)
+        return {
+          status: "empty",
+          reason: "empty_subject",
+          observedSessionCount: 0,
+          buckets: null,
+        };
+      // The transport verified the credential snapshot; recheck actual site
+      // ownership before opening facts and again within each fact statement.
+      const active = new Set(
+        (await listTeamSites(env, teamId)).map((site) => site.id),
+      );
+      guard();
+      if (snapshot.siteIds.some((id) => !active.has(id)))
+        throw new AnalyticsProviderDomainError({
+          kind: "not-found",
+          resource: "site",
+        });
+      const db = createD1DatabaseClient(env.DB);
+      let remaining = limit;
+      const buckets = { one: 0, two: 0, threeToFive: 0, sixPlus: 0 };
+      for (const { ids, fullBudgetStatement } of plan) {
+        guard();
+        const row = await db.first(
+          remaining === limit ? fullBudgetStatement : compile(ids, remaining),
+        );
+        guard();
+        if (!row)
+          throw new AnalyticsProviderDomainError({
+            kind: "internal",
+            operation: "explore",
+          });
+        remaining -= row.candidate_pages;
+        if (remaining < 0) teamExploreFactBudgetExceeded();
+        for (const key of Object.keys(buckets) as Array<keyof typeof buckets>)
+          buckets[key] += row[key];
+      }
+      const observedSessionCount = Object.values(buckets).reduce(
+        (sum, count) => sum + count,
+        0,
+      );
+      return observedSessionCount
+        ? { status: "observed", observedSessionCount, buckets }
+        : {
+            status: "empty",
+            reason: "no_observed_sessions",
+            observedSessionCount: 0,
+            buckets: null,
+          };
+    },
   };
 }
 

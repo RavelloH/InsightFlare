@@ -1,5 +1,24 @@
-import { compileD1Query, type CompiledQuery, lowerLogicalPlan } from "@/lib/db";
+import {
+  aggregate,
+  and,
+  callFunction,
+  caseWhen,
+  coalesce,
+  compileD1Query,
+  type CompiledQuery,
+  count,
+  eq,
+  gte,
+  lowerLogicalPlan,
+  lte,
+  neq,
+  param,
+  project,
+  type SqlExpression,
+  sum,
+} from "@/lib/db";
 import { D1StatementBudgetError } from "@/lib/db/d1-budget";
+import { OBSERVED_SESSION_VIEW_BANDS } from "@/lib/edge/analytics/contract/operations/explore";
 import type {
   EpochMs,
   ReportingTimeZone,
@@ -920,13 +939,13 @@ export interface ObservedPageEntityCandidateRow {
 /** Private bounded candidate materialization, not a wire capability. Sites
  * stay wholly in one shard. Missing memberships are returned only for budget
  * accounting; the provider emits nonblank facts after checking the budget. */
-export function compileObservedPageEntityShard(
+function lowerObservedPageEntityShard(
   grain: ObservedPageEntityGrain,
   subject: SemanticSubjectDomain & { readonly teamId: string },
   time: SemanticTemporalDomains,
   siteIds: readonly SiteId[],
   remainingPages: number,
-): CompiledQuery<ObservedPageEntityCandidateRow> {
+) {
   const builder = new LogicalPlanBuilder({
     subject,
     time,
@@ -968,7 +987,7 @@ export function compileObservedPageEntityShard(
     observedPageEntityShard: { grain, teamId: subject.teamId, siteIds },
     time: plan.context.time,
   });
-  const relation = lowerer.projectOutput(lowerer.lower(output), [
+  return lowerer.projectOutput(lowerer.lower(output), [
     { name: "site_pk", slot: output.fields[0]!.slot, component: 0 },
     { name: "entity_id", slot: output.fields[0]!.slot, component: 1 },
     { name: "candidate_pages", slot: output.fields[1]!.slot },
@@ -976,9 +995,73 @@ export function compileObservedPageEntityShard(
       ? [{ name: "distinct_sessions", slot: output.fields[2]!.slot }]
       : []),
   ]);
-  return compileD1Query(lowerLogicalPlan(relation), {
-    tag: `analytics.${grain}-facts.observed-pages`,
-  }) as CompiledQuery<ObservedPageEntityCandidateRow>;
+}
+export function compileObservedPageEntityShard(
+  ...args: Parameters<typeof lowerObservedPageEntityShard>
+): CompiledQuery<ObservedPageEntityCandidateRow> {
+  return compileD1Query(
+    lowerLogicalPlan(lowerObservedPageEntityShard(...args)),
+    {
+      tag: `analytics.${args[0]}-facts.observed-pages`,
+    },
+  ) as CompiledQuery<ObservedPageEntityCandidateRow>;
+}
+
+export type ObservedSessionViewBuckets = {
+  readonly [Band in keyof typeof OBSERVED_SESSION_VIEW_BANDS]: number;
+};
+
+interface ObservedSessionViewHistogramShard extends ObservedSessionViewBuckets {
+  readonly candidate_pages: number;
+}
+
+/** Exact closed histogram over the same bounded Session fact candidates.
+ * Keep the raw Page budget sentinel even for invalid Session memberships.
+ * This statement never projects either component of the Session key. */
+export function compileObservedSessionHistogramShard(
+  subject: SemanticSubjectDomain & { readonly teamId: string },
+  time: SemanticTemporalDomains,
+  siteIds: readonly SiteId[],
+  remainingPages: number,
+): CompiledQuery<ObservedSessionViewHistogramShard> {
+  const candidates = lowerObservedPageEntityShard(
+    "session",
+    subject,
+    time,
+    siteIds,
+    remainingPages,
+  );
+  const pages = candidates.columns.candidate_pages as SqlExpression<number>;
+  const localId = candidates.columns.entity_id as SqlExpression<
+    string | null,
+    { readonly affinity: "text"; readonly nullable: true }
+  >;
+  const present = neq(callFunction("trim", localId), param(""));
+  const counts = Object.fromEntries(
+    Object.entries(OBSERVED_SESSION_VIEW_BANDS).map(([band, { min, max }]) => {
+      const within =
+        max === min
+          ? eq(pages, param(min))
+          : max === null
+            ? gte(pages, param(min))
+            : and(gte(pages, param(min)), lte(pages, param(max)));
+      return [
+        band,
+        count(caseWhen([{ when: and(present, within), then: param(1) }])),
+      ];
+    }),
+  );
+  const histogram = aggregate(candidates, {
+    groupBy: {},
+    aggregates: { candidate_pages: sum(pages), ...counts },
+  });
+  const projected = project(histogram, {
+    ...histogram.columns,
+    candidate_pages: coalesce(histogram.columns.candidate_pages, param(0)),
+  });
+  return compileD1Query(lowerLogicalPlan(projected), {
+    tag: "analytics.session-facts.observed-view-histogram",
+  }) as CompiledQuery<ObservedSessionViewHistogramShard>;
 }
 
 export function isObservedPageEntityTime(

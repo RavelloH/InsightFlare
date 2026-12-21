@@ -39,6 +39,7 @@ import {
   inspectRawVisitScalar,
   prepareScopedApiEventCount,
   prepareScopedApiEventSiteRanking,
+  prepareScopedApiSessionHistogram,
   prepareScopedApiVisitHourly,
   prepareScopedApiVisitSiteRanking,
 } from "@/lib/edge/analytics/composition/edge-runtime";
@@ -78,6 +79,7 @@ import {
   semanticSubjectAuthorizationKey,
   type SemanticSubjectDomain,
 } from "@/lib/edge/analytics/engine/semantic/subject";
+import { semanticTemporalDomainsFromQueryTime } from "@/lib/edge/analytics/engine/semantic/time";
 import { type AnalyticsPrincipal, siteAccess } from "@/lib/edge/auth/principal";
 import type { Env } from "@/lib/edge/types";
 import { savedFilterScopePreferenceFromDocument } from "@/lib/filter-contract/scope-preference";
@@ -570,6 +572,7 @@ export async function runScopedExplore(
       subject.type === "site" &&
       !ranking &&
       !hourly &&
+      input.query.capability !== "session.observed_views_histogram" &&
       input.query.capability !== "event.count"
         ? siteQueryContext(subject.siteId, "api-v1")
         : teamQueryContext(principal.teamId, "api-v1", snapshot.siteIds);
@@ -666,6 +669,29 @@ export async function runScopedExplore(
         prepared,
         planned.plannedFactStatements,
         async () => scopedScalarResult(prepared, await planned.execute()),
+      );
+    }
+    if (input.query.capability === "session.observed_views_histogram") {
+      const prepared = {
+        ...window,
+        capability:
+          SCOPED_EXPLORE_CAPABILITIES["session.observed_views_histogram"],
+      };
+      const plan = prepareScopedApiSessionHistogram(
+        env,
+        snapshot,
+        context,
+        semanticTemporalDomainsFromQueryTime(time),
+        execution,
+      );
+      return await completeScopedExplore(
+        mode,
+        prepared,
+        plan.plannedFactStatements,
+        async () => ({
+          ok: true,
+          data: { ...prepared, mode: "execute", ...(await plan.execute()) },
+        }),
       );
     }
     if (input.query.capability === "visit.views_by_hour") {

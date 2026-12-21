@@ -958,8 +958,32 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         maxSites: 50,
         zeroCountRows: false,
       } as const;
-      const capabilities = [...scalars, ranking, hourly, eventRanking];
-      const noRanking = [...scalars, hourly];
+      const observedSessionDepth = {
+        ...commonCapability,
+        id: "session.observed_views_histogram",
+        shape: "histogram",
+        grain: "session",
+        metric: "observedViews",
+        label: "Observed views per session",
+        semanticType: "observed-view-distribution-by-site-local-session",
+        additiveAcrossTime: false,
+        evidence: "report-only",
+        outsideReport: "unknown",
+        bands: {
+          one: { min: 1, max: 1 },
+          two: { min: 2, max: 2 },
+          threeToFive: { min: 3, max: 5 },
+          sixPlus: { min: 6, max: null },
+        },
+      } as const;
+      const capabilities = [
+        ...scalars,
+        ranking,
+        hourly,
+        eventRanking,
+        observedSessionDepth,
+      ];
+      const noRanking = [...scalars, hourly, observedSessionDepth];
       const noReads = factStatements();
       expect(noReads).toBe(0);
       for (const [subject, key, planned, canRank] of [
@@ -2845,6 +2869,249 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       expect(factStatements() - denseHourBefore).toBe(2);
       expect(
         Math.max(...trace.bindings.map((binding) => binding.length)),
+      ).toBeLessThanOrEqual(100);
+
+      // Independent oracle in a disjoint window. Same Session keys on sites
+      // 1, 2 and 99 have depths 1, 2, 6; merge buckets, not their identities.
+      const histFrom = Date.parse("2026-12-15T05:00:00Z");
+      const histTo = histFrom + 86_400_000;
+      const histRange = {
+        ...inputRange,
+        from: new Date(histFrom).toISOString(),
+        to: new Date(histTo).toISOString(),
+      };
+      const hist = {
+        capability: "session.observed_views_histogram",
+        timeRange: histRange,
+      };
+      for (const [sitePk, siteId, session, views] of [
+        [1, "s1", "hist-private-same", 1],
+        [1, "s1", "hist-private-three", 3],
+        [1, "s1", "hist-private-two", 2],
+        [1, "s1", "hist-private-five", 5],
+        [1, "s1", "hist-private-six", 6],
+        [2, "s2", "hist-private-same", 2],
+        [99, "s99", "hist-private-same", 6],
+        [2000, "foreign-site", "hist-private-foreign", 6],
+        [1, "s1", "  \t\u00a0", 6],
+      ] as const)
+        for (let i = 0; i < views; i++)
+          seed.run(
+            sitePk,
+            siteId,
+            "h-" + siteId + "-" + session + "-" + i,
+            session,
+            "hist-visitor",
+            histFrom + i,
+            histFrom + i,
+          );
+      seed.run(
+        1,
+        "s1",
+        "hist-left",
+        "hist-private-same",
+        "hist-visitor",
+        histFrom - 1,
+        histFrom + 100,
+      );
+      seed.run(
+        1,
+        "s1",
+        "hist-exclusive",
+        "hist-private-same",
+        "hist-visitor",
+        histTo,
+        histTo,
+      );
+
+      const histBefore = factStatements();
+      for (const mode of ["validate", "explain"] as const) {
+        const request = { mode, subject: sites, query: hist };
+        const typed = await read(request, distinctGrant);
+        expect(typed).toMatchObject({
+          mode,
+          capability: observedSessionDepth,
+          ...(mode === "validate"
+            ? { valid: true }
+            : { plannedFactStatements: 1 }),
+        });
+        expect(await mcpRead(request, distinctGrant)).toEqual(typed);
+      }
+      expect(factStatements()).toBe(histBefore);
+      const histRequest = { mode: "execute", subject: sites, query: hist };
+      const both = await read(histRequest, distinctGrant);
+      expect(both).toMatchObject({
+        capability: observedSessionDepth,
+        status: "observed",
+        observedSessionCount: 6,
+        buckets: { one: 1, two: 2, threeToFive: 2, sixPlus: 1 },
+      });
+      expect(JSON.stringify(both)).not.toMatch(
+        /hist-private|session_id|site_pk|candidate_pages/,
+      );
+      expect(await mcpRead(histRequest, distinctGrant)).toEqual(both);
+      expect(factStatements() - histBefore).toBe(2);
+      const numericStatement = trace.preparedSql
+        .filter((sql) => sql.includes('"threeToFive"'))
+        .at(-1);
+      expect(numericStatement).toBeDefined();
+      expect(
+        db
+          .prepare(numericStatement!)
+          .columns()
+          .map((column) => column.name)
+          .sort(),
+      ).toEqual(["candidate_pages", "one", "sixPlus", "threeToFive", "two"]);
+      expect(
+        await read(
+          { ...histRequest, subject: { type: "site", siteId: "s2" } },
+          distinctGrant,
+        ),
+      ).toMatchObject({
+        status: "observed",
+        observedSessionCount: 1,
+        buckets: { one: 0, two: 1, threeToFive: 0, sixPlus: 0 },
+      });
+      expect(
+        await read(
+          { ...histRequest, subject: { type: "sites", siteIds: set50 } },
+          whole,
+        ),
+      ).toMatchObject({
+        status: "observed",
+        observedSessionCount: 6,
+      });
+
+      const shardBefore = factStatements();
+      const explainAll = await read(
+        { ...histRequest, mode: "explain", subject: team },
+        whole,
+      );
+      expect(explainAll.mode).toBe("explain");
+      if (explainAll.mode !== "explain")
+        throw new Error("Histogram explain shape");
+      expect(explainAll.plannedFactStatements).toBeGreaterThan(1);
+      expect(explainAll.plannedFactStatements).toBeLessThanOrEqual(24);
+      expect(factStatements()).toBe(shardBefore);
+      expect(
+        await mcpRead({ ...histRequest, subject: team }, whole),
+      ).toMatchObject({
+        status: "observed",
+        observedSessionCount: 7,
+        buckets: { one: 1, two: 2, threeToFive: 2, sixPlus: 2 },
+      });
+      expect(factStatements() - shardBefore).toBe(
+        explainAll.plannedFactStatements,
+      );
+      expect(
+        await read({ ...histRequest, subject: team }, empty),
+      ).toMatchObject({
+        status: "empty",
+        reason: "empty_subject",
+        observedSessionCount: 0,
+        buckets: null,
+      });
+      expect(
+        await mcpRead(
+          {
+            ...histRequest,
+            query: {
+              ...hist,
+              timeRange: {
+                ...histRange,
+                from: new Date(histTo + 1).toISOString(),
+                to: new Date(histTo + 1001).toISOString(),
+              },
+            },
+          },
+          distinctGrant,
+        ),
+      ).toMatchObject({
+        status: "empty",
+        reason: "no_observed_sessions",
+        observedSessionCount: 0,
+        buckets: null,
+      });
+
+      const deniedHistBefore = factStatements();
+      const foreignHistogram = {
+        ...histRequest,
+        subject: { type: "sites", siteIds: ["s1", "foreign-site"] },
+      };
+      const extraFilter = { ...histRequest, query: { ...hist, filters: {} } };
+      const longHistogram = {
+        ...histRequest,
+        query: {
+          ...hist,
+          timeRange: { ...histRange, from: "2025-01-01T00:00:00Z" },
+        },
+      };
+      for (const mode of ["validate", "explain", "execute"] as const) {
+        await denied(
+          { ...foreignHistogram, mode },
+          whole,
+          404,
+          "resource_not_found",
+        );
+        await mcpError(
+          "query_scoped_explore",
+          { request: { ...foreignHistogram, mode } },
+          whole,
+          "unavailable",
+        );
+        await denied({ ...extraFilter, mode }, whole, 400, "validation_failed");
+        await denied(
+          { ...longHistogram, mode },
+          whole,
+          422,
+          "query_too_expensive",
+        );
+        await mcpError(
+          "query_scoped_explore",
+          { request: { ...longHistogram, mode } },
+          whole,
+          "query_too_expensive",
+        );
+      }
+      await mcpError(
+        "query_scoped_explore",
+        { request: histRequest },
+        emptyOAuth,
+        "unavailable",
+      );
+      expect(factStatements()).toBe(deniedHistBefore);
+      const denseHistogram = {
+        ...histRequest,
+        query: { ...hist, timeRange: inputRange },
+      };
+      await denied(denseHistogram, distinctGrant, 422, "query_too_expensive");
+      await mcpError(
+        "query_scoped_explore",
+        { request: denseHistogram },
+        distinctGrant,
+        "query_too_expensive",
+      );
+      expect(factStatements() - deniedHistBefore).toBe(2);
+
+      const beforeHugeHistogram = factStatements();
+      db.exec(`
+        WITH RECURSIVE ids(n) AS (VALUES(1178) UNION ALL SELECT n+1 FROM ids WHERE n<2305)
+        INSERT INTO sites(id,team_id,name,domain)
+        SELECT 's'||n,'tenant','Same name','n'||n||'.example.test' FROM ids;
+      `);
+      for (const mode of ["validate", "explain", "execute"] as const) {
+        const request = { ...histRequest, mode, subject: team };
+        await denied(request, whole, 422, "query_too_expensive");
+        await mcpError(
+          "query_scoped_explore",
+          { request },
+          whole,
+          "query_too_expensive",
+        );
+      }
+      expect(factStatements()).toBe(beforeHugeHistogram);
+      expect(
+        Math.max(...trace.bindings.map((bindings) => bindings.length)),
       ).toBeLessThanOrEqual(100);
     } finally {
       db.close();

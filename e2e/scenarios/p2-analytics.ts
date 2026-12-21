@@ -638,6 +638,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       "visit.views_by_site",
       "visit.views_by_hour",
       "event.count_by_site",
+      "session.observed_views_histogram",
     ];
     expect(discover.payload.data).toMatchObject({
       mode: "discover",

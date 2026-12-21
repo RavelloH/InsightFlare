@@ -6,6 +6,7 @@ import { EventTargetInputSchema } from "@/lib/edge/analytics/contract/operations
 import {
   ExploreEventParamsSchema,
   ExploreVisitParamsSchema,
+  OBSERVED_SESSION_VIEW_BANDS,
   SCOPED_SITE_RANKING_MAX_SITES,
   SCOPED_VISIT_DISTINCT_METRICS,
   SCOPED_VISIT_HOURLY_MAX_BUCKETS,
@@ -111,6 +112,20 @@ const scopedVisitHourly = {
   semanticType: "visit-count-by-reporting-hour",
   additiveAcrossTime: true,
 } as const;
+const scopedObservedSessionHistogram = {
+  ...scopedRawScalar,
+  id: "session.observed_views_histogram",
+  shape: "histogram",
+  source: "visit",
+  grain: "session",
+  metric: "observedViews",
+  label: "Observed views per session",
+  semanticType: "observed-view-distribution-by-site-local-session",
+  additiveAcrossTime: false,
+  evidence: "report-only",
+  outsideReport: "unknown",
+  bands: OBSERVED_SESSION_VIEW_BANDS,
+} as const;
 export const SCOPED_EXPLORE_CAPABILITIES = {
   [scopedVisitViews.id]: scopedVisitViews,
   [scopedVisitSessions.id]: scopedVisitSessions,
@@ -119,6 +134,7 @@ export const SCOPED_EXPLORE_CAPABILITIES = {
   [scopedVisitSiteRanking.id]: scopedVisitSiteRanking,
   [scopedVisitHourly.id]: scopedVisitHourly,
   [scopedEventSiteRanking.id]: scopedEventSiteRanking,
+  [scopedObservedSessionHistogram.id]: scopedObservedSessionHistogram,
 } as const;
 type ScopedExploreCapability =
   (typeof SCOPED_EXPLORE_CAPABILITIES)[keyof typeof SCOPED_EXPLORE_CAPABILITIES];
@@ -186,11 +202,36 @@ export const ScopedVisitHourlyCapabilitySchema = capabilitySchema(
   missingBuckets: z.literal(scopedVisitHourly.missingBuckets),
   maxBuckets: z.literal(scopedVisitHourly.maxBuckets),
 });
+export const ScopedObservedSessionHistogramCapabilitySchema = capabilitySchema(
+  scopedObservedSessionHistogram,
+).extend({
+  evidence: z.literal("report-only"),
+  outsideReport: z.literal("unknown"),
+  bands: z.strictObject({
+    one: z.strictObject({
+      min: z.literal(OBSERVED_SESSION_VIEW_BANDS.one.min),
+      max: z.literal(OBSERVED_SESSION_VIEW_BANDS.one.max),
+    }),
+    two: z.strictObject({
+      min: z.literal(OBSERVED_SESSION_VIEW_BANDS.two.min),
+      max: z.literal(OBSERVED_SESSION_VIEW_BANDS.two.max),
+    }),
+    threeToFive: z.strictObject({
+      min: z.literal(OBSERVED_SESSION_VIEW_BANDS.threeToFive.min),
+      max: z.literal(OBSERVED_SESSION_VIEW_BANDS.threeToFive.max),
+    }),
+    sixPlus: z.strictObject({
+      min: z.literal(OBSERVED_SESSION_VIEW_BANDS.sixPlus.min),
+      max: z.literal(OBSERVED_SESSION_VIEW_BANDS.sixPlus.max),
+    }),
+  }),
+});
 export const ScopedExploreCapabilitySchema = z.discriminatedUnion("id", [
   ScopedExploreScalarCapabilitySchema,
   ScopedVisitSiteRankingCapabilitySchema,
   ScopedVisitHourlyCapabilitySchema,
   ScopedEventSiteRankingCapabilitySchema,
+  ScopedObservedSessionHistogramCapabilitySchema,
 ]);
 export const SCOPED_EXPLORE_SUBJECT_TYPES = ["site", "sites", "team"] as const;
 const scopedSiteId = z.string().min(1).max(120);
@@ -238,6 +279,10 @@ const scopedExploreQuery = z.discriminatedUnion("capability", [
       scopedVisitVisitors.id,
       scopedVisitSiteRanking.id,
     ]),
+    timeRange: scopedExploreTimeRange,
+  }),
+  z.strictObject({
+    capability: z.literal(scopedObservedSessionHistogram.id),
     timeRange: scopedExploreTimeRange,
   }),
   z.strictObject({

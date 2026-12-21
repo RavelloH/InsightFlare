@@ -65,11 +65,11 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
     tools: ["discover", "get_help", "query_scoped_explore"],
     steps: [
       "Discover accessible sites or teams, then request capability discovery with scopedExplore.subject.",
-      "Use query_scoped_explore to validate or explain one discovered capability, including exact counts, site ranking, or hourly views. Supply a discovered teamId for OAuth team selection.",
+      "Use query_scoped_explore to validate or explain one discovered capability, including exact counts, site ranking, hourly views, or observed Session depth. Supply a discovered teamId for OAuth team selection.",
       "Execute when an actual count is needed. Report the chosen subject and effective half-open window. Do not present null or a denied grant as zero.",
     ],
     limitations: [
-      "Unfiltered exact raw counts, site rankings for 1 to 50 authorized sites, or at most 100 complete reporting-hour buckets with an explicit IANA time zone. Site-local distinct counts are not additive across time. Named Event counts and their site rankings need one namespaced key. No comparisons, arbitrary grouping, historical all-event rollups, or batching.",
+      "Unfiltered exact raw counts, site rankings for 1 to 50 authorized sites, or at most 100 complete reporting-hour buckets with an explicit IANA time zone. Site-local distinct counts and the observed Session depth histogram are not additive across time. The histogram contains no Session identifiers and cannot infer lifetime depth. Named Event counts and their site rankings need one namespaced key. No comparisons, arbitrary grouping, historical all-event rollups, or batching.",
     ],
   },
   page_referrer_and_filter_exploration: {

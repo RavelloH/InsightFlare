@@ -7,6 +7,7 @@ import {
   ScopedEventSiteRankingCapabilitySchema,
   ScopedExploreCapabilitySchema,
   ScopedExploreScalarCapabilitySchema,
+  ScopedObservedSessionHistogramCapabilitySchema,
   ScopedVisitHourlyCapabilitySchema,
   ScopedVisitSiteRankingCapabilitySchema,
 } from "@/lib/api-v1/contract/dto/explore";
@@ -104,6 +105,13 @@ const scopedExploreWindow = {
     .describe("Exact requested key for scoped Event queries only."),
   timeRange: ApiV1AnalyticsResponseMetaSchema.shape.timeRange,
 };
+const scopedSessionHistogram = {
+  ...scopedExploreSubject,
+  mode: z.literal("execute"),
+  timeRange: scopedExploreWindow.timeRange,
+  capability: ScopedObservedSessionHistogramCapabilitySchema,
+};
+const observedSessionBandCount = z.number().int().nonnegative();
 export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
   z.union([
     z.strictObject({
@@ -164,6 +172,24 @@ export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
         .describe(
           "Positive observed raw counts ordered by UTC. Missing buckets are not zero-filled. Null means the verified team has no authorized sites.",
         ),
+    }),
+    z.strictObject({
+      ...scopedSessionHistogram,
+      status: z.literal("empty"),
+      reason: z.enum(["empty_subject", "no_observed_sessions"]),
+      observedSessionCount: z.literal(0),
+      buckets: z.null(),
+    }),
+    z.strictObject({
+      ...scopedSessionHistogram,
+      status: z.literal("observed"),
+      observedSessionCount: z.number().int().positive(),
+      buckets: z.strictObject({
+        one: observedSessionBandCount,
+        two: observedSessionBandCount,
+        threeToFive: observedSessionBandCount,
+        sixPlus: observedSessionBandCount,
+      }),
     }),
     z.strictObject({
       ...scopedExploreSubject,

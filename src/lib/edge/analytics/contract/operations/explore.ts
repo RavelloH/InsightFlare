@@ -50,6 +50,14 @@ export function scopedVisitDistinctSemanticType(metric: string) {
     : null;
 }
 
+/** Closed inclusive ranges over observed views within one Session report. */
+export const OBSERVED_SESSION_VIEW_BANDS = {
+  one: { min: 1, max: 1 },
+  two: { min: 2, max: 2 },
+  threeToFive: { min: 3, max: 5 },
+  sixPlus: { min: 6, max: null },
+} as const;
+
 export const SCOPED_SITE_RANKING_MAX_SITES = 50;
 export const SCOPED_VISIT_HOURLY_MAX_BUCKETS = 100;
 
