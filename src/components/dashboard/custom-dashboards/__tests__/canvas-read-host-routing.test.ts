@@ -212,7 +212,9 @@ describe("Canvas read host ownership and cancellation", () => {
       project,
     );
     const signal = new AbortController().signal;
-    const transport = vi.fn<PrivateReadTransport>();
+    const transport = vi.fn(async () => {
+      throw new Error("Unexpected deferred V2 transport");
+    });
     const selection = { interval: "hour" as const, comparison: "off" as const };
     const data: CanvasCardRead = {
       cardId,
