@@ -624,7 +624,7 @@ function evaluateCanvasNode(
           for (; idx < hourEnd; idx++) {
             const add = plan.hours[idx]!.views;
             if (add === null) continue;
-            const total = views ?? 0;
+            const total: number = views ?? 0;
             if (add > Number.MAX_SAFE_INTEGER - total)
               return failCanvasTransform(
                 "precision",
