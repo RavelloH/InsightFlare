@@ -3,6 +3,11 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
+import {
+  canvasTransformSchema,
+  executeInternalScopedMetricDag,
+} from "@/lib/analytics/canvas-transforms";
+import { datasetValue, RawVisitPeriodPair } from "@/lib/analytics/dataset";
 import { dispatchApiV1CoreRoute } from "@/lib/api-v1/application/core-dispatcher";
 import {
   getPrivateScopedCanvasDashboard,
@@ -1749,6 +1754,7 @@ describe("dashboard resource API", () => {
       signal?: AbortSignal,
       range = absolute,
       ownedRequest?: Request,
+      includePeriodComparison?: true,
     ) {
       trace.preparedSql.length = 0;
       trace.bindings.length = 0;
@@ -1769,6 +1775,7 @@ describe("dashboard resource API", () => {
           timeRange: range,
           nowMs: now,
           reference: { mode, filters: parseBindingFilter(referenceDsl)! },
+          includePeriodComparison,
         },
       );
     }
@@ -2018,6 +2025,37 @@ describe("dashboard resource API", () => {
       roots: pairedRoots(4, 2),
     });
     expect(factReads()).toHaveLength(24);
+    await expect(
+      demanded(
+        "previous",
+        "",
+        "",
+        traced,
+        undefined,
+        absolute,
+        undefined,
+        true,
+      ),
+    ).resolves.toMatchObject({
+      queriesExecuted: 2,
+      periodComparison: {
+        ok: true,
+        dataset: {
+          rows: [
+            {
+              values: {
+                currentViews: datasetValue(4),
+                previousViews: datasetValue(2),
+                deltaViews: datasetValue(2),
+                relativeChange: datasetValue(1),
+                baselineIndex: datasetValue(200),
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(factReads()).toHaveLength(24);
 
     authorize(589);
     const expensive = await read();
@@ -2038,6 +2076,21 @@ describe("dashboard resource API", () => {
         },
         { side: "reference", outcome: { status: "blocked" } },
       ],
+    });
+    expect(factReads()).toHaveLength(0);
+    await expect(
+      demanded(
+        "previous",
+        "",
+        "",
+        traced,
+        undefined,
+        absolute,
+        undefined,
+        true,
+      ),
+    ).resolves.toMatchObject({
+      periodComparison: { ok: false, code: "query-cost-exceeded" },
     });
     expect(factReads()).toHaveLength(0);
 
@@ -2079,6 +2132,389 @@ describe("dashboard resource API", () => {
       ],
     });
     expect(factReads()).toHaveLength(0);
+  });
+
+  it("computes private raw Visit period changes from the one authorized paired read", async () => {
+    const { database, env } = fixture();
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const traced = { ...env, DB: createSqliteD1Database(database, trace) };
+    const id = "12345678-1234-4123-8123-123456789adc",
+      cardId = "read-only-card";
+    const config = insertReadOnlyScopedDashboard(
+      database,
+      id,
+      "member",
+      "team-a",
+      { type: "team", teamId: "team-a" },
+    );
+    database.exec(
+      `INSERT INTO site_identities(site_id) VALUES ('site-a1'),('site-a2'),('site-b1');`,
+    );
+    const grant = database.prepare(
+      "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='member'",
+    );
+    grant.run('["site-a1","site-a2"]');
+    const put =
+      database.prepare(`INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname)
+      SELECT site_pk,site_id,?1,?1,?1,'/',?2,?2,'complete','fixture.test'
+      FROM site_identities WHERE site_id=?3`);
+    const currentStart = Date.UTC(2026, 10, 1, 5),
+      currentEnd = Date.UTC(2026, 10, 1, 7);
+    // Existing previous-window contract keeps 1ms between the two explicit
+    // half-open requests. Independent UTC endpoints include both current 01:xx.
+    const previousEnd = Date.UTC(2026, 10, 1, 4, 59, 59, 999);
+    const previousStart = Date.UTC(2026, 10, 1, 2, 59, 59, 999);
+    const timeZone = "America/New_York";
+    const now = currentEnd + 60_000;
+    const absolute = {
+      kind: "absolute",
+      from: new Date(currentStart).toISOString(),
+      to: new Date(currentEnd).toISOString(),
+      timeZone,
+    };
+    const cold = {
+      current: { fromMs: currentStart, toMs: currentEnd, timeZone },
+      previous: { fromMs: previousStart, toMs: previousEnd, timeZone },
+    };
+    for (const [key, at, site] of [
+      ["current-start", currentStart, "site-a1"],
+      ["current-01-edt", Date.UTC(2026, 10, 1, 5, 30), "site-a1"],
+      ["current-fold", Date.UTC(2026, 10, 1, 6), "site-a2"],
+      ["current-01-est", Date.UTC(2026, 10, 1, 6, 30), "site-a2"],
+      ["current-last", currentEnd - 1, "site-a2"],
+      ["previous-start", previousStart, "site-a1"],
+      ["previous-middle", Date.UTC(2026, 10, 1, 4), "site-a1"],
+      ["previous-last", previousEnd - 1, "site-a2"],
+      ["gap", previousEnd, "site-a1"],
+      ["excluded-end", currentEnd, "site-a1"],
+      ["foreign-previous", previousStart, "site-b1"],
+      ["foreign-current", currentStart, "site-b1"],
+    ] as const)
+      put.run(key, at, site);
+    const direct = database.prepare(`SELECT COUNT(*) AS n FROM visits v
+      JOIN site_identities i ON v.site_pk=i.site_pk JOIN sites s ON s.id=i.site_id
+      WHERE s.team_id='team-a' AND s.id IN ('site-a1','site-a2')
+        AND v.started_at>=? AND v.started_at<?`);
+    const factReads = () =>
+      trace.preparedSql.filter((sql) => factStatement.test(sql));
+    async function run(
+      opts: {
+        source?: typeof traced;
+        signal?: AbortSignal;
+        request?: Request;
+        range?: typeof absolute;
+        mode?: "previous" | "same";
+        referenceDsl?: string;
+        period?: true;
+      } = {},
+    ) {
+      trace.preparedSql.length = 0;
+      trace.bindings.length = 0;
+      return readPrivateCanvasPairedDemandProof(
+        opts.request ??
+          new Request("https://app.test/api/private/dashboards/" + id, {
+            signal: opts.signal,
+          }),
+        opts.source ?? traced,
+        {
+          config,
+          cardId,
+          session: session("member"),
+          dashboardTeamId: "team-a",
+          timeRange: opts.range ?? absolute,
+          nowMs: now,
+          reference: {
+            mode: opts.mode ?? "previous",
+            filters: parseBindingFilter(opts.referenceDsl ?? "")!,
+          },
+          ...(opts.period ? { includePeriodComparison: opts.period } : {}),
+        },
+      );
+    }
+    const pure = {
+      id: "relative",
+      kind: "compareVisitPeriod" as const,
+      inputs: ["pairedRawVisitViews"],
+      params: { basis: "equal-elapsed" as const },
+    };
+    const wire: unknown = JSON.parse(JSON.stringify(pure));
+    expect(canvasTransformSchema.safeParse(wire).success).toBe(false);
+    expect(direct.get(currentStart, currentEnd)?.n).toBe(5);
+    expect(direct.get(previousStart, previousEnd)?.n).toBe(3);
+
+    const old = await run();
+    expect(old).toMatchObject({ ok: true, queriesExecuted: 2 });
+    expect(old).not.toHaveProperty("periodComparison");
+    expect(factReads()).toHaveLength(4);
+
+    const req = new Request("https://app.test/api/private/dashboards/" + id);
+    const withComparison = await run({ period: true, request: req });
+    expect(withComparison).toMatchObject({
+      ok: true,
+      queriesExecuted: 2,
+      periodComparison: {
+        ok: true,
+        dataset: {
+          columns: expect.arrayContaining([
+            expect.objectContaining({
+              id: "deltaViews",
+              type: "integer",
+              unit: "count",
+              additivity: "non-additive",
+            }),
+            expect.objectContaining({
+              id: "relativeChange",
+              unit: "ratio",
+              nullable: true,
+            }),
+            expect.objectContaining({
+              id: "baselineIndex",
+              unit: "index",
+              nullable: true,
+            }),
+          ]),
+          rows: [
+            {
+              key: [],
+              values: {
+                currentViews: datasetValue(5),
+                previousViews: datasetValue(3),
+                deltaViews: datasetValue(2),
+                relativeChange: datasetValue(2 / 3),
+                baselineIndex: datasetValue(500 / 3),
+              },
+            },
+          ],
+          metadata: {
+            provenance: "derived",
+            precision: "approximate",
+            visitPeriodComparison: {
+              kind: "stored-visit-equal-elapsed",
+              ...cold,
+              baseline: "positive",
+              roundedQuotients: 2,
+            },
+          },
+        },
+      },
+    });
+    expect(factReads()).toHaveLength(4);
+    expect(trace.bindings.some((values) => values.includes(previousEnd))).toBe(
+      true,
+    );
+    if (!withComparison.ok || !withComparison.periodComparison?.ok)
+      throw new Error(JSON.stringify(withComparison));
+    expect(
+      withComparison.periodComparison.dataset.metadata.totalBasis,
+    ).toBeUndefined();
+    expect(withComparison.periodComparison.dataset.totals).toBeUndefined();
+    await expect(run({ period: true, request: req })).resolves.toEqual({
+      ok: false,
+      code: "demand_pair_request_limit",
+    });
+    expect(factReads()).toHaveLength(0);
+
+    database
+      .prepare(
+        "DELETE FROM visits WHERE site_id IN ('site-a1','site-a2') AND started_at>=? AND started_at<?",
+      )
+      .run(previousStart, previousEnd);
+    expect(direct.get(previousStart, previousEnd)?.n).toBe(0);
+    await expect(run({ period: true })).resolves.toMatchObject({
+      periodComparison: {
+        ok: true,
+        dataset: {
+          rows: [
+            {
+              values: {
+                currentViews: datasetValue(5),
+                previousViews: datasetValue(0),
+                deltaViews: datasetValue(5),
+                relativeChange: datasetValue(null),
+                baselineIndex: datasetValue(null),
+              },
+            },
+          ],
+          metadata: {
+            precision: "exact",
+            visitPeriodComparison: { baseline: "zero", roundedQuotients: 0 },
+          },
+        },
+      },
+    });
+    expect(factReads()).toHaveLength(4);
+
+    put.run("nonzero-previous", previousStart, "site-a1");
+    database
+      .prepare(
+        "DELETE FROM visits WHERE site_id IN ('site-a1','site-a2') AND started_at>=? AND started_at<?",
+      )
+      .run(currentStart, currentEnd);
+    await expect(run({ period: true })).resolves.toMatchObject({
+      periodComparison: {
+        ok: true,
+        dataset: {
+          rows: [
+            {
+              values: {
+                currentViews: datasetValue(0),
+                previousViews: datasetValue(1),
+                deltaViews: datasetValue(-1),
+                relativeChange: datasetValue(-1),
+                baselineIndex: datasetValue(0),
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(factReads()).toHaveLength(4);
+
+    for (const [input, code] of [
+      [{ mode: "same" as const }, "period_comparison_window_unsupported"],
+      [
+        { referenceDsl: 'page.path eq "/other"' },
+        "period_comparison_unfiltered_only",
+      ],
+      [
+        {
+          range: {
+            ...absolute,
+            from: "1970-01-01T00:00:01.000Z",
+            to: "1970-01-01T00:00:03.000Z",
+          },
+        },
+        "invalid_reference_range",
+      ],
+    ] as const) {
+      await expect(run({ period: true, ...input })).resolves.toMatchObject({
+        queriesExecuted: 0,
+        periodComparison: { ok: false, code },
+      });
+      expect(factReads()).toHaveLength(0);
+    }
+    grant.run("[]");
+    await expect(run({ period: true })).resolves.toMatchObject({
+      roots: [
+        { outcome: { dataset: { rows: [] } } },
+        { outcome: { dataset: { rows: [] } } },
+      ],
+      periodComparison: { ok: false, code: "period_comparison_incomplete" },
+    });
+    expect(factReads()).toHaveLength(0);
+    grant.run('["site-a1","site-a2"]');
+
+    // Existing true SQL admission: cancellation during the first dispatched
+    // statement prevents reference dispatch and does not mint a pair.
+    const DB = createSqliteD1Database(database, trace);
+    const prepare = DB.prepare.bind(DB);
+    let held = false;
+    let reached!: () => void, release!: () => void, drained!: () => void;
+    const first = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const done = new Promise<void>((resolve) => {
+      drained = resolve;
+    });
+    vi.spyOn(DB, "prepare").mockImplementation((sql) => {
+      const statement = prepare(sql);
+      if (!held && factStatement.test(sql)) {
+        held = true;
+        const original = statement.all.bind(statement);
+        statement.all = async function <T>() {
+          reached();
+          await gate;
+          try {
+            return await original<T>();
+          } finally {
+            drained();
+          }
+        };
+      }
+      return statement;
+    });
+    const abort = new AbortController();
+    const pending = run({
+      period: true,
+      source: { ...traced, DB },
+      signal: abort.signal,
+    });
+    // If the pair is rejected before facts, fail immediately instead of
+    // hanging the test waiting for a barrier that was never eligible.
+    try {
+      expect(
+        await Promise.race([
+          first.then(() => "first"),
+          pending.then(() => "finished"),
+        ]),
+      ).toBe("first");
+      abort.abort();
+      await expect(pending).resolves.toMatchObject({
+        roots: [
+          { outcome: { status: "failed", code: "request-cancelled" } },
+          { outcome: { status: "blocked" } },
+        ],
+        periodComparison: { ok: false, code: "request-cancelled" },
+      });
+    } finally {
+      release();
+    }
+    if (held) await done;
+    expect(factReads()).toHaveLength(1);
+    expect(
+      trace.bindings.some((values) => values.includes(previousStart)),
+    ).toBe(false);
+
+    database.exec(
+      "DELETE FROM team_members WHERE team_id='team-a' AND user_id='member'",
+    );
+    await expect(run({ period: true })).resolves.toMatchObject({
+      queriesExecuted: 0,
+      periodComparison: { ok: false, code: "capability-denied" },
+    });
+    expect(factReads()).toHaveLength(0);
+    const synthetic = RawVisitPeriodPair.fromAuthorizedRawPair(
+      { window: cold.current, views: Number.MAX_SAFE_INTEGER },
+      { window: cold.previous, views: 1 },
+    )!;
+    expect(executeInternalScopedMetricDag(synthetic, [pure])).toMatchObject({
+      ok: false,
+      issue: { code: "precision", path: ["transforms", 0, "params", "basis"] },
+    });
+    expect(
+      executeInternalScopedMetricDag(synthetic, [
+        {
+          id: "copy",
+          kind: "project",
+          inputs: [synthetic.table.id],
+          params: {
+            fields: [{ fieldId: "currentViews" }, { fieldId: "previousViews" }],
+          },
+        },
+        { ...pure, inputs: ["copy"] },
+      ]),
+    ).toMatchObject({
+      ok: false,
+      issue: { code: "unsupported_shape", path: ["transforms", 1, "inputs"] },
+    });
+    expect(
+      RawVisitPeriodPair.fromAuthorizedRawPair(
+        { window: cold.current, views: 1 },
+        { window: { ...cold.previous, timeZone: "UTC" }, views: 1 },
+      ),
+    ).toBe(null);
+    expect(
+      RawVisitPeriodPair.fromAuthorizedRawPair(
+        { window: cold.current, views: 1 },
+        {
+          window: { ...cold.previous, fromMs: cold.previous.fromMs + 1 },
+          views: 1,
+        },
+      ),
+    ).toBe(null);
   });
 
   it("saves only a private V3 source with revision and format CAS, then serves the authoritative data", async () => {

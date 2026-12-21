@@ -24,6 +24,8 @@ import {
   canvasRuntimeTopSchema,
   type CanvasRuntimeUnion,
   canvasRuntimeUnionSchema,
+  type CanvasRuntimeVisitPeriod,
+  canvasRuntimeVisitPeriodSchema,
   type CanvasRuntimeZeroFill,
   canvasRuntimeZeroFillSchema,
   type CanvasTransform,
@@ -59,6 +61,7 @@ import {
   unpivotCanvasRows,
 } from "./canvas-transforms-table";
 import {
+  compareCoveredVisitPeriods,
   cumulativeObservedVisitMean,
   normalizeCanvasRows,
   normalizeCoveredVisitShare,
@@ -79,6 +82,7 @@ import {
   type RawObservedSessionPageMomentPartitions,
   RawObservedVisitHours,
   rawVisitObservationRow,
+  RawVisitPeriodPair,
   RawVisitSiteMetricPartitions,
   type TypedDataset,
 } from "./dataset";
@@ -105,12 +109,14 @@ type CanvasRuntimeNode =
   | CanvasRuntimeZeroFill
   | CanvasRuntimeResample
   | CanvasRuntimeCumulativeMean
-  | CanvasRuntimeNormalizeVisitShare;
+  | CanvasRuntimeNormalizeVisitShare
+  | CanvasRuntimeVisitPeriod;
 type InternalMetricProof =
   | RawVisitSiteMetricPartitions
   | RawObservedHistogramPartitions
   | RawObservedSessionPageMomentPartitions
-  | RawObservedVisitHours;
+  | RawObservedVisitHours
+  | RawVisitPeriodPair;
 
 function formulaIssue(
   issues: CanvasTransformIssue[],
@@ -436,7 +442,8 @@ function reaggregateScopedMetric(
 ): DatasetTable {
   const { fieldId, as } = node.params;
   const result =
-    proof instanceof RawObservedVisitHours
+    proof instanceof RawObservedVisitHours ||
+    proof instanceof RawVisitPeriodPair
       ? undefined
       : proof?.reaggregate(input, fieldId, () => meter.charge(1));
   if (result?.kind !== "exact")
@@ -610,6 +617,18 @@ function evaluateCanvasNode(
           },
         },
       };
+      break;
+    }
+    case "compareVisitPeriod": {
+      const pair =
+        proof instanceof RawVisitPeriodPair ? proof.valuesFor(first) : null;
+      if (!pair)
+        return failCanvasTransform(
+          "unsupported_shape",
+          [...meter.path, "inputs"],
+          "Period comparison requires the original authorized raw Visit pair",
+        );
+      table = compareCoveredVisitPeriods(node, first, pair, meter);
       break;
     }
     case "normalizeVisitShare": {
@@ -797,9 +816,12 @@ function run(
                     : proof instanceof RawObservedVisitHours &&
                         raw?.kind === "normalizeVisitShare"
                       ? canvasRuntimeNormalizeVisitShareSchema.safeParse(raw)
-                      : internalCast && raw?.kind === "cast"
-                        ? canvasRuntimeCastSchema.safeParse(raw)
-                        : canvasTransformSchema.safeParse(raw);
+                      : proof instanceof RawVisitPeriodPair &&
+                          raw?.kind === "compareVisitPeriod"
+                        ? canvasRuntimeVisitPeriodSchema.safeParse(raw)
+                        : internalCast && raw?.kind === "cast"
+                          ? canvasRuntimeCastSchema.safeParse(raw)
+                          : canvasTransformSchema.safeParse(raw);
     if (!parsed.success) {
       const first = parsed.error.issues[0];
       return failCanvasTransform(

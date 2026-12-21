@@ -6,11 +6,14 @@ import {
   executeCanvasComparisonTransforms,
   executeCanvasTransforms,
   executeInternalDemandedTransforms,
+  executeInternalScopedMetricDag,
   type InternalCanvasNodeOutcome,
 } from "@/lib/analytics/canvas-transforms";
 import {
   type ColumnRef,
+  type DatasetTable,
   fixedDatasetResourceLabelSchema,
+  RawVisitPeriodPair,
   type TypedDataset,
 } from "@/lib/analytics/dataset";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
@@ -1826,6 +1829,70 @@ function privatePairedVisitScalar(
   );
 }
 
+type CanvasPairDemand =
+  | boolean
+  | {
+      readonly capturePeriod: (proof: RawVisitPeriodPair) => void;
+    };
+
+function verifiedVisitPeriodScalar(
+  result: AnalyticsResult<ExploreResult>,
+  fieldId: string,
+  expected: TimeWindow,
+  capturedAtMs: number,
+) {
+  if (!result.ok || result.meta.source !== "raw") return null;
+  const {
+    data,
+    meta: { time },
+  } = result;
+  const [field] = data.columns,
+    [row] = data.rows;
+  const views = row?.measures[fieldId];
+  if (
+    data.source !== "visit" ||
+    data.comparison ||
+    data.pagination.hasMore ||
+    data.pagination.nextCursor ||
+    data.pagination.returned !== 1 ||
+    data.columns.length !== 1 ||
+    field?.id !== fieldId ||
+    field?.role !== "measure" ||
+    field.operation !== "metric" ||
+    field.valueType !== "integer" ||
+    field.unit !== null ||
+    field.nullable ||
+    data.rows.length !== 1 ||
+    !row ||
+    row.key !== "[]" ||
+    Object.keys(row.dimensions).length ||
+    Object.keys(row.measures).length !== 1 ||
+    row.statistics ||
+    typeof views !== "number" ||
+    !Number.isSafeInteger(views) ||
+    views < 0 ||
+    time.capturedAtMs !== capturedAtMs ||
+    time.fullHistory ||
+    time.readRange ||
+    time.filterRange ||
+    time.filterRangeEmpty ||
+    time.paginationBinding ||
+    time.range.startMs !== expected.from ||
+    time.range.endExclusiveMs !== expected.to ||
+    time.range.endExclusiveMs > time.capturedAtMs ||
+    time.reportingTimeZone !== normalizeReportingTimeZone(expected.timeZone)
+  )
+    return null;
+  return {
+    views,
+    window: {
+      fromMs: time.range.startMs,
+      toMs: time.range.endExclusiveMs,
+      timeZone: time.reportingTimeZone,
+    },
+  };
+}
+
 async function exploreCanvasQuery(
   config: CanvasReadableConfig,
   query: Extract<CanvasReadableQuery, { kind: "explore" }>,
@@ -1837,7 +1904,7 @@ async function exploreCanvasQuery(
   resolvedScope?: ResolvedCanvasScopedExplore,
   boundedHourlyVisit = false,
   admittedFirstPage?: AnalyticsResult<ExploreResult>,
-  requirePair = false,
+  requirePair: CanvasPairDemand = false,
 ): Promise<CanvasQueryRead> {
   const pairUnavailable = (code: string): CanvasQueryRead => ({
     queryId: query.id,
@@ -1880,6 +1947,7 @@ async function exploreCanvasQuery(
     return { queryId: query.id, status: "error", code: "invalid_filter" };
   const header = headerReference(query, options);
   if (header) {
+    const period = typeof requirePair === "object" ? requirePair : undefined;
     const currentWindow = bindingWindow(
       global,
       query.context.range,
@@ -1892,6 +1960,15 @@ async function exploreCanvasQuery(
         refWindow.to - refWindow.from !== currentWindow.to - currentWindow.from)
     )
       return pairUnavailable("invalid_reference_range");
+    if (
+      period &&
+      (header.mode !== "previous" ||
+        !refWindow ||
+        currentWindow.timeZone !== refWindow.timeZone ||
+        refWindow.to > currentWindow.from ||
+        currentWindow.to > options.nowMs)
+    )
+      return pairUnavailable("period_comparison_window_unsupported");
     const noHeader = { ...options, reference: undefined };
     const queryWithoutReference = {
       ...query,
@@ -1936,6 +2013,16 @@ async function exploreCanvasQuery(
       if (requirePair && (!referencePlan || referencePlan.status !== "ready"))
         return referencePlan || pairUnavailable("invalid_filter");
       if (referencePlan && referencePlan.status === "ready") {
+        if (
+          period &&
+          (currentPlan.filters.root ||
+            referencePlan.filters.root ||
+            currentPlan.input.scope !== "auto" ||
+            referencePlan.input.scope !== "auto" ||
+            currentPlan.factBrush ||
+            referencePlan.factBrush)
+        )
+          return pairUnavailable("period_comparison_unfiltered_only");
         const { executePair } = scoped;
         // Identical sides remain one first-page read via the existing cache.
         if (
@@ -1962,6 +2049,8 @@ async function exploreCanvasQuery(
         }
       }
     }
+    if (period && (!admitted || !refWindow))
+      return pairUnavailable("period_comparison_pair_unavailable");
     const current = await exploreCanvasQuery(
       config,
       queryWithoutReference,
@@ -1993,6 +2082,33 @@ async function exploreCanvasQuery(
       false,
       admitted?.[1],
     );
+    if (period && admitted && current.status === "ok" && ref.status === "ok") {
+      // Only the result of the existing scoped pair dispatcher may mint
+      // period comparison. The two adapted display datasets are not authority.
+      const fieldId = query.definition.measures[0]?.id;
+      if (fieldId) {
+        const observedCurrent = verifiedVisitPeriodScalar(
+          admitted[0],
+          fieldId,
+          currentWindow,
+          options.nowMs,
+        );
+        const observedPrevious = verifiedVisitPeriodScalar(
+          admitted[1],
+          fieldId,
+          refWindow,
+          options.nowMs,
+        );
+        const proof =
+          observedCurrent &&
+          observedPrevious &&
+          RawVisitPeriodPair.fromAuthorizedRawPair(
+            observedCurrent,
+            observedPrevious,
+          );
+        if (proof) period.capturePeriod(proof);
+      }
+    }
     return ref.status === "error"
       ? { ...current, status: "partial", referenceReason: ref.code }
       : {
@@ -2372,7 +2488,7 @@ async function readCanvasCardQueries(
     /** Keep the complete existing query/transform output for the editor. */
     readonly editorParity?: true;
   },
-  requirePair = false,
+  requirePair: CanvasPairDemand = false,
 ) {
   const timeLimit = AbortSignal.timeout(EVENT_EXPLORE_DEADLINE_MS);
   options = {
@@ -2825,12 +2941,17 @@ type CanvasPairedDemandRoot = {
   readonly outcome: InternalCanvasNodeOutcome;
 };
 
+type InternalCanvasPeriodComparison =
+  | { readonly ok: true; readonly dataset: DatasetTable }
+  | { readonly ok: false; readonly code: string };
+
 export type InternalCanvasPairedDemandRead =
   | { readonly ok: false; readonly code: string }
   | {
       readonly ok: true;
       readonly queriesExecuted: number;
       readonly roots: readonly [CanvasPairedDemandRoot, CanvasPairedDemandRoot];
+      readonly periodComparison?: InternalCanvasPeriodComparison;
     };
 
 /** Only one verified private V3 scalar pair per proof. The existing paired
@@ -2840,6 +2961,7 @@ export async function readInternalPairedCanvasDemand(
   config: CanvasReadableConfig,
   card: PrivateCanvasPreviewCard,
   options: CanvasCardReadOptions,
+  includePeriodComparison?: true,
 ): Promise<InternalCanvasPairedDemandRead> {
   const target = privateCanvasPairedVisitViewsCard(card);
   if (
@@ -2851,12 +2973,19 @@ export async function readInternalPairedCanvasDemand(
     !options.resolveScopedExplore
   )
     return { ok: false, code: "demand_pair_unsupported" };
-  const { queries, readsUsed } = await readCanvasCardQueries(
+  const captured: { period?: RawVisitPeriodPair } = {};
+  const { queries, readsUsed, signal } = await readCanvasCardQueries(
     config,
     card,
     options,
     undefined,
-    true,
+    includePeriodComparison
+      ? {
+          capturePeriod: (proof) => {
+            captured.period = proof;
+          },
+        }
+      : true,
   );
   const result = queries[0]!;
   const ref = { datasetId: target.queryId, fieldId: target.fieldId };
@@ -2890,6 +3019,39 @@ export async function readInternalPairedCanvasDemand(
             status: "failed",
             code: result.referenceReason ?? "demand_reference_unavailable",
           };
+  function comparePeriod(): InternalCanvasPeriodComparison {
+    if (
+      !captured.period ||
+      current.status !== "success" ||
+      reference.status !== "success"
+    )
+      return {
+        ok: false,
+        code:
+          current.status === "failed"
+            ? current.code
+            : reference.status === "failed"
+              ? reference.code
+              : "period_comparison_incomplete",
+      };
+    const computed = executeInternalScopedMetricDag(
+      captured.period,
+      [
+        {
+          id: "visitPeriodComparison",
+          kind: "compareVisitPeriod",
+          inputs: [captured.period.table.id],
+          params: { basis: "equal-elapsed" },
+        },
+      ],
+      signal,
+    );
+    if (!computed.ok) return { ok: false, code: computed.issue.code };
+    const dataset = computed.datasets.get("visitPeriodComparison");
+    return dataset?.kind === "table"
+      ? { ok: true, dataset }
+      : { ok: false, code: "period_comparison_incomplete" };
+  }
   return {
     ok: true,
     queriesExecuted: readsUsed,
@@ -2897,6 +3059,7 @@ export async function readInternalPairedCanvasDemand(
       { side: "current", ref, outcome: current },
       { side: "reference", ref, outcome: reference },
     ],
+    ...(includePeriodComparison ? { periodComparison: comparePeriod() } : {}),
   };
 }
 

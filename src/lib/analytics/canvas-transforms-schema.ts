@@ -215,6 +215,16 @@ export type CanvasRuntimeNormalizeVisitShare = z.output<
   typeof canvasRuntimeNormalizeVisitShareSchema
 >;
 
+/** One existing paired Visit count; only comparable elapsed exposure. */
+export const canvasRuntimeVisitPeriodSchema = transform(
+  "compareVisitPeriod",
+  1,
+  z.strictObject({ basis: z.literal("equal-elapsed") }),
+);
+export type CanvasRuntimeVisitPeriod = z.output<
+  typeof canvasRuntimeVisitPeriodSchema
+>;
+
 /** Shared operator parameter entry for the existing persisted union and the
  * bounded internal demand lane. Runtime still uses the same evaluator. */
 const demandOperatorSchemas = {

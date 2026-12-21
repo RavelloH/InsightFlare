@@ -1,6 +1,7 @@
 import type {
   CanvasRuntimeCumulativeMean,
   CanvasRuntimeNormalizeVisitShare,
+  CanvasRuntimeVisitPeriod,
   CanvasTransform,
 } from "./canvas-transforms-schema";
 import {
@@ -30,6 +31,7 @@ import {
   NULL_DATASET_VALUE,
   type RawObservedVisitHours,
   rawVisitObservationRow,
+  type RawVisitPeriodPair,
 } from "./dataset";
 
 const number = (value: number): CanvasNumeric => ({ kind: "float", value });
@@ -445,6 +447,93 @@ export function normalizeCoveredVisitShare(
         basis: node.params.basis,
         reportViews: total,
         denominator: total === 0 ? "zero" : "positive",
+        roundedQuotients,
+      },
+    },
+  };
+}
+
+export function compareCoveredVisitPeriods(
+  node: CanvasRuntimeVisitPeriod,
+  input: DatasetTable,
+  pair: NonNullable<ReturnType<RawVisitPeriodPair["valuesFor"]>>,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  const field = getCanvasColumn(input, "currentViews", meter);
+  const columns: readonly DatasetColumn[] = [
+    ...input.columns,
+    {
+      ...field,
+      id: "deltaViews",
+      label: "Change in stored views",
+      aggregation: "period:delta",
+    },
+    {
+      ...field,
+      id: "relativeChange",
+      label: "Relative change",
+      type: "number",
+      unit: "ratio",
+      nullable: true,
+      semanticType: "ratio",
+      aggregation: "period:relative",
+    },
+    {
+      ...field,
+      id: "baselineIndex",
+      label: "Previous period = 100",
+      type: "number",
+      unit: "index",
+      nullable: true,
+      semanticType: "index",
+      aggregation: "period:index",
+    },
+  ];
+  uniqueCanvasColumns(columns, meter);
+  meter.reserve(1, columns.length);
+  const { current, previous } = pair;
+  const delta = current.views - previous.views; // both nonnegative safe integers.
+  const baseline = previous.views;
+  if (baseline > 0 && current.views > Math.floor(Number.MAX_SAFE_INTEGER / 100))
+    return failCanvasTransform(
+      "precision",
+      [...meter.path, "params", "basis"],
+      "Stored Visit index exceeds the safe calculation bound",
+    );
+  const scaled = baseline > 0 ? current.views * 100 : 0;
+  const compare = (n: number) => {
+    const quotient =
+      baseline > 0
+        ? applyCanvasNumeric("/", number(n), number(baseline), meter)
+        : null;
+    return quotient ? numericCanvasResult(quotient) : NULL_DATASET_VALUE;
+  };
+  const roundedQuotients =
+    baseline > 0
+      ? [delta, scaled].filter((n) => !hasExactIntegerQuotient(n, baseline))
+          .length
+      : 0;
+  const output = deriveCanvasTable(node.id, input, columns, [
+    {
+      key: [],
+      values: {
+        ...input.rows[0]!.values,
+        deltaViews: datasetValue(delta),
+        relativeChange: compare(delta),
+        baselineIndex: compare(scaled),
+      },
+    },
+  ]);
+  return {
+    ...output,
+    metadata: {
+      ...output.metadata,
+      precision: roundedQuotients ? "approximate" : "exact",
+      visitPeriodComparison: {
+        kind: "stored-visit-equal-elapsed",
+        current: current.window,
+        previous: previous.window,
+        baseline: baseline > 0 ? "positive" : "zero",
         roundedQuotients,
       },
     },

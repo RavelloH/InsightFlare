@@ -238,6 +238,7 @@ export function deriveCanvasTable(
   delete sourceMetadata.timeResample;
   delete sourceMetadata.prefixMean;
   delete sourceMetadata.storedVisitShare;
+  delete sourceMetadata.visitPeriodComparison;
   const window = source.metadata.window;
   const report = source.metadata.analysis?.report;
   const finalizedAnalysis =

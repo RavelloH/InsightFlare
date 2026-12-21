@@ -263,6 +263,15 @@ export interface DatasetMetadata {
     readonly denominator: "positive" | "zero";
     readonly roundedQuotients: number;
   };
+  /** Two explicit half-open covered Visit periods; no timestamp/key alignment
+   * or reusable authority. The reference denominator is the observed count. */
+  readonly visitPeriodComparison?: {
+    readonly kind: "stored-visit-equal-elapsed";
+    readonly current: DatasetWindow;
+    readonly previous: DatasetWindow;
+    readonly baseline: "positive" | "zero";
+    readonly roundedQuotients: number;
+  };
   /** Unpublished private description; never contains runtime proof or raw state. */
   readonly analysis?: PrivateVisitViewsAnalysis;
   /** Display label from this fixed query's already authorized resource; never an identifier. */
@@ -585,6 +594,110 @@ export class RawObservedVisitHours {
   } | null {
     return table === this.table && this.#localDays
       ? { hours: this.#hours, days: this.#localDays }
+      : null;
+  }
+}
+
+type RawVisitScalarPeriod = {
+  readonly window: DatasetWindow;
+  readonly views: number;
+};
+
+/** Both sides must be minted from the same successful authenticated paired
+ * operation. Dataset metadata, once detached, can never recreate this proof. */
+export class RawVisitPeriodPair {
+  readonly #current: Readonly<RawVisitScalarPeriod>;
+  readonly #previous: Readonly<RawVisitScalarPeriod>;
+
+  private constructor(
+    readonly table: DatasetTable,
+    current: Readonly<RawVisitScalarPeriod>,
+    previous: Readonly<RawVisitScalarPeriod>,
+  ) {
+    this.#current = current;
+    this.#previous = previous;
+    Object.freeze(this);
+  }
+
+  static fromAuthorizedRawPair(
+    current: RawVisitScalarPeriod,
+    previous: RawVisitScalarPeriod,
+  ): RawVisitPeriodPair | null {
+    if (
+      ![current.views, previous.views].every(
+        (v) => Number.isSafeInteger(v) && v >= 0,
+      )
+    )
+      return null;
+    const cw = datasetAnalysisWindowSchema.safeParse(current.window);
+    const pw = datasetAnalysisWindowSchema.safeParse(previous.window);
+    if (!cw.success || !pw.success) return null;
+    const span = cw.data.toMs - cw.data.fromMs;
+    if (
+      !Number.isSafeInteger(span) ||
+      cw.data.timeZone !== pw.data.timeZone ||
+      pw.data.fromMs < 0 ||
+      pw.data.toMs > cw.data.fromMs ||
+      span !== pw.data.toMs - pw.data.fromMs
+    )
+      return null;
+    const fields = Object.freeze(
+      (
+        [
+          {
+            id: "currentViews",
+            label: "Current stored views",
+            role: "measure",
+            type: "integer",
+            unit: "count",
+            nullable: false,
+            aggregation: "count",
+            additivity: "non-additive",
+            semanticType: "visit.views",
+          },
+          {
+            id: "previousViews",
+            label: "Previous stored views",
+            role: "measure",
+            type: "integer",
+            unit: "count",
+            nullable: false,
+            aggregation: "count",
+            additivity: "non-additive",
+            semanticType: "visit.views",
+          },
+        ] satisfies DatasetColumn[]
+      ).map((field) => Object.freeze(field)),
+    );
+    const cells = Object.freeze({
+      currentViews: Object.freeze(datasetValue(current.views)),
+      previousViews: Object.freeze(datasetValue(previous.views)),
+    });
+    const source: DatasetTable = Object.freeze({
+      id: "pairedRawVisitViews",
+      kind: "table",
+      columns: fields,
+      rows: Object.freeze([
+        Object.freeze({ key: Object.freeze([]), values: cells }),
+      ]),
+      metadata: Object.freeze({
+        factSource: "visit",
+        precision: "exact",
+        completeness: "complete",
+        provenance: "raw",
+        grain: "paired-visit-period",
+      }),
+    });
+    return new RawVisitPeriodPair(
+      source,
+      Object.freeze({ window: cw.data, views: current.views }),
+      Object.freeze({ window: pw.data, views: previous.views }),
+    );
+  }
+
+  valuesFor(input: DatasetTable) {
+    return this.table === input
+      ? { current: this.#current, previous: this.#previous }
       : null;
   }
 }

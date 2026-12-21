@@ -299,6 +299,7 @@ export async function readPrivateCanvasPairedDemandProof(
   > & {
     readonly config: PrivateScopedDashboardConfig;
     readonly cardId: string;
+    readonly includePeriodComparison?: true;
   },
 ): Promise<InternalCanvasPairedDemandRead> {
   const parsed = privateScopedDashboardConfigSchema.safeParse(input.config);
@@ -319,6 +320,7 @@ export async function readPrivateCanvasPairedDemandProof(
       card,
       allowScopedExplore: true,
     }),
+    input.includePeriodComparison,
   );
 }
 
