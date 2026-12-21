@@ -14,6 +14,7 @@ import type {
   PrivateCanvasObservedPreviewResult,
 } from "@/lib/custom-dashboards/contract/resource-v2";
 import { compileInternalCanvasDemand } from "@/lib/custom-dashboards/query/canvas-card-schema";
+import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
 import { isCategoryDimension } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
@@ -65,8 +66,10 @@ import {
   type DashboardQueryInput,
   type InternalCanvasDemandRead,
   type InternalCanvasPairedDemandRead,
+  type InternalFusedVisitMetricRead,
   readCanvasCardData,
   readInternalDemandedCanvasCard,
+  readInternalFusedVisitMetricDemand,
   readInternalPairedCanvasDemand,
 } from "./card-data";
 
@@ -321,6 +324,57 @@ export async function readPrivateCanvasPairedDemandProof(
       allowScopedExplore: true,
     }),
     input.includePeriodComparison,
+  );
+}
+
+const visitFusionSchedulers = new WeakMap<
+  Request,
+  ReturnType<typeof createCanvasRequestScheduler>
+>();
+
+/** Experimental closed L2 proof; only already authenticated/stored cards,
+ * no product route, request JSON toggle, or alternate authorization. */
+export async function readPrivateCanvasFusedVisitMetricDemandProof(
+  request: Request,
+  env: Env,
+  input: Omit<
+    PrivateCanvasCardHostInput,
+    "card" | "config" | "allowScopedExplore"
+  > & {
+    readonly config: PrivateScopedDashboardConfig;
+    readonly cardIds: readonly string[];
+  },
+): Promise<InternalFusedVisitMetricRead> {
+  const parsed = privateScopedDashboardConfigSchema.safeParse(input.config);
+  const rejected = { ok: false, code: "visit_fusion_incompatible" } as const;
+  if (
+    !parsed.success ||
+    input.dashboardTeamId === null ||
+    input.cardIds.length !== 3
+  )
+    return rejected;
+  const config = parsed.data;
+  const cards = [];
+  for (const id of input.cardIds) {
+    const card = config.cards.find((candidate) => candidate.id === id);
+    if (!card) return rejected;
+    cards.push(card);
+  }
+  let scheduler = visitFusionSchedulers.get(request);
+  if (!scheduler) {
+    scheduler = createCanvasRequestScheduler({ retainSettled: true });
+    visitFusionSchedulers.set(request, scheduler);
+  }
+  return readInternalFusedVisitMetricDemand(
+    config,
+    cards,
+    privateCanvasCardHost(request, env, {
+      ...input,
+      config,
+      card: cards[0]!,
+      allowScopedExplore: true,
+      scheduler,
+    }),
   );
 }
 

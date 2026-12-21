@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import {
   canvasTransformSchema,
+  executeCanvasTransforms,
   executeInternalScopedMetricDag,
 } from "@/lib/analytics/canvas-transforms";
 import { datasetValue, RawVisitPeriodPair } from "@/lib/analytics/dataset";
@@ -31,7 +32,10 @@ import {
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { demoOverviewConfig } from "@/lib/custom-dashboards/demo/store";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
-import { readPrivateCanvasPairedDemandProof } from "@/lib/custom-dashboards/server/canvas-private";
+import {
+  readPrivateCanvasFusedVisitMetricDemandProof,
+  readPrivateCanvasPairedDemandProof,
+} from "@/lib/custom-dashboards/server/canvas-private";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
 import {
   dashboardReferences,
@@ -2515,6 +2519,392 @@ describe("dashboard resource API", () => {
         },
       ),
     ).toBe(null);
+  });
+
+  it("fuses only three truly identical private Visit report inputs and preserves their separate results", async () => {
+    const { database, env } = fixture();
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const factBindCounts: number[] = [];
+    const candidates: number[] = [];
+    const DB = createSqliteD1Database(database, trace);
+    const prepare = DB.prepare.bind(DB);
+    vi.spyOn(DB, "prepare").mockImplementation((sql) => {
+      const statement = prepare(sql);
+      if (!factStatement.test(sql)) return statement;
+      const bind = statement.bind.bind(statement);
+      statement.bind = (...values: Parameters<typeof bind>) => {
+        factBindCounts.push(values.length);
+        return bind(...values);
+      };
+      if (/SELECT count\(\*\) AS n FROM \(SELECT 1 FROM visits/.test(sql)) {
+        const all = statement.all.bind(statement);
+        statement.all = async function <T>() {
+          const outcome = await all<T>();
+          const count = (outcome.results[0] as { n?: number } | undefined)?.n;
+          if (typeof count === "number") candidates.push(count);
+          return outcome;
+        };
+      }
+      return statement;
+    });
+    const traced = { ...env, DB };
+    const id = "12345678-1234-4123-8123-123456789add";
+    const siteIds = Array.from({ length: 99 }, (_, i) => "site-a" + (i + 1));
+    const putSite = database.prepare(
+      "INSERT INTO sites(id,team_id,name,domain) VALUES(?,'team-a',?,?)",
+    );
+    const identity = database.prepare(
+      "INSERT INTO site_identities(site_id) VALUES(?)",
+    );
+    for (const [i, site] of siteIds.entries()) {
+      if (i >= 2) putSite.run(site, site, site + ".example.test");
+      identity.run(site);
+    }
+    identity.run("site-b1");
+    const specs = [
+      ["views-card", "views", "viewsField", "visit.views"],
+      [
+        "sessions-card",
+        "sessions",
+        "sessionsField",
+        "site-local-distinct-session-count-sum",
+      ],
+      [
+        "visitors-card",
+        "visitors",
+        "visitorsField",
+        "site-local-distinct-visitor-count-sum",
+      ],
+    ] as const;
+    const cardIds = specs.map(([id]) => id);
+    const template = persistedScopedConfig(
+      { type: "team", teamId: "team-a" },
+      cardIds,
+    );
+    const config = privateScopedDashboardConfigSchema.parse({
+      ...template,
+      cards: template.cards.map((card, i) => {
+        const [query] = card.queries;
+        if (query?.kind !== "explore" || query.definition.source !== "visit")
+          throw new Error("Bad test template");
+        const [, , fieldId] = specs[i]!;
+        return {
+          ...card,
+          queries: [
+            {
+              ...query,
+              definition: {
+                ...query.definition,
+                measures: [
+                  { operation: "metric", id: fieldId, metric: specs[i]![1] },
+                ],
+              },
+            },
+          ],
+          visualization: {
+            ...card.visualization,
+            bindings: { value: [{ datasetId: query.id, fieldId }] },
+          },
+        };
+      }),
+    });
+    database
+      .prepare(
+        `INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision)
+      VALUES(?,'member','team-a','private','Fused proof fixture',?,3,1)`,
+      )
+      .run(id, JSON.stringify(config));
+    const grant = database.prepare(
+      "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='member'",
+    );
+    const start = Date.UTC(2026, 10, 1, 5),
+      end = Date.UTC(2026, 10, 1, 7);
+    const timeRange = {
+      kind: "absolute",
+      from: new Date(start).toISOString(),
+      to: new Date(end).toISOString(),
+      timeZone: "America/New_York",
+    };
+    const put =
+      database.prepare(`INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,
+      pathname,started_at,last_activity_at,status,hostname)
+      SELECT site_pk,site_id,?1,?2,?3,'/',?4,?4,'complete','fixture.test'
+      FROM site_identities WHERE site_id=?5`);
+    const seed = [
+      ["site-a1", "s1", "u1"],
+      ["site-a1", "s1", "u1"],
+      ["site-a1", "s2", "u2"],
+      ["site-a1", " ", " "],
+      ["site-a1", "", "u1"],
+      ["site-a2", "s1", "u1"],
+      ["site-a2", "s1", "u3"],
+      ["site-a2", "s3", ""],
+      ["site-a99", "s99", "u99"],
+      ["site-a99", "s1", "u1"],
+      ["site-a99", "s1", " "],
+    ] as const;
+    for (const [i, [site, ss, uv]] of seed.entries())
+      put.run(
+        "inside-" + i,
+        ss,
+        uv,
+        (i % 2 === 0 ? start : start + 3_600_000) + i,
+        site,
+      );
+    put.run("foreign", "outside-s", "outside-v", start, "site-b1");
+    put.run("before", "outside-s", "outside-v", start - 1, "site-a1");
+    put.run("after", "outside-s", "outside-v", end, "site-a1");
+    const opts = {
+      config,
+      cardIds,
+      session: session("member"),
+      dashboardTeamId: "team-a",
+      timeRange,
+      nowMs: end + 60_000,
+    };
+    const actualRead = async (cardId: string) => {
+      // Compare the existing route under the identical captured request clock.
+      const clock = vi.spyOn(Date, "now").mockReturnValue(opts.nowMs);
+      try {
+        return await call(traced, "member", "GET", {
+          id,
+          query:
+            "?" +
+            new URLSearchParams({
+              cardId,
+              view: "data",
+              configVersion: "3",
+              timeRange: JSON.stringify(timeRange),
+            }),
+        });
+      } finally {
+        clock.mockRestore();
+      }
+    };
+    const request = () =>
+      new Request("https://app.test/api/private/dashboards/" + id);
+    const optimized = (r = request(), patch: Partial<typeof opts> = {}) =>
+      readPrivateCanvasFusedVisitMetricDemandProof(r, traced, {
+        ...opts,
+        ...patch,
+      });
+    const clear = () => {
+      trace.preparedSql.length = 0;
+      trace.bindings.length = 0;
+      factBindCounts.length = 0;
+      candidates.length = 0;
+    };
+    const factSql = () =>
+      trace.preparedSql.filter((sql) => factStatement.test(sql));
+    const rawGraphProjection = (
+      refId: string,
+      inputId: string,
+      fieldId: string,
+    ) => ({
+      id: refId,
+      kind: "project" as const,
+      inputs: [inputId],
+      params: { fields: [{ fieldId }] },
+    });
+
+    for (const [sites, distinct, selected, shards] of [
+      [1, 2, 5, 1],
+      [2, 4, 8, 1],
+      [99, 6, 11, 2],
+    ] as const) {
+      const granted = siteIds.slice(0, sites);
+      grant.run(JSON.stringify(granted));
+      const reference = database
+        .prepare(
+          `WITH accepted AS (
+        SELECT v.site_pk,v.session_id,v.visitor_id FROM visits v
+        JOIN site_identities i ON i.site_pk=v.site_pk JOIN sites s ON s.id=i.site_id
+        WHERE s.team_id='team-a' AND i.site_id IN (${granted.map(() => "?").join(",")})
+          AND v.started_at>=? AND v.started_at<?
+      ) SELECT
+        (SELECT COUNT(*) FROM accepted) AS views,
+        (SELECT COUNT(*) FROM (SELECT DISTINCT site_pk,session_id FROM accepted WHERE trim(coalesce(session_id,''))<>'')) AS sessions,
+        (SELECT COUNT(*) FROM (SELECT DISTINCT site_pk,visitor_id FROM accepted WHERE trim(coalesce(visitor_id,''))<>'')) AS visitors`,
+        )
+        .get(...granted, start, end);
+      expect([
+        reference?.views,
+        reference?.sessions,
+        reference?.visitors,
+      ]).toEqual([selected, distinct, distinct]);
+
+      clear();
+      const baseline = [];
+      for (const [cardId, metric, fieldId] of specs) {
+        const separate = await actualRead(cardId);
+        expect(separate.status).toBe(200);
+        expect(separate.json.data).toMatchObject({
+          status: "ok",
+          queriesExecuted: 1,
+          datasets: [
+            {
+              rows: [
+                {
+                  values: {
+                    [fieldId]: datasetValue(Number(reference?.[metric])),
+                  },
+                },
+              ],
+            },
+          ],
+        });
+        const old = separate.json.data.datasets[0]!;
+        baseline.push({ ...old, id: cardId });
+      }
+      expect(factSql()).toHaveLength(shards * 6);
+      expect(factBindCounts).toHaveLength(shards * 6);
+      expect(candidates).toHaveLength(shards * 3);
+      expect(candidates.reduce((sum, n) => sum + n, 0)).toBe(selected * 3);
+      expect(
+        factSql().filter(
+          (sql) => /AS sessions/.test(sql) && /AS visitors/.test(sql),
+        ),
+      ).toHaveLength(0);
+      const comparison = executeCanvasTransforms(
+        baseline,
+        specs.map(([id, metric, fieldId]) =>
+          rawGraphProjection("fused_" + metric, id, fieldId),
+        ),
+      );
+      if (!comparison.ok) throw new Error(JSON.stringify(comparison.issue));
+
+      clear();
+      const owned = request();
+      const fusion = await optimized(owned);
+      if (!fusion.ok) throw new Error(JSON.stringify(fusion));
+      expect(fusion.queriesExecuted).toBe(1);
+      expect(factSql()).toHaveLength(shards * 2);
+      expect(factBindCounts).toEqual(
+        shards === 1 ? [sites + 2, sites + 2] : [100, 100, 3, 3],
+      );
+      expect(candidates).toHaveLength(shards);
+      expect(candidates.reduce((sum, n) => sum + n, 0)).toBe(selected);
+      expect(
+        factSql().filter(
+          (sql) => /AS sessions/.test(sql) && /AS visitors/.test(sql),
+        ),
+      ).toHaveLength(shards);
+      for (const [i, entry] of fusion.leaves.entries()) {
+        const [savedId, metric, fieldId, semantic] = specs[i]!;
+        expect(entry.metric).toBe(metric);
+        const expectedDataset = baseline[i]!;
+        // Compare the actual normal wire fields/rows and coverage metadata.
+        // Undefined vs absent internal optional metadata is not an observable difference.
+        expect(JSON.parse(JSON.stringify(entry.dataset))).toEqual(
+          expectedDataset,
+        );
+        expect(entry.dataset.id).toBe(savedId);
+        if (metric !== "views")
+          expect(entry.dataset.columns[0]).toMatchObject({
+            id: fieldId,
+            type: "integer",
+            semanticType: semantic,
+            additivity: "non-additive",
+          });
+        expect(
+          JSON.parse(JSON.stringify(fusion.outputs.get("fused_" + metric))),
+        ).toEqual(
+          JSON.parse(
+            JSON.stringify(comparison.datasets.get("fused_" + metric)),
+          ),
+        );
+      }
+      clear();
+      const memoized = await optimized(owned, {
+        cardIds: [...cardIds].reverse(),
+      });
+      expect(
+        memoized.ok && memoized.leaves.map(({ metric }) => metric),
+      ).toEqual(["visitors", "sessions", "views"]);
+      expect(factSql()).toHaveLength(0);
+      expect(candidates).toHaveLength(0);
+    }
+    clear();
+    const sameRequest = request();
+    const initial = await optimized(sameRequest);
+    expect(initial.ok).toBe(true);
+    expect(factSql()).toHaveLength(4);
+    clear();
+    const later = await optimized(sameRequest, {
+      timeRange: {
+        ...timeRange,
+        from: new Date(end + 1).toISOString(),
+        to: new Date(end + 3).toISOString(),
+      },
+    });
+    expect(
+      later.ok && later.leaves.map(({ dataset }) => dataset.rows[0]?.values),
+    ).toEqual([
+      { viewsField: datasetValue(0) },
+      { sessionsField: datasetValue(0) },
+      { visitorsField: datasetValue(0) },
+    ]);
+    expect(factSql()).toHaveLength(4); // Different prepared windows never share this result.
+
+    for (const incompatible of [
+      privateScopedDashboardConfigSchema.parse({
+        ...config,
+        defaults: { ...config.defaults, filterDsl: 'page.path eq "/"' },
+      }),
+      privateScopedDashboardConfigSchema.parse({
+        ...config,
+        cards: config.cards.map((card, i) =>
+          i !== 1
+            ? card
+            : {
+                ...card,
+                queries: card.queries.map((q) => ({
+                  ...q,
+                  context: {
+                    ...q.context,
+                    range: { preset: "custom", from: start + 1, to: end },
+                  },
+                })),
+              },
+        ),
+      }),
+      privateScopedDashboardConfigSchema.parse({
+        ...config,
+        cards: config.cards.map((card, i) =>
+          i !== 1
+            ? card
+            : {
+                ...card,
+                queries: card.queries.map((q) => ({
+                  ...q,
+                  source: { type: "sites", siteIds: ["site-a1", "site-a2"] },
+                })),
+              },
+        ),
+      }),
+    ]) {
+      clear();
+      await expect(
+        optimized(request(), { config: incompatible }),
+      ).resolves.toEqual({ ok: false, code: "visit_fusion_incompatible" });
+      expect(factSql()).toHaveLength(0);
+    }
+    grant.run("[]");
+    clear();
+    await expect(optimized()).resolves.toEqual({
+      ok: false,
+      code: "data-unavailable",
+    });
+    expect(factSql()).toHaveLength(0);
+    database.exec(
+      "DELETE FROM team_members WHERE team_id='team-a' AND user_id='member'",
+    );
+    clear();
+    await expect(optimized()).resolves.toEqual({
+      ok: false,
+      code: "capability-denied",
+    });
+    expect(factSql()).toHaveLength(0);
   });
 
   it("saves only a private V3 source with revision and format CAS, then serves the authoritative data", async () => {
