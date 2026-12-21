@@ -15,6 +15,7 @@ import type {
   QueryContext,
   SiteId,
   TeamDashboardData,
+  TimeRange,
 } from "@/lib/edge/analytics/contract";
 import {
   type FilterDocument,
@@ -940,6 +941,80 @@ type ObservedPageEntityHistogram<Grain extends ObservedPageEntityGrain> =
     };
 
 const SCOPED_ENTITY_REPORT_MAX_MS = 90 * 86_400_000;
+
+export type StagedSessionEvidenceWindow =
+  | { readonly kind: "report-only" }
+  | {
+      readonly kind: "invalid";
+      readonly code:
+        | "bounded_evidence_required"
+        | "evidence_must_enclose_report"
+        | "evidence_window_too_wide";
+    }
+  | {
+      readonly kind: "unsupported";
+      readonly code: "d1_page_occurrence_time_not_lowered";
+      readonly report: TimeRange;
+      readonly evidence: TimeRange;
+      readonly beforeReport: TimeRange | null;
+      readonly afterReport: TimeRange | null;
+      readonly occurrence: "visits.started_at";
+      readonly entities: "site-local-sessions-observed-in-report";
+      readonly absence: "unknown";
+      readonly rawPageBudget: number;
+    };
+
+/** Stage only. Neither a plan that can execute nor a discovered capability.
+ * Eligibility needs a nonblank site-local Session on an actual report Page.
+ * Extra Pages may prove positive evidence for that same entity on one side;
+ * no observation there is unknown, not a Session boundary or duration. */
+export function stageSessionEvidenceWindow(
+  time: SemanticTemporalDomains,
+): StagedSessionEvidenceWindow {
+  if (isObservedPageEntityTime(time)) return { kind: "report-only" };
+  const safe = (range: TimeRange) =>
+    Number.isSafeInteger(range.startMs) &&
+    Number.isSafeInteger(range.endExclusiveMs) &&
+    range.startMs < range.endExclusiveMs;
+  if (
+    time.read.kind !== "bounded" ||
+    time.filter !== undefined ||
+    !Number.isSafeInteger(time.capturedAtMs) ||
+    !safe(time.candidate) ||
+    !safe(time.read.range)
+  )
+    return { kind: "invalid", code: "bounded_evidence_required" };
+  const report = time.candidate;
+  const evidence = time.read.range;
+  if (
+    evidence.startMs > report.startMs ||
+    evidence.endExclusiveMs < report.endExclusiveMs
+  )
+    return { kind: "invalid", code: "evidence_must_enclose_report" };
+  if (evidence.endExclusiveMs - evidence.startMs > SCOPED_ENTITY_REPORT_MAX_MS)
+    return { kind: "invalid", code: "evidence_window_too_wide" };
+  return {
+    kind: "unsupported",
+    code: "d1_page_occurrence_time_not_lowered",
+    report: { ...report },
+    evidence: { ...evidence },
+    beforeReport:
+      evidence.startMs < report.startMs
+        ? { startMs: evidence.startMs, endExclusiveMs: report.startMs }
+        : null,
+    afterReport:
+      report.endExclusiveMs < evidence.endExclusiveMs
+        ? {
+            startMs: report.endExclusiveMs,
+            endExclusiveMs: evidence.endExclusiveMs,
+          }
+        : null,
+    occurrence: "visits.started_at",
+    entities: "site-local-sessions-observed-in-report",
+    absence: "unknown",
+    rawPageBudget: OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
+  };
+}
 
 /** Only aggregate results may leave D1 for this specific public projection.
  * The separate internal entity relation is never made available to API users. */

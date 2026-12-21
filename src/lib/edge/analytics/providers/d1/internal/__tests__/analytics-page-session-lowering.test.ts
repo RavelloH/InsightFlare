@@ -35,6 +35,7 @@ import {
   planSemanticAggregateQuery,
 } from "@/lib/edge/analytics/engine";
 import type { LogicalPlan } from "@/lib/edge/analytics/engine/logical/plan";
+import { validateLogicalPlan } from "@/lib/edge/analytics/engine/logical/validator";
 import { resolveAnalyticsScope } from "@/lib/edge/analytics/engine/semantic/entities";
 import { createSemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic/subject";
 import { createSemanticTemporalDomains } from "@/lib/edge/analytics/engine/semantic/time";
@@ -59,6 +60,7 @@ import {
   preparePrivateCanvasObservedHistogram,
   readObservedSessionFacts,
   readObservedVisitorFacts,
+  stageSessionEvidenceWindow,
 } from "@/lib/edge/analytics/providers/d1/internal/team";
 import type { Env } from "@/lib/edge/types";
 import {
@@ -5268,6 +5270,288 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
       expect(factSql(f.trace)).toHaveLength(2);
       const queryIndex = f.trace.preparedSql.indexOf(factSql(f.trace).at(-1)!);
       expect(f.trace.bindings[queryIndex]).toContain(2); // remaining one + overflow sentinel
+    } finally {
+      db.close();
+    }
+  });
+
+  it("stages a clipped-safe separate evidence window without opening a provider or guessing a Session boundary", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 2);
+      const { subject, context } = scope(f.ids);
+      const r0 = Date.parse("2026-11-01T05:30:00Z") as EpochMs;
+      const r1 = Date.parse("2026-11-01T06:30:00Z") as EpochMs;
+      const e0 = Date.parse("2026-11-01T05:00:00Z") as EpochMs;
+      const e1 = Date.parse("2026-11-01T07:00:00Z") as EpochMs;
+      const report = { startMs: r0, endExclusiveMs: r1 };
+      const evidence = { startMs: e0, endExclusiveMs: e1 };
+      const evidenceTime = createSemanticTemporalDomains({
+        candidate: report,
+        read: { kind: "bounded", range: evidence },
+        capturedAtMs: e1,
+        reportingTimeZone: "America/New_York" as ReportingTimeZone,
+      });
+      expect(stageSessionEvidenceWindow(evidenceTime)).toEqual({
+        kind: "unsupported",
+        code: "d1_page_occurrence_time_not_lowered",
+        report,
+        evidence,
+        beforeReport: { startMs: e0, endExclusiveMs: r0 },
+        afterReport: { startMs: r1, endExclusiveMs: e1 },
+        occurrence: "visits.started_at",
+        entities: "site-local-sessions-observed-in-report",
+        absence: "unknown",
+        rawPageBudget: 20_000,
+      });
+      expect(
+        stageSessionEvidenceWindow({
+          ...evidenceTime,
+          read: { kind: "bounded", range: report },
+        }),
+      ).toEqual({ kind: "report-only" });
+      expect(
+        stageSessionEvidenceWindow({
+          ...evidenceTime,
+          read: { kind: "bounded", range: { ...evidence, endExclusiveMs: r1 } },
+        }),
+      ).toMatchObject({ kind: "unsupported", afterReport: null });
+      expect(
+        stageSessionEvidenceWindow({
+          ...evidenceTime,
+          read: { kind: "bounded", range: { ...evidence, startMs: r0 } },
+        }),
+      ).toMatchObject({ kind: "unsupported", beforeReport: null });
+      expect(
+        stageSessionEvidenceWindow({
+          ...evidenceTime,
+          read: {
+            kind: "bounded",
+            range: { ...evidence, startMs: (r0 + 1) as EpochMs },
+          },
+        }),
+      ).toEqual({ kind: "invalid", code: "evidence_must_enclose_report" });
+      expect(
+        stageSessionEvidenceWindow({
+          ...evidenceTime,
+          read: {
+            kind: "bounded",
+            range: { ...evidence, endExclusiveMs: (r1 - 1) as EpochMs },
+          },
+        }),
+      ).toEqual({ kind: "invalid", code: "evidence_must_enclose_report" });
+      expect(
+        stageSessionEvidenceWindow({
+          ...evidenceTime,
+          read: { kind: "retained-history" },
+        }),
+      ).toEqual({ kind: "invalid", code: "bounded_evidence_required" });
+      expect(
+        stageSessionEvidenceWindow({
+          ...evidenceTime,
+          filter: { startMs: e0, endExclusiveMs: e1 },
+        }),
+      ).toEqual({ kind: "invalid", code: "bounded_evidence_required" });
+      expect(
+        stageSessionEvidenceWindow({
+          ...evidenceTime,
+          read: {
+            kind: "bounded",
+            range: { ...evidence, startMs: (e0 - 91 * 86_400_000) as EpochMs },
+          },
+        }),
+      ).toEqual({ kind: "invalid", code: "evidence_window_too_wide" });
+
+      // The logical slot exists. The exact native D1 capability does not:
+      // do not rebind it to last_activity_at or emulate it with more reads.
+      const builder = new LogicalPlanBuilder({
+        subject,
+        time: evidenceTime,
+        scope: resolveAnalyticsScope("session"),
+      });
+      const evidencePage = builder.source("page", {
+        temporalDomain: "read",
+        relationships: ["page.session"],
+        includeOccurrenceTime: true,
+      });
+      builder.output("evidence-capability-probe", evidencePage, [
+        { name: "started", slot: "time" },
+      ]);
+      const logical = validateLogicalPlan(builder.finish());
+      const native = new AnalyticsLogicalToDbLowerer(logical, {
+        observedPageEntityShard: {
+          grain: "session",
+          teamId: "tenant",
+          siteIds: subject.siteIds,
+        },
+        time: logical.context.time,
+      });
+      expect(() => native.lower(logical.outputs[0]!)).toThrow(
+        "Occurrence-time bindings are outside the current D1 capability set.",
+      );
+      await expect(
+        readObservedSessionFacts(f.env, context, subject, evidenceTime),
+      ).rejects.toMatchObject({
+        domainError: {
+          kind: "invalid-input",
+          issues: [
+            { path: "time", code: "session_facts_report_equals_evidence" },
+          ],
+        },
+      });
+      expect(factSql(f.trace)).toHaveLength(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("has an independent migrated SQLite oracle for report-active Sessions and two half-open evidence sides across a DST fold", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 3);
+      const r0 = Date.parse("2026-11-01T05:30:00Z") as EpochMs;
+      const r1 = Date.parse("2026-11-01T06:30:00Z") as EpochMs;
+      const e0 = Date.parse("2026-11-01T05:00:00Z") as EpochMs;
+      const e1 = Date.parse("2026-11-01T07:00:00Z") as EpochMs;
+      const report = { startMs: r0, endExclusiveMs: r1 };
+      const evidence = { startMs: e0, endExclusiveMs: e1 };
+      const time = createSemanticTemporalDomains({
+        candidate: report,
+        read: { kind: "bounded", range: evidence },
+        capturedAtMs: e1,
+        reportingTimeZone: "America/New_York" as ReportingTimeZone,
+      });
+      const local = new Intl.DateTimeFormat("en-GB", {
+        timeZone: time.reportingTimeZone,
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZoneName: "shortOffset",
+      });
+      expect([local.format(r0), local.format(r1)]).toEqual([
+        "01:30 GMT-4",
+        "01:30 GMT-5",
+      ]);
+
+      for (const [sitePk, id, session, started, last] of [
+        [1, "a-before-edge", "both", e0, r0 + 1],
+        [1, "a-report-edge", "both", r0, r0],
+        [1, "a-report-last", "both", r1 - 1, e1],
+        [1, "a-after-edge", "both", r1, r1],
+        [2, "b-only-active", "both", r0 + 1, e1],
+        [2, "b-before-evidence", "both", e0 - 1, r0],
+        [2, "b-excluded-evidence-end", "both", e1, e1],
+        [1, "early-only", "left", r0 - 1, r0 + 350],
+        [1, "left-active", "left", r0, r0],
+        [1, "right-active", "right", r1 - 1, r1 - 1],
+        [1, "late-only", "right", e1 - 1, e1],
+        [1, "absent-report-before", "outside-report", r0 - 1, r0 + 50],
+        [1, "absent-report-after", "outside-report", r1, r1],
+        [1, "blank-in-report", " ", r0, r0],
+        [3, "not-granted", "both", r0, r0],
+        [9999, "foreign-before", "both", e0, r0],
+        [9999, "foreign-report", "both", r0, r0],
+        [9999, "foreign-after", "both", r1, r1],
+      ] as const)
+        f.insert.run(
+          sitePk,
+          sitePk === 9999 ? "foreign-site" : "s" + sitePk,
+          id,
+          session,
+          started,
+          last,
+        );
+
+      // Independent test-only reader, not a production evidence provider.
+      // Read physical Visit.starts, then compute the two-domain oracle in
+      // ordinary JS; its expected result below is manually enumerated.
+      const rows = db
+        .prepare(
+          `
+        SELECT i.site_pk, v.session_id, v.started_at
+        FROM visits v JOIN site_identities i ON i.site_pk = v.site_pk
+        JOIN sites s ON s.id = i.site_id
+        WHERE s.team_id = ? AND s.id IN (?,?) AND v.started_at >= ? AND v.started_at < ?
+      `,
+        )
+        .all("tenant", "s1", "s2", e0, e1) as {
+        site_pk: number;
+        session_id: string | null;
+        started_at: number;
+      }[];
+      expect(rows).toHaveLength(12);
+      const grouped = new Map<string, number[]>();
+      for (const row of rows) {
+        if (!row.session_id?.trim()) continue;
+        const identity = JSON.stringify([row.site_pk, row.session_id]);
+        const seen = grouped.get(identity) ?? [];
+        grouped.set(identity, [...seen, row.started_at]);
+      }
+      const oracle = [...grouped]
+        .flatMap(([identity, starts]) => {
+          const current = starts.filter((time) => r0 <= time && time < r1);
+          return current.length
+            ? [
+                {
+                  identity,
+                  views: current.length,
+                  before: starts.some((time) => time < r0)
+                    ? "observed"
+                    : "unknown",
+                  after: starts.some((time) => time >= r1)
+                    ? "observed"
+                    : "unknown",
+                },
+              ]
+            : [];
+        })
+        .sort((left, right) => left.identity.localeCompare(right.identity));
+      expect(oracle).toEqual([
+        {
+          identity: '[1,"both"]',
+          views: 2,
+          before: "observed",
+          after: "observed",
+        },
+        {
+          identity: '[1,"left"]',
+          views: 1,
+          before: "observed",
+          after: "unknown",
+        },
+        {
+          identity: '[1,"right"]',
+          views: 1,
+          before: "unknown",
+          after: "observed",
+        },
+        {
+          identity: '[2,"both"]',
+          views: 1,
+          before: "unknown",
+          after: "unknown",
+        },
+      ]);
+
+      const { subject, context } = scope(f.ids.slice(0, 2));
+      expect(factSql(f.trace)).toHaveLength(0);
+      const unchanged = await readObservedSessionFacts(
+        f.env,
+        context,
+        subject,
+        { ...time, read: { kind: "bounded", range: report } },
+      );
+      expect(unchanged).toMatchObject({
+        evidence: "report-only",
+        outsideReport: "unknown",
+        facts: expect.arrayContaining(
+          oracle.map(({ identity, views }) => ({
+            identity: JSON.parse(identity),
+            viewsInReport: views,
+          })),
+        ),
+      });
+      expect(unchanged.facts).toHaveLength(4);
+      expect(factSql(f.trace)).toHaveLength(1);
     } finally {
       db.close();
     }
