@@ -12,6 +12,8 @@ import {
   canvasRuntimeCastSchema,
   type CanvasRuntimeConditional,
   canvasRuntimeConditionalSchema,
+  type CanvasRuntimeCumulativeMean,
+  canvasRuntimeCumulativeMeanSchema,
   type CanvasRuntimeReaggregate,
   canvasRuntimeReaggregateSchema,
   type CanvasRuntimeResample,
@@ -55,6 +57,7 @@ import {
   unpivotCanvasRows,
 } from "./canvas-transforms-table";
 import {
+  cumulativeObservedVisitMean,
   normalizeCanvasRows,
   windowCanvasRows,
 } from "./canvas-transforms-window";
@@ -97,7 +100,8 @@ type CanvasRuntimeNode =
   | CanvasRuntimeCast
   | CanvasRuntimeConditional
   | CanvasRuntimeZeroFill
-  | CanvasRuntimeResample;
+  | CanvasRuntimeResample
+  | CanvasRuntimeCumulativeMean;
 type InternalMetricProof =
   | RawVisitSiteMetricPartitions
   | RawObservedHistogramPartitions
@@ -604,6 +608,18 @@ function evaluateCanvasNode(
       };
       break;
     }
+    case "cumulativeMean": {
+      const hours =
+        proof instanceof RawObservedVisitHours ? proof.hoursFor(first) : null;
+      if (!hours)
+        return failCanvasTransform(
+          "unsupported_shape",
+          [...meter.path, "inputs"],
+          "Prefix mean requires the original covered authorized stored Visit hours",
+        );
+      table = cumulativeObservedVisitMean(node, first, hours, meter);
+      break;
+    }
     case "resample": {
       const plan =
         proof instanceof RawObservedVisitHours
@@ -759,9 +775,12 @@ function run(
                 : proof instanceof RawObservedVisitHours &&
                     raw?.kind === "resample"
                   ? canvasRuntimeResampleSchema.safeParse(raw)
-                  : internalCast && raw?.kind === "cast"
-                    ? canvasRuntimeCastSchema.safeParse(raw)
-                    : canvasTransformSchema.safeParse(raw);
+                  : proof instanceof RawObservedVisitHours &&
+                      raw?.kind === "cumulativeMean"
+                    ? canvasRuntimeCumulativeMeanSchema.safeParse(raw)
+                    : internalCast && raw?.kind === "cast"
+                      ? canvasRuntimeCastSchema.safeParse(raw)
+                      : canvasTransformSchema.safeParse(raw);
     if (!parsed.success) {
       const first = parsed.error.issues[0];
       return failCanvasTransform(

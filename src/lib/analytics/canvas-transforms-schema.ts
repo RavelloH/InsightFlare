@@ -186,6 +186,22 @@ export type CanvasRuntimeResample = z.output<
   typeof canvasRuntimeResampleSchema
 >;
 
+/** No elapsed-time weighting or caller-defined partition/frame. */
+export const canvasRuntimeCumulativeMeanSchema = transform(
+  "cumulativeMean",
+  1,
+  z.strictObject({
+    order: z.literal("utc-ascending"),
+    partition: z.literal("authorized-subject"),
+    frame: z.literal("prefix"),
+    basis: z.literal("actual-hour-buckets"),
+    missing: z.literal("confirmed-stored-absence"),
+  }),
+);
+export type CanvasRuntimeCumulativeMean = z.output<
+  typeof canvasRuntimeCumulativeMeanSchema
+>;
+
 /** Shared operator parameter entry for the existing persisted union and the
  * bounded internal demand lane. Runtime still uses the same evaluator. */
 const demandOperatorSchemas = {

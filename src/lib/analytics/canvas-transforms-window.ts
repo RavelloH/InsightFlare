@@ -1,4 +1,7 @@
-import type { CanvasTransform } from "./canvas-transforms-schema";
+import type {
+  CanvasRuntimeCumulativeMean,
+  CanvasTransform,
+} from "./canvas-transforms-schema";
 import {
   applyCanvasNumeric,
   assertCanvasNumericColumn,
@@ -21,8 +24,11 @@ import {
   type DatasetRow,
   type DatasetTable,
   type DatasetValue,
+  datasetValue,
   MISSING_DATASET_VALUE,
   NULL_DATASET_VALUE,
+  type RawObservedVisitHours,
+  rawVisitObservationRow,
 } from "./dataset";
 
 const number = (value: number): CanvasNumeric => ({ kind: "float", value });
@@ -284,6 +290,90 @@ export function windowCanvasRows(
   return deriveCanvasTable(node.id, input, columns, rows, {
     totals: input.totals,
   });
+}
+
+/** Dividing exact safe integers is exact in binary only if the reduced
+ * denominator is a power of two. The prefix count is strictly positive. */
+function hasExactPrefixQuotient(sum: number, count: number): boolean {
+  while (count % 2 === 0) count /= 2;
+  return sum % count === 0;
+}
+
+export function cumulativeObservedVisitMean(
+  node: CanvasRuntimeCumulativeMean,
+  input: DatasetTable,
+  hours: NonNullable<ReturnType<RawObservedVisitHours["hoursFor"]>>,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  const views = getCanvasColumn(input, "views", meter);
+  const columns: readonly DatasetColumn[] = [
+    ...input.columns,
+    {
+      ...views,
+      id: "prefixViews",
+      label: "Stored views in prefix",
+      aggregation: "prefix:sum",
+      additivity: "non-additive",
+    },
+    {
+      ...views,
+      id: "prefixBuckets",
+      label: "Actual hour buckets in prefix",
+      aggregation: "prefix:count",
+      additivity: "non-additive",
+      semanticType: "time-bucket-count",
+    },
+    {
+      ...views,
+      id: "prefixMeanViews",
+      label: "Mean stored views per actual hour bucket",
+      type: "number",
+      unit: "views-per-bucket",
+      aggregation: "prefix:mean",
+      additivity: "non-additive",
+      semanticType: "visit.views-per-bucket",
+    },
+  ];
+  uniqueCanvasColumns(columns, meter);
+  meter.reserve(hours.length, columns.length);
+  let sum = 0;
+  let roundedQuotients = 0;
+  const rows = hours.map((hour, i) => {
+    meter.charge(1);
+    const add = hour.views ?? 0;
+    if (add > Number.MAX_SAFE_INTEGER - sum)
+      return failCanvasTransform(
+        "precision",
+        [...meter.path, "params", "frame"],
+        "Stored prefix views exceed the exact integer bound",
+      );
+    sum += add;
+    const count = i + 1;
+    if (!hasExactPrefixQuotient(sum, count)) roundedQuotients++;
+    const original = rawVisitObservationRow(hour);
+    return {
+      ...original,
+      values: {
+        ...original.values,
+        prefixViews: datasetValue(sum),
+        prefixBuckets: datasetValue(count),
+        prefixMeanViews: datasetValue(sum / count),
+      },
+    };
+  });
+  const derived = deriveCanvasTable(node.id, input, columns, rows);
+  return {
+    ...derived,
+    metadata: {
+      ...derived.metadata,
+      precision: roundedQuotients ? "approximate" : "exact",
+      prefixMean: {
+        kind: "stored-visit-hour-prefix",
+        ...node.params,
+        roundedQuotients,
+      },
+    },
+  };
 }
 
 export function normalizeCanvasRows(

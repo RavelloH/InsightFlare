@@ -10,7 +10,10 @@ import {
   executeCanvasTransforms,
   executeInternalScopedMetricDag,
 } from "@/lib/analytics/canvas-transforms";
-import { canvasRuntimeResampleSchema } from "@/lib/analytics/canvas-transforms-schema";
+import {
+  canvasRuntimeCumulativeMeanSchema,
+  canvasRuntimeResampleSchema,
+} from "@/lib/analytics/canvas-transforms-schema";
 import { datasetValue, RawObservedVisitHours } from "@/lib/analytics/dataset";
 import {
   createSqliteD1Database,
@@ -2054,6 +2057,320 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
       ).toMatchObject({
         ok: false,
         issue: { code: "unsupported_shape" },
+      });
+    } finally {
+      local.db.close();
+    }
+  });
+
+  it("computes prefix means by actual covered UTC Visit bucket, never elapsed time", async () => {
+    const local = crossSiteFixture(3);
+    try {
+      local.db.exec(`DELETE FROM visits;
+        INSERT INTO teams(id,name,slug,owner_user_id) VALUES ('other','Other','other','owner');
+        UPDATE sites SET team_id='other' WHERE id='site-3';`);
+      const hour = 3_600_000;
+      const subject = ["site-1", "site-2"] as readonly SiteId[];
+      const read = async (
+        start: number,
+        end: number,
+        timeZone: string,
+        options: {
+          sites?: readonly SiteId[];
+          contextSites?: readonly SiteId[];
+        } = {},
+      ) => {
+        local.trace.preparedSql.length = 0;
+        local.trace.bindings.length = 0;
+        const snapshot = createSemanticSubjectDomain({
+          origin: "team",
+          teamId: "team" as TeamId,
+          siteIds: options.sites ?? subject,
+        });
+        return readRawObservedVisitHoursFromD1(
+          local.env,
+          snapshot,
+          {
+            context: teamQueryContext(
+              "team",
+              "private-dashboard",
+              options.contextSites ?? snapshot.siteIds,
+            ),
+            time: createQueryTime(start, end, timeZone, end),
+            authorizationFingerprint: "owner-fixture",
+          },
+          "native",
+          { now: () => end + 1 },
+        );
+      };
+      const put = local.db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,status,started_at,last_activity_at,pathname,hostname
+      ) VALUES (?,?,?,'s','v','complete',?,?,'/','test')`);
+      const factSql = () =>
+        local.trace.preparedSql.filter((sql) => /\bFROM visits\b/i.test(sql));
+      const node = {
+        id: "prefix",
+        inputs: ["native"],
+        kind: "cumulativeMean" as const,
+        params: {
+          order: "utc-ascending" as const,
+          partition: "authorized-subject" as const,
+          frame: "prefix" as const,
+          basis: "actual-hour-buckets" as const,
+          missing: "confirmed-stored-absence" as const,
+        },
+      };
+      const fill = {
+        id: "filled",
+        inputs: ["native"],
+        kind: "zeroFill" as const,
+        params: { mode: "confirmed-stored-absence" as const },
+      };
+      const day = {
+        id: "daily",
+        inputs: ["native"],
+        kind: "resample" as const,
+        params: {
+          from: "hour" as const,
+          to: "local-day" as const,
+          mode: "sum-stored-views" as const,
+        },
+      };
+      const run = (proof: RawObservedVisitHours) => {
+        const result = executeInternalScopedMetricDag(proof, [node]);
+        if (!result.ok) throw new Error(JSON.stringify(result.issue));
+        return result.datasets.get("prefix")!;
+      };
+      const inputWire: unknown = JSON.parse(JSON.stringify(node));
+      expect(canvasTransformSchema.safeParse(inputWire).success).toBe(false);
+      for (const update of [
+        { order: "utc-descending" },
+        { partition: "site" },
+        { frame: "rolling" },
+        { basis: "elapsed-time" },
+        { missing: "any-null-zero" },
+      ])
+        expect(
+          canvasRuntimeCumulativeMeanSchema.safeParse({
+            ...node,
+            params: { ...node.params, ...update },
+          }).success,
+        ).toBe(false);
+      const tests = [
+        {
+          zone: "America/New_York",
+          start: Date.UTC(2026, 10, 1, 4),
+          offsets: [0, 1, 2, 3, 4, 5],
+          utcOffsets: [-14400, -14400, -18000, -18000, -18000],
+          observations: [0, 1, 3, 0, 0],
+          roundedQuotients: 2,
+        },
+        {
+          zone: "America/New_York",
+          start: Date.UTC(2026, 2, 8, 5),
+          offsets: [0, 1, 2, 3, 4],
+          utcOffsets: [-18000, -18000, -14400, -14400],
+          observations: [0, 0, 2, 0],
+          roundedQuotients: 1,
+        },
+        {
+          zone: "Australia/Lord_Howe",
+          start: Date.UTC(2026, 3, 4, 14),
+          offsets: [0, 1, 1.5, 2.5],
+          utcOffsets: [39600, 37800, 37800],
+          observations: [2, 0, 0],
+          roundedQuotients: 1,
+        },
+      ] as const;
+      for (const {
+        zone,
+        start,
+        offsets,
+        utcOffsets,
+        observations,
+        roundedQuotients,
+      } of tests) {
+        local.db.exec("DELETE FROM visits");
+        const bounds = offsets.map((x) => start + x * hour);
+        const stops = bounds.slice(1);
+        const startTimes = bounds.slice(0, -1);
+        const end = bounds.at(-1)!;
+        for (let b = 0; b < observations.length; b++)
+          for (let i = 0; i < observations[b]!; i++) {
+            const pk = (i % 2) + 1;
+            const ts = startTimes[b]! + i;
+            put.run(pk, "site-" + pk, `hour-${b}-${i}`, ts, ts);
+          }
+        put.run(3, "site-3", "excluded-foreign", start, start);
+        put.run(1, "site-1", "excluded-before", start - 1, start);
+        put.run(2, "site-2", "excluded-end", end, end);
+        const proof = await read(start, end, zone);
+        expect(factSql()).toHaveLength(2);
+        const before = local.trace.preparedSql.length;
+        const oracle = local.db
+          .prepare(
+            `WITH expected(lo,hi) AS (VALUES ${startTimes.map(() => "(?,?)").join(",")}),
+          stored AS (
+            SELECT v.visit_id,v.started_at FROM visits v
+            JOIN site_identities i ON i.site_pk=v.site_pk JOIN sites s ON s.id=i.site_id
+            WHERE s.team_id='team'
+          ), observed AS (
+            SELECT expected.lo,expected.hi,COUNT(stored.visit_id) AS n FROM expected
+            LEFT JOIN stored ON stored.started_at>=expected.lo AND stored.started_at<expected.hi
+            GROUP BY expected.lo,expected.hi
+          )
+          SELECT lo,hi,n,
+            SUM(n) OVER prefix AS prefix_sum,
+            COUNT(*) OVER prefix AS valid_buckets,
+            AVG(n) OVER prefix AS avg_per_bucket
+          FROM observed WINDOW prefix AS (ORDER BY lo ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+          ORDER BY lo`,
+          )
+          .all(...startTimes.flatMap((t, i) => [t, stops[i]!]));
+        expect(oracle.map((r) => r.n)).toEqual(observations);
+        const output = run(proof);
+        expect(output.rows).toEqual(
+          oracle.map((r, i) => ({
+            key: [datasetValue(Number(r.lo))],
+            values: {
+              bucketStart: datasetValue(Number(r.lo)),
+              bucketEndExclusive: datasetValue(Number(r.hi)),
+              utcOffsetSeconds: datasetValue(utcOffsets[i]),
+              views: datasetValue(Number(r.n)),
+              observation: datasetValue(r.n ? "stored" : "confirmed-absent"),
+              prefixViews: datasetValue(Number(r.prefix_sum)),
+              prefixBuckets: datasetValue(Number(r.valid_buckets)),
+              prefixMeanViews: datasetValue(Number(r.avg_per_bucket)),
+            },
+          })),
+        );
+        expect(
+          output.columns
+            .slice(-3)
+            .map(({ id, type, unit, additivity }) => [
+              id,
+              type,
+              unit,
+              additivity,
+            ]),
+        ).toEqual([
+          ["prefixViews", "integer", "count", "non-additive"],
+          ["prefixBuckets", "integer", "count", "non-additive"],
+          ["prefixMeanViews", "number", "views-per-bucket", "non-additive"],
+        ]);
+        expect(output.metadata).toMatchObject({
+          grain: "visit-observation-hour",
+          provenance: "derived",
+          precision: "approximate",
+          completeness: "complete",
+          prefixMean: {
+            kind: "stored-visit-hour-prefix",
+            ...node.params,
+            roundedQuotients,
+          },
+        });
+        expect(output.metadata.analysis).toBeUndefined();
+        expect(output.totals).toBeUndefined();
+        if (zone === "Australia/Lord_Howe") {
+          expect(output.rows[1]?.values.prefixMeanViews).toEqual(
+            datasetValue(1),
+          ); // elapsed-weighted would be 2/1.5.
+        }
+        expect(
+          executeInternalScopedMetricDag(proof, [
+            fill,
+            { ...node, inputs: ["filled"] },
+          ]),
+        ).toMatchObject({
+          ok: false,
+          issue: {
+            code: "unsupported_shape",
+            path: ["transforms", 1, "inputs"],
+          },
+        });
+        expect(
+          executeInternalScopedMetricDag(proof, [
+            node,
+            {
+              id: "post",
+              kind: "reaggregate",
+              inputs: ["prefix"],
+              params: { fieldId: "prefixViews", as: "total" },
+            },
+          ]),
+        ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+        expect(local.trace.preparedSql).toHaveLength(before);
+      }
+      local.db.exec("DELETE FROM visits");
+      const start = Date.UTC(2026, 0, 1);
+      const cap = await read(start, start + 100 * hour, "UTC");
+      const missing = run(cap);
+      expect(missing.rows).toHaveLength(100);
+      expect(missing.rows.at(-1)?.values).toMatchObject({
+        prefixViews: datasetValue(0),
+        prefixMeanViews: datasetValue(0),
+        prefixBuckets: datasetValue(100),
+        observation: datasetValue("confirmed-absent"),
+      });
+      expect(missing.metadata).toMatchObject({
+        precision: "exact",
+        prefixMean: { roundedQuotients: 0 },
+      });
+      expect(factSql()).toHaveLength(2);
+      const wholeDay = await read(start, start + 24 * hour, "UTC");
+      expect(
+        executeInternalScopedMetricDag(wholeDay, [
+          day,
+          { ...node, inputs: ["daily"] },
+        ]),
+      ).toMatchObject({
+        ok: false,
+        issue: { code: "unsupported_shape", path: ["transforms", 1, "inputs"] },
+      });
+      const projection = executeInternalScopedMetricDag(wholeDay, [
+        node,
+        {
+          id: "projection",
+          kind: "project",
+          inputs: ["prefix"],
+          params: { fields: [{ fieldId: "prefixMeanViews" }] },
+        },
+      ]);
+      expect(
+        projection.ok &&
+          projection.datasets.get("projection")?.metadata.prefixMean,
+      ).toBeUndefined();
+      for (const [kind, opts, rangeEnd] of [
+        ["data-unavailable", { sites: [] }, start + hour],
+        ["not-found", { contextSites: subject.slice(0, 1) }, start + hour],
+        ["query-cost-exceeded", {}, start + 101 * hour],
+      ] as const) {
+        await expect(read(start, rangeEnd, "UTC", opts)).rejects.toMatchObject({
+          domainError: { kind },
+        });
+        expect(factSql()).toHaveLength(0);
+      }
+
+      const syntheticGrid = Array.from({ length: 2 }, (_, i) => ({
+        startMs: start + i * hour,
+        endExclusiveMs: start + (i + 1) * hour,
+        utcOffsetSeconds: 0,
+      }));
+      const overflow = RawObservedVisitHours.fromCoveredCurrentRaw(
+        "native",
+        { fromMs: start, toMs: start + 2 * hour, timeZone: "UTC" },
+        syntheticGrid,
+        [
+          { ...syntheticGrid[0]!, views: Number.MAX_SAFE_INTEGER },
+          { ...syntheticGrid[1]!, views: 1 },
+        ],
+      )!;
+      expect(executeInternalScopedMetricDag(overflow, [node])).toMatchObject({
+        ok: false,
+        issue: {
+          code: "precision",
+          path: ["transforms", 0, "params", "frame"],
+        },
       });
     } finally {
       local.db.close();

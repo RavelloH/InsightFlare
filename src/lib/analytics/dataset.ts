@@ -244,6 +244,17 @@ export interface DatasetMetadata {
     readonly sourceBuckets: number;
     readonly targetBuckets: number;
   };
+  /** Counts the actual UTC bucket occurrences, not elapsed hours. The
+   * displayed quotient can round while its integer components stay exact. */
+  readonly prefixMean?: {
+    readonly kind: "stored-visit-hour-prefix";
+    readonly order: "utc-ascending";
+    readonly frame: "prefix";
+    readonly partition: "authorized-subject";
+    readonly basis: "actual-hour-buckets";
+    readonly missing: "confirmed-stored-absence";
+    readonly roundedQuotients: number;
+  };
   /** Unpublished private description; never contains runtime proof or raw state. */
   readonly analysis?: PrivateVisitViewsAnalysis;
   /** Display label from this fixed query's already authorized resource; never an identifier. */
