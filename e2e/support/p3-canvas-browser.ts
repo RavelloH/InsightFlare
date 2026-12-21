@@ -6,6 +6,7 @@ import {
 } from "@playwright/test";
 
 import { createDatasetKey } from "../../src/lib/analytics/dataset";
+import { getCanvasPreset } from "../../src/lib/custom-dashboards/contract/visualization-v2";
 import type { CanvasCardRead } from "../../src/lib/custom-dashboards/server/card-data";
 import type {
   P3EvidenceCase,
@@ -538,6 +539,137 @@ async function measureP3Geometry(root: Locator) {
   }, selectors.dataNodes);
 }
 
+/** The saved chart name and the draw-as renderer are separate contracts. */
+async function assertP3AliasMark(
+  root: Locator,
+  preset: P3EvidenceCase["preset"],
+) {
+  await expect
+    .poll(
+      () =>
+        root.evaluate((element, id) => {
+          const paths = (selector: string) =>
+            Array.from(element.querySelectorAll<SVGPathElement>(selector))
+              .filter((path) => {
+                const rect = path.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+              })
+              .map((path) => path.getAttribute("d") ?? "");
+          const numbers = (path: string) =>
+            (
+              path.match(/-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:e[-+]?[0-9]+)?/gi) ??
+              []
+            ).map(Number);
+          const pairs = (path: string) => {
+            const values = numbers(path);
+            return values.length % 2 === 0
+              ? Array.from({ length: values.length / 2 }, (_, index) => ({
+                  x: values[2 * index]!,
+                  y: values[2 * index + 1]!,
+                }))
+              : [];
+          };
+          const same = (a: number, b: number) => Math.abs(a - b) < 0.02;
+          if (id === "step" || id === "slope") {
+            const lines = paths(".recharts-line-curve").map(pairs);
+            return id === "slope"
+              ? lines.length > 1 &&
+                  lines.some(
+                    ([a, b, ...extra]) =>
+                      a &&
+                      b &&
+                      !extra.length &&
+                      !same(a.x, b.x) &&
+                      !same(a.y, b.y),
+                  )
+              : lines.some((points) => {
+                  let horizontal = false;
+                  let vertical = false;
+                  for (let i = 1; i < points.length; i++) {
+                    const a = points[i - 1]!;
+                    const b = points[i]!;
+                    const equalX = same(a.x, b.x);
+                    const equalY = same(a.y, b.y);
+                    if (!equalX && !equalY) return false;
+                    horizontal ||= !equalX && equalY;
+                    vertical ||= equalX && !equalY;
+                  }
+                  return horizontal && vertical;
+                });
+          }
+          if (id === "streamgraph") {
+            // Real adjacent stacked layers share an edge; a stream has a
+            // moving baseline, unlike an ordinary zero-based stack.
+            const layers = paths(".recharts-area-area")
+              .map(pairs)
+              .filter((points) => points.length >= 6 && points.length % 2 === 0)
+              .map((points) => {
+                const half = points.length / 2;
+                return {
+                  upper: points.slice(0, half),
+                  lower: points.slice(half).reverse(),
+                };
+              });
+            const bottom = layers[0];
+            return (
+              bottom !== undefined &&
+              bottom.lower.some(({ y }) => !same(y, bottom.lower[0]!.y)) &&
+              layers.slice(1).some(
+                ({ lower }) =>
+                  lower.length === bottom.upper.length &&
+                  lower.every(({ x, y }, index) => {
+                    const point = bottom.upper[index]!;
+                    return same(x, point.x) && same(y, point.y);
+                  }),
+              )
+            );
+          }
+          if (id === "violin") {
+            // The real density mark is mirrored around its centre on both
+            // sides; the underlying density curve has no reflected edge.
+            return paths('[data-canvas-mark="path"] path').some((path) => {
+              const edges =
+                /^M([^Q]+)((?:Q[^QL]+)+)L([^Q]+)((?:Q[^QZ]+)+)Z$/.exec(path);
+              if (!edges) return false;
+              const [, start, upper, end, lower] = edges;
+              const axis = numbers(start!)[1];
+              const otherAxis = numbers(end!)[1];
+              if (
+                axis === undefined ||
+                otherAxis === undefined ||
+                !same(axis, otherAxis)
+              )
+                return false;
+              const points = (edge: string) =>
+                edge.split("Q").filter(Boolean).map(numbers);
+              const top = points(upper!);
+              const bottom = points(lower!).reverse();
+              return (
+                top.length === bottom.length &&
+                top.some(
+                  (point) => point[1] !== undefined && point[1] < axis - 0.02,
+                ) &&
+                top.every(([x, y], index) => {
+                  const [mirrorX, mirrorY] = bottom[index] ?? [];
+                  return (
+                    x !== undefined &&
+                    y !== undefined &&
+                    mirrorX !== undefined &&
+                    mirrorY !== undefined &&
+                    same(x, mirrorX) &&
+                    same(y + mirrorY, 2 * axis)
+                  );
+                })
+              );
+            });
+          }
+          return false;
+        }, preset),
+      { message: "Draw-as alias retains its actual chart geometry: " + preset },
+    )
+    .toBe(true);
+}
+
 export async function inspectP3Visual(
   page: Page,
   row: P3EvidenceCase,
@@ -559,9 +691,17 @@ export async function inspectP3Visual(
   ).toHaveAttribute("data-card-size", row.size);
   await card.scrollIntoViewIfNeeded();
   const main = card.locator(selectors.canvas);
+  const drawAs = getCanvasPreset(row.preset)?.drawAs;
+  const renderer = drawAs?.preset ?? row.preset;
+  if (drawAs) {
+    await expect(
+      card.locator("[data-canvas-preset]:not([data-canvas-density])"),
+      "Persisted preset keeps the authored alias, not its renderer",
+    ).toHaveAttribute("data-canvas-preset", row.preset);
+  }
   await expect(main, "Canvas mounted only when ready").toHaveAttribute(
     "data-canvas-preset",
-    row.preset,
+    renderer,
     { timeout: 6_000 },
   );
   const trigger = card.getByRole("button", { name: expand }).first();
@@ -575,7 +715,7 @@ export async function inspectP3Visual(
     await trigger.press("Enter");
     await expect(dialog).toBeVisible();
     root = dialog.locator(selectors.canvas);
-    await expect(root).toHaveAttribute("data-canvas-preset", row.preset);
+    await expect(root).toHaveAttribute("data-canvas-preset", renderer);
   }
   try {
     if (fixture.expectedText)
@@ -602,6 +742,28 @@ export async function inspectP3Visual(
         },
       )
       .toBe(true);
+    if (drawAs) await assertP3AliasMark(root, row.preset);
+    if (["pie", "donut", "ratio-bar"].includes(row.preset)) {
+      const marks = root.locator(
+        row.preset === "ratio-bar"
+          ? ".recharts-bar-rectangle path[d]"
+          : ".recharts-pie-sector path[d]",
+      );
+      await expect
+        .poll(
+          () =>
+            marks.evaluateAll((paths) =>
+              paths.some((path) => {
+                const rect = path.getBoundingClientRect();
+                return rect.width > 1 && rect.height > 1;
+              }),
+            ),
+          {
+            message: "Painted sized chart mark, not a chart or series scaffold",
+          },
+        )
+        .toBe(true);
+    }
     if (["bubble-matrix", "heatmap", "histogram-2d"].includes(row.preset)) {
       const axes = root.locator(
         `[data-canvas-spatial-axes="${row.preset}"] text`,
@@ -669,7 +831,7 @@ export async function inspectP3Visual(
       await expect(card).toHaveAttribute("data-card-size", row.size);
     }
     return {
-      observedPreset: row.preset,
+      observedPreset: renderer,
       profile: row.profile,
       ...measured,
       accessibleDataTable,
