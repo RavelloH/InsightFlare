@@ -382,6 +382,400 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await privateCanvasScenario({ baseURL, browser, page }, "fixed-views");
   });
 
+  test("DAG A1 targeted Event: owner conversion keeps ordinary and system counts distinct", async ({
+    baseURL,
+    browser,
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const slug = "a1-targeted-event";
+    const teamOwner = slug + "-team-owner";
+    const dashboardOwner = slug + "-dashboard-owner";
+    const password = "a1-event-fixture-only";
+    const cardId = "event-scalar";
+    const cardTitle = "Selected event count";
+    const teamPath = "/en/app/" + slug + "-team";
+    await signIn(page, "admin", context.adminPassword);
+    const createOwner = async (username: string, teamSlug: string) => {
+      const result = await apiRequest<User & { team: Team }>(
+        page,
+        "POST",
+        "/api/private/admin/users",
+        {
+          username,
+          email: username + "@example.test",
+          name: username,
+          password,
+          systemRole: "user",
+          teamName: teamSlug,
+          teamSlug,
+        },
+      );
+      expect(result.status, JSON.stringify(result.payload)).toBe(200);
+      return result.payload.data!;
+    };
+    const { team } = await createOwner(teamOwner, slug + "-team");
+    const { id: ownerId } = await createOwner(dashboardOwner, slug + "-owner");
+    const createSite = async (name: string) => {
+      const result = await apiRequest<{ id: string }>(
+        page,
+        "POST",
+        "/api/private/admin/sites",
+        {
+          teamId: team.id,
+          name: "Event " + name,
+          domain: slug + "-" + name.toLowerCase() + ".example.test",
+          publicEnabled: false,
+        },
+      );
+      expect(result.status, JSON.stringify(result.payload)).toBe(200);
+      return result.payload.data!.id;
+    };
+    const a = await createSite("A");
+    const b = await createSite("B");
+    const c = await createSite("C");
+    const hour = 3_600_000;
+    const baseHour = Math.floor(Date.now() / hour);
+    const from = (baseHour - 8) * hour + 15 * 60_000;
+    const to = from + hour;
+    const rolledHour = baseHour - 48;
+    const rolledFrom = rolledHour * hour;
+    const rolledTo = rolledFrom + hour;
+    const records = [
+      {
+        id: "34567890-1234-4234-8234-123456789ae1",
+        title: "A1 ordinary event fixture",
+        targets: ["custom:@purchase"],
+        from,
+        to,
+        original: 2,
+        scoped: 3,
+      },
+      {
+        id: "34567890-1234-4234-8234-123456789ae2",
+        title: "A1 system event fixture",
+        targets: [{ name: "@purchase", system: true }],
+        from,
+        to,
+        original: 1,
+        scoped: 4,
+      },
+      {
+        id: "34567890-1234-4234-8234-123456789ae3",
+        title: "A1 unchanged all events fixture",
+        targets: undefined,
+        from: rolledFrom,
+        to: rolledTo,
+        original: 41,
+        scoped: undefined,
+      },
+    ] as const;
+    const configFor = (record: (typeof records)[number]) => ({
+      version: 2,
+      defaults: { range: { preset: "7d" } },
+      layout: { baseColumns: 6, items: [{ cardId, size: "cube" }] },
+      cards: [
+        {
+          id: cardId,
+          title: cardTitle,
+          queries: [
+            {
+              kind: "explore",
+              id: "event-count",
+              source: { type: "site", siteId: a },
+              context: {
+                filterMode: "inherit",
+                comparison: "never",
+                range: { preset: "custom", from: record.from, to: record.to },
+              },
+              definition: {
+                source: "event",
+                grain: "event",
+                ...(record.targets ? { eventTargets: record.targets } : {}),
+                measures: [
+                  { id: "events", operation: "count", entity: "event" },
+                ],
+              },
+            },
+          ],
+          transforms: [],
+          visualization: {
+            mode: "preset",
+            presetId: "metric",
+            presetVersion: 1,
+            bindings: {
+              value: [{ datasetId: "event-count", fieldId: "events" }],
+            },
+          },
+        },
+      ],
+    });
+    const sitePk = (id: string) =>
+      "(SELECT site_pk FROM site_identities WHERE site_id=" + sqlText(id) + ")";
+    const customId = (id: string) =>
+      "(SELECT id FROM event_names WHERE owner_scope=" +
+      sitePk(id) +
+      " AND name='@purchase')";
+    const event = (
+      site: string,
+      id: string,
+      at: number,
+      source: "browser" | "server" | "internal",
+      system = false,
+      visitId?: string,
+    ) => {
+      const props = system
+        ? JSON.stringify({ orderId: id, amountMinor: 125, currency: "USD" })
+        : "{}";
+      return (
+        "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,properties_json,node_count,payload_bytes) VALUES (" +
+        [
+          sitePk(site),
+          sqlText(id),
+          system ? -1 : customId(site),
+          at,
+          at,
+          sqlText(source),
+          visitId ? sqlText(visitId) : "NULL",
+          sqlText(props),
+          system ? 4 : 1,
+          Buffer.byteLength(props),
+        ].join(",") +
+        ");"
+      );
+    };
+    const linkedVisit = slug + "-linked-before-window";
+    const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
+      sql: [
+        "INSERT OR IGNORE INTO site_identities(site_id) VALUES " +
+          [a, b, c].map((id) => "(" + sqlText(id) + ")").join(",") +
+          ";",
+        "INSERT INTO event_names(site_pk,name) VALUES " +
+          [a, b, c].map((id) => "(" + sitePk(id) + ",'@purchase')").join(",") +
+          ";",
+        "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) VALUES (" +
+          [
+            sitePk(a),
+            sqlText(a),
+            sqlText(linkedVisit),
+            sqlText("fixture-session"),
+            sqlText("fixture-visitor"),
+            sqlText("/earlier"),
+            from - 5000,
+            from - 1000,
+            "'complete'",
+            "'fixture.example.test'",
+          ].join(",") +
+          ");",
+        event(a, "same-local", from, "browser", false, linkedVisit),
+        event(a, "ordinary-a", from + 1, "server"),
+        event(b, "same-local", from + 2, "server"),
+        event(a, "system-a", from + 3, "internal", true),
+        event(b, "system-b1", from + 4, "server", true),
+        event(b, "system-b2", from + 5, "server", true),
+        event(b, "system-b3", from + 6, "internal", true),
+        event(c, "ordinary-excluded", from + 1, "server"),
+        event(c, "system-excluded", from + 1, "internal", true),
+        event(a, "ordinary-too-early", from - 1, "server"),
+        event(a, "ordinary-at-exclusive", to, "server"),
+        event(b, "system-at-exclusive", to, "internal", true),
+        // An old complete hourly total deliberately has no retained raw rows.
+        "INSERT INTO event_hourly_aggregation_state(site_pk,aggregated_until_hour) VALUES (" +
+          sitePk(a) +
+          "," +
+          rolledHour +
+          ");",
+        "INSERT INTO event_hourly_rollups(site_pk,event_name_id,hour_bucket,event_count,count_complete,input_cutoff_ms) VALUES (" +
+          [sitePk(a), customId(a), rolledHour, 41, 1, rolledTo].join(",") +
+          ");",
+        ...records.map(
+          (record) =>
+            "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(" +
+            [
+              sqlText(record.id),
+              sqlText(ownerId),
+              sqlText(team.id),
+              "'private'",
+              sqlText(record.title),
+              sqlText(JSON.stringify(configFor(record))),
+              2,
+              1,
+            ].join(",") +
+            ");",
+        ),
+      ].join("\n"),
+    });
+    expect(seed.status, JSON.stringify(seed.payload)).toBe(200);
+    const manager = await browser.newContext({ baseURL });
+    try {
+      const memberPage = await manager.newPage();
+      await signIn(memberPage, teamOwner, password);
+      const membership = await apiRequest<Member>(
+        memberPage,
+        "POST",
+        "/api/private/admin/members",
+        {
+          teamId: team.id,
+          identifier: dashboardOwner,
+          role: "member",
+          siteIds: [a, b],
+        },
+      );
+      expect(membership.status, JSON.stringify(membership.payload)).toBe(200);
+      expect(membership.payload.data).toMatchObject({
+        userId: ownerId,
+        siteIds: [a, b],
+      });
+      await signIn(page, dashboardOwner, password);
+      for (const record of records) {
+        const dashboardPath = teamPath + "/dashboards/" + record.id;
+        const detailPath = "/api/private/dashboards/" + record.id;
+        const getDetail = (version: 2 | 3) =>
+          apiRequest<{ dashboard: { config: ReturnType<typeof configFor> } }>(
+            page,
+            "GET",
+            detailPath + "?configVersion=" + version,
+          );
+        const verify = async (version: 2 | 3, value: number) => {
+          await expect(
+            page.getByRole("heading", { name: cardTitle, exact: true }),
+          ).toBeVisible();
+          await expect(page.locator("[data-canvas-scalar-display]")).toHaveText(
+            String(value),
+          );
+          const result = await apiRequest<{ data: unknown }>(
+            page,
+            "GET",
+            detailPath +
+              "?configVersion=" +
+              version +
+              "&view=data&cardId=" +
+              cardId,
+          );
+          expect(result.status).toBe(200);
+          expect(result.payload.data).toMatchObject({
+            status: "ok",
+            queriesExecuted: 1,
+            queryLimit: 8,
+            referenceDatasets: [],
+            datasets: [
+              {
+                id: "event-count",
+                rows: [{ values: { events: { kind: "value", value } } }],
+                totals: { events: { kind: "value", value } },
+                metadata: {
+                  factSource: "event",
+                  grain: "event",
+                  precision: "exact",
+                  provenance: record.targets ? "raw" : "rollup",
+                  completeness: "complete",
+                  window: { fromMs: record.from, toMs: record.to },
+                },
+              },
+            ],
+          });
+        };
+
+        await page.goto(dashboardPath, { waitUntil: "domcontentloaded" });
+        const original = await getDetail(2);
+        expect(original.status).toBe(200);
+        expect(original.payload.dashboard).toMatchObject({
+          configVersion: 2,
+          storedConfigVersion: 2,
+          revision: 1,
+          config: {
+            version: 2,
+            cards: [
+              { id: cardId, queries: configFor(record).cards[0]!.queries },
+            ],
+          },
+        });
+        await verify(2, record.original);
+        const switchSource = page.getByRole("button", {
+          name: "Switch to multi-site sources",
+          exact: true,
+        });
+        if (record.scoped === undefined) {
+          await expect(switchSource).toHaveCount(0);
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await verify(2, record.original);
+          expect((await getDetail(2)).payload.dashboard).toEqual(
+            original.payload.dashboard,
+          );
+          continue;
+        }
+
+        await switchSource.click();
+        const picker = page.getByRole("dialog", {
+          name: "Switch to multi-site sources",
+        });
+        await picker
+          .getByRole("combobox", { name: "Source", exact: true })
+          .click();
+        await page
+          .getByRole("option", {
+            name: "Whole team (accessible sites)",
+            exact: true,
+          })
+          .click();
+        await picker
+          .getByRole("button", { name: "Review source", exact: true })
+          .click();
+        const saved = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            response.request().method() === "PATCH" &&
+            url.pathname === detailPath &&
+            url.searchParams.get("configVersion") === "3" &&
+            url.searchParams.get("view") === "convert-source"
+          );
+        });
+        await picker
+          .getByRole("button", { name: "Confirm conversion", exact: true })
+          .click();
+        const conversion = await saved;
+        expect(conversion.status()).toBe(200);
+        const scope = { type: "team", teamId: team.id };
+        expect(conversion.request().postDataJSON()).toEqual({
+          expectedRevision: 1,
+          source: scope,
+        });
+        await expect(page).toHaveURL(
+          (url) =>
+            url.pathname === dashboardPath &&
+            url.searchParams.get("configVersion") === "3",
+        );
+        await verify(3, record.scoped);
+        const converted = await getDetail(3);
+        expect(converted.status).toBe(200);
+        const config = original.payload.dashboard!.config;
+        expect(converted.payload.dashboard).toMatchObject({
+          configVersion: 3,
+          storedConfigVersion: 3,
+          revision: 2,
+          config: {
+            ...config,
+            version: 3,
+            cards: config.cards.map((card) => ({
+              ...card,
+              queries: card.queries.map((query) => ({
+                ...query,
+                source: scope,
+              })),
+            })),
+          },
+        });
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await verify(3, record.scoped);
+        expect((await getDetail(3)).payload.dashboard).toEqual(
+          converted.payload.dashboard,
+        );
+      }
+    } finally {
+      await manager.close();
+    }
+  });
+
   test("DAG DST private Visit hourly preview: repeated local hour and exclusive bound", async ({
     baseURL,
     browser,
