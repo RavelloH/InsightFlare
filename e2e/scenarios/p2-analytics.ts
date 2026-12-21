@@ -818,6 +818,20 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     baseURL,
     page,
   }) => {
+    await scopedHistogramScenario({ baseURL, page }, false);
+  });
+
+  test("DAG A2 Page-qualified histogram through scoped REST and MCP", async ({
+    baseURL,
+    page,
+  }) => {
+    await scopedHistogramScenario({ baseURL, page }, true);
+  });
+
+  async function scopedHistogramScenario(
+    { baseURL, page }: { baseURL: string | undefined; page: Page },
+    qualified: boolean,
+  ) {
     test.setTimeout(180_000);
     if (
       !baseURL ||
@@ -825,8 +839,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     )
       throw new Error("This histogram fixture needs a local Worker.");
 
-    const username = "dag-observed-facts-owner";
-    const password = "dag-observed-facts-local-only";
+    const slug = qualified ? "dag-page-qualified-facts" : "dag-observed-facts";
+    const username = slug + "-owner";
+    const password = slug + "-local-only";
     await signIn(page, "admin", context.adminPassword);
     const owner = await apiRequest<User & { team: Team }>(
       page,
@@ -839,7 +854,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         password,
         systemRole: "user",
         teamName: "DAG observed facts",
-        teamSlug: "dag-observed-facts",
+        teamSlug: slug,
       },
     );
     expect(owner.status).toBe(200);
@@ -852,7 +867,10 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         {
           teamId,
           name: "Observed facts " + label,
-          domain: "dag-observed-" + label + ".example.test",
+          domain:
+            (qualified ? "dag-qualified-" : "dag-observed-") +
+            label +
+            ".example.test",
           publicEnabled: false,
         },
       );
@@ -898,6 +916,16 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       [a, "before", start - 1, "dag-private-fixture-before", sameVisitor],
       [c, "denied", start, sameSession, sameVisitor],
     ] as const;
+    const qualifiedPath = "/dag-private-qualified-path";
+    const matching = new Set<string>([
+      "a-one",
+      "a-two",
+      "a-no-session",
+      "b-one",
+      "exclusive",
+      "before",
+      "denied",
+    ]);
     const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
       sql: [
         "INSERT OR IGNORE INTO site_identities(site_id) VALUES " +
@@ -914,7 +942,13 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
               sqlText("dag-private-fixture-" + visit),
               sqlText(session),
               sqlText(visitor),
-              "'/dag-observed-fixture'",
+              sqlText(
+                !qualified
+                  ? "/dag-observed-fixture"
+                  : matching.has(visit)
+                    ? qualifiedPath
+                    : qualifiedPath.toUpperCase(),
+              ),
               timestamp,
               timestamp,
               "'complete'",
@@ -999,23 +1033,49 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       to: new Date(end).toISOString(),
       timeZone: "UTC",
     };
+    const pageObservations = {
+      field: "page.path",
+      operator: "eq",
+      value: " " + qualifiedPath + " ",
+    };
+    const qualifierDiscovery = {
+      field: "page.path",
+      operator: "eq",
+      normalization: "trim",
+      comparison: "case-sensitive",
+      stage: "before-entity-grouping",
+      candidateBudget: "all-report-pages",
+    };
+    const observationScope = qualified
+      ? { observationScope: "matching-report-pages" }
+      : {};
     const expectations = [
       {
         id: "session.observed_views_histogram",
         grain: "session",
-        measured: {
-          observedSessionCount: 5,
-          buckets: { one: 3, two: 1, threeToFive: 1, sixPlus: 0 },
-        },
+        measured: qualified
+          ? {
+              observedSessionCount: 2,
+              buckets: { one: 1, two: 1, threeToFive: 0, sixPlus: 0 },
+            }
+          : {
+              observedSessionCount: 5,
+              buckets: { one: 3, two: 1, threeToFive: 1, sixPlus: 0 },
+            },
         empty: { observedSessionCount: 0, reason: "no_observed_sessions" },
       },
       {
         id: "visitor.observed_sessions_histogram",
         grain: "visitor",
-        measured: {
-          observedVisitorCount: 3,
-          buckets: { zero: 1, one: 0, two: 1, threePlus: 1 },
-        },
+        measured: qualified
+          ? {
+              observedVisitorCount: 3,
+              buckets: { zero: 1, one: 2, two: 0, threePlus: 0 },
+            }
+          : {
+              observedVisitorCount: 3,
+              buckets: { zero: 1, one: 0, two: 1, threePlus: 1 },
+            },
         empty: { observedVisitorCount: 0, reason: "no_observed_visitors" },
       },
     ] as const;
@@ -1026,6 +1086,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       evidence: "report-only",
       outsideReport: "unknown",
       additiveAcrossTime: false,
+      ...(qualified ? { pageObservations: qualifierDiscovery } : {}),
     }));
     const expectedCapabilities = expect.arrayContaining(
       capability.map((fields) => expect.objectContaining(fields)),
@@ -1045,7 +1106,11 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     ).toMatchObject({ items: expectedCapabilities });
 
     for (const { id, grain, measured, empty } of expectations) {
-      const query = { capability: id, timeRange };
+      const query = {
+        capability: id,
+        timeRange,
+        ...(qualified ? { pageObservations } : {}),
+      };
       for (const mode of ["validate", "explain", "execute"] as const) {
         const request = { mode, subject, query };
         const response = await rest(request);
@@ -1053,7 +1118,13 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         expect(response.payload.data).toMatchObject({
           mode,
           subjectType: "sites",
-          capability: { id, grain, shape: "histogram" },
+          ...observationScope,
+          capability: {
+            id,
+            grain,
+            shape: "histogram",
+            ...(qualified ? { pageObservations: qualifierDiscovery } : {}),
+          },
           ...(mode === "validate"
             ? { valid: true }
             : mode === "explain"
@@ -1061,7 +1132,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
               : { status: "observed", ...measured }),
         });
         expect(JSON.stringify(response.payload.data)).not.toMatch(
-          /dag-private-fixture|site_pk|session_id|visitor_id|candidate_pages/,
+          /dag-private-fixture|dag-private-qualified-path|site_pk|session_id|visitor_id|candidate_pages/i,
         );
         const mcp = await protocol("query_scoped_explore", { request });
         expect(mcp?.isError).not.toBe(true);
@@ -1072,17 +1143,27 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         subject,
         query: {
           ...query,
-          timeRange: {
-            ...timeRange,
-            from: new Date(end + 1).toISOString(),
-            to: new Date(end + 1001).toISOString(),
-          },
+          ...(qualified
+            ? {
+                pageObservations: {
+                  ...pageObservations,
+                  value: "/dag-no-matching-page",
+                },
+              }
+            : {
+                timeRange: {
+                  ...timeRange,
+                  from: new Date(end + 1).toISOString(),
+                  to: new Date(end + 1001).toISOString(),
+                },
+              }),
         },
       };
       const emptyResult = await rest(noData);
       expect(emptyResult.status).toBe(200);
       expect(emptyResult.payload.data).toMatchObject({
         status: "empty",
+        ...observationScope,
         buckets: null,
         ...empty,
       });
@@ -1110,8 +1191,16 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         code: "unavailable",
       });
       expect(JSON.stringify(deniedMcp)).not.toContain(c);
+      if (qualified) {
+        expect(JSON.stringify(deniedRest.payload)).not.toContain(c);
+        expect(JSON.stringify(deniedRest.payload)).not.toContain(qualifiedPath);
+        expect(JSON.stringify(deniedMcp)).not.toContain(qualifiedPath);
+        expect(JSON.stringify(emptyResult.payload)).not.toContain(
+          "/dag-no-matching-page",
+        );
+      }
     }
-  });
+  }
 
   test("DAG A1 targeted Event: owner conversion keeps ordinary and system counts distinct", async ({
     baseURL,
