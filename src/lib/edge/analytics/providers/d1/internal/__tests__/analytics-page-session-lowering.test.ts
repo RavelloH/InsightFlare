@@ -5804,7 +5804,7 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
           selectedScope.subject,
           time,
         );
-        expect(partitioned.facts).toEqual(expect.arrayContaining(match));
+        expect(partitioned.facts).toEqual(expect.arrayContaining([...match]));
         expect(partitioned.facts).toHaveLength(match.length);
         expect(factSql(f.trace).length - beforeReads).toBe(reads);
       }

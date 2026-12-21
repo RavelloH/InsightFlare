@@ -150,6 +150,18 @@ function asPredicate(expression: AnyExpression, path: string): Predicate {
   return expression as Predicate;
 }
 
+function isNonNullableIntegerExpression(
+  expression: AnyExpression,
+): expression is SqlExpression<
+  unknown,
+  ExpressionResultType<"integer", false>
+> {
+  return (
+    expression.resultType.affinity === "integer" &&
+    !expression.resultType.nullable
+  );
+}
+
 function logicalSlot(
   slots: ReadonlyMap<SlotId, LogicalSlot>,
   id: SlotId,
@@ -1959,8 +1971,7 @@ export class AnalyticsLogicalToDbLowerer {
           clock.type.kind !== "scalar" ||
           clock.type.scalar !== "datetime" ||
           clock.nullable ||
-          clock.expression.resultType.affinity !== "integer" ||
-          clock.expression.resultType.nullable
+          !isNonNullableIntegerExpression(clock.expression)
         )
           reject(
             path,

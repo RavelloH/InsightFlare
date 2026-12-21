@@ -33,6 +33,7 @@ import {
   LogicalPlanBuilder,
   lowerFilterDocumentToScope,
 } from "@/lib/edge/analytics/engine";
+import type { LogicalExpressionHandle } from "@/lib/edge/analytics/engine/logical/builder";
 import type {
   RelationId,
   SlotId,
@@ -995,29 +996,25 @@ function lowerObservedPageEntityShard(
     ...(expanded ? { includeOccurrenceTime: true } : {}),
   });
   const bounded = builder.limit(pages, remainingPages + 1);
-  const phase = expanded
-    ? {
-        beforeReport: builder.compare(
-          "lt",
-          builder.slot(bounded, "time"),
-          builder.literal(new Date(time.candidate.startMs).toISOString(), {
-            kind: "scalar",
-            scalar: "datetime",
-          }),
-        ),
-        afterReport: builder.compare(
-          "gte",
-          builder.slot(bounded, "time"),
-          builder.literal(
-            new Date(time.candidate.endExclusiveMs).toISOString(),
-            {
-              kind: "scalar",
-              scalar: "datetime",
-            },
-          ),
-        ),
-      }
-    : {};
+  const phase: Record<string, LogicalExpressionHandle> = {};
+  if (expanded) {
+    phase.beforeReport = builder.compare(
+      "lt",
+      builder.slot(bounded, "time"),
+      builder.literal(new Date(time.candidate.startMs).toISOString(), {
+        kind: "scalar",
+        scalar: "datetime",
+      }),
+    );
+    phase.afterReport = builder.compare(
+      "gte",
+      builder.slot(bounded, "time"),
+      builder.literal(new Date(time.candidate.endExclusiveMs).toISOString(), {
+        kind: "scalar",
+        scalar: "datetime",
+      }),
+    );
+  }
   // Qualify on individual bounded Pages, before their rows are combined.
   // A second grouping key keeps rejected evidence in a separate partition:
   // all partitions are charged, but only the true partition feeds any band.
