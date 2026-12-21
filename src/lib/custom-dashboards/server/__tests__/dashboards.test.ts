@@ -947,13 +947,16 @@ describe("dashboard resource API", () => {
       const switchRevision = database.prepare(
         "UPDATE dashboards SET revision=? WHERE id=?",
       );
-      const raceDb = (onUpdate: () => void) => ({
-        ...DB,
-        prepare(sql: string) {
-          if (/^UPDATE\b/i.test(sql)) onUpdate();
-          return DB.prepare(sql);
-        },
-      });
+      const raceDb = (onUpdate: () => void) =>
+        new Proxy(DB, {
+          get(target, key, receiver) {
+            if (key !== "prepare") return Reflect.get(target, key, receiver);
+            return (sql: string) => {
+              if (/^UPDATE\b/i.test(sql)) onUpdate();
+              return target.prepare(sql);
+            };
+          },
+        });
       const racedRevision = await save(
         { expectedRevision: 2, source: { type: "team", teamId: "team-a" } },
         {
