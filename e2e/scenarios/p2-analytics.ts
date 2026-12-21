@@ -653,7 +653,11 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           .click();
         const converted = await saved;
         expect(converted.status()).toBe(200);
-        expect(await converted.json()).toEqual({ revision: 2 });
+        expect(await converted.json()).toEqual({
+          revision: 2,
+          requestId: expect.any(String),
+          timestamp: expect.any(String),
+        });
         const canvas = page.locator("[data-private-scoped-canvas]");
         await expect(canvas.locator("[data-canvas-scalar-display]")).toHaveText(
           "3",
@@ -685,7 +689,11 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           .click();
         const updated = await savedSource;
         expect(updated.status()).toBe(200);
-        expect(await updated.json()).toEqual({ revision: 3 });
+        expect(await updated.json()).toEqual({
+          revision: 3,
+          requestId: expect.any(String),
+          timestamp: expect.any(String),
+        });
         expect(scopedRequests.filter((r) => r.method === "PATCH")).toEqual([
           { method: "PATCH", view: "convert-source", version: "3" },
           { method: "PATCH", view: "source", version: "3" },
