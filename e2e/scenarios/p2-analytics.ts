@@ -1,7 +1,7 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
 
 import { buildGoalSeed } from "../../scripts/e2e/seed-goal";
-import { apiRequest } from "../support/api";
+import { apiRequest, apiV1Request } from "../support/api";
 import { signIn } from "../support/browser";
 import type { E2eContext, Member, Team, User } from "../support/flow-context";
 
@@ -380,6 +380,436 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     page,
   }) => {
     await privateCanvasScenario({ baseURL, browser, page }, "fixed-views");
+  });
+
+  test("DAG A1 scoped REST and raw MCP share exact local Worker results", async ({
+    baseURL,
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    if (
+      !baseURL ||
+      !["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseURL).hostname)
+    )
+      throw new Error("The scoped protocol fixture needs a local Worker.");
+
+    const username = "dag-scope-protocol-owner";
+    const password = "dag-local-protocol-fixture-only";
+    const slug = "dag-scope-protocol-team";
+    await signIn(page, "admin", context.adminPassword);
+    const newOwner = await apiRequest<User & { team: Team }>(
+      page,
+      "POST",
+      "/api/private/admin/users",
+      {
+        username,
+        email: username + "@example.test",
+        name: username,
+        password,
+        systemRole: "user",
+        teamName: slug,
+        teamSlug: slug,
+      },
+    );
+    expect(newOwner.status).toBe(200);
+    const team = newOwner.payload.data!.team;
+    const createSite = async (label: string) => {
+      const created = await apiRequest<{ id: string }>(
+        page,
+        "POST",
+        "/api/private/admin/sites",
+        {
+          teamId: team.id,
+          name: "Scoped fixture " + label,
+          domain: "dag-scoped-" + label + ".example.test",
+          publicEnabled: false,
+        },
+      );
+      expect(created.status).toBe(200);
+      return created.payload.data!.id;
+    };
+    const a = await createSite("a");
+    const b = await createSite("b");
+    const c = await createSite("excluded");
+
+    const fold = Date.parse("2026-11-01T05:00:00Z");
+    const hour = 3_600_000;
+    const to = fold + 4 * hour;
+    const sitePk = (id: string) =>
+      "(SELECT site_pk FROM site_identities WHERE site_id=" + sqlText(id) + ")";
+    const visit = (
+      site: string,
+      id: string,
+      timestamp: number,
+      session: string,
+      visitor: string,
+    ) =>
+      "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) VALUES (" +
+      [
+        sitePk(site),
+        sqlText(site),
+        sqlText(id),
+        sqlText(session),
+        sqlText(visitor),
+        "'/dag-protocol-fixture'",
+        timestamp,
+        timestamp,
+        "'complete'",
+        "'fixture.example.test'",
+      ].join(",") +
+      ");";
+    const event = (
+      site: string,
+      id: string,
+      timestamp: number,
+      source: "browser" | "server" | "internal",
+      system = false,
+      linked?: string,
+    ) => {
+      const properties = system
+        ? JSON.stringify({ orderId: id, amountMinor: 125, currency: "USD" })
+        : "{}";
+      const target = system
+        ? -1
+        : "(SELECT id FROM event_names WHERE owner_scope=" +
+          sitePk(site) +
+          " AND name='@purchase')";
+      return (
+        "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,properties_json,node_count,payload_bytes) VALUES (" +
+        [
+          sitePk(site),
+          sqlText(id),
+          target,
+          timestamp,
+          timestamp,
+          sqlText(source),
+          linked ? sqlText(linked) : "NULL",
+          sqlText(properties),
+          system ? 4 : 1,
+          Buffer.byteLength(properties),
+        ].join(",") +
+        ");"
+      );
+    };
+    const linked = "dag-protocol-linked-before-window";
+    const seeded = await context.e2eControlRequest(page, "POST", "d1/execute", {
+      sql: [
+        "INSERT OR IGNORE INTO site_identities(site_id) VALUES " +
+          [a, b, c].map((id) => "(" + sqlText(id) + ")").join(",") +
+          ";",
+        "INSERT OR IGNORE INTO event_names(id,site_pk,name) VALUES(-1,NULL,'@purchase');",
+        "INSERT INTO event_names(site_pk,name) VALUES " +
+          [a, b, c].map((id) => "(" + sitePk(id) + ",'@purchase')").join(",") +
+          ";",
+        visit(a, linked, fold - 1, "before", "before"),
+        visit(a, "dag-protocol-a-first", fold, "same", "same"),
+        visit(a, "dag-protocol-a-second", fold + hour + 1, "same", "same"),
+        visit(
+          a,
+          "dag-protocol-a-after-gap",
+          fold + 3 * hour,
+          "a-second",
+          "a-second",
+        ),
+        visit(b, "dag-protocol-b-second", fold + hour, "same", "same"),
+        visit(b, "dag-protocol-b-after-gap", to - 1, "same", "b-second"),
+        visit(
+          c,
+          "dag-protocol-forbidden-gap",
+          fold + 2 * hour,
+          "private",
+          "private",
+        ),
+        visit(a, "dag-protocol-end-exclusive", to, "excluded", "excluded"),
+        event(a, "same-event-id", fold, "browser", false, linked),
+        event(a, "dag-ordinary-a", fold + 2, "server"),
+        event(b, "same-event-id", fold + hour, "server"),
+        event(b, "dag-ordinary-b", fold + 3 * hour, "internal"),
+        event(c, "dag-forbidden-ordinary", fold + 2 * hour, "server"),
+        event(a, "dag-exclusive-ordinary", to, "server"),
+        event(a, "dag-system-a", fold + 5, "internal", true),
+        event(b, "dag-system-b-first", fold + 6, "server", true),
+        event(b, "dag-system-b-second", fold + hour + 3, "internal", true),
+        "INSERT INTO event_hourly_aggregation_state(site_pk,aggregated_until_hour) VALUES (" +
+          sitePk(a) +
+          "," +
+          fold / hour +
+          ") ON CONFLICT(site_pk) DO UPDATE SET aggregated_until_hour=excluded.aggregated_until_hour;",
+        "INSERT INTO event_hourly_rollups(site_pk,event_name_id,hour_bucket,event_count,count_complete,input_cutoff_ms) SELECT " +
+          sitePk(a) +
+          ",id," +
+          fold / hour +
+          ",41,1," +
+          (fold + hour) +
+          " FROM event_names WHERE owner_scope=" +
+          sitePk(a) +
+          " AND name='@purchase';",
+      ].join("\n"),
+    });
+    expect(seeded.status).toBe(200);
+
+    // The key is created through the product's ordinary fixture admin UI API.
+    // Requests below intentionally omit cookies; only analytics:read for A/B.
+    await signIn(page, username, password);
+    const issued = await apiRequest<{
+      key: { scopes: string[]; siteIds: string[] };
+      secret: string;
+    }>(page, "POST", "/api/private/admin/api-keys", {
+      teamId: team.id,
+      name: "DAG scoped read fixture",
+      expiresInDays: 30,
+      scopes: ["analytics:read"],
+      siteIds: [a, b],
+    });
+    expect(issued.status).toBe(200);
+    const issuedKey = issued.payload.data!;
+    expect(issuedKey.key.scopes).toEqual(["analytics:read"]);
+    expect([...issuedKey.key.siteIds].sort()).toEqual([a, b].sort());
+    const key = issuedKey.secret;
+    if (!key || !key.startsWith("ifk_live_"))
+      throw new Error("Missing fixture key");
+
+    const endpoint = "/api/v1/team/analytics/explore";
+    const rest = (body: Record<string, unknown>) =>
+      apiV1Request<unknown>(page, "POST", endpoint, key, body);
+    const protocol = async (name: string, args: Record<string, unknown>) => {
+      const reply = await page.evaluate(
+        async ({ name, args, token }) => {
+          const response = await fetch("/mcp", {
+            method: "POST",
+            credentials: "omit",
+            headers: {
+              authorization: "Bearer " + token,
+              accept: "application/json, text/event-stream",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 17,
+              method: "tools/call",
+              params: { name, arguments: args },
+            }),
+          });
+          return { status: response.status, text: await response.text() };
+        },
+        { name, args, token: key },
+      );
+      expect(reply.status).toBe(200);
+      const record = reply.text.trimStart().startsWith("{")
+        ? reply.text
+        : reply.text
+            .split(/\r?\n/)
+            .find((line) => line.startsWith("data: "))
+            ?.slice(6);
+      if (!record) throw new Error("Missing JSON-RPC result");
+      return JSON.parse(record) as {
+        id: number;
+        error?: unknown;
+        result?: {
+          isError?: boolean;
+          structuredContent?: unknown;
+          content?: { text?: string }[];
+        };
+      };
+    };
+    const mcp = async (name: string, args: Record<string, unknown>) => {
+      const reply = await protocol(name, args);
+      expect(reply.id).toBe(17);
+      expect(reply.error).toBeUndefined();
+      expect(reply.result?.isError).not.toBe(true);
+      expect(reply.result?.structuredContent).toBeDefined();
+      return reply.result!.structuredContent;
+    };
+    const subject = { type: "sites", siteIds: [b, a] };
+    const timeRange = {
+      kind: "absolute",
+      from: new Date(fold).toISOString(),
+      to: new Date(to).toISOString(),
+      timeZone: "America/New_York",
+    };
+    const { kind: _kind, ...effectiveRange } = timeRange;
+    const discover = await rest({ mode: "discover", subject });
+    expect(discover.status).toBe(200);
+    const available = [
+      "visit.views",
+      "visit.sessions",
+      "visit.site_local_visitors",
+      "event.count",
+      "visit.views_by_site",
+      "visit.views_by_hour",
+      "event.count_by_site",
+    ];
+    expect(discover.payload.data).toMatchObject({
+      mode: "discover",
+      subjectType: "sites",
+      capabilities: available.map((id) => ({ id })),
+    });
+    expect(
+      await mcp("discover", { type: "capability", scopedExplore: { subject } }),
+    ).toMatchObject({
+      items: available.map((id) => ({ id })),
+    });
+    const check = async (
+      query: Record<string, unknown>,
+      expected: Record<string, unknown>,
+      selected: { type: string; siteIds?: readonly string[] } = subject,
+    ) => {
+      for (const mode of ["validate", "explain", "execute"] as const) {
+        const request = {
+          mode,
+          subject: selected,
+          query: { ...query, timeRange },
+        };
+        const answer = await rest(request);
+        expect(answer.status).toBe(200);
+        expect(answer.payload.data).toMatchObject({
+          mode,
+          subjectType: selected.type,
+          timeRange: effectiveRange,
+          capability: {
+            id: query.capability,
+            provenance: "raw",
+            precision: "exact",
+            comparison: false,
+          },
+        });
+        expect(answer.payload.data).toMatchObject(
+          mode === "validate"
+            ? { valid: true }
+            : mode === "explain"
+              ? { plannedFactStatements: 2, checksFactVolumeAtExecution: true }
+              : expected,
+        );
+        expect(await mcp("query_scoped_explore", { request })).toEqual({
+          data: answer.payload.data,
+        });
+      }
+    };
+    await check({ capability: "visit.views" }, { value: 5 });
+    await check({ capability: "visit.sessions" }, { value: 3 });
+    await check(
+      { capability: "visit.site_local_visitors" },
+      {
+        value: 4,
+        capability: {
+          id: "visit.site_local_visitors",
+          additiveAcrossTime: false,
+        },
+      },
+      { type: "team" },
+    );
+    await check(
+      { capability: "visit.views_by_site" },
+      {
+        rows: [
+          { siteId: a, views: 3 },
+          { siteId: b, views: 2 },
+        ],
+      },
+    );
+    await check(
+      { capability: "event.count", eventKey: "custom:@purchase" },
+      {
+        eventKey: "custom:@purchase",
+        value: 4,
+      },
+    );
+    await check(
+      { capability: "event.count", eventKey: "system:@purchase" },
+      {
+        eventKey: "system:@purchase",
+        value: 3,
+      },
+    );
+    await check(
+      { capability: "event.count_by_site", eventKey: "custom:@purchase" },
+      {
+        eventKey: "custom:@purchase",
+        rows: [a, b].sort().map((siteId) => ({ siteId, events: 2 })),
+      },
+    );
+    await check(
+      { capability: "event.count_by_site", eventKey: "system:@purchase" },
+      {
+        eventKey: "system:@purchase",
+        rows: [
+          { siteId: b, events: 2 },
+          { siteId: a, events: 1 },
+        ],
+      },
+    );
+    await check(
+      { capability: "visit.views_by_hour" },
+      {
+        possibleBuckets: 4,
+        rows: [
+          {
+            bucketStart: "2026-11-01T05:00:00.000Z",
+            bucketEndExclusive: "2026-11-01T06:00:00.000Z",
+            utcOffsetSeconds: -14400,
+            views: 1,
+          },
+          {
+            bucketStart: "2026-11-01T06:00:00.000Z",
+            bucketEndExclusive: "2026-11-01T07:00:00.000Z",
+            utcOffsetSeconds: -18000,
+            views: 2,
+          },
+          {
+            bucketStart: "2026-11-01T08:00:00.000Z",
+            bucketEndExclusive: "2026-11-01T09:00:00.000Z",
+            utcOffsetSeconds: -18000,
+            views: 2,
+          },
+        ],
+      },
+    );
+
+    const denied = {
+      mode: "execute",
+      subject: { type: "sites", siteIds: [a, c] },
+      query: {
+        capability: "event.count_by_site",
+        eventKey: "custom:@purchase",
+        timeRange,
+      },
+    };
+    const deniedRest = await rest(denied);
+    expect(deniedRest.status).toBe(404);
+    expect(deniedRest.payload).toMatchObject({
+      error: { code: "resource_not_found" },
+    });
+    const deniedMcp = await protocol("query_scoped_explore", {
+      request: denied,
+    });
+    expect(deniedMcp.result?.isError).toBe(true);
+    expect(
+      JSON.parse(deniedMcp.result?.content?.[0]?.text ?? "{}"),
+    ).toMatchObject({ code: "unavailable" });
+    expect(deniedMcp.result?.structuredContent).toBeUndefined();
+    expect(JSON.stringify([deniedRest.payload, deniedMcp])).not.toContain(c);
+
+    // The already-shipped one-site path still honors its all-Event rollup.
+    const old = await apiV1Request<unknown>(
+      page,
+      "POST",
+      "/api/v1/sites/" + encodeURIComponent(a) + "/analytics/explore",
+      key,
+      {
+        source: "event",
+        grain: "event",
+        dimensions: [],
+        measures: [{ id: "n", operation: "count", entity: "event" }],
+        timeRange: { ...timeRange, to: new Date(fold + hour).toISOString() },
+      },
+    );
+    expect(old.status).toBe(200);
+    expect(old.payload).toMatchObject({
+      data: { rows: [{ measures: { n: 41 } }] },
+      meta: { source: "rollup" },
+    });
+    // Large site, statement and fact limits remain independently covered by
+    // the real SQLite protocol tests, not expensive duplicated browser data.
   });
 
   test("DAG A1 targeted Event: owner conversion keeps ordinary and system counts distinct", async ({
