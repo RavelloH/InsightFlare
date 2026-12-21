@@ -167,6 +167,7 @@ export function shortDateTime(
   locale: Locale,
   value: DateValue,
   timeZone?: string,
+  options: Pick<Intl.DateTimeFormatOptions, "timeZoneName"> = {},
 ): string {
   return formatDate(
     locale,
@@ -176,6 +177,7 @@ export function shortDateTime(
       day: "numeric",
       hour: "2-digit",
       minute: "2-digit",
+      ...options,
     },
     timeZone,
   );

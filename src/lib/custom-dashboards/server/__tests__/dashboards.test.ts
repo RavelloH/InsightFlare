@@ -19,6 +19,7 @@ import {
 import {
   dashboardConfigV2Schema,
   migrateDashboardConfigV1,
+  PRIVATE_HOURLY_VISIT_MAX_POINTS,
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
   privateScopedDashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -1591,6 +1592,201 @@ describe("dashboard resource API", () => {
     expect(JSON.stringify(after.rows)).not.toMatch(
       /Same name|Renamed project|site-b1/,
     );
+  });
+
+  it("converts a direct hourly Visits bar, preserves folds and gaps, and rejects over-budget or clipped ranges before fact reads", async () => {
+    const { database, env } = fixture();
+    database.exec(`INSERT INTO site_identities(site_id) SELECT id FROM sites;
+      UPDATE team_members SET site_ids_json='["site-a1","site-a2"]'
+      WHERE team_id='team-a' AND user_id='member'`);
+    const first = Date.parse("2026-11-01T05:00:00Z");
+    const hourMs = 3_600_000;
+    const end = first + 4 * hourMs;
+    const addVisit = database.prepare(
+      "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) SELECT site_pk,site_id,?1,'s','v','/hourly',?2,?2,'complete','fixture.test' FROM site_identities WHERE site_id=?3",
+    );
+    addVisit.run("first-fold", first + hourMs / 2, "site-a1");
+    addVisit.run("second-fold", first + 1.5 * hourMs, "site-a2");
+    addVisit.run("after-missing-hour", first + 3.5 * hourMs, "site-a2");
+    addVisit.run("foreign", first + hourMs, "site-b1");
+    addVisit.run("exclusive", end, "site-a1");
+    const id = "12345678-1234-4123-8123-123456789ae6";
+    const cardId = "hourly-visit-bars";
+    const config = dashboardConfigV2Schema.parse({
+      version: 2,
+      defaults: {},
+      layout: { baseColumns: 6, items: [{ cardId, size: "fat" }] },
+      cards: [
+        {
+          id: cardId,
+          queries: [
+            {
+              id: "q",
+              kind: "explore",
+              source: { type: "site", siteId: "site-a1" },
+              context: { filterMode: "inherit", comparison: "never" },
+              definition: {
+                source: "visit",
+                interval: "hour",
+                dimensions: [
+                  { id: "at", field: { kind: "visit", field: "visitedAt" } },
+                ],
+                measures: [
+                  { id: "views", operation: "metric", metric: "views" },
+                ],
+                sort: { id: "at", direction: "asc" },
+              },
+            },
+          ],
+          transforms: [],
+          visualization: {
+            mode: "preset",
+            presetId: "time-bar",
+            presetVersion: 1,
+            bindings: {
+              time: [{ datasetId: "q", fieldId: "at" }],
+              value: [{ datasetId: "q", fieldId: "views" }],
+            },
+          },
+        },
+      ],
+    });
+    database
+      .prepare(
+        "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,'member','team-a','private','Hourly visit bars',?,2,1)",
+      )
+      .run(id, JSON.stringify(config));
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const instrumented = {
+      ...env,
+      DB: createSqliteD1Database(database, trace),
+    };
+    const query = "?configVersion=3&view=convert-source&cardId=" + cardId;
+    const body = {
+      expectedRevision: 1,
+      source: { type: "team", teamId: "team-a" },
+    };
+    const portable = config.cards[0]!;
+    const oldPreview = await call(instrumented, "member", "POST", {
+      id,
+      query: "?configVersion=2&view=data&cardId=" + cardId,
+      body: {
+        timeRange: {
+          kind: "absolute",
+          from: new Date(first + 5 * 60_000).toISOString(),
+          to: new Date(end).toISOString(),
+          timeZone: "America/New_York",
+        },
+        draftCard: {
+          ...portable,
+          queries: [{ ...portable.queries[0], source: body.source }],
+        },
+      },
+    });
+    expect(oldPreview.status).toBe(200);
+    expect(oldPreview.json.data.status).toBe("ok");
+    expect(
+      (await call(instrumented, "limited", "PATCH", { id, query, body }))
+        .status,
+    ).toBe(404);
+    expect(
+      (await call(instrumented, "member", "PATCH", { id, query, body })).status,
+    ).toBe(200);
+
+    const read = (
+      start: number,
+      to: number,
+      other: Record<string, string> = {},
+    ) => {
+      trace.preparedSql.length = 0;
+      return call(instrumented, "member", "GET", {
+        id,
+        query:
+          "?" +
+          new URLSearchParams({
+            configVersion: "3",
+            view: "data",
+            cardId,
+            timeRange: JSON.stringify({
+              kind: "absolute",
+              from: new Date(start).toISOString(),
+              to: new Date(to).toISOString(),
+              timeZone: "America/New_York",
+            }),
+            reference: JSON.stringify({ mode: "previous" }),
+            ...other,
+          }),
+      });
+    };
+    const factReads = () =>
+      trace.preparedSql.filter((sql) => factStatement.test(sql));
+    const expected = [first, first + hourMs, first + 3 * hourMs].map((at) => ({
+      key: [{ kind: "value", value: at }],
+      values: {
+        at: { kind: "value", value: at },
+        views: { kind: "value", value: 1 },
+      },
+    }));
+    const accepted = await read(first, end);
+    expect(accepted.status).toBe(200);
+    expect(accepted.json.data).toMatchObject({
+      status: "ok",
+      queriesExecuted: 1,
+      referenceDatasets: [],
+      datasets: [
+        {
+          rows: expected,
+          metadata: {
+            completeness: "complete",
+            precision: "exact",
+            provenance: "raw",
+            window: { fromMs: first, toMs: end, timeZone: "America/New_York" },
+          },
+        },
+      ],
+    });
+    expect(factReads()).toHaveLength(2);
+    const exactLimit = await read(
+      first,
+      first + PRIVATE_HOURLY_VISIT_MAX_POINTS * hourMs,
+    );
+    expect(exactLimit.json.data.status).toBe("ok");
+    expect(factReads()).toHaveLength(2);
+    for (const [start, to, extra, code] of [
+      [
+        first,
+        first + (PRIVATE_HOURLY_VISIT_MAX_POINTS + 1) * hourMs,
+        {},
+        "private_hourly_window_not_supported",
+      ],
+      [first + 1, end, {}, "private_hourly_window_not_supported"],
+      [first, end - 1, {}, "private_hourly_window_not_supported"],
+      [
+        first,
+        end,
+        { filterDsl: 'page.path eq "/hourly"' },
+        "private_hourly_unfiltered_only",
+      ],
+    ] as const) {
+      const rejected = await read(start, to, extra);
+      expect(rejected.status).toBe(200);
+      expect(rejected.json.data).toMatchObject({
+        status: "unavailable",
+        datasets: [],
+        queries: [{ status: "error", code }],
+      });
+      expect(factReads()).toHaveLength(0);
+    }
+    const stored = await call(instrumented, "member", "GET", {
+      id,
+      query: "?configVersion=3",
+    });
+    expect(stored.json.dashboard).toMatchObject({ revision: 2 });
+    const savedQuery = stored.json.dashboard.config.cards[0].queries[0];
+    expect(savedQuery).toEqual({
+      ...config.cards[0]?.queries[0],
+      source: body.source,
+    });
   });
 
   it("does not route a private scoped source selector into a portable dashboard write", async () => {

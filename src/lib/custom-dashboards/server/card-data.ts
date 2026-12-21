@@ -31,6 +31,9 @@ import {
   type DashboardCardV2,
   type DashboardConfigV2,
   type DashboardQueryV2,
+  PRIVATE_HOURLY_VISIT_MAX_POINTS,
+  PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  privateCanvasHourlyVisit,
   type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
@@ -84,7 +87,12 @@ import { resolveTimeWindow } from "@/lib/dashboard/query-state";
 import { EVENT_EXPLORE_DEADLINE_MS } from "@/lib/edge/analytics/application/event-explore-policy";
 import type { AnalyticsResult } from "@/lib/edge/analytics/contract";
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
-import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
+import {
+  buildCalendarBucketPlan,
+  createTimeRange,
+  isReportingTimeZone,
+  normalizeReportingTimeZone,
+} from "@/lib/edge/analytics/contract/helpers";
 import type { ExploreResult } from "@/lib/edge/analytics/contract/operations/explore";
 import type { ExploreFactBrush } from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
 import type { FilterDocument } from "@/lib/filter-contract";
@@ -1511,11 +1519,16 @@ type CanvasExecute = <T>(
   sourceAuthority?: readonly unknown[],
 ) => Promise<T>;
 
-// Card execution never needs the rest of the persisted dashboard definition.
+// The normalized storage version is optional for generic executors. Only the
+// explicit private scoped storage may use its new hourly presentation limits.
 export type CanvasReadableConfig = Pick<
   DashboardConfigV2,
   "defaults" | "layout"
->;
+> & {
+  readonly version?:
+    | DashboardConfigV2["version"]
+    | typeof PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION;
+};
 type CanvasReadableQuery = PrivateCanvasPreviewCard["queries"][number];
 type ResolvedCanvasRead = <T>(
   authority: readonly unknown[],
@@ -1625,6 +1638,7 @@ async function exploreCanvasQuery(
   runResolved: ResolvedCanvasRead,
   hasContinuationBudget: () => boolean,
   resolvedScope?: ResolvedCanvasScopedVisit,
+  boundedHourlyVisit = false,
 ): Promise<CanvasQueryRead> {
   const source = query.source;
   const siteId = source.type === "site" ? source.siteId : undefined;
@@ -1717,6 +1731,38 @@ async function exploreCanvasQuery(
   if (!effective.ok)
     return { queryId: query.id, status: "error", code: effective.reason };
   const window = bindingWindow(global, query.context.range, options.nowMs);
+  const strictHourly = scoped != null && boundedHourlyVisit;
+  if (strictHourly) {
+    if (
+      effective.filters.root ||
+      (filterScopePreferenceFromDocument(effective.filters) ?? "auto") !==
+        "auto" ||
+      options.factBrush
+    )
+      return {
+        queryId: query.id,
+        status: "error",
+        code: "private_hourly_unfiltered_only",
+      };
+    const { buckets, truncated } = buildCalendarBucketPlan({
+      range: createTimeRange(window.from, window.to),
+      granularity: "hour",
+      reportingTimeZone: normalizeReportingTimeZone(window.timeZone),
+      maxBuckets: PRIVATE_HOURLY_VISIT_MAX_POINTS,
+    });
+    // Only complete reporting hours are represented as bars. Refuse a
+    // clipped edge or oversized window before planning any fact reads.
+    if (
+      truncated ||
+      buckets[0]?.startMs !== window.from ||
+      buckets.at(-1)?.endExclusiveMs !== window.to
+    )
+      return {
+        queryId: query.id,
+        status: "error",
+        code: "private_hourly_window_not_supported",
+      };
+  }
   const compare = comparisonMode(config, query) === "previous";
   const reference = compare ? previousWindow(window) : undefined;
   if (reference && reference.from < 0)
@@ -1737,7 +1783,7 @@ async function exploreCanvasQuery(
           },
         }
       : {}),
-    page: { limit: 100 },
+    page: { limit: strictHourly ? PRIVATE_HOURLY_VISIT_MAX_POINTS : 100 },
     ...(reference
       ? { comparison: { referenceTimeRange: absoluteCanvasRange(reference) } }
       : {}),
@@ -1805,6 +1851,19 @@ async function exploreCanvasQuery(
   const rows = [...result.data.rows];
   let nextCursor = result.data.pagination.nextCursor;
   let hasMore = result.data.pagination.hasMore;
+  if (
+    strictHourly &&
+    (hasMore ||
+      nextCursor ||
+      result.data.comparison ||
+      rows.length > PRIVATE_HOURLY_VISIT_MAX_POINTS ||
+      result.meta.source !== "raw")
+  )
+    return {
+      queryId: query.id,
+      status: "error",
+      code: "private_hourly_incomplete",
+    };
   const cursorKeys = new Set<string>();
   const encoder = new TextEncoder();
   const pageBytes = (data: ExploreResult) =>
@@ -2145,6 +2204,10 @@ export async function readCanvasCardData(
     options.privateDashboard &&
     card.queries.every((query) => query.kind !== "explore");
   const currentOptions = { ...options, reference: undefined };
+  const boundedHourlyVisit =
+    options.privateDashboard &&
+    config.version === PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION &&
+    privateCanvasHourlyVisit(card) !== null;
   const errorCode = (error: unknown) =>
     error instanceof CanvasDatasetError
       ? error.code
@@ -2174,6 +2237,8 @@ export async function readCanvasCardData(
             () =>
               cache.size + (card.queries.length - queryIndex - 1) <
               DASHBOARD_CARD_QUERY_LIMIT,
+            undefined,
+            boundedHourlyVisit,
           ),
         );
         continue;

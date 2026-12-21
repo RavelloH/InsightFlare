@@ -4290,6 +4290,8 @@ customDashboards:
       descriptionLabel: "Description"
       refreshData: "Refresh data"
       sourcePreviewHint: "Previewing does not save changes."
+      hourlyVisitRange: "Choose a range of at most {limit} complete hourly buckets."
+      hourlyVisitUnfiltered: "Clear the filters to view this hourly chart."
       sourceEditingOnly: "Only supported data sources can be changed."
       convertSource: "Switch to multi-site sources"
       convertSourceWarning: "After conversion, this private dashboard can change sources but cannot use the standard editor, be shared or be converted back here. The existing dashboard will be updated."

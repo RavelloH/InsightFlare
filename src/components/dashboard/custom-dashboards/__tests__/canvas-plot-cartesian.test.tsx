@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { canvasBarsScene } from "@/components/dashboard/custom-dashboards/canvas-plot-bars";
 import { CanvasCartesianPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-cartesian";
 import { canvasDistributionScene } from "@/components/dashboard/custom-dashboards/canvas-plot-distribution";
+import { canvasPresetPlane } from "@/components/dashboard/custom-dashboards/canvas-plot-layer";
 import { canvasPairsScene } from "@/components/dashboard/custom-dashboards/canvas-plot-pairs";
 import {
   canvasHierarchyScene,
@@ -11,7 +12,12 @@ import {
 } from "@/components/dashboard/custom-dashboards/canvas-plot-spatial";
 import { canvasXyScene } from "@/components/dashboard/custom-dashboards/canvas-plot-xy";
 import { CanvasRender } from "@/components/dashboard/custom-dashboards/canvas-render";
-import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
+import {
+  buildCanvasViewModel,
+  formatCanvasFieldCell,
+  formatPrivateHourlyVisitInstant,
+  PRIVATE_HOURLY_VISIT_INSTANT,
+} from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import {
   type DatasetColumn,
   type DatasetTable,
@@ -251,6 +257,82 @@ describe("Canvas plot rendered coordinates", () => {
     expect(html).toMatch(
       /class="[^"]*\bh-full\b[^"]*"[^>]*data-canvas-preset="line"/,
     );
+  });
+
+  it("uses actual time-bar coordinates, leaves an unobserved hour blank and distinguishes the private DST labels", () => {
+    const first = Date.parse("2026-11-01T05:00:00Z");
+    const second = Date.parse("2026-11-01T06:00:00Z");
+    const gap = Date.parse("2026-11-01T07:00:00Z");
+    const last = Date.parse("2026-11-01T08:00:00Z");
+    const data = source(
+      "private-hourly",
+      [
+        { ...col("at", "instant"), semanticType: PRIVATE_HOURLY_VISIT_INSTANT },
+        col("views", "integer", "measure"),
+      ],
+      [
+        { at: first, views: 1 },
+        { at: second, views: 2 },
+        { at: last, views: 1 },
+      ],
+    );
+    const dataset: DatasetTable = {
+      ...data,
+      metadata: {
+        ...data.metadata,
+        factSource: "visit",
+        grain: "hour",
+        window: {
+          fromMs: first,
+          toMs: last + 3_600_000,
+          timeZone: "America/New_York",
+        },
+      },
+    };
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "time-bar",
+      presetVersion: 1,
+      bindings: {
+        time: [{ datasetId: dataset.id, fieldId: "at" }],
+        value: [{ datasetId: dataset.id, fieldId: "views" }],
+      },
+    });
+    const plot = (d: DatasetTable) =>
+      canvasPresetPlane({
+        model: buildCanvasViewModel(visual, [d], [], "fat"),
+        size: "fat",
+        locale: "en",
+        messages,
+      });
+    const real = plot(dataset);
+    expect(real).toMatchObject({ temporal: true, layers: [{ mark: "bar" }] });
+    expect(real?.rows.map(({ x }) => x)).toEqual([first, second, last]);
+    expect(real?.rows.some(({ x }) => x === gap)).toBe(false);
+    expect(plot({ ...dataset, rows: [dataset.rows[0]!] })?.rows).toHaveLength(
+      1,
+    );
+    const field = real!.xField!;
+    const firstLabel = formatPrivateHourlyVisitInstant(field, "en", first);
+    const secondLabel = formatPrivateHourlyVisitInstant(field, "en", second);
+    expect(firstLabel).toMatch(/01:00.*GMT-4/);
+    expect(secondLabel).toMatch(/01:00.*GMT-5/);
+    expect(formatCanvasFieldCell(cell(first), "en", field, visual)).toBe(
+      firstLabel,
+    );
+    expect(formatCanvasFieldCell(cell(second), "en", field, visual)).toBe(
+      secondLabel,
+    );
+    const legacy = {
+      ...field,
+      column: { ...field.column, semanticType: "time" },
+    };
+    expect(
+      formatPrivateHourlyVisitInstant(legacy, "en", first),
+    ).toBeUndefined();
+    expect(
+      formatCanvasFieldCell(cell(first), "en", legacy, visual),
+    ).not.toContain("GMT");
   });
 
   it("uses actual uneven interval boundaries and correct visible histogram area", () => {

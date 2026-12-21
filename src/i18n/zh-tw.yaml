@@ -4168,6 +4168,8 @@ customDashboards:
       descriptionLabel: "說明"
       refreshData: "重新整理資料"
       sourcePreviewHint: "預覽不會儲存變更。"
+      hourlyVisitRange: "請選擇不超過 {limit} 個完整小時區間的時間範圍。"
+      hourlyVisitUnfiltered: "請清除篩選條件後再查看此小時圖表。"
       sourceEditingOnly: "僅可更改受支援的資料來源。"
       convertSource: "切換為多站台來源"
       convertSourceWarning: "轉換會更新目前的私人儀表板。之後可變更資料來源，但無法使用標準編輯器、共用或在此轉回原格式。"

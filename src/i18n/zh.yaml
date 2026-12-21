@@ -4165,6 +4165,8 @@ customDashboards:
       descriptionLabel: "说明"
       refreshData: "刷新数据"
       sourcePreviewHint: "预览不会保存更改。"
+      hourlyVisitRange: "请选择不超过 {limit} 个完整小时分段的时间范围。"
+      hourlyVisitUnfiltered: "请清除筛选条件后再查看此小时图表。"
       sourceEditingOnly: "仅可更改受支持的数据来源。"
       convertSource: "切换为多站点来源"
       convertSourceWarning: "转换会更新当前私有仪表盘。之后可更换数据来源，但不能使用标准编辑器、共享或在此转回原格式。"

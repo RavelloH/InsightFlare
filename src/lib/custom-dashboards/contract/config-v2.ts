@@ -520,6 +520,57 @@ export function privateCanvasSiteRanking(card: PrivateCanvasPreviewCard) {
     : null;
 }
 
+export const PRIVATE_HOURLY_VISIT_MAX_POINTS = 100;
+
+/** Current-only, direct hourly traffic bars. The existing line preset is
+ * different: it can connect across absent buckets and hide isolated samples. */
+export function privateCanvasHourlyVisit(card: PrivateCanvasPreviewCard) {
+  const [query] = card.queries;
+  const visual = card.visualization;
+  if (
+    card.queries.length !== 1 ||
+    card.transforms.length ||
+    query?.kind !== "explore" ||
+    query.definition.source !== "visit" ||
+    query.context.comparison !== "never" ||
+    query.context.filterMode !== "inherit" ||
+    query.context.filterDsl ||
+    query.context.operandFilterDsl ||
+    query.context.scopePreference !== "auto" ||
+    visual.mode !== "preset" ||
+    visual.presetId !== "time-bar" ||
+    visual.overrides.length ||
+    visual.options.displayLimit ||
+    (visual.options.stack && visual.options.stack !== "none") ||
+    Object.keys(visual.bindings).length !== 2 ||
+    visual.bindings.time?.length !== 1 ||
+    visual.bindings.value?.length !== 1
+  )
+    return null;
+  const { dimensions, measures, interval, sort, statistics } = query.definition;
+  const [time] = dimensions;
+  const [measure] = measures;
+  if (
+    dimensions.length !== 1 ||
+    time?.field.field !== "visitedAt" ||
+    measures.length !== 1 ||
+    measure?.operation !== "metric" ||
+    measure.metric !== "views" ||
+    interval !== "hour" ||
+    statistics?.length ||
+    (sort && (sort.id !== time.id || sort.direction !== "asc"))
+  )
+    return null;
+  const [bucket] = visual.bindings.time;
+  const [value] = visual.bindings.value;
+  return bucket?.datasetId === query.id &&
+    bucket.fieldId === time.id &&
+    value?.datasetId === query.id &&
+    value.fieldId === measure.id
+    ? { queryId: query.id, timeFieldId: time.id }
+    : null;
+}
+
 /** The only portable configuration that the limited private editor can take over. */
 export function privateCanvasConversionCard(config: DashboardConfigV2) {
   const [card] = config.cards;
@@ -541,7 +592,8 @@ export function privateCanvasConversionCard(config: DashboardConfigV2) {
     query.context.scopePreference !== "auto"
   )
     return null;
-  if (privateCanvasSiteRanking(card)) return { card, source: query.source };
+  if (privateCanvasSiteRanking(card) || privateCanvasHourlyVisit(card))
+    return { card, source: query.source };
   if (
     query.definition.dimensions.length ||
     query.definition.interval ||

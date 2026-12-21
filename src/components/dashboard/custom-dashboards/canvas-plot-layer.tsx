@@ -40,6 +40,7 @@ import {
   canvasNumber,
   formatCanvasCell,
   formatCanvasFieldCell,
+  formatPrivateHourlyVisitInstant,
   hasCanvasCompletePartition,
   sameCanvasDataset,
 } from "./canvas-view-model";
@@ -344,7 +345,7 @@ function categoryReferenceMarks(
   return out.size ? out : undefined;
 }
 
-function presetPlane(props: CanvasPlotProps): Plane | null {
+export function canvasPresetPlane(props: CanvasPlotProps): Plane | null {
   const { model } = props;
   if (model.visual.mode !== "preset") return null;
   const { options } = model.visual;
@@ -960,11 +961,13 @@ function AxisChart({
   // V1 dates: "12月14日", with the time for hourly and minute buckets.
   const formatX = (v: Scalar) =>
     plane.temporal && typeof v === "number"
-      ? (grain === "hour" || grain === "minute" ? shortDateTime : shortDate)(
+      ? (formatPrivateHourlyVisitInstant(plane.xField, props.locale, v) ??
+        ((grain === "hour" || grain === "minute" ? shortDateTime : shortDate)(
           props.locale,
           v,
           timeZone,
-        ) || String(v)
+        ) ||
+          String(v)))
       : (plane.labels.get(v) ?? String(v));
   const isContinuous = Boolean(plane.temporal || plane.xTicks);
   const field = plane.xField;
@@ -1153,7 +1156,8 @@ export function CanvasLayerPlot(props: CanvasPlotProps) {
       </div>
     );
   }
-  const plane = visual.mode === "spec" ? specPlane(props) : presetPlane(props);
+  const plane =
+    visual.mode === "spec" ? specPlane(props) : canvasPresetPlane(props);
   return plane && plane.rows.length && plane.layers.length ? (
     <AxisChart plane={plane} props={props} />
   ) : (

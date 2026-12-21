@@ -4181,6 +4181,8 @@ customDashboards:
       descriptionLabel: "説明"
       refreshData: "データを更新"
       sourcePreviewHint: "プレビューでは変更は保存されません。"
+      hourlyVisitRange: "完全な時間枠が {limit} 個以下になる期間を選択してください。"
+      hourlyVisitUnfiltered: "この時間別グラフを表示するには、フィルターを解除してください。"
       sourceEditingOnly: "対応するデータソースのみ変更できます。"
       convertSource: "複数サイトのソースに切り替える"
       convertSourceWarning: "現在の非公開ダッシュボードを変換します。変換後はソースを変更できますが、標準エディターでの編集、共有、元の形式への復元はできません。"

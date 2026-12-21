@@ -7,15 +7,18 @@ import type { TypedDataset } from "@/lib/analytics/dataset";
 import type { CanvasCardSelection } from "@/lib/custom-dashboards/client/api";
 import { canvasCardReadIdentity } from "@/lib/custom-dashboards/contract/canvas-http";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
-import type {
-  DashboardConfigV2,
-  PrivateCanvasPreviewCard,
+import {
+  type DashboardConfigV2,
+  PRIVATE_HOURLY_VISIT_MAX_POINTS,
+  privateCanvasHourlyVisit,
+  type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import { formatFilterDsl } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import { canvasDefaultTitle, canvasSeriesLabels } from "./canvas-card-heading";
 import {
@@ -25,6 +28,7 @@ import {
 import { canvasCopy } from "./canvas-editor-copy";
 import type { CanvasReadHost } from "./canvas-read-host";
 import type { CanvasSelection } from "./canvas-render";
+import { PRIVATE_HOURLY_VISIT_INSTANT } from "./canvas-view-model";
 import { scheduleCardRead } from "./card-data";
 import { CardShell } from "./card-shell";
 import { useCardReadState } from "./read-transport";
@@ -172,12 +176,33 @@ export function CanvasCard({
       ? undefined
       : read.data;
   const title = canvasDefaultTitle(card, messages, data?.datasets);
+  const hourlyVisit = useMemo(
+    () =>
+      host.privateScoped && card.queries[0]?.source.type !== "site"
+        ? privateCanvasHourlyVisit(card)
+        : null,
+    [card, host.privateScoped],
+  );
   const seriesLabels = useMemo(
     () => canvasSeriesLabels(card, sourceLabel, messages, data?.datasets),
     [card, sourceLabel, messages, data?.datasets],
   );
   const datasets = useMemo(() => {
     const labeled = relabelCanvasDatasets(card, data?.datasets ?? [], locale);
+    if (hourlyVisit)
+      return labeled.map((dataset) =>
+        dataset.id !== hourlyVisit.queryId
+          ? dataset
+          : {
+              ...dataset,
+              columns: dataset.columns.map((column) =>
+                column.id === hourlyVisit.timeFieldId &&
+                column.type === "instant"
+                  ? { ...column, semanticType: PRIVATE_HOURLY_VISIT_INSTANT }
+                  : column,
+              ),
+            },
+      );
     return host.privateScoped && scopedSiteName
       ? presentPrivateSiteRanking(
           card,
@@ -190,6 +215,7 @@ export function CanvasCard({
     card,
     data?.datasets,
     host.privateScoped,
+    hourlyVisit,
     locale,
     messages.common.unknown,
     scopedSiteName,
@@ -200,6 +226,28 @@ export function CanvasCard({
   );
   const noQuery = card.queries.length === 0;
   const issue = data?.queries.find((query) => query.status === "error");
+  const hourlyUnavailable =
+    hourlyVisit &&
+    data &&
+    (data.status === "partial" ||
+      data.datasets.some(
+        ({ metadata }) =>
+          metadata.completeness !== "complete" ||
+          metadata.truncated ||
+          metadata.cursor,
+      ));
+  const hourlyNote = !hourlyVisit
+    ? undefined
+    : issue?.code === "private_hourly_unfiltered_only"
+      ? canvasCopy(locale, "hourlyVisitUnfiltered")
+      : hourlyUnavailable ||
+          issue?.code === "private_hourly_window_not_supported" ||
+          issue?.code === "private_hourly_incomplete" ||
+          issue?.code === "query-cost-exceeded"
+        ? formatI18nTemplate(canvasCopy(locale, "hourlyVisitRange"), {
+            limit: PRIVATE_HOURLY_VISIT_MAX_POINTS,
+          })
+        : undefined;
   const transformIssue = data?.transformIssues[0];
   const referenceBudgetExceeded = data?.queries.some(
     (query) =>
@@ -208,7 +256,8 @@ export function CanvasCard({
   );
   if (
     host.privateScoped &&
-    (read.fetchStatus !== "idle" ||
+    (hourlyUnavailable ||
+      read.fetchStatus !== "idle" ||
       read.isError ||
       data?.status === "unavailable")
   ) {
@@ -217,6 +266,7 @@ export function CanvasCard({
       <CardShell
         title={title}
         messages={messages}
+        note={hourlyNote}
         status={
           read.isError
             ? "error"

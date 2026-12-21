@@ -16,6 +16,8 @@ import {
   normalizeDashboardConfig,
   normalizePrivateCanvasConfig,
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  privateCanvasConversionCard,
+  privateCanvasHourlyVisit,
   privateCanvasPreviewCardSchema,
   privateScopedDashboardConfigSchema,
   serializeDashboardConfigV2,
@@ -819,6 +821,65 @@ describe("Private Canvas Visit preview card", () => {
     expect(privateCanvasPreviewCardSchema.parse(single)).toEqual(
       dashboardCardV2Schema.parse(single),
     );
+  });
+
+  it("offers hourly source conversion only for a direct unfiltered current-only time bar", () => {
+    const hourly = {
+      ...visit,
+      source: { type: "site", siteId: "site-a" },
+      context: { filterMode: "inherit", comparison: "never" },
+      definition: {
+        ...visit.definition,
+        dimensions: [
+          { id: "at", field: { kind: "visit", field: "visitedAt" } },
+        ],
+        interval: "hour",
+      },
+    };
+    const visual = {
+      mode: "preset",
+      presetId: "time-bar",
+      presetVersion: 1,
+      bindings: {
+        time: [{ datasetId: visit.id, fieldId: "at" }],
+        value: [{ datasetId: visit.id, fieldId: "views" }],
+      },
+    };
+    const config = (query: unknown = hourly, visualization: unknown = visual) =>
+      dashboardConfigV2Schema.parse({
+        version: 2,
+        defaults: {},
+        layout: { ...layout, items: [{ cardId: card.id, size: "fat" }] },
+        cards: [{ ...card, queries: [query], visualization }],
+      });
+    const permitted = privateCanvasConversionCard(config());
+    expect(permitted?.source).toEqual({ type: "site", siteId: "site-a" });
+    expect(privateCanvasHourlyVisit(config().cards[0]!)).toEqual({
+      queryId: visit.id,
+      timeFieldId: "at",
+    });
+    for (const rejected of [
+      config(hourly, { ...visual, presetId: "line" }),
+      config({ ...hourly, context: { ...hourly.context, comparison: "off" } }),
+      config({
+        ...hourly,
+        context: { ...hourly.context, filterDsl: 'page.path eq "/home"' },
+      }),
+      config({
+        ...hourly,
+        definition: { ...hourly.definition, interval: "day" },
+      }),
+      config({
+        ...hourly,
+        definition: {
+          ...hourly.definition,
+          sort: { id: "views", direction: "desc" },
+        },
+      }),
+    ]) {
+      expect(privateCanvasConversionCard(rejected)).toBeNull();
+      expect(privateCanvasHourlyVisit(rejected.cards[0]!)).toBeNull();
+    }
   });
 
   it("validates all query IDs and binding references after private parsing", () => {

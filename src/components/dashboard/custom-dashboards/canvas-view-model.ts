@@ -27,13 +27,28 @@ import {
   type VisualIssue,
   type VisualizationV2,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
-import { intlLocale } from "@/lib/dashboard/format";
+import { intlLocale, shortDateTime } from "@/lib/dashboard/format";
 import type { Locale } from "@/lib/i18n/config";
 
 export interface CanvasBoundField {
   readonly ref: ColumnRef;
   readonly column: DatasetColumn;
   readonly dataset: TypedDataset;
+}
+
+export const PRIVATE_HOURLY_VISIT_INSTANT = "private-hourly-visit-instant";
+
+/** A presentation-only opt-in from the private scoped dashboard. Never
+ * change another chart's formatting or substitute the browser's zone. */
+export function formatPrivateHourlyVisitInstant(
+  field: CanvasBoundField | undefined,
+  locale: Locale,
+  instant: number,
+) {
+  const timeZone = field?.dataset.metadata.window?.timeZone;
+  return timeZone && field?.column.semanticType === PRIVATE_HOURLY_VISIT_INSTANT
+    ? shortDateTime(locale, instant, timeZone, { timeZoneName: "shortOffset" })
+    : undefined;
 }
 
 export interface CanvasViewModel {
@@ -514,13 +529,16 @@ export function formatCanvasFieldCell(
     typeof cell.value === "number" &&
     !Number.isNaN(new Date(cell.value).getTime())
   )
-    return new Intl.DateTimeFormat(intlLocale(locale), {
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-      timeZone: field.dataset.metadata.window?.timeZone ?? "UTC",
-    }).format(cell.value);
+    return (
+      formatPrivateHourlyVisitInstant(field, locale, cell.value) ??
+      new Intl.DateTimeFormat(intlLocale(locale), {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        timeZone: field.dataset.metadata.window?.timeZone ?? "UTC",
+      }).format(cell.value)
+    );
   if (
     (typeof cell.value !== "number" && typeof cell.value !== "string") ||
     (column.type !== "integer" &&
