@@ -3080,6 +3080,11 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         "unavailable",
       );
       expect(factStatements()).toBe(deniedHistBefore);
+      // Blank memberships do not contribute a band, but still consume the
+      // physical Page budget; make this Execute proof independent of counts.
+      db.exec(
+        "UPDATE visits SET session_id='' WHERE site_pk=2 AND visit_id LIKE 'extra-%'",
+      );
       const denseHistogram = {
         ...histRequest,
         query: { ...hist, timeRange: inputRange },
@@ -3093,12 +3098,29 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       );
       expect(factStatements() - deniedHistBefore).toBe(2);
 
-      const beforeHugeHistogram = factStatements();
       db.exec(`
-        WITH RECURSIVE ids(n) AS (VALUES(1178) UNION ALL SELECT n+1 FROM ids WHERE n<2305)
+        WITH RECURSIVE ids(n) AS (VALUES(1178) UNION ALL SELECT n+1 FROM ids WHERE n<1968)
         INSERT INTO sites(id,team_id,name,domain)
         SELECT 's'||n,'tenant','Same name','n'||n||'.example.test' FROM ids;
       `);
+      const beforeMaxHistogram = factStatements();
+      expect(
+        await read({ ...histRequest, mode: "explain", subject: team }, whole),
+      ).toMatchObject({
+        plannedFactStatements: 24,
+      });
+      expect(factStatements()).toBe(beforeMaxHistogram);
+      expect(
+        await mcpRead({ ...histRequest, subject: team }, whole),
+      ).toMatchObject({
+        observedSessionCount: 7,
+        buckets: { one: 1, two: 2, threeToFive: 2, sixPlus: 2 },
+      });
+      expect(factStatements() - beforeMaxHistogram).toBe(24);
+      db.exec(
+        "INSERT INTO sites(id,team_id,name,domain) VALUES ('s1969','tenant','Same name','n1969.example.test')",
+      );
+      const beforeHugeHistogram = factStatements();
       for (const mode of ["validate", "explain", "execute"] as const) {
         const request = { ...histRequest, mode, subject: team };
         await denied(request, whole, 422, "query_too_expensive");
