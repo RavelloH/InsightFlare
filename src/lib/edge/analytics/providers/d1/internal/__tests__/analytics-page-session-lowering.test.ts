@@ -6447,7 +6447,7 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
       });
       const compiled = compileObservedPageEntityHistogramShard(
         "session",
-        { ...selected.subject, teamId: "tenant" },
+        { ...selected.subject, teamId: "tenant" as TeamId },
         time,
         selected.subject.siteIds,
         OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
