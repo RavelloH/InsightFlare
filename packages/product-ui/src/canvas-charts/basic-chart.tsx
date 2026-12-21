@@ -15,12 +15,18 @@ import {
 } from "@insightflare/ui/table";
 import { VerticalScrollMask } from "@insightflare/ui/vertical-scroll-mask";
 import {
+  Bar,
+  BarChart,
   PolarAngleAxis,
   PolarGrid,
+  PolarRadiusAxis,
   Radar,
   RadarChart,
   RadialBar,
   RadialBarChart,
+  ReferenceLine,
+  XAxis,
+  YAxis,
 } from "recharts";
 
 import {
@@ -68,6 +74,8 @@ export interface CanvasMeterChartProps {
   readonly fieldDescription?: string;
   /** Use a larger central figure for the 2×2 gauge tile. */
   readonly large?: boolean;
+  /** Use the compact metric figure size in narrow tiles. */
+  readonly compact?: boolean;
   /** Change against the previous period, drawn beside the figure. */
   readonly badge?: ReactNode;
   readonly min: number;
@@ -105,7 +113,10 @@ function MeterFigure({
 }) {
   return (
     <div
-      className={cn("flex flex-wrap items-end gap-x-1.5 gap-y-1", className)}
+      className={cn(
+        "flex flex-wrap items-baseline gap-x-1.5 gap-y-1",
+        className,
+      )}
     >
       <HoverHint content={exactActual}>
         <strong
@@ -176,7 +187,7 @@ function GaugeMarkerTick({
     x: cx + r * Math.cos(angle) - side * Math.sin(angle),
     y: cy - r * Math.sin(angle) - side * Math.cos(angle),
   });
-  const markerRadius = tickRadius * 0.91;
+  const markerRadius = tickRadius + 2;
   const targetStart = point(markerRadius - 11);
   const targetEnd = point(markerRadius);
   const targetPath = `M ${targetStart.x} ${targetStart.y} L ${targetEnd.x} ${targetEnd.y}`;
@@ -213,6 +224,7 @@ export function CanvasMeterChart({
   valueLabel,
   fieldDescription,
   large = false,
+  compact = false,
   badge,
   min,
   max,
@@ -329,8 +341,8 @@ export function CanvasMeterChart({
                 endAngle={0}
                 cx="50%"
                 cy="66%"
-                innerRadius={large ? "75%" : "80%"}
-                outerRadius={large ? "96%" : "100%"}
+                innerRadius={large ? "64.5%" : "70%"}
+                outerRadius={large ? "85.5%" : "90%"}
                 barCategoryGap={0}
                 margin={{
                   top: 0,
@@ -339,6 +351,14 @@ export function CanvasMeterChart({
                   left: large ? 8 : 2,
                 }}
               >
+                {/* The gauge is one radial band. A categorical radius axis
+                    aligns the rendered band with the polar hover bounds. */}
+                <PolarRadiusAxis
+                  type="category"
+                  scale="band"
+                  tick={false}
+                  axisLine={false}
+                />
                 {segments.map(({ key, fill }) => (
                   <RadialBar
                     key={key}
@@ -420,6 +440,27 @@ export function CanvasMeterChart({
       </div>
     );
   }
+  const bulletThickness = 24;
+  const bulletBandStarts = new Map([[0, color]]);
+  for (const threshold of [...thresholds].sort((a, b) => a.value - b.value)) {
+    const ratio = (threshold.value - min) / (max - min);
+    if (ratio < 1) bulletBandStarts.set(Math.max(0, ratio), threshold.color);
+  }
+  const bulletBands = [...bulletBandStarts];
+  const bulletSegments = bulletBands.flatMap(([start, fill], index) => {
+    const end = bulletBands[index + 1]?.[0] ?? 1;
+    const filledEnd = Math.min(end, Math.max(start, clamped));
+    return [
+      { key: `filled-${index}`, length: (filledEnd - start) * 100, fill },
+      {
+        key: `track-${index}`,
+        length: (end - filledEnd) * 100,
+        fill: thresholds.length
+          ? `color-mix(in srgb, ${fill} 24%, var(--muted))`
+          : "var(--muted)",
+      },
+    ].filter(({ length }) => length > 0);
+  });
   return (
     // The figure stays at the top like every tile; the bar rests on the
     // bottom edge.
@@ -427,6 +468,15 @@ export function CanvasMeterChart({
       <MeterFigure
         exactActual={exactActual}
         actualText={actualText}
+        actualClassName={
+          kind === "bullet"
+            ? compact
+              ? "text-lg leading-none"
+              : large
+                ? "text-3xl leading-none"
+                : "text-2xl leading-none"
+            : undefined
+        }
         badge={badge}
         after={
           targetText != null ? (
@@ -438,68 +488,136 @@ export function CanvasMeterChart({
         }
       />
       <HoverHint content={valueLabel}>
-        <svg
-          role="img"
-          aria-label={valueLabel}
-          viewBox="0 0 100 12"
-          preserveAspectRatio="none"
-          className={
-            kind === "bullet"
-              ? "mt-auto h-3 w-full shrink-0"
-              : "mt-auto h-2 w-full shrink-0"
-          }
-        >
-          <rect width={100} height={12} fill="var(--muted)" />
-          <rect
-            y={kind === "bullet" ? 3 : 0}
-            width={clamped * 100}
-            height={kind === "bullet" ? 6 : 12}
-            fill={color}
-            className="transition-[width] duration-300 ease-out motion-reduce:transition-none"
-          />
-          {/* Thresholds sit above the fill so they stay visible once passed. */}
-          {thresholds.flatMap(({ value, color: markColor }, i) => {
-            const x = (value - min) / (max - min);
-            return x < 0 || x > 1
-              ? []
-              : [
-                  <line
-                    key={i}
-                    data-canvas-threshold
-                    x1={x * 100}
-                    x2={x * 100}
-                    y1={0}
-                    y2={12}
-                    stroke={markColor}
+        {kind === "bullet" ? (
+          <div
+            role="img"
+            aria-label={valueLabel}
+            className="mt-auto flex w-full shrink-0 flex-col gap-1.5"
+          >
+            <ChartContainer className="aspect-auto h-6 min-h-0 w-full min-w-0">
+              <BarChart
+                data={[
+                  {
+                    key: "meter",
+                    ...Object.fromEntries(
+                      bulletSegments.map(({ key, length }) => [key, length]),
+                    ),
+                  },
+                ]}
+                layout="vertical"
+                margin={{ top: 0, right: 0, bottom: 0, left: 0 }}
+                barCategoryGap={0}
+              >
+                <XAxis type="number" domain={[0, 100]} hide />
+                <YAxis type="category" dataKey="key" hide />
+                {bulletSegments.map(({ key, fill }) => (
+                  <Bar
+                    key={key}
+                    dataKey={key}
+                    fill={fill}
+                    stackId="bullet"
+                    barSize={bulletThickness}
+                    isAnimationActive={false}
+                  />
+                ))}
+                {/* Keep the target mark above the stacked threshold ranges. */}
+                {targetRatio != null && targetRatio >= 0 && targetRatio <= 1 ? (
+                  <ReferenceLine
+                    x={targetRatio * 100}
+                    stroke="var(--foreground)"
                     strokeWidth={2}
-                    vectorEffect="non-scaling-stroke"
-                  />,
-                ];
-          })}
-          {targetRatio != null && targetRatio >= 0 && targetRatio <= 1 ? (
-            <line
-              x1={targetRatio * 100}
-              x2={targetRatio * 100}
-              y1={0}
-              y2={12}
-              stroke="var(--foreground)"
-              strokeWidth={2}
-              vectorEffect="non-scaling-stroke"
+                    isFront
+                  />
+                ) : null}
+              </BarChart>
+            </ChartContainer>
+            {priorMark !== null ? (
+              <ChartContainer className="aspect-auto h-1 min-h-0 w-full min-w-0">
+                <BarChart
+                  data={[{ key: "previous", actual: priorMark * 100 }]}
+                  layout="vertical"
+                  margin={{ top: 0, right: 0, bottom: 0, left: 0 }}
+                  barCategoryGap={0}
+                >
+                  <XAxis type="number" domain={[0, 100]} hide />
+                  <YAxis type="category" dataKey="key" hide />
+                  <Bar
+                    data-canvas-reference
+                    dataKey="actual"
+                    fill={priorColor}
+                    fillOpacity={0.8}
+                    barSize={4}
+                    background={{
+                      fill: "var(--muted)",
+                      y: 0,
+                      height: 4,
+                      stroke: "var(--border)",
+                      strokeOpacity: 0.5,
+                    }}
+                    isAnimationActive={false}
+                  />
+                </BarChart>
+              </ChartContainer>
+            ) : null}
+          </div>
+        ) : (
+          <svg
+            role="img"
+            aria-label={valueLabel}
+            viewBox="0 0 100 12"
+            preserveAspectRatio="none"
+            className="mt-auto h-2 w-full shrink-0"
+          >
+            <rect width={100} height={12} fill="var(--muted)" />
+            <rect
+              width={clamped * 100}
+              height={12}
+              fill={color}
+              className="transition-[width] duration-300 ease-out motion-reduce:transition-none"
             />
-          ) : null}
-          {priorMark !== null ? (
-            <line
-              data-canvas-reference
-              x1={priorMark * 100}
-              x2={priorMark * 100}
-              y1={0}
-              y2={12}
-              stroke={priorColor}
-              strokeWidth={CHART_STROKE_WIDTH}
-              vectorEffect="non-scaling-stroke"
-            />
-          ) : null}
-        </svg>
+            {thresholds.flatMap(({ value, color: markColor }, i) => {
+              const x = (value - min) / (max - min);
+              return x < 0 || x > 1
+                ? []
+                : [
+                    <line
+                      key={i}
+                      data-canvas-threshold
+                      x1={x * 100}
+                      x2={x * 100}
+                      y1={0}
+                      y2={12}
+                      stroke={markColor}
+                      strokeWidth={2}
+                      vectorEffect="non-scaling-stroke"
+                    />,
+                  ];
+            })}
+            {targetRatio != null && targetRatio >= 0 && targetRatio <= 1 ? (
+              <line
+                x1={targetRatio * 100}
+                x2={targetRatio * 100}
+                y1={0}
+                y2={12}
+                stroke="var(--foreground)"
+                strokeWidth={2}
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : null}
+            {priorMark !== null ? (
+              <line
+                data-canvas-reference
+                x1={priorMark * 100}
+                x2={priorMark * 100}
+                y1={0}
+                y2={12}
+                stroke={priorColor}
+                strokeWidth={CHART_STROKE_WIDTH}
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : null}
+          </svg>
+        )}
       </HoverHint>
       {outOfRange && (
         <span className="text-xs text-muted-foreground">

@@ -52,6 +52,63 @@ function emptyCells(
 }
 
 describe("registry-backed Canvas showcase", () => {
+  it("gives every preset a dedicated UI test page with its sizes and data states", async () => {
+    const dashboards = demoCanvasShowcases().filter(({ name }) =>
+      isCanvasUiTestDashboard(name),
+    );
+    expect(new Set(dashboards.map(({ id }) => id)).size).toBe(
+      dashboards.length,
+    );
+    for (const { config } of dashboards) {
+      const presetIds = config.cards.map((card) =>
+        card.visualization.mode === "preset"
+          ? card.visualization.presetId
+          : null,
+      );
+      expect(new Set(presetIds).size).toBe(1);
+      expect(config.cards.length).toBeLessThanOrEqual(48);
+    }
+    for (const { id, allowedSizes } of P3_PRESETS) {
+      const pages = dashboards.filter(({ config }) =>
+        config.cards.some(
+          ({ visualization }) =>
+            visualization.mode === "preset" && visualization.presetId === id,
+        ),
+      );
+      expect(pages.length, id).toBeGreaterThan(0);
+      expect(
+        new Set(
+          pages.flatMap(({ config }) =>
+            config.layout.items.map(({ size }) => size),
+          ),
+        ),
+        id,
+      ).toEqual(new Set(allowedSizes));
+      if (["metric", "metric-list", "gauge", "text"].includes(id)) continue;
+      const primary = pages[0]!.config;
+      for (const size of allowedSizes) {
+        expect(
+          primary.layout.items.some(
+            (item) => item.size === size && item.cardId === `ui-empty-${size}`,
+          ),
+          id,
+        ).toBe(true);
+      }
+    }
+    const retention = dashboards.find(({ name }) => name === "UI 测试 · 留存")!;
+    const card = retention.config.cards.find(
+      ({ id }) => id === "ui-empty-bigCube",
+    )!;
+    const result = await readDemoCanvasCardData({
+      config: retention.config,
+      card,
+      nowMs: Date.UTC(2026, 11, 16, 19),
+    });
+    expect(result.status).toBe("ok");
+    expect(result.datasets).toHaveLength(1);
+    expect(result.datasets[0]?.rows).toEqual([]);
+  });
+
   it("registers 47 real Demo presets and every legal size in isolated QA resources", () => {
     const showcase = demoCanvasShowcases();
     const visible = showcase.filter(({ id }) => !isHiddenCanvasShowcase(id));

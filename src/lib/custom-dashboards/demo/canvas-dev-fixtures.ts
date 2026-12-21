@@ -8,12 +8,27 @@
  *
  * The UI test dashboards each showcase the appearance of one component.
  */
+import { DASHBOARD_LIMITS } from "@/lib/custom-dashboards/contract/config";
 import {
   type DashboardCardV2,
   type DashboardConfigV2,
   dashboardConfigV2Schema,
+  serializeDashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
-import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
+import {
+  CARD_SIZE_SPANS,
+  type CardSize,
+} from "@/lib/custom-dashboards/contract/sizes";
+import {
+  type CanvasOptionKey,
+  type CanvasPreset,
+  compileCanvasVisualization,
+  P3_PRESETS,
+  type PresetId,
+  presetOptionKeys,
+  presetOptionValues,
+  presetSupportsOption,
+} from "@/lib/custom-dashboards/contract/visualization-v2";
 
 import {
   canvasCard,
@@ -231,9 +246,10 @@ function page(
   name: string,
   layout: readonly (readonly [DashboardCardV2, CardSize])[],
   comparison: "off" | "previous" = "off",
+  dashboardId = prefix + id,
 ): DevFixture {
   return {
-    id: prefix + id,
+    id: dashboardId,
     name,
     description: DESCRIPTION,
     config: dashboardConfigV2Schema.parse({
@@ -948,13 +964,372 @@ function gaugeFixture(base: DashboardCardV2): DevFixture {
   };
 }
 
+const UI_CHART_NAMES = {
+  metric: "指标卡",
+  "metric-list": "指标列表",
+  gauge: "仪表图",
+  bullet: "子弹图",
+  progress: "进度",
+  line: "折线图",
+  area: "面积图",
+  "time-bar": "时序柱状图",
+  combo: "组合图",
+  "range-band": "区间带",
+  bump: "排名趋势",
+  "category-bar": "分类柱状图",
+  dumbbell: "哑铃图",
+  lollipop: "棒棒糖图",
+  "diverging-bar": "发散条形图",
+  "range-bar": "区间柱",
+  waterfall: "瀑布图",
+  pareto: "帕累托图",
+  radar: "雷达图",
+  pie: "饼图",
+  donut: "环形图",
+  "ratio-bar": "比例条",
+  waffle: "华夫图",
+  treemap: "矩形树图",
+  sunburst: "旭日图",
+  icicle: "冰柱图",
+  mosaic: "马赛克图",
+  histogram: "直方图",
+  "box-plot": "箱线图",
+  cdf: "累积分布",
+  density: "密度",
+  "histogram-2d": "二维直方图",
+  scatter: "散点图",
+  bubble: "气泡图",
+  heatmap: "热力图",
+  "bubble-matrix": "气泡矩阵",
+  "calendar-heatmap": "日历热力图",
+  "geo-map": "地图",
+  funnel: "漏斗",
+  retention: "留存",
+  table: "表格",
+  "pivot-table": "透视表",
+  text: "文本",
+  step: "阶梯图",
+  streamgraph: "流图",
+  slope: "斜率图",
+  violin: "小提琴图",
+} satisfies Record<PresetId, string>;
+
+const UI_OPTION_NAMES: Partial<Record<CanvasOptionKey, string>> = {
+  orientation: "方向",
+  stack: "堆叠",
+  labels: "数值标签",
+  legend: "图例",
+  range: "量程",
+  target: "目标",
+  trend: "趋势",
+  zeroBaseline: "零基线",
+  interpolation: "插值",
+  displayLimit: "显示条数",
+  shading: "底纹",
+  waffleCells: "格子数",
+  threshold: "阈值",
+};
+
+type UiLayout = [DashboardCardV2, CardSize][];
+
+function withComparison(
+  card: DashboardCardV2,
+  mode: "off" | "previous",
+): DashboardCardV2 {
+  return {
+    ...card,
+    queries: card.queries.map((query) => ({
+      ...query,
+      context: { ...query.context, comparison: mode },
+    })),
+  };
+}
+
+const optionSamples = {
+  orientation: ["horizontal", "vertical"],
+  trend: ["off", "area", "sparkline"],
+  labels: ["auto", "always", "never"],
+  legend: ["auto", "show", "hide"],
+  zeroBaseline: [false, true],
+  interpolation: ["linear", "step", "monotone"],
+  displayLimit: [undefined, 3, 10],
+  shading: ["show", "hide"],
+  waffleCells: [undefined, 10, 50, 100],
+  text: [
+    "",
+    "一行说明。",
+    "第一行说明。\n\n第二段包含一段较长的说明文字。".repeat(6),
+  ],
+} satisfies Partial<{
+  [K in CanvasOptionKey]: readonly Preset["options"][K][];
+}>;
+
+function uiOptionMatrix(
+  chart: CanvasPreset,
+  sample: DashboardCardV2,
+): { options: Preset["options"]; labels: string[] }[] {
+  const base = preset(sample).options;
+  const target = base.target ?? 750;
+  const samples: Partial<{
+    [K in CanvasOptionKey]: readonly Preset["options"][K][];
+  }> = {
+    ...optionSamples,
+    range: [
+      base.range,
+      { min: 0, max: target * 2 },
+      { min: 0, max: target / 2 },
+    ],
+    target: [undefined, target, target * 2],
+    threshold: [
+      undefined,
+      [
+        {
+          value: target / 2,
+          color: { kind: "semanticRole", role: "threshold-warn" },
+        },
+      ],
+      [
+        { value: 0, color: { kind: "semanticRole", role: "threshold-good" } },
+        {
+          value: target / 2,
+          color: { kind: "semanticRole", role: "threshold-warn" },
+        },
+        {
+          value: target,
+          color: { kind: "semanticRole", role: "threshold-bad" },
+        },
+      ],
+    ],
+  };
+  let combinations: ReturnType<typeof uiOptionMatrix> = [
+    { options: base, labels: [] },
+  ];
+  for (const key of presetOptionKeys(chart)) {
+    const values = presetOptionValues(chart, key) ?? samples[key];
+    if (!values) throw Error("Missing Canvas UI samples for option " + key);
+    const unique = new Map(
+      values
+        .filter(
+          (value) =>
+            value === undefined || presetSupportsOption(chart, key, value),
+        )
+        .map((value) => [JSON.stringify(value), value]),
+    );
+    combinations = combinations.flatMap(({ options, labels }) =>
+      [...unique.values()].map((value) => ({
+        options: { ...options, [key]: value },
+        labels: [
+          ...labels,
+          typeof value === "string" && key === "text"
+            ? value.length > 30
+              ? "多段文字"
+              : value
+                ? "单行文字"
+                : "空白文字"
+            : `${UI_OPTION_NAMES[key] ?? key} ${Array.isArray(value) ? value.length : typeof value === "object" && "min" in value ? `${value.min}–${value.max}` : (value ?? "默认")}`,
+        ],
+      })),
+    );
+  }
+  return combinations;
+}
+
+const UI_SIZE_NAMES: Record<CardSize, string> = {
+  cube: "1×1",
+  fat: "2×1",
+  tall: "1×2",
+  bigCube: "2×2",
+};
+
+function uiDataStates(base: DashboardCardV2): DashboardCardV2[] {
+  if (!base.queries.length) return [];
+  return [
+    { ...base, id: "ui-empty", title: "无数据" },
+    { ...broken(base, "ui-binding"), title: "配置错误" },
+    { ...unavailable(base, "ui-source"), title: "数据来源不可用" },
+  ];
+}
+
+function uiOptionalBindings(chart: CanvasPreset, card: DashboardCardV2) {
+  const visual = preset(card);
+  const optional = Object.keys(visual.bindings).filter(
+    (role) => chart.roles[role]?.min === 0 && visual.bindings[role]?.length,
+  );
+  const omissions = optional.reduce<string[][]>(
+    (sets, role) => [...sets, ...sets.map((set) => [...set, role])],
+    [[]],
+  );
+  return omissions.slice(1).map((omitted) => ({
+    ...card,
+    title: `省略可选字段 · ${omitted.join(" / ")}`,
+    visualization: {
+      ...visual,
+      bindings: Object.fromEntries(
+        Object.entries(visual.bindings).filter(
+          ([role]) => !omitted.includes(role),
+        ),
+      ),
+    },
+  }));
+}
+
 export function canvasUiTestFixtures(
   cards: readonly DashboardCardV2[],
+  variants: readonly DashboardCardV2[],
+  development: readonly DevFixture[],
 ): DevFixture[] {
-  return [
+  const completed = [
     metricFixture(pick(cards, "metric")),
     metricListFixture(),
     gaugeFixture(pick(cards, "gauge")),
+  ];
+  const examples = [
+    ...variants,
+    ...development
+      .slice(1)
+      .flatMap(({ config }) =>
+        config.cards.map((card) =>
+          config.defaults.comparison?.mode === "previous"
+            ? withComparison(card, "previous")
+            : card,
+        ),
+      ),
+  ];
+  const byChart = P3_PRESETS.flatMap((chart, chartIndex) => {
+    const hasHandwrittenPage = ["metric", "metric-list", "gauge"].includes(
+      chart.id,
+    );
+    const base = withComparison(pick(cards, chart.id), "off");
+    const cases = examples.filter((card) => preset(card).presetId === chart.id);
+    if (chart.id === "step") {
+      const line = variants.find((card) => card.id === "line_series");
+      if (line)
+        cases.unshift({
+          ...line,
+          visualization: { ...preset(line), presetId: "step" },
+        });
+    }
+    // Legends and stacks need a series to make their options visible.
+    const seriesExample = cases.find(
+      (card) => preset(card).bindings.series?.length,
+    );
+    const trendExample = cases.find(
+      (card) => preset(card).bindings.trend?.length,
+    );
+    const sample = seriesExample ?? trendExample ?? base;
+    const matrix = uiOptionMatrix(chart, sample);
+    const states = uiDataStates(base);
+    const layouts: UiLayout[] = [[]];
+    for (const [sizeIndex, size] of chart.allowedSizes.entries()) {
+      const caseTitle = (title: string) =>
+        `${UI_SIZE_NAMES[size]} · ${title}`.slice(
+          0,
+          DASHBOARD_LIMITS.titleLength,
+        );
+      const primary = layouts[0]!;
+      const add = (layout: UiLayout, card: DashboardCardV2, title: string) => {
+        layout.push([{ ...card, title: caseTitle(title) }, size]);
+      };
+      add(primary, base, "默认");
+      if (base.queries.length)
+        add(primary, withComparison(base, "previous"), "上期对比");
+      for (const card of states) add(primary, card, card.title);
+      const seen = new Set(
+        primary
+          .filter(([, itemSize]) => itemSize === size)
+          .map(([card]) =>
+            JSON.stringify([card.queries, card.transforms, card.visualization]),
+          ),
+      );
+      const validCases: UiLayout = [];
+      const addUnique = (card: DashboardCardV2, title: string) => {
+        const key = JSON.stringify([
+          card.queries,
+          card.transforms,
+          card.visualization,
+        ]);
+        if (
+          seen.has(key) ||
+          !compileCanvasVisualization(card.visualization, size).ok
+        )
+          return;
+        seen.add(key);
+        add(validCases, card, title);
+      };
+      for (const card of [...cases, ...uiOptionalBindings(chart, base)]) {
+        addUnique(card, card.title);
+      }
+      for (const { options, labels } of matrix) {
+        if (
+          ("target" in options || "range" in options) &&
+          options.target === undefined &&
+          options.range === undefined &&
+          !preset(sample).bindings.target?.length
+        )
+          continue;
+        const card = {
+          ...sample,
+          visualization: { ...preset(sample), options },
+        };
+        const title = labels.join(" · ");
+        addUnique(withComparison(card, "off"), title);
+        if (card.queries.length)
+          addUnique(withComparison(card, "previous"), `上期 · ${title}`);
+      }
+      // Keep each overflow page homogeneous so swapping options is easy to compare.
+      const pageSize = 42;
+      const remainingDefaults =
+        (chart.allowedSizes.length - sizeIndex - 1) *
+        (1 + states.length + Number(base.queries.length > 0));
+      if (primary.length + validCases.length + remainingDefaults <= pageSize)
+        primary.push(...validCases);
+      else
+        for (let start = 0; start < validCases.length; start += pageSize)
+          layouts.push(validCases.slice(start, start + pageSize));
+    }
+    return layouts.map((layout, part) => {
+      const pageIndex = part + Number(hasHandwrittenPage);
+      const pageCount = layouts.length + Number(hasHandwrittenPage);
+      const ordered = [...layout].sort(
+        ([, a], [, b]) =>
+          CARD_SIZE_SPANS[b].columns - CARD_SIZE_SPANS[a].columns ||
+          CARD_SIZE_SPANS[b].rows - CARD_SIZE_SPANS[a].rows,
+      );
+      const dashboard = page(
+        "",
+        UI_TEST_PREFIX +
+          UI_CHART_NAMES[chart.id] +
+          (pageIndex ? ` · ${pageIndex + 1}/${pageCount}` : ""),
+        ordered.map(([card, size], index) => [
+          {
+            ...card,
+            id: card.id === "ui-empty" ? `ui-empty-${size}` : `ui-${index + 1}`,
+          },
+          size,
+        ]),
+        "off",
+        "00000000-0000-4000-8000-0000000e" +
+          chartIndex.toString(16).padStart(2, "0") +
+          pageIndex.toString(16).padStart(2, "0"),
+      );
+      if (!serializeDashboardConfigV2(dashboard.config))
+        throw Error(
+          "Canvas UI matrix page exceeds the config budget: " + dashboard.name,
+        );
+      return {
+        ...dashboard,
+        description:
+          "展示此图表的尺寸、可见设置组合、上期对比及数据状态。" +
+          (pageCount > 1
+            ? ` 同名仪表盘共 ${pageCount} 页，续页展示其他组合。`
+            : ""),
+      };
+    });
+  });
+  return [
+    ...completed,
+    ...byChart.filter(({ id }) => id.endsWith("00")),
+    ...byChart.filter(({ id }) => !id.endsWith("00")),
   ];
 }
 

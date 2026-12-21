@@ -449,7 +449,7 @@ function paramsForCategory(
 }
 
 /** Demo-only, worker-safe fixture reads. No request, mutation or production access. */
-export function readDemoCanvasCardData(input: {
+export async function readDemoCanvasCardData(input: {
   readonly config: DashboardConfigV2;
   readonly card: DashboardCardV2;
   readonly timeRange?: unknown;
@@ -461,7 +461,7 @@ export function readDemoCanvasCardData(input: {
   readonly scheduler?: CanvasCardReadOptions["scheduler"];
 }) {
   const nowMs = input.nowMs ?? Date.now();
-  return readCanvasCardData(input.config, input.card, {
+  const result = await readCanvasCardData(input.config, input.card, {
     nowMs,
     privateDashboard: true,
     timeRange: input.timeRange,
@@ -490,4 +490,17 @@ export function readDemoCanvasCardData(input: {
       return executeDemoExplore(siteId, dto, nowMs, factBrush).payload;
     },
   });
+  // Some demo providers synthesize values even for a historical date with
+  // no seeded observations. Give the UI fixture an empty result with the
+  // same schema so it exercises the ordinary empty-card rendering path.
+  if (!/^ui-empty-(cube|fat|tall|bigCube)$/.test(input.card.id)) return result;
+  return {
+    ...result,
+    datasets: result.datasets.map((dataset) => ({
+      ...dataset,
+      rows: [],
+      totals: undefined,
+    })),
+    referenceDatasets: [],
+  };
 }

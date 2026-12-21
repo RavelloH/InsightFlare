@@ -206,7 +206,6 @@ function MetricPlot(props: CanvasPlotProps) {
           change={(a.value - prior) / Math.abs(prior)}
           polarity={canvasMetricPolarity(lead, model.visual)}
           label={priorLabel ?? undefined}
-          small
         />
       ) : null;
     const fieldDescription = [
@@ -238,6 +237,7 @@ function MetricPlot(props: CanvasPlotProps) {
         valueLabel={valueLabel}
         fieldDescription={fieldDescription}
         large={props.size === "bigCube"}
+        compact={compact}
         badge={priorBadge}
         min={domain.min}
         max={domain.max}

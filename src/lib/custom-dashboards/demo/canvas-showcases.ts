@@ -631,11 +631,9 @@ const OPTION_PAGES = [
       ["gauge--tall", "tall"],
       ["gauge--bigCube", "bigCube"],
       ["gauge_threshold", "fat"],
-      ["bullet--tall", "tall"],
-      ["bullet_threshold", "bigCube"],
+      ["bullet_threshold", "fat"],
       ["bullet--cube", "cube"],
       ["bullet--fat", "fat"],
-      ["bullet--bigCube", "bigCube"],
       ["progress--tall", "tall"],
       ["progress--bigCube", "bigCube"],
       ["progress--cube", "cube"],
@@ -958,6 +956,7 @@ export function demoCanvasShowcases(): CanvasShowcase[] {
       ),
     ],
   });
+  const development = canvasDevFixtures(cards);
   return [
     {
       id: CANVAS_GALLERY_DASHBOARD_ID,
@@ -967,9 +966,9 @@ export function demoCanvasShowcases(): CanvasShowcase[] {
       config: gallery,
     },
     ...pages,
-    ...canvasUiTestFixtures(cards),
+    ...canvasUiTestFixtures(cards, variants, development),
     // TEMPORARY development pages.
-    ...canvasDevFixtures(cards),
+    ...development,
     ...dashboards,
     {
       id: CANVAS_STRESS_DASHBOARD_ID,
