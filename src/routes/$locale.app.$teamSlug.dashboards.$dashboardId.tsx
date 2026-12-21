@@ -65,6 +65,7 @@ function TeamDashboardPage() {
         { id: teamContext.activeTeam.id, name: teamContext.activeTeam.name },
       ]}
       links={{
+        scopedTeamId: teamContext.activeTeam.id,
         home: teamBase,
         dashboard: (id) => `${teamBase}/dashboards/${id}`,
       }}

@@ -606,6 +606,23 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       const link = page.getByRole("link", { name: dashboardName, exact: true });
       const scopeHref = /[?&]configVersion=3(?:&|$)/;
       if (convert) {
+        // A portable team dashboard can also be addressed from the personal
+        // route, which does not mount the private scoped reader. It must not
+        // offer the irreversible conversion on that route.
+        const personal = await page.context().newPage();
+        try {
+          await personal.goto("/en/app/dashboards/" + dashboardId);
+          await expect(
+            personal.getByRole("heading", { name: dashboardName }),
+          ).toBeVisible();
+          await expect(
+            personal.getByRole("button", {
+              name: "Switch to multi-site sources",
+            }),
+          ).toHaveCount(0);
+        } finally {
+          await personal.close();
+        }
         await expect(link).not.toHaveAttribute("href", scopeHref);
         await link.click();
         await page

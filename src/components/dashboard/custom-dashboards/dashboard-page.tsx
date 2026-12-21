@@ -202,6 +202,8 @@ const CanvasEditorDialog = lazy(() =>
 );
 
 export interface DashboardPageLinks {
+  /** Only this team route mounts the scoped reader after conversion. */
+  readonly scopedTeamId?: string;
   /** Where to go after deleting (workspace or team home). */
   readonly home: string;
   readonly dashboard: (id: string) => string;
@@ -874,6 +876,7 @@ function DashboardBody({
   const automatic = isAutomaticLayout(config.layout, columns);
 
   const conversionTeam =
+    links.scopedTeamId === dashboard.teamId &&
     dashboard.canEdit &&
     dashboard.isOwner &&
     dashboard.visibility === "private" &&
