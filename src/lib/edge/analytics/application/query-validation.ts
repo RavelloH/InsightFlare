@@ -6,6 +6,11 @@ import type {
   ExploreQuery,
   ExploreResult,
 } from "@/lib/edge/analytics/contract/operations/explore";
+import {
+  matchesPrivateObservedHistogramSubject,
+  matchesPrivateScopedExploreSubject,
+  matchesScopedApiExploreSubject,
+} from "@/lib/edge/analytics/contract/policy";
 import type {
   AnalyticsDomainError,
   ObservedFactReadPurpose,
@@ -13,13 +18,8 @@ import type {
   QueryContext,
   QueryInput,
   QueryOperation,
+  SemanticSubjectDomain,
 } from "@/lib/edge/analytics/contract/types";
-import {
-  matchesPrivateObservedHistogramSubject,
-  matchesPrivateScopedExploreSubject,
-  matchesScopedApiExploreSubject,
-  type SemanticSubjectDomain,
-} from "@/lib/edge/analytics/engine/semantic/subject";
 import {
   analyzeFilterDocument,
   filterDocumentUsesAdvancedExpressions,
