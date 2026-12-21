@@ -38,6 +38,7 @@ import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filt
 import {
   readPrivateCanvasCardData,
   readPrivateCanvasFusedVisitMetricDemandProof,
+  readPrivateCanvasMeteredScopedVisitProof,
   readPrivateCanvasMeteredVisitViewsProof,
   readPrivateCanvasPairedDemandProof,
   readPrivateCanvasVisitAlignmentProof,
@@ -5693,6 +5694,253 @@ describe("dashboard resource API", () => {
     expect(JSON.stringify(after.rows)).not.toMatch(
       /Same name|Renamed project|site-b1/,
     );
+
+    const hourMs = 3_600_000;
+    const hourStart = Date.parse("2026-11-01T05:00:00Z");
+    const hourTo = hourStart + 4 * hourMs;
+    addVisit.run("metered-first-fold", hourStart + hourMs / 2, "site-a1");
+    addVisit.run("metered-second-fold", hourStart + 1.5 * hourMs, "site-a2");
+    addVisit.run("metered-tail", hourStart + 3.5 * hourMs, "site-a2");
+    addVisit.run("metered-foreign", hourStart + hourMs, "site-b1");
+    database
+      .prepare(
+        "UPDATE visits SET session_id='s2' WHERE visit_id='metered-tail'",
+      )
+      .run();
+    const owned = await call(instrumented, "member", "GET", {
+      id,
+      query: "?configVersion=3",
+    });
+    expect(owned.status).toBe(200);
+    const saved = privateScopedDashboardConfigSchema.parse(
+      owned.json.dashboard.config,
+    );
+    const source = { type: "sites", siteIds: ["site-a1", "site-a2"] } as const;
+    const hourly = {
+      id: "metered-hourly",
+      queries: [
+        {
+          id: "q",
+          kind: "explore",
+          source,
+          context: { filterMode: "inherit", comparison: "never" },
+          definition: {
+            source: "visit",
+            interval: "hour",
+            dimensions: [
+              { id: "at", field: { kind: "visit", field: "visitedAt" } },
+            ],
+            measures: [{ id: "views", operation: "metric", metric: "views" }],
+            sort: { id: "at", direction: "asc" },
+          },
+        },
+      ],
+      transforms: [],
+      visualization: {
+        mode: "preset",
+        presetId: "time-bar",
+        presetVersion: 1,
+        bindings: {
+          time: [{ datasetId: "q", fieldId: "at" }],
+          value: [{ datasetId: "q", fieldId: "views" }],
+        },
+      },
+    };
+    const distinct = (metric: "visitors" | "sessions") => ({
+      id: metric,
+      queries: [
+        {
+          id: "q",
+          kind: "explore",
+          source,
+          context: { filterMode: "inherit", comparison: "never" },
+          definition: {
+            source: "visit",
+            measures: [{ id: metric, operation: "metric", metric }],
+          },
+        },
+      ],
+      transforms: [],
+      visualization: {
+        mode: "preset",
+        presetId: "metric",
+        presetVersion: 1,
+        bindings: { value: [{ datasetId: "q", fieldId: metric }] },
+      },
+    });
+    const added = [hourly, distinct("visitors"), distinct("sessions")];
+    const portfolio = privateScopedDashboardConfigSchema.parse({
+      ...saved,
+      layout: {
+        ...saved.layout,
+        items: [
+          ...saved.layout.items,
+          ...added.map(({ id }) => ({ cardId: id, size: "fat" })),
+        ],
+      },
+      cards: [...saved.cards, ...added],
+    });
+    database
+      .prepare("UPDATE dashboards SET config_json=? WHERE id=?")
+      .run(JSON.stringify(portfolio), id);
+    const request = () =>
+      new Request("https://app.test/api/private/dashboards/" + id);
+    const range = (start: number, to: number, timeZone = "UTC") => ({
+      kind: "absolute" as const,
+      from: new Date(start).toISOString(),
+      to: new Date(to).toISOString(),
+      timeZone,
+    });
+    const rankRange = range(from, now);
+    const hourRange = range(hourStart, hourTo, "America/New_York");
+    const base = {
+      config: portfolio,
+      nowMs: now,
+      dashboardTeamId: "team-a",
+      session: session("member"),
+    };
+    const metered = (
+      req: Request,
+      card: string,
+      timeRange = rankRange,
+      candidate = portfolio,
+    ) =>
+      readPrivateCanvasMeteredScopedVisitProof(req, instrumented, {
+        ...base,
+        config: candidate,
+        cardId: card,
+        timeRange,
+      });
+    const physical = () =>
+      trace.preparedSql.filter((sql) => factStatement.test(sql)).length;
+    const baseline = await readPrivateCanvasCardData(request(), instrumented, {
+      ...base,
+      card: portfolio.cards[0]!,
+      timeRange: rankRange,
+      allowScopedExplore: true,
+    });
+    trace.preparedSql.length = 0;
+    const mixed = request();
+    const ranking = await metered(mixed, cardId);
+    expect(ranking).toEqual(baseline);
+    const rankRows = ranking?.datasets[0];
+    if (rankRows?.kind !== "table")
+      throw new Error("Missing authorized ranking");
+    expect(rankRows.rows).toEqual(before.rows);
+    expect(physical()).toBe(8);
+
+    expect(await metered(mixed, "metered-hourly", hourRange)).toMatchObject({
+      status: "ok",
+      datasets: [
+        {
+          metadata: {
+            provenance: "raw",
+            precision: "exact",
+            completeness: "complete",
+            window: { timeZone: "America/New_York" },
+          },
+          rows: [hourStart, hourStart + hourMs, hourStart + 3 * hourMs].map(
+            (at) => ({
+              key: [datasetValue(at)],
+              values: { at: datasetValue(at), views: datasetValue(1) },
+            }),
+          ),
+        },
+      ],
+    });
+    expect(physical()).toBe(10);
+    expect(
+      await metered(
+        mixed,
+        "metered-hourly",
+        range(hourStart + 1, hourTo, "America/New_York"),
+      ),
+    ).toMatchObject({
+      status: "unavailable",
+      queries: [
+        { status: "error", code: "private_hourly_window_not_supported" },
+      ],
+      datasets: [],
+    });
+    expect(physical()).toBe(10);
+    for (const [metric, count, semanticType] of [
+      ["visitors", 2, "site-local-distinct-visitor-count-sum"],
+      ["sessions", 3, "site-local-distinct-session-count-sum"],
+    ] as const) {
+      const starting = physical();
+      expect(await metered(mixed, metric, hourRange)).toMatchObject({
+        status: "ok",
+        datasets: [
+          {
+            columns: [{ id: metric, semanticType, additivity: "non-additive" }],
+            rows: [{ values: { [metric]: datasetValue(count) } }],
+          },
+        ],
+      });
+      expect(physical() - starting).toBe(2);
+    }
+    expect(physical()).toBe(14);
+
+    const filtered = privateScopedDashboardConfigSchema.parse({
+      ...portfolio,
+      defaults: { ...portfolio.defaults, filterDsl: 'page.path eq "/ranking"' },
+    });
+    const filteredRank = await metered(mixed, cardId, rankRange, filtered);
+    expect(filteredRank?.status).toBe("ok");
+    expect(filteredRank?.datasets[0]).toMatchObject({ rows: before.rows });
+    expect(physical()).toBe(22);
+    expect(
+      await metered(mixed, "sessions", range(hourStart - 1000, hourTo)),
+    ).toMatchObject({
+      status: "ok",
+    });
+    expect(physical()).toBe(24);
+    expect(await metered(mixed, cardId, range(from - 1000, now))).toMatchObject(
+      {
+        status: "unavailable",
+        queries: [{ status: "error", code: "query-cost-exceeded" }],
+        datasets: [],
+      },
+    );
+    expect(physical()).toBe(24);
+
+    // The cursor is issued and verified by the existing canonical pager.
+    // Once the next page can't fit, comment on incompleteness, not an empty
+    // result or an unauthorized second 24-statement budget.
+    trace.preparedSql.length = 0;
+    const constrained = request();
+    for (let i = 0; i < 9; i++)
+      expect(
+        await metered(
+          constrained,
+          "sessions",
+          range(hourStart - i * 1000, hourTo),
+        ),
+      ).toMatchObject({ status: "ok" });
+    expect(physical()).toBe(18);
+    const page = await metered(constrained, cardId);
+    expect(page).toMatchObject({
+      status: "partial",
+      queriesExecuted: 2,
+      queries: [
+        { status: "partial", continuationReason: "query-cost-exceeded" },
+      ],
+      datasets: [
+        {
+          rows: before.rows.slice(0, 100),
+          metadata: {
+            completeness: "partial",
+            truncated: true,
+            cursor: expect.any(String),
+          },
+        },
+      ],
+    });
+    expect(physical()).toBe(22);
+    expect(
+      await metered(constrained, "sessions", range(hourStart - 10_000, hourTo)),
+    ).toMatchObject({ status: "ok" });
+    expect(physical()).toBe(24);
   });
 
   it("converts a direct hourly Visits bar, preserves folds and gaps, and rejects over-budget or clipped ranges before fact reads", async () => {

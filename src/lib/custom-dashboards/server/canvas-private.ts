@@ -259,7 +259,8 @@ type PrivateCanvasCardHostInput = {
 
 type ScopedViewsRequest = NonNullable<ReturnType<typeof getScopedViewsRequest>>;
 type MeteredCanvasProof = {
-  readonly kind: "exact-views" | "paired-visit" | "exact-event";
+  readonly kind:
+    "exact-views" | "paired-visit" | "scoped-visit" | "exact-event";
   readonly state: ScopedViewsRequest;
 };
 
@@ -463,7 +464,7 @@ function scopedViewsOperation(time: QueryTime) {
   ] as const;
 }
 
-type MeteredScalarProofInput = Omit<
+type MeteredCardProofInput = Omit<
   PrivateCanvasCardHostInput,
   "card" | "config" | "allowScopedExplore" | "ownerDraftNativeReads"
 > & {
@@ -476,38 +477,64 @@ type MeteredScalarProofInput = Omit<
 export function readPrivateCanvasMeteredVisitViewsProof(
   request: Request,
   env: Env,
-  input: MeteredScalarProofInput,
+  input: MeteredCardProofInput,
 ) {
-  return readMeteredScalarProof(request, env, input, "exact-views");
+  return readMeteredCardProof(request, env, input, "exact-views");
 }
 
 export function readPrivateCanvasMeteredEventCountProof(
   request: Request,
   env: Env,
-  input: MeteredScalarProofInput,
+  input: MeteredCardProofInput,
 ) {
-  return readMeteredScalarProof(request, env, input, "exact-event");
+  return readMeteredCardProof(request, env, input, "exact-event");
 }
 
-async function readMeteredScalarProof(
+export function readPrivateCanvasMeteredScopedVisitProof(
   request: Request,
   env: Env,
-  input: MeteredScalarProofInput,
-  kind: "exact-views" | "exact-event",
+  input: MeteredCardProofInput,
+) {
+  return readMeteredCardProof(request, env, input, "scoped-visit");
+}
+
+async function readMeteredCardProof(
+  request: Request,
+  env: Env,
+  input: MeteredCardProofInput,
+  kind: Exclude<MeteredCanvasProof["kind"], "paired-visit">,
 ) {
   const parsed = privateScopedDashboardConfigSchema.safeParse(input.config);
-  if (!parsed.success || !input.dashboardTeamId || input.factBrush) return null;
+  if (!parsed.success || !input.dashboardTeamId) return null;
   const config = parsed.data;
   const card = config.cards.find(({ id }) => id === input.cardId);
   if (!card) return null;
   const [query] = card.queries;
   if (!query || query.source.type === "site") return null;
-  if (
-    kind === "exact-views"
+  if (kind === "scoped-visit") {
+    if (
+      card.queries.some(
+        (leaf) =>
+          leaf.source.type === "site" ||
+          leaf.kind !== "explore" ||
+          leaf.definition.source !== "visit",
+      )
+    )
+      return null;
+    // The already-proven exact path can share its physical permit with a
+    // DAG leaf. Other queries keep every canonical filter/cursor decision.
+    if (
+      !input.factBrush &&
+      privateCanvasIndependentVisitMetric(card) === "views"
+    )
+      kind = "exact-views";
+  } else if (
+    input.factBrush ||
+    (kind === "exact-views"
       ? privateCanvasIndependentVisitMetric(card) !== "views"
       : card.queries.length !== 1 ||
         query.kind !== "explore" ||
-        query.definition.source !== "event"
+        query.definition.source !== "event")
   )
     return null;
   const state = getScopedViewsRequest(request, env, input);
@@ -746,8 +773,10 @@ function privateCanvasCardHost(
   const { session, dashboardTeamId, timeRange } = input;
   const scopedViews =
     metered?.kind === "exact-views" ? metered.state : undefined;
-  const pairedVisitRequest =
-    metered?.kind === "paired-visit" ? metered.state.execution : undefined;
+  const visitRequest =
+    metered?.kind === "paired-visit" || metered?.kind === "scoped-visit"
+      ? metered.state.execution
+      : undefined;
   const eventRequest =
     metered?.kind === "exact-event" ? metered.state.execution : undefined;
   const nowMs = input.nowMs ?? appNow();
@@ -968,10 +997,10 @@ function privateCanvasCardHost(
                   return plan.read(0, subscriber);
                 },
               })
-            : pairedVisitRequest || eventRequest
+            : visitRequest || eventRequest
               ? createD1TeamQueryRuntime({
                   env,
-                  privateSharedVisitRequest: pairedVisitRequest,
+                  privateSharedVisitRequest: visitRequest,
                   privateSharedEventRequest: eventRequest,
                 })
               : createEdgeTeamAnalyticsRuntime({
@@ -985,7 +1014,7 @@ function privateCanvasCardHost(
             : {
                 executePair: (run) =>
                   executeD1PrivateVisitPair(
-                    { env, privateSharedVisitRequest: pairedVisitRequest },
+                    { env, privateSharedVisitRequest: visitRequest },
                     run,
                   ),
               }),
