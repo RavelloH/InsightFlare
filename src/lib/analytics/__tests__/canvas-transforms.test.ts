@@ -13,6 +13,7 @@ import {
   type DatasetTable,
   type DatasetValue,
   RawObservedHistogramPartitions,
+  RawObservedSessionPageMomentPartitions,
   RawVisitSiteMetricPartitions,
 } from "@/lib/analytics/dataset";
 
@@ -2063,5 +2064,36 @@ it("keeps a sealed duration statistic family separate from means, duplicated sco
   ).toEqual({ kind: "unsupported" });
   expect(
     family.reaggregate(family.table, "durationSampleMeanMs", () => {}),
+  ).toEqual({ kind: "unsupported" });
+});
+
+it("refuses a replayed or incomplete Session moment scope and drops proof on derived tables", () => {
+  const window = { fromMs: 1, toMs: 10, timeZone: "UTC" };
+  const a = {
+    siteIds: ["a"],
+    scannedPages: 1,
+    moments: { sessions: 1, pages: 1, squaredPages: 1 },
+  };
+  const make = RawObservedSessionPageMomentPartitions.fromSealedReport;
+  expect(make("raw", window, ["a", "b"], [a])).toBeNull();
+  expect(make("raw", window, ["a"], [a, a])).toBeNull();
+  expect(make("raw", window, ["a"], [{ ...a, scannedPages: 0 }])).toBeNull();
+  expect(
+    make("raw", window, ["a"], [{ ...a, scannedPages: 20001 }]),
+  ).toBeNull();
+  const source = make("raw", window, ["a"], [a])!;
+  const other = make("raw", { ...window, toMs: 11 }, ["a"], [a])!;
+  expect(
+    source.reaggregate(other.table, "sessionPageSampleVariance", () => {}),
+  ).toEqual({ kind: "unsupported" });
+  expect(
+    source.reaggregate(
+      {
+        ...source.table,
+        metadata: { ...source.table.metadata, completeness: "partial" },
+      },
+      "sessionPagePopulationVariance",
+      () => {},
+    ),
   ).toEqual({ kind: "unsupported" });
 });

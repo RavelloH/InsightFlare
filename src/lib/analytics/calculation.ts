@@ -364,6 +364,97 @@ export function finalizeObservedFixedBands(state: ObservedFixedBandState) {
   };
 }
 
+/** Shared bounded Page carrier limit; moments carry no raw Session data. */
+export const OBSERVED_PAGE_ENTITY_MAX_CANDIDATES = 20_000;
+export interface ObservedSessionPageMoments {
+  readonly sessions: number;
+  readonly pages: number;
+  readonly squaredPages: number;
+}
+const observedSessionMoments: unique symbol = Symbol(
+  "observedSessionPageMoments",
+);
+export type ObservedSessionPageMomentState = Readonly<
+  ObservedSessionPageMoments & { [observedSessionMoments]: true }
+>;
+export const OBSERVED_SESSION_PAGE_MOMENT_FIELDS = [
+  "sessionPageWeightedMean",
+  "sessionPagePopulationVariance",
+  "sessionPageSampleVariance",
+] as const;
+export type ObservedSessionPageMomentField =
+  (typeof OBSERVED_SESSION_PAGE_MOMENT_FIELDS)[number];
+
+export function isObservedSessionPageMomentField(
+  value: string,
+): value is ObservedSessionPageMomentField {
+  return OBSERVED_SESSION_PAGE_MOMENT_FIELDS.some((field) => field === value);
+}
+
+export function accumulateObservedSessionPageMoments(
+  moments: ObservedSessionPageMoments,
+): ObservedSessionPageMomentState | null {
+  const { sessions, pages, squaredPages } = moments;
+  if (
+    !Number.isSafeInteger(sessions) ||
+    sessions < 0 ||
+    !Number.isSafeInteger(pages) ||
+    pages < sessions ||
+    pages > OBSERVED_PAGE_ENTITY_MAX_CANDIDATES ||
+    !Number.isSafeInteger(squaredPages) ||
+    squaredPages < pages ||
+    (squaredPages - pages) % 2 !== 0
+  )
+    return null;
+  if (sessions === 0) {
+    if (pages !== 0 || squaredPages !== 0) return null;
+  } else {
+    // Positive samples sum to pages. An even split is the smallest possible
+    // second moment; concentrating extras in one Session is the largest.
+    const low = Math.floor(pages / sessions);
+    const highCount = pages % sessions;
+    const minSquares =
+      (sessions - highCount) * low * low + highCount * (low + 1) ** 2;
+    const maxSquares = (pages - sessions + 1) ** 2 + sessions - 1;
+    if (squaredPages < minSquares || squaredPages > maxSquares) return null;
+  }
+  return Object.freeze({
+    [observedSessionMoments]: true as const,
+    sessions,
+    pages,
+    squaredPages,
+  });
+}
+
+export function mergeObservedSessionPageMoments(
+  left: ObservedSessionPageMomentState,
+  right: ObservedSessionPageMomentState,
+): ObservedSessionPageMomentState | null {
+  return accumulateObservedSessionPageMoments({
+    sessions: left.sessions + right.sessions,
+    pages: left.pages + right.pages,
+    squaredPages: left.squaredPages + right.squaredPages,
+  });
+}
+
+export function finalizeObservedSessionPageMoment(
+  state: ObservedSessionPageMomentState,
+  field: ObservedSessionPageMomentField,
+): number | null {
+  const { sessions, pages, squaredPages } = state;
+  if (field === "sessionPageWeightedMean")
+    return pages === 0 ? null : squaredPages / pages;
+  if (sessions === 0 || (field === "sessionPageSampleVariance" && sessions < 2))
+    return null;
+  // 20k Page bound makes both products (and hence subtraction) exact
+  // safe integers before the single final division. No floating cancellation.
+  const numerator = sessions * squaredPages - pages * pages;
+  const denominator =
+    sessions *
+    (field === "sessionPageSampleVariance" ? sessions - 1 : sessions);
+  return numerator / denominator;
+}
+
 export function negateNumber(value: unknown): number | null {
   const number = finiteNumber(value);
   return number === null ? null : -number;

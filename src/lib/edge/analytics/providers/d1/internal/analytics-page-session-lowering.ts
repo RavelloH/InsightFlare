@@ -13,6 +13,7 @@ import {
   inList,
   lowerLogicalPlan,
   lte,
+  mul,
   neq,
   param,
   project,
@@ -1165,6 +1166,42 @@ export type ObservedPageEntityHistogramShard<
   readonly sealed_sites?: number | null;
 };
 
+type ObservedCountExpression = SqlExpression<
+  number,
+  { readonly affinity: "integer"; readonly nullable: false }
+>;
+
+function observedPageEntityColumns(
+  candidates: ReturnType<typeof lowerObservedPageEntityShard>,
+  pagePredicate?: ObservedPagePathEquality,
+) {
+  // COUNT is a non-null native integer in the shared, validated lowerer.
+  const pages = candidates.columns.candidate_pages as ObservedCountExpression;
+  const localId = candidates.columns.entity_id as SqlExpression<
+    string | null,
+    { readonly affinity: "text"; readonly nullable: true }
+  >;
+  const present = neq(callFunction("trim", localId), param(""));
+  const eligible = pagePredicate
+    ? and(present, candidates.columns.eligible as Predicate)
+    : present;
+  return { pages, eligible };
+}
+
+function observedOwnedSiteSeal(teamId: string, siteIds: readonly SiteId[]) {
+  // Count owned site records, not compact identities. A fresh owned site
+  // still belongs to the requested domain but has no matching Page key.
+  const sites = scan(schema.sites);
+  const owned = filter(
+    sites,
+    and(
+      eq(sites.columns.team_id, param(teamId)),
+      inList(sites.columns.id, siteIds),
+    ),
+  );
+  return scalar(aggregate(owned, { groupBy: {}, aggregates: { n: count() } }));
+}
+
 /** Exact closed histogram over the same bounded observed fact candidates.
  * Keep the raw Page budget sentinel even for invalid memberships. The
  * statement never projects either component of the grouped entity key. */
@@ -1192,24 +1229,13 @@ export function compileObservedPageEntityHistogramShard<
     remainingPages,
     pagePredicate ? { kind: "path", equality: pagePredicate } : undefined,
   );
-  // The validated lowerer produces both values from COUNT, whose affinity
-  // is non-null integer. Keep that affinity through the projected columns.
-  type CountExpression = SqlExpression<
-    number,
-    { readonly affinity: "integer"; readonly nullable: false }
-  >;
-  const pages = candidates.columns.candidate_pages as CountExpression;
+  const { pages, eligible } = observedPageEntityColumns(
+    candidates,
+    pagePredicate,
+  );
   const observed = (
     grain === "session" ? pages : candidates.columns.distinct_sessions
-  ) as CountExpression;
-  const localId = candidates.columns.entity_id as SqlExpression<
-    string | null,
-    { readonly affinity: "text"; readonly nullable: true }
-  >;
-  const present = neq(callFunction("trim", localId), param(""));
-  const eligible = pagePredicate
-    ? and(present, candidates.columns.eligible as Predicate)
-    : present;
+  ) as ObservedCountExpression;
   const bands: Readonly<
     Record<string, { readonly min: number; readonly max: number | null }>
   > = OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS[grain];
@@ -1232,21 +1258,7 @@ export function compileObservedPageEntityHistogramShard<
     aggregates: { candidate_pages: sum(pages), ...counts },
   });
   const seal = sealedScope
-    ? (() => {
-        // Count owned site records, not compact identities. A fresh owned site
-        // still belongs to the requested domain but has no matching Page key.
-        const sites = scan(schema.sites);
-        const owned = filter(
-          sites,
-          and(
-            eq(sites.columns.team_id, param(subject.teamId)),
-            inList(sites.columns.id, siteIds),
-          ),
-        );
-        return scalar(
-          aggregate(owned, { groupBy: {}, aggregates: { n: count() } }),
-        );
-      })()
+    ? observedOwnedSiteSeal(subject.teamId, siteIds)
     : undefined;
   const projected = project(histogram, {
     ...histogram.columns,
@@ -1256,6 +1268,56 @@ export function compileObservedPageEntityHistogramShard<
   return compileD1Query(lowerLogicalPlan(projected), {
     tag: `analytics.${grain}-facts.observed-histogram`,
   }) as CompiledQuery<ObservedPageEntityHistogramShard<Grain>>;
+}
+
+export interface ObservedSessionPageMomentShard {
+  readonly candidate_pages: number;
+  readonly sealed_sites: number | null;
+  readonly session_count: number;
+  readonly page_sum: number;
+  readonly page_square_sum: number;
+}
+
+/** Closed raw fixed-input moments of positive Page counts per observed
+ * site-local Session. No returned identities or sample rows. */
+export function compileObservedSessionPageMomentShard(
+  subject: SemanticSubjectDomain & { readonly teamId: string },
+  time: SemanticTemporalDomains,
+  siteIds: readonly SiteId[],
+  remainingPages: number,
+): CompiledQuery<ObservedSessionPageMomentShard> {
+  const candidates = lowerObservedPageEntityShard(
+    "session",
+    subject,
+    time,
+    siteIds,
+    remainingPages,
+  );
+  const { pages, eligible } = observedPageEntityColumns(candidates);
+  const sampleCarrier = project(candidates, {
+    raw_page_count: pages,
+    observed_page_count: caseWhen([{ when: eligible, then: pages }]),
+  });
+  const sample = sampleCarrier.columns.observed_page_count;
+  const moments = aggregate(sampleCarrier, {
+    groupBy: {},
+    aggregates: {
+      candidate_pages: sum(sampleCarrier.columns.raw_page_count),
+      session_count: count(sample),
+      page_sum: sum(sample),
+      page_square_sum: sum(mul(sample, sample)),
+    },
+  });
+  const projected = project(moments, {
+    session_count: moments.columns.session_count,
+    candidate_pages: coalesce(moments.columns.candidate_pages, param(0)),
+    page_sum: coalesce(moments.columns.page_sum, param(0)),
+    page_square_sum: coalesce(moments.columns.page_square_sum, param(0)),
+    sealed_sites: observedOwnedSiteSeal(subject.teamId, siteIds),
+  });
+  return compileD1Query(lowerLogicalPlan(projected), {
+    tag: "analytics.session-facts.report-page-moments",
+  }) as CompiledQuery<ObservedSessionPageMomentShard>;
 }
 
 export function isObservedPageEntityTime(

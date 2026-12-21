@@ -1,3 +1,4 @@
+import { OBSERVED_PAGE_ENTITY_MAX_CANDIDATES } from "@/lib/analytics/calculation";
 import {
   and,
   eq,
@@ -60,7 +61,7 @@ export interface LoweredAnalyticsSource {
 }
 
 export type ObservedPageEntityGrain = "session" | "visitor";
-export const OBSERVED_PAGE_ENTITY_MAX_CANDIDATES = 20_000;
+export { OBSERVED_PAGE_ENTITY_MAX_CANDIDATES };
 export const OBSERVED_PAGE_ENTITY_MAX_WINDOW_MS = 90 * 86_400_000;
 
 export type AnalyticsRelationalStorageContext = {

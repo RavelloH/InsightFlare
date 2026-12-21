@@ -2,18 +2,26 @@ import { z } from "zod";
 
 import {
   accumulateObservedFixedBands,
+  accumulateObservedSessionPageMoments,
   accumulateVisitDurationSamples,
   accumulateVisitSiteMetric,
   finalizeObservedFixedBands,
+  finalizeObservedSessionPageMoment,
   finalizeVisitDurationStatistic,
   finalizeVisitSiteMetric,
+  isObservedSessionPageMomentField,
   isVisitDurationStatisticField,
   mergeObservedFixedBands,
+  mergeObservedSessionPageMoments,
   mergeVisitDurationSamples,
   mergeVisitSiteMetricStates,
   OBSERVED_FIXED_BAND_RECIPES,
+  OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
+  OBSERVED_SESSION_PAGE_MOMENT_FIELDS,
   type ObservedFixedBandGrain,
   type ObservedFixedBandState,
+  type ObservedSessionPageMoments,
+  type ObservedSessionPageMomentState,
   RAW_VISIT_SITE_METRIC_RECIPES,
   type RawVisitPartitionMetric,
   VISIT_DURATION_STATISTIC_FIELDS,
@@ -703,6 +711,164 @@ export class RawObservedHistogramPartitions {
       shape: "observed-fixed-bands",
       grain: this.#grain,
       buckets: finalizeObservedFixedBands(state).buckets,
+    };
+  }
+}
+
+/** One exact same-report observed Session cohort split into completely
+ * covered site shards. Only final statistics enter its table, never states,
+ * samples, entity keys, or site identities. */
+export class RawObservedSessionPageMomentPartitions {
+  readonly #table: DatasetTable;
+  readonly #states: readonly ObservedSessionPageMomentState[];
+
+  private constructor(
+    table: DatasetTable,
+    states: readonly ObservedSessionPageMomentState[],
+  ) {
+    this.#table = table;
+    this.#states = states;
+  }
+
+  get table(): DatasetTable {
+    return this.#table;
+  }
+
+  static fromSealedReport(
+    id: string,
+    window: DatasetWindow,
+    authorizedSiteIds: readonly string[],
+    partitions: readonly {
+      readonly siteIds: readonly string[];
+      readonly scannedPages: number;
+      readonly moments: ObservedSessionPageMoments;
+    }[],
+  ): RawObservedSessionPageMomentPartitions | null {
+    const expected = new Set(authorizedSiteIds);
+    if (
+      expected.size !== authorizedSiteIds.length ||
+      expected.has("") ||
+      !Number.isSafeInteger(window.fromMs) ||
+      !Number.isSafeInteger(window.toMs) ||
+      window.fromMs >= window.toMs ||
+      !window.timeZone
+    )
+      return null;
+    const consumed = new Set<string>();
+    const states: ObservedSessionPageMomentState[] = [];
+    const rows: DatasetRow[] = [];
+    let scanned = 0;
+    for (const [index, shard] of partitions.entries()) {
+      if (!shard.siteIds.length) return null;
+      for (const siteId of shard.siteIds) {
+        if (!expected.has(siteId) || consumed.has(siteId)) return null;
+        consumed.add(siteId);
+      }
+      const state = accumulateObservedSessionPageMoments(shard.moments);
+      if (
+        !state ||
+        !Number.isSafeInteger(shard.scannedPages) ||
+        state.pages > shard.scannedPages ||
+        (scanned += shard.scannedPages) > OBSERVED_PAGE_ENTITY_MAX_CANDIDATES
+      )
+        return null;
+      states.push(state);
+      if (!state.sessions) continue;
+      const partition = Object.freeze(datasetValue(index + 1));
+      rows.push(
+        Object.freeze({
+          key: Object.freeze([partition]),
+          values: Object.freeze({
+            partition,
+            ...Object.fromEntries(
+              OBSERVED_SESSION_PAGE_MOMENT_FIELDS.map((field) => [
+                field,
+                Object.freeze(
+                  datasetValue(finalizeObservedSessionPageMoment(state, field)),
+                ),
+              ]),
+            ),
+          }),
+        }),
+      );
+    }
+    if (consumed.size !== expected.size) return null;
+    const columns: DatasetColumn[] = [
+      {
+        id: "partition",
+        label: "Partition",
+        role: "dimension",
+        type: "integer",
+        unit: null,
+        nullable: false,
+        aggregation: null,
+        additivity: "unknown",
+        semanticType: null,
+      },
+      ...OBSERVED_SESSION_PAGE_MOMENT_FIELDS.map((field): DatasetColumn => ({
+        id: field,
+        label:
+          field === "sessionPageWeightedMean"
+            ? "Page-weighted observed Session views"
+            : field === "sessionPagePopulationVariance"
+              ? "Population variance of observed Session views"
+              : "Sample variance of observed Session views",
+        type: "number",
+        role: "measure",
+        unit: field === "sessionPageWeightedMean" ? "views" : "views²",
+        nullable: true,
+        aggregation: field,
+        additivity: "non-additive",
+        semanticType: field,
+      })),
+    ];
+    return new RawObservedSessionPageMomentPartitions(
+      Object.freeze({
+        id,
+        kind: "table",
+        columns: Object.freeze(columns.map((column) => Object.freeze(column))),
+        rows: Object.freeze(rows),
+        metadata: Object.freeze({
+          factSource: "visit",
+          provenance: "raw",
+          precision: "exact",
+          completeness: "complete",
+          grain: "observed-session-site-partitioned-moments",
+          window: Object.freeze({ ...window }),
+        }),
+      }),
+      Object.freeze(states),
+    );
+  }
+
+  reaggregate(
+    source: DatasetTable,
+    fieldId: string,
+    charge: () => void,
+  ):
+    | {
+        readonly kind: "exact";
+        readonly shape: "scalar";
+        readonly value: number | null;
+      }
+    | { readonly kind: "unsupported" | "unsafe-integer" } {
+    if (source !== this.#table || !isObservedSessionPageMomentField(fieldId))
+      return { kind: "unsupported" };
+    let state = accumulateObservedSessionPageMoments({
+      sessions: 0,
+      pages: 0,
+      squaredPages: 0,
+    })!;
+    for (const next of this.#states) {
+      charge();
+      const merged = mergeObservedSessionPageMoments(state, next);
+      if (!merged) return { kind: "unsafe-integer" };
+      state = merged;
+    }
+    return {
+      kind: "exact",
+      shape: "scalar",
+      value: finalizeObservedSessionPageMoment(state, fieldId),
     };
   }
 }

@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
+import { OBSERVED_SESSION_PAGE_MOMENT_FIELDS } from "@/lib/analytics/calculation";
 import {
   canvasTransformSchema,
   executeInternalScopedMetricDag,
@@ -48,6 +49,7 @@ import {
   type AnalyticsPageSessionLoweringInput,
   compileObservedPageEntityHistogramShard,
   compileObservedSessionEvidenceShard,
+  compileObservedSessionPageMomentShard,
   lowerAnalyticsFilteredSessionCountPlan,
   lowerAnalyticsFilteredSessionOverviewPairPlan,
   lowerAnalyticsFilteredSessionViewsPlan,
@@ -68,6 +70,7 @@ import {
   readObservedSessionFacts,
   readObservedVisitorFacts,
   readScopedObservedHistogramPartitionsFromD1,
+  readScopedObservedSessionPageMomentPartitionsFromD1,
   resolveObservedSessionEvidenceWindow,
 } from "@/lib/edge/analytics/providers/d1/internal/team";
 import type { Env } from "@/lib/edge/types";
@@ -6759,6 +6762,307 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
       ).rejects.toMatchObject({
         domainError: { kind: "not-found", resource: "site" },
       });
+      expect(factSql(f.trace)).toHaveLength(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("matches the true sealed raw Session Page-count moments to an independent SQLite oracle in Canvas DAG", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 1200);
+      db.exec(`INSERT INTO sites(id,team_id,name,domain)
+        VALUES ('fresh','tenant','Fresh','fresh.example.test');`);
+      for (const [site, size] of [
+        [1, 1],
+        [2, 3],
+        [99, 7],
+      ] as const)
+        for (let i = 0; i < size; i++)
+          f.insert.run(
+            site,
+            `s${site}`,
+            `page-${site}-${i}`,
+            "equal-local-session",
+            from + i,
+            from + i,
+          );
+      f.insert.run(1, "s1", "before", "equal-local-session", from - 1, from);
+      f.insert.run(2, "s2", "end", "equal-local-session", to, to);
+      f.insert.run(4, "s4", "blank", " ", from, from);
+      f.insert.run(
+        9999,
+        "foreign-site",
+        "foreign",
+        "equal-local-session",
+        from,
+        from,
+      );
+      const nodes = OBSERVED_SESSION_PAGE_MOMENT_FIELDS.map((fieldId) => ({
+        id: fieldId,
+        kind: "reaggregate" as const,
+        inputs: ["observed"],
+        params: { fieldId, as: "metric" },
+      }));
+      expect(canvasTransformSchema.safeParse(nodes[0]).success).toBe(false);
+      for (const [ids, expected] of [
+        [[], [null, null, null]],
+        [["s4"], [null, null, null]],
+        [["fresh"], [null, null, null]],
+        [["s1"], [1, 0, null]],
+        [
+          ["s1", "s2"],
+          [2.5, 1, 2],
+        ],
+        [f.ids.slice(0, 50), [2.5, 1, 2]],
+        [f.ids.slice(0, 99).reverse(), [59 / 11, 56 / 9, 56 / 6]],
+      ] as const) {
+        f.trace.preparedSql.length = 0;
+        f.trace.bindings.length = 0;
+        const { context, subject } = observedHistogramScope(ids);
+        const proof = await readScopedObservedSessionPageMomentPartitionsFromD1(
+          f.env,
+          context,
+          subject,
+          time,
+          "observed",
+        );
+        const facts = factSql(f.trace);
+        expect(facts).toHaveLength(
+          ids.length === 0 ? 0 : ids.length > 50 ? 3 : ids.length > 3 ? 2 : 1,
+        );
+        for (const sql of facts) {
+          expect(sql.match(/\bFROM\s+"visits"/gi)).toHaveLength(1);
+          expect(sql).toContain("page_square_sum");
+          expect(sql).toContain("sealed_sites");
+          const binds = f.trace.bindings[f.trace.preparedSql.indexOf(sql)]!;
+          expect(binds.length).toBeLessThanOrEqual(D1_MAX_BOUND_PARAMETERS);
+          expect(Buffer.byteLength(sql, "utf8")).toBeLessThanOrEqual(
+            D1_MAX_SQL_UTF8_BYTES,
+          );
+          expect(
+            explainQueryPlan(db, { sql, bindings: binds }).some((detail) =>
+              detail.includes("site_pk=? AND started_at>? AND started_at<?"),
+            ),
+          ).toBe(true);
+        }
+        expect(JSON.stringify(proof)).toBe("{}");
+        expect(JSON.stringify(proof.table)).not.toContain(
+          "equal-local-session",
+        );
+        const before = f.trace.preparedSql.length;
+        const merged = executeInternalScopedMetricDag(proof, nodes);
+        expect(merged.ok).toBe(true);
+        if (!merged.ok) throw new Error(merged.issue.message);
+        for (const [i, node] of nodes.entries())
+          expect(merged.datasets.get(node.id)).toMatchObject({
+            columns: [
+              {
+                type: "number",
+                unit: i === 0 ? "views" : "views²",
+                additivity: "non-additive",
+              },
+            ],
+            rows: [{ values: { metric: datasetValue(expected[i]) } }],
+          });
+        expect(f.trace.preparedSql).toHaveLength(before);
+        if (ids.length) {
+          const oracle = db
+            .prepare(
+              `WITH sessions AS (
+            SELECT site_pk, session_id, count(*) AS size FROM visits
+            WHERE site_pk IN (SELECT site_pk FROM site_identities WHERE site_id IN (${ids.map(() => "?").join(",")}))
+              AND started_at >= ? AND started_at < ? AND trim(COALESCE(session_id,'')) <> ''
+            GROUP BY site_pk, session_id
+          ), moments AS (
+            SELECT COUNT(*) AS n, SUM(size) AS s, SUM(size * size) AS q FROM sessions
+          )
+          SELECT 1.0*q / NULLIF(s,0) AS weighted,
+            1.0*(n*q-s*s) / NULLIF(n*n,0) AS population,
+            1.0*(n*q-s*s) / NULLIF(n*(n-1),0) AS sample FROM moments`,
+            )
+            .get(...ids, from, to)!;
+          expect(Object.values(oracle)).toEqual(expected);
+        }
+      }
+      const prototype = {
+        ...observedHistogramScope(f.ids.slice(0, 2)).subject,
+        teamId: "tenant" as TeamId,
+      };
+      const cost = (width: number) =>
+        compileObservedSessionPageMomentShard(
+          prototype,
+          time,
+          prototype.siteIds.slice(0, width),
+          OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
+        ).bindings!.length;
+      const perSite = cost(2) - cost(1);
+      const width = Math.floor(
+        (D1_MAX_BOUND_PARAMETERS - (cost(1) - perSite)) / perSite,
+      );
+      const limit = 24 * width;
+      expect(f.ids.length).toBeGreaterThan(limit);
+      f.trace.preparedSql.length = 0;
+      f.trace.bindings.length = 0;
+      const atLimit = observedHistogramScope(f.ids.slice(0, limit));
+      const complete =
+        await readScopedObservedSessionPageMomentPartitionsFromD1(
+          f.env,
+          atLimit.context,
+          atLimit.subject,
+          time,
+          "observed",
+        );
+      expect(factSql(f.trace)).toHaveLength(24);
+      expect(
+        complete.reaggregate(
+          complete.table,
+          "sessionPagePopulationVariance",
+          () => {},
+        ),
+      ).toEqual({
+        kind: "exact",
+        shape: "scalar",
+        value: 56 / 9,
+      });
+      f.trace.preparedSql.length = 0;
+      const over = observedHistogramScope(f.ids.slice(0, limit + 1));
+      await expect(
+        readScopedObservedSessionPageMomentPartitionsFromD1(
+          f.env,
+          over.context,
+          over.subject,
+          time,
+          "observed",
+        ),
+      ).rejects.toMatchObject({ domainError: { kind: "query-cost-exceeded" } });
+      expect(factSql(f.trace)).toHaveLength(0);
+
+      const denied = observedHistogramScope(["s1", "foreign-site"]);
+      f.trace.preparedSql.length = 0;
+      await expect(
+        readScopedObservedSessionPageMomentPartitionsFromD1(
+          f.env,
+          denied.context,
+          denied.subject,
+          time,
+          "observed",
+        ),
+      ).rejects.toMatchObject({
+        domainError: { kind: "not-found", resource: "site" },
+      });
+      expect(factSql(f.trace)).toHaveLength(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("keeps tight and far-apart native Session moments exact at the Page limit and rejects extra scope", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 2);
+      for (const [site, count] of [
+        [1, 9999],
+        [2, 10000],
+      ] as const)
+        for (let i = 0; i < count; i++)
+          f.insert.run(
+            site,
+            `s${site}`,
+            `near-${site}-${i}`,
+            "same-local-key",
+            from,
+            from,
+          );
+      const { context, subject } = observedHistogramScope(f.ids);
+      async function run() {
+        const proof = await readScopedObservedSessionPageMomentPartitionsFromD1(
+          f.env,
+          context,
+          subject,
+          time,
+          "observed",
+        );
+        return Object.fromEntries(
+          OBSERVED_SESSION_PAGE_MOMENT_FIELDS.map((field) => [
+            field,
+            proof.reaggregate(proof.table, field, () => {}),
+          ]),
+        );
+      }
+      const oracle = db.prepare(`WITH sizes AS (
+        SELECT count(*) AS v FROM visits
+        WHERE started_at >= ? AND started_at < ? AND trim(COALESCE(session_id,'')) <> ''
+        GROUP BY site_pk, session_id
+      ), center AS (SELECT AVG(v) AS mean FROM sizes)
+      SELECT SUM(v*v) * 1.0 / SUM(v) AS weighted,
+        AVG((v-mean)*(v-mean)) AS population,
+        SUM((v-mean)*(v-mean))/(COUNT(*)-1) AS sample
+      FROM sizes CROSS JOIN center`);
+      const exact = (value: number) => ({
+        kind: "exact",
+        shape: "scalar",
+        value,
+      });
+      expect(await run()).toEqual({
+        sessionPageWeightedMean: exact(199980001 / 19999),
+        sessionPagePopulationVariance: exact(0.25),
+        sessionPageSampleVariance: exact(0.5),
+      });
+      expect(oracle.get(from, to)).toEqual({
+        weighted: 199980001 / 19999,
+        population: 0.25,
+        sample: 0.5,
+      });
+      db.exec(
+        "UPDATE visits SET site_pk=2,site_id='s2' WHERE site_pk=1 AND visit_id <> 'near-1-0'",
+      );
+      f.insert.run(2, "s2", "last-observed", "same-local-key", from, from);
+      expect(await run()).toEqual({
+        sessionPageWeightedMean: exact(399960002 / 20000),
+        sessionPagePopulationVariance: exact(99980001),
+        sessionPageSampleVariance: exact(199960002),
+      });
+      expect(oracle.get(from, to)).toEqual({
+        weighted: 399960002 / 20000,
+        population: 99980001,
+        sample: 199960002,
+      });
+      f.insert.run(2, "s2", "budget", " ", from, from);
+      await expect(run()).rejects.toMatchObject({
+        domainError: { kind: "query-cost-exceeded" },
+      });
+
+      f.trace.preparedSql.length = 0;
+      const wider = createSemanticTemporalDomains({
+        ...time,
+        read: {
+          kind: "bounded",
+          range: { startMs: (from - 1) as EpochMs, endExclusiveMs: to },
+        },
+      });
+      await expect(
+        readScopedObservedSessionPageMomentPartitionsFromD1(
+          f.env,
+          context,
+          subject,
+          wider,
+          "observed",
+        ),
+      ).rejects.toMatchObject({ domainError: { kind: "invalid-input" } });
+      const tooMany = observedHistogramScope(
+        Array.from({ length: 1300 }, (_, i) => `s${i + 1}`),
+      );
+      await expect(
+        readScopedObservedSessionPageMomentPartitionsFromD1(
+          f.env,
+          tooMany.context,
+          tooMany.subject,
+          time,
+          "observed",
+        ),
+      ).rejects.toMatchObject({ domainError: { kind: "query-cost-exceeded" } });
       expect(factSql(f.trace)).toHaveLength(0);
     } finally {
       db.close();

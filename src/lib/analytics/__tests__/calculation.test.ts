@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   accumulateObservedFixedBands,
+  accumulateObservedSessionPageMoments,
   accumulateVisitDurationSamples,
   accumulateVisitSiteMetric,
   ARITHMETIC_SYMBOLS,
@@ -10,13 +11,16 @@ import {
   calculateArithmetic,
   countDistinctBy,
   finalizeObservedFixedBands,
+  finalizeObservedSessionPageMoment,
   finalizeVisitDurationStatistic,
   finalizeVisitSiteMetric,
   finiteNumber,
   mergeObservedFixedBands,
+  mergeObservedSessionPageMoments,
   mergeVisitDurationSamples,
   mergeVisitSiteMetricStates,
   negateNumber,
+  OBSERVED_SESSION_PAGE_MOMENT_FIELDS,
   scalarExtremum,
   sumNumbers,
   VISIT_DURATION_STATISTIC_FIELDS,
@@ -306,6 +310,69 @@ describe("shared analytics calculation", () => {
       observedCount: 2,
       buckets: { zero: 2, one: 0, two: 0, threePlus: 0 },
     });
+  });
+
+  it("preserves integer moments for Page-weighted size and explicitly population/sample variance", () => {
+    const read = (
+      state: NonNullable<
+        ReturnType<typeof accumulateObservedSessionPageMoments>
+      >,
+    ) =>
+      OBSERVED_SESSION_PAGE_MOMENT_FIELDS.map((field) =>
+        finalizeObservedSessionPageMoment(state, field),
+      );
+    const empty = accumulateObservedSessionPageMoments({
+      sessions: 0,
+      pages: 0,
+      squaredPages: 0,
+    })!;
+    const one = accumulateObservedSessionPageMoments({
+      sessions: 1,
+      pages: 1,
+      squaredPages: 1,
+    })!;
+    const another = accumulateObservedSessionPageMoments({
+      sessions: 1,
+      pages: 3,
+      squaredPages: 9,
+    })!;
+    expect(read(empty)).toEqual([null, null, null]);
+    expect(read(one)).toEqual([1, 0, null]);
+    expect(mergeObservedSessionPageMoments(empty, one)).toEqual(one);
+    expect(mergeObservedSessionPageMoments(one, another)).toEqual(
+      mergeObservedSessionPageMoments(another, one),
+    );
+    expect(read(mergeObservedSessionPageMoments(one, another)!)).toEqual([
+      2.5, 1, 2,
+    ]);
+    expect(
+      read(
+        accumulateObservedSessionPageMoments({
+          sessions: 2,
+          pages: 19999,
+          squaredPages: 199980001,
+        })!,
+      ),
+    ).toEqual([199980001 / 19999, 0.25, 0.5]);
+    expect(
+      read(
+        accumulateObservedSessionPageMoments({
+          sessions: 2,
+          pages: 20000,
+          squaredPages: 399960002,
+        })!,
+      ),
+    ).toEqual([399960002 / 20000, 99980001, 199960002]);
+    for (const invalid of [
+      { sessions: 0, pages: 1, squaredPages: 1 },
+      { sessions: 2, pages: 1, squaredPages: 1 },
+      { sessions: 2, pages: 4, squaredPages: 9 },
+      { sessions: 2, pages: 4, squaredPages: 12 },
+      { sessions: 2, pages: 4.5, squaredPages: 17 },
+      { sessions: 1, pages: 20001, squaredPages: 400040001 },
+      { sessions: 1, pages: 3, squaredPages: Infinity },
+    ])
+      expect(accumulateObservedSessionPageMoments(invalid)).toBeNull();
   });
 
   it("keeps distinct admissibility and scalar order under adapter control", () => {

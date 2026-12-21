@@ -52,6 +52,7 @@ import {
   observedFixedBandColumns,
   observedFixedBandRows,
   type RawObservedHistogramPartitions,
+  type RawObservedSessionPageMomentPartitions,
   type RawVisitSiteMetricPartitions,
   type TypedDataset,
 } from "./dataset";
@@ -70,7 +71,9 @@ export type CanvasTransformExecution =
 type FormulaNode = Extract<CanvasTransform, { kind: "formula" }>;
 type CanvasRuntimeNode = CanvasTransform | CanvasRuntimeReaggregate;
 type InternalMetricProof =
-  RawVisitSiteMetricPartitions | RawObservedHistogramPartitions;
+  | RawVisitSiteMetricPartitions
+  | RawObservedHistogramPartitions
+  | RawObservedSessionPageMomentPartitions;
 
 function formulaIssue(
   issues: CanvasTransformIssue[],

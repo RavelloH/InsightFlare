@@ -1,5 +1,9 @@
-import { RawObservedHistogramPartitions } from "@/lib/analytics/dataset";
 import {
+  RawObservedHistogramPartitions,
+  RawObservedSessionPageMomentPartitions,
+} from "@/lib/analytics/dataset";
+import {
+  type CompiledQuery,
   createD1DatabaseClient,
   createDatabaseRuntime,
   D1_MAX_BOUND_PARAMETERS,
@@ -45,6 +49,7 @@ import {
   compileObservedPageEntityHistogramShard,
   compileObservedPageEntityShard,
   compileObservedSessionEvidenceShard,
+  compileObservedSessionPageMomentShard,
   isObservedPageEntityTime,
   OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS,
   OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
@@ -1376,6 +1381,72 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
         },
       ],
     });
+  validateObservedReportWindow(grain, context, time);
+  const snapshot = {
+    ...subject,
+    teamId,
+    siteIds: Object.freeze([...subject.siteIds]),
+  };
+  const frozenTime = createSemanticTemporalDomains(time);
+  const rows = prepareBoundedObservedReportRows(
+    env,
+    snapshot,
+    guard,
+    Boolean(captureSealedPartition),
+    (ids, remaining) =>
+      compileObservedPageEntityHistogramShard(
+        grain,
+        snapshot,
+        frozenTime,
+        ids,
+        remaining,
+        pagePredicate ?? undefined,
+        captureSealedPartition ? true : undefined,
+      ),
+  );
+  return {
+    plannedFactStatements: rows.plannedFactStatements,
+    async execute(): Promise<ObservedPageEntityHistogram<Grain>> {
+      guard();
+      if (!rows.plannedFactStatements)
+        return {
+          status: "empty",
+          reason: "empty_subject",
+          observedCount: 0,
+          buckets: null,
+        };
+      const keys = Object.keys(
+        OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS[grain],
+      ) as Array<keyof ObservedPageEntityBuckets<Grain>>;
+      const buckets = Object.fromEntries(
+        keys.map((key) => [key, 0]),
+      ) as ObservedPageEntityBuckets<Grain>;
+      let observedCount = 0;
+      await rows.scan((ids, row) => {
+        captureSealedPartition?.(ids, row);
+        for (const key of keys) {
+          const count = row[key];
+          buckets[key] += count;
+          observedCount += count;
+        }
+      });
+      return observedCount
+        ? { status: "observed", observedCount, buckets }
+        : {
+            status: "empty",
+            reason: NO_OBSERVED_ENTITIES[grain],
+            observedCount: 0,
+            buckets: null,
+          };
+    },
+  };
+}
+
+function validateObservedReportWindow(
+  grain: ObservedPageEntityGrain,
+  context: QueryContext,
+  time: SemanticTemporalDomains,
+) {
   if (!isObservedPageEntityTime(time))
     throw new AnalyticsProviderDomainError({
       kind: "invalid-input",
@@ -1394,24 +1465,90 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
     )
   )
     teamExploreFactBudgetExceeded();
+}
 
+/** Only this staged internal read produces raw Session moment states. It
+ * shares the bounded shard scanner with the closed Session/Visitor bins. */
+export async function readScopedObservedSessionPageMomentPartitionsFromD1(
+  env: Env,
+  context: QueryContext,
+  subject: SemanticSubjectDomain,
+  time: SemanticTemporalDomains,
+  datasetId: string,
+  execution?: EventExploreExecution,
+): Promise<RawObservedSessionPageMomentPartitions> {
+  const { teamId } = subject;
+  if (!teamId || !matchesPrivateObservedHistogramSubject(context, subject))
+    throw new AnalyticsProviderDomainError({
+      kind: "not-found",
+      resource: "site",
+    });
+  const guard = observedPageFactsGuard(execution);
+  guard();
+  validateObservedReportWindow("session", context, time);
   const snapshot = {
     ...subject,
     teamId,
     siteIds: Object.freeze([...subject.siteIds]),
   };
-  const frozenTime = createSemanticTemporalDomains(time);
-  const compile = (ids: readonly SiteId[], remainingPages: number) => {
+  const frozen = createSemanticTemporalDomains(time);
+  const rows = prepareBoundedObservedReportRows(
+    env,
+    snapshot,
+    guard,
+    true,
+    (ids, remaining) =>
+      compileObservedSessionPageMomentShard(snapshot, frozen, ids, remaining),
+  );
+  const partitions: Array<
+    Parameters<
+      typeof RawObservedSessionPageMomentPartitions.fromSealedReport
+    >[3][number]
+  > = [];
+  await rows.scan((siteIds, row) => {
+    partitions.push({
+      siteIds,
+      scannedPages: row.candidate_pages,
+      moments: {
+        sessions: row.session_count,
+        pages: row.page_sum,
+        squaredPages: row.page_square_sum,
+      },
+    });
+  });
+  const proof = RawObservedSessionPageMomentPartitions.fromSealedReport(
+    datasetId,
+    {
+      fromMs: frozen.candidate.startMs,
+      toMs: frozen.candidate.endExclusiveMs,
+      timeZone: frozen.reportingTimeZone,
+    },
+    snapshot.siteIds,
+    partitions,
+  );
+  if (!proof)
+    throw new AnalyticsProviderDomainError({
+      kind: "data-unavailable",
+      retryable: false,
+    });
+  return proof;
+}
+
+function prepareBoundedObservedReportRows<
+  Row extends {
+    readonly candidate_pages: number;
+    readonly sealed_sites?: number | null;
+  },
+>(
+  env: Env,
+  snapshot: SemanticSubjectDomain & { readonly teamId: string },
+  guard: () => void,
+  sealedScope: boolean,
+  compileRow: (ids: readonly SiteId[], remaining: number) => CompiledQuery<Row>,
+) {
+  const compile = (ids: readonly SiteId[], remaining: number) => {
     try {
-      return compileObservedPageEntityHistogramShard(
-        grain,
-        snapshot,
-        frozenTime,
-        ids,
-        remainingPages,
-        pagePredicate ?? undefined,
-        captureSealedPartition ? true : undefined,
-      );
+      return compileRow(ids, remaining);
     } catch (error) {
       if (error instanceof D1StatementBudgetError)
         teamExploreFactBudgetExceeded();
@@ -1426,7 +1563,7 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
   // establishing the shard width; subtract the sample site + two bounds.
   // Each site's native binding appears once in the canonical Page carrier.
   let reserved = sample ? Math.max(0, sample.bindings!.length - 3) : 0;
-  if (captureSealedPartition && sample && snapshot.siteIds.length > 1) {
+  if (sealedScope && sample && snapshot.siteIds.length > 1) {
     // The seal has its own bounded live ownership projection. Measure the
     // incremental bind cost rather than assuming the old one bind/site.
     const double = compile(snapshot.siteIds.slice(0, 2), limit);
@@ -1448,19 +1585,16 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
 
   return {
     plannedFactStatements: plan.length,
-    async execute(): Promise<ObservedPageEntityHistogram<Grain>> {
+    async scan(
+      consume: (ids: readonly SiteId[], row: Row) => void,
+    ): Promise<void> {
       guard();
-      if (!plan.length)
-        return {
-          status: "empty",
-          reason: "empty_subject",
-          observedCount: 0,
-          buckets: null,
-        };
-      // The transport verified the credential snapshot; recheck actual site
-      // ownership before opening facts and again within each fact statement.
+      if (!plan.length) return;
+      // The credential snapshot was checked by the caller. Recheck actual
+      // ownership before opening any facts; sealed state also counts the
+      // full owned cohort inside each aggregate statement.
       const active = new Set(
-        (await listTeamSites(env, teamId)).map((site) => site.id),
+        (await listTeamSites(env, snapshot.teamId)).map((site) => site.id),
       );
       guard();
       if (snapshot.siteIds.some((id) => !active.has(id)))
@@ -1470,13 +1604,6 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
         });
       const db = createD1DatabaseClient(env.DB);
       let remaining = limit;
-      const keys = Object.keys(
-        OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS[grain],
-      ) as Array<keyof ObservedPageEntityBuckets<Grain>>;
-      const buckets = Object.fromEntries(
-        keys.map((key) => [key, 0]),
-      ) as ObservedPageEntityBuckets<Grain>;
-      let observedCount = 0;
       for (const { ids, fullBudgetStatement } of plan) {
         guard();
         const row = await db.first(
@@ -1488,28 +1615,24 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
             kind: "internal",
             operation: "explore",
           });
-        if (captureSealedPartition && row.sealed_sites !== ids.length)
+        if (sealedScope && row.sealed_sites !== ids.length)
           throw new AnalyticsProviderDomainError({
             kind: "not-found",
             resource: "site",
           });
+        if (
+          sealedScope &&
+          (!Number.isSafeInteger(row.candidate_pages) ||
+            row.candidate_pages < 0)
+        )
+          throw new AnalyticsProviderDomainError({
+            kind: "data-unavailable",
+            retryable: false,
+          });
         remaining -= row.candidate_pages;
         if (remaining < 0) teamExploreFactBudgetExceeded();
-        captureSealedPartition?.(ids, row);
-        for (const key of keys) {
-          const count = row[key];
-          buckets[key] += count;
-          observedCount += count;
-        }
+        consume(ids, row);
       }
-      return observedCount
-        ? { status: "observed", observedCount, buckets }
-        : {
-            status: "empty",
-            reason: NO_OBSERVED_ENTITIES[grain],
-            observedCount: 0,
-            buckets: null,
-          };
     },
   };
 }
