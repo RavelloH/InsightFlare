@@ -222,7 +222,10 @@ describe("/submit version-independent contract", () => {
         cmp: { provider: "explicit", category: "analytics", timeoutMs: 10000 },
       },
     });
-    for (const headers of [{ dnt: "1" }, { "sec-gpc": "1" }]) {
+    for (const headers of [{ dnt: "1" }, { "sec-gpc": "1" }] as Record<
+      string,
+      string
+    >[]) {
       await send(headers);
       expect(sent()).toHaveLength(0);
     }
@@ -494,7 +497,7 @@ describe("/submit version-independent contract", () => {
         },
         ingestPathRules: { pathAliases, numericPathRules },
       };
-      const withPath = (record: Rec) => ({
+      const withPath = (record: Rec): Rec => ({
         ...record,
         context: { ...context, pathname: source },
       });
