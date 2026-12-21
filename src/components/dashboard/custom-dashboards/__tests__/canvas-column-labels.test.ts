@@ -2,10 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import {
   exploreColumnLabels,
+  presentPrivateSiteRanking,
   relabelCanvasDatasets,
 } from "@/components/dashboard/custom-dashboards/canvas-column-labels";
-import type { DatasetTable } from "@/lib/analytics/dataset";
-import { dashboardCardV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
+import { canvasShownValue } from "@/components/dashboard/custom-dashboards/canvas-view-model";
+import { type DatasetTable, datasetValue } from "@/lib/analytics/dataset";
+import {
+  dashboardCardV2Schema,
+  dashboardConfigV2Schema,
+  privateCanvasConversionCard,
+  withPrivateCanvasPreviewSource,
+} from "@/lib/custom-dashboards/contract/config-v2";
 
 const column = (id: string, label = id) => ({
   id,
@@ -151,5 +158,123 @@ describe("column labels", () => {
     expect(relabelCanvasDatasets(card, data, "en")).toBe(data);
     const bare = dashboardCardV2Schema.parse({ ...card, queries: [] });
     expect(relabelCanvasDatasets(bare, data, "en")).toBe(data);
+  });
+});
+
+describe("private site rankings", () => {
+  it("looks up names only for display without changing keys, metrics or provider order", () => {
+    const base = {
+      id: "ranking",
+      queries: [
+        {
+          kind: "explore",
+          id: "q",
+          source: { type: "site", siteId: "site-a" },
+          context: { filterMode: "inherit", comparison: "never" },
+          definition: {
+            source: "visit",
+            dimensions: [{ id: "s", field: { kind: "visit", field: "site" } }],
+            measures: [{ id: "n", operation: "metric", metric: "views" }],
+            sort: { id: "n", direction: "desc" },
+          },
+        },
+      ],
+      transforms: [],
+      visualization: {
+        mode: "preset",
+        presetVersion: 1,
+        presetId: "table",
+        bindings: {
+          dimensions: [{ datasetId: "q", fieldId: "s" }],
+          measures: [{ datasetId: "q", fieldId: "n" }],
+        },
+      },
+    };
+    const config = (card: unknown) =>
+      dashboardConfigV2Schema.parse({
+        version: 2,
+        defaults: {},
+        layout: { baseColumns: 6, items: [{ cardId: "ranking", size: "fat" }] },
+        cards: [card],
+      });
+    const [query] = base.queries;
+    const comparison = config({
+      ...base,
+      queries: [
+        { ...query, context: { ...query!.context, comparison: "off" } },
+      ],
+    });
+    expect(privateCanvasConversionCard(comparison)).toBeNull();
+    const otherSort = config({
+      ...base,
+      queries: [
+        {
+          ...query,
+          definition: {
+            ...query!.definition,
+            sort: { id: "n", direction: "asc" },
+          },
+        },
+      ],
+    });
+    expect(privateCanvasConversionCard(otherSort)).toBeNull();
+    const portable = privateCanvasConversionCard(config(base));
+    expect(portable?.source).toEqual({ type: "site", siteId: "site-a" });
+    const card = withPrivateCanvasPreviewSource(portable!.card, {
+      type: "team",
+      teamId: "team",
+    });
+    expect(card).not.toBeNull();
+    const original: DatasetTable = {
+      ...dataset("q", "n"),
+      columns: [
+        {
+          ...column("s"),
+          role: "dimension",
+          type: "string",
+          dimensionIdentity: '["visit","site"]',
+        },
+        column("n"),
+      ],
+      rows: [
+        ["site-b", 3],
+        ["site-a", 2],
+        ["site-other", 1],
+      ].map(([id, n]) => ({
+        key: [datasetValue(id)],
+        values: { s: datasetValue(id), n: datasetValue(n) },
+      })),
+    };
+    const [presented] = presentPrivateSiteRanking(
+      card!,
+      [original],
+      (id) => (id === "site-a" || id === "site-b" ? "Shared name" : undefined),
+      "Unavailable",
+    );
+    expect(presented!.columns).toHaveLength(3);
+    expect(presented!.rows.map((row) => row.key)).toEqual(
+      original.rows.map((row) => row.key),
+    );
+    expect(presented!.rows.map((row) => [row.values.s, row.values.n])).toEqual(
+      original.rows.map((row) => [row.values.s, row.values.n]),
+    );
+    expect(presented!.metadata).toBe(original.metadata);
+    expect(
+      presented!.rows.map((row) =>
+        canvasShownValue(
+          {
+            ref: { datasetId: "q", fieldId: "s" },
+            column: presented!.columns[0]!,
+            dataset: presented!,
+          },
+          row,
+        ),
+      ),
+    ).toEqual([
+      datasetValue("Shared name"),
+      datasetValue("Shared name"),
+      datasetValue("Unavailable"),
+    ]);
+    expect(original.columns).toHaveLength(2);
   });
 });

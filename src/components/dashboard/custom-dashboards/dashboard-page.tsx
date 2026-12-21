@@ -1817,6 +1817,10 @@ function PrivateScopedCanvasBody({
   const selection = useCanvasCardSelection();
   const teamCatalog = useMemo(() => [team], [team]);
   const catalog = useSourceCatalog(userId, teamCatalog, team.id);
+  const scopedSiteName = useMemo(() => {
+    const names = new Map(catalog.sites.map(({ id, name }) => [id, name]));
+    return (id: string) => names.get(id);
+  }, [catalog.sites]);
   const host = useMemo(
     () =>
       privateScopedDashboardCanvasReadHost(
@@ -2039,6 +2043,7 @@ function PrivateScopedCanvasBody({
                   host={activePreview && previewHost ? previewHost : host}
                   selection={selection}
                   sourceLabel={catalog.label}
+                  scopedSiteName={scopedSiteName}
                 />
               </CardChromeProvider>
             );

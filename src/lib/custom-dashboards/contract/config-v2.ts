@@ -476,6 +476,50 @@ function hasDirectScalarBinding(
   );
 }
 
+/** Private current-period ranking as a direct table over the existing Visit
+ * site dimension. No compare, transformation, additional dimensions, ranks
+ * from other query families, or ranking ordered by labels. */
+export function privateCanvasSiteRanking(card: PrivateCanvasPreviewCard) {
+  const [query] = card.queries;
+  const visual = card.visualization;
+  if (
+    card.queries.length !== 1 ||
+    card.transforms.length ||
+    query?.kind !== "explore" ||
+    query.context.comparison !== "never" ||
+    query.definition.source !== "visit" ||
+    visual.mode !== "preset" ||
+    visual.presetId !== "table" ||
+    Object.keys(visual.bindings).length !== 2 ||
+    visual.bindings.dimensions?.length !== 1 ||
+    visual.bindings.measures?.length !== 1
+  )
+    return null;
+  const definition = query.definition;
+  const [dimension] = definition.dimensions;
+  const [measure] = definition.measures;
+  if (
+    definition.dimensions.length !== 1 ||
+    dimension?.field.field !== "site" ||
+    definition.measures.length !== 1 ||
+    measure?.operation !== "metric" ||
+    measure.metric !== "views" ||
+    definition.interval ||
+    definition.statistics?.length ||
+    definition.sort?.direction !== "desc" ||
+    definition.sort.id !== measure.id
+  )
+    return null;
+  const [label] = visual.bindings.dimensions;
+  const [value] = visual.bindings.measures;
+  return label?.datasetId === query.id &&
+    label.fieldId === dimension.id &&
+    value?.datasetId === query.id &&
+    value.fieldId === measure.id
+    ? { queryId: query.id, siteFieldId: dimension.id }
+    : null;
+}
+
 /** The only portable configuration that the limited private editor can take over. */
 export function privateCanvasConversionCard(config: DashboardConfigV2) {
   const [card] = config.cards;
@@ -494,7 +538,11 @@ export function privateCanvasConversionCard(config: DashboardConfigV2) {
     query.definition.source !== "visit" ||
     query.context.filterDsl ||
     query.context.operandFilterDsl ||
-    query.context.scopePreference !== "auto" ||
+    query.context.scopePreference !== "auto"
+  )
+    return null;
+  if (privateCanvasSiteRanking(card)) return { card, source: query.source };
+  if (
     query.definition.dimensions.length ||
     query.definition.interval ||
     query.definition.sort ||

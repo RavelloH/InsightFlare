@@ -32,6 +32,7 @@ import { percentFormatWithOneDecimal } from "@/lib/dashboard/format";
 import type { DashboardInterval } from "@/lib/dashboard/query-state";
 import { cn } from "@/lib/utils";
 
+import { CANVAS_PRIVATE_SITE_RANK_KEY } from "./canvas-column-labels";
 import {
   CanvasChangeBadge,
   canvasMetricDisplay,
@@ -914,6 +915,8 @@ export function CanvasDataTable({
   };
   // Each compared measure is followed by its change column.
   const [labelField, ...valueFields] = fields;
+  const providerRanked =
+    labelField.column.semanticType === CANVAS_PRIVATE_SITE_RANK_KEY;
   const labelChange = previous.has(labelField.ref.fieldId);
   const columns: TabbedDataTableColumn<CanvasTableRow>[] = [
     ...(labelChange ? [{ field: labelField, change: true }] : []),
@@ -949,7 +952,7 @@ export function CanvasDataTable({
       key: f.ref.fieldId,
       label: f.column.label,
       getValue: (row) => (measure ? (measureOf(f, row.row) ?? NaN) : NaN),
-      sortable: measure,
+      sortable: measure && !providerRanked,
       align: measure ? "end" : "start",
       className: measure ? "font-mono tabular-nums" : undefined,
       format: (_value, row) => (
@@ -965,11 +968,12 @@ export function CanvasDataTable({
   });
   // Rows rank by the first measure, as on the analysis pages, unless they
   // run along time, which keeps its order until a header is pressed.
-  const applied: TabbedDataTableSortState<string> | null =
-    sort ??
-    (firstMeasure && labelField.column.type !== "instant"
-      ? { key: firstMeasure.ref.fieldId, direction: "desc" }
-      : null);
+  const applied: TabbedDataTableSortState<string> | null = providerRanked
+    ? null
+    : (sort ??
+      (firstMeasure && labelField.column.type !== "instant"
+        ? { key: firstMeasure.ref.fieldId, direction: "desc" }
+        : null));
   const appliedColumn = applied
     ? columns.find((column) => column.key === applied.key)
     : undefined;

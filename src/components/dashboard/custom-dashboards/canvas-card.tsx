@@ -18,7 +18,10 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 import { canvasDefaultTitle, canvasSeriesLabels } from "./canvas-card-heading";
-import { relabelCanvasDatasets } from "./canvas-column-labels";
+import {
+  presentPrivateSiteRanking,
+  relabelCanvasDatasets,
+} from "./canvas-column-labels";
 import { canvasCopy } from "./canvas-editor-copy";
 import type { CanvasReadHost } from "./canvas-read-host";
 import type { CanvasSelection } from "./canvas-render";
@@ -134,6 +137,7 @@ export function CanvasCard({
   focus,
   onSelect,
   sourceLabel,
+  scopedSiteName,
 }: {
   readonly card: PrivateCanvasPreviewCard;
   readonly savedCard?: PrivateCanvasPreviewCard;
@@ -145,6 +149,7 @@ export function CanvasCard({
   readonly messages: AppMessages;
   readonly focus?: boolean;
   readonly sourceLabel?: (source: DataSource) => string;
+  readonly scopedSiteName?: (id: string) => string | undefined;
   readonly onSelect?: (
     selection: CanvasSelection,
     datasets: readonly TypedDataset[],
@@ -171,10 +176,24 @@ export function CanvasCard({
     () => canvasSeriesLabels(card, sourceLabel, messages, data?.datasets),
     [card, sourceLabel, messages, data?.datasets],
   );
-  const datasets = useMemo(
-    () => relabelCanvasDatasets(card, data?.datasets ?? [], locale),
-    [card, data?.datasets, locale],
-  );
+  const datasets = useMemo(() => {
+    const labeled = relabelCanvasDatasets(card, data?.datasets ?? [], locale);
+    return host.privateScoped && scopedSiteName
+      ? presentPrivateSiteRanking(
+          card,
+          labeled,
+          scopedSiteName,
+          messages.common.unknown,
+        )
+      : labeled;
+  }, [
+    card,
+    data?.datasets,
+    host.privateScoped,
+    locale,
+    messages.common.unknown,
+    scopedSiteName,
+  ]);
   const reference = useMemo(
     () => relabelCanvasDatasets(card, data?.referenceDatasets ?? [], locale),
     [card, data?.referenceDatasets, locale],

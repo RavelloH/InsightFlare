@@ -1417,6 +1417,182 @@ describe("dashboard resource API", () => {
     },
   );
 
+  it("ranks private Visit views by stable site ID across the D1 shard and page boundaries", async () => {
+    const { database, env } = fixture();
+    const addSite = database.prepare(
+      "INSERT INTO sites(id,team_id,name,domain) VALUES (?,'team-a','Same name',?)",
+    );
+    const siteIds = Array.from({ length: 102 }, (_, i) => "site-a" + (i + 1));
+    for (const id of siteIds.slice(2)) addSite.run(id, id + ".test");
+    database.exec(
+      "UPDATE sites SET name='Same name' WHERE team_id='team-a'; INSERT INTO site_identities(site_id) SELECT id FROM sites",
+    );
+    database
+      .prepare(
+        "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='member'",
+      )
+      .run(JSON.stringify(siteIds));
+    const now = Date.now();
+    const from = now - 20000;
+    const addVisit = database.prepare(
+      "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) SELECT site_pk,site_id,?1,'s','v','/ranking',?2,?2,'complete','fixture.test' FROM site_identities WHERE site_id=?3",
+    );
+    for (const id of siteIds) addVisit.run("first-" + id, now - 3000, id);
+    for (const id of ["site-a1", "site-a2", "site-a99"])
+      addVisit.run("second-" + id, now - 2500, id);
+    for (const id of ["site-a1", "site-a99"])
+      addVisit.run("third-" + id, now - 2000, id);
+    for (const index of [0, 1, 2, 3, 4])
+      addVisit.run("foreign-" + index, now - 1000, "site-b1");
+    addVisit.run("exclusive", now, "site-a2");
+    addVisit.run("before", from - 1, "site-a2");
+    const expected = siteIds
+      .map(
+        (id) =>
+          [
+            id,
+            id === "site-a1" || id === "site-a99"
+              ? 3
+              : id === "site-a2"
+                ? 2
+                : 1,
+          ] as const,
+      )
+      .sort(([a, av], [b, bv]) => bv - av || (a < b ? -1 : a > b ? 1 : 0));
+    const id = "12345678-1234-4123-8123-123456789ae5";
+    const cardId = "site-ranking";
+    const config = dashboardConfigV2Schema.parse({
+      version: 2,
+      defaults: {},
+      layout: { baseColumns: 6, items: [{ cardId, size: "fat" }] },
+      cards: [
+        {
+          id: cardId,
+          queries: [
+            {
+              id: "q",
+              kind: "explore",
+              source: { type: "site", siteId: "site-a1" },
+              context: { filterMode: "inherit", comparison: "never" },
+              definition: {
+                source: "visit",
+                dimensions: [
+                  { id: "project", field: { kind: "visit", field: "site" } },
+                ],
+                measures: [
+                  { id: "views", operation: "metric", metric: "views" },
+                ],
+                sort: { id: "views", direction: "desc" },
+              },
+            },
+          ],
+          transforms: [],
+          visualization: {
+            mode: "preset",
+            presetId: "table",
+            presetVersion: 1,
+            bindings: {
+              dimensions: [{ datasetId: "q", fieldId: "project" }],
+              measures: [{ datasetId: "q", fieldId: "views" }],
+            },
+          },
+        },
+      ],
+    });
+    const put = database.prepare(
+      "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,'member','team-a','private','Ranking',?,2,1)",
+    );
+    put.run(id, JSON.stringify(config));
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const instrumented = {
+      ...env,
+      MAIN_SECRET: "vitest-private-ranking-fixture-not-a-secret",
+      DB: createSqliteD1Database(database, trace),
+    };
+    expect(
+      (
+        await call(instrumented, "member", "PATCH", {
+          id,
+          query: "?configVersion=3&view=convert-source&cardId=" + cardId,
+          body: {
+            expectedRevision: 1,
+            source: { type: "team", teamId: "team-a" },
+          },
+        })
+      ).status,
+    ).toBe(200);
+    const read = () =>
+      call(instrumented, "member", "GET", {
+        id,
+        query:
+          "?" +
+          new URLSearchParams({
+            configVersion: "3",
+            view: "data",
+            cardId,
+            timeRange: JSON.stringify({
+              kind: "absolute",
+              from: new Date(from).toISOString(),
+              to: new Date(now).toISOString(),
+              timeZone: "UTC",
+            }),
+            reference: JSON.stringify({ mode: "previous" }),
+          }),
+      });
+    const verify = async () => {
+      trace.preparedSql.length = 0;
+      trace.bindings.length = 0;
+      const result = await read();
+      expect(result.status).toBe(200);
+      expect(
+        result.json.data,
+        JSON.stringify(
+          result.json.data.queries.map(
+            ({ status, code }: { status: string; code?: string }) => ({
+              status,
+              code,
+            }),
+          ),
+        ),
+      ).toMatchObject({
+        status: "ok",
+        referenceDatasets: [],
+      });
+      const [actual] = result.json.data.datasets;
+      expect(actual.metadata).toMatchObject({
+        precision: "exact",
+        completeness: "complete",
+        cursor: null,
+        truncated: false,
+      });
+      expect(actual.rows).toEqual(
+        expected.map(([key, count]) => ({
+          key: [{ kind: "value", value: key }],
+          values: {
+            project: { kind: "value", value: key },
+            views: { kind: "value", value: count },
+          },
+        })),
+      );
+      // Two pages, each uses two shards and two fact statements per shard;
+      // the requested header reference is intentionally not executed.
+      expect(
+        trace.preparedSql.filter((sql) => factStatement.test(sql)),
+      ).toHaveLength(8);
+      expect(trace.bindings.every((values) => values.length <= 100)).toBe(true);
+      return actual;
+    };
+    const before = await verify();
+    database
+      .prepare("UPDATE sites SET name='Renamed project' WHERE id='site-a99'")
+      .run();
+    const after = await verify();
+    expect(after.rows).toEqual(before.rows);
+    expect(JSON.stringify(after.rows)).not.toMatch(
+      /Same name|Renamed project|site-b1/,
+    );
+  });
+
   it("does not route a private scoped source selector into a portable dashboard write", async () => {
     const { database, env } = fixture();
     const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };

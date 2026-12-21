@@ -1,8 +1,14 @@
-import type { DatasetColumn, TypedDataset } from "@/lib/analytics/dataset";
-import type {
-  DashboardQueryV2,
-  PrivateCanvasPreviewCard,
-  PrivateCanvasQuery,
+import {
+  type DatasetColumn,
+  datasetValue,
+  readDatasetValue,
+  type TypedDataset,
+} from "@/lib/analytics/dataset";
+import {
+  type DashboardQueryV2,
+  type PrivateCanvasPreviewCard,
+  type PrivateCanvasQuery,
+  privateCanvasSiteRanking,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { Locale } from "@/lib/i18n/config";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
@@ -157,4 +163,64 @@ export function relabelCanvasDatasets(
     return { ...dataset, columns };
   });
   return changed ? next : datasets;
+}
+
+export const CANVAS_PRIVATE_SITE_RANK_KEY = "private-site-rank-key";
+const privateSiteRankLabel: DatasetColumn = {
+  id: "$scoped-site-name", // not an authorable Explore column ID
+  label: "",
+  role: "dimension",
+  type: "string",
+  unit: null,
+  nullable: false,
+  aggregation: null,
+  additivity: "unknown",
+  semanticType: "display-label",
+};
+
+/** Add localized browser labels without modifying the returned fact identity,
+ * sort keys, metric, totals or provider metadata. The scoped route supplies
+ * the existing authorized catalog; absent names never fall back to the ID. */
+export function presentPrivateSiteRanking(
+  card: PrivateCanvasPreviewCard,
+  datasets: readonly TypedDataset[],
+  siteName: (id: string) => string | undefined,
+  unknownLabel: string,
+): readonly TypedDataset[] {
+  const rank = privateCanvasSiteRanking(card);
+  if (!rank) return datasets;
+  return datasets.map((dataset) => {
+    if (
+      dataset.kind !== "table" ||
+      dataset.id !== rank.queryId ||
+      dataset.columns.filter(({ role }) => role === "dimension").length !== 1 ||
+      !dataset.columns.some(({ id }) => id === rank.siteFieldId)
+    )
+      return dataset;
+    return {
+      ...dataset,
+      columns: [
+        ...dataset.columns.map((column) =>
+          column.id === rank.siteFieldId
+            ? { ...column, semanticType: CANVAS_PRIVATE_SITE_RANK_KEY }
+            : column,
+        ),
+        privateSiteRankLabel,
+      ],
+      rows: dataset.rows.map((row) => {
+        const id = readDatasetValue(row, rank.siteFieldId);
+        const label =
+          id.kind === "value" && typeof id.value === "string"
+            ? siteName(id.value)
+            : undefined;
+        return {
+          ...row,
+          values: {
+            ...row.values,
+            [privateSiteRankLabel.id]: datasetValue(label || unknownLabel),
+          },
+        };
+      }),
+    };
+  });
 }
