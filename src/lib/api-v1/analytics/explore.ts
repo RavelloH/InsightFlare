@@ -39,7 +39,7 @@ import {
   inspectRawVisitScalar,
   prepareScopedApiEventCount,
   prepareScopedApiEventSiteRanking,
-  prepareScopedApiSessionHistogram,
+  prepareScopedApiObservedHistogram,
   prepareScopedApiVisitHourly,
   prepareScopedApiVisitSiteRanking,
 } from "@/lib/edge/analytics/composition/edge-runtime";
@@ -573,6 +573,7 @@ export async function runScopedExplore(
       !ranking &&
       !hourly &&
       input.query.capability !== "session.observed_views_histogram" &&
+      input.query.capability !== "visitor.observed_sessions_histogram" &&
       input.query.capability !== "event.count"
         ? siteQueryContext(subject.siteId, "api-v1")
         : teamQueryContext(principal.teamId, "api-v1", snapshot.siteIds);
@@ -677,7 +678,8 @@ export async function runScopedExplore(
         capability:
           SCOPED_EXPLORE_CAPABILITIES["session.observed_views_histogram"],
       };
-      const plan = prepareScopedApiSessionHistogram(
+      const plan = prepareScopedApiObservedHistogram(
+        "session",
         env,
         snapshot,
         context,
@@ -688,10 +690,48 @@ export async function runScopedExplore(
         mode,
         prepared,
         plan.plannedFactStatements,
-        async () => ({
-          ok: true,
-          data: { ...prepared, mode: "execute", ...(await plan.execute()) },
-        }),
+        async () => {
+          const { observedCount, ...histogram } = await plan.execute();
+          const result =
+            histogram.status === "empty"
+              ? { ...histogram, observedSessionCount: 0 as const }
+              : { ...histogram, observedSessionCount: observedCount };
+          return {
+            ok: true,
+            data: { ...prepared, mode: "execute", ...result },
+          };
+        },
+      );
+    }
+    if (input.query.capability === "visitor.observed_sessions_histogram") {
+      const prepared = {
+        ...window,
+        capability:
+          SCOPED_EXPLORE_CAPABILITIES["visitor.observed_sessions_histogram"],
+      };
+      const plan = prepareScopedApiObservedHistogram(
+        "visitor",
+        env,
+        snapshot,
+        context,
+        semanticTemporalDomainsFromQueryTime(time),
+        execution,
+      );
+      return await completeScopedExplore(
+        mode,
+        prepared,
+        plan.plannedFactStatements,
+        async () => {
+          const { observedCount, ...histogram } = await plan.execute();
+          const result =
+            histogram.status === "empty"
+              ? { ...histogram, observedVisitorCount: 0 as const }
+              : { ...histogram, observedVisitorCount: observedCount };
+          return {
+            ok: true,
+            data: { ...prepared, mode: "execute", ...result },
+          };
+        },
       );
     }
     if (input.query.capability === "visit.views_by_hour") {

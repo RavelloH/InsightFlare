@@ -39,12 +39,13 @@ import { sitePksFromSiteIdsSql } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 
 import {
+  compileObservedPageEntityHistogramShard,
   compileObservedPageEntityShard,
-  compileObservedSessionHistogramShard,
   isObservedPageEntityTime,
+  OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS,
   OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
+  type ObservedPageEntityBuckets,
   type ObservedPageEntityCandidateRow,
-  type ObservedSessionViewBuckets,
 } from "./analytics-page-session-lowering";
 import type { ObservedPageEntityGrain } from "./analytics-relational-storage";
 import type {
@@ -917,24 +918,32 @@ async function readObservedPageEntityFacts<
   };
 }
 
-type ObservedSessionHistogram =
+const NO_OBSERVED_ENTITIES = {
+  session: "no_observed_sessions",
+  visitor: "no_observed_visitors",
+} as const;
+
+type ObservedPageEntityHistogram<Grain extends ObservedPageEntityGrain> =
   | {
       readonly status: "empty";
-      readonly reason: "empty_subject" | "no_observed_sessions";
-      readonly observedSessionCount: 0;
+      readonly reason: "empty_subject" | (typeof NO_OBSERVED_ENTITIES)[Grain];
+      readonly observedCount: 0;
       readonly buckets: null;
     }
   | {
       readonly status: "observed";
-      readonly observedSessionCount: number;
-      readonly buckets: ObservedSessionViewBuckets;
+      readonly observedCount: number;
+      readonly buckets: ObservedPageEntityBuckets<Grain>;
     };
 
-const SCOPED_SESSION_REPORT_MAX_MS = 90 * 86_400_000;
+const SCOPED_ENTITY_REPORT_MAX_MS = 90 * 86_400_000;
 
 /** Only aggregate results may leave D1 for this specific public projection.
  * The separate internal entity relation is never made available to API users. */
-export function prepareScopedApiSessionHistogram(
+export function prepareScopedApiObservedHistogram<
+  Grain extends ObservedPageEntityGrain,
+>(
+  grain: Grain,
   env: Env,
   subject: SemanticSubjectDomain,
   context: QueryContext,
@@ -955,7 +964,7 @@ export function prepareScopedApiSessionHistogram(
       issues: [
         {
           path: "query.timeRange",
-          code: "session_facts_report_equals_evidence",
+          code: `${grain}_facts_report_equals_evidence`,
         },
       ],
     });
@@ -963,7 +972,7 @@ export function prepareScopedApiSessionHistogram(
     time.candidate.endExclusiveMs - time.candidate.startMs >
     Math.min(
       context.policy.limits.maxRangeMs ?? Infinity,
-      SCOPED_SESSION_REPORT_MAX_MS,
+      SCOPED_ENTITY_REPORT_MAX_MS,
     )
   )
     teamExploreFactBudgetExceeded();
@@ -976,7 +985,8 @@ export function prepareScopedApiSessionHistogram(
   const frozenTime = createSemanticTemporalDomains(time);
   const compile = (ids: readonly SiteId[], remainingPages: number) => {
     try {
-      return compileObservedSessionHistogramShard(
+      return compileObservedPageEntityHistogramShard(
+        grain,
         snapshot,
         frozenTime,
         ids,
@@ -1007,13 +1017,13 @@ export function prepareScopedApiSessionHistogram(
 
   return {
     plannedFactStatements: plan.length,
-    async execute(): Promise<ObservedSessionHistogram> {
+    async execute(): Promise<ObservedPageEntityHistogram<Grain>> {
       guard();
       if (!plan.length)
         return {
           status: "empty",
           reason: "empty_subject",
-          observedSessionCount: 0,
+          observedCount: 0,
           buckets: null,
         };
       // The transport verified the credential snapshot; recheck actual site
@@ -1029,7 +1039,13 @@ export function prepareScopedApiSessionHistogram(
         });
       const db = createD1DatabaseClient(env.DB);
       let remaining = limit;
-      const buckets = { one: 0, two: 0, threeToFive: 0, sixPlus: 0 };
+      const keys = Object.keys(
+        OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS[grain],
+      ) as Array<keyof ObservedPageEntityBuckets<Grain>>;
+      const buckets = Object.fromEntries(
+        keys.map((key) => [key, 0]),
+      ) as ObservedPageEntityBuckets<Grain>;
+      let observedCount = 0;
       for (const { ids, fullBudgetStatement } of plan) {
         guard();
         const row = await db.first(
@@ -1043,19 +1059,18 @@ export function prepareScopedApiSessionHistogram(
           });
         remaining -= row.candidate_pages;
         if (remaining < 0) teamExploreFactBudgetExceeded();
-        for (const key of Object.keys(buckets) as Array<keyof typeof buckets>)
-          buckets[key] += row[key];
+        for (const key of keys) {
+          const count = row[key];
+          buckets[key] += count;
+          observedCount += count;
+        }
       }
-      const observedSessionCount = Object.values(buckets).reduce(
-        (sum, count) => sum + count,
-        0,
-      );
-      return observedSessionCount
-        ? { status: "observed", observedSessionCount, buckets }
+      return observedCount
+        ? { status: "observed", observedCount, buckets }
         : {
             status: "empty",
-            reason: "no_observed_sessions",
-            observedSessionCount: 0,
+            reason: NO_OBSERVED_ENTITIES[grain],
+            observedCount: 0,
             buckets: null,
           };
     },

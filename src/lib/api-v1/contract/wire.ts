@@ -8,6 +8,7 @@ import {
   ScopedExploreCapabilitySchema,
   ScopedExploreScalarCapabilitySchema,
   ScopedObservedSessionHistogramCapabilitySchema,
+  ScopedObservedVisitorHistogramCapabilitySchema,
   ScopedVisitHourlyCapabilitySchema,
   ScopedVisitSiteRankingCapabilitySchema,
 } from "@/lib/api-v1/contract/dto/explore";
@@ -111,7 +112,11 @@ const scopedSessionHistogram = {
   timeRange: scopedExploreWindow.timeRange,
   capability: ScopedObservedSessionHistogramCapabilitySchema,
 };
-const observedSessionBandCount = z.number().int().nonnegative();
+const scopedVisitorHistogram = {
+  ...scopedSessionHistogram,
+  capability: ScopedObservedVisitorHistogramCapabilitySchema,
+};
+const observedEntityBandCount = z.number().int().nonnegative();
 export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
   z.union([
     z.strictObject({
@@ -185,10 +190,28 @@ export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
       status: z.literal("observed"),
       observedSessionCount: z.number().int().positive(),
       buckets: z.strictObject({
-        one: observedSessionBandCount,
-        two: observedSessionBandCount,
-        threeToFive: observedSessionBandCount,
-        sixPlus: observedSessionBandCount,
+        one: observedEntityBandCount,
+        two: observedEntityBandCount,
+        threeToFive: observedEntityBandCount,
+        sixPlus: observedEntityBandCount,
+      }),
+    }),
+    z.strictObject({
+      ...scopedVisitorHistogram,
+      status: z.literal("empty"),
+      reason: z.enum(["empty_subject", "no_observed_visitors"]),
+      observedVisitorCount: z.literal(0),
+      buckets: z.null(),
+    }),
+    z.strictObject({
+      ...scopedVisitorHistogram,
+      status: z.literal("observed"),
+      observedVisitorCount: z.number().int().positive(),
+      buckets: z.strictObject({
+        zero: observedEntityBandCount,
+        one: observedEntityBandCount,
+        two: observedEntityBandCount,
+        threePlus: observedEntityBandCount,
       }),
     }),
     z.strictObject({

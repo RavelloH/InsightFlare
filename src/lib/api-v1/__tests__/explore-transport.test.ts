@@ -976,14 +976,36 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
           sixPlus: { min: 6, max: null },
         },
       } as const;
+      const observedVisitorSessions = {
+        ...observedSessionDepth,
+        id: "visitor.observed_sessions_histogram",
+        grain: "visitor",
+        metric: "observedDistinctSessions",
+        label: "Observed distinct session keys per visitor",
+        semanticType:
+          "observed-session-membership-distribution-by-site-local-visitor",
+        additiveAcrossVisitors: false,
+        bands: {
+          zero: { min: 0, max: 0 },
+          one: { min: 1, max: 1 },
+          two: { min: 2, max: 2 },
+          threePlus: { min: 3, max: null },
+        },
+      } as const;
       const capabilities = [
         ...scalars,
         ranking,
         hourly,
         eventRanking,
         observedSessionDepth,
+        observedVisitorSessions,
       ];
-      const noRanking = [...scalars, hourly, observedSessionDepth];
+      const noRanking = [
+        ...scalars,
+        hourly,
+        observedSessionDepth,
+        observedVisitorSessions,
+      ];
       const noReads = factStatements();
       expect(noReads).toBe(0);
       for (const [subject, key, planned, canRank] of [
@@ -3132,6 +3154,250 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         );
       }
       expect(factStatements()).toBe(beforeHugeHistogram);
+      expect(
+        Math.max(...trace.bindings.map((bindings) => bindings.length)),
+      ).toBeLessThanOrEqual(100);
+
+      const visitorFrom = Date.parse("2026-12-17T00:00:00Z");
+      const visitorTo = visitorFrom + 86_400_000;
+      const visitorRange = {
+        ...inputRange,
+        from: new Date(visitorFrom).toISOString(),
+        to: new Date(visitorTo).toISOString(),
+      };
+      const visitorHistogram = {
+        capability: "visitor.observed_sessions_histogram",
+        timeRange: visitorRange,
+      };
+      const visitorRequest = {
+        mode: "execute",
+        subject: sites,
+        query: visitorHistogram,
+      };
+      for (const [sitePk, siteId, visitor, sessions] of [
+        [1, "s1", "private-shared-visitor", ["pA", "pA", "pB", " \t\u00a0"]],
+        [1, "s1", "private-visitor-no-session", ["", " \t\u00a0"]],
+        [1, "s1", "private-visitor-one-session", ["pA", "pA"]],
+        [1, "s1", "private-visitor-three-sessions", ["pA", "pB", "pC"]],
+        [1, "s1", "private-visitor-four-sessions", ["pA", "pB", "pC", "pD"]],
+        [1, "s1", " \t\u00a0", ["no-visitor-membership"]],
+        [2, "s2", "private-shared-visitor", ["", ""]],
+        [99, "s99", "private-shared-visitor", ["pA"]],
+        [2000, "foreign-site", "private-foreign-visitor", ["foreign-session"]],
+      ] as const) {
+        sessions.forEach((session, index) =>
+          seed.run(
+            sitePk,
+            siteId,
+            "visitor-hist-" + siteId + "-" + visitor + "-" + index,
+            session,
+            visitor,
+            visitorFrom + index,
+            visitorFrom + index,
+          ),
+        );
+      }
+      seed.run(
+        1,
+        "s1",
+        "visitor-before",
+        "not-in-range-1",
+        "private-shared-visitor",
+        visitorFrom - 1,
+        visitorFrom + 200,
+      );
+      seed.run(
+        1,
+        "s1",
+        "visitor-exclusive",
+        "not-in-range-2",
+        "private-shared-visitor",
+        visitorTo,
+        visitorTo,
+      );
+      const visitorOauth = tokenFor("visitor-depth", [
+        ["s1", "tenant"],
+        ["s2", "tenant"],
+      ]);
+      const beforeVisitorDescribe = factStatements();
+      for (const mode of ["validate", "explain"] as const) {
+        const request = { ...visitorRequest, mode };
+        const result = await read(request, distinctGrant);
+        expect(result).toMatchObject({
+          mode,
+          capability: observedVisitorSessions,
+          ...(mode === "validate"
+            ? { valid: true }
+            : { plannedFactStatements: 1 }),
+        });
+        expect(await mcpRead(request, visitorOauth)).toEqual(result);
+      }
+      expect(factStatements()).toBe(beforeVisitorDescribe);
+
+      const visitorBoth = await read(visitorRequest, distinctGrant);
+      expect(visitorBoth).toMatchObject({
+        capability: observedVisitorSessions,
+        status: "observed",
+        observedVisitorCount: 6,
+        buckets: { zero: 2, one: 1, two: 1, threePlus: 2 },
+      });
+      expect(await mcpRead(visitorRequest, visitorOauth)).toEqual(visitorBoth);
+      expect(JSON.stringify(visitorBoth)).not.toMatch(
+        /private-(?:shared|visitor|foreign)|session_id|visitor_id|site_pk|candidate_pages/,
+      );
+      expect(factStatements() - beforeVisitorDescribe).toBe(2);
+      const visitorStatement = trace.preparedSql
+        .filter((sql) => sql.includes('"threePlus"'))
+        .at(-1);
+      expect(visitorStatement).toBeDefined();
+      expect(
+        db
+          .prepare(visitorStatement!)
+          .columns()
+          .map((column) => column.name)
+          .sort(),
+      ).toEqual(["candidate_pages", "one", "threePlus", "two", "zero"]);
+
+      expect(
+        await read(
+          { ...visitorRequest, subject: { type: "site", siteId: "s2" } },
+          distinctGrant,
+        ),
+      ).toMatchObject({
+        status: "observed",
+        observedVisitorCount: 1,
+        buckets: { zero: 1, one: 0, two: 0, threePlus: 0 },
+      });
+      expect(
+        await read(
+          { ...visitorRequest, subject: { type: "sites", siteIds: set50 } },
+          whole,
+        ),
+      ).toMatchObject({
+        status: "observed",
+        observedVisitorCount: 6,
+      });
+      expect(
+        await read({ ...visitorRequest, subject: team }, empty),
+      ).toMatchObject({
+        status: "empty",
+        reason: "empty_subject",
+        observedVisitorCount: 0,
+        buckets: null,
+      });
+      expect(
+        await mcpRead(
+          {
+            ...visitorRequest,
+            query: {
+              ...visitorHistogram,
+              timeRange: {
+                ...visitorRange,
+                from: new Date(visitorTo + 1).toISOString(),
+                to: new Date(visitorTo + 1001).toISOString(),
+              },
+            },
+          },
+          distinctGrant,
+        ),
+      ).toMatchObject({
+        status: "empty",
+        reason: "no_observed_visitors",
+        observedVisitorCount: 0,
+        buckets: null,
+      });
+
+      const beforeVisitorDenied = factStatements();
+      db.prepare(
+        "DELETE FROM oauth_grant_sites WHERE grant_id='visitor-depth' AND site_id='s2'",
+      ).run();
+      await mcpError(
+        "query_scoped_explore",
+        { request: visitorRequest },
+        visitorOauth,
+        "unavailable",
+      );
+      const foreignVisitor = {
+        ...visitorRequest,
+        subject: { type: "sites", siteIds: ["s1", "foreign-site"] },
+      };
+      const invalidVisitor = {
+        ...visitorRequest,
+        query: { ...visitorHistogram, comparison: {} },
+      };
+      for (const mode of ["validate", "explain", "execute"] as const) {
+        await denied(
+          { ...foreignVisitor, mode },
+          whole,
+          404,
+          "resource_not_found",
+        );
+        await mcpError(
+          "query_scoped_explore",
+          { request: { ...foreignVisitor, mode } },
+          whole,
+          "unavailable",
+        );
+        await denied(
+          { ...invalidVisitor, mode },
+          whole,
+          400,
+          "validation_failed",
+        );
+        await mcpError(
+          "query_scoped_explore",
+          { request: { ...invalidVisitor, mode } },
+          whole,
+        );
+        const over = { ...visitorRequest, mode, subject: team };
+        await denied(over, whole, 422, "query_too_expensive");
+        await mcpError(
+          "query_scoped_explore",
+          { request: over },
+          whole,
+          "query_too_expensive",
+        );
+      }
+      expect(factStatements()).toBe(beforeVisitorDenied);
+
+      // The preceding numeric preflight saw 1969 sites. Removing the last
+      // no-fact site leaves 24 shards, not partial results for 25 shards.
+      db.prepare("DELETE FROM sites WHERE id='s1969'").run();
+      expect(
+        await read(
+          { ...visitorRequest, mode: "explain", subject: team },
+          whole,
+        ),
+      ).toMatchObject({
+        plannedFactStatements: 24,
+      });
+      expect(factStatements()).toBe(beforeVisitorDenied);
+      expect(
+        await mcpRead({ ...visitorRequest, subject: team }, whole),
+      ).toMatchObject({
+        status: "observed",
+        observedVisitorCount: 7,
+        buckets: { zero: 2, one: 2, two: 1, threePlus: 2 },
+      });
+      expect(factStatements() - beforeVisitorDenied).toBe(24);
+
+      // Missing Visitor keys still charge the raw Page bound.
+      db.exec(
+        "UPDATE visits SET visitor_id='' WHERE site_pk=2 AND visit_id LIKE 'extra-%'",
+      );
+      const beforeVisitorDense = factStatements();
+      const denseVisitor = {
+        ...visitorRequest,
+        query: { ...visitorHistogram, timeRange: inputRange },
+      };
+      await denied(denseVisitor, distinctGrant, 422, "query_too_expensive");
+      await mcpError(
+        "query_scoped_explore",
+        { request: denseVisitor },
+        distinctGrant,
+        "query_too_expensive",
+      );
+      expect(factStatements() - beforeVisitorDense).toBe(2);
       expect(
         Math.max(...trace.bindings.map((bindings) => bindings.length)),
       ).toBeLessThanOrEqual(100);

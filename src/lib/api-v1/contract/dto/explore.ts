@@ -7,6 +7,7 @@ import {
   ExploreEventParamsSchema,
   ExploreVisitParamsSchema,
   OBSERVED_SESSION_VIEW_BANDS,
+  OBSERVED_VISITOR_SESSION_BANDS,
   SCOPED_SITE_RANKING_MAX_SITES,
   SCOPED_VISIT_DISTINCT_METRICS,
   SCOPED_VISIT_HOURLY_MAX_BUCKETS,
@@ -126,6 +127,17 @@ const scopedObservedSessionHistogram = {
   outsideReport: "unknown",
   bands: OBSERVED_SESSION_VIEW_BANDS,
 } as const;
+const scopedObservedVisitorHistogram = {
+  ...scopedObservedSessionHistogram,
+  id: "visitor.observed_sessions_histogram",
+  grain: "visitor",
+  metric: "observedDistinctSessions",
+  label: "Observed distinct session keys per visitor",
+  semanticType:
+    "observed-session-membership-distribution-by-site-local-visitor",
+  additiveAcrossVisitors: false,
+  bands: OBSERVED_VISITOR_SESSION_BANDS,
+} as const;
 export const SCOPED_EXPLORE_CAPABILITIES = {
   [scopedVisitViews.id]: scopedVisitViews,
   [scopedVisitSessions.id]: scopedVisitSessions,
@@ -135,6 +147,7 @@ export const SCOPED_EXPLORE_CAPABILITIES = {
   [scopedVisitHourly.id]: scopedVisitHourly,
   [scopedEventSiteRanking.id]: scopedEventSiteRanking,
   [scopedObservedSessionHistogram.id]: scopedObservedSessionHistogram,
+  [scopedObservedVisitorHistogram.id]: scopedObservedVisitorHistogram,
 } as const;
 type ScopedExploreCapability =
   (typeof SCOPED_EXPLORE_CAPABILITIES)[keyof typeof SCOPED_EXPLORE_CAPABILITIES];
@@ -226,12 +239,38 @@ export const ScopedObservedSessionHistogramCapabilitySchema = capabilitySchema(
     }),
   }),
 });
+export const ScopedObservedVisitorHistogramCapabilitySchema = capabilitySchema(
+  scopedObservedVisitorHistogram,
+).extend({
+  evidence: z.literal("report-only"),
+  outsideReport: z.literal("unknown"),
+  additiveAcrossVisitors: z.literal(false),
+  bands: z.strictObject({
+    zero: z.strictObject({
+      min: z.literal(OBSERVED_VISITOR_SESSION_BANDS.zero.min),
+      max: z.literal(OBSERVED_VISITOR_SESSION_BANDS.zero.max),
+    }),
+    one: z.strictObject({
+      min: z.literal(OBSERVED_VISITOR_SESSION_BANDS.one.min),
+      max: z.literal(OBSERVED_VISITOR_SESSION_BANDS.one.max),
+    }),
+    two: z.strictObject({
+      min: z.literal(OBSERVED_VISITOR_SESSION_BANDS.two.min),
+      max: z.literal(OBSERVED_VISITOR_SESSION_BANDS.two.max),
+    }),
+    threePlus: z.strictObject({
+      min: z.literal(OBSERVED_VISITOR_SESSION_BANDS.threePlus.min),
+      max: z.literal(OBSERVED_VISITOR_SESSION_BANDS.threePlus.max),
+    }),
+  }),
+});
 export const ScopedExploreCapabilitySchema = z.discriminatedUnion("id", [
   ScopedExploreScalarCapabilitySchema,
   ScopedVisitSiteRankingCapabilitySchema,
   ScopedVisitHourlyCapabilitySchema,
   ScopedEventSiteRankingCapabilitySchema,
   ScopedObservedSessionHistogramCapabilitySchema,
+  ScopedObservedVisitorHistogramCapabilitySchema,
 ]);
 export const SCOPED_EXPLORE_SUBJECT_TYPES = ["site", "sites", "team"] as const;
 const scopedSiteId = z.string().min(1).max(120);
@@ -282,7 +321,10 @@ const scopedExploreQuery = z.discriminatedUnion("capability", [
     timeRange: scopedExploreTimeRange,
   }),
   z.strictObject({
-    capability: z.literal(scopedObservedSessionHistogram.id),
+    capability: z.enum([
+      scopedObservedSessionHistogram.id,
+      scopedObservedVisitorHistogram.id,
+    ]),
     timeRange: scopedExploreTimeRange,
   }),
   z.strictObject({

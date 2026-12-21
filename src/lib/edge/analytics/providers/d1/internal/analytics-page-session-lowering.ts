@@ -18,7 +18,10 @@ import {
   sum,
 } from "@/lib/db";
 import { D1StatementBudgetError } from "@/lib/db/d1-budget";
-import { OBSERVED_SESSION_VIEW_BANDS } from "@/lib/edge/analytics/contract/operations/explore";
+import {
+  OBSERVED_SESSION_VIEW_BANDS,
+  OBSERVED_VISITOR_SESSION_BANDS,
+} from "@/lib/edge/analytics/contract/operations/explore";
 import type {
   EpochMs,
   ReportingTimeZone,
@@ -1007,49 +1010,59 @@ export function compileObservedPageEntityShard(
   ) as CompiledQuery<ObservedPageEntityCandidateRow>;
 }
 
-export type ObservedSessionViewBuckets = {
-  readonly [Band in keyof typeof OBSERVED_SESSION_VIEW_BANDS]: number;
+export const OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS = {
+  session: OBSERVED_SESSION_VIEW_BANDS,
+  visitor: OBSERVED_VISITOR_SESSION_BANDS,
+} as const;
+export type ObservedPageEntityBuckets<Grain extends ObservedPageEntityGrain> = {
+  [Band in keyof (typeof OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS)[Grain]]: number;
 };
+type ObservedPageEntityHistogramShard<Grain extends ObservedPageEntityGrain> =
+  ObservedPageEntityBuckets<Grain> & { readonly candidate_pages: number };
 
-interface ObservedSessionViewHistogramShard extends ObservedSessionViewBuckets {
-  readonly candidate_pages: number;
-}
-
-/** Exact closed histogram over the same bounded Session fact candidates.
- * Keep the raw Page budget sentinel even for invalid Session memberships.
- * This statement never projects either component of the Session key. */
-export function compileObservedSessionHistogramShard(
+/** Exact closed histogram over the same bounded observed fact candidates.
+ * Keep the raw Page budget sentinel even for invalid memberships. The
+ * statement never projects either component of the grouped entity key. */
+export function compileObservedPageEntityHistogramShard<
+  Grain extends ObservedPageEntityGrain,
+>(
+  grain: Grain,
   subject: SemanticSubjectDomain & { readonly teamId: string },
   time: SemanticTemporalDomains,
   siteIds: readonly SiteId[],
   remainingPages: number,
-): CompiledQuery<ObservedSessionViewHistogramShard> {
+): CompiledQuery<ObservedPageEntityHistogramShard<Grain>> {
   const candidates = lowerObservedPageEntityShard(
-    "session",
+    grain,
     subject,
     time,
     siteIds,
     remainingPages,
   );
   const pages = candidates.columns.candidate_pages as SqlExpression<number>;
+  const observed = (
+    grain === "session" ? pages : candidates.columns.distinct_sessions
+  ) as SqlExpression<number>;
   const localId = candidates.columns.entity_id as SqlExpression<
     string | null,
     { readonly affinity: "text"; readonly nullable: true }
   >;
   const present = neq(callFunction("trim", localId), param(""));
   const counts = Object.fromEntries(
-    Object.entries(OBSERVED_SESSION_VIEW_BANDS).map(([band, { min, max }]) => {
-      const within =
-        max === min
-          ? eq(pages, param(min))
-          : max === null
-            ? gte(pages, param(min))
-            : and(gte(pages, param(min)), lte(pages, param(max)));
-      return [
-        band,
-        count(caseWhen([{ when: and(present, within), then: param(1) }])),
-      ];
-    }),
+    Object.entries(OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS[grain]).map(
+      ([band, { min, max }]) => {
+        const within =
+          max === min
+            ? eq(observed, param(min))
+            : max === null
+              ? gte(observed, param(min))
+              : and(gte(observed, param(min)), lte(observed, param(max)));
+        return [
+          band,
+          count(caseWhen([{ when: and(present, within), then: param(1) }])),
+        ];
+      },
+    ),
   );
   const histogram = aggregate(candidates, {
     groupBy: {},
@@ -1060,8 +1073,8 @@ export function compileObservedSessionHistogramShard(
     candidate_pages: coalesce(histogram.columns.candidate_pages, param(0)),
   });
   return compileD1Query(lowerLogicalPlan(projected), {
-    tag: "analytics.session-facts.observed-view-histogram",
-  }) as CompiledQuery<ObservedSessionViewHistogramShard>;
+    tag: `analytics.${grain}-facts.observed-histogram`,
+  }) as CompiledQuery<ObservedPageEntityHistogramShard<Grain>>;
 }
 
 export function isObservedPageEntityTime(

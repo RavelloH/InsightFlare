@@ -178,7 +178,10 @@
                             "properties": {
                               "capability": {
                                 "type": "string",
-                                "const": "session.observed_views_histogram"
+                                "enum": [
+                                  "session.observed_views_histogram",
+                                  "visitor.observed_sessions_histogram"
+                                ]
                               },
                               "timeRange": {
                                 "$ref": "#/components/schemas/TeamAnalyticsExploreTimeRange"
@@ -1055,6 +1058,175 @@
                                       "bands"
                                     ],
                                     "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "provenance": {
+                                        "type": "string",
+                                        "const": "raw"
+                                      },
+                                      "precision": {
+                                        "type": "string",
+                                        "const": "exact"
+                                      },
+                                      "filters": {
+                                        "type": "boolean",
+                                        "const": false
+                                      },
+                                      "comparison": {
+                                        "type": "boolean",
+                                        "const": false
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "const": "visitor.observed_sessions_histogram"
+                                      },
+                                      "shape": {
+                                        "type": "string",
+                                        "const": "histogram"
+                                      },
+                                      "source": {
+                                        "type": "string",
+                                        "const": "visit"
+                                      },
+                                      "grain": {
+                                        "type": "string",
+                                        "const": "visitor"
+                                      },
+                                      "metric": {
+                                        "type": "string",
+                                        "const": "observedDistinctSessions"
+                                      },
+                                      "label": {
+                                        "type": "string",
+                                        "const": "Observed distinct session keys per visitor"
+                                      },
+                                      "semanticType": {
+                                        "type": "string",
+                                        "const": "observed-session-membership-distribution-by-site-local-visitor"
+                                      },
+                                      "additiveAcrossTime": {
+                                        "type": "boolean",
+                                        "const": false,
+                                        "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+                                      },
+                                      "evidence": {
+                                        "type": "string",
+                                        "const": "report-only"
+                                      },
+                                      "outsideReport": {
+                                        "type": "string",
+                                        "const": "unknown"
+                                      },
+                                      "additiveAcrossVisitors": {
+                                        "type": "boolean",
+                                        "const": false
+                                      },
+                                      "bands": {
+                                        "type": "object",
+                                        "properties": {
+                                          "zero": {
+                                            "type": "object",
+                                            "properties": {
+                                              "min": {
+                                                "type": "number",
+                                                "const": 0
+                                              },
+                                              "max": {
+                                                "type": "number",
+                                                "const": 0
+                                              }
+                                            },
+                                            "required": [
+                                              "min",
+                                              "max"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "one": {
+                                            "type": "object",
+                                            "properties": {
+                                              "min": {
+                                                "type": "number",
+                                                "const": 1
+                                              },
+                                              "max": {
+                                                "type": "number",
+                                                "const": 1
+                                              }
+                                            },
+                                            "required": [
+                                              "min",
+                                              "max"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "two": {
+                                            "type": "object",
+                                            "properties": {
+                                              "min": {
+                                                "type": "number",
+                                                "const": 2
+                                              },
+                                              "max": {
+                                                "type": "number",
+                                                "const": 2
+                                              }
+                                            },
+                                            "required": [
+                                              "min",
+                                              "max"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "threePlus": {
+                                            "type": "object",
+                                            "properties": {
+                                              "min": {
+                                                "type": "number",
+                                                "const": 3
+                                              },
+                                              "max": {
+                                                "type": "null",
+                                                "const": null
+                                              }
+                                            },
+                                            "required": [
+                                              "min",
+                                              "max"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "required": [
+                                          "zero",
+                                          "one",
+                                          "two",
+                                          "threePlus"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "provenance",
+                                      "precision",
+                                      "filters",
+                                      "comparison",
+                                      "id",
+                                      "shape",
+                                      "source",
+                                      "grain",
+                                      "metric",
+                                      "label",
+                                      "semanticType",
+                                      "additiveAcrossTime",
+                                      "evidence",
+                                      "outsideReport",
+                                      "additiveAcrossVisitors",
+                                      "bands"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 ]
                               }
@@ -1079,7 +1251,7 @@
                               ]
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability10"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability11"
                             },
                             "eventKey": {
                               "description": "Exact requested key for scoped Event queries only.",
@@ -1124,7 +1296,7 @@
                               ]
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability10"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability11"
                             },
                             "eventKey": {
                               "description": "Exact requested key for scoped Event queries only.",
@@ -1175,7 +1347,7 @@
                               ]
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability9"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability10"
                             },
                             "eventKey": {
                               "description": "Exact requested key for scoped Event queries only.",
@@ -1229,7 +1401,7 @@
                               "const": "execute"
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability3"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability4"
                             },
                             "rows": {
                               "maxItems": 50,
@@ -1284,7 +1456,7 @@
                               "const": "execute"
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability6"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability7"
                             },
                             "possibleBuckets": {
                               "type": "integer",
@@ -1366,7 +1538,7 @@
                               "$ref": "#/components/schemas/AnalyticsValue2"
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability2"
                             },
                             "status": {
                               "type": "string",
@@ -1418,7 +1590,7 @@
                               "$ref": "#/components/schemas/AnalyticsValue2"
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability2"
                             },
                             "status": {
                               "type": "string",
@@ -1484,6 +1656,132 @@
                                 "team"
                               ]
                             },
+                            "mode": {
+                              "type": "string",
+                              "const": "execute"
+                            },
+                            "timeRange": {
+                              "$ref": "#/components/schemas/AnalyticsValue2"
+                            },
+                            "capability": {
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability"
+                            },
+                            "status": {
+                              "type": "string",
+                              "const": "empty"
+                            },
+                            "reason": {
+                              "type": "string",
+                              "enum": [
+                                "empty_subject",
+                                "no_observed_visitors"
+                              ]
+                            },
+                            "observedVisitorCount": {
+                              "type": "number",
+                              "const": 0
+                            },
+                            "buckets": {
+                              "type": "null"
+                            }
+                          },
+                          "required": [
+                            "subjectType",
+                            "mode",
+                            "timeRange",
+                            "capability",
+                            "status",
+                            "reason",
+                            "observedVisitorCount",
+                            "buckets"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "subjectType": {
+                              "type": "string",
+                              "enum": [
+                                "site",
+                                "sites",
+                                "team"
+                              ]
+                            },
+                            "mode": {
+                              "type": "string",
+                              "const": "execute"
+                            },
+                            "timeRange": {
+                              "$ref": "#/components/schemas/AnalyticsValue2"
+                            },
+                            "capability": {
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability"
+                            },
+                            "status": {
+                              "type": "string",
+                              "const": "observed"
+                            },
+                            "observedVisitorCount": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "buckets": {
+                              "type": "object",
+                              "properties": {
+                                "zero": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "one": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "two": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "threePlus": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "zero",
+                                "one",
+                                "two",
+                                "threePlus"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "subjectType",
+                            "mode",
+                            "timeRange",
+                            "capability",
+                            "status",
+                            "observedVisitorCount",
+                            "buckets"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "subjectType": {
+                              "type": "string",
+                              "enum": [
+                                "site",
+                                "sites",
+                                "team"
+                              ]
+                            },
                             "timeRange": {
                               "$ref": "#/components/schemas/AnalyticsValue2"
                             },
@@ -1492,7 +1790,7 @@
                               "const": "execute"
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability2"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability3"
                             },
                             "eventKey": {
                               "type": "string"
@@ -75902,6 +76200,94 @@
           },
           "id": {
             "type": "string",
+            "const": "visitor.observed_sessions_histogram"
+          },
+          "shape": {
+            "type": "string",
+            "const": "histogram"
+          },
+          "source": {
+            "type": "string",
+            "const": "visit"
+          },
+          "grain": {
+            "type": "string",
+            "const": "visitor"
+          },
+          "metric": {
+            "type": "string",
+            "const": "observedDistinctSessions"
+          },
+          "label": {
+            "type": "string",
+            "const": "Observed distinct session keys per visitor"
+          },
+          "semanticType": {
+            "type": "string",
+            "const": "observed-session-membership-distribution-by-site-local-visitor"
+          },
+          "additiveAcrossTime": {
+            "type": "boolean",
+            "const": false,
+            "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+          },
+          "evidence": {
+            "type": "string",
+            "const": "report-only"
+          },
+          "outsideReport": {
+            "type": "string",
+            "const": "unknown"
+          },
+          "additiveAcrossVisitors": {
+            "type": "boolean",
+            "const": false
+          },
+          "bands": {
+            "$ref": "#/components/schemas/TeamAnalyticsExploreBands2"
+          }
+        },
+        "required": [
+          "provenance",
+          "precision",
+          "filters",
+          "comparison",
+          "id",
+          "shape",
+          "source",
+          "grain",
+          "metric",
+          "label",
+          "semanticType",
+          "additiveAcrossTime",
+          "evidence",
+          "outsideReport",
+          "additiveAcrossVisitors",
+          "bands"
+        ],
+        "additionalProperties": false
+      },
+      "TeamAnalyticsExploreCapability2": {
+        "type": "object",
+        "properties": {
+          "provenance": {
+            "type": "string",
+            "const": "raw"
+          },
+          "precision": {
+            "type": "string",
+            "const": "exact"
+          },
+          "filters": {
+            "type": "boolean",
+            "const": false
+          },
+          "comparison": {
+            "type": "boolean",
+            "const": false
+          },
+          "id": {
+            "type": "string",
             "const": "session.observed_views_histogram"
           },
           "shape": {
@@ -75964,7 +76350,7 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability2": {
+      "TeamAnalyticsExploreCapability3": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -76058,7 +76444,7 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability3": {
+      "TeamAnalyticsExploreCapability4": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -76147,7 +76533,7 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability4": {
+      "TeamAnalyticsExploreCapability5": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -76216,7 +76602,7 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability5": {
+      "TeamAnalyticsExploreCapability6": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -76285,7 +76671,7 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability6": {
+      "TeamAnalyticsExploreCapability7": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -76384,7 +76770,7 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability7": {
+      "TeamAnalyticsExploreCapability8": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -76458,7 +76844,7 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability8": {
+      "TeamAnalyticsExploreCapability9": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -79102,6 +79488,90 @@
           "two",
           "threeToFive",
           "sixPlus"
+        ],
+        "additionalProperties": false
+      },
+      "TeamAnalyticsExploreBands2": {
+        "type": "object",
+        "properties": {
+          "zero": {
+            "type": "object",
+            "properties": {
+              "min": {
+                "type": "number",
+                "const": 0
+              },
+              "max": {
+                "type": "number",
+                "const": 0
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
+          },
+          "one": {
+            "type": "object",
+            "properties": {
+              "min": {
+                "type": "number",
+                "const": 1
+              },
+              "max": {
+                "type": "number",
+                "const": 1
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
+          },
+          "two": {
+            "type": "object",
+            "properties": {
+              "min": {
+                "type": "number",
+                "const": 2
+              },
+              "max": {
+                "type": "number",
+                "const": 2
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
+          },
+          "threePlus": {
+            "type": "object",
+            "properties": {
+              "min": {
+                "type": "number",
+                "const": 3
+              },
+              "max": {
+                "type": "null",
+                "const": null
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "zero",
+          "one",
+          "two",
+          "threePlus"
         ],
         "additionalProperties": false
       },
@@ -82336,19 +82806,19 @@
           "additionalProperties": false
         }
       },
-      "TeamAnalyticsExploreCapability9": {
+      "TeamAnalyticsExploreCapability10": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability8"
-          },
-          {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability4"
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability9"
           },
           {
             "$ref": "#/components/schemas/TeamAnalyticsExploreCapability5"
           },
           {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability7"
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability6"
+          },
+          {
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability8"
           }
         ]
       },
@@ -82470,16 +82940,19 @@
           }
         ]
       },
-      "TeamAnalyticsExploreCapability10": {
+      "TeamAnalyticsExploreCapability11": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability9"
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability10"
+          },
+          {
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability4"
+          },
+          {
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability7"
           },
           {
             "$ref": "#/components/schemas/TeamAnalyticsExploreCapability3"
-          },
-          {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability6"
           },
           {
             "$ref": "#/components/schemas/TeamAnalyticsExploreCapability2"
