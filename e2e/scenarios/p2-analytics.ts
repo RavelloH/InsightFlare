@@ -686,8 +686,15 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         ]);
 
         const detail = detailPath + "?configVersion=2";
-        const before = await apiRequest(page, "GET", detail);
+        const readStored = () =>
+          apiRequest<{ dashboard: unknown }>(page, "GET", detail);
+        const before = await readStored();
         expect(before.status).toBe(200);
+        expect(before.payload.dashboard).toMatchObject({
+          configVersion: 2,
+          storedConfigVersion: 2,
+          revision: 1,
+        });
         const readDraft = (start: number) =>
           apiRequest(page, "POST", detail + "&view=data&cardId=" + cardId, {
             timeRange: {
@@ -764,7 +771,10 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         };
         await check(foldStart, [foldStart, secondFold]);
         await check(secondFold + 15 * 60_000, [secondFold]);
-        expect(await apiRequest(page, "GET", detail)).toEqual(before);
+        const after = await readStored();
+        expect(after.status).toBe(200);
+        // HTTP request IDs and response timestamps are not persisted fields.
+        expect(after.payload.dashboard).toEqual(before.payload.dashboard);
         return;
       }
 
