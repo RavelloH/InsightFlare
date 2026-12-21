@@ -2070,7 +2070,10 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         INSERT INTO teams(id,name,slug,owner_user_id) VALUES ('other','Other','other','owner');
         UPDATE sites SET team_id='other' WHERE id='site-3';`);
       const hour = 3_600_000;
-      const subject = ["site-1", "site-2"] as readonly SiteId[];
+      const subject: readonly SiteId[] = [
+        "site-1" as SiteId,
+        "site-2" as SiteId,
+      ];
       const read = async (
         start: number,
         end: number,
