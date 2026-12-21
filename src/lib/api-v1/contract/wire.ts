@@ -106,8 +106,17 @@ const scopedExploreWindow = {
     .describe("Exact requested key for scoped Event queries only."),
   timeRange: ApiV1AnalyticsResponseMetaSchema.shape.timeRange,
 };
+const scopedHistogramObservationScope = {
+  observationScope: z
+    .literal("matching-report-pages")
+    .optional()
+    .describe(
+      "Present only for a histogram qualified by pageObservations. Counts describe the matching raw Pages, not complete entities. The path value is not returned.",
+    ),
+};
 const scopedSessionHistogram = {
   ...scopedExploreSubject,
+  ...scopedHistogramObservationScope,
   mode: z.literal("execute"),
   timeRange: scopedExploreWindow.timeRange,
   capability: ScopedObservedSessionHistogramCapabilitySchema,
@@ -126,12 +135,14 @@ export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
     }),
     z.strictObject({
       ...scopedExploreWindow,
+      ...scopedHistogramObservationScope,
       mode: z.literal("validate"),
       possibleBuckets: scopedPossibleHourBuckets.optional(),
       valid: z.literal(true),
     }),
     z.strictObject({
       ...scopedExploreWindow,
+      ...scopedHistogramObservationScope,
       mode: z.literal("explain"),
       possibleBuckets: scopedPossibleHourBuckets.optional(),
       plannedFactStatements: z.number().int().nonnegative(),

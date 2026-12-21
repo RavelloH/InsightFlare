@@ -97,6 +97,7 @@ export const toolDetails = {
       "Read an exact raw Visit series over complete reporting hours, including both sides of a daylight-saving fold.",
       "Count observed Sessions in visit-depth bands of 1, 2, 3–5 and 6+ views in the report window.",
       "Count site-local observed Visitors by 0, 1, 2 or 3+ distinct nonblank Session keys on those same views.",
+      "For either histogram, count only Page observations matching one exact path.",
     ],
     parameters: {
       request:
@@ -107,7 +108,8 @@ export const toolDetails = {
     result:
       "Execute returns an exact scalar value, complete site ranking, hourly rows, or an observed Session or Visitor histogram for the effective half-open range. For scalar metrics, zero means there were no qualifying observations or identities; a verified empty API-key team returns null. Explain counts planned fact statements, excluding authorization metadata reads.",
     limitations: [
-      "No filters, compare, arbitrary dimensions or intervals, raw Session/Visitor rows, public shares or batch mode.",
+      "No generic filters or scope selectors, compare, arbitrary dimensions or intervals, raw Session/Visitor rows, public shares or batch mode.",
+      'Only the two histograms accept query.pageObservations: {"field":"page.path","operator":"eq","value":"/pricing"}. Equality trims text but is case-sensitive. Grouping uses matching Pages only; it does not include the other Pages of matching Sessions or Visitors. When used, validate, explain and execute report observationScope=matching-report-pages. All in-window Pages, including nonmatches, still count toward the execution budget. Omit pageObservations for all observed report Pages.',
       "visit.views_by_hour needs an absolute range with an explicit IANA time zone and at most 100 complete reporting-hour buckets. Start and end are UTC keys; utcOffsetSeconds distinguishes repeated local hours. Missing observations are not zero-filled. possibleBuckets counts calendar buckets, not collected data. A verified empty API-key team returns null rows.",
       "visit.views_by_site and event.count_by_site fix the site dimension and sort by count descending, then stable site ID ascending for ties. Sites without observed views are omitted. No names, pagination, or partial ranking; narrow the subject if the authorized team has more than 50 sites.",
       "For event.count and event.count_by_site, use custom:<name> or system:<registered name> (custom:@purchase and system:@purchase are separate). The count uses the Event's own site and occurrence time, whether linked to a Visit or standalone. No all-event rollups or payloads are available here.",

@@ -185,6 +185,30 @@
                               },
                               "timeRange": {
                                 "$ref": "#/components/schemas/TeamAnalyticsExploreTimeRange"
+                              },
+                              "pageObservations": {
+                                "type": "object",
+                                "properties": {
+                                  "field": {
+                                    "type": "string",
+                                    "const": "page.path"
+                                  },
+                                  "operator": {
+                                    "type": "string",
+                                    "const": "eq"
+                                  },
+                                  "value": {
+                                    "type": "string",
+                                    "maxLength": 4096
+                                  }
+                                },
+                                "required": [
+                                  "field",
+                                  "operator",
+                                  "value"
+                                ],
+                                "additionalProperties": false,
+                                "description": "Optional, histogram-only. Match one case-sensitive page.path equality after trimming. Only matching report Pages contribute to an entity's observed counts; all report Pages still count against the execution budget. This is not a session or visitor eligibility condition."
                               }
                             },
                             "required": [
@@ -955,6 +979,44 @@
                                         "type": "string",
                                         "const": "unknown"
                                       },
+                                      "pageObservations": {
+                                        "type": "object",
+                                        "properties": {
+                                          "field": {
+                                            "type": "string",
+                                            "const": "page.path"
+                                          },
+                                          "operator": {
+                                            "type": "string",
+                                            "const": "eq"
+                                          },
+                                          "normalization": {
+                                            "type": "string",
+                                            "const": "trim"
+                                          },
+                                          "comparison": {
+                                            "type": "string",
+                                            "const": "case-sensitive"
+                                          },
+                                          "stage": {
+                                            "type": "string",
+                                            "const": "before-entity-grouping"
+                                          },
+                                          "candidateBudget": {
+                                            "type": "string",
+                                            "const": "all-report-pages"
+                                          }
+                                        },
+                                        "required": [
+                                          "field",
+                                          "operator",
+                                          "normalization",
+                                          "comparison",
+                                          "stage",
+                                          "candidateBudget"
+                                        ],
+                                        "additionalProperties": false
+                                      },
                                       "bands": {
                                         "type": "object",
                                         "properties": {
@@ -1055,6 +1117,7 @@
                                       "additiveAcrossTime",
                                       "evidence",
                                       "outsideReport",
+                                      "pageObservations",
                                       "bands"
                                     ],
                                     "additionalProperties": false
@@ -1118,6 +1181,44 @@
                                       "outsideReport": {
                                         "type": "string",
                                         "const": "unknown"
+                                      },
+                                      "pageObservations": {
+                                        "type": "object",
+                                        "properties": {
+                                          "field": {
+                                            "type": "string",
+                                            "const": "page.path"
+                                          },
+                                          "operator": {
+                                            "type": "string",
+                                            "const": "eq"
+                                          },
+                                          "normalization": {
+                                            "type": "string",
+                                            "const": "trim"
+                                          },
+                                          "comparison": {
+                                            "type": "string",
+                                            "const": "case-sensitive"
+                                          },
+                                          "stage": {
+                                            "type": "string",
+                                            "const": "before-entity-grouping"
+                                          },
+                                          "candidateBudget": {
+                                            "type": "string",
+                                            "const": "all-report-pages"
+                                          }
+                                        },
+                                        "required": [
+                                          "field",
+                                          "operator",
+                                          "normalization",
+                                          "comparison",
+                                          "stage",
+                                          "candidateBudget"
+                                        ],
+                                        "additionalProperties": false
                                       },
                                       "additiveAcrossVisitors": {
                                         "type": "boolean",
@@ -1223,6 +1324,7 @@
                                       "additiveAcrossTime",
                                       "evidence",
                                       "outsideReport",
+                                      "pageObservations",
                                       "additiveAcrossVisitors",
                                       "bands"
                                     ],
@@ -1259,6 +1361,11 @@
                             },
                             "timeRange": {
                               "$ref": "#/components/schemas/AnalyticsValue2"
+                            },
+                            "observationScope": {
+                              "description": "Present only for a histogram qualified by pageObservations. Counts describe the matching raw Pages, not complete entities. The path value is not returned.",
+                              "type": "string",
+                              "const": "matching-report-pages"
                             },
                             "mode": {
                               "type": "string",
@@ -1304,6 +1411,11 @@
                             },
                             "timeRange": {
                               "$ref": "#/components/schemas/AnalyticsValue2"
+                            },
+                            "observationScope": {
+                              "description": "Present only for a histogram qualified by pageObservations. Counts describe the matching raw Pages, not complete entities. The path value is not returned.",
+                              "type": "string",
+                              "const": "matching-report-pages"
                             },
                             "mode": {
                               "type": "string",
@@ -1530,6 +1642,11 @@
                                 "team"
                               ]
                             },
+                            "observationScope": {
+                              "description": "Present only for a histogram qualified by pageObservations. Counts describe the matching raw Pages, not complete entities. The path value is not returned.",
+                              "type": "string",
+                              "const": "matching-report-pages"
+                            },
                             "mode": {
                               "type": "string",
                               "const": "execute"
@@ -1581,6 +1698,11 @@
                                 "sites",
                                 "team"
                               ]
+                            },
+                            "observationScope": {
+                              "description": "Present only for a histogram qualified by pageObservations. Counts describe the matching raw Pages, not complete entities. The path value is not returned.",
+                              "type": "string",
+                              "const": "matching-report-pages"
                             },
                             "mode": {
                               "type": "string",
@@ -1656,6 +1778,11 @@
                                 "team"
                               ]
                             },
+                            "observationScope": {
+                              "description": "Present only for a histogram qualified by pageObservations. Counts describe the matching raw Pages, not complete entities. The path value is not returned.",
+                              "type": "string",
+                              "const": "matching-report-pages"
+                            },
                             "mode": {
                               "type": "string",
                               "const": "execute"
@@ -1707,6 +1834,11 @@
                                 "sites",
                                 "team"
                               ]
+                            },
+                            "observationScope": {
+                              "description": "Present only for a histogram qualified by pageObservations. Counts describe the matching raw Pages, not complete entities. The path value is not returned.",
+                              "type": "string",
+                              "const": "matching-report-pages"
                             },
                             "mode": {
                               "type": "string",
@@ -76239,6 +76371,9 @@
             "type": "string",
             "const": "unknown"
           },
+          "pageObservations": {
+            "$ref": "#/components/schemas/TeamAnalyticsExplorePageObservations"
+          },
           "additiveAcrossVisitors": {
             "type": "boolean",
             "const": false
@@ -76262,6 +76397,7 @@
           "additiveAcrossTime",
           "evidence",
           "outsideReport",
+          "pageObservations",
           "additiveAcrossVisitors",
           "bands"
         ],
@@ -76327,6 +76463,9 @@
             "type": "string",
             "const": "unknown"
           },
+          "pageObservations": {
+            "$ref": "#/components/schemas/TeamAnalyticsExplorePageObservations"
+          },
           "bands": {
             "$ref": "#/components/schemas/TeamAnalyticsExploreBands"
           }
@@ -76346,6 +76485,7 @@
           "additiveAcrossTime",
           "evidence",
           "outsideReport",
+          "pageObservations",
           "bands"
         ],
         "additionalProperties": false
@@ -77796,6 +77936,44 @@
           "os",
           "osVersion",
           "deviceType"
+        ],
+        "additionalProperties": false
+      },
+      "TeamAnalyticsExplorePageObservations": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string",
+            "const": "page.path"
+          },
+          "operator": {
+            "type": "string",
+            "const": "eq"
+          },
+          "normalization": {
+            "type": "string",
+            "const": "trim"
+          },
+          "comparison": {
+            "type": "string",
+            "const": "case-sensitive"
+          },
+          "stage": {
+            "type": "string",
+            "const": "before-entity-grouping"
+          },
+          "candidateBudget": {
+            "type": "string",
+            "const": "all-report-pages"
+          }
+        },
+        "required": [
+          "field",
+          "operator",
+          "normalization",
+          "comparison",
+          "stage",
+          "candidateBudget"
         ],
         "additionalProperties": false
       },

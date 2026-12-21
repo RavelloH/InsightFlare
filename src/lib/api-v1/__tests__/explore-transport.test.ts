@@ -969,6 +969,14 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         additiveAcrossTime: false,
         evidence: "report-only",
         outsideReport: "unknown",
+        pageObservations: {
+          field: "page.path",
+          operator: "eq",
+          normalization: "trim",
+          comparison: "case-sensitive",
+          stage: "before-entity-grouping",
+          candidateBudget: "all-report-pages",
+        },
         bands: {
           one: { min: 1, max: 1 },
           two: { min: 2, max: 2 },
@@ -1090,6 +1098,7 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         const value = await response.json();
         expect(value).toMatchObject({ error: { code: reason } });
         expect(JSON.stringify(value)).not.toContain("foreign-site");
+        return value;
       };
       expect(
         (await call({ mode: "discover", subject: team }, null)).status,
@@ -1377,6 +1386,7 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         }
         expect(JSON.stringify(reply)).not.toContain("foreign-site");
         expect(reply.result?.structuredContent).toBeUndefined();
+        return reply;
       };
       const beforeDiscovery = factStatements();
       const cap = await payload(
@@ -3401,6 +3411,304 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       expect(
         Math.max(...trace.bindings.map((bindings) => bindings.length)),
       ).toBeLessThanOrEqual(100);
+
+      // Same hand-counted Page populations as the migrated SQLite oracle:
+      // matching Pages never bring the other Pages of a qualifying entity.
+      const pageStart = Date.parse("2026-12-19T15:00:00Z");
+      const pageEnd = pageStart + 60_000;
+      const pageRange = {
+        ...inputRange,
+        from: new Date(pageStart).toISOString(),
+        to: new Date(pageEnd).toISOString(),
+      };
+      const exactPath = "/a2-private-qualifier";
+      const pageObservations = {
+        field: "page.path",
+        operator: "eq",
+        value: " " + exactPath + " ",
+      };
+      const insertObservation = db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname
+      ) SELECT site_pk,site_id,?1,?2,?3,?4,?5,?5,'complete','fixture.example.test'
+        FROM site_identities WHERE site_id=?6`);
+      for (const [id, session, visitor, path, when, siteId] of [
+        [
+          "one-start",
+          "site-local-a2-session",
+          "site-local-a2-visitor",
+          exactPath,
+          pageStart,
+          "s1",
+        ],
+        [
+          "one-repeat",
+          "site-local-a2-session",
+          "site-local-a2-visitor",
+          " " + exactPath + " ",
+          pageStart + 1,
+          "s1",
+        ],
+        [
+          "one-case",
+          "site-local-a2-session",
+          "site-local-a2-visitor",
+          exactPath.toUpperCase(),
+          pageStart + 2,
+          "s1",
+        ],
+        [
+          "one-other-session",
+          "site-local-a2-other",
+          "site-local-a2-visitor",
+          "/other",
+          pageStart,
+          "s1",
+        ],
+        [
+          "no-qualifying-page",
+          "site-local-a2-no-match",
+          "site-local-a2-no-match",
+          exactPath + "-suffix",
+          pageStart,
+          "s1",
+        ],
+        ["no-session", " ", "site-local-a2-zero", exactPath, pageStart, "s1"],
+        ["neither", "", "", exactPath, pageStart, "s1"],
+        [
+          "left-outside",
+          "site-local-a2-left",
+          "site-local-a2-left",
+          exactPath,
+          pageStart - 1,
+          "s1",
+        ],
+        [
+          "right-exclusive",
+          "site-local-a2-right",
+          "site-local-a2-right",
+          exactPath,
+          pageEnd,
+          "s1",
+        ],
+        [
+          "local-twin",
+          "site-local-a2-session",
+          "site-local-a2-visitor",
+          exactPath,
+          pageEnd - 1,
+          "s2",
+        ],
+        [
+          "foreign",
+          "site-local-a2-foreign",
+          "site-local-a2-foreign",
+          exactPath,
+          pageStart,
+          "foreign-site",
+        ],
+      ] as const)
+        insertObservation.run(
+          "a2-qualified-" + id,
+          session,
+          visitor,
+          path,
+          when,
+          siteId,
+        );
+
+      const observationsOAuth = tokenFor("a2-page-evidence", [
+        ["s1", "tenant"],
+        ["s2", "tenant"],
+      ]);
+      const withoutPrivateInputs = (wire: unknown) =>
+        expect(JSON.stringify(wire)).not.toMatch(
+          /a2-private-qualifier|site-local-a2-|candidate_pages|session_id|visitor_id|site_pk|select .*visits/i,
+        );
+      const qualifiedSession = {
+        capability: observedSessionDepth.id,
+        timeRange: pageRange,
+        pageObservations,
+      };
+      const qualifiedVisitor = {
+        ...qualifiedSession,
+        capability: observedVisitorSessions.id,
+      };
+      for (const [qualified, capability, expected, budgetColumns] of [
+        [
+          qualifiedSession,
+          observedSessionDepth,
+          {
+            observedSessionCount: 2,
+            buckets: { one: 1, two: 1, threeToFive: 0, sixPlus: 0 },
+          },
+          ["candidate_pages", "one", "sixPlus", "threeToFive", "two"],
+        ],
+        [
+          qualifiedVisitor,
+          observedVisitorSessions,
+          {
+            observedVisitorCount: 3,
+            buckets: { zero: 1, one: 2, two: 0, threePlus: 0 },
+          },
+          ["candidate_pages", "one", "threePlus", "two", "zero"],
+        ],
+      ] as const) {
+        const before = factStatements();
+        for (const mode of ["validate", "explain"] as const) {
+          const request = { mode, subject: sites, query: qualified };
+          const http = await read(request, distinctGrant);
+          expect(http).toMatchObject({
+            mode,
+            capability,
+            observationScope: "matching-report-pages",
+            ...(mode === "validate"
+              ? { valid: true }
+              : {
+                  plannedFactStatements: 1,
+                  checksFactVolumeAtExecution: true,
+                }),
+          });
+          withoutPrivateInputs(http);
+          expect(await mcpRead(request, observationsOAuth)).toEqual(http);
+        }
+        expect(factStatements()).toBe(before);
+        const execute = { mode: "execute", subject: sites, query: qualified };
+        const http = await read(execute, distinctGrant);
+        expect(http).toMatchObject({
+          capability,
+          observationScope: "matching-report-pages",
+          status: "observed",
+          ...expected,
+        });
+        withoutPrivateInputs(http);
+        expect(await mcpRead(execute, observationsOAuth)).toEqual(http);
+        expect(factStatements() - before).toBe(2);
+        const sql = trace.preparedSql
+          .filter((statement) => /\bFROM\s+"visits"/i.test(statement))
+          .at(-1)!;
+        expect(
+          db
+            .prepare(sql)
+            .columns()
+            .map(({ name }) => name)
+            .sort(),
+        ).toEqual(budgetColumns);
+      }
+
+      const missingFilteredPages = {
+        mode: "execute",
+        subject: sites,
+        query: {
+          ...qualifiedVisitor,
+          pageObservations: {
+            ...pageObservations,
+            value: "/no-matching-observation",
+          },
+        },
+      };
+      const none = await read(missingFilteredPages, distinctGrant);
+      expect(none).toMatchObject({
+        observationScope: "matching-report-pages",
+        status: "empty",
+        reason: "no_observed_visitors",
+        observedVisitorCount: 0,
+        buckets: null,
+      });
+      expect(await mcpRead(missingFilteredPages, observationsOAuth)).toEqual(
+        none,
+      );
+
+      const beforeQualifiedDenied = factStatements();
+      db.prepare(
+        "DELETE FROM oauth_grant_sites WHERE grant_id='a2-page-evidence' AND site_id='s2'",
+      ).run();
+      for (const mode of ["validate", "explain", "execute"] as const) {
+        const scoped = { mode, subject: sites, query: qualifiedVisitor };
+        withoutPrivateInputs(
+          await mcpError(
+            "query_scoped_explore",
+            { request: scoped },
+            observationsOAuth,
+            "unavailable",
+          ),
+        );
+        const foreignSubject = {
+          ...scoped,
+          subject: { type: "sites", siteIds: ["s1", "foreign-site"] },
+        };
+        withoutPrivateInputs(
+          await denied(foreignSubject, whole, 404, "resource_not_found"),
+        );
+        withoutPrivateInputs(
+          await mcpError(
+            "query_scoped_explore",
+            { request: foreignSubject },
+            whole,
+            "unavailable",
+          ),
+        );
+        const tooWide = { ...scoped, subject: team };
+        withoutPrivateInputs(
+          await denied(tooWide, whole, 422, "query_too_expensive"),
+        );
+        withoutPrivateInputs(
+          await mcpError(
+            "query_scoped_explore",
+            { request: tooWide },
+            whole,
+            "query_too_expensive",
+          ),
+        );
+        for (const invalid of [
+          {
+            ...qualifiedVisitor,
+            pageObservations: {
+              ...pageObservations,
+              field: "session.entryPath",
+            },
+          },
+          {
+            ...qualifiedVisitor,
+            pageObservations: { ...pageObservations, operator: "contains" },
+          },
+          {
+            ...qualifiedVisitor,
+            pageObservations: {
+              ...pageObservations,
+              extra: { field: "page.path" },
+            },
+          },
+          {
+            ...qualifiedVisitor,
+            pageObservations: { ...pageObservations, value: ["/one", "/two"] },
+          },
+          { ...qualifiedSession, filters: { pageObservations } },
+          { ...qualifiedSession, scopePreference: "session" },
+          { ...qualifiedSession, comparison: "previous" },
+          { ...query, pageObservations },
+        ]) {
+          const request = { ...scoped, query: invalid };
+          withoutPrivateInputs(
+            await denied(request, distinctGrant, 400, "validation_failed"),
+          );
+          withoutPrivateInputs(
+            await mcpError("query_scoped_explore", { request }, distinctGrant),
+          );
+        }
+      }
+      expect(factStatements()).toBe(beforeQualifiedDenied);
+      const denseNonmatching = {
+        ...missingFilteredPages,
+        query: { ...missingFilteredPages.query, timeRange: inputRange },
+      };
+      await denied(denseNonmatching, distinctGrant, 422, "query_too_expensive");
+      await mcpError(
+        "query_scoped_explore",
+        { request: denseNonmatching },
+        distinctGrant,
+        "query_too_expensive",
+      );
+      expect(factStatements() - beforeQualifiedDenied).toBe(2);
     } finally {
       db.close();
     }

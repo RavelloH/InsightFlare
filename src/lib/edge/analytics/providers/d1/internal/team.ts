@@ -952,6 +952,7 @@ export function prepareScopedApiObservedHistogram<
   context: QueryContext,
   time: SemanticTemporalDomains,
   execution: EventExploreExecution,
+  pageObservations?: ObservedPagePathEquality,
 ) {
   return prepareObservedHistogram(
     grain,
@@ -961,6 +962,7 @@ export function prepareScopedApiObservedHistogram<
     time,
     execution,
     matchesScopedApiExploreSubject(context, subject),
+    pageObservations === undefined ? undefined : { equality: pageObservations },
   );
 }
 

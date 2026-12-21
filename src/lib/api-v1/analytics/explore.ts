@@ -6,6 +6,7 @@ import {
   scopedExploreEventTarget,
   type ScopedExploreRequest,
   ScopedExploreRequestSchema,
+  type ScopedPageObservations,
   type SiteExploreQueryDto,
 } from "@/lib/api-v1/contract/dto/explore";
 import {
@@ -82,6 +83,11 @@ import {
 import { semanticTemporalDomainsFromQueryTime } from "@/lib/edge/analytics/engine/semantic/time";
 import { type AnalyticsPrincipal, siteAccess } from "@/lib/edge/auth/principal";
 import type { Env } from "@/lib/edge/types";
+import {
+  FILTER_DOCUMENT_VERSION,
+  FilterValidationError,
+  normalizeFilterDocument,
+} from "@/lib/filter-contract/filters";
 import { savedFilterScopePreferenceFromDocument } from "@/lib/filter-contract/scope-preference";
 import { InvalidCursorError, paginationBinding } from "@/lib/pagination";
 import type { SecretSource } from "@/lib/secrets";
@@ -472,6 +478,37 @@ function scopedExploreAccess(principal: AnalyticsPrincipal) {
   return siteAccess(principal);
 }
 
+/** Reuse the registry and filter contract, but construct and accept only
+ * this explicit Page condition; never parse a general scoped Explore DSL. */
+function normalizeScopedPageObservations(
+  selection: ScopedPageObservations,
+): ScopedPageObservations | null {
+  try {
+    const { root } = normalizeFilterDocument(
+      {
+        version: FILTER_DOCUMENT_VERSION,
+        root: {
+          kind: "condition",
+          target: { kind: "field", field: selection.field },
+          operator: selection.operator,
+          value: selection.value,
+        },
+      },
+      analyticsFilterRegistry,
+    );
+    return root?.kind === "condition" &&
+      root.target.kind === "field" &&
+      root.target.field === "page.path" &&
+      root.operator === "eq" &&
+      typeof root.value === "string"
+      ? { field: root.target.field, operator: root.operator, value: root.value }
+      : null;
+  } catch (error) {
+    if (error instanceof FilterValidationError) return null;
+    throw error;
+  }
+}
+
 /** Resolve the live tenant directory through the existing authorized-team
  * resolver. Explicit selections are all-or-nothing; a key wildcard is
  * interpreted only by siteAccess, never from an empty resolved array. */
@@ -528,6 +565,35 @@ export async function runScopedExplore(
       input.query.capability === "visit.views_by_site" ||
       input.query.capability === "event.count_by_site";
     const hourly = input.query.capability === "visit.views_by_hour";
+    const histogram =
+      input.query.capability === "session.observed_views_histogram" ||
+      input.query.capability === "visitor.observed_sessions_histogram";
+    const selectedObservations =
+      "pageObservations" in input.query
+        ? input.query.pageObservations
+        : undefined;
+    const pageObservations =
+      selectedObservations === undefined
+        ? undefined
+        : histogram
+          ? normalizeScopedPageObservations(selectedObservations)
+          : null;
+    if (pageObservations === null)
+      return {
+        ok: false,
+        code: "validation_failed",
+        issues: fromInputIssues([
+          {
+            path: "query.pageObservations",
+            code: "invalid_page_observation_predicate",
+            message:
+              "Use one case-sensitive page.path equality on an observed histogram.",
+          },
+        ]),
+      };
+    const observationScope = pageObservations
+      ? { observationScope: "matching-report-pages" as const }
+      : {};
     if (ranking && !canRankSites) {
       const empty = snapshot.siteIds.length === 0;
       const code = empty ? "validation_failed" : "query_too_expensive";
@@ -572,8 +638,7 @@ export async function runScopedExplore(
       subject.type === "site" &&
       !ranking &&
       !hourly &&
-      input.query.capability !== "session.observed_views_histogram" &&
-      input.query.capability !== "visitor.observed_sessions_histogram" &&
+      !histogram &&
       input.query.capability !== "event.count"
         ? siteQueryContext(subject.siteId, "api-v1")
         : teamQueryContext(principal.teamId, "api-v1", snapshot.siteIds);
@@ -675,6 +740,7 @@ export async function runScopedExplore(
     if (input.query.capability === "session.observed_views_histogram") {
       const prepared = {
         ...window,
+        ...observationScope,
         capability:
           SCOPED_EXPLORE_CAPABILITIES["session.observed_views_histogram"],
       };
@@ -685,6 +751,7 @@ export async function runScopedExplore(
         context,
         semanticTemporalDomainsFromQueryTime(time),
         execution,
+        pageObservations,
       );
       return await completeScopedExplore(
         mode,
@@ -706,6 +773,7 @@ export async function runScopedExplore(
     if (input.query.capability === "visitor.observed_sessions_histogram") {
       const prepared = {
         ...window,
+        ...observationScope,
         capability:
           SCOPED_EXPLORE_CAPABILITIES["visitor.observed_sessions_histogram"],
       };
@@ -716,6 +784,7 @@ export async function runScopedExplore(
         context,
         semanticTemporalDomainsFromQueryTime(time),
         execution,
+        pageObservations,
       );
       return await completeScopedExplore(
         mode,

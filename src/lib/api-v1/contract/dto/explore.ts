@@ -12,6 +12,7 @@ import {
   SCOPED_VISIT_DISTINCT_METRICS,
   SCOPED_VISIT_HOURLY_MAX_BUCKETS,
 } from "@/lib/edge/analytics/contract/operations/explore";
+import { DEFAULT_FILTER_LIMITS } from "@/lib/filter-contract/filters";
 
 import {
   AbsoluteTimeRangeDtoSchema,
@@ -113,6 +114,14 @@ const scopedVisitHourly = {
   semanticType: "visit-count-by-reporting-hour",
   additiveAcrossTime: true,
 } as const;
+const scopedPageObservations = {
+  field: "page.path",
+  operator: "eq",
+  normalization: "trim",
+  comparison: "case-sensitive",
+  stage: "before-entity-grouping",
+  candidateBudget: "all-report-pages",
+} as const;
 const scopedObservedSessionHistogram = {
   ...scopedRawScalar,
   id: "session.observed_views_histogram",
@@ -125,6 +134,7 @@ const scopedObservedSessionHistogram = {
   additiveAcrossTime: false,
   evidence: "report-only",
   outsideReport: "unknown",
+  pageObservations: scopedPageObservations,
   bands: OBSERVED_SESSION_VIEW_BANDS,
 } as const;
 const scopedObservedVisitorHistogram = {
@@ -215,11 +225,20 @@ export const ScopedVisitHourlyCapabilitySchema = capabilitySchema(
   missingBuckets: z.literal(scopedVisitHourly.missingBuckets),
   maxBuckets: z.literal(scopedVisitHourly.maxBuckets),
 });
+const scopedPageObservationsCapabilitySchema = z.strictObject({
+  field: z.literal(scopedPageObservations.field),
+  operator: z.literal(scopedPageObservations.operator),
+  normalization: z.literal(scopedPageObservations.normalization),
+  comparison: z.literal(scopedPageObservations.comparison),
+  stage: z.literal(scopedPageObservations.stage),
+  candidateBudget: z.literal(scopedPageObservations.candidateBudget),
+});
 export const ScopedObservedSessionHistogramCapabilitySchema = capabilitySchema(
   scopedObservedSessionHistogram,
 ).extend({
   evidence: z.literal("report-only"),
   outsideReport: z.literal("unknown"),
+  pageObservations: scopedPageObservationsCapabilitySchema,
   bands: z.strictObject({
     one: z.strictObject({
       min: z.literal(OBSERVED_SESSION_VIEW_BANDS.one.min),
@@ -244,6 +263,7 @@ export const ScopedObservedVisitorHistogramCapabilitySchema = capabilitySchema(
 ).extend({
   evidence: z.literal("report-only"),
   outsideReport: z.literal("unknown"),
+  pageObservations: scopedPageObservationsCapabilitySchema,
   additiveAcrossVisitors: z.literal(false),
   bands: z.strictObject({
     zero: z.strictObject({
@@ -310,6 +330,18 @@ const scopedHourlyTimeRange = AbsoluteTimeRangeDtoSchema.extend({
 }).describe(
   "Half-open absolute window of at most 100 complete reporting-hour buckets.",
 );
+const scopedPageObservationsQuery = z
+  .strictObject({
+    field: z.literal(scopedPageObservations.field),
+    operator: z.literal(scopedPageObservations.operator),
+    value: z.string().max(DEFAULT_FILTER_LIMITS.maxValueLength),
+  })
+  .describe(
+    "Optional, histogram-only. Match one case-sensitive page.path equality after trimming. Only matching report Pages contribute to an entity's observed counts; all report Pages still count against the execution budget. This is not a session or visitor eligibility condition.",
+  );
+export type ScopedPageObservations = z.output<
+  typeof scopedPageObservationsQuery
+>;
 const scopedExploreQuery = z.discriminatedUnion("capability", [
   z.strictObject({
     capability: z.enum([
@@ -326,6 +358,7 @@ const scopedExploreQuery = z.discriminatedUnion("capability", [
       scopedObservedVisitorHistogram.id,
     ]),
     timeRange: scopedExploreTimeRange,
+    pageObservations: scopedPageObservationsQuery.optional(),
   }),
   z.strictObject({
     capability: z.literal(scopedVisitHourly.id),

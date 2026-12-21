@@ -56,6 +56,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
       "For visit.views_by_hour, choose a half-open absolute range aligned to complete local-hour boundaries, 100 buckets maximum. Use UTC bucket boundaries, not a repeated local label, as keys.",
       "For session.observed_views_histogram, use one report window and read only observed views per site-local Session. Do not infer lifetime depth; empty returns null buckets, unlike zeros in measured bands.",
       "For visitor.observed_sessions_histogram, 0 is an observed Visitor with no nonblank Session key in the report; a report without observed Visitors instead returns null buckets.",
+      "Only the two histograms accept query.pageObservations with field=page.path, operator=eq and an exact value such as /pricing. Counts use matching Pages before grouping; no whole-entity eligibility, other filters, or comparison. A zero Visitor band means no Session key on matching Pages, even if that Visitor had a Session elsewhere.",
       "For distinct counts use one full window; do not sum across time buckets or interpret site-local visitors as cross-site unique people.",
       "Validate and explain read no analytics facts. Execute still checks actual fact volume. The range end is exclusive.",
     ],
