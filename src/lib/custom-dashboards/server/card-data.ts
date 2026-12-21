@@ -40,7 +40,10 @@ import {
   type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
-import type { CanvasDemandPlan } from "@/lib/custom-dashboards/query/canvas-card-schema";
+import {
+  type CanvasDemandPlan,
+  isNativeDemandVisitViews,
+} from "@/lib/custom-dashboards/query/canvas-card-schema";
 import {
   adaptExploreDatasets,
   assertCanvasExploreGrain,
@@ -2513,6 +2516,66 @@ async function readCanvasCardQueries(
   return { queries, readsUsed, signal: options.signal };
 }
 
+/** Admission is derived from both the validated native query definition and
+ * the actual prepared effective filter/scope/window. No precomputed display
+ * bounds or presumed default timezone qualify a fact read. */
+function prepareDemandNativeScalars(
+  config: CanvasReadableConfig,
+  card: DashboardCardV2,
+  queryIds: ReadonlySet<string>,
+  options: CanvasCardReadOptions,
+) {
+  const global = canvasGlobalWindow(config, options);
+  const filter = parseBindingFilter(config.defaults.filterDsl);
+  if (!filter) return null;
+  type Item = {
+    readonly index: number;
+    readonly query: Extract<DashboardQueryV2, { kind: "explore" }>;
+    readonly intent: Extract<CanvasQueryIntent, { kind: "explore" }>;
+  };
+  const items: Item[] = [];
+  let window: string | undefined;
+  for (const [index, query] of card.queries.entries()) {
+    if (!queryIds.has(query.id)) continue;
+    if (
+      query.kind !== "explore" ||
+      query.source.type !== "site" ||
+      !isNativeDemandVisitViews(query)
+    )
+      return null;
+    const page = prepareCanvasExplorePage(
+      config,
+      query,
+      global,
+      options,
+      filter,
+      false,
+    );
+    if (
+      page.status !== "ready" ||
+      page.compare ||
+      page.factBrush ||
+      page.filters.root ||
+      page.input.scope !== "auto"
+    )
+      return null;
+    const candidate = canonicalCanvasQueryKey(page.input.timeRange);
+    if (window !== undefined && candidate !== window) return null;
+    window = candidate;
+    items.push({
+      index,
+      query,
+      intent: {
+        kind: "explore",
+        siteId: query.source.siteId,
+        input: page.input,
+        filters: page.filters,
+      },
+    });
+  }
+  return { global, items };
+}
+
 export type InternalCanvasDemandRead =
   | { readonly ok: false; readonly issue: CanvasTransformIssue }
   | {
@@ -2554,6 +2617,19 @@ export async function readInternalDemandedCanvasCard(
       },
     };
   const { card } = plan;
+  if (
+    plan.nativeScalar &&
+    !prepareDemandNativeScalars(config, card, plan.queryIds, options)
+  )
+    return {
+      ok: false,
+      issue: {
+        code: "incompatible_keys",
+        path: ["queries"],
+        message:
+          "Demanded Align needs the same unfiltered current reporting window on all inputs",
+      },
+    };
   const { queries, readsUsed, signal } = await readCanvasCardQueries(
     config,
     card,

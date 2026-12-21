@@ -574,6 +574,27 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
       measures: [{ id: "Views", operation: "metric", metric: "views" }],
     },
   });
+  const scalar = (id: string, siteId = "a") => {
+    const query = visit(id, siteId);
+    return { ...query, definition: { ...query.definition, dimensions: [] } };
+  };
+  const align = (
+    id: string,
+    left: string,
+    right: string,
+    alias = "RightViews",
+  ) => ({
+    kind: "align",
+    id,
+    inputs: [left, right],
+    params: {
+      mode: "inner",
+      keys: [],
+      matchAbsent: "never",
+      broadcast: "right",
+      rightFields: [{ fieldId: "Views", as: alias }],
+    },
+  });
   const project = (
     id: string,
     input: string,
@@ -833,6 +854,124 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
           root,
         ),
       ).resolves.toMatchObject({ ok: false, issue: { path: ["queries"] } });
+      expect(trace.preparedSql).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("aligns exact native current scalars with two real authorized dependencies", async () => {
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const { db, env } = createFixture(trace);
+    try {
+      const chosen = config(
+        [scalar("a"), scalar("b", "b"), scalar("foreign", "c"), scalar("twin")],
+        "",
+        [
+          project("left", "a", "Views", "LeftViews"),
+          align("pair", "left", "b"),
+          align("blockedPair", "twin", "foreign"),
+        ],
+      );
+      const result = await readPrivateCanvasDemandProof(
+        ownRequest(),
+        env,
+        {
+          ...principal,
+          session: claims("owner"),
+          config: chosen,
+          card: chosen.cards[0]!,
+        },
+        [
+          { datasetId: "pair", fieldId: "LeftViews" },
+          { datasetId: "pair", fieldId: "RightViews" },
+          { datasetId: "blockedPair", fieldId: "Views" },
+          { datasetId: "twin", fieldId: "Views" },
+        ],
+      );
+      if (!result.ok) throw new Error(JSON.stringify(result.issue));
+      expect(result.queriesExecuted).toBe(2);
+      expect(factReads(trace)).toHaveLength(4);
+      const pair = result.nodes.get("pair");
+      if (pair?.status !== "success") throw new Error(JSON.stringify(pair));
+      const oracle = db
+        .prepare(
+          "SELECT site_pk, count(*) AS n FROM visits WHERE site_pk IN (1,2) AND started_at>=? AND started_at<? GROUP BY site_pk ORDER BY site_pk",
+        )
+        .all(startMs, nowMs);
+      expect(oracle.map(({ n }) => n)).toEqual([3, 1]);
+      expect(pair.dataset.rows).toEqual([
+        {
+          key: [],
+          values: { LeftViews: datasetValue(3), RightViews: datasetValue(1) },
+        },
+      ]);
+      expect(result.nodes.get("blockedPair")).toEqual({
+        status: "blocked",
+        dependencyId: "foreign",
+      });
+      expect(result.nodes.get("foreign")).toEqual({
+        status: "failed",
+        code: "capability-denied",
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("refuses the scalar demand lane on a filtered/different scope or unsafe Align definition before facts", async () => {
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const { db, env } = createFixture(trace);
+    try {
+      const variants = [
+        config([scalar("a"), scalar("b")], 'page.path eq "/start"', [
+          align("pair", "a", "b"),
+        ]),
+        config([scalar("a"), scalar("b")], "", [
+          align("pair", "a", "b", "Views"),
+        ]),
+        config([scalar("a"), visit("b")], "", [align("pair", "a", "b")]),
+      ];
+      for (const [ix, chosen] of variants.entries()) {
+        await expect(
+          readPrivateCanvasDemandProof(
+            ownRequest(),
+            env,
+            {
+              ...principal,
+              config: chosen,
+              card: chosen.cards[0]!,
+            },
+            [{ datasetId: "pair", fieldId: "Views" }],
+          ),
+        ).resolves.toMatchObject({
+          ok: false,
+          issue: {
+            code: ["incompatible_keys", "duplicate_field", "unsupported_shape"][
+              ix
+            ],
+          },
+        });
+      }
+      const chosen = config([scalar("a"), scalar("b")], "", [
+        align("pair", "a", "b"),
+      ]);
+      await expect(
+        readPrivateCanvasDemandProof(
+          ownRequest(),
+          env,
+          {
+            ...principal,
+            dashboardTeamId: null,
+            config: chosen,
+            card: chosen.cards[0]!,
+          },
+          [{ datasetId: "pair", fieldId: "Views" }],
+        ),
+      ).resolves.toMatchObject({
+        ok: false,
+        issue: { code: "unsupported_shape" },
+      });
       expect(trace.preparedSql).toEqual([]);
     } finally {
       db.close();

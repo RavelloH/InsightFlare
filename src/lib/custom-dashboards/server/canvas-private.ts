@@ -256,6 +256,15 @@ export async function readPrivateCanvasDemandProof(
 ): Promise<InternalCanvasDemandRead> {
   const compiled = compileInternalCanvasDemand(input.card, roots);
   if (!compiled.ok) return compiled;
+  if (compiled.plan.nativeScalar && input.dashboardTeamId === null)
+    return {
+      ok: false,
+      issue: {
+        code: "unsupported_shape",
+        path: ["queries"],
+        message: "Demanded Align requires a private team dashboard",
+      },
+    };
   return readInternalDemandedCanvasCard(
     input.config,
     compiled.plan,

@@ -7,6 +7,7 @@ import {
 import { compileCanvasFormula } from "./canvas-formula";
 import {
   CANVAS_TRANSFORM_LIMITS,
+  type CanvasDemandTransform,
   type CanvasRuntimeReaggregate,
   canvasRuntimeReaggregateSchema,
   type CanvasTransform,
@@ -631,60 +632,95 @@ export type InternalCanvasNodeOutcome =
   | { readonly status: "blocked"; readonly dependencyId: string }
   | { readonly status: "skipped" };
 
-/** Evaluate only compiled live Project/Pivot nodes. One meter and verifier
- * remain shared over the whole card, including failed branches. A dependency
- * failure is not treated as an empty input table. */
-export function executeInternalDemandedTransforms(
-  inputs: ReadonlyMap<string, InternalCanvasNodeOutcome>,
-  live: readonly {
-    readonly index: number;
-    readonly node: Extract<CanvasTransform, { kind: "project" | "pivot" }>;
-  }[],
-  signal?: AbortSignal,
-): ReadonlyMap<string, InternalCanvasNodeOutcome> {
-  const outcomes = new Map(inputs);
-  const available = new Map<string, TypedDataset>();
-  for (const [id, result] of inputs) {
-    if (result.status === "success" || result.status === "partial")
-      available.set(id, result.dataset);
-  }
+/** A3 provenance stays descriptive. Demand admits a scalar only after the
+ * compiled authorized source and the actual returned shape agree. */
+function verifyDemandScalarAlign(
+  source: readonly DatasetTable[],
+  meter: CanvasTransformMeter,
+) {
+  const first = source[0]?.metadata.window;
+  if (
+    !first ||
+    source.length !== 2 ||
+    source.some((table) => {
+      const { window, factSource, completeness, precision, grain } =
+        table.metadata;
+      return (
+        !window ||
+        window.fromMs !== first.fromMs ||
+        window.toMs !== first.toMs ||
+        window.timeZone !== first.timeZone ||
+        grain !== "visit" ||
+        factSource !== "visit" ||
+        completeness !== "complete" ||
+        precision !== "exact" ||
+        table.rows.length !== 1 ||
+        table.rows[0]?.key.length !== 0
+      );
+    })
+  )
+    failCanvasTransform(
+      "incompatible_keys",
+      meter.path,
+      "Align requires complete exact Visit scalar values in the same reporting window",
+    );
+}
+
+export interface CanvasDemandStep {
+  readonly index: number;
+  readonly node: CanvasDemandTransform;
+}
+
+function makeDemandTransformEvaluation(signal?: AbortSignal) {
   const makeMeter = makeCanvasTransformMeter(signal);
   const verified = new Set<TypedDataset>();
   const issues: CanvasTransformIssue[] = [];
-  for (const { index, node } of live) {
-    const dependencyId = node.inputs[0]!;
-    const dependency = outcomes.get(dependencyId);
-    if (
-      !dependency ||
-      (dependency.status !== "success" && dependency.status !== "partial")
-    ) {
-      outcomes.set(node.id, { status: "blocked", dependencyId });
-      continue;
-    }
+  return (
+    { index, node }: CanvasDemandStep,
+    outcomes: ReadonlyMap<string, InternalCanvasNodeOutcome>,
+  ): InternalCanvasNodeOutcome => {
+    const source: DatasetTable[] = [];
     const meter = makeMeter(index);
+    let partial = false;
     try {
+      for (const dependencyId of node.inputs) {
+        const dependency = outcomes.get(dependencyId);
+        if (
+          !dependency ||
+          (dependency.status !== "success" && dependency.status !== "partial")
+        )
+          return { status: "blocked", dependencyId };
+        source.push(canvasTable(dependency.dataset, meter));
+        partial ||= dependency.status === "partial";
+      }
       meter.charge(0);
-      const source = resolveNodeInputs(node, available, meter);
       verifyCanvasInputs(source, verified, meter);
+      if (node.kind === "align") verifyDemandScalarAlign(source, meter);
       const dataset = evaluateCanvasNode(node, source, meter, issues);
-      outcomes.set(node.id, {
+      return {
         status:
-          dependency.status === "partial" ||
-          dataset.metadata.completeness === "partial"
+          partial || dataset.metadata.completeness === "partial"
             ? "partial"
             : "success",
         dataset,
-      });
-      available.set(node.id, dataset);
+      };
     } catch (error) {
       if (!(error instanceof CanvasTransformFailure)) throw error;
-      outcomes.set(node.id, {
-        status: "failed",
-        code: error.issue.code,
-        issue: error.issue,
-      });
+      return { status: "failed", code: error.issue.code, issue: error.issue };
     }
-  }
+  };
+}
+
+/** One meter and verifier remain shared over the whole card, including
+ * failed branches. A dependency failure is not treated as empty input. */
+export function executeInternalDemandedTransforms(
+  inputs: ReadonlyMap<string, InternalCanvasNodeOutcome>,
+  live: readonly CanvasDemandStep[],
+  signal?: AbortSignal,
+): ReadonlyMap<string, InternalCanvasNodeOutcome> {
+  const outcomes = new Map(inputs);
+  const evaluate = makeDemandTransformEvaluation(signal);
+  for (const step of live) outcomes.set(step.node.id, evaluate(step, outcomes));
   return outcomes;
 }
 

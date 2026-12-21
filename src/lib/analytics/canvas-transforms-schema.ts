@@ -105,38 +105,64 @@ export type CanvasRuntimeReaggregate = z.infer<
   typeof canvasRuntimeReaggregateSchema
 >;
 
+/** Shared operator parameter entry for the existing persisted union and the
+ * bounded internal demand lane. Runtime still uses the same evaluator. */
+const demandOperatorSchemas = {
+  align: transform(
+    "align",
+    2,
+    z.strictObject({
+      mode: z.enum(["inner", "left", "full"]),
+      keys: keyPairs,
+      matchAbsent: z.enum(["never", "tagged"]),
+      broadcast: z.enum(["none", "left", "right"]),
+      rightFields: z
+        .array(z.strictObject({ fieldId: id, as: output }))
+        .max(16)
+        .optional(),
+    }),
+  ),
+  project: transform(
+    "project",
+    1,
+    z.strictObject({
+      fields: z
+        .array(
+          z.strictObject({
+            fieldId: id,
+            as: output.optional(),
+            label: z.string().max(80).optional(),
+          }),
+        )
+        .min(1)
+        .max(32),
+    }),
+  ),
+  pivot: transform(
+    "pivot",
+    1,
+    z.strictObject({
+      rowFields: fields,
+      columnField: id,
+      measures: fields.refine((values) => values.length > 0),
+    }),
+  ),
+} as const;
+
+export type CanvasDemandTransform = z.output<
+  (typeof demandOperatorSchemas)[keyof typeof demandOperatorSchemas]
+>;
+
+export function isCanvasDemandTransform(
+  node: CanvasTransform,
+): node is CanvasDemandTransform {
+  return Object.hasOwn(demandOperatorSchemas, node.kind);
+}
+
 export const canvasTransformSchema = z
   .discriminatedUnion("kind", [
-    transform(
-      "align",
-      2,
-      z.strictObject({
-        mode: z.enum(["inner", "left", "full"]),
-        keys: keyPairs,
-        matchAbsent: z.enum(["never", "tagged"]),
-        broadcast: z.enum(["none", "left", "right"]),
-        rightFields: z
-          .array(z.strictObject({ fieldId: id, as: output }))
-          .max(16)
-          .optional(),
-      }),
-    ),
-    transform(
-      "project",
-      1,
-      z.strictObject({
-        fields: z
-          .array(
-            z.strictObject({
-              fieldId: id,
-              as: output.optional(),
-              label: z.string().max(80).optional(),
-            }),
-          )
-          .min(1)
-          .max(32),
-      }),
-    ),
+    demandOperatorSchemas.align,
+    demandOperatorSchemas.project,
     transform("sort", 1, z.strictObject({ order: orderedFields })),
     transform(
       "filter",
@@ -183,15 +209,7 @@ export const canvasTransformSchema = z
           .optional(),
       }),
     ),
-    transform(
-      "pivot",
-      1,
-      z.strictObject({
-        rowFields: fields,
-        columnField: id,
-        measures: fields.refine((values) => values.length > 0),
-      }),
-    ),
+    demandOperatorSchemas.pivot,
     transform(
       "unpivot",
       1,

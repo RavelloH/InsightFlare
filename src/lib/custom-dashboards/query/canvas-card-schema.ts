@@ -3,7 +3,8 @@ import { z } from "zod";
 import { executeCanvasTransforms } from "@/lib/analytics/canvas-transforms";
 import {
   CANVAS_TRANSFORM_LIMITS,
-  type CanvasTransform,
+  type CanvasDemandTransform,
+  isCanvasDemandTransform,
 } from "@/lib/analytics/canvas-transforms-schema";
 import type { CanvasTransformIssue } from "@/lib/analytics/canvas-transforms-support";
 import { isCanvasPivotGeneratedFieldId } from "@/lib/analytics/canvas-transforms-table";
@@ -114,15 +115,15 @@ function queryColumns(query: DashboardQueryV2): {
   };
 }
 
-type DemandTransform = Extract<CanvasTransform, { kind: "project" | "pivot" }>;
-
 export interface CanvasDemandPlan {
   /** Full validated stored graph for scope/policy checks, never the live subset. */
   readonly card: DashboardCardV2;
   readonly queryIds: ReadonlySet<string>;
+  /** This graph uses only canonical site-scoped Visit scalar leaves. */
+  readonly nativeScalar: boolean;
   readonly transforms: readonly {
     readonly index: number;
-    readonly node: DemandTransform;
+    readonly node: CanvasDemandTransform;
   }[];
   readonly roots: readonly {
     readonly ref: ColumnRef;
@@ -133,7 +134,28 @@ export interface CanvasDemandPlan {
 type DemandTable = {
   readonly fields: ReadonlyMap<string, "known" | "deferred">;
   readonly generatedPivotFields?: true;
+  readonly scalarVisitViews?: true;
 };
+
+export function isNativeDemandVisitViews(query: DashboardQueryV2): boolean {
+  if (query.kind !== "explore" || query.source.type !== "site") return false;
+  const { definition, context } = query;
+  if (definition.source !== "visit") return false;
+  const [measure] = definition.measures;
+  return (
+    definition.measures.length === 1 &&
+    measure?.operation === "metric" &&
+    measure.metric === "views" &&
+    definition.dimensions.length === 0 &&
+    !definition.statistics?.length &&
+    !definition.interval &&
+    !definition.sort &&
+    !context.filterDsl &&
+    !context.operandFilterDsl &&
+    context.scopePreference === "auto" &&
+    context.comparison !== "previous"
+  );
+}
 
 const demandRootsSchema = z
   .array(columnRefSchema)
@@ -177,16 +199,18 @@ export function compileInternalCanvasDemand(
   const card = parsed.data;
   const live = new Set(roots.data.map(({ datasetId }) => datasetId));
   const transforms: CanvasDemandPlan["transforms"][number][] = [];
+  let nativeScalar = false;
   for (let index = card.transforms.length - 1; index >= 0; index--) {
     const node = card.transforms[index]!;
     if (!live.has(node.id)) continue;
-    if (node.kind !== "project" && node.kind !== "pivot")
+    if (!isCanvasDemandTransform(node))
       return reject(
         "invalid_transform",
         ["transforms", index, "kind"],
         "Transform is outside the internal demand contract",
       );
     transforms.push({ index, node });
+    nativeScalar ||= node.kind === "align";
     for (const input of node.inputs) live.add(input);
   }
   transforms.reverse();
@@ -196,6 +220,13 @@ export function compileInternalCanvasDemand(
   for (const [index, query] of card.queries.entries()) {
     if (!live.has(query.id)) continue;
     try {
+      const scalar = isNativeDemandVisitViews(query);
+      if (nativeScalar && !scalar)
+        return reject(
+          "unsupported_shape",
+          ["queries", index],
+          "Demanded Align requires a native unfiltered Visit.views scalar",
+        );
       const schema = queryColumns(query);
       if (schema.kind !== "table")
         return reject(
@@ -206,6 +237,7 @@ export function compileInternalCanvasDemand(
       queryIds.add(query.id);
       tables.set(query.id, {
         fields: new Map(schema.columns.map(({ id }) => [id, "known"])),
+        ...(scalar ? { scalarVisitViews: true } : {}),
       });
     } catch {
       return reject(
@@ -236,7 +268,52 @@ export function compileInternalCanvasDemand(
           return reject("duplicate_field", [...path, "as"], "Duplicate output");
         fields.set(id, availability);
       }
+    } else if (kind === "align") {
+      const right = tables.get(node.inputs[1]!);
+      const params = node.params;
+      if (
+        !table.scalarVisitViews ||
+        !right?.scalarVisitViews ||
+        params.broadcast !== "right" ||
+        params.keys.length !== 0 ||
+        params.matchAbsent !== "never" ||
+        params.mode !== "inner" ||
+        !params.rightFields?.length
+      )
+        return reject(
+          "unsupported_shape",
+          ["transforms", index, "params"],
+          "Use explicit right broadcast of two native keyless Visit scalar tables",
+        );
+      for (const [id, state] of table.fields) fields.set(id, state);
+      for (const [ix, field] of params.rightFields.entries()) {
+        const availability = demandField(right, field.fieldId);
+        const path = [
+          "transforms",
+          index,
+          "params",
+          "rightFields",
+          ix,
+        ] as const;
+        if (!availability)
+          return reject("unknown_field", [...path, "fieldId"], "Unknown field");
+        if (fields.has(field.as))
+          return reject("duplicate_field", [...path, "as"], "Duplicate output");
+        fields.set(field.as, availability);
+      }
+      if (fields.size > CANVAS_TRANSFORM_LIMITS.columns)
+        return reject(
+          "budget",
+          ["transforms", index],
+          "Too many scalar columns",
+        );
     } else {
+      if (nativeScalar)
+        return reject(
+          "unsupported_shape",
+          ["transforms", index],
+          "Dynamic pivots are outside the scalar scheduling contract",
+        );
       for (const [ix, id] of node.params.rowFields.entries()) {
         const availability = demandField(table, id);
         if (!availability)
@@ -266,6 +343,9 @@ export function compileInternalCanvasDemand(
     tables.set(node.id, {
       fields,
       ...(kind === "pivot" ? { generatedPivotFields: true } : {}),
+      ...(kind !== "pivot" && table.scalarVisitViews
+        ? { scalarVisitViews: true }
+        : {}),
     });
   }
   const compiledRoots: CanvasDemandPlan["roots"][number][] = [];
@@ -288,7 +368,7 @@ export function compileInternalCanvasDemand(
   }
   return {
     ok: true,
-    plan: { card, queryIds, transforms, roots: compiledRoots },
+    plan: { card, queryIds, nativeScalar, transforms, roots: compiledRoots },
   };
 }
 
