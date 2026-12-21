@@ -184,6 +184,41 @@ describe("assembly", () => {
     }
   });
 
+  it("preserves ordinary no-CMP delivery under the default privacy settings", async () => {
+    const t = load([], {
+      doNotTrack: "1",
+      before: (w) =>
+        Object.defineProperty(w.navigator, "globalPrivacyControl", {
+          value: true,
+        }),
+    });
+    expect(t.code).not.toContain("setAnalyticsConsent");
+    expect(t.code).not.toContain("doNotTrack");
+    expect(t.code).not.toContain("globalPrivacyControl");
+    t.api().track("ordinary");
+    expect((await t.records()).map(({ name }) => name)).toEqual(["ordinary"]);
+  });
+
+  it("rereads opted-in DNT at the existing capture checkpoint", async () => {
+    let active = false;
+    const t = load([], {
+      config: { ignoreDnt: false },
+      before: (w) =>
+        Object.defineProperty(w.navigator, "doNotTrack", {
+          get: () => (active ? "1" : null),
+        }),
+    });
+    t.api().track("before");
+    active = true;
+    expect(t.api().track("during")).toBe(false);
+    active = false;
+    t.api().track("after");
+    expect((await t.records()).map(({ name }) => name)).toEqual([
+      "before",
+      "after",
+    ]);
+  });
+
   it("ships no browser DNT probe when configured to ignore DNT", async () => {
     const ignored = assembleTracker(TRACKER_FRAGMENTS, [], BASE_CONFIG);
     const strict = assembleTracker(TRACKER_FRAGMENTS, [], {

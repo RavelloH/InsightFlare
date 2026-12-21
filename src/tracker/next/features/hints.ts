@@ -16,12 +16,19 @@ const keys = [
 let hints: Hints | undefined;
 // Copy only the collector's known fields. High-entropy results include the
 // low-entropy ones.
-const pick = (source: Hints) => {
-  hints = {};
-  for (const key of keys) (hints as Record<string, unknown>)[key] = source[key];
+const pick = (source: Hints, epoch: number) => {
+  const next: Hints = {};
+  for (const key of keys) (next as Record<string, unknown>)[key] = source[key];
+  if (live(epoch)) hints = next;
 };
 S.hints_ = () => (off("hints") ? undefined : hints);
 S.modes_.push((mode) => {
+  if (mode != "active") {
+    hints = S.ready_ = undefined;
+    return;
+  }
+  if (hints || off("hints")) return;
+  const epoch = S.epoch_;
   const ua = (
     navigator as Navigator & {
       userAgentData?: Hints & {
@@ -29,16 +36,14 @@ S.modes_.push((mode) => {
       };
     }
   ).userAgentData;
-  if (mode != "active") hints = undefined;
-  else if (!hints && !off("hints") && ua) {
-    const epoch = S.epoch_;
-    pick(ua);
-    S.ready_ = new Promise((done) => {
-      setTimeout(done, 200);
-      // A promise-returning Web IDL method rejects instead of throwing.
-      ua.getHighEntropyValues(keys.slice(3))
-        .then((high) => live(epoch) && pick(high), done)
-        .then(done);
-    });
-  }
+  if (!ua || !live(epoch)) return;
+  pick(ua, epoch);
+  if (!live(epoch)) return;
+  S.ready_ = new Promise((done) => {
+    setTimeout(done, 200);
+    // A promise-returning Web IDL method rejects instead of throwing.
+    ua.getHighEntropyValues(keys.slice(3))
+      .then((high) => live(epoch) && pick(high, epoch), done)
+      .then(done);
+  });
 });

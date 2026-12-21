@@ -17,6 +17,7 @@ type Entry = PerformanceEntry & {
 let visit: Visit | undefined;
 let sampled: unknown;
 let observer: PerformanceObserver | undefined;
+let earliest: number | undefined;
 /** a measurement arrived since the last report */
 let fresh: unknown;
 const metrics: Record<keyof CollectPerformanceV1, number | null> = {
@@ -33,6 +34,7 @@ const set = (metric: keyof CollectPerformanceV1, value?: number) => {
 };
 const LCP = "largest-contentful-paint";
 const apply = (entry: Entry) => {
+  if (earliest !== undefined && !(entry.startTime >= earliest)) return;
   const type = entry.entryType;
   if (entry.name == "first-contentful-paint") set("fcp", entry.startTime);
   else if (type == LCP) set("lcp", entry.startTime);
@@ -50,10 +52,13 @@ const begin = (started?: Visit | null) => {
   if (off("vitals") || Math.random() * 100 >= cfg.vitals!) return;
   visit = started;
   try {
-    set(
-      "ttfb",
-      (performance.getEntriesByType("navigation")[0] as Entry)?.responseStart,
-    );
+    // Explicit consent must not import measurements from before it was granted.
+    if (cfg.cmp) earliest = performance.now();
+    else
+      set(
+        "ttfb",
+        (performance.getEntriesByType("navigation")[0] as Entry)?.responseStart,
+      );
     // A callback while disabled at runtime ends measuring for this page.
     observer = new PerformanceObserver((list) => {
       syncMode();
@@ -65,7 +70,7 @@ const begin = (started?: Visit | null) => {
     for (const type of ["paint", LCP, "layout-shift", "event"])
       observer.observe({
         type,
-        buffered: true,
+        buffered: !cfg.cmp,
         durationThreshold: 40,
       } as PerformanceObserverInit);
   } catch {

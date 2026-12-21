@@ -381,6 +381,7 @@ type CollectionPolicy = {
   readonly pathAliases?: CompiledIngestPathRules;
   readonly ordinaryEventRules?: PreparedOrdinaryRules | false;
   readonly blockingRules: ReturnType<typeof parseBlockingRules>;
+  readonly cmpEnabled: boolean;
   readonly scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
 };
 
@@ -430,6 +431,7 @@ async function readCollectionPolicy(
     pathAliases,
     ordinaryEventRules,
     blockingRules,
+    cmpEnabled: Boolean(settings.trackerFeatures?.cmp),
     scriptSettings: normalizeSiteScriptSettings(settings),
     pageUrlHookEnabled: settings.pageUrlHookEnabled === true,
     outboundUrlHookTargets: settings.trackerFeatures?.outboundUrlHookTargets,
@@ -555,6 +557,23 @@ async function decideCollectionPolicy(
   }
 
   const candidate = normalizedPayloadResult.payload;
+  const dnt = request.headers.get("dnt") === "1";
+  const strictPrivacySignal = dnt || request.headers.get("sec-gpc") === "1";
+  // Browser v7 respects the current site policy. The legacy collector keeps its
+  // existing contract; stricter optional observations retain their own checks.
+  // A header can deny collection, not attest to a local CMP grant.
+  if (
+    source === "submit" &&
+    ((dnt && !policy.scriptSettings.ignoreDoNotTrack) ||
+      (policy.cmpEnabled && strictPrivacySignal))
+  )
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
   const isFormCopy =
     kind === "custom_event" &&
     typeof candidate.eventName === "string" &&
@@ -564,8 +583,7 @@ async function decideCollectionPolicy(
   if (
     isFormCopy &&
     (source !== "submit" ||
-      request.headers.get("sec-gpc") === "1" ||
-      request.headers.get("dnt") === "1" ||
+      strictPrivacySignal ||
       !allowsPathless404(policy.blockingRules) ||
       !allowsFormCopyEvent(
         policy.formCopyFeatures,
@@ -585,10 +603,7 @@ async function decideCollectionPolicy(
     kind === "custom_event" && candidate.eventName === NOT_FOUND_EVENT_NAME;
   if (
     isNotFound &&
-    (source !== "submit" ||
-      !policy.notFoundEnabled ||
-      request.headers.get("sec-gpc") === "1" ||
-      request.headers.get("dnt") === "1")
+    (source !== "submit" || !policy.notFoundEnabled || strictPrivacySignal)
   ) {
     return {
       shouldForward: false,
@@ -617,8 +632,7 @@ async function decideCollectionPolicy(
         "screenWidth",
         "screenHeight",
       ].some((k) => Object.prototype.hasOwnProperty.call(payload, k)) ||
-      request.headers.get("sec-gpc") === "1" ||
-      request.headers.get("dnt") === "1" ||
+      strictPrivacySignal ||
       !allowsPathless404(policy.blockingRules) ||
       !permitsElementObservation(
         elementName,
@@ -639,8 +653,7 @@ async function decideCollectionPolicy(
     (elementName === ANCHOR_NAVIGATION || elementName === UI_INTERACTION) &&
     (source !== "submit" ||
       payload.pathname !== TRACKER_404_WITHHELD_PATH ||
-      request.headers.get("sec-gpc") === "1" ||
-      request.headers.get("dnt") === "1" ||
+      strictPrivacySignal ||
       !allowsPathless404(policy.blockingRules) ||
       !permitsAnchorUi(
         elementName,
@@ -693,8 +706,7 @@ async function decideCollectionPolicy(
           !policy.pageUrlHookEnabled ||
           !allowsPathless404(parsedBlockingRules) ||
           requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
-          request.headers.get("sec-gpc") === "1" ||
-          request.headers.get("dnt") === "1" ||
+          strictPrivacySignal ||
           !acceptsOutboundUrlTarget(
             outbound,
             eventData,
@@ -715,8 +727,7 @@ async function decideCollectionPolicy(
     (source !== "submit" ||
       !allowsPathless404(parsedBlockingRules) ||
       requestContext.pathname !== MEDIA_WITHHELD_PATH ||
-      request.headers.get("sec-gpc") === "1" ||
-      request.headers.get("dnt") === "1" ||
+      strictPrivacySignal ||
       !(
         acceptsHtmlMedia(policy.htmlMedia, candidate.eventName, eventData) ||
         acceptsRemoteMedia(policy.remoteMedia, candidate.eventName, eventData)
@@ -734,8 +745,7 @@ async function decideCollectionPolicy(
     ((bridge &&
       (source !== "submit" ||
         !allowsPathless404(parsedBlockingRules) ||
-        request.headers.get("sec-gpc") === "1" ||
-        request.headers.get("dnt") === "1" ||
+        strictPrivacySignal ||
         !(bridge === "customDom"
           ? acceptsCustomDom(policy.customDom, candidate.eventName, eventData)
           : bridge === "commerce"
@@ -747,8 +757,7 @@ async function decideCollectionPolicy(
               )))) ||
       (link &&
         (source !== "submit" ||
-          request.headers.get("sec-gpc") === "1" ||
-          request.headers.get("dnt") === "1" ||
+          strictPrivacySignal ||
           requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
           !allowsPathless404(parsedBlockingRules) ||
           !permitsLinkEvent(
@@ -758,15 +767,13 @@ async function decideCollectionPolicy(
           ))) ||
       (candidate.eventName === FILE_SELECTION_NAME &&
         (source !== "submit" ||
-          request.headers.get("sec-gpc") === "1" ||
-          request.headers.get("dnt") === "1" ||
+          strictPrivacySignal ||
           requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
           !allowsPathless404(parsedBlockingRules) ||
           !acceptsFileSelection(policy.fileSelection, eventData))) ||
       (candidate.eventName === FILE_DOWNLOAD_NAME &&
         (source !== "submit" ||
-          request.headers.get("sec-gpc") === "1" ||
-          request.headers.get("dnt") === "1" ||
+          strictPrivacySignal ||
           requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
           !allowsPathless404(parsedBlockingRules) ||
           !acceptsFileDownload(
@@ -778,16 +785,14 @@ async function decideCollectionPolicy(
         (source !== "submit" ||
           !allowsPathless404(parsedBlockingRules) ||
           requestContext.pathname !== SITE_SEARCH_WITHHELD_PATH ||
-          request.headers.get("sec-gpc") === "1" ||
-          request.headers.get("dnt") === "1" ||
+          strictPrivacySignal ||
           !acceptsSiteSearch(policy.siteSearch, eventData))) ||
       (isPwaEvent(candidate.eventName) &&
         (source !== "submit" ||
           !policy.pwa ||
           !allowsPathless404(parsedBlockingRules) ||
           requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
-          request.headers.get("sec-gpc") === "1" ||
-          request.headers.get("dnt") === "1")) ||
+          strictPrivacySignal)) ||
       (printNetworkEvent(candidate.eventName) &&
         (source !== "submit" ||
           !acceptsPrintNetwork(
@@ -798,22 +803,19 @@ async function decideCollectionPolicy(
           ) ||
           !allowsPathless404(parsedBlockingRules) ||
           requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
-          request.headers.get("sec-gpc") === "1" ||
-          request.headers.get("dnt") === "1")) ||
+          strictPrivacySignal)) ||
       (candidate.eventName === ENGAGEMENT_EVENT_NAME &&
         (source !== "submit" ||
           !acceptsEngagement(policy.engagement, eventData) ||
           !allowsPathless404(parsedBlockingRules) ||
           requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
-          request.headers.get("sec-gpc") === "1" ||
-          request.headers.get("dnt") === "1")) ||
+          strictPrivacySignal)) ||
       (candidate.eventName === WEBMCP_EVENT_NAME &&
         (source !== "submit" ||
           !policy.webMcp ||
           !allowsPathless404(parsedBlockingRules) ||
           requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
-          request.headers.get("sec-gpc") === "1" ||
-          request.headers.get("dnt") === "1" ||
+          strictPrivacySignal ||
           !eventData ||
           typeof eventData !== "object" ||
           !("toolKey" in eventData) ||

@@ -174,6 +174,79 @@ beforeEach(() => {
 });
 
 describe("/submit version-independent contract", () => {
+  it("applies current privacy preferences without changing default or legacy collection", async () => {
+    const current = {
+      ...settings,
+      trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, notFound: true },
+    };
+    const recs = records();
+    const payload = await batch([
+      ...recs,
+      { ...recs[1], recordId: "direct", identity: { kind: "standalone" } },
+      {
+        ...recs[1],
+        name: "#404",
+        recordId: "strict-observation",
+        properties: {
+          status: 404,
+          detection: "router",
+          requestedPath: "/renamed",
+        },
+      },
+    ]);
+    const privacy = { dnt: "1", "sec-gpc": "1" };
+    const send = async (headers?: Record<string, string>) => {
+      fetchMock.mockClear();
+      const response = await submit(req(payload, { headers }));
+      expect(response.status).toBe(204);
+      expect(await response.text()).toBe("");
+    };
+
+    readSettings.mockResolvedValue(current);
+    await send();
+    expect(sent()).toHaveLength(8);
+    await send(privacy);
+    expect(sent()).toHaveLength(7);
+    expect(JSON.stringify(sent())).not.toContain("strict-observation");
+
+    readSettings.mockResolvedValue({ ...current, ignoreDoNotTrack: false });
+    await send({ dnt: "1" });
+    expect(sent()).toHaveLength(0);
+    await send({ "sec-gpc": "1" });
+    expect(sent()).toHaveLength(7);
+
+    readSettings.mockResolvedValue({
+      ...current,
+      trackerFeatures: {
+        ...current.trackerFeatures,
+        cmp: { provider: "explicit", category: "analytics", timeoutMs: 10000 },
+      },
+    });
+    for (const headers of [{ dnt: "1" }, { "sec-gpc": "1" }]) {
+      await send(headers);
+      expect(sent()).toHaveLength(0);
+    }
+    await send();
+    expect(sent()).toHaveLength(8);
+
+    fetchMock.mockClear();
+    await handleCollectRequest(
+      req(
+        {
+          kind: "pageview",
+          siteId: "site-1",
+          collectToken: payload.collectToken,
+          visitId: "legacy",
+          ...context,
+        },
+        { collectorUrl: "https://collector.test/collect", headers: privacy },
+      ),
+      env as never,
+      { waitUntil: vi.fn() } as never,
+    );
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0].body.client.visitId).toBe("legacy");
+  });
   it("projects both v7 ordinary identities without rewriting system and legacy events", async () => {
     // A real migrated SQLite D1 handles the replay preflight. Inspect the
     // forwarded facts: the public empty 204 is deliberately not a receipt.

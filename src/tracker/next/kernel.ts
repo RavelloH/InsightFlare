@@ -550,13 +550,16 @@ export function startVisit(
 
 let once = new Set<string>();
 let observed: Mode | undefined;
+let requested: Mode = "active";
 
 /** Unknown modes fail closed: nothing is collected or sent until a known
  * mode is set again. */
-export function setMode(mode: Mode) {
+export function refreshMode() {
   if (S.locked_) return;
-  if (S.modePolicy_) mode = S.modePolicy_(mode);
-  if (S.mode_ == mode) return;
+  const next = requested;
+  const mode = S.modePolicy_ ? S.modePolicy_(next) : next;
+  // A page-owned getter can request a different mode during a policy read.
+  if (next != requested || S.mode_ == mode) return;
   // Leaving "active" or disabling forgets everything collected so far.
   if (mode == "disabled" || S.mode_ == "active") {
     S.epoch_++;
@@ -570,12 +573,18 @@ export function setMode(mode: Mode) {
   for (const hook of S.modes_) if (S.mode_ == mode) hook(mode);
 }
 
-/** Apply a live change of insightflareOptions.mode; explicit setMode stays
- * authoritative until the option changes again. */
+export function setMode(mode: Mode) {
+  requested = mode;
+  refreshMode();
+}
+
+/** A live option replaces the requested mode only when it changes. Installed
+ * privacy policies are still rechecked at every existing consent checkpoint. */
 export function syncMode() {
   try {
     const mode = options().mode;
     if (mode != observed && (observed = mode)) setMode(mode);
+    else if (S.modePolicy_) refreshMode();
   } catch {
     setMode("disabled");
   }
