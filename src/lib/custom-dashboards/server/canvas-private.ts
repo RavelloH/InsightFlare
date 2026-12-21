@@ -24,6 +24,10 @@ import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
 import { resolvePrivateSiteForSession } from "@/lib/edge/auth/site-access";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
 import type { Env } from "@/lib/edge/types";
+import {
+  projectRealtimeOnlineTrend,
+  REALTIME_ONLINE_TREND_LOOKBACK_MS,
+} from "@/lib/realtime/presence";
 
 import { canvasExploreExecutor } from "./canvas-host";
 import {
@@ -36,6 +40,7 @@ const interval = z.enum(["minute", "hour", "day", "week", "month"]);
 const resourceId = z.string().min(1).max(120);
 const categoryLimit = z.number().int().min(1).max(100);
 const categorySort = z.enum(["views", "sessions", "visitors"]);
+const ONLINE_TREND_SNAPSHOT_LIMIT = 2000;
 
 function unwrap<T>(result: AnalyticsResult<T>) {
   if (!result.ok) throw new Error(result.error.kind);
@@ -287,6 +292,45 @@ export function readPrivateCanvasCardData(
           ),
         );
       case "realtime": {
+        if (params.includeOnlineTrend === true) {
+          const timeZone = query.timeRange.timeZone;
+          const snapshot = await runtime.execute(
+            "realtime",
+            {
+              ...base,
+              siteId,
+              mode: "snapshot",
+              time: createQueryTime(
+                Math.max(0, nowMs - REALTIME_ONLINE_TREND_LOOKBACK_MS),
+                nowMs,
+                timeZone,
+                nowMs,
+              ),
+              limit: ONLINE_TREND_SNAPSHOT_LIMIT,
+            },
+            execution,
+          );
+          signal.throwIfAborted();
+          if (snapshot.ok && "events" in snapshot.data) {
+            const { activeNow, events } = snapshot.data;
+            return {
+              ...snapshot,
+              data: {
+                activeNow,
+                asOf: nowMs,
+                realtimeOnlineTrend: {
+                  timeZone,
+                  points: projectRealtimeOnlineTrend(
+                    events,
+                    nowMs,
+                    activeNow,
+                    ONLINE_TREND_SNAPSHOT_LIMIT,
+                  ),
+                },
+              },
+            };
+          }
+        }
         const result = unwrap(
           await runtime.execute(
             "realtime",

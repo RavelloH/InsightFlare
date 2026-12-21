@@ -4,7 +4,14 @@ import {
   ChartTooltip,
   ChartTooltipIndicator,
 } from "@insightflare/ui/chart";
-import { Area, AreaChart, type TooltipProps, YAxis } from "recharts";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  type TooltipProps,
+  YAxis,
+} from "recharts";
 
 import { CHART_FLUSH_MARGIN } from "./chart-chrome";
 import { createChartTooltipDateFormatter } from "./chart-time";
@@ -40,6 +47,8 @@ export interface MetricAreaChartProps {
   edgeFade?: boolean;
   /** "step" draws the realtime page's square, per-bucket steps. */
   curve?: "linear" | "step";
+  /** Bars are used for the compact live-online history in metric tiles. */
+  mark?: "area" | "bar";
 }
 
 function MetricAreaTooltip({
@@ -117,6 +126,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
   valueDomain = "zero",
   edgeFade = true,
   curve = "linear",
+  mark = "area",
 }: MetricAreaChartProps) {
   const gradientId = useId().replace(/:/g, "");
   const { containerRef, isVisible, hasMeasuredVisibility } =
@@ -206,63 +216,99 @@ export const MetricAreaChart = memo(function MetricAreaChart({
           className="h-full w-full aspect-auto"
           config={chartConfig}
         >
-          <AreaChart data={chartDataWithComparison} margin={CHART_FLUSH_MARGIN}>
-            <defs>
-              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={color} stopOpacity={0.36} />
-                <stop offset="100%" stopColor={color} stopOpacity={0.04} />
-              </linearGradient>
-            </defs>
-            {valueDomain === "data" ? (
-              <YAxis hide domain={fittedDomain} />
-            ) : null}
-            <ChartTooltip
-              cursor={false}
-              allowEscapeViewBox={{ x: false, y: true }}
-              wrapperStyle={{ zIndex: 20 }}
-              content={
-                <MetricAreaTooltip
-                  labelText={label}
-                  comparisonLabel={comparisonLabel}
-                  dateFormatter={dateFormatter}
-                  formatValue={formatValue}
-                  color={color}
-                  comparisonColor={comparisonColor}
-                />
-              }
-            />
-            <Area
-              type={curve}
-              dataKey="value"
-              name={label}
-              stroke={color}
-              fill={`url(#${gradientId})`}
-              strokeWidth={1.5}
-              dot={false}
-              activeDot={{ r: 2, stroke: color, fill: color }}
-              isAnimationActive={isAreaAnimationActive}
-              animationDuration={isAreaAnimationActive ? 280 : 0}
-            />
-            {comparisonPoints ? (
-              <Area
-                type={curve}
-                dataKey="comparisonValue"
-                name={comparisonLabel}
-                stroke={comparisonColor}
-                fill="none"
-                strokeWidth={1.5}
-                dot={false}
-                connectNulls
-                activeDot={{
-                  r: 2,
-                  stroke: comparisonColor,
-                  fill: comparisonColor,
-                }}
+          {mark === "bar" ? (
+            <BarChart
+              data={chartDataWithComparison}
+              margin={{ ...CHART_FLUSH_MARGIN, left: 6, right: 6 }}
+              barCategoryGap="18%"
+            >
+              <ChartTooltip
+                cursor={false}
+                allowEscapeViewBox={{ x: false, y: true }}
+                wrapperStyle={{ zIndex: 20 }}
+                content={
+                  <MetricAreaTooltip
+                    labelText={label}
+                    comparisonLabel={comparisonLabel}
+                    dateFormatter={dateFormatter}
+                    formatValue={formatValue}
+                    color={color}
+                    comparisonColor={comparisonColor}
+                  />
+                }
+              />
+              <Bar
+                dataKey="value"
+                name={label}
+                fill={color}
+                maxBarSize={16}
+                radius={[1, 1, 0, 0]}
                 isAnimationActive={isAreaAnimationActive}
                 animationDuration={isAreaAnimationActive ? 280 : 0}
               />
-            ) : null}
-          </AreaChart>
+            </BarChart>
+          ) : (
+            <AreaChart
+              data={chartDataWithComparison}
+              margin={CHART_FLUSH_MARGIN}
+            >
+              <defs>
+                <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={color} stopOpacity={0.36} />
+                  <stop offset="100%" stopColor={color} stopOpacity={0.04} />
+                </linearGradient>
+              </defs>
+              {valueDomain === "data" ? (
+                <YAxis hide domain={fittedDomain} />
+              ) : null}
+              <ChartTooltip
+                cursor={false}
+                allowEscapeViewBox={{ x: false, y: true }}
+                wrapperStyle={{ zIndex: 20 }}
+                content={
+                  <MetricAreaTooltip
+                    labelText={label}
+                    comparisonLabel={comparisonLabel}
+                    dateFormatter={dateFormatter}
+                    formatValue={formatValue}
+                    color={color}
+                    comparisonColor={comparisonColor}
+                  />
+                }
+              />
+              <Area
+                type={curve}
+                dataKey="value"
+                name={label}
+                stroke={color}
+                fill={`url(#${gradientId})`}
+                strokeWidth={1.5}
+                dot={false}
+                activeDot={{ r: 2, stroke: color, fill: color }}
+                isAnimationActive={isAreaAnimationActive}
+                animationDuration={isAreaAnimationActive ? 280 : 0}
+              />
+              {comparisonPoints ? (
+                <Area
+                  type={curve}
+                  dataKey="comparisonValue"
+                  name={comparisonLabel}
+                  stroke={comparisonColor}
+                  fill="none"
+                  strokeWidth={1.5}
+                  dot={false}
+                  connectNulls
+                  activeDot={{
+                    r: 2,
+                    stroke: comparisonColor,
+                    fill: comparisonColor,
+                  }}
+                  isAnimationActive={isAreaAnimationActive}
+                  animationDuration={isAreaAnimationActive ? 280 : 0}
+                />
+              ) : null}
+            </AreaChart>
+          )}
         </ChartContainer>
         {edgeFade ? (
           <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-5 bg-gradient-to-r from-card via-card/80 to-transparent" />

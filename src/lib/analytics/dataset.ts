@@ -62,6 +62,18 @@ export const fixedDatasetResourceLabelSchema = z.object({
   kind: z.enum(["funnel", "goal"]),
   name: z.string().min(1).max(200),
 });
+export const realtimeOnlineTrendSchema = z.object({
+  timeZone: z.string(),
+  points: z
+    .array(
+      z.object({
+        timestampMs: z.number().int(),
+        value: z.number().int().nonnegative(),
+      }),
+    )
+    .max(25),
+});
+
 export interface DatasetMetadata {
   /** Display label from this fixed query's already authorized resource; never an identifier. */
   readonly fixedResourceLabel?: z.output<
@@ -74,6 +86,7 @@ export interface DatasetMetadata {
     "raw" | "rollup" | "mixed" | "mock" | "fixed" | "derived";
   readonly window?: DatasetWindow;
   readonly grain?: string;
+  readonly realtimeOnlineTrend?: z.output<typeof realtimeOnlineTrendSchema>;
   readonly truncated?: boolean;
   readonly cursor?: string | null;
   readonly provider?: unknown;

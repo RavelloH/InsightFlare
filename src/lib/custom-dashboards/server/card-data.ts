@@ -7,6 +7,7 @@ import {
 } from "@/lib/analytics/canvas-transforms";
 import {
   fixedDatasetResourceLabelSchema,
+  realtimeOnlineTrendSchema,
   type TypedDataset,
 } from "@/lib/analytics/dataset";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
@@ -353,7 +354,11 @@ const retentionResponse = z.object({
   meta: z.unknown().optional(),
 });
 const realtimeResponse = z.object({
-  data: z.object({ activeNow: z.number().finite(), asOf: z.number() }),
+  data: z.object({
+    activeNow: z.number().finite(),
+    asOf: z.number(),
+    realtimeOnlineTrend: realtimeOnlineTrendSchema.optional(),
+  }),
   meta: z.unknown().optional(),
 });
 export const DASHBOARD_CARD_QUERY_LIMIT = CARD_DATA_LIMITS.uniqueQueries;
@@ -726,6 +731,9 @@ export async function readDashboardCardData(
             status: "ok",
             value: response.data.activeNow,
             asOf: response.data.asOf,
+            ...(response.data.realtimeOnlineTrend
+              ? { realtimeOnlineTrend: response.data.realtimeOnlineTrend }
+              : {}),
             meta: response.meta,
             rangeIgnored: true,
             filterIgnored: true,
@@ -1931,10 +1939,15 @@ async function fixedCanvasQuery(
   const read = await readDashboardCardData(
     provider,
     card,
-    (input) =>
-      run({ kind: "fixed", input }, (signal) =>
-        options.executeFixed(input, signal),
-      ),
+    (input) => {
+      const request =
+        query.kind === "realtime"
+          ? { ...input, params: { ...input.params, includeOnlineTrend: true } }
+          : input;
+      return run({ kind: "fixed", input: request }, (signal) =>
+        options.executeFixed(request, signal),
+      );
+    },
     options.timeRange,
     options.nowMs,
     true,

@@ -1,12 +1,12 @@
 /**
- * TEMPORARY development pages. They show card states and options that the
+ * Canvas UI test dashboards and temporary development pages.
+ * The temporary pages show states and options that the
  * "All card types" pages leave out: empty, error and unavailable cards,
  * comparison on every kind of card, the remaining option values, colour and
  * number-format overrides, and optional fields (a second value, targets read
  * from a field, several series, a colour field and three-level hierarchies).
  *
- * To remove them: delete this file and the one line in
- * canvas-showcases.ts that spreads `canvasDevFixtures(cards)`.
+ * The UI test dashboards each showcase the appearance of one component.
  */
 import {
   type DashboardCardV2,
@@ -19,6 +19,7 @@ import {
   canvasCard,
   canvasCount,
   canvasEventQuery,
+  canvasFixedQuery,
   canvasNumeric,
   canvasProperty,
   canvasTime,
@@ -36,6 +37,12 @@ interface DevFixture {
 const prefix = "00000000-0000-4000-8000-00000000c";
 const DESCRIPTION =
   "Temporary development page. Remove canvas-dev-fixtures.ts to drop it.";
+const UI_TEST_PREFIX = "UI 测试 · ";
+
+export function isCanvasUiTestDashboard(name: string): boolean {
+  return name.startsWith(UI_TEST_PREFIX);
+}
+
 /** No demo observation carries this event, so queries for it return no rows. */
 const NO_EVENT = "custom:temp-dev-never-recorded";
 /** The demo has no such site, so every read for it is refused. */
@@ -239,6 +246,336 @@ function page(
       },
     }),
   };
+}
+
+function metricFixture(base: DashboardCardV2): DevFixture {
+  const withComparison = (
+    card: DashboardCardV2,
+    comparison: "off" | "previous",
+  ): DashboardCardV2 => ({
+    ...card,
+    queries: card.queries.map((query) => ({
+      ...query,
+      context: { ...query.context, comparison },
+    })),
+  });
+  const withoutComparison = withComparison(base, "off");
+  const history = canvasEventQuery(
+    { dimensions: [canvasTime()], interval: "day", measures: [count] },
+    { id: "history" },
+  );
+  const withHistory = {
+    ...base,
+    queries: [...base.queries, history],
+    visualization: {
+      ...preset(base),
+      bindings: {
+        ...preset(base).bindings,
+        trend: [{ datasetId: "history", fieldId: "count" }],
+      },
+    },
+  };
+  const trend = (mode: "area" | "sparkline" | "off", title: string) =>
+    variant(
+      withComparison(withHistory, mode === "sparkline" ? "off" : "previous"),
+      "metric_trend_" + mode,
+      title,
+      { trend: mode },
+    );
+  const latency = canvasNumeric("latency", "avg", "/durationMs");
+  const tokens = canvasNumeric("tokens", "sum", "/tokens");
+  const totals = canvasEventQuery(
+    { measures: [count, latency, tokens] },
+    { context: { comparison: "off" } },
+  );
+  const formatted = (
+    id: string,
+    title: string,
+    field: string,
+    style: NonNullable<Preset["overrides"]>[number]["style"],
+    query = totals,
+  ) => ({
+    ...canvasCard(
+      "metric",
+      title,
+      [query],
+      { value: [field] },
+      {
+        overrides: styled({ [field]: style }),
+      },
+    ),
+    id: "metric_format_" + id,
+  });
+  const threshold = (
+    role: "good" | "warn" | "bad",
+    title: string,
+    card = withoutComparison,
+  ) =>
+    variant(card, card.id + "_threshold_" + role, title, {
+      threshold: [
+        {
+          value: 0,
+          color: { kind: "semanticRole", role: `threshold-${role}` },
+        },
+      ],
+    });
+  const reference = canvasEventQuery(
+    { measures: [canvasNumeric("minimum", "min", "/durationMs"), latency] },
+    { id: "baseline", context: { comparison: "off" } },
+  );
+  const compared = (
+    polarity: "positive-up" | "negative-up" | "neutral",
+    title: string,
+  ) => ({
+    ...canvasCard(
+      "metric",
+      title,
+      [totals, reference],
+      { value: ["latency"], compare: [["baseline", "minimum"]] },
+      { overrides: styled({ latency: { polarity } }) },
+    ),
+    id: "metric_compare_" + polarity,
+  });
+  const noRows = canvasCard(
+    "metric",
+    "无数据",
+    [
+      canvasEventQuery(
+        { dimensions: [canvasTime()], interval: "day", measures: [count] },
+        { context: { comparison: "off" } },
+      ),
+    ],
+    { value: ["count"] },
+  );
+  const percent = canvasFixedQuery("traffic.bounce-rate", "scalar");
+  const duration = canvasFixedQuery("traffic.avg-duration", "scalar");
+  const realtime = {
+    ...canvasCard(
+      "metric",
+      "实时在线访客",
+      [canvasFixedQuery("realtime.active-visitors", "scalar")],
+      { value: ["value"] },
+    ),
+    id: "metric_realtime",
+  };
+  const zeroReference = canvasEventQuery(
+    { eventTargets: [NO_EVENT], measures: [count] },
+    { id: "baseline", context: { comparison: "off" } },
+  );
+  const previousPeriod = withComparison(base, "previous");
+  const previousTrend = withComparison(withHistory, "previous");
+  const lowerIsBetter = compared("negative-up", "绑定对比字段 · 越低越好");
+  const warning = threshold("warn", "阈值 · 警告");
+  const compareZero = {
+    ...canvasCard("metric", "基准为零", [totals, zeroReference], {
+      value: ["count"],
+      compare: [["baseline", "count"]],
+    }),
+    id: "metric_compare_zero",
+  };
+  const compareFlat = {
+    ...canvasCard("metric", "对比持平", [totals, reference], {
+      value: ["latency"],
+      compare: [["baseline", "latency"]],
+    }),
+    id: "metric_compare_flat",
+  };
+  const singleBucket = canvasEventQuery(
+    {
+      dimensions: [canvasTime()],
+      interval: "day",
+      measures: [latency],
+    },
+    {
+      id: "history",
+      context: { range: { preset: "today" }, comparison: "off" },
+    },
+  );
+
+  const dashboard = page("306", UI_TEST_PREFIX + "指标卡", [
+    [trend("area", "面积趋势与上期 · 2×2"), "bigCube"],
+    [trend("sparkline", "迷你趋势 · 2×2"), "bigCube"],
+    [trend("off", "关闭趋势 · 改用对比条"), "bigCube"],
+    [variant(withoutComparison, "metric_default", "默认 · 1×1"), "cube"],
+    [variant(withHistory, "metric_trend_default", "默认趋势"), "cube"],
+    [formatted("auto", "自动格式", "tokens", { format: "auto" }), "cube"],
+    [formatted("compact", "缩写数字", "tokens", { format: "compact" }), "cube"],
+    [formatted("full", "完整数字", "tokens", { format: "full" }), "cube"],
+    [formatted("integer", "整数", "latency", { format: "integer" }), "cube"],
+    [variant(previousPeriod, "metric_previous_cube", "上期对比 · 1×1"), "cube"],
+    [
+      variant(lowerIsBetter, "metric_field_compare_cube", "字段对比 · 1×1"),
+      "cube",
+    ],
+    [
+      variant(previousTrend, "metric_trend_compare_cube", "趋势与上期 · 1×1"),
+      "cube",
+    ],
+    [
+      variant(compareZero, "metric_compare_zero_cube", "基准为零 · 1×1"),
+      "cube",
+    ],
+    [
+      variant(compareFlat, "metric_compare_flat_cube", "对比持平 · 1×1"),
+      "cube",
+    ],
+    [
+      variant(
+        withComparison(warning, "previous"),
+        "metric_threshold_compare_cube",
+        "阈值与上期 · 1×1",
+      ),
+      "cube",
+    ],
+    [variant(withoutComparison, "metric_wide", "默认 · 2×1"), "fat"],
+    [variant(previousPeriod, "metric_previous", "与上一周期对比"), "fat"],
+    [variant(withoutComparison, "metric_large", "默认 · 2×2"), "bigCube"],
+    [
+      variant(lowerIsBetter, "metric_field_compare_bigCube", "字段对比 · 2×2"),
+      "bigCube",
+    ],
+    [variant(withHistory, "metric_trend_fat", "面积趋势 · 2×1"), "fat"],
+    [
+      variant(previousTrend, "metric_trend_compare_fat", "趋势与上期 · 2×1"),
+      "fat",
+    ],
+    [
+      variant(
+        empty(withoutComparison, "metric_zero"),
+        "metric_zero",
+        "零值 · 查询无匹配",
+      ),
+      "fat",
+    ],
+    [threshold("good", "阈值 · 良好"), "fat"],
+    [warning, "fat"],
+    [threshold("bad", "阈值 · 不佳"), "fat"],
+    [
+      variant(withHistory, "metric_threshold_bands", "趋势与自定义阈值颜色", {
+        threshold: [
+          {
+            value: 0,
+            color: { kind: "approvedThemeToken", token: "chart-2" },
+          },
+          {
+            value: 1000,
+            color: { kind: "approvedThemeToken", token: "chart-4" },
+          },
+        ],
+      }),
+      "fat",
+    ],
+    [
+      formatted("decimal", "小数 · 两位", "latency", {
+        format: "decimal",
+        decimals: 2,
+      }),
+      "fat",
+    ],
+    [
+      formatted(
+        "duration",
+        "时长 · 自定义单位和标签",
+        "value",
+        {
+          format: "duration",
+          decimals: 2,
+          displayUnit: "s",
+          label: "平均耗时",
+        },
+        duration,
+      ),
+      "fat",
+    ],
+    [compared("positive-up", "绑定对比字段 · 越高越好"), "fat"],
+    [lowerIsBetter, "fat"],
+    [compared("neutral", "绑定对比字段 · 中性"), "fat"],
+    [
+      formatted(
+        "percent",
+        "百分比 · 跳出率",
+        "value",
+        { format: "percent", decimals: 1 },
+        percent,
+      ),
+      "fat",
+    ],
+    [
+      {
+        ...canvasCard("metric", "对比下降", [totals, reference], {
+          value: [["baseline", "minimum"]],
+          compare: ["latency"],
+        }),
+        id: "metric_compare_decline",
+      },
+      "fat",
+    ],
+    [compareZero, "fat"],
+    [
+      {
+        ...canvasCard(
+          "metric",
+          "只有一个趋势点",
+          [totals, singleBucket],
+          {
+            value: ["latency"],
+            trend: [["history", "latency"]],
+          },
+          { options: { trend: "sparkline" } },
+        ),
+        id: "metric_single_point",
+      },
+      "fat",
+    ],
+    [compareFlat, "fat"],
+    [
+      formatted(
+        "missing",
+        "空值 · 平均耗时",
+        "latency",
+        {},
+        canvasEventQuery(
+          { eventTargets: [NO_EVENT], measures: [latency] },
+          { context: { comparison: "off" } },
+        ),
+      ),
+      "fat",
+    ],
+    [{ ...empty(noRows, "metric_empty"), title: noRows.title }, "fat"],
+    [
+      {
+        ...broken(withoutComparison, "metric_binding_error"),
+        title: "配置错误",
+      },
+      "fat",
+    ],
+    [
+      {
+        ...unavailable(withoutComparison, "metric_source_unavailable"),
+        title: "数据来源不可用",
+      },
+      "fat",
+    ],
+    [
+      variant(realtime, "metric_realtime_bigCube", "实时在线访客 · 2×2"),
+      "bigCube",
+    ],
+    [variant(realtime, "metric_realtime_fat", "实时在线访客 · 2×1"), "fat"],
+    [variant(realtime, "metric_realtime_cube", "实时在线访客 · 1×1"), "cube"],
+    [threshold("good", "实时阈值 · 良好", realtime), "cube"],
+    [threshold("warn", "实时阈值 · 警告", realtime), "fat"],
+    [threshold("bad", "实时阈值 · 不佳", realtime), "fat"],
+  ]);
+  return {
+    ...dashboard,
+    description: "用于检查指标卡在各种尺寸、显示设置和数据状态下的外观。",
+  };
+}
+
+export function canvasUiTestFixtures(
+  cards: readonly DashboardCardV2[],
+): DevFixture[] {
+  return [metricFixture(pick(cards, "metric"))];
 }
 
 export function canvasDevFixtures(

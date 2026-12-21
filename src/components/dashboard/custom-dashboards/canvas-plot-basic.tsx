@@ -8,6 +8,7 @@ import {
   CanvasTextBlock,
 } from "@insightflare/product-ui/canvas-charts";
 import { MetricAreaChart } from "@insightflare/product-ui/charts";
+import { RealtimeStatusDot } from "@insightflare/product-ui/realtime";
 import {
   type TabbedDataTableColumn,
   type TabbedDataTableSortState,
@@ -240,12 +241,24 @@ function MetricPlot(props: CanvasPlotProps) {
       />
     );
   }
-  const trendField = roles.trend?.[0];
-  const trend = metricHistory(trendField);
-  const referenceTrend = metricHistory(model.referenceRoles.trend?.[0]);
   const lead = fields[0];
-  const interval = trendField?.dataset.metadata.grain as
-    DashboardInterval | undefined;
+  const realtime = lead?.column.aggregation === "realtime.active-visitors";
+  const onlineTrend = realtime
+    ? lead?.dataset.metadata.realtimeOnlineTrend
+    : undefined;
+  const trendField = roles.trend?.[0];
+  const trend = trendField
+    ? metricHistory(trendField)
+    : (onlineTrend?.points.map((point) => ({ ...point, approximate: false })) ??
+      []);
+  const referenceTrend = metricHistory(model.referenceRoles.trend?.[0]);
+  const trendDataset =
+    trendField?.dataset ?? (onlineTrend ? lead?.dataset : undefined);
+  const interval = trendField
+    ? (trendDataset?.metadata.grain as DashboardInterval | undefined)
+    : onlineTrend
+      ? "minute"
+      : undefined;
   const isBucket =
     interval !== undefined &&
     ["minute", "hour", "day", "week", "month"].includes(interval);
@@ -255,6 +268,10 @@ function MetricPlot(props: CanvasPlotProps) {
   const areaColor = resolveCanvasColor({
     kind: "approvedThemeToken",
     token: "chart-1",
+  });
+  const realtimeTrendColor = resolveCanvasColor({
+    kind: "approvedThemeToken",
+    token: "chart-3",
   });
   const comparisonColor = resolveCanvasColor({
     kind: "semanticRole",
@@ -327,18 +344,23 @@ function MetricPlot(props: CanvasPlotProps) {
   // 1); "sparkline" only differs by fitting the value range, which the
   // non-count domain below already does.
   const areaTrend =
-    showTrend && allExact && isBucket && trendField && lead ? (
+    showTrend && allExact && isBucket && trendDataset && lead ? (
       <MetricAreaChart
         points={trueTrend}
-        color={band ? trendColor : areaColor}
+        color={band ? trendColor : realtime ? realtimeTrendColor : areaColor}
         locale={locale}
         label={lead.column.label}
-        timeZone={trendField.dataset.metadata.window?.timeZone ?? "UTC"}
+        timeZone={
+          (trendField
+            ? trendDataset.metadata.window?.timeZone
+            : onlineTrend?.timeZone) ?? "UTC"
+        }
         interval={interval}
         valueDomain={lead.column.unit === "count" ? "zero" : "data"}
         edgeFade={false}
+        mark={realtime ? "bar" : "area"}
         animationKey={createDatasetKey([
-          datasetValue(trendField.dataset.id),
+          datasetValue(trendDataset.id),
           datasetValue(trend[0]?.timestampMs),
         ])}
         comparisonPoints={comparable ? previous : undefined}
@@ -428,12 +450,21 @@ function MetricPlot(props: CanvasPlotProps) {
             messages={props.messages}
             className="ml-auto self-center"
           />
+        ) : realtime && !plotOptions.threshold?.length ? (
+          <span
+            role="img"
+            aria-label={props.messages.realtime.activeNow}
+            className="ml-auto flex shrink-0 self-center"
+          >
+            <RealtimeStatusDot status="connected" />
+          </span>
         ) : null
       }
       {...trendProps}
       referenceBars={
         referenceBars ? (
           <CanvasReferenceBars
+            large={props.size === "bigCube"}
             rows={[
               {
                 key: "current",

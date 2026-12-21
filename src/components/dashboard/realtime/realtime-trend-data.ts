@@ -1,6 +1,9 @@
 import type { TrafficPairDataPoint } from "@insightflare/product-ui/charts";
 
-import { buildRealtimeOnlineSeries } from "@/lib/realtime/client";
+import {
+  buildRealtimeOnlineSeries,
+  REALTIME_ONLINE_TREND_MINUTES,
+} from "@/lib/realtime/presence";
 import {
   type RealtimeEventCollection,
   resolveRealtimeEventKind,
@@ -10,7 +13,7 @@ import {
  * Events are retained for 30 minutes and "online" looks back 5, so the last
  * 25 minutes are the span where every point has its full window.
  */
-export const TREND_WINDOW_MINUTES = 25;
+export const TREND_WINDOW_MINUTES = REALTIME_ONLINE_TREND_MINUTES;
 export const MINUTE_MS = 60 * 1000;
 
 export function floorToMinute(timestampMs: number): number {

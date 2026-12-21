@@ -5,6 +5,7 @@ import {
   getCanvasPreset,
   P3_PRESETS,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
+import { isCanvasUiTestDashboard } from "@/lib/custom-dashboards/demo/canvas-dev-fixtures";
 import {
   CANVAS_STRESS_DASHBOARD_ID,
   demoCanvasShowcases,
@@ -57,7 +58,9 @@ describe("registry-backed Canvas showcase", () => {
     const normal = visible.filter(
       // TEMPORARY: skip the dev pages from canvas-dev-fixtures.ts.
       ({ id, name }) =>
-        !isCanvasOptionsDashboard(id) && !name.startsWith("TEMP · "),
+        !isCanvasOptionsDashboard(id) &&
+        !name.startsWith("TEMP · ") &&
+        !isCanvasUiTestDashboard(name),
     );
     const options = visible.filter(({ id }) => isCanvasOptionsDashboard(id));
     const matrix = showcase.filter(({ id }) => isCanvasSizeProofDashboard(id));
@@ -128,7 +131,11 @@ describe("registry-backed Canvas showcase", () => {
     const problems: string[] = [];
     for (const { config, id, name } of demoCanvasShowcases())
       // TEMPORARY: the dev pages from canvas-dev-fixtures.ts break cards on purpose.
-      if (!isHiddenCanvasShowcase(id) && !name.startsWith("TEMP · "))
+      if (
+        !isHiddenCanvasShowcase(id) &&
+        !name.startsWith("TEMP · ") &&
+        !isCanvasUiTestDashboard(name)
+      )
         for (const card of config.cards) {
           const result = await readDemoCanvasCardData({ config, card, nowMs });
           const presetId =

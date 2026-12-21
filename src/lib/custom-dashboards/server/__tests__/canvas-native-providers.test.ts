@@ -152,7 +152,9 @@ function createFixture() {
   event.run(1, "browser", 100, startMs + 6 * 60_000, "browser", "p2");
   event.run(1, "server", 100, startMs + 8 * 60_000, "server", null);
   event.run(2, "private", 101, startMs + 7 * 60_000, "browser", "b1");
-  const doRead = vi.fn(async () => Response.json({ activeNow: 7 }));
+  const doRead = vi.fn(async () =>
+    Response.json({ activeNow: 7, events: [], visits: [] }),
+  );
   const namespace = {
     idFromName: vi.fn((siteId: string) => siteId),
     get: vi.fn(() => ({ fetch: doRead })),
@@ -405,9 +407,12 @@ describe("P3 private Canvas executes the authenticated native providers", () => 
       expect(get(result.datasets, "live").totals?.value).toEqual(
         datasetValue(7),
       );
+      const trend = get(result.datasets, "live").metadata.realtimeOnlineTrend;
+      expect(trend?.points).toHaveLength(25);
+      expect(trend?.points.at(-1)?.value).toBe(7);
       expect(namespace.idFromName).toHaveBeenCalledExactlyOnceWith("a");
       expect(doRead).toHaveBeenCalledExactlyOnceWith(
-        "https://ingest.internal/active",
+        expect.stringContaining("https://ingest.internal/snapshot?"),
         expect.objectContaining({ method: "GET" }),
       );
       expect(await read("other")).toMatchObject({

@@ -35,6 +35,11 @@ import {
   parseFilterDsl,
   serializeFilterParams,
 } from "@/lib/filter-contract";
+import {
+  buildRealtimeOnlineSeries,
+  REALTIME_ONLINE_TREND_LOOKBACK_MS,
+  REALTIME_ONLINE_TREND_MINUTES,
+} from "@/lib/realtime/presence";
 
 import { executeDemoExplore } from "./explore";
 
@@ -387,6 +392,34 @@ function demoFixedCardRead(query: DashboardQueryInput, nowMs: number): unknown {
       };
     }
     case "realtime": {
+      if (query.params?.includeOnlineTrend === true) {
+        const { visits } = buildDemoFactDataset(
+          siteId,
+          nowMs - REALTIME_ONLINE_TREND_LOOKBACK_MS,
+          nowMs,
+        );
+        const events = visits
+          .map(({ startedAt, visitId, visitorId }) => ({
+            eventAt: startedAt,
+            eventType: "pageview",
+            visitId,
+            visitorId,
+          }))
+          .sort((a, b) => b.eventAt - a.eventAt);
+        const points = buildRealtimeOnlineSeries(
+          events,
+          nowMs,
+          REALTIME_ONLINE_TREND_MINUTES,
+        ).map(({ timestampMs, online }) => ({ timestampMs, value: online }));
+        return {
+          data: {
+            activeNow: points.at(-1)?.value ?? 0,
+            asOf: nowMs,
+            realtimeOnlineTrend: { timeZone: query.timeRange.timeZone, points },
+          },
+          meta,
+        };
+      }
       const recent = buildDemoFactDataset(siteId, from, to);
       const activeNow = new Set(
         recent.visits

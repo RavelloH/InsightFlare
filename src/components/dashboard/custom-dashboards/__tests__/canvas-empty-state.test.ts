@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { canvasReadyStatus } from "@/components/dashboard/custom-dashboards/canvas-render";
 import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
+import { isCanvasUiTestDashboard } from "@/lib/custom-dashboards/demo/canvas-dev-fixtures";
 import { demoCanvasShowcases } from "@/lib/custom-dashboards/demo/canvas-showcases";
 import { readDemoCanvasCardData } from "@/lib/demo/runtime/canvas-card-data";
 
@@ -29,7 +30,7 @@ function withoutEvents(card: DashboardCardV2): DashboardCardV2 {
 
 async function status(presetId: string, empty: boolean) {
   for (const { config, name } of demoCanvasShowcases()) {
-    if (name.startsWith("TEMP · ")) continue;
+    if (name.startsWith("TEMP · ") || isCanvasUiTestDashboard(name)) continue;
     const found = config.cards.find(
       ({ visualization }) =>
         visualization.mode === "preset" && visualization.presetId === presetId,

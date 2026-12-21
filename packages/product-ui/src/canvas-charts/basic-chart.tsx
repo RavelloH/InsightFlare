@@ -501,7 +501,7 @@ export function CanvasMetricTileChart({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="px-4">
-        <p className="flex flex-wrap items-end gap-x-1.5 gap-y-1">
+        <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
           <MetricScalar
             row={row}
             className={compact ? "text-lg" : bigCube ? "text-3xl" : "text-2xl"}
