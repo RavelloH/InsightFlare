@@ -3106,7 +3106,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         const datasetId = "visit-" + metric;
         const value = authorVisitors ? 3 : 5;
         const heading = authorVisitors
-          ? "Sum of unique visitors per site ? " + titleText
+          ? "Sum of unique visitors per site · " + titleText
           : titleText;
         const note = authorVisitors
           ? /The same visitor counts at each site they visit\. Dashboard filters and comparison do not apply/
