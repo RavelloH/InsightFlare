@@ -3167,7 +3167,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           await transformField.click();
           await page
             .getByRole("option", { name: "Views", exact: true })
-            .click();
+            .click({ timeout: 10_000 });
           await dialog
             .getByRole("textbox", { name: "Display name", exact: true })
             .fill(named);

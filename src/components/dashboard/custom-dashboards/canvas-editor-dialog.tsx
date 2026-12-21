@@ -20,7 +20,10 @@ import {
   type PresetId,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { canvasCardSizes } from "@/lib/custom-dashboards/editor/canvas-draft";
-import { inferCanvasCardSchema } from "@/lib/custom-dashboards/query/canvas-card-schema";
+import {
+  canvasSchemaTables,
+  inferCanvasCardSchema,
+} from "@/lib/custom-dashboards/query/canvas-card-schema";
 import { fetchFunnels } from "@/lib/dashboard/client/data";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -501,12 +504,17 @@ function ScopedProjectEditor({
   );
   const fields = useMemo(
     () =>
-      [...inferCanvasCardSchema(card).values()].flatMap((entry) =>
-        entry.status === "known"
-          ? entry.columns.map((column) => ({ datasetId: entry.id, column }))
-          : [],
+      relabelCanvasDatasets(
+        card,
+        canvasSchemaTables(
+          inferCanvasCardSchema(card),
+          response?.datasets ?? [],
+        ),
+        locale,
+      ).flatMap(({ id, columns }) =>
+        columns.map((column) => ({ datasetId: id, column })),
       ),
-    [card],
+    [card, response, locale],
   );
   const seriesLabels = useMemo(
     () => canvasSeriesLabels(card, catalog.label, messages, datasets),
@@ -582,23 +590,26 @@ function ScopedProjectEditor({
                 locale={locale}
                 datasetLabel={labelOf}
                 onChange={(transforms) =>
-                  history.set({
-                    ...card,
-                    transforms,
-                    visualization:
-                      !transforms.length &&
-                      base?.queryId &&
-                      card.visualization.mode === "preset"
-                        ? {
-                            ...card.visualization,
-                            bindings: {
-                              value: [
-                                { datasetId: base.queryId, fieldId: "views" },
-                              ],
-                            },
-                          }
-                        : card.visualization,
-                  })
+                  history.set(
+                    {
+                      ...card,
+                      transforms,
+                      visualization:
+                        !transforms.length &&
+                        base?.queryId &&
+                        card.visualization.mode === "preset"
+                          ? {
+                              ...card.visualization,
+                              bindings: {
+                                value: [
+                                  { datasetId: base.queryId, fieldId: "views" },
+                                ],
+                              },
+                            }
+                          : card.visualization,
+                    },
+                    { checkpoint: true },
+                  )
                 }
               />
             </FormSection>
@@ -611,7 +622,7 @@ function ScopedProjectEditor({
                 locale={locale}
                 copy={copy}
                 onChange={(visualization) =>
-                  history.set({ ...card, visualization })
+                  history.set({ ...card, visualization }, { checkpoint: true })
                 }
               />
             ) : null}

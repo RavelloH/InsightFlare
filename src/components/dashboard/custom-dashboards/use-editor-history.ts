@@ -22,25 +22,32 @@ export function useEditorHistory<T>(initial: () => T) {
     future: [],
   }));
   const last = useRef(0);
-  const set = useCallback((update: T | ((current: T) => T)) => {
-    setHistory((current) => {
-      const next =
-        typeof update === "function"
-          ? (update as (value: T) => T)(current.present)
-          : update;
-      if (Object.is(next, current.present)) return current;
-      const now = Date.now();
-      const merge = now - last.current < EDITOR_HISTORY_MERGE_MS;
-      last.current = now;
-      return {
-        past: merge
-          ? current.past
-          : [...current.past, current.present].slice(-LIMIT),
-        present: next,
-        future: [],
-      };
-    });
-  }, []);
+  const set = useCallback(
+    (
+      update: T | ((current: T) => T),
+      options?: { readonly checkpoint?: boolean },
+    ) => {
+      setHistory((current) => {
+        const next =
+          typeof update === "function"
+            ? (update as (value: T) => T)(current.present)
+            : update;
+        if (Object.is(next, current.present)) return current;
+        const now = Date.now();
+        const merge =
+          !options?.checkpoint && now - last.current < EDITOR_HISTORY_MERGE_MS;
+        last.current = options?.checkpoint ? 0 : now;
+        return {
+          past: merge
+            ? current.past
+            : [...current.past, current.present].slice(-LIMIT),
+          present: next,
+          future: [],
+        };
+      });
+    },
+    [],
+  );
   const undo = useCallback(() => {
     last.current = 0;
     setHistory((current) => {

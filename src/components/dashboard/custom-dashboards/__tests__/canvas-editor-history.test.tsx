@@ -61,6 +61,27 @@ describe("editor history", () => {
     return () => api;
   }
 
+  it("keeps discrete Project checkpoints separate without changing coalesced typing", () => {
+    vi.useFakeTimers();
+    const api = mount();
+    act(() => api().set("added step", { checkpoint: true }));
+    act(() => api().set("bound field", { checkpoint: true }));
+    act(() => api().set("typed one"));
+    act(() => api().set("typed two"));
+    act(() => api().undo());
+    expect(api().value).toBe("bound field");
+    act(() => api().undo());
+    expect(api().value).toBe("added step");
+    act(() => api().undo());
+    expect(api().value).toBe("a");
+    act(() => api().redo());
+    expect(api().value).toBe("added step");
+    act(() => api().redo());
+    expect(api().value).toBe("bound field");
+    act(() => api().redo());
+    expect(api().value).toBe("typed two");
+  });
+
   it("undoes and redoes, merging rapid edits into one step", () => {
     vi.useFakeTimers();
     const api = mount();
