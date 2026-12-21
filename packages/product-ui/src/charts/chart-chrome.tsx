@@ -349,11 +349,11 @@ export function ChartLegend({
   if (!items.length) return null;
   return (
     <ul
-      className={`flex shrink-0 gap-x-4 px-2 pt-2 text-xs text-muted-foreground ${
+      className={
         singleRow
-          ? "flex-nowrap overflow-x-auto whitespace-nowrap [&>li]:shrink-0"
-          : "flex-wrap justify-center gap-y-1"
-      }`}
+          ? "flex shrink-0 flex-nowrap gap-x-4 overflow-x-auto whitespace-nowrap px-2 pt-2 text-xs text-muted-foreground [&>li]:shrink-0"
+          : "flex shrink-0 flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-2 text-xs text-muted-foreground"
+      }
     >
       {items.map((item) => {
         const content = (
