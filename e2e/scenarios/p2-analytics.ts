@@ -1047,9 +1047,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         await verifyHourlyBatch(await single, [foldStart]);
         await expect(bars).toHaveCount(1);
         await expect(bars.first()).toBeVisible();
-        const one = await bars.first().boundingBox();
-        expect(one?.width).toBeGreaterThan(2);
-        expect(one?.height).toBeGreaterThan(2);
+        await expect
+          .poll(() =>
+            bars.first().evaluate((bar) => {
+              const { width, height } = bar.getBoundingClientRect();
+              return Math.min(width, height);
+            }),
+          )
+          .toBeGreaterThan(2);
         return;
       }
       if (ranking) {
