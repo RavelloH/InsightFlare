@@ -427,7 +427,12 @@ function reaggregateScopedMetric(
     [{ ...field, id: as, aggregation: "state:" + field.id }],
     [{ key: [], values: { [as]: datasetValue(result.value) } }],
     // The output is a finalized scalar; it never inherits the state proof.
-    { metadataGrain: "scalar" },
+    {
+      metadataGrain: "scalar",
+      ...(fieldId === "views" && input.metadata.analysis
+        ? { finalizePrivateVisitViewsAnalysis: true as const }
+        : {}),
+    },
   );
 }
 

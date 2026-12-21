@@ -13,6 +13,7 @@ import {
   type DatasetRow,
   type DatasetTable,
   type DatasetValue,
+  describeFinalizedPrivateVisitViews,
   MISSING_DATASET_VALUE,
   type TypedDataset,
 } from "./dataset";
@@ -209,6 +210,7 @@ export function deriveCanvasTable(
     readonly totalProof?: CanvasTotalProof;
     readonly metadataGrain?:
       "scalar" | "fixed-session-band" | "fixed-visitor-band";
+    readonly finalizePrivateVisitViewsAnalysis?: true;
   },
 ): DatasetTable {
   const inputs = [source, ...(options?.additionalInputs ?? [])];
@@ -225,7 +227,30 @@ export function deriveCanvasTable(
   const precisionUnknown = inputs.some(
     (t) => t.metadata.precision === "unknown",
   );
+  // Generic transforms do not inherit descriptive keys, total-population
+  // coverage, or lineage proof merely because their input supplied metadata.
   const sourceMetadata = { ...source.metadata };
+  delete sourceMetadata.analysis;
+  const window = source.metadata.window;
+  const report = source.metadata.analysis?.report;
+  const finalizedAnalysis =
+    options?.finalizePrivateVisitViewsAnalysis &&
+    options.metadataGrain === "scalar" &&
+    inputs.length === 1 &&
+    source.metadata.factSource === "visit" &&
+    source.metadata.provenance === "raw" &&
+    source.metadata.grain === "site" &&
+    !incomplete &&
+    !unknown &&
+    !approximate &&
+    !precisionUnknown &&
+    report &&
+    window &&
+    report.fromMs === window.fromMs &&
+    report.toMs === window.toMs &&
+    report.timeZone === window.timeZone
+      ? describeFinalizedPrivateVisitViews(source.metadata.analysis)
+      : undefined;
   delete sourceMetadata.totalBasis;
   delete sourceMetadata.additivePartitionFields;
   // Legacy provider percentages/points describe the original rows, not this view.
@@ -235,6 +260,7 @@ export function deriveCanvasTable(
     kind: "table",
     metadata: {
       ...sourceMetadata,
+      ...(finalizedAnalysis ? { analysis: finalizedAnalysis } : {}),
       ...(options?.metadataGrain ? { grain: options.metadataGrain } : {}),
       ...(options?.totals && options.totalProof ? options.totalProof : {}),
       provenance: "derived",

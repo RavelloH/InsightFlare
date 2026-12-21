@@ -30,6 +30,7 @@ import {
   type VisitDurationStatisticField,
   type VisitSiteMetricState,
 } from "./calculation";
+import { normalizeTimeZone } from "./time-zone";
 
 export const columnRefSchema = z.strictObject({
   datasetId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
@@ -93,7 +94,120 @@ export const fixedDatasetResourceLabelSchema = z.object({
   kind: z.enum(["funnel", "goal"]),
   name: z.string().min(1).max(200),
 });
+const datasetAnalysisWindowSchema = z
+  .strictObject({
+    fromMs: z.number().int().refine(Number.isSafeInteger),
+    toMs: z.number().int().refine(Number.isSafeInteger),
+    timeZone: z
+      .string()
+      .min(1)
+      .max(64)
+      .refine((tz) => normalizeTimeZone(tz) === tz),
+  })
+  .refine(({ fromMs, toMs }) => fromMs < toMs)
+  .readonly();
+
+const privateVisitViewsAnalysisBase = z.strictObject({
+  version: z.literal(1),
+  metric: z.literal("visit.views"),
+  unit: z.literal("count"),
+  representation: z.literal("integer"),
+  side: z.literal("current"),
+  report: datasetAnalysisWindowSchema,
+  evidence: z
+    .strictObject({
+      kind: z.literal("report-only"),
+      window: datasetAnalysisWindowSchema,
+    })
+    .readonly(),
+  coverage: z.literal("complete"),
+  precision: z.literal("exact"),
+  population: z.enum(["empty-scope", "no-observations", "observed"]),
+  subject: z
+    .strictObject({
+      kind: z.literal("authorized-site-domain"),
+      siteCount: z.number().int().min(0).max(1_000),
+    })
+    .readonly(),
+  reaggregation: z.literal("unavailable"),
+});
+
+/** Descriptive only. A decoded value is never a grant, an opaque state
+ * handle, or evidence authorizing another reaggregation. */
+export const privateVisitViewsAnalysisSchema = z
+  .discriminatedUnion("grain", [
+    privateVisitViewsAnalysisBase.extend({
+      grain: z.literal("site"),
+      keys: z
+        .strictObject({ field: z.literal("site"), unique: z.literal(true) })
+        .readonly(),
+      lineage: z.literal("private-raw-query"),
+    }),
+    privateVisitViewsAnalysisBase.extend({
+      grain: z.literal("scalar"),
+      keys: z.null(),
+      lineage: z.literal("private-state-finalization"),
+    }),
+  ])
+  .refine(
+    (value) =>
+      value.evidence.window.fromMs === value.report.fromMs &&
+      value.evidence.window.toMs === value.report.toMs &&
+      value.evidence.window.timeZone === value.report.timeZone &&
+      (value.subject.siteCount === 0) === (value.population === "empty-scope"),
+  )
+  .readonly();
+
+export type PrivateVisitViewsAnalysis = z.output<
+  typeof privateVisitViewsAnalysisSchema
+>;
+
+function describePrivateRawVisitViews(
+  window: DatasetWindow,
+  siteCount: number,
+  observed: boolean,
+): PrivateVisitViewsAnalysis | undefined {
+  const parsed = privateVisitViewsAnalysisSchema.safeParse({
+    version: 1,
+    metric: "visit.views",
+    unit: "count",
+    representation: "integer",
+    side: "current",
+    report: window,
+    evidence: { kind: "report-only", window },
+    coverage: "complete",
+    precision: "exact",
+    population:
+      siteCount === 0
+        ? "empty-scope"
+        : observed
+          ? "observed"
+          : "no-observations",
+    subject: { kind: "authorized-site-domain", siteCount },
+    reaggregation: "unavailable",
+    grain: "site",
+    keys: { field: "site", unique: true },
+    lineage: "private-raw-query",
+  });
+  return parsed.success ? parsed.data : undefined;
+}
+
+export function describeFinalizedPrivateVisitViews(
+  source: PrivateVisitViewsAnalysis | undefined,
+): PrivateVisitViewsAnalysis | undefined {
+  if (source?.grain !== "site") return undefined;
+  const parsed = privateVisitViewsAnalysisSchema.safeParse({
+    ...source,
+    grain: "scalar",
+    keys: null,
+    lineage: "private-state-finalization",
+  });
+  return parsed.success ? parsed.data : undefined;
+}
+
 export interface DatasetMetadata {
+  /** Unpublished private description; never contains runtime proof or raw state. */
+  readonly analysis?: PrivateVisitViewsAnalysis;
   /** Display label from this fixed query's already authorized resource; never an identifier. */
   readonly fixedResourceLabel?: z.output<
     typeof fixedDatasetResourceLabelSchema
@@ -387,6 +501,14 @@ export class RawVisitSiteMetricPartitions {
             },
           ]),
     ];
+    const analysis =
+      metric === "views"
+        ? describePrivateRawVisitViews(
+            window,
+            authorized.size,
+            states.some((state) => state.metric === "views" && state.count > 0),
+          )
+        : undefined;
     return new RawVisitSiteMetricPartitions(
       metric,
       Object.freeze({
@@ -401,6 +523,7 @@ export class RawVisitSiteMetricPartitions {
           provenance: "raw",
           grain: "site",
           window: Object.freeze({ ...window }),
+          ...(analysis ? { analysis } : {}),
         }),
       }),
       Object.freeze(states),

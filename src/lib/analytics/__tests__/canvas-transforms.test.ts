@@ -7,11 +7,13 @@ import {
   executeCanvasTransforms,
   executeInternalScopedMetricDag,
 } from "@/lib/analytics/canvas-transforms";
+import { deriveCanvasTable } from "@/lib/analytics/canvas-transforms-support";
 import {
   type DatasetColumn,
   type DatasetRow,
   type DatasetTable,
   type DatasetValue,
+  privateVisitViewsAnalysisSchema,
   RawObservedHistogramPartitions,
   RawObservedSessionPageMomentPartitions,
   RawVisitSiteMetricPartitions,
@@ -2096,4 +2098,173 @@ it("refuses a replayed or incomplete Session moment scope and drops proof on der
       () => {},
     ),
   ).toEqual({ kind: "unsupported" });
+});
+
+describe("private descriptive Visit/views metadata bridge", () => {
+  const report = { fromMs: 100, toMs: 400, timeZone: "America/New_York" };
+  const make = RawVisitSiteMetricPartitions.fromCompleteCurrentRaw;
+  const makeCount = () =>
+    make(
+      "views",
+      "raw",
+      report,
+      ["opaque-site-key"],
+      [{ siteId: "opaque-site-key", count: 2 }],
+    )!;
+  const apply = (proof: RawVisitSiteMetricPartitions) =>
+    executeInternalScopedMetricDag(proof, [
+      {
+        id: "final",
+        kind: "reaggregate",
+        inputs: ["raw"],
+        params: { fieldId: "views", as: "n" },
+      },
+    ]);
+
+  it("checks the reported/evidence coordinates, scope and codec without allowing hidden identities or state", () => {
+    const source = makeCount();
+    const descriptor = source.table.metadata.analysis!;
+    expect(descriptor).toEqual({
+      version: 1,
+      metric: "visit.views",
+      unit: "count",
+      representation: "integer",
+      coverage: "complete",
+      precision: "exact",
+      population: "observed",
+      side: "current",
+      report,
+      evidence: { kind: "report-only", window: report },
+      subject: { kind: "authorized-site-domain", siteCount: 1 },
+      keys: { field: "site", unique: true },
+      grain: "site",
+      lineage: "private-raw-query",
+      reaggregation: "unavailable",
+    });
+    expect(Object.isFrozen(descriptor)).toBe(true);
+    expect(Object.isFrozen(descriptor.evidence.window)).toBe(true);
+    const decoded: unknown = JSON.parse(JSON.stringify(descriptor));
+    expect(JSON.stringify(decoded)).not.toContain("opaque-site-key");
+    expect(privateVisitViewsAnalysisSchema.parse(decoded)).toEqual(descriptor);
+    for (const invalid of [
+      {
+        ...descriptor,
+        subject: { ...descriptor.subject, siteIds: ["opaque-site-key"] },
+      },
+      { ...descriptor, rawState: { views: 2 } },
+      { ...descriptor, reaggregation: "allowed" },
+      { ...descriptor, side: "reference" },
+      { ...descriptor, metric: "visit.visitors" },
+      { ...descriptor, unit: "ms" },
+      { ...descriptor, report: { ...report, timeZone: "Not/A_Time_Zone" } },
+      {
+        ...descriptor,
+        evidence: { ...descriptor.evidence, window: { ...report, fromMs: 90 } },
+      },
+      { ...descriptor, subject: { ...descriptor.subject, siteCount: 1_001 } },
+      { ...descriptor, keys: { field: "site", unique: false } },
+      { ...descriptor, population: "empty-scope" },
+      { ...descriptor, coverage: "partial" },
+    ])
+      expect(privateVisitViewsAnalysisSchema.safeParse(invalid).success).toBe(
+        false,
+      );
+    expect(
+      source.reaggregate(
+        {
+          ...source.table,
+          metadata: {
+            ...source.table.metadata,
+            analysis: privateVisitViewsAnalysisSchema.parse(decoded),
+          },
+        },
+        "views",
+        () => {},
+      ),
+    ).toEqual({ kind: "unsupported" });
+  });
+
+  it("only describes trusted scalar finalization and leaves unchanged zero, empty and historical dataset semantics", () => {
+    for (const [ids, population, expected] of [
+      [[], "empty-scope", nul],
+      [["fresh"], "no-observations", v(0)],
+    ] as const) {
+      const source = make("views", "raw", report, ids, [])!;
+      const result = read(apply(source), "final");
+      expect(result.rows[0]?.values.n).toEqual(expected);
+      expect(result.metadata.analysis).toMatchObject({
+        grain: "scalar",
+        keys: null,
+        lineage: "private-state-finalization",
+        population,
+        reaggregation: "unavailable",
+      });
+    }
+    const active = makeCount();
+    expect(read(apply(active), "final").metadata.analysis).toMatchObject({
+      grain: "scalar",
+      report,
+      side: "current",
+      population: "observed",
+    });
+    const old = table("old", [measure("x")], [row([], { x: v(10) })]);
+    expect(old.metadata).not.toHaveProperty("analysis");
+    expect(
+      deriveCanvasTable("copied", old, old.columns, old.rows).metadata,
+    ).not.toHaveProperty("analysis");
+    const bounce = make(
+      "bounceRate",
+      "raw",
+      report,
+      ["a"],
+      [{ siteId: "a", numerator: 1, denominator: 2 }],
+    )!;
+    expect(bounce.table.metadata).not.toHaveProperty("analysis");
+  });
+
+  it("does not carry raw descriptive validity through generic, partial, or mixed derivations", () => {
+    const live = makeCount().table;
+    const result = executeCanvasTransforms(
+      [live],
+      [
+        {
+          id: "selected",
+          kind: "project",
+          inputs: ["raw"],
+          params: { fields: [{ fieldId: "views" }] },
+        },
+      ],
+    );
+    expect(read(result, "selected").metadata).not.toHaveProperty("analysis");
+    const partial: DatasetTable = {
+      ...live,
+      metadata: { ...live.metadata, completeness: "partial" },
+    };
+    const unknown: DatasetTable = {
+      ...live,
+      metadata: { ...live.metadata, completeness: "unknown" },
+    };
+    const shifted: DatasetTable = {
+      ...live,
+      metadata: {
+        ...live.metadata,
+        window: { ...report, toMs: 500 },
+      },
+    };
+    const options = {
+      metadataGrain: "scalar",
+      finalizePrivateVisitViewsAnalysis: true,
+    } as const;
+    for (const input of [partial, unknown, shifted])
+      expect(
+        deriveCanvasTable("forged", input, input.columns, input.rows, options)
+          .metadata,
+      ).not.toHaveProperty("analysis");
+    expect(
+      deriveCanvasTable("mixed", live, live.columns, live.rows, {
+        ...options,
+        additionalInputs: [unknown],
+      }).metadata,
+    ).not.toHaveProperty("analysis");
+  });
 });

@@ -1380,6 +1380,19 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
           expect(oracle.pages).toBe(expected);
         }
         expect(JSON.stringify(proof)).toBe("{}");
+        expect(proof.table.metadata.analysis).toMatchObject({
+          metric: "visit.views",
+          lineage: "private-raw-query",
+          subject: { kind: "authorized-site-domain", siteCount: ids.length },
+          population:
+            expected === null
+              ? "empty-scope"
+              : expected === 0
+                ? "no-observations"
+                : "observed",
+          report: { fromMs: from, toMs: from + day, timeZone: "UTC" },
+          reaggregation: "unavailable",
+        });
         const before = local.trace.preparedSql.length;
         const merged = executeInternalScopedMetricDag(proof, [node]);
         expect(merged.ok && merged.datasets.get("merged")).toMatchObject({
@@ -1387,11 +1400,32 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
             { type: "integer", unit: "count", semanticType: "page-views" },
           ],
           rows: [{ key: [], values: { count: datasetValue(expected) } }],
+          metadata: {
+            analysis: {
+              grain: "scalar",
+              keys: null,
+              lineage: "private-state-finalization",
+            },
+          },
         });
         expect(local.trace.preparedSql).toHaveLength(before);
       }
 
       const proof = await read(["site-1", "site-99"]);
+      const existing = await queryAuthorizedVisitExploreFromD1(
+        local.env,
+        teamVisit(["site-1", "site-99"], {
+          time,
+          dimensions: [],
+          sort: undefined,
+          measures: [{ id: "pv", operation: "metric", metric: "views" }],
+        }),
+        {},
+      );
+      expect(existing.value.rows.map((row) => row.measures)).toEqual([
+        { pv: 7 },
+      ]);
+      expect(existing.value).not.toHaveProperty("analysis");
       const literal = executeCanvasTransforms(
         [proof.table],
         [
