@@ -1009,18 +1009,30 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         const all = [foldStart, secondFold, barAfterGap];
         await verifyHourlyBatch(await initial, all);
 
+        const visibleBarCenters = async (count: number) => {
+          await expect(bars).toHaveCount(count);
+          let centers: number[] = [];
+          await expect
+            .poll(async () => {
+              // Read the entire responsive SVG in the same browser frame. A
+              // resize can replace paths between separate visibility/box calls.
+              const rects = await bars.evaluateAll((paths) =>
+                paths.map((path) => {
+                  const { x, width, height } = path.getBoundingClientRect();
+                  return { x, width, height };
+                }),
+              );
+              centers = rects.map(({ x, width }) => x + width / 2);
+              return (
+                rects.length === count &&
+                rects.every(({ width, height }) => width > 2 && height > 2)
+              );
+            })
+            .toBe(true);
+          return centers;
+        };
         const verifyVisible = async () => {
-          await expect(bars).toHaveCount(3);
-          const centers: number[] = [];
-          for (let i = 0; i < 3; i++) {
-            const bar = bars.nth(i);
-            await expect(bar).toBeVisible();
-            const box = await bar.boundingBox();
-            if (!box) throw new Error("Missing extent for actual hourly bar");
-            expect(box.width).toBeGreaterThan(2);
-            expect(box.height).toBeGreaterThan(2);
-            centers.push(box.x + box.width / 2);
-          }
+          const centers = await visibleBarCenters(3);
           const oneHour = centers[1]! - centers[0]!;
           expect(oneHour).toBeGreaterThan(10);
           // The unobserved 07:00Z hour has no mark and leaves a physical gap.
@@ -1045,16 +1057,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         const single = waitForScoped("data-batch");
         await page.reload({ waitUntil: "domcontentloaded" });
         await verifyHourlyBatch(await single, [foldStart]);
-        await expect(bars).toHaveCount(1);
         await expect(bars.first()).toBeVisible();
-        await expect
-          .poll(() =>
-            bars.first().evaluate((bar) => {
-              const { width, height } = bar.getBoundingClientRect();
-              return Math.min(width, height);
-            }),
-          )
-          .toBeGreaterThan(2);
+        await visibleBarCenters(1);
         return;
       }
       if (ranking) {
