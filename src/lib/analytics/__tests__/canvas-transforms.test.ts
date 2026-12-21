@@ -1887,6 +1887,7 @@ describe("internal sealed Session observed fixed bands", () => {
     ).toBeNull();
     expect(
       make(
+        "session",
         "bands",
         report,
         ["a"],
