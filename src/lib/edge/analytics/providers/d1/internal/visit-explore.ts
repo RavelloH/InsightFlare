@@ -601,16 +601,32 @@ export function inspectRawVisitScalar(input: VisitExploreQuery): number {
 }
 
 type ScopedAlignmentInput = {
+  // The private host builds this from the verified grant and canonical query,
+  // not from stored graph IDs or request JSON.
+  readonly key: string;
   readonly subject: SemanticSubjectDomain;
   readonly query: VisitExploreQuery;
 };
 
-/** Prepare the two separately authorised Views reads before either is
- * dispatched. Its only consumer is the internal private Canvas proof. */
+type ScopedAlignmentRead = (
+  signal: AbortSignal,
+) => Promise<TypedQueryProviderResult<ExploreResult>>;
+
+const scopedAlignmentRequests = new WeakMap<
+  EventExploreExecution,
+  {
+    readonly budget: TeamExploreFactStatementBudget;
+    readonly admitted: Map<string, ScopedAlignmentRead>;
+  }
+>();
+
+/** This internal proof shares the ordinary 24-statement D1 meter across
+ * staged graphs over one execution object. Reserve both sides atomically
+ * before dispatch. Even cancelled/failed reads cannot regain that budget. */
 export function preparePrivateVisitAlignment(
   env: Env,
   sides: readonly [ScopedAlignmentInput, ScopedAlignmentInput],
-  execution: EventExploreExecution,
+  execution: EventExploreExecution & { readonly capturedAtMs: number },
 ) {
   const guard = () => guardEventExploreExecution(execution);
   guard();
@@ -653,22 +669,39 @@ export function preparePrivateVisitAlignment(
     )
       invalid("query", "unsupported_private_visit_alignment");
   }
-  const budget = createTeamExploreFactStatementBudget();
-  const prepare = ({ subject, query }: ScopedAlignmentInput) => ({
-    subject,
-    query,
-    plan: planTeamVisitAggregates(subject.siteIds, query, budget, {
-      currentRawTeam: teamId,
-    }),
-  });
-  const prepared = [prepare(sides[0]), prepare(sides[1])] as const;
-  const readSides = new Set<0 | 1>();
-  return {
-    plannedFactStatements: prepared.reduce(
-      (n, side) => n + (side.plan?.shards.length ?? 0) * 2,
-      0,
-    ),
-    async read(index: 0 | 1, signal: AbortSignal) {
+  let state = scopedAlignmentRequests.get(execution);
+  if (!state) {
+    state = {
+      budget: createTeamExploreFactStatementBudget(),
+      admitted: new Map(),
+    };
+    scopedAlignmentRequests.set(execution, state);
+  }
+  const { budget, admitted } = state;
+  const pending = new Map<string, ScopedAlignmentRead>();
+  let plannedFactStatements = 0;
+  const stagingBudget: TeamExploreFactStatementBudget = {
+    get maxShards() {
+      return budget.maxShards - plannedFactStatements / 2;
+    },
+    reserve(statements) {
+      // The validated, unfiltered raw Views plan uses exactly two per shard.
+      plannedFactStatements += statements;
+    },
+  };
+  function prepare({ key, subject, query }: ScopedAlignmentInput) {
+    const existing = admitted.get(key) ?? pending.get(key);
+    if (existing) return existing;
+    const plan = planTeamVisitAggregates(
+      subject.siteIds,
+      query,
+      stagingBudget,
+      {
+        currentRawTeam: teamId,
+      },
+    );
+    let outcome: ReturnType<ScopedAlignmentRead> | undefined;
+    const read: ScopedAlignmentRead = (signal) => {
       const bounded = {
         ...execution,
         signal: execution.signal
@@ -677,11 +710,9 @@ export function preparePrivateVisitAlignment(
       };
       const check = () => guardEventExploreExecution(bounded);
       check();
-      if (readSides.has(index))
-        invalid("query", "private_visit_alignment_already_read");
-      readSides.add(index);
-      const { subject, query, plan } = prepared[index];
-      return presentVisitExplore(
+      // The scheduler deduplicates its subscriptions. Also make the physical
+      // permit single-use, even when a scheduler does not retain settlements.
+      return (outcome ??= presentVisitExplore(
         env,
         ["private-visit-alignment-v1", teamId],
         subject.siteIds,
@@ -706,7 +737,19 @@ export function preparePrivateVisitAlignment(
             });
           return rows;
         },
-      );
+      ));
+    };
+    pending.set(key, read);
+    return read;
+  }
+  const prepared = [prepare(sides[0]), prepare(sides[1])] as const;
+  budget.reserve(plannedFactStatements);
+  for (const [key, read] of pending) admitted.set(key, read);
+  return {
+    queriesAdmitted: pending.size,
+    plannedFactStatements,
+    read(index: 0 | 1, signal: AbortSignal) {
+      return prepared[index](signal);
     },
   };
 }

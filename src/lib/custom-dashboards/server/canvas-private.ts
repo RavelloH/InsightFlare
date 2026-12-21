@@ -17,7 +17,11 @@ import type {
 } from "@/lib/custom-dashboards/contract/resource-v2";
 import { compileInternalCanvasDemand } from "@/lib/custom-dashboards/query/canvas-card-schema";
 import { adaptExploreDatasets } from "@/lib/custom-dashboards/query/canvas-explore-dataset";
-import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
+import {
+  canonicalCanvasQueryKey,
+  type CanvasRequestScheduler,
+  createCanvasRequestScheduler,
+} from "@/lib/custom-dashboards/query/canvas-query-scheduler";
 import { isCategoryDimension } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
@@ -390,7 +394,18 @@ export async function readPrivateCanvasFusedVisitMetricDemandProof(
   );
 }
 
-const requestedCanvasAlignments = new WeakSet<Request>();
+const alignmentRequests = new WeakMap<
+  Request,
+  {
+    readonly env: Env;
+    readonly execution: {
+      readonly signal: AbortSignal;
+      readonly capturedAtMs: number;
+      readonly deadlineMs: number;
+    };
+    readonly scheduler: CanvasRequestScheduler;
+  }
+>();
 
 /** Internal staged read only. The caller must already have the authenticated
  * owner's stored V3 config, as for the other private Canvas proofs. Never
@@ -400,7 +415,7 @@ export async function readPrivateCanvasVisitAlignmentProof(
   env: Env,
   input: Omit<
     PrivateCanvasCardHostInput,
-    "card" | "config" | "allowScopedExplore" | "scheduler"
+    "card" | "config" | "allowScopedExplore"
   > & {
     readonly config: PrivateScopedDashboardConfig;
     readonly cardId: string;
@@ -418,20 +433,40 @@ export async function readPrivateCanvasVisitAlignmentProof(
     input.factBrush
   )
     return { ok: false, code: "scoped_alignment_unavailable" } as const;
-  if (requestedCanvasAlignments.has(request))
-    return { ok: false, code: "scoped_alignment_request_limit" } as const;
-  requestedCanvasAlignments.add(request);
+  let state = alignmentRequests.get(request);
+  if (!state) {
+    state = {
+      env,
+      execution: {
+        signal: request.signal,
+        capturedAtMs: input.nowMs ?? appNow(),
+        deadlineMs: Date.now() + EVENT_EXPLORE_DEADLINE_MS,
+      },
+      scheduler:
+        input.scheduler ??
+        createCanvasRequestScheduler({ retainSettled: true }),
+    };
+    alignmentRequests.set(request, state);
+  }
+  const { execution, scheduler } = state;
+  if (
+    env !== state.env ||
+    (input.scheduler && input.scheduler !== scheduler) ||
+    (input.nowMs !== undefined && input.nowMs !== execution.capturedAtMs)
+  )
+    return { ok: false, code: "scoped_alignment_unavailable" } as const;
   const config = parsed.data;
-  const host = privateCanvasCardHost(request, env, { ...input, config, card });
-  const execution = {
-    signal: request.signal,
-    capturedAtMs: host.nowMs,
-    deadlineMs: Date.now() + EVENT_EXPLORE_DEADLINE_MS,
-  };
+  const host = privateCanvasCardHost(request, env, {
+    ...input,
+    config,
+    card,
+    nowMs: execution.capturedAtMs,
+    scheduler,
+  });
   try {
+    guardEventExploreExecution(execution);
     const compiled = compilePrivateCanvasAlignmentWindow(config, card, host);
     if (!compiled.ok) return compiled;
-    guardEventExploreExecution(execution);
     const { plan } = compiled;
     const { fromMs, toMs, timeZone } = plan.window;
     const time = createQueryTime(fromMs, toMs, timeZone, host.nowMs);
@@ -458,8 +493,11 @@ export async function readPrivateCanvasVisitAlignmentProof(
       )
         return null;
       const definition = query.definition;
+      // Field aliases belong to the graph, not to the physical raw read.
+      const physicalId = "views";
       const scalar: VisitExploreQuery = {
         ...definition,
+        measures: [{ id: physicalId, operation: "metric", metric: "views" }],
         grain: "visit",
         context: teamQueryContext(
           teamId,
@@ -470,8 +508,17 @@ export async function readPrivateCanvasVisitAlignmentProof(
         filters: EMPTY_FILTER_DOCUMENT,
         time,
       };
+      const operation = [
+        "private-visit-alignment-v1",
+        "exact",
+        { ...definition, measures: scalar.measures },
+        time,
+      ] as const;
       return {
         id: query.id,
+        physicalId,
+        key: canonicalCanvasQueryKey([scoped.identity, operation]),
+        operation,
         subject: scoped.subject,
         identity: scoped.identity,
         query: scalar,
@@ -482,35 +529,49 @@ export async function readPrivateCanvasVisitAlignmentProof(
     if (!left || !right)
       return { ok: false, code: "capability-denied" } as const;
     const pair = preparePrivateVisitAlignment(env, [left, right], execution);
-    const scheduler = createCanvasRequestScheduler();
-    const read = (
+    async function read(
       leaf: NonNullable<Awaited<ReturnType<typeof resolve>>>,
       index: 0 | 1,
-    ) =>
-      scheduler.request(
+    ) {
+      const result = await scheduler.request(
         leaf.identity,
-        ["private-visit-alignment-v1", leaf.selection, time],
-        async (signal) => {
-          const result = await pair.read(index, signal);
-          const data = result.value;
-          if (
-            result.source !== "raw" ||
-            data.comparison ||
-            data.pagination.hasMore ||
-            data.pagination.nextCursor
-          )
-            throw new AnalyticsProviderDomainError({
-              kind: "data-unavailable",
-              retryable: false,
-            });
-          return adaptExploreDatasets(leaf.id, leaf.selection, data, {
-            source: "raw",
-            time,
-            approximateVisitors: false,
-          }).current;
-        },
+        leaf.operation,
+        async (signal) => pair.read(index, signal),
         execution.signal,
       );
+      const data = result.value;
+      const [column] = data.columns;
+      const [row] = data.rows;
+      const value = row?.measures[leaf.physicalId];
+      if (
+        result.source !== "raw" ||
+        data.comparison ||
+        data.pagination.hasMore ||
+        data.pagination.nextCursor ||
+        !column ||
+        !row ||
+        typeof value !== "number"
+      )
+        throw new AnalyticsProviderDomainError({
+          kind: "data-unavailable",
+          retryable: false,
+        });
+      const id = leaf.selection.measures[0]!.id;
+      return adaptExploreDatasets(
+        leaf.id,
+        leaf.selection,
+        {
+          ...data,
+          columns: [{ ...column, id }],
+          rows: [{ ...row, measures: { [id]: value } }],
+        },
+        {
+          source: "raw",
+          time,
+          approximateVisitors: false,
+        },
+      ).current;
+    }
     // Settle both request subscriptions before combining rows. Cancellation
     // guards stop additional fact statements; an in-flight D1 call may still
     // finish but cannot enter this result or reset the request budget.
@@ -558,7 +619,7 @@ export async function readPrivateCanvasVisitAlignmentProof(
       ok: true,
       window: plan.window,
       roots: plan.roots,
-      queriesExecuted: 2,
+      queriesAdmitted: pair.queriesAdmitted,
       plannedFactStatements: pair.plannedFactStatements,
       datasets: published,
     } as const;

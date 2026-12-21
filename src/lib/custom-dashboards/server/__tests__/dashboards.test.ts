@@ -33,6 +33,7 @@ import {
   privateScopedDashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { demoOverviewConfig } from "@/lib/custom-dashboards/demo/store";
+import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
 import {
   readPrivateCanvasFusedVisitMetricDemandProof,
@@ -2987,9 +2988,14 @@ describe("dashboard resource API", () => {
     });
     if (!chart || !chosen)
       throw new Error("Expected the existing authored Views shape");
+    type ExplicitScope = {
+      readonly type: "sites";
+      readonly siteIds: readonly string[];
+    };
     const configForSubset = (
-      source: typeof fresh | typeof subset,
+      source: ExplicitScope,
       rightField = "views",
+      leftSource: typeof team | ExplicitScope = team,
     ) =>
       privateScopedDashboardConfigSchema.parse({
         ...existing,
@@ -3002,7 +3008,7 @@ describe("dashboard resource API", () => {
           {
             ...chart,
             queries: [
-              chart.queries[0],
+              { ...chart.queries[0], source: leftSource },
               {
                 ...chosen.queries[0],
                 id: "chosen-views",
@@ -3069,6 +3075,12 @@ describe("dashboard resource API", () => {
     const read = (
       config = saved,
       request = new Request("https://app.test/dag-proof"),
+      overrides?: Partial<
+        Pick<
+          Parameters<typeof readPrivateCanvasVisitAlignmentProof>[2],
+          "cardId" | "timeRange" | "session" | "nowMs" | "scheduler"
+        >
+      >,
     ) =>
       readPrivateCanvasVisitAlignmentProof(request, actual, {
         config,
@@ -3077,13 +3089,14 @@ describe("dashboard resource API", () => {
         session: session("member"),
         timeRange,
         nowMs: to + 1,
+        ...overrides,
       });
     const request = new Request("https://app.test/dag-proof");
     const paired = await read(saved, request);
     if (!paired.ok) throw new Error(JSON.stringify(paired));
     expect(paired).toMatchObject({
       window: { fromMs: from, toMs: to, timeZone: "America/New_York" },
-      queriesExecuted: 2,
+      queriesAdmitted: 2,
       plannedFactStatements: 4,
       roots: [
         { datasetId: "aligned", fieldId: "team-views" },
@@ -3135,9 +3148,10 @@ describe("dashboard resource API", () => {
     expect(
       Math.max(...trace.bindings.map(({ length }) => length)),
     ).toBeLessThanOrEqual(100);
-    expect(await read(saved, request)).toEqual({
-      ok: false,
-      code: "scoped_alignment_request_limit",
+    expect(await read(saved, request)).toMatchObject({
+      ok: true,
+      queriesAdmitted: 0,
+      plannedFactStatements: 0,
     });
     expect(facts()).toHaveLength(4);
 
@@ -3225,7 +3239,7 @@ describe("dashboard resource API", () => {
       if (!calculated.ok) throw new Error(JSON.stringify(calculated));
       expect(calculated).toMatchObject({
         roots: [{ datasetId: "difference", fieldId: "views-difference" }],
-        queriesExecuted: 2,
+        queriesAdmitted: 2,
         plannedFactStatements: 4,
         window: { fromMs: from, toMs: to, timeZone: "America/New_York" },
       });
@@ -3257,6 +3271,270 @@ describe("dashboard resource API", () => {
       expect(terminal?.metadata).not.toHaveProperty("additivePartitionFields");
       expect(facts()).toHaveLength(4);
     }
+    // Two separately authored cards loaded from one authenticated dashboard.
+    // Their different graph-local aliases must not trigger duplicate SQL.
+    const second = differenceConfig(saved).cards.find(
+      ({ id }) => id === chart.id,
+    )!;
+    const twin = await load(
+      privateScopedDashboardConfigSchema.parse({
+        ...saved,
+        layout: {
+          ...saved.layout,
+          items: [
+            ...saved.layout.items,
+            { cardId: "difference-card", size: "fat" },
+          ],
+        },
+        cards: [
+          ...saved.cards,
+          {
+            ...second,
+            id: "difference-card",
+            queries: second.queries.map((query) =>
+              query.kind === "explore" && query.id === "chosen-views"
+                ? {
+                    ...query,
+                    id: "alternate-query",
+                    definition: {
+                      ...query.definition,
+                      measures: [
+                        {
+                          id: "alternate_field",
+                          operation: "metric",
+                          metric: "views",
+                        },
+                      ],
+                    },
+                  }
+                : query,
+            ),
+            transforms: second.transforms.map((node) =>
+              node.kind === "align"
+                ? {
+                    ...node,
+                    inputs: ["named-team", "alternate-query"],
+                    params: {
+                      ...node.params,
+                      rightFields: [
+                        { fieldId: "alternate_field", as: "subset-views" },
+                      ],
+                    },
+                  }
+                : node,
+            ),
+          },
+        ],
+      }),
+    );
+    trace.preparedSql.length = 0;
+    const onExecute = vi.fn();
+    const scheduler = createCanvasRequestScheduler({
+      retainSettled: true,
+      onExecute,
+    });
+    const shared = new Request("https://app.test/dag-proof");
+    const cards = await Promise.all([
+      read(twin, shared, { scheduler }),
+      read(twin, shared, { scheduler, cardId: "difference-card" }),
+    ]);
+    if (!cards[0].ok || !cards[1].ok) throw new Error(JSON.stringify(cards));
+    expect(
+      [cards[0].plannedFactStatements, cards[1].plannedFactStatements].sort(),
+    ).toEqual([0, 4]);
+    expect(
+      cards[1].datasets.find(({ id }) => id === "alternate-query"),
+    ).toMatchObject({
+      rows: [{ key: [], values: { alternate_field: datasetValue(5) } }],
+    });
+    expect(
+      cards[1].datasets.find(({ id }) => id === "difference"),
+    ).toMatchObject({
+      rows: [{ key: [], values: { "views-difference": datasetValue(4) } }],
+    });
+    expect(onExecute).toHaveBeenCalledTimes(2);
+    expect(facts()).toHaveLength(4);
+
+    // A different partition adds only its own two statements; a changed
+    // reporting zone re-plans both leaves even for identical epoch bounds.
+    const disjoint = await read(configForSubset(fresh), shared, { scheduler });
+    expect(disjoint).toMatchObject({ ok: true, plannedFactStatements: 2 });
+    expect(facts()).toHaveLength(6);
+    expect(
+      await read(twin, shared, {
+        scheduler,
+        timeRange: { ...timeRange, timeZone: "UTC" },
+      }),
+    ).toMatchObject({
+      ok: true,
+      plannedFactStatements: 4,
+      window: { timeZone: "UTC" },
+    });
+    expect(facts()).toHaveLength(10);
+
+    const filtered = privateScopedDashboardConfigSchema.parse({
+      ...saved,
+      cards: saved.cards.map((card) =>
+        card.id !== chart.id
+          ? card
+          : {
+              ...card,
+              queries: card.queries.map((query) =>
+                query.id !== "chosen-views"
+                  ? query
+                  : {
+                      ...query,
+                      context: {
+                        ...query.context,
+                        filterDsl: 'page.path eq "/different"',
+                      },
+                    },
+              ),
+            },
+      ),
+    });
+    expect(await read(filtered, shared, { scheduler })).toMatchObject({
+      ok: false,
+      issue: { code: "unsupported_shape" },
+    });
+    expect(
+      await read(twin, shared, { scheduler, session: session("outsider") }),
+    ).toEqual({
+      ok: false,
+      code: "capability-denied",
+    });
+    expect(await read(twin, shared, { scheduler, nowMs: to + 2 })).toEqual({
+      ok: false,
+      code: "scoped_alignment_unavailable",
+    });
+    expect(facts()).toHaveLength(10);
+
+    // One logical request can spend 24 real statements in total. Trying to
+    // spend four with two remaining must neither run nor strand those two.
+    trace.preparedSql.length = 0;
+    const budgeted = new Request("https://app.test/dag-proof");
+    const windowAt = (offset: number) => ({
+      ...timeRange,
+      from: new Date(from - offset * 60_000).toISOString(),
+    });
+    for (let i = 0; i < 5; i++)
+      expect(
+        await read(saved, budgeted, { timeRange: windowAt(i) }),
+      ).toMatchObject({
+        ok: true,
+        plannedFactStatements: 4,
+      });
+    expect(facts()).toHaveLength(20);
+    expect(await read(configForSubset(fresh), budgeted)).toMatchObject({
+      ok: true,
+      plannedFactStatements: 2,
+    });
+    expect(facts()).toHaveLength(22);
+    expect(await read(saved, budgeted, { timeRange: windowAt(5) })).toEqual({
+      ok: false,
+      code: "query-cost-exceeded",
+    });
+    expect(facts()).toHaveLength(22);
+    expect(
+      await read(configForSubset(fresh), budgeted, {
+        timeRange: windowAt(1),
+      }),
+    ).toMatchObject({ ok: true, plannedFactStatements: 2 });
+    expect(facts()).toHaveLength(24);
+    expect(await read(saved, budgeted)).toMatchObject({
+      ok: true,
+      plannedFactStatements: 0,
+    });
+    expect(facts()).toHaveLength(24);
+
+    // Reassign one site after admission but before SQLite checks the actual
+    // grant. Its stale partition must not be published as an authorized zero
+    // or invalidate a separately authorized, reusable sibling.
+    trace.preparedSql.length = 0;
+    const unavailable = new Request("https://app.test/dag-proof");
+    const moveSite = database.prepare(
+      "UPDATE sites SET team_id=? WHERE id='site-a4'",
+    );
+    const prepare = actual.DB.prepare.bind(actual.DB);
+    const fault = vi.spyOn(actual.DB, "prepare").mockImplementation((sql) => {
+      const statement = prepare(sql);
+      if (!factStatement.test(sql)) return statement;
+      const bind = statement.bind.bind(statement);
+      statement.bind = (...values: Parameters<typeof bind>) => {
+        if (values.includes("site-a4")) moveSite.run("team-b");
+        return bind(...values);
+      };
+      return statement;
+    });
+    try {
+      expect(
+        await read(configForSubset(fresh, "views", subset), unavailable),
+      ).toEqual({
+        ok: false,
+        code: "not-found",
+      });
+      expect(facts()).toHaveLength(3);
+      const alternate = {
+        type: "sites",
+        siteIds: ["site-a1", "site-a3"],
+      } as const;
+      expect(
+        await read(configForSubset(alternate, "views", subset), unavailable),
+      ).toMatchObject({
+        ok: true,
+        plannedFactStatements: 2,
+        datasets: expect.arrayContaining([
+          expect.objectContaining({
+            id: "aligned",
+            rows: [
+              {
+                key: [],
+                values: {
+                  "team-views": datasetValue(5),
+                  "subset-views": datasetValue(6),
+                },
+              },
+            ],
+          }),
+        ]),
+      });
+      expect(facts()).toHaveLength(5);
+    } finally {
+      fault.mockRestore();
+      moveSite.run("team-a");
+    }
+
+    trace.preparedSql.length = 0;
+    const abort = new AbortController();
+    const cancelled = new Request("https://app.test/dag-proof", {
+      signal: abort.signal,
+    });
+    const cancel = vi.spyOn(actual.DB, "prepare").mockImplementation((sql) => {
+      const statement = prepare(sql);
+      if (factStatement.test(sql)) abort.abort();
+      return statement;
+    });
+    try {
+      expect(await read(saved, cancelled)).toEqual({
+        ok: false,
+        code: "request-cancelled",
+      });
+      const cancelledDispatch = facts().length;
+      expect(cancelledDispatch).toBe(1);
+      expect(await read(configForSubset(fresh), cancelled)).toEqual({
+        ok: false,
+        code: "request-cancelled",
+      });
+      expect(facts()).toHaveLength(cancelledDispatch);
+    } finally {
+      cancel.mockRestore();
+    }
+    expect(await read(saved)).toMatchObject({
+      ok: true,
+      plannedFactStatements: 4,
+    });
+    expect(facts()).toHaveLength(5);
+
     trace.preparedSql.length = 0;
     await expect(
       read(differenceConfig(saved, "absent")),
