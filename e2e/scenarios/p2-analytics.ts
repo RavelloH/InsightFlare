@@ -3130,16 +3130,19 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           );
           await expect(edit).toBeEnabled();
           const projectResponse = (method: string, view: string) =>
-            page.waitForResponse((response) => {
-              const url = new URL(response.url());
-              return (
-                url.pathname === detailPath &&
-                url.searchParams.get("configVersion") === "3" &&
-                url.searchParams.get("cardId") === id &&
-                url.searchParams.get("view") === view &&
-                response.request().method() === method
-              );
-            });
+            page.waitForResponse(
+              (response) => {
+                const url = new URL(response.url());
+                return (
+                  url.pathname === detailPath &&
+                  url.searchParams.get("configVersion") === "3" &&
+                  url.searchParams.get("cardId") === id &&
+                  url.searchParams.get("view") === view &&
+                  response.request().method() === method
+                );
+              },
+              { timeout: 15_000 },
+            );
           const initial = projectResponse("POST", "visit-project-preview");
           await edit.click();
           const dialog = page.getByRole("dialog", {
@@ -3166,7 +3169,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           });
           await transformField.click();
           await page
-            .getByRole("option", { name: "Views", exact: true })
+            .getByRole("option", { name: "Views (views)", exact: true })
             .click({ timeout: 10_000 });
           await dialog
             .getByRole("textbox", { name: "Display name", exact: true })
@@ -3187,10 +3190,10 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           const projected = projectResponse("POST", "visit-project-preview");
           await page
             .getByRole("option", {
-              name: new RegExp(named + "$"),
-              exact: false,
+              name: "Choose fields · " + named,
+              exact: true,
             })
-            .click();
+            .click({ timeout: 10_000 });
           const real = await projected;
           expect(real.status()).toBe(200);
           const savedProject = (
