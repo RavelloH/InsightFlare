@@ -744,6 +744,186 @@ describe("dashboard resource API", () => {
     );
   });
 
+  it("plans both private scalar Visit header windows in one bounded fact budget", async () => {
+    const { database, env } = fixture();
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const traced = { ...env, DB: createSqliteD1Database(database, trace) };
+    const insertSite = database.prepare(
+      "INSERT INTO sites(id,team_id,name,domain) VALUES(?,'team-a',?,?)",
+    );
+    const identity = database.prepare(
+      "INSERT INTO site_identities(site_id) VALUES(?)",
+    );
+    const sites = Array.from({ length: 589 }, (_, i) => "site-a" + (i + 1));
+    database.exec("BEGIN");
+    for (const [index, site] of sites.entries()) {
+      if (index >= 2) insertSite.run(site, site, site + ".test");
+      identity.run(site);
+    }
+    identity.run("site-b1");
+    database.exec("COMMIT");
+
+    const id = "12345678-1234-4123-8123-123456789ad0";
+    const cardId = "read-only-card";
+    insertReadOnlyScopedDashboard(database, id, "member", "team-a", {
+      type: "team",
+      teamId: "team-a",
+    });
+    const membership = database.prepare(
+      "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='member'",
+    );
+    const authorize = (size: number) =>
+      membership.run(JSON.stringify(sites.slice(0, size)));
+    const now = Date.now();
+    const visit = database.prepare(
+      "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) SELECT site_pk,site_id,?1,?1,?1,?2,?3,?3,'complete','fixture.test' FROM site_identities WHERE site_id=?4",
+    );
+    for (const [site, key, path, offset] of [
+      ["site-a1", "current-a", "/current", -2500],
+      ["site-a99", "current-z", "/current", -4000],
+      ["site-a99", "reference-z", "/reference", -15000],
+      ["site-a99", "not-current", "/reference", -2000],
+      ["site-a2", "not-reference", "/current", -16000],
+      ["site-a100", "ungranted", "/current", -4000],
+      ["site-b1", "foreign", "/reference", -15000],
+    ] as const)
+      visit.run(key, path, now + offset, site);
+
+    function read(extra: Record<string, string> = {}) {
+      trace.preparedSql.length = 0;
+      trace.bindings.length = 0;
+      return call(traced, "member", "GET", {
+        id,
+        query:
+          "?" +
+          new URLSearchParams({
+            configVersion: "3",
+            view: "data",
+            cardId,
+            timeRange: JSON.stringify({
+              kind: "absolute",
+              from: new Date(now - 10000).toISOString(),
+              to: new Date(now).toISOString(),
+              timeZone: "UTC",
+            }),
+            reference: JSON.stringify({ mode: "previous" }),
+            ...extra,
+          }),
+      });
+    }
+    const factReads = () =>
+      trace.preparedSql.filter((sql) => factStatement.test(sql));
+    const scalar = (value: number) => ({
+      rows: [{ values: { views: { kind: "value", value } } }],
+    });
+
+    authorize(99);
+    const independent = await read({
+      filterDsl: 'page.path eq "/current"',
+      reference: JSON.stringify({
+        mode: "previous",
+        filterDsl: 'page.path eq "/reference"',
+      }),
+    });
+    expect(independent.status).toBe(200);
+    expect(independent.json.data).toMatchObject({
+      status: "ok",
+      queriesExecuted: 2,
+      queries: [{ current: scalar(2), reference: scalar(1) }],
+    });
+    expect(factReads()).toHaveLength(8);
+    expect(trace.bindings.every((binding) => binding.length <= 100)).toBe(true);
+
+    const same = await read({
+      filterDsl: 'page.path eq "/current"',
+      reference: JSON.stringify({
+        mode: "same",
+        filterDsl: 'page.path eq "/current"',
+      }),
+    });
+    expect(same.json.data).toMatchObject({
+      status: "ok",
+      queriesExecuted: 1,
+      queries: [{ current: scalar(2), reference: scalar(2) }],
+    });
+    expect(factReads()).toHaveLength(4);
+
+    const invalidScopeFilter = "sequence([EVENT,EVENT]) exists";
+    const badReference = await read({
+      filterDsl: 'page.path eq "/current"',
+      reference: JSON.stringify({
+        mode: "previous",
+        filterDsl: invalidScopeFilter,
+      }),
+    });
+    expect(badReference.json.data).toMatchObject({
+      status: "partial",
+      queries: [
+        {
+          status: "partial",
+          current: scalar(2),
+          referenceReason:
+            "Relation expressions require visitor or session scope.",
+        },
+      ],
+      referenceDatasets: [],
+    });
+    expect(factReads()).toHaveLength(4);
+    const badCurrent = await read({
+      filterDsl: invalidScopeFilter,
+      reference: JSON.stringify({
+        mode: "previous",
+        filterDsl: 'page.path eq "/reference"',
+      }),
+    });
+    expect(badCurrent.json.data).toMatchObject({
+      status: "unavailable",
+      queries: [
+        {
+          status: "error",
+          code: "Relation expressions require visitor or session scope.",
+          path: "scope",
+        },
+      ],
+      referenceDatasets: [],
+    });
+    expect(factReads()).toHaveLength(0);
+
+    authorize(588);
+    const boundary = await read();
+    expect(boundary.json.data).toMatchObject({
+      status: "ok",
+      queries: [{ current: scalar(4), reference: scalar(2) }],
+    });
+    expect(factReads()).toHaveLength(24);
+
+    authorize(589);
+    const expensive = await read();
+    expect(expensive.status).toBe(200);
+    expect(expensive.json.data).toMatchObject({
+      status: "unavailable",
+      queries: [{ status: "error", code: "query-cost-exceeded" }],
+      datasets: [],
+      referenceDatasets: [],
+    });
+    expect(factReads()).toHaveLength(0);
+
+    authorize(0);
+    const empty = await read();
+    expect(empty.json.data).toMatchObject({
+      status: "ok",
+      queries: [{ current: { rows: [] }, reference: { rows: [] } }],
+    });
+    expect(factReads()).toHaveLength(0);
+    database
+      .prepare(
+        "DELETE FROM team_members WHERE team_id='team-a' AND user_id='member'",
+      )
+      .run();
+    expect((await read()).status).toBe(404);
+    expect(factReads()).toHaveLength(0);
+  });
+
   it("saves only a private V3 source with revision and format CAS, then serves the authoritative data", async () => {
     const { database, env } = fixture();
     const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };

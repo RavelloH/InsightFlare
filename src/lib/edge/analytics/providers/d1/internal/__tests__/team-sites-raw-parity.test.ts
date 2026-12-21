@@ -12,6 +12,7 @@ import { createD1SiteQueryRuntime } from "@/lib/edge/analytics/composition/d1/cr
 import {
   createD1PrivateEventSiteRankingAdapter,
   createD1TeamQueryRuntime,
+  executeD1PrivateVisitPair,
 } from "@/lib/edge/analytics/composition/d1/create-team-runtime";
 import {
   createQueryTime,
@@ -2055,6 +2056,32 @@ describe("team Explore pooled physical fact budget (migrated SQLite)", () => {
       ),
     ).rejects.toMatchObject({ domainError: { kind: "query-cost-exceeded" } });
     expect(f.trace.preparedSql).toHaveLength(0);
+  });
+
+  it("does not pair independently valid private Visit requests with different membership or authority", async () => {
+    for (const [firstSize, secondSize, firstGrant, secondGrant] of [
+      [2, 3, "owner", "owner"],
+      [2, 2, "owner", "different-grant"],
+    ] as const) {
+      f.trace.preparedSql.length = 0;
+      const side = (index: 0 | 1) =>
+        visitInput(index ? secondSize : firstSize, {
+          time: index ? comparison.referenceTime : time,
+          comparison: undefined,
+          authorizationFingerprint: index ? secondGrant : firstGrant,
+        });
+      const results = await executeD1PrivateVisitPair(
+        { env: f.env },
+        (index, runtime) => runtime.execute("explore", side(index)),
+      );
+      expect(results).toEqual(
+        Array.from({ length: 2 }, () => ({
+          ok: false,
+          error: { kind: "capability-denied", capability: "explore" },
+        })),
+      );
+      expect(f.trace.preparedSql).toHaveLength(0);
+    }
   });
 
   it("uses all 24 reserved statements at the exact two-period boundary, then rejects empty over-budget ranges before any fact SQL", async () => {

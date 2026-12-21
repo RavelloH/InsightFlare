@@ -8,7 +8,10 @@ import {
   typedQueryProviderFor,
 } from "@/lib/edge/analytics/application/provider-registry";
 import type { QueryExecutionContext } from "@/lib/edge/analytics/application/service";
-import { createAnalyticsQueryRuntime } from "@/lib/edge/analytics/composition/query-runtime";
+import {
+  type AnalyticsQueryExecutor,
+  createAnalyticsQueryRuntime,
+} from "@/lib/edge/analytics/composition/query-runtime";
 import {
   type AnalyticsResult,
   EMPTY_FILTER_DOCUMENT,
@@ -25,7 +28,11 @@ import {
 } from "@/lib/edge/analytics/engine/semantic/subject";
 import { queryAuthorizedEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
 import { d1FilterSqlHistoryMiddleware } from "@/lib/edge/analytics/providers/d1/internal/filter-sql-history";
-import { queryAuthorizedVisitExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
+import {
+  createPrivateVisitComparisonPlan,
+  type PrivateVisitComparisonSide,
+  queryAuthorizedVisitExploreFromD1,
+} from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 import { readTeamBreakdown } from "@/lib/edge/analytics/providers/d1/operations/team-breakdown";
 import { readTeamOverview } from "@/lib/edge/analytics/providers/d1/operations/team-overview";
 import { readTeamSites } from "@/lib/edge/analytics/providers/d1/operations/team-sites";
@@ -49,6 +56,7 @@ export function createD1TeamProviderRegistry(options: D1TeamRuntimeBindings) {
 function buildD1TeamProviderRegistry(
   options: D1TeamRuntimeBindings,
   privateEventProjection?: "site-ranking",
+  privateVisitPairSide?: PrivateVisitComparisonSide,
 ) {
   const registry = new AnalyticsProviderRegistry()
     .register(
@@ -130,7 +138,13 @@ function buildD1TeamProviderRegistry(
             options.env,
             request,
             bounded,
+            privateVisitPairSide,
           );
+        if (privateVisitPairSide)
+          throw new AnalyticsProviderDomainError({
+            kind: "unsupported-operation",
+            operation: "explore",
+          });
         const result = await queryAuthorizedEventExploreFromD1(
           options.env,
           request,
@@ -189,6 +203,29 @@ function buildD1TeamProviderRegistry(
 
 export function createD1TeamQueryRuntime(options: D1TeamRuntimeBindings) {
   return createAnalyticsQueryRuntime(createD1TeamProviderRegistry(options));
+}
+
+/** A private caller runs each side's existing canonical validation with the
+ * same authority/deadline. Only the provider's exact reservations are shared. */
+export function executeD1PrivateVisitPair<T extends { readonly ok: boolean }>(
+  options: D1TeamRuntimeBindings,
+  run: (side: 0 | 1, executor: AnalyticsQueryExecutor) => Promise<T>,
+): Promise<[T, T]> {
+  const plan = createPrivateVisitComparisonPlan();
+  async function launch(side: 0 | 1) {
+    const runtime = createAnalyticsQueryRuntime(
+      buildD1TeamProviderRegistry(options, undefined, plan.prepare(side)),
+    );
+    let ok = false;
+    try {
+      const result = await run(side, runtime);
+      ok = result.ok;
+      return result;
+    } finally {
+      plan.finish(side, ok);
+    }
+  }
+  return Promise.all([launch(0), launch(1)]);
 }
 
 type PrivateEventSiteRankingQuery = Pick<

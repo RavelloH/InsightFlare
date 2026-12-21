@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { PrivateCanvasPreviewCard } from "@/lib/custom-dashboards/contract/config-v2";
 import { isCategoryDimension } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
+import { executeD1PrivateVisitPair } from "@/lib/edge/analytics/composition/d1/create-team-runtime";
 import {
   createEdgeSiteAnalyticsRuntime,
   createEdgeTeamAnalyticsRuntime,
@@ -239,6 +240,7 @@ export function readPrivateCanvasCardData(
             allowedSiteIds: siteIds,
           }),
           secrets: env,
+          executePair: (run) => executeD1PrivateVisitPair({ env }, run),
         };
       }, nowMs)
     : undefined;

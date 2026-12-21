@@ -5,6 +5,7 @@ import {
 } from "@/lib/api-v1/analytics/explore";
 import type { SiteExploreQueryDto } from "@/lib/api-v1/contract/dto/explore";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
+import { EVENT_EXPLORE_DEADLINE_MS } from "@/lib/edge/analytics/application/event-explore-policy";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
 import type {
   AnalyticsResult,
@@ -69,9 +70,27 @@ export type CanvasScopedVisitExploreSource = Exclude<
   { type: "site" }
 >;
 
+type ScopedVisitExploreResult = AnalyticsResult<ExploreResult>;
+type ScopedVisitPairResult = [
+  ScopedVisitExploreResult,
+  ScopedVisitExploreResult,
+];
+
 export interface AuthorizedCanvasScopedVisit extends AuthorizedCanvasExploreSite {
   readonly snapshot: SemanticSubjectDomain;
+  readonly executePair?: (
+    run: (
+      side: 0 | 1,
+      executor: AnalyticsQueryExecutor,
+    ) => Promise<ScopedVisitExploreResult>,
+  ) => Promise<ScopedVisitPairResult>;
 }
+
+export type CanvasExplorePage = {
+  readonly input: SiteExploreQueryDto;
+  readonly filters: FilterDocument;
+  readonly factBrush?: ExploreFactBrush;
+};
 
 export interface ResolvedCanvasScopedVisit {
   readonly identity: readonly unknown[];
@@ -80,7 +99,11 @@ export interface ResolvedCanvasScopedVisit {
     filters: FilterDocument,
     signal: AbortSignal,
     factBrush?: ExploreFactBrush,
-  ) => Promise<AnalyticsResult<ExploreResult>>;
+  ) => Promise<ScopedVisitExploreResult>;
+  readonly executePair?: (
+    sides: readonly [CanvasExplorePage, CanvasExplorePage],
+    signal: AbortSignal,
+  ) => Promise<ScopedVisitPairResult>;
 }
 
 /** Only the authenticated private host supplies this resolver. The resolved
@@ -118,21 +141,41 @@ export function canvasScopedVisitExploreResolver(
       snapshot,
       authority.identity,
     ];
+    const execute = (
+      page: CanvasExplorePage,
+      signal: AbortSignal,
+      runtime = executor,
+      deadlineMs?: number,
+    ) =>
+      executePrivateVisitSubjectExplore({
+        ...page,
+        snapshot,
+        context,
+        authorizationIdentity: identity,
+        signal,
+        nowMs,
+        executor: runtime,
+        secrets,
+        deadlineMs,
+      });
+    const executePair = authority.executePair;
     return {
       identity,
       execute: (input, filters, signal, factBrush) =>
-        executePrivateVisitSubjectExplore({
-          snapshot,
-          input,
-          context,
-          authorizationIdentity: identity,
-          filters,
-          signal,
-          factBrush,
-          nowMs,
-          executor,
-          secrets,
-        }),
+        execute({ input, filters, factBrush }, signal),
+      ...(executePair
+        ? {
+            executePair(
+              sides: readonly [CanvasExplorePage, CanvasExplorePage],
+              signal: AbortSignal,
+            ) {
+              const deadlineMs = Date.now() + EVENT_EXPLORE_DEADLINE_MS;
+              return executePair((index, runtime) =>
+                execute(sides[index], signal, runtime, deadlineMs),
+              );
+            },
+          }
+        : {}),
     };
   };
 }

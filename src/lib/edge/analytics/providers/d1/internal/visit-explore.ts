@@ -28,6 +28,7 @@ import {
   type ExploreRow,
   ExploreVisitParamsSchema,
   type SCOPED_VISIT_DISTINCT_METRICS,
+  scopedVisitDistinctSemanticType,
   type VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import type {
@@ -452,6 +453,7 @@ export async function queryAuthorizedVisitExploreFromD1(
   env: Env,
   input: VisitExploreQuery,
   execution: EventExploreExecution,
+  pairedSide?: PrivateVisitComparisonSide,
 ): Promise<TypedQueryProviderResult<ExploreResult>> {
   const guard = () => guardEventExploreExecution(execution);
   guard();
@@ -474,6 +476,9 @@ export async function queryAuthorizedVisitExploreFromD1(
     },
   };
   validateVisitExplore(checked);
+  const authority = checked.authorizationFingerprint;
+  if (pairedSide && (!authority || !isPrivatePairedVisitScalar(checked)))
+    invalid("comparison", "unsupported_private_visit_comparison");
   const unsupported = checked.measures.findIndex((m) =>
     m.operation === "metric"
       ? !supportedTeamVisitMetrics.has(m.metric)
@@ -492,6 +497,17 @@ export async function queryAuthorizedVisitExploreFromD1(
     guard,
     {
       prepare: (current, reference) => {
+        if (pairedSide && authority)
+          return pairedSide({
+            teamId: subject.teamId,
+            siteIds,
+            authority,
+            prepare: (budget) => {
+              guard();
+              const plan = planTeamVisitAggregates(siteIds, current, budget);
+              return (side) => readTeamVisitAggregates(env, side, plan, guard);
+            },
+          });
         const budget = createTeamExploreFactStatementBudget();
         const currentPlan = planTeamVisitAggregates(siteIds, current, budget);
         const referencePlan = reference
@@ -880,6 +896,103 @@ function validateVisitExplore(input: VisitExploreQuery): void {
 
 type VisitExploreReader = (side: VisitExploreQuery) => Promise<ExploreRow[]>;
 
+interface PreparePrivateVisitSide {
+  readonly teamId: string;
+  readonly siteIds: readonly string[];
+  readonly authority: string;
+  readonly prepare: (
+    budget: TeamExploreFactStatementBudget,
+  ) => VisitExploreReader;
+}
+
+export type PrivateVisitComparisonSide = (
+  prepare: PreparePrivateVisitSide,
+) => Promise<VisitExploreReader>;
+
+function comparisonSlot<T>() {
+  let resolve!: (value: T) => void;
+  const value = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { value, resolve };
+}
+
+/** Run independent existing validation for both filters before admitting
+ * their exact D1 plans. Reference facts still wait for successful current. */
+export function createPrivateVisitComparisonPlan() {
+  const slots = [
+    comparisonSlot<PreparePrivateVisitSide | null>(),
+    comparisonSlot<PreparePrivateVisitSide | null>(),
+  ] as const;
+  const currentSucceeded = comparisonSlot<boolean>();
+  type Planned = { reader: VisitExploreReader } | { error: unknown } | null;
+  const planned = Promise.all([slots[0].value, slots[1].value]).then(
+    ([current, reference]): readonly [Planned, Planned] => {
+      if (!current) return [null, null];
+      if (
+        reference &&
+        (reference.teamId !== current.teamId ||
+          reference.authority !== current.authority ||
+          reference.siteIds.length !== current.siteIds.length ||
+          reference.siteIds.some((id, i) => id !== current.siteIds[i]))
+      )
+        throw new AnalyticsProviderDomainError({
+          kind: "capability-denied",
+          capability: "explore",
+        });
+      const budget = createTeamExploreFactStatementBudget();
+      const reader = current.prepare(budget);
+      if (!reference) return [{ reader }, null];
+      try {
+        return [{ reader }, { reader: reference.prepare(budget) }];
+      } catch (error) {
+        // Only an independently invalid reference keeps a current result.
+        // Budget exhaustion/cancellation must fail shared admission.
+        if (
+          error instanceof AnalyticsProviderDomainError &&
+          error.domainError.kind === "invalid-input"
+        )
+          return [{ reader }, { error }];
+        throw error;
+      }
+    },
+  );
+  return {
+    prepare(index: 0 | 1): PrivateVisitComparisonSide {
+      return async (side) => {
+        slots[index].resolve(side);
+        const plan = (await planned)[index];
+        if (!plan || (index === 1 && !(await currentSucceeded.value)))
+          throw new AnalyticsProviderDomainError({ kind: "request-cancelled" });
+        if ("error" in plan) throw plan.error;
+        return plan.reader;
+      };
+    },
+    // Validation errors before provider entry must also release the barrier.
+    finish(index: 0 | 1, ok: boolean) {
+      slots[index].resolve(null);
+      if (index === 0) currentSucceeded.resolve(ok);
+    },
+  };
+}
+
+function isPrivatePairedVisitScalar(input: VisitExploreQuery): boolean {
+  const [measure] = input.measures;
+  return (
+    input.context.policy.audience === "private-dashboard" &&
+    input.measures.length === 1 &&
+    measure?.operation === "metric" &&
+    (measure.metric === "views" ||
+      scopedVisitDistinctSemanticType(measure.metric) !== null) &&
+    !input.dimensions?.length &&
+    !input.statistics?.length &&
+    !input.interval &&
+    !input.sort &&
+    !input.comparison &&
+    !input.page?.cursor
+  );
+}
+
 async function presentVisitExplore(
   env: Env,
   identity: readonly string[],
@@ -892,7 +1005,7 @@ async function presentVisitExplore(
         prepare: (
           current: VisitExploreQuery,
           reference?: VisitExploreQuery,
-        ) => VisitExploreReader;
+        ) => VisitExploreReader | Promise<VisitExploreReader>;
       },
 ): Promise<TypedQueryProviderResult<ExploreResult>> {
   const limit = input.page?.limit ?? 50;
@@ -959,7 +1072,8 @@ async function presentVisitExplore(
   const read =
     typeof reader === "function"
       ? reader
-      : reader.prepare(input, teamReference);
+      : await reader.prepare(input, teamReference);
+  guard();
   const columns = visitExploreColumns(input);
   const rows = orderExploreRows(await read(input), columns, input.sort);
   const start = cursor ? rows.findIndex((r) => r.key === cursor.key) + 1 : 0;

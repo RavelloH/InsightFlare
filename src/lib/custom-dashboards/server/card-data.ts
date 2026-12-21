@@ -93,7 +93,10 @@ import {
   isReportingTimeZone,
   normalizeReportingTimeZone,
 } from "@/lib/edge/analytics/contract/helpers";
-import type { ExploreResult } from "@/lib/edge/analytics/contract/operations/explore";
+import {
+  type ExploreResult,
+  scopedVisitDistinctSemanticType,
+} from "@/lib/edge/analytics/contract/operations/explore";
 import type { ExploreFactBrush } from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
 import type { FilterDocument } from "@/lib/filter-contract";
 import {
@@ -102,6 +105,7 @@ import {
 } from "@/lib/filter-contract";
 
 import type {
+  CanvasExplorePage,
   CanvasScopedVisitExploreSource,
   ResolvedCanvasScopedVisit,
 } from "./canvas-host";
@@ -1534,6 +1538,7 @@ type ResolvedCanvasRead = <T>(
   authority: readonly unknown[],
   operation: readonly unknown[],
   execute: (signal: AbortSignal) => Promise<T>,
+  reads?: 1 | 2,
 ) => Promise<T>;
 
 function comparisonMode(
@@ -1629,100 +1634,19 @@ function absoluteCanvasRange(window: TimeWindow) {
   };
 }
 
-async function exploreCanvasQuery(
+function prepareCanvasExplorePage(
   config: CanvasReadableConfig,
   query: Extract<CanvasReadableQuery, { kind: "explore" }>,
   global: TimeWindow,
   options: CanvasCardReadOptions,
-  run: CanvasExecute,
-  runResolved: ResolvedCanvasRead,
-  hasContinuationBudget: () => boolean,
-  resolvedScope?: ResolvedCanvasScopedVisit,
-  boundedHourlyVisit = false,
-): Promise<CanvasQueryRead> {
-  const source = query.source;
-  const siteId = source.type === "site" ? source.siteId : undefined;
-  const siteExecute = options.executeExplore;
-  const resolver = options.privateDashboard
-    ? options.resolveScopedVisitExplore
-    : undefined;
-  if (siteId === undefined ? !resolver : !siteExecute)
-    return {
-      queryId: query.id,
-      status: "error",
-      code: "explore_not_available",
-    };
-  const scoped =
-    source.type === "site"
-      ? undefined
-      : (resolvedScope ?? (await resolver!(source)));
-  if (siteId === undefined && !scoped)
-    return {
-      queryId: query.id,
-      status: "error",
-      code: "capability-denied",
-    };
-  const globalFilter = parseBindingFilter(config.defaults.filterDsl);
-  if (!globalFilter)
-    return { queryId: query.id, status: "error", code: "invalid_filter" };
-  const header = headerReference(query, options);
-  if (header) {
-    const currentWindow = bindingWindow(
-      global,
-      query.context.range,
-      options.nowMs,
-    );
-    const refWindow = requestedReferenceWindow(header, currentWindow);
-    const noHeader = { ...options, reference: undefined };
-    const queryWithoutReference = {
-      ...query,
-      context: {
-        ...query.context,
-        comparison: "off" as const,
-        range: undefined,
-      },
-    };
-    // As with native Explore comparison, both sides are bounded first-page
-    // reads. Alternate filters remain separate provider inputs and ACL checks.
-    const firstPage = () => false;
-    const current = await exploreCanvasQuery(
-      config,
-      queryWithoutReference,
-      currentWindow,
-      noHeader,
-      run,
-      runResolved,
-      firstPage,
-      scoped ?? undefined,
-    );
-    if (current.status === "error") return current;
-    if (!refWindow)
-      return {
-        ...current,
-        status: "partial",
-        referenceReason: "invalid_reference_range",
-      };
-    const ref = await exploreCanvasQuery(
-      referenceConfig(config, header),
-      queryWithoutReference,
-      refWindow,
-      { ...noHeader, factBrush: undefined },
-      run,
-      runResolved,
-      firstPage,
-      scoped ?? undefined,
-    );
-    return ref.status === "error"
-      ? { ...current, status: "partial", referenceReason: ref.code }
-      : {
-          ...current,
-          ...(ref.status === "partial" ? { status: "partial" as const } : {}),
-          reference: ref.current,
-          ...(current.continuationReason || ref.continuationReason
-            ? { continuationReason: "comparison_first_page" }
-            : {}),
-        };
-  }
+  globalFilter: FilterDocument,
+  strictHourly: boolean,
+):
+  | Extract<CanvasQueryRead, { status: "error" }>
+  | (CanvasExplorePage & {
+      readonly status: "ready";
+      readonly compare: boolean;
+    }) {
   const effective = effectiveBindingFilters(
     globalFilter,
     config.defaults.scopePreference,
@@ -1731,7 +1655,6 @@ async function exploreCanvasQuery(
   if (!effective.ok)
     return { queryId: query.id, status: "error", code: effective.reason };
   const window = bindingWindow(global, query.context.range, options.nowMs);
-  const strictHourly = scoped != null && boundedHourlyVisit;
   if (strictHourly) {
     if (
       effective.filters.root ||
@@ -1804,6 +1727,199 @@ async function exploreCanvasQuery(
     options.factBrush?.source === input.source
       ? options.factBrush
       : undefined;
+  return {
+    status: "ready",
+    input,
+    compare,
+    filters: effective.filters,
+    ...(factBrush ? { factBrush } : {}),
+  };
+}
+
+function privatePairedVisitScalar(
+  query: Extract<CanvasReadableQuery, { kind: "explore" }>,
+): boolean {
+  const { definition } = query;
+  if (definition.source !== "visit") return false;
+  const [measure] = definition.measures;
+  return (
+    definition.measures.length === 1 &&
+    measure?.operation === "metric" &&
+    (measure.metric === "views" ||
+      scopedVisitDistinctSemanticType(measure.metric) !== null) &&
+    !definition.dimensions.length &&
+    !definition.statistics?.length &&
+    !definition.interval &&
+    !definition.sort
+  );
+}
+
+async function exploreCanvasQuery(
+  config: CanvasReadableConfig,
+  query: Extract<CanvasReadableQuery, { kind: "explore" }>,
+  global: TimeWindow,
+  options: CanvasCardReadOptions,
+  run: CanvasExecute,
+  runResolved: ResolvedCanvasRead,
+  hasContinuationBudget: () => boolean,
+  resolvedScope?: ResolvedCanvasScopedVisit,
+  boundedHourlyVisit = false,
+  admittedFirstPage?: AnalyticsResult<ExploreResult>,
+): Promise<CanvasQueryRead> {
+  const source = query.source;
+  const siteId = source.type === "site" ? source.siteId : undefined;
+  const siteExecute = options.executeExplore;
+  const resolver = options.privateDashboard
+    ? options.resolveScopedVisitExplore
+    : undefined;
+  if (siteId === undefined ? !resolver : !siteExecute)
+    return {
+      queryId: query.id,
+      status: "error",
+      code: "explore_not_available",
+    };
+  const scoped =
+    source.type === "site"
+      ? undefined
+      : (resolvedScope ?? (await resolver!(source)));
+  if (siteId === undefined && !scoped)
+    return {
+      queryId: query.id,
+      status: "error",
+      code: "capability-denied",
+    };
+  const globalFilter = parseBindingFilter(config.defaults.filterDsl);
+  if (!globalFilter)
+    return { queryId: query.id, status: "error", code: "invalid_filter" };
+  const header = headerReference(query, options);
+  if (header) {
+    const currentWindow = bindingWindow(
+      global,
+      query.context.range,
+      options.nowMs,
+    );
+    const refWindow = requestedReferenceWindow(header, currentWindow);
+    const noHeader = { ...options, reference: undefined };
+    const queryWithoutReference = {
+      ...query,
+      context: {
+        ...query.context,
+        comparison: "off" as const,
+        range: undefined,
+      },
+    };
+    const refConfig = referenceConfig(config, header);
+    const refOptions = { ...noHeader, factBrush: undefined };
+    const firstPage = () => false;
+    let admitted:
+      | [AnalyticsResult<ExploreResult>, AnalyticsResult<ExploreResult>]
+      | undefined;
+    if (
+      refWindow &&
+      config.version === PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION &&
+      scoped &&
+      privatePairedVisitScalar(query)
+    ) {
+      const currentPlan = prepareCanvasExplorePage(
+        config,
+        queryWithoutReference,
+        currentWindow,
+        noHeader,
+        globalFilter,
+        false,
+      );
+      if (currentPlan.status === "error") return currentPlan;
+      const refFilter = parseBindingFilter(refConfig.defaults.filterDsl);
+      const referencePlan =
+        refFilter &&
+        prepareCanvasExplorePage(
+          refConfig,
+          queryWithoutReference,
+          refWindow,
+          refOptions,
+          refFilter,
+          false,
+        );
+      if (referencePlan && referencePlan.status === "ready") {
+        const { executePair } = scoped;
+        // Identical sides remain one first-page read via the existing cache.
+        if (
+          canonicalCanvasQueryKey(currentPlan) !==
+          canonicalCanvasQueryKey(referencePlan)
+        ) {
+          if (!executePair)
+            return {
+              queryId: query.id,
+              status: "error",
+              code: "explore_not_available",
+            };
+          admitted = await runResolved(
+            scoped.identity,
+            [
+              "private-scoped-visit-pair",
+              currentPlan,
+              referencePlan,
+              options.nowMs,
+            ],
+            (signal) => executePair([currentPlan, referencePlan], signal),
+            2,
+          );
+        }
+      }
+    }
+    const current = await exploreCanvasQuery(
+      config,
+      queryWithoutReference,
+      currentWindow,
+      noHeader,
+      run,
+      runResolved,
+      firstPage,
+      scoped ?? undefined,
+      false,
+      admitted?.[0],
+    );
+    if (current.status === "error") return current;
+    if (!refWindow)
+      return {
+        ...current,
+        status: "partial",
+        referenceReason: "invalid_reference_range",
+      };
+    const ref = await exploreCanvasQuery(
+      refConfig,
+      queryWithoutReference,
+      refWindow,
+      refOptions,
+      run,
+      runResolved,
+      firstPage,
+      scoped ?? undefined,
+      false,
+      admitted?.[1],
+    );
+    return ref.status === "error"
+      ? { ...current, status: "partial", referenceReason: ref.code }
+      : {
+          ...current,
+          ...(ref.status === "partial" ? { status: "partial" as const } : {}),
+          reference: ref.current,
+          ...(current.continuationReason || ref.continuationReason
+            ? { continuationReason: "comparison_first_page" }
+            : {}),
+        };
+  }
+  const strictHourly = scoped != null && boundedHourlyVisit;
+  const plan = prepareCanvasExplorePage(
+    config,
+    query,
+    global,
+    options,
+    globalFilter,
+    strictHourly,
+  );
+  if (plan.status === "error") return plan;
+  const { input, compare, filters, factBrush } = plan;
   const readPage = (
     pageInput: SiteExploreQueryDto,
   ): Promise<AnalyticsResult<ExploreResult>> => {
@@ -1813,12 +1929,11 @@ async function exploreCanvasQuery(
         [
           "private-scoped-visit-explore",
           pageInput,
-          effective.filters,
+          filters,
           options.nowMs,
           ...(factBrush ? [factBrush] : []),
         ],
-        (signal) =>
-          scoped.execute(pageInput, effective.filters, signal, factBrush),
+        (signal) => scoped.execute(pageInput, filters, signal, factBrush),
       );
     if (siteId === undefined || !siteExecute)
       throw new Error("capability-denied");
@@ -1827,14 +1942,13 @@ async function exploreCanvasQuery(
         kind: "explore",
         siteId,
         input: pageInput,
-        filters: effective.filters,
+        filters: filters,
         factBrush,
       },
-      (signal) =>
-        siteExecute(siteId, pageInput, effective.filters, signal, factBrush),
+      (signal) => siteExecute(siteId, pageInput, filters, signal, factBrush),
     );
   };
-  const result = await readPage(input);
+  const result = admittedFirstPage ?? (await readPage(input));
   options.signal?.throwIfAborted();
   if (!result.ok)
     return {
@@ -2148,18 +2262,21 @@ export async function readCanvasCardData(
   const global = canvasGlobalWindow(config, options);
   const scheduler = options.scheduler ?? createCanvasRequestScheduler();
   const cache = new Map<string, Promise<unknown>>();
+  let readsUsed = 0;
   const runResolved: ResolvedCanvasRead = async <T>(
     authority: readonly unknown[],
     operation: readonly unknown[],
     execute: (signal: AbortSignal) => Promise<T>,
+    reads: 1 | 2 = 1,
   ) => {
     options.signal?.throwIfAborted();
     if (!authority.length) throw new Error("capability-denied");
     const key = canonicalCanvasQueryKey([authority, operation]);
     const existing = cache.get(key);
     if (existing) return existing as Promise<T>;
-    if (cache.size >= DASHBOARD_CARD_QUERY_LIMIT)
+    if (readsUsed + reads > DASHBOARD_CARD_QUERY_LIMIT)
       throw new Error("query_too_expensive");
+    readsUsed += reads;
     const pending = scheduler.request(
       authority,
       operation,
@@ -2235,7 +2352,7 @@ export async function readCanvasCardData(
             run,
             runResolved,
             () =>
-              cache.size + (card.queries.length - queryIndex - 1) <
+              readsUsed + (card.queries.length - queryIndex - 1) <
               DASHBOARD_CARD_QUERY_LIMIT,
             undefined,
             boundedHourlyVisit,
@@ -2354,7 +2471,7 @@ export async function readCanvasCardData(
     datasets,
     referenceDatasets,
     transformIssues,
-    queriesExecuted: cache.size,
+    queriesExecuted: readsUsed,
     queryLimit: DASHBOARD_CARD_QUERY_LIMIT,
     status: !queries.length
       ? text
