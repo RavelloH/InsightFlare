@@ -374,47 +374,71 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await privateCanvasScenario({ baseURL, browser, page }, "dst");
   });
 
+  test.describe("Private hourly time-bar", () => {
+    test.use({
+      timezoneId: "America/New_York",
+      viewport: { width: 1500, height: 950 },
+    });
+    test("DAG A1 hourly bars: owner conversion, visible UTC offsets and real timestamp gaps", async ({
+      baseURL,
+      browser,
+      page,
+    }) => {
+      await privateCanvasScenario({ baseURL, browser, page }, "hourly-bars");
+    });
+  });
+
   async function privateCanvasScenario(
     {
       baseURL,
       browser,
       page,
     }: { baseURL: string | undefined; browser: Browser; page: Page },
-    scenario: "existing" | "views" | "visitors" | "ranking" | "dst",
+    scenario:
+      "existing" | "views" | "visitors" | "ranking" | "dst" | "hourly-bars",
   ) {
     test.setTimeout(180_000);
     const convert = scenario !== "existing";
     const visitors = scenario === "visitors";
     const ranking = scenario === "ranking";
     const dst = scenario === "dst";
-    const slug = dst
-      ? "a1-dst"
+    const hourlyBars = scenario === "hourly-bars";
+    const slug = hourlyBars
+      ? "a1-hourly-bars"
+      : dst
+        ? "a1-dst"
+        : ranking
+          ? "a1-ranking"
+          : visitors
+            ? "a1-visitors"
+            : convert
+              ? "a1-convert"
+              : "a1-canvas";
+    const dashboardId = hourlyBars
+      ? "34567890-1234-4234-8234-123456789ab6"
+      : dst
+        ? "34567890-1234-4234-8234-123456789ab7"
+        : ranking
+          ? "34567890-1234-4234-8234-123456789ab8"
+          : visitors
+            ? "34567890-1234-4234-8234-123456789ab9"
+            : convert
+              ? "34567890-1234-4234-8234-123456789abf"
+              : "34567890-1234-4234-8234-123456789abc";
+    const dashboardName = hourlyBars
+      ? "A1 bounded hourly bars"
       : ranking
-        ? "a1-ranking"
+        ? "A1 authorized ranking"
         : visitors
-          ? "a1-visitors"
-          : convert
-            ? "a1-convert"
-            : "a1-canvas";
-    const dashboardId = dst
-      ? "34567890-1234-4234-8234-123456789ab7"
+          ? "A1 identity metric"
+          : "A1 scoped visits";
+    const cardTitle = hourlyBars
+      ? "Visits by local hour"
       : ranking
-        ? "34567890-1234-4234-8234-123456789ab8"
+        ? "Views by site"
         : visitors
-          ? "34567890-1234-4234-8234-123456789ab9"
-          : convert
-            ? "34567890-1234-4234-8234-123456789abf"
-            : "34567890-1234-4234-8234-123456789abc";
-    const dashboardName = ranking
-      ? "A1 authorized ranking"
-      : visitors
-        ? "A1 identity metric"
-        : "A1 scoped visits";
-    const cardTitle = ranking
-      ? "Views by site"
-      : visitors
-        ? "Visitor summary"
-        : "A1 real visit count";
+          ? "Visitor summary"
+          : "A1 real visit count";
     const metricId = visitors ? "visitors" : "views";
     const cardId = "scoped-visit-count";
     const teamPath = "/en/app/" + slug + "-team";
@@ -474,12 +498,22 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const b = await createSite("B");
     const c = await createSite("C");
 
+    const foldStart = Date.parse("2026-11-01T05:00:00Z");
+    const secondFold = Date.parse("2026-11-01T06:00:00Z");
+    const foldEnd = Date.parse("2026-11-01T07:00:00Z");
+    const barAfterGap = Date.parse("2026-11-01T08:00:00Z");
+    const hourlyEnd = Date.parse("2026-11-01T09:00:00Z");
+    const halfHour = 30 * 60_000;
+
     // Seed only the initial dashboard and facts in this isolated Worker. All
     // conversions, subsequent edits, sign-ins and membership changes use product paths.
     const config = {
       version: convert ? 2 : 3,
       defaults: { range: { preset: "7d" } },
-      layout: { baseColumns: 6, items: [{ cardId, size: "cube" }] },
+      layout: {
+        baseColumns: 6,
+        items: [{ cardId, size: hourlyBars ? "fat" : "cube" }],
+      },
       cards: [
         {
           id: cardId,
@@ -493,21 +527,41 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
                 : { type: "sites", siteIds: [a.id, b.id] },
               context: {
                 filterMode: "inherit",
-                ...(ranking ? { comparison: "never" } : {}),
+                ...(ranking || hourlyBars ? { comparison: "never" } : {}),
+                ...(hourlyBars
+                  ? {
+                      range: {
+                        preset: "custom",
+                        from: foldStart,
+                        to: hourlyEnd,
+                      },
+                    }
+                  : {}),
               },
               definition: {
                 source: "visit",
-                ...(ranking
+                ...(hourlyBars
                   ? {
+                      interval: "hour",
                       dimensions: [
                         {
-                          id: "project",
-                          field: { kind: "visit", field: "site" },
+                          id: "at",
+                          field: { kind: "visit", field: "visitedAt" },
                         },
                       ],
-                      sort: { id: "views", direction: "desc" },
+                      sort: { id: "at", direction: "asc" },
                     }
-                  : {}),
+                  : ranking
+                    ? {
+                        dimensions: [
+                          {
+                            id: "project",
+                            field: { kind: "visit", field: "site" },
+                          },
+                        ],
+                        sort: { id: "views", direction: "desc" },
+                      }
+                    : {}),
                 measures: [
                   { id: metricId, operation: "metric", metric: metricId },
                 ],
@@ -515,26 +569,36 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             },
           ],
           transforms: [],
-          visualization: ranking
+          visualization: hourlyBars
             ? {
                 mode: "preset",
-                presetId: "table",
+                presetId: "time-bar",
                 presetVersion: 1,
                 bindings: {
-                  dimensions: [
-                    { datasetId: "visit-count", fieldId: "project" },
-                  ],
-                  measures: [{ datasetId: "visit-count", fieldId: "views" }],
+                  time: [{ datasetId: "visit-count", fieldId: "at" }],
+                  value: [{ datasetId: "visit-count", fieldId: "views" }],
                 },
               }
-            : {
-                mode: "preset",
-                presetId: "metric",
-                presetVersion: 1,
-                bindings: {
-                  value: [{ datasetId: "visit-count", fieldId: metricId }],
+            : ranking
+              ? {
+                  mode: "preset",
+                  presetId: "table",
+                  presetVersion: 1,
+                  bindings: {
+                    dimensions: [
+                      { datasetId: "visit-count", fieldId: "project" },
+                    ],
+                    measures: [{ datasetId: "visit-count", fieldId: "views" }],
+                  },
+                }
+              : {
+                  mode: "preset",
+                  presetId: "metric",
+                  presetVersion: 1,
+                  bindings: {
+                    value: [{ datasetId: "visit-count", fieldId: metricId }],
+                  },
                 },
-              },
         },
       ],
     };
@@ -572,10 +636,6 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       daysAgo: number,
       visitorId?: string,
     ) => visitAt(siteId, id, now - daysAgo * day, visitorId);
-    const foldStart = Date.parse("2026-11-01T05:00:00Z");
-    const secondFold = Date.parse("2026-11-01T06:00:00Z");
-    const foldEnd = Date.parse("2026-11-01T07:00:00Z");
-    const halfHour = 30 * 60_000;
     const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
       sql: [
         "INSERT OR IGNORE INTO site_identities(site_id) VALUES " +
@@ -606,14 +666,17 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
               visit(c.id, "rank-inaccessible-top", 3),
             ]
           : []),
-        ...(dst
+        ...(dst || hourlyBars
           ? [
               visitAt(a.id, "first-local-0130", foldStart + halfHour),
               visitAt(b.id, "second-local-0130", secondFold + halfHour),
               visitAt(a.id, "before", foldStart - 1),
-              visitAt(b.id, "exclusive-end", foldEnd),
+              visitAt(b.id, "exclusive-end", hourlyBars ? hourlyEnd : foldEnd),
               visitAt(c.id, "not-authorized", secondFold + halfHour),
             ]
+          : []),
+        ...(hourlyBars
+          ? [visitAt(b.id, "after-blank-hour", barAfterGap + halfHour)]
           : []),
         "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(" +
           [
@@ -655,7 +718,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         });
       };
       await setMemberSites(
-        convert && !ranking && !dst ? [a.id, b.id, c.id] : [a.id, b.id],
+        convert && !ranking && !dst && !hourlyBars
+          ? [a.id, b.id, c.id]
+          : [a.id, b.id],
       );
       await signIn(page, dashboardOwner, password);
       await page.goto(teamPath, { waitUntil: "domcontentloaded" });
@@ -851,6 +916,140 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
 
       const link = page.getByRole("link", { name: dashboardName, exact: true });
       const scopeHref = /[?&]configVersion=3(?:&|$)/;
+      if (hourlyBars) {
+        await expect(link).not.toHaveAttribute("href", scopeHref);
+        await link.click();
+        await page
+          .getByRole("button", {
+            name: "Switch to multi-site sources",
+            exact: true,
+          })
+          .click();
+        const picker = page.getByRole("dialog", {
+          name: "Switch to multi-site sources",
+        });
+        await picker
+          .getByRole("combobox", { name: "Source", exact: true })
+          .click();
+        await page
+          .getByRole("option", {
+            name: "Whole team (accessible sites)",
+            exact: true,
+          })
+          .click();
+        await picker
+          .getByRole("button", { name: "Review source", exact: true })
+          .click();
+        const saved = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            response.request().method() === "PATCH" &&
+            url.pathname === detailPath &&
+            url.searchParams.get("configVersion") === "3" &&
+            url.searchParams.get("view") === "convert-source"
+          );
+        });
+        const initial = waitForScoped("data-batch");
+        await picker
+          .getByRole("button", { name: "Confirm conversion", exact: true })
+          .click();
+        const converted = await saved;
+        expect(converted.status()).toBe(200);
+        expect(await converted.json()).toMatchObject({ revision: 2 });
+        await expect(page).toHaveURL(
+          (url) =>
+            url.pathname === dashboardPath &&
+            url.searchParams.get("configVersion") === "3",
+        );
+        const verifyHourlyBatch = async (
+          response: Awaited<ReturnType<typeof waitForScoped>>,
+          timestamps: readonly number[],
+        ) => {
+          expect(response.status()).toBe(200);
+          expect(await response.json()).toMatchObject({
+            cards: [
+              {
+                cardId,
+                data: {
+                  status: "ok",
+                  queriesExecuted: 1,
+                  referenceDatasets: [],
+                  datasets: [
+                    {
+                      metadata: {
+                        grain: "hour",
+                        precision: "exact",
+                        completeness: "complete",
+                        window: {
+                          fromMs: foldStart,
+                          toMs: hourlyEnd,
+                          timeZone: "America/New_York",
+                        },
+                      },
+                      rows: timestamps.map((value) => ({
+                        key: [{ kind: "value", value }],
+                        values: {
+                          at: { kind: "value", value },
+                          views: { kind: "value", value: 1 },
+                        },
+                      })),
+                    },
+                  ],
+                },
+              },
+            ],
+          });
+        };
+        const plot = page.locator(
+          "[data-private-scoped-canvas] [data-canvas-preset=time-bar][data-canvas-density]",
+        );
+        const bars = plot.locator(".recharts-bar-rectangle");
+        const all = [foldStart, secondFold, barAfterGap];
+        await verifyHourlyBatch(await initial, all);
+
+        const verifyVisible = async () => {
+          await expect(bars).toHaveCount(3);
+          const centers: number[] = [];
+          for (let i = 0; i < 3; i++) {
+            const bar = bars.nth(i);
+            await expect(bar).toBeVisible();
+            const box = await bar.boundingBox();
+            if (!box) throw new Error("Missing extent for actual hourly bar");
+            expect(box.width).toBeGreaterThan(2);
+            expect(box.height).toBeGreaterThan(2);
+            centers.push(box.x + box.width / 2);
+          }
+          const oneHour = centers[1]! - centers[0]!;
+          expect(oneHour).toBeGreaterThan(10);
+          // The unobserved 07:00Z hour has no mark and leaves a physical gap.
+          const twoHours = centers[2]! - centers[1]!;
+          expect(twoHours / oneHour).toBeGreaterThan(1.85);
+          expect(twoHours / oneHour).toBeLessThan(2.15);
+          const tooltip = plot.locator(".recharts-tooltip-wrapper");
+          await bars.nth(0).hover();
+          await expect(tooltip.getByText(/01:00.*GMT-4/)).toBeVisible();
+          await bars.nth(1).hover();
+          await expect(tooltip.getByText(/01:00.*GMT-5/)).toBeVisible();
+        };
+        await verifyVisible();
+        const reloaded = waitForScoped("data-batch");
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await verifyHourlyBatch(await reloaded, all);
+        await verifyVisible();
+
+        // This dashboard saved the team, not a frozen explicit list. With only
+        // site A visible it still has one observed hour, which must draw a bar.
+        await setMemberSites([a.id]);
+        const single = waitForScoped("data-batch");
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await verifyHourlyBatch(await single, [foldStart]);
+        await expect(bars).toHaveCount(1);
+        await expect(bars.first()).toBeVisible();
+        const one = await bars.first().boundingBox();
+        expect(one?.width).toBeGreaterThan(2);
+        expect(one?.height).toBeGreaterThan(2);
+        return;
+      }
       if (ranking) {
         const ids = [a.id, b.id].sort();
         await expect(link).not.toHaveAttribute("href", scopeHref);
