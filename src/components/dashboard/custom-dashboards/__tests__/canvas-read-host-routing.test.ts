@@ -1,28 +1,33 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   dashboardCanvasReadHost,
+  privateScopedCanvasSourcePreviewHost,
+  privateScopedCanvasVisitProjectHost,
   privateScopedDashboardCanvasReadHost,
 } from "@/components/dashboard/custom-dashboards/canvas-read-host";
+import type * as canvasApi from "@/lib/custom-dashboards/client/api";
 import {
   readCanvasCard,
   readPrivateScopedCanvasCardBatch,
 } from "@/lib/custom-dashboards/client/api";
 import { dashboardConfigV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
+import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 
-vi.mock("@/lib/custom-dashboards/client/api", () => ({
-  readCanvasCard: vi.fn(),
-  readPrivateScopedCanvasCardBatch: vi.fn(),
-  DashboardRequestError: class extends Error {
-    constructor(
-      readonly status: number,
-      readonly code: string,
-    ) {
-      super(code);
-    }
-  },
-}));
+vi.mock("@/lib/custom-dashboards/client/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof canvasApi>();
+  return {
+    ...actual,
+    readCanvasCard: vi.fn(),
+    readPrivateScopedCanvasCardBatch: vi.fn(),
+  };
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("Canvas read host ownership and cancellation", () => {
   it("batches scoped saved reads separately and never sends a scoped draft to V2", async () => {
@@ -108,5 +113,166 @@ describe("Canvas read host ownership and cancellation", () => {
       draft,
       transport,
     );
+  });
+
+  it("keeps temporary source and Project reads apart from each other and saved-card caches", () => {
+    const source = { type: "sites" as const, siteIds: ["first", "second"] };
+    const project = {
+      id: "named-views",
+      as: "observed-views",
+      label: "Observed views",
+    };
+    const sourceHost = privateScopedCanvasSourcePreviewHost(
+      "owner",
+      "team-a",
+      "board",
+      9,
+      "card",
+      source,
+    );
+    const bindProject = ({
+      viewer = "owner",
+      card = "card",
+      revision = 9,
+      draft = project,
+    }: {
+      viewer?: string;
+      card?: string;
+      revision?: number;
+      draft?: typeof project | null;
+    } = {}) =>
+      privateScopedCanvasVisitProjectHost(
+        viewer,
+        "team-a",
+        "board",
+        revision,
+        card,
+        draft,
+      );
+    const projectHost = bindProject();
+    expect(sourceHost.privateScoped).toBe(true);
+    expect(projectHost.privateScoped).toBe(true);
+    expect(sourceHost.cacheScope.slice(1)).toEqual(["owner", "board", 9]);
+    expect(projectHost.cacheScope.slice(1)).toEqual(["owner", "board", 9]);
+
+    const distinctScopes = [
+      sourceHost.cacheScope,
+      projectHost.cacheScope,
+      privateScopedCanvasSourcePreviewHost(
+        "owner",
+        "team-a",
+        "board",
+        9,
+        "card",
+        { type: "team", teamId: "team-a" },
+      ).cacheScope,
+      privateScopedCanvasSourcePreviewHost(
+        "owner",
+        "team-b",
+        "board",
+        9,
+        "card",
+        source,
+      ).cacheScope,
+      bindProject({ draft: null }).cacheScope,
+      bindProject({ card: "other-card" }).cacheScope,
+      bindProject({ revision: 10 }).cacheScope,
+      bindProject({ viewer: "other-owner" }).cacheScope,
+      privateScopedDashboardCanvasReadHost("owner", "team-a", "board", 9)
+        .cacheScope,
+      dashboardCanvasReadHost("owner", "board", 9).cacheScope,
+    ];
+    expect(
+      new Set(distinctScopes.map((scope) => JSON.stringify(scope))).size,
+    ).toBe(distinctScopes.length);
+  });
+
+  it("sends only the selected private preview with its caller signal and rejects wrong cards or V2 drafts before transport", async () => {
+    const cardId = "card/ +";
+    const source = { type: "team" as const, teamId: "team-a" };
+    const project = {
+      id: "named-views",
+      as: "observed-views",
+      label: "Observed views",
+    };
+    const sourceHost = privateScopedCanvasSourcePreviewHost(
+      "owner",
+      "team-a",
+      "board/a",
+      9,
+      cardId,
+      source,
+    );
+    const projectHost = privateScopedCanvasVisitProjectHost(
+      "owner",
+      "team-a",
+      "board/a",
+      9,
+      cardId,
+      project,
+    );
+    const signal = new AbortController().signal;
+    const transport = vi.fn<PrivateReadTransport>();
+    const selection = { interval: "hour" as const, comparison: "off" as const };
+    const data: CanvasCardRead = {
+      cardId,
+      status: "unavailable",
+      queriesExecuted: 0,
+      queryLimit: 8,
+      queries: [],
+      datasets: [],
+      referenceDatasets: [],
+      transformIssues: [],
+    };
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () => new Response(JSON.stringify({ data })));
+    vi.stubGlobal("fetch", fetchMock);
+    for (const host of [sourceHost, projectHost]) {
+      await expect(
+        host.read(cardId, selection, { signal, transport }),
+      ).resolves.toEqual(data);
+    }
+    const init = {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      headers: { "content-type": "application/json" },
+      signal,
+    };
+    expect(fetchMock.mock.calls).toEqual([
+      [
+        "/api/private/dashboards/board%2Fa?configVersion=3&view=source-preview&cardId=card%2F+%2B",
+        { ...init, body: JSON.stringify({ ...selection, source }) },
+      ],
+      [
+        "/api/private/dashboards/board%2Fa?configVersion=3&view=visit-project-preview&cardId=card%2F+%2B",
+        {
+          ...init,
+          body: JSON.stringify({ ...selection, expectedRevision: 9, project }),
+        },
+      ],
+    ]);
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(signal);
+    expect(fetchMock.mock.calls[1]?.[1]?.signal).toBe(signal);
+
+    const draft = dashboardConfigV2Schema.parse({
+      version: 2,
+      defaults: {},
+      cards: [],
+      layout: { baseColumns: 6, items: [] },
+    });
+    for (const host of [sourceHost, projectHost]) {
+      await expect(
+        host.read("other-card", selection, { signal, transport }),
+      ).rejects.toMatchObject({ status: 422, code: "invalid_dashboard" });
+      await expect(
+        host.read(cardId, selection, { signal, transport, draft }),
+      ).rejects.toMatchObject({ status: 422, code: "invalid_dashboard" });
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(transport).not.toHaveBeenCalled();
+    expect(readCanvasCard).not.toHaveBeenCalled();
+    expect(readPrivateScopedCanvasCardBatch).not.toHaveBeenCalled();
   });
 });
