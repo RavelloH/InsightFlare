@@ -14,7 +14,10 @@ import {
   type DataSource,
   type VisualizationType,
 } from "@/lib/custom-dashboards/contract/config";
-import { migrateDashboardConfigV1 } from "@/lib/custom-dashboards/contract/config-v2";
+import {
+  migrateDashboardConfigV1,
+  privateCanvasPreviewCardSchema,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import { getMessages } from "@/lib/i18n/messages";
 
 const messages = getMessages("zh");
@@ -87,6 +90,50 @@ function converted(...args: Parameters<typeof v1Dashboard>) {
 }
 
 describe("Canvas default titles", () => {
+  it.each([
+    ["visitors", "Sum of unique visitors per site"],
+    ["sessions", "Sum of distinct sessions per site"],
+  ] as const)(
+    "identifies scoped %s even with a custom title",
+    (metric, label) => {
+      const card = privateCanvasPreviewCardSchema.parse({
+        id: "identity-count",
+        title: "Traffic",
+        queries: [
+          {
+            id: "visits",
+            kind: "explore",
+            source: { type: "sites", siteIds: ["a", "b"] },
+            context: { filterMode: "inherit" },
+            definition: {
+              source: "visit",
+              measures: [{ id: "count", operation: "metric", metric }],
+            },
+          },
+        ],
+        transforms: [],
+        visualization: {
+          mode: "preset",
+          presetId: "metric",
+          presetVersion: 1,
+          bindings: { value: [{ datasetId: "visits", fieldId: "count" }] },
+        },
+      });
+      expect(canvasDefaultTitle(card, getMessages("en"))).toBe(
+        label + " · Traffic",
+      );
+      expect(canvasDefaultTitle(card, messages)).toContain(
+        metric === "visitors" ? "各站独立访客数之和" : "各站独立会话数之和",
+      );
+      const picked = card.queries[0]!;
+      const single = privateCanvasPreviewCardSchema.parse({
+        ...card,
+        queries: [{ ...picked, source: { type: "site", siteId: "a" } }],
+      });
+      expect(canvasDefaultTitle(single, getMessages("en"))).toBe("Traffic");
+    },
+  );
+
   it.each([
     ["metric", "value", undefined, definitions["traffic.views"]],
     ["time-series", "series", undefined, definitions["traffic.views"]],

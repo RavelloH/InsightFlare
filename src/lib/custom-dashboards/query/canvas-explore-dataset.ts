@@ -9,10 +9,11 @@ import {
 } from "@/lib/analytics/dataset";
 import type { SiteExploreQueryDto } from "@/lib/api-v1/contract/dto/explore";
 import type { QueryResultMeta, QueryTime } from "@/lib/edge/analytics/contract";
-import type {
-  ExploreColumn,
-  ExploreResult,
-  ExploreRow,
+import {
+  type ExploreColumn,
+  type ExploreResult,
+  type ExploreRow,
+  scopedVisitDistinctSemanticType,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import type { ExploreStatisticValue } from "@/lib/edge/analytics/contract/operations/explore-statistics";
 
@@ -39,9 +40,14 @@ export class CanvasDatasetError extends Error {
 function adaptColumn(
   column: ExploreColumn,
   input: Pick<SiteExploreQueryDto, "measures">,
+  siteLocalDistinct: boolean,
 ): DatasetColumn {
   const declared = input.measures.find((measure) => measure.id === column.id);
   const metric = declared?.operation === "metric" ? declared.metric : null;
+  const scopedIdentity =
+    siteLocalDistinct && metric
+      ? scopedVisitDistinctSemanticType(metric)
+      : null;
   const field = column.field;
   const time = column.unit === "epoch-ms";
   const geographic =
@@ -75,7 +81,9 @@ function adaptColumn(
           : "non-additive",
     semanticType: time
       ? "time-bucket"
-      : (geographic ?? (column.unit === "ms" ? "duration" : column.unit)),
+      : (scopedIdentity ??
+        geographic ??
+        (column.unit === "ms" ? "duration" : column.unit)),
     ...(column.role === "dimension" && field
       ? {
           dimensionIdentity: JSON.stringify(
@@ -291,9 +299,12 @@ function provenAdditiveTotals(
 export function canvasExploreColumns(
   input: Pick<SiteExploreQueryDto, "measures" | "statistics">,
   declared: readonly ExploreColumn[],
+  siteLocalDistinct = false,
 ): { readonly base: DatasetColumn[]; readonly all: DatasetColumn[] } {
   const distribution = assertCanvasExploreGrain(input);
-  const base = declared.map((column) => adaptColumn(column, input));
+  const base = declared.map((column) =>
+    adaptColumn(column, input, siteLocalDistinct),
+  );
   const all =
     distribution && structured(distribution.operation)
       ? [
@@ -314,6 +325,7 @@ export function adaptExploreDatasets(
   input: SiteExploreQueryDto,
   result: ExploreResult,
   meta: QueryResultMeta,
+  siteLocalDistinct = false,
 ): { current: DatasetTable; reference?: DatasetTable } {
   if (input.source !== result.source)
     throw new CanvasDatasetError("invalid-explore-result", "result.source");
@@ -321,6 +333,7 @@ export function adaptExploreDatasets(
   const { base: baseColumns, all: columns } = canvasExploreColumns(
     input,
     result.columns,
+    siteLocalDistinct && input.source === "visit",
   );
   function table(
     rows: readonly ExploreRow[],

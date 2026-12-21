@@ -4186,6 +4186,8 @@ customDashboards:
       convertSourceWarning: "現在の非公開ダッシュボードを変換します。変換後はソースを変更できますが、標準エディターでの編集、共有、元の形式への復元はできません。"
       confirmConversion: "変換を確定"
       reviewSource: "ソースを確認"
+      siteLocalDistinctVisitors: "サイトごとのユニーク訪問者数の合計"
+      siteLocalDistinctSessions: "サイトごとのユニークセッション数の合計"
       saveSource: "ソースを保存"
       keepScopedSource: "保存するには、チームまたは複数のサイトを使うカードを少なくとも1枚残してください。"
       restoreSavedSource: "保存済みのソースに戻す"

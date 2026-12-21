@@ -4170,6 +4170,8 @@ customDashboards:
       convertSourceWarning: "转换会更新当前私有仪表盘。之后可更换数据来源，但不能使用标准编辑器、共享或在此转回原格式。"
       confirmConversion: "确认转换"
       reviewSource: "核对来源"
+      siteLocalDistinctVisitors: "各站独立访客数之和"
+      siteLocalDistinctSessions: "各站独立会话数之和"
       saveSource: "保存来源"
       keepScopedSource: "保存前至少要有一张卡片使用团队或多个站点作为来源。"
       restoreSavedSource: "恢复已保存的来源"

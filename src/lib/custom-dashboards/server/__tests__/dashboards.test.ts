@@ -1182,6 +1182,241 @@ describe("dashboard resource API", () => {
     }
   });
 
+  it.each([
+    ["sessions", "site-local-distinct-session-count-sum", 4],
+    ["visitors", "site-local-distinct-visitor-count-sum", 3],
+  ] as const)(
+    "reads exact private %s across disjoint site identities, not across time",
+    async (metric, semanticType, teamValue) => {
+      const { database, env } = fixture();
+      const addSite = database.prepare(
+        "INSERT INTO sites(id,team_id,name,domain) VALUES (?,'team-a','Same name',?)",
+      );
+      for (let i = 3; i <= 100; i++)
+        addSite.run("site-a" + i, "p" + i + ".test");
+      database.exec(
+        "INSERT INTO site_identities(site_id) SELECT id FROM sites",
+      );
+      const put = database.prepare(
+        "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) SELECT site_pk,site_id,?,?,?,'/count',?,?,'complete','fixture.test' FROM site_identities WHERE site_id=?",
+      );
+      const now = Date.now();
+      for (const [site, id, when, sessionId, visitorId] of [
+        ["site-a1", "a-early", -8000, "s", "v"],
+        ["site-a1", "a-late", -2000, "s", "v"],
+        ["site-a2", "b-now", -4000, "s", "v"],
+        ["site-a99", "last-now", -3000, "s", "v"],
+        ["site-a99", "last-second-session", -2000, "s2", "v"],
+        ["site-a3", "blank", -5000, " ", " "],
+        ["site-a2", "b-reference", -15000, "s", "v"],
+        ["site-a1", "a-end-is-exclusive", 0, "skip", "skip"],
+        ["site-b1", "outside", -4000, "s", "v"],
+      ] as const) {
+        expect(
+          put.run(id, sessionId, visitorId, now + when, now + when, site)
+            .changes,
+        ).toBe(1);
+      }
+      const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+      const traced = { ...env, DB: createSqliteD1Database(database, trace) };
+      const cardId = "identity";
+      const initial = persistedScopedConfig(
+        { type: "team", teamId: "team-a" },
+        [cardId],
+      );
+      const [initialCard] = initial.cards;
+      const [initialQuery] = initialCard!.queries;
+      const definition = {
+        source: "visit",
+        measures: [{ id: "views", operation: "metric", metric }],
+      };
+      const v2 = {
+        ...initial,
+        version: 2,
+        cards: [
+          {
+            ...initialCard,
+            queries: [
+              {
+                ...initialQuery,
+                source: { type: "site", siteId: "site-a1" },
+                definition,
+              },
+            ],
+          },
+        ],
+      };
+      const storedId = "12345678-1234-4123-8123-123456789ae4";
+      const addDashboard = database.prepare(
+        "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES (?,'member','team-a','private','Identity',?,?,1)",
+      );
+      addDashboard.run(storedId, JSON.stringify(v2), 2);
+      expect(
+        (
+          await call(traced, "member", "PATCH", {
+            id: storedId,
+            query: "?configVersion=3&view=convert-source&cardId=" + cardId,
+            body: {
+              expectedRevision: 1,
+              source: { type: "team", teamId: "team-a" },
+            },
+          })
+        ).status,
+      ).toBe(200);
+
+      const updateTime = (from: number, to: number) => ({
+        kind: "absolute",
+        from: new Date(now + from).toISOString(),
+        to: new Date(now + to).toISOString(),
+        timeZone: "UTC",
+      });
+      const read = (from: number, to: number, compare = false) =>
+        call(traced, "member", "GET", {
+          id: storedId,
+          query:
+            "?" +
+            new URLSearchParams({
+              configVersion: "3",
+              view: "data",
+              cardId,
+              timeRange: JSON.stringify(updateTime(from, to)),
+              ...(compare
+                ? { reference: JSON.stringify({ mode: "previous" }) }
+                : {}),
+            }),
+        });
+      const dataset = (value: number, scoped = true) =>
+        expect.objectContaining({
+          rows: [{ key: [], values: { views: { kind: "value", value } } }],
+          columns: [
+            expect.objectContaining({
+              id: "views",
+              aggregation: metric,
+              unit: null,
+              additivity: "non-additive",
+              semanticType: scoped ? semanticType : null,
+            }),
+          ],
+          metadata: expect.objectContaining({
+            precision: "exact",
+            totalBasis: "scalar",
+            grain: "visit",
+          }),
+        });
+      trace.preparedSql.length = 0;
+      const empty = await read(-10000, 0);
+      expect(empty.json.data.datasets).toEqual([
+        expect.objectContaining({ rows: [] }),
+      ]);
+      expect(trace.preparedSql.some((sql) => factStatement.test(sql))).toBe(
+        false,
+      );
+      database
+        .prepare(
+          "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='member'",
+        )
+        .run(
+          JSON.stringify(
+            Array.from({ length: 100 }, (_, i) => "site-a" + (i + 1)),
+          ),
+        );
+      trace.preparedSql.length = 0;
+      const whole = await read(-10000, 0, true);
+      expect(whole.status).toBe(200);
+      expect(whole.json.data).toMatchObject({
+        status: "ok",
+        datasets: [dataset(teamValue)],
+        referenceDatasets: [dataset(1)],
+      });
+      for (const d of [
+        ...whole.json.data.datasets,
+        ...whole.json.data.referenceDatasets,
+      ])
+        expect(d.metadata).not.toHaveProperty("additivePartitionFields");
+      // 100 sites cross the binding limit in each window; there are exactly
+      // four set-based fact statements per side, not a statement per site.
+      expect(
+        trace.preparedSql.filter((sql) => factStatement.test(sql)),
+      ).toHaveLength(8);
+      expect(trace.bindings.every((values) => values.length <= 100)).toBe(true);
+      expect((await read(-10000, -5000)).json.data.datasets).toEqual([
+        dataset(1),
+      ]);
+      expect((await read(-5000, 0)).json.data.datasets).toEqual([
+        dataset(teamValue),
+      ]);
+
+      const change = (source: DataSource, expectedRevision: number) =>
+        call(traced, "member", "PATCH", {
+          id: storedId,
+          query: "?configVersion=3&view=source&cardId=" + cardId,
+          body: { expectedRevision, source },
+        });
+      const explicit = Array.from(
+        { length: 49 },
+        (_, i) => "site-a" + (i + 1),
+      ).concat("site-a99");
+      expect(
+        (await change({ type: "sites", siteIds: explicit }, 2)).status,
+      ).toBe(200);
+      trace.preparedSql.length = 0;
+      expect((await read(-10000, 0)).json.data.datasets).toEqual([
+        dataset(teamValue),
+      ]);
+      expect(
+        trace.preparedSql.filter((sql) => factStatement.test(sql)),
+      ).toHaveLength(2);
+      expect(
+        (await change({ type: "sites", siteIds: ["site-a1", "site-a2"] }, 3))
+          .status,
+      ).toBe(200);
+      expect((await read(-10000, 0)).json.data.datasets).toEqual([dataset(2)]);
+      expect((await read(-30000, -20000)).json.data.datasets).toEqual([
+        dataset(0),
+      ]);
+      expect(
+        (await change({ type: "site", siteId: "site-a1" }, 4)).status,
+      ).toBe(400);
+      const singleSite = await call(traced, "member", "POST", {
+        id: storedId,
+        query: "?configVersion=3&view=source-preview&cardId=" + cardId,
+        body: {
+          source: { type: "site", siteId: "site-a1" },
+          timeRange: updateTime(-10000, 0),
+        },
+      });
+      expect(singleSite.json.data.datasets).toEqual([dataset(1, false)]);
+      const invalid = {
+        ...v2,
+        version: 3,
+        cards: [
+          {
+            ...v2.cards[0],
+            queries: [
+              {
+                ...v2.cards[0]!.queries[0],
+                source: { type: "team", teamId: "team-a" },
+                definition: {
+                  ...definition,
+                  interval: "day",
+                  dimensions: [
+                    {
+                      id: "daily",
+                      field: { kind: "visit", field: "visitedAt" },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      };
+      expect(
+        privateScopedDashboardConfigSchema.safeParse(invalid).success,
+      ).toBe(false);
+    },
+  );
+
   it("does not route a private scoped source selector into a portable dashboard write", async () => {
     const { database, env } = fixture();
     const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };

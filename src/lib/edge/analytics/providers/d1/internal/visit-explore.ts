@@ -27,6 +27,7 @@ import {
   type ExploreResult,
   type ExploreRow,
   ExploreVisitParamsSchema,
+  type SCOPED_VISIT_DISTINCT_METRICS,
   type VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import type {
@@ -404,7 +405,11 @@ const TEAM_VISIT_ATOM_SQL = {
     "count(DISTINCT CASE WHEN trim(coalesce(f.visitor_id,''))<>'' THEN json_array(f.site_pk,f.visitor_id) END)",
   totalDurationMs: "TOTAL(f.explore_duration)",
   durationViews: "count(f.explore_duration)",
-} as const;
+} as const satisfies Record<
+  keyof typeof SCOPED_VISIT_DISTINCT_METRICS,
+  string
+> &
+  Record<string, string>;
 
 type TeamVisitAtom = keyof typeof TEAM_VISIT_ATOM_SQL;
 type TeamVisitAtoms = {

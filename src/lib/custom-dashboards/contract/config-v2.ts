@@ -12,6 +12,7 @@ import { METRIC_THRESHOLDS } from "@/lib/dashboard/web-vitals-thresholds";
 import {
   ExploreEventParamsSchema,
   ExploreVisitParamsSchema,
+  scopedVisitDistinctSemanticType,
 } from "@/lib/edge/analytics/contract/operations/explore";
 
 import {
@@ -154,15 +155,28 @@ const privateScopedVisitExploreQuery = z.strictObject({
   source: z.discriminatedUnion("type", [teamSource, siteSetSource]),
   definition: visitExploreDefinition.superRefine((value, ctx) => {
     validateExploreDefinition(value, ctx);
-    // The scoped provider only merges additive Visit counts across sites.
-    for (const [index, measure] of value.measures.entries())
-      if (measure.operation !== "metric" || measure.metric !== "views")
-        ctx.addIssue({
-          code: "custom",
-          path: ["measures", index],
-          message:
-            "Cross-project Visit previews support only the views metric.",
-        });
+    // Expand only to exact, direct identity scalars. Existing Visit views
+    // retain their prior group/time shapes; identity counts are not sums
+    // across rows, time buckets or arbitrary partitions.
+    for (const [index, measure] of value.measures.entries()) {
+      if (measure.operation === "metric" && measure.metric === "views")
+        continue;
+      if (
+        measure.operation === "metric" &&
+        scopedVisitDistinctSemanticType(measure.metric) &&
+        value.measures.length === 1 &&
+        !value.dimensions.length &&
+        !value.interval &&
+        !value.sort
+      )
+        continue;
+      ctx.addIssue({
+        code: "custom",
+        path: ["measures", index],
+        message:
+          "Scoped Visit supports views or a single site-local distinct sessions or visitors metric.",
+      });
+    }
     if (value.statistics?.length)
       ctx.addIssue({
         code: "custom",
@@ -280,7 +294,30 @@ export const privateCanvasPreviewCardSchema = z
       .array(privateCanvasQuerySchema)
       .max(CANVAS_CONFIG_LIMITS.queriesPerCard),
   })
-  .superRefine(validateCanvasCardGraph);
+  .superRefine((card, ctx) => {
+    validateCanvasCardGraph(card, ctx);
+    for (const query of card.queries) {
+      if (
+        query.kind !== "explore" ||
+        query.definition.source !== "visit" ||
+        query.source.type === "site"
+      )
+        continue;
+      const [measure] = query.definition.measures;
+      if (
+        measure?.operation === "metric" &&
+        scopedVisitDistinctSemanticType(measure.metric) &&
+        !hasDirectScalarBinding(card, query.id, measure.id)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["visualization"],
+          message:
+            "Scoped site-local distinct metrics require a direct scalar card.",
+        });
+      }
+    }
+  });
 
 export type PrivateCanvasPreviewCard = z.output<
   typeof privateCanvasPreviewCardSchema
@@ -417,6 +454,28 @@ export function keepsPrivateScopedCanvasSource(
   );
 }
 
+function hasDirectScalarBinding(
+  card: {
+    readonly queries: readonly unknown[];
+    readonly transforms: readonly unknown[];
+    readonly visualization: z.output<typeof visualizationV2Schema>;
+  },
+  queryId: string,
+  fieldId: string,
+) {
+  const visual = card.visualization;
+  return (
+    card.queries.length === 1 &&
+    !card.transforms.length &&
+    visual.mode === "preset" &&
+    visual.presetId === "metric" &&
+    Object.keys(visual.bindings).length === 1 &&
+    visual.bindings.value?.length === 1 &&
+    visual.bindings.value[0]?.datasetId === queryId &&
+    visual.bindings.value[0]?.fieldId === fieldId
+  );
+}
+
 /** The only portable configuration that the limited private editor can take over. */
 export function privateCanvasConversionCard(config: DashboardConfigV2) {
   const [card] = config.cards;
@@ -443,16 +502,7 @@ export function privateCanvasConversionCard(config: DashboardConfigV2) {
   )
     return null;
   const measure = query.definition.measures[0];
-  const visual = card.visualization;
-  if (
-    !measure ||
-    visual.mode !== "preset" ||
-    visual.presetId !== "metric" ||
-    Object.keys(visual.bindings).length !== 1 ||
-    visual.bindings.value?.length !== 1 ||
-    visual.bindings.value[0]?.datasetId !== query.id ||
-    visual.bindings.value[0]?.fieldId !== measure.id
-  )
+  if (!measure || !hasDirectScalarBinding(card, query.id, measure.id))
     return null;
   return { card, source: query.source };
 }

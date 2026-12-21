@@ -36,6 +36,20 @@ export const VISIT_EXPLORE_METRICS = [
   "viewsPerSession",
 ] as const;
 
+/** Stable identity semantics for the scoped Visit scalar consumer.
+ * The provider counts (site_pk, local ID) pairs in the full requested window;
+ * these values can never be summed across overlapping identity time buckets. */
+export const SCOPED_VISIT_DISTINCT_METRICS = {
+  sessions: "site-local-distinct-session-count-sum",
+  visitors: "site-local-distinct-visitor-count-sum",
+} as const;
+
+export function scopedVisitDistinctSemanticType(metric: string) {
+  return metric === "sessions" || metric === "visitors"
+    ? SCOPED_VISIT_DISTINCT_METRICS[metric]
+    : null;
+}
+
 export const VISIT_EXPLORE_DIMENSIONS = [
   "pathname",
   "title",

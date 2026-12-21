@@ -4295,6 +4295,8 @@ customDashboards:
       convertSourceWarning: "After conversion, this private dashboard can change sources but cannot use the standard editor, be shared or be converted back here. The existing dashboard will be updated."
       confirmConversion: "Confirm conversion"
       reviewSource: "Review source"
+      siteLocalDistinctVisitors: "Sum of unique visitors per site"
+      siteLocalDistinctSessions: "Sum of distinct sessions per site"
       saveSource: "Save source"
       keepScopedSource: "Keep at least one card using a team or multiple sites before saving."
       restoreSavedSource: "Restore saved source"

@@ -4,6 +4,7 @@ import type {
   DashboardQueryV2,
   PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
+import { scopedVisitDistinctSemanticType } from "@/lib/edge/analytics/contract/operations/explore";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 import { definitionLabel } from "./format";
@@ -61,6 +62,19 @@ function formulaLabel(card: PrivateCanvasPreviewCard, datasetId: string) {
     : undefined;
 }
 
+export function scopedVisitDistinctMetricLabel(
+  metric: string,
+  source: DataSource,
+  messages: AppMessages,
+): string | undefined {
+  if (source.type === "site" || !scopedVisitDistinctSemanticType(metric))
+    return undefined;
+  const copy = messages.customDashboards.canvas.editor;
+  return metric === "visitors"
+    ? copy.siteLocalDistinctVisitors
+    : copy.siteLocalDistinctSessions;
+}
+
 /**
  * The title an untitled card shows: what its first bound field reads,
  * named for the reader. An explore or spec card has no default.
@@ -70,6 +84,25 @@ export function canvasDefaultTitle(
   messages: AppMessages,
   datasets: readonly TypedDataset[] = [],
 ): string {
+  const firstQuery = card.queries.length === 1 ? card.queries[0] : undefined;
+  if (
+    firstQuery?.kind === "explore" &&
+    firstQuery.definition.source === "visit"
+  ) {
+    const [measure] = firstQuery.definition.measures;
+    if (measure?.operation === "metric") {
+      const label = scopedVisitDistinctMetricLabel(
+        measure.metric,
+        firstQuery.source,
+        messages,
+      );
+      // Keep the interpretation visible even with a user-authored title.
+      if (label)
+        return card.title && card.title !== label
+          ? label + " · " + card.title
+          : label;
+    }
+  }
   if (card.title) return card.title;
   const visual = card.visualization;
   if (visual.mode !== "preset") return "";

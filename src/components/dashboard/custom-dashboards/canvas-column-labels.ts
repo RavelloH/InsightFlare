@@ -7,7 +7,10 @@ import type {
 import type { Locale } from "@/lib/i18n/config";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
-import { canvasMeasureName } from "./canvas-card-heading";
+import {
+  canvasMeasureName,
+  scopedVisitDistinctMetricLabel,
+} from "./canvas-card-heading";
 import { canvasValueLabel } from "./canvas-editor-copy";
 
 type Explore = Extract<PrivateCanvasQuery, { kind: "explore" }>;
@@ -39,7 +42,12 @@ export function exploreColumnLabels(
   const definition = query.definition;
   for (const measure of definition.measures) {
     if (measure.operation === "metric")
-      labels[measure.id] = value(measure.metric);
+      labels[measure.id] =
+        scopedVisitDistinctMetricLabel(
+          measure.metric,
+          query.source,
+          getRuntimeMessages(locale),
+        ) ?? value(measure.metric);
     else if (measure.operation === "count")
       labels[measure.id] = value(measure.entity);
     else if ("field" in measure)

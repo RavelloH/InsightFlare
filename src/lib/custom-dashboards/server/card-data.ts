@@ -1882,6 +1882,7 @@ async function exploreCanvasQuery(
       approximateVisitors,
       source: provenance.size > 1 ? "mixed" : result.meta.source,
     },
+    scoped != null,
   );
   return {
     status:

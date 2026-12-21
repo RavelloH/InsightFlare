@@ -4173,6 +4173,8 @@ customDashboards:
       convertSourceWarning: "轉換會更新目前的私人儀表板。之後可變更資料來源，但無法使用標準編輯器、共用或在此轉回原格式。"
       confirmConversion: "確認轉換"
       reviewSource: "核對來源"
+      siteLocalDistinctVisitors: "各站不重複訪客數總和"
+      siteLocalDistinctSessions: "各站不重複工作階段數總和"
       saveSource: "儲存來源"
       keepScopedSource: "儲存前至少要有一張卡片使用團隊或多個站點作為來源。"
       restoreSavedSource: "恢復已儲存的來源"
