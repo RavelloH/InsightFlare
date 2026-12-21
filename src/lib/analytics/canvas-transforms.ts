@@ -14,6 +14,8 @@ import {
   canvasRuntimeConditionalSchema,
   type CanvasRuntimeReaggregate,
   canvasRuntimeReaggregateSchema,
+  type CanvasRuntimeResample,
+  canvasRuntimeResampleSchema,
   type CanvasRuntimeTop,
   canvasRuntimeTopSchema,
   type CanvasRuntimeUnion,
@@ -70,7 +72,7 @@ import {
   type RawObservedHistogramPartitions,
   type RawObservedSessionPageMomentPartitions,
   RawObservedVisitHours,
-  rawVisitHourRow,
+  rawVisitObservationRow,
   RawVisitSiteMetricPartitions,
   type TypedDataset,
 } from "./dataset";
@@ -94,7 +96,8 @@ type CanvasRuntimeNode =
   | CanvasRuntimeUnion
   | CanvasRuntimeCast
   | CanvasRuntimeConditional
-  | CanvasRuntimeZeroFill;
+  | CanvasRuntimeZeroFill
+  | CanvasRuntimeResample;
 type InternalMetricProof =
   | RawVisitSiteMetricPartitions
   | RawObservedHistogramPartitions
@@ -586,7 +589,7 @@ function evaluateCanvasNode(
         node.id,
         first,
         first.columns,
-        hours.map(rawVisitHourRow),
+        hours.map(rawVisitObservationRow),
       );
       table = {
         ...derived,
@@ -596,6 +599,58 @@ function evaluateCanvasNode(
             kind: "stored-visit-absence",
             observedBuckets: first.rows.length,
             filledBuckets: hours.length - first.rows.length,
+          },
+        },
+      };
+      break;
+    }
+    case "resample": {
+      const plan =
+        proof instanceof RawObservedVisitHours
+          ? proof.localDaysFor(first)
+          : null;
+      if (!plan)
+        return failCanvasTransform(
+          "unsupported_shape",
+          [...meter.path, "inputs"],
+          "Resample requires whole local days tiled by original covered stored Visit hours",
+        );
+      meter.charge(plan.hours.length);
+      meter.reserve(plan.days.length, first.columns.length);
+      let idx = 0;
+      const rows = plan.days.map(
+        ({ startMs, endExclusiveMs, utcOffsetSeconds, hourEnd }) => {
+          let views: number | null = null;
+          for (; idx < hourEnd; idx++) {
+            const add = plan.hours[idx]!.views;
+            if (add === null) continue;
+            const total = views ?? 0;
+            if (add > Number.MAX_SAFE_INTEGER - total)
+              return failCanvasTransform(
+                "precision",
+                [...meter.path, "params", "mode"],
+                "Stored day view count exceeds the exact integer bound",
+              );
+            views = total + add;
+          }
+          return rawVisitObservationRow({
+            startMs,
+            endExclusiveMs,
+            utcOffsetSeconds,
+            views,
+          });
+        },
+      );
+      const derived = deriveCanvasTable(node.id, first, first.columns, rows);
+      table = {
+        ...derived,
+        metadata: {
+          ...derived.metadata,
+          grain: "visit-observation-day",
+          timeResample: {
+            kind: "stored-visit-hour-to-local-day",
+            sourceBuckets: plan.hours.length,
+            targetBuckets: rows.length,
           },
         },
       };
@@ -701,9 +756,12 @@ function run(
               : proof instanceof RawObservedVisitHours &&
                   raw?.kind === "zeroFill"
                 ? canvasRuntimeZeroFillSchema.safeParse(raw)
-                : internalCast && raw?.kind === "cast"
-                  ? canvasRuntimeCastSchema.safeParse(raw)
-                  : canvasTransformSchema.safeParse(raw);
+                : proof instanceof RawObservedVisitHours &&
+                    raw?.kind === "resample"
+                  ? canvasRuntimeResampleSchema.safeParse(raw)
+                  : internalCast && raw?.kind === "cast"
+                    ? canvasRuntimeCastSchema.safeParse(raw)
+                    : canvasTransformSchema.safeParse(raw);
     if (!parsed.success) {
       const first = parsed.error.issues[0];
       return failCanvasTransform(

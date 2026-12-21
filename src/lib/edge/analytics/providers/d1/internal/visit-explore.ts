@@ -929,6 +929,31 @@ export async function readRawObservedVisitHoursFromD1(
     current.reportingTimeZone,
   );
   const offsetAt = createCalendarUtcOffsetReader(current.reportingTimeZone);
+  // An unavailable target calendar must not change the original hourly result.
+  function completeLocalDays() {
+    try {
+      const { buckets, truncated } = buildCalendarBucketPlan({
+        range: current.range,
+        reportingTimeZone: current.reportingTimeZone,
+        granularity: "day",
+        maxBuckets: timeBuckets.length,
+      });
+      if (
+        truncated ||
+        buckets[0]?.startMs !== current.range.startMs ||
+        buckets.at(-1)?.endExclusiveMs !== current.range.endExclusiveMs
+      )
+        return undefined;
+      return buckets.map(({ startMs, endExclusiveMs }) => ({
+        startMs,
+        endExclusiveMs,
+        utcOffsetSeconds: offsetAt(startMs),
+      }));
+    } catch (error) {
+      if (error instanceof RangeError) return undefined;
+      throw error;
+    }
+  }
   return (
     RawObservedVisitHours.fromCoveredCurrentRaw(
       datasetId,
@@ -943,6 +968,7 @@ export async function readRawObservedVisitHoursFromD1(
         utcOffsetSeconds: offsetAt(startMs),
       })),
       observed,
+      completeLocalDays(),
     ) ?? unavailableObservedVisitWindow()
   );
 }

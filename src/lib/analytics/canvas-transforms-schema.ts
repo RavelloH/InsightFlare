@@ -172,6 +172,20 @@ export type CanvasRuntimeZeroFill = z.output<
   typeof canvasRuntimeZeroFillSchema
 >;
 
+/** Closed same-calendar coarsening of sealed stored Visit.view count buckets. */
+export const canvasRuntimeResampleSchema = transform(
+  "resample",
+  1,
+  z.strictObject({
+    from: z.literal("hour"),
+    to: z.literal("local-day"),
+    mode: z.literal("sum-stored-views"),
+  }),
+);
+export type CanvasRuntimeResample = z.output<
+  typeof canvasRuntimeResampleSchema
+>;
+
 /** Shared operator parameter entry for the existing persisted union and the
  * bounded internal demand lane. Runtime still uses the same evaluator. */
 const demandOperatorSchemas = {

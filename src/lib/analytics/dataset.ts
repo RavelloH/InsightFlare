@@ -238,6 +238,12 @@ export interface DatasetMetadata {
     readonly observedBuckets: number;
     readonly filledBuckets: number;
   };
+  /** Closed hour-to-local-day result; never a reusable coverage seal. */
+  readonly timeResample?: {
+    readonly kind: "stored-visit-hour-to-local-day";
+    readonly sourceBuckets: number;
+    readonly targetBuckets: number;
+  };
   /** Unpublished private description; never contains runtime proof or raw state. */
   readonly analysis?: PrivateVisitViewsAnalysis;
   /** Display label from this fixed query's already authorized resource; never an identifier. */
@@ -332,12 +338,52 @@ export interface CohortDataset extends DatasetBase {
 
 export type TypedDataset = DatasetTable | FunnelDataset | CohortDataset;
 
-export interface RawVisitHourInterval {
+export interface RawVisitObservationInterval {
   readonly startMs: number;
   readonly endExclusiveMs: number;
   readonly utcOffsetSeconds: number;
 }
-type RawVisitHour = RawVisitHourInterval & { readonly views: number | null };
+type RawVisitHour = RawVisitObservationInterval & {
+  readonly views: number | null;
+};
+
+type RawVisitLocalDay = RawVisitObservationInterval & {
+  readonly hourEnd: number;
+};
+
+/** Each proposed local day must tile its children exactly. No split hour,
+ * dropped child, or offset chosen independently of the first child. */
+function sealVisitLocalDays(
+  hours: readonly RawVisitHour[],
+  days: readonly RawVisitObservationInterval[] | undefined,
+): readonly RawVisitLocalDay[] | null {
+  if (!days?.length || days.length > hours.length) return null;
+  let cursor = 0;
+  const partitions: RawVisitLocalDay[] = [];
+  for (const { startMs, endExclusiveMs, utcOffsetSeconds } of days) {
+    const first = hours[cursor];
+    if (
+      !first ||
+      first.startMs !== startMs ||
+      first.utcOffsetSeconds !== utcOffsetSeconds ||
+      !Number.isSafeInteger(endExclusiveMs) ||
+      endExclusiveMs <= startMs
+    )
+      return null;
+    while (hours[cursor] && hours[cursor]!.endExclusiveMs <= endExclusiveMs)
+      cursor++;
+    if (hours[cursor - 1]?.endExclusiveMs !== endExclusiveMs) return null;
+    partitions.push(
+      Object.freeze({
+        startMs,
+        endExclusiveMs,
+        utcOffsetSeconds,
+        hourEnd: cursor,
+      }),
+    );
+  }
+  return cursor === hours.length ? Object.freeze(partitions) : null;
+}
 
 const rawVisitHourColumns = Object.freeze(
   (
@@ -401,7 +447,7 @@ const rawVisitHourColumns = Object.freeze(
   ).map((field) => Object.freeze(field)),
 );
 
-export function rawVisitHourRow(hour: RawVisitHour): DatasetRow {
+export function rawVisitObservationRow(hour: RawVisitHour): DatasetRow {
   const cell = (x: number | string) => Object.freeze(datasetValue(x));
   const start = cell(hour.startMs);
   return Object.freeze({
@@ -420,20 +466,26 @@ export function rawVisitHourRow(hour: RawVisitHour): DatasetRow {
  * reader. Neither serializing a Dataset nor deserializing dates recreates it. */
 export class RawObservedVisitHours {
   readonly #hours: readonly RawVisitHour[];
+  readonly #localDays: readonly RawVisitLocalDay[] | null;
 
   private constructor(
     readonly table: DatasetTable,
     hours: readonly RawVisitHour[],
+    localDays: readonly RawVisitObservationInterval[] | undefined,
   ) {
     this.#hours = hours;
+    this.#localDays = sealVisitLocalDays(hours, localDays);
     Object.freeze(this);
   }
 
   static fromCoveredCurrentRaw(
     datasetId: string,
     report: DatasetWindow,
-    grid: readonly RawVisitHourInterval[],
-    observed: readonly (RawVisitHourInterval & { readonly views: number })[],
+    grid: readonly RawVisitObservationInterval[],
+    observed: readonly (RawVisitObservationInterval & {
+      readonly views: number;
+    })[],
+    completeLocalDays?: readonly RawVisitObservationInterval[],
   ): RawObservedVisitHours | null {
     const frozenReport = datasetAnalysisWindowSchema.safeParse(report);
     if (
@@ -447,7 +499,7 @@ export class RawObservedVisitHours {
     )
       return null;
     let next = report.fromMs;
-    const byStart = new Map<number, RawVisitHourInterval>();
+    const byStart = new Map<number, RawVisitObservationInterval>();
     for (const hour of grid) {
       if (
         hour.startMs !== next ||
@@ -489,7 +541,7 @@ export class RawObservedVisitHours {
       kind: "table",
       columns: rawVisitHourColumns,
       rows: Object.freeze(
-        hours.filter(({ views }) => views !== null).map(rawVisitHourRow),
+        hours.filter(({ views }) => views !== null).map(rawVisitObservationRow),
       ),
       metadata: Object.freeze({
         factSource: "visit",
@@ -500,12 +552,21 @@ export class RawObservedVisitHours {
         grain: "visit-observation-hour",
       }),
     });
-    return new RawObservedVisitHours(table, hours);
+    return new RawObservedVisitHours(table, hours, completeLocalDays);
   }
 
   /** Native proof is tied to the original immutable table, not its fields. */
   hoursFor(table: DatasetTable): readonly RawVisitHour[] | null {
     return table === this.table ? this.#hours : null;
+  }
+
+  localDaysFor(table: DatasetTable): {
+    readonly hours: readonly RawVisitHour[];
+    readonly days: readonly RawVisitLocalDay[];
+  } | null {
+    return table === this.table && this.#localDays
+      ? { hours: this.#hours, days: this.#localDays }
+      : null;
   }
 }
 

@@ -235,6 +235,7 @@ export function deriveCanvasTable(
   delete sourceMetadata.appendSelection;
   delete sourceMetadata.conditionalSummary;
   delete sourceMetadata.zeroFill;
+  delete sourceMetadata.timeResample;
   const window = source.metadata.window;
   const report = source.metadata.analysis?.report;
   const finalizedAnalysis =

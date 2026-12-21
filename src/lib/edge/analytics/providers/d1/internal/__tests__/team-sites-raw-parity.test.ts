@@ -10,7 +10,8 @@ import {
   executeCanvasTransforms,
   executeInternalScopedMetricDag,
 } from "@/lib/analytics/canvas-transforms";
-import { datasetValue } from "@/lib/analytics/dataset";
+import { canvasRuntimeResampleSchema } from "@/lib/analytics/canvas-transforms-schema";
+import { datasetValue, RawObservedVisitHours } from "@/lib/analytics/dataset";
 import {
   createSqliteD1Database,
   type SqliteD1Trace,
@@ -1730,6 +1731,330 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         domainError: { kind: "query-cost-exceeded" },
       });
       expect(factSql()).toHaveLength(1);
+    } finally {
+      local.db.close();
+    }
+  });
+
+  it("coarsens only original D1 Visit hours into complete local midnight intervals", async () => {
+    const local = crossSiteFixture(3);
+    try {
+      local.db.exec(`DELETE FROM visits;
+        INSERT INTO teams(id,name,slug,owner_user_id) VALUES ('other','Other','other','owner');
+        UPDATE sites SET team_id='other' WHERE id='site-3';`);
+      const snapshot = createSemanticSubjectDomain({
+        origin: "sites",
+        teamId: "team" as TeamId,
+        siteIds: ["site-1" as SiteId, "site-2" as SiteId],
+      });
+      const put = local.db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,status,
+        started_at,last_activity_at,pathname,hostname
+      ) VALUES (?,?,?,'session','visitor','complete',?,?,'/','test')`);
+      const direct = local.db.prepare(`SELECT COUNT(*) AS views FROM visits v
+        JOIN site_identities i ON i.site_pk=v.site_pk JOIN sites s ON s.id=i.site_id
+        WHERE s.team_id='team' AND v.started_at>=? AND v.started_at<?`);
+      const read = async (start: number, end: number, zone: string) => {
+        local.trace.preparedSql.length = 0;
+        local.trace.bindings.length = 0;
+        return readRawObservedVisitHoursFromD1(
+          local.env,
+          snapshot,
+          {
+            context: teamQueryContext(
+              "team",
+              "private-dashboard",
+              snapshot.siteIds,
+            ),
+            time: createQueryTime(start, end, zone, end),
+            authorizationFingerprint: "owner-fixture",
+          },
+          "rawHours",
+          { now: () => end + 1 },
+        );
+      };
+      const transform = {
+        id: "days",
+        inputs: ["rawHours"],
+        kind: "resample" as const,
+        params: {
+          from: "hour" as const,
+          to: "local-day" as const,
+          mode: "sum-stored-views" as const,
+        },
+      };
+      const fill = {
+        id: "filled",
+        inputs: ["rawHours"],
+        kind: "zeroFill" as const,
+        params: { mode: "confirmed-stored-absence" as const },
+      };
+      const facts = () =>
+        local.trace.preparedSql.filter((sql) => /\bFROM visits\b/i.test(sql));
+      function run(proof: RawObservedVisitHours) {
+        const result = executeInternalScopedMetricDag(proof, [transform]);
+        if (!result.ok) throw new Error(JSON.stringify(result.issue));
+        return result.datasets.get("days")!;
+      }
+      const unauthorizedWire: unknown = JSON.parse(JSON.stringify(transform));
+      expect(canvasTransformSchema.safeParse(unauthorizedWire).success).toBe(
+        false,
+      );
+      for (const invalid of [
+        { ...transform.params, from: "day", to: "hour" },
+        { ...transform.params, to: "week" },
+        { ...transform.params, timeZone: "UTC" },
+        { ...transform.params, mode: "average" },
+      ])
+        expect(
+          canvasRuntimeResampleSchema.safeParse({
+            ...transform,
+            params: invalid,
+          }).success,
+        ).toBe(false);
+
+      // Midnights are specified independently as UTC instants, not calculated
+      // with any production calendars in the test oracle.
+      const hour = 3_600_000;
+      const matrices = [
+        {
+          zone: "America/New_York",
+          starts: [
+            Date.UTC(2026, 10, 1, 4),
+            Date.UTC(2026, 10, 2, 5),
+            Date.UTC(2026, 10, 3, 5),
+          ],
+          offsets: [-14400, -18000],
+          lengthHours: [25, 24],
+          children: 49,
+          sample: [Date.UTC(2026, 10, 1, 5, 30), Date.UTC(2026, 10, 1, 6, 30)],
+        },
+        {
+          zone: "America/New_York",
+          starts: [
+            Date.UTC(2026, 2, 8, 5),
+            Date.UTC(2026, 2, 9, 4),
+            Date.UTC(2026, 2, 10, 4),
+          ],
+          offsets: [-18000, -14400],
+          lengthHours: [23, 24],
+          children: 47,
+          sample: [Date.UTC(2026, 2, 8, 6, 50), Date.UTC(2026, 2, 8, 7, 5)],
+        },
+        {
+          zone: "Australia/Lord_Howe",
+          starts: [
+            Date.UTC(2026, 3, 4, 13),
+            Date.UTC(2026, 3, 5, 13, 30),
+            Date.UTC(2026, 3, 6, 13, 30),
+          ],
+          offsets: [39600, 37800],
+          lengthHours: [24.5, 24],
+          children: 49,
+          sample: [Date.UTC(2026, 3, 4, 14, 55), Date.UTC(2026, 3, 4, 15, 10)],
+        },
+      ] as const;
+      for (const {
+        zone,
+        starts: [start, middle, end],
+        offsets,
+        sample,
+        lengthHours,
+        children,
+      } of matrices) {
+        local.db.exec("DELETE FROM visits");
+        for (const [pk, id, at] of [
+          [1, "first-child", sample[0]],
+          [2, "second-child", sample[1]],
+          [1, "start", start],
+          [1, "last-ms", middle - 1],
+          [2, "next-midnight", middle],
+          [1, "before", start - 1],
+          [1, "right-exclusive", end],
+          [3, "foreign", middle - 1],
+        ] as const)
+          put.run(pk, "site-" + pk, id, at, at);
+        const proof = await read(start, end, zone);
+        expect(facts()).toHaveLength(2);
+        const before = local.trace.preparedSql.length;
+        const output = run(proof);
+        expect(output.columns.map((c) => c.id)).toEqual([
+          "bucketStart",
+          "bucketEndExclusive",
+          "utcOffsetSeconds",
+          "views",
+          "observation",
+        ]);
+        expect(output.rows).toEqual(
+          [
+            [start, middle],
+            [middle, end],
+          ].map(([left, right], index) => {
+            const n = Number(direct.get(left!, right!)?.views);
+            expect(n).toBe(index === 0 ? 4 : 1);
+            expect((right! - left!) / hour).toBe(lengthHours[index]);
+            return {
+              key: [datasetValue(left)],
+              values: {
+                bucketStart: datasetValue(left),
+                bucketEndExclusive: datasetValue(right),
+                utcOffsetSeconds: datasetValue(offsets[index]),
+                views: datasetValue(n),
+                observation: datasetValue("stored"),
+              },
+            };
+          }),
+        );
+        expect(output.metadata).toMatchObject({
+          grain: "visit-observation-day",
+          provenance: "derived",
+          precision: "exact",
+          completeness: "complete",
+          window: { fromMs: start, toMs: end, timeZone: zone },
+          timeResample: {
+            kind: "stored-visit-hour-to-local-day",
+            sourceBuckets: children,
+            targetBuckets: 2,
+          },
+        });
+        expect(output.metadata.analysis).toBeUndefined();
+        expect(output.metadata.zeroFill).toBeUndefined();
+        expect(output.totals).toBeUndefined();
+        expect(
+          executeInternalScopedMetricDag(proof, [
+            fill,
+            { ...transform, inputs: ["filled"] },
+          ]),
+        ).toMatchObject({
+          ok: false,
+          issue: {
+            code: "unsupported_shape",
+            path: ["transforms", 1, "inputs"],
+          },
+        });
+        expect(
+          executeInternalScopedMetricDag(proof, [
+            transform,
+            { ...transform, id: "again", inputs: ["days"] },
+          ]),
+        ).toMatchObject({
+          ok: false,
+          issue: { code: "unsupported_shape" },
+        });
+        expect(
+          executeInternalScopedMetricDag(proof, [
+            transform,
+            {
+              id: "reagg",
+              kind: "reaggregate",
+              inputs: ["days"],
+              params: { fieldId: "views", as: "total" },
+            },
+          ]),
+        ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+        const plainTable = JSON.parse(
+          JSON.stringify(proof.table),
+        ) as typeof proof.table;
+        // @ts-expect-error resample is not a public transform; it still must reject the wire operation.
+        const detached = executeCanvasTransforms([plainTable], [transform]);
+        expect(detached).toMatchObject({
+          ok: false,
+          issue: { code: "invalid_transform" },
+        });
+        expect(local.trace.preparedSql).toHaveLength(before);
+      }
+      const {
+        zone,
+        starts: [start, middle, end],
+      } = matrices[0];
+      local.db.exec("DELETE FROM visits");
+      put.run(1, "site-1", "before-absent-day", middle - 1, middle - 1);
+      put.run(1, "site-1", "after-absent-day", end, end);
+      const absent = run(await read(start, end, zone));
+      expect(
+        absent.rows.map(({ values }) => [values.views, values.observation]),
+      ).toEqual([
+        [datasetValue(1), datasetValue("stored")],
+        [datasetValue(0), datasetValue("confirmed-absent")],
+      ]);
+      expect(direct.get(middle, end)?.views).toBe(0);
+      for (const [left, right, chosenZone] of [
+        [start + hour, end, zone],
+        [start, end - hour, zone],
+        [start, end, "UTC"],
+        [start, start + 100 * hour, zone],
+      ] as const) {
+        const p = await read(left, right, chosenZone);
+        expect(executeInternalScopedMetricDag(p, [transform])).toMatchObject({
+          ok: false,
+          issue: {
+            code: "unsupported_shape",
+            path: ["transforms", 0, "inputs"],
+          },
+        });
+        expect(facts()).toHaveLength(2);
+      }
+      const afterFour = Date.UTC(2026, 10, 5, 5);
+      const wide = run(await read(start, afterFour, zone));
+      expect(wide.rows).toHaveLength(4);
+      expect(wide.metadata.timeResample).toMatchObject({
+        sourceBuckets: 97,
+        targetBuckets: 4,
+      });
+      expect(facts()).toHaveLength(2);
+      await expect(read(start, start + 101 * hour, zone)).rejects.toMatchObject(
+        {
+          domainError: { kind: "query-cost-exceeded" },
+        },
+      );
+      expect(facts()).toHaveLength(0);
+
+      // Mathematical guard beyond the maximum possible physical D1 read:
+      // neither two exact inputs may round through an unsafe daily sum.
+      const dayStart = Date.UTC(2026, 0, 1),
+        dayEnd = dayStart + 24 * hour;
+      const utcGrid = Array.from({ length: 24 }, (_, i) => ({
+        startMs: dayStart + i * hour,
+        endExclusiveMs: dayStart + (i + 1) * hour,
+        utcOffsetSeconds: 0,
+      }));
+      const dayInterval = {
+        startMs: dayStart,
+        endExclusiveMs: dayEnd,
+        utcOffsetSeconds: 0,
+      };
+      const bounded = { fromMs: dayStart, toMs: dayEnd, timeZone: "UTC" };
+      const observations = [
+        { ...utcGrid[0]!, views: Number.MAX_SAFE_INTEGER },
+        { ...utcGrid[1]!, views: 1 },
+      ];
+      const proof = RawObservedVisitHours.fromCoveredCurrentRaw(
+        "rawHours",
+        bounded,
+        utcGrid,
+        observations,
+        [dayInterval],
+      )!;
+      expect(executeInternalScopedMetricDag(proof, [transform])).toMatchObject({
+        ok: false,
+        issue: { code: "precision", path: ["transforms", 0, "params", "mode"] },
+      });
+      const wrongPlan = RawObservedVisitHours.fromCoveredCurrentRaw(
+        "rawHours",
+        bounded,
+        utcGrid,
+        observations,
+        [
+          { ...dayInterval, endExclusiveMs: dayStart + hour / 2 },
+          { ...dayInterval, startMs: dayStart + hour / 2 },
+        ],
+      )!;
+      expect(
+        executeInternalScopedMetricDag(wrongPlan, [transform]),
+      ).toMatchObject({
+        ok: false,
+        issue: { code: "unsupported_shape" },
+      });
     } finally {
       local.db.close();
     }
