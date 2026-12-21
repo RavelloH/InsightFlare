@@ -132,6 +132,13 @@ export type DashboardQueryInput = {
   params?: Record<string, unknown>;
 };
 export type DashboardQuery = (input: DashboardQueryInput) => Promise<unknown>;
+type RawFixedViewsSetInput = Pick<DashboardQueryInput, "timeRange"> & {
+  readonly siteIds: readonly string[];
+  readonly scopePreference: "auto" | "event";
+};
+type ReadRawFixedViewsSet = (
+  input: RawFixedViewsSetInput,
+) => Promise<AnalyticsResult<number> | null>;
 
 const metricsSchema = z.object({
   views: z.number().finite(),
@@ -401,6 +408,7 @@ export async function readDashboardCardData(
   canvasV2 = false,
   privateDashboard = false,
   requestedInterval?: DashboardInterval,
+  readRawFixedViewsSet?: ReadRawFixedViewsSet,
 ): Promise<CardRead> {
   const requested =
     timeRange === undefined
@@ -476,6 +484,7 @@ export async function readDashboardCardData(
       canvasV2,
       privateDashboard,
       requestedInterval,
+      readRawFixedViewsSet,
     );
     return result.bindings[0];
   }
@@ -804,7 +813,54 @@ export async function readDashboardCardData(
         // Every query goes through the caller's target authorization. Never
         // return a partial set as a complete aggregate, even on budget failure.
         const metas: unknown[] = [];
+        const scopedIdentity = {
+          ...identity,
+          range: sharedArgs.timeRange,
+          siteCount: source.siteIds.length,
+          aggregation: "sum_of_site_counts",
+          visitorDeduplication: "within_site_only",
+        };
         try {
+          if (
+            readRawFixedViewsSet &&
+            shape === "scalar" &&
+            definitionId === "traffic.views"
+          ) {
+            if (
+              !sharedArgs.filter &&
+              (sharedArgs.scope === "auto" || sharedArgs.scope === "event")
+            ) {
+              const grouped = await readRawFixedViewsSet({
+                siteIds: source.siteIds,
+                timeRange: sharedArgs.timeRange,
+                scopePreference: sharedArgs.scope,
+              });
+              if (grouped) {
+                if (!grouped.ok)
+                  throw Error(
+                    grouped.error.kind === "query-cost-exceeded"
+                      ? "query_too_expensive"
+                      : grouped.error.kind,
+                  );
+                results.push({
+                  ...scopedIdentity,
+                  status: "ok",
+                  value: grouped.data,
+                  // Each proven raw member used identical window and scope.
+                  // Preserve the existing fixed surface's provenance envelope.
+                  meta: {
+                    sources: source.siteIds.map(() => grouped.meta),
+                    approximateVisitors: true,
+                  },
+                });
+                continue;
+              }
+            }
+            // An unproved set keeps the old bounded mode. A set whose size
+            // could never fit it must not partially dispatch legacy fact SQL.
+            if (source.siteIds.length > DASHBOARD_CARD_QUERY_LIMIT)
+              throw Error("query_too_expensive");
+          }
           const responses = [];
           for (const siteId of source.siteIds) {
             const subject = { type: "site" as const, id: siteId };
@@ -855,12 +911,8 @@ export async function readDashboardCardData(
           const merged = mergeOverviews(responses);
           if (!merged) throw Error("data_unavailable");
           results.push({
-            ...identity,
+            ...scopedIdentity,
             status: "ok",
-            range: sharedArgs.timeRange,
-            siteCount: source.siteIds.length,
-            aggregation: "sum_of_site_counts",
-            visitorDeduplication: "within_site_only",
             // Site counts are summed: visitors are deduplicated within each
             // site only, so a visitor total is an estimate; additive counts
             // such as views and sessions stay exact.
@@ -1470,6 +1522,13 @@ export interface CanvasCardReadOptions {
   readonly authorizeSiteSet?: (
     siteIds: readonly string[],
   ) => Promise<readonly unknown[] | null>;
+  /** Private team dashboard only: an exact raw plan, or no additional capability. */
+  readonly resolveRawFixedViews?: (
+    input: RawFixedViewsSetInput,
+    signal?: AbortSignal,
+  ) => Promise<
+    ((signal: AbortSignal) => Promise<AnalyticsResult<number>>) | null
+  >;
   readonly executeFixed: (
     input: DashboardQueryInput,
     signal: AbortSignal,
@@ -2072,6 +2131,7 @@ async function fixedCanvasQuery(
   sourceCard: Pick<DashboardCardV2, "id">,
   options: CanvasCardReadOptions,
   run: CanvasExecute,
+  runResolved: ResolvedCanvasRead,
 ): Promise<CanvasQueryRead> {
   const cardId = sourceCard.id;
   const { context } = query;
@@ -2099,6 +2159,7 @@ async function fixedCanvasQuery(
       sourceCard,
       noHeader,
       run,
+      runResolved,
     );
     if (current.status === "error") return current;
     if (!refWindow)
@@ -2121,6 +2182,7 @@ async function fixedCanvasQuery(
         interval: refWindow.interval,
       },
       run,
+      runResolved,
     );
     return ref.status === "error"
       ? { ...current, status: "partial", referenceReason: ref.code }
@@ -2184,6 +2246,23 @@ async function fixedCanvasQuery(
       queryId: query.id,
       code: "capability-denied",
     };
+  const resolveRawFixedViews = options.resolveRawFixedViews;
+  const readRawFixedViewsSet: ReadRawFixedViewsSet | undefined =
+    options.privateDashboard && sourceAuthority && resolveRawFixedViews
+      ? async (input) => {
+          const admitted = await resolveRawFixedViews(input, options.signal);
+          if (!admitted) return null;
+          return runResolved(
+            sourceAuthority,
+            [
+              "private-raw-fixed-views",
+              { ...input, siteIds: [...input.siteIds].sort() },
+              options.nowMs,
+            ],
+            admitted,
+          );
+        }
+      : undefined;
   const read = await readDashboardCardData(
     provider,
     card,
@@ -2198,6 +2277,7 @@ async function fixedCanvasQuery(
     true,
     options.privateDashboard,
     options.interval,
+    readRawFixedViewsSet,
   );
   options.signal?.throwIfAborted();
   const binding = read.bindings[0];
@@ -2373,6 +2453,7 @@ export async function readCanvasCardData(
         card,
         defer ? currentOptions : options,
         run,
+        runResolved,
       );
       queries.push(current);
       if (defer && current.status !== "error")
@@ -2398,6 +2479,7 @@ export async function readCanvasCardData(
         card,
         options,
         run,
+        runResolved,
       );
       if (complete.status === "error") {
         queries[index] = {

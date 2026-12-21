@@ -13,6 +13,7 @@ import {
   createD1PrivateEventSiteRankingAdapter,
   createD1TeamQueryRuntime,
   executeD1PrivateVisitPair,
+  planD1PrivateRawFixedViews,
 } from "@/lib/edge/analytics/composition/d1/create-team-runtime";
 import {
   createQueryTime,
@@ -1841,6 +1842,66 @@ describe("authorized cross-site Event Explore (migrated SQLite)", () => {
       expect(f.trace.preparedSql).toHaveLength(3);
     } finally {
       f.db.exec("DELETE FROM events WHERE event_id GLOB 'extra-fixture-*'");
+    }
+  });
+});
+
+describe("private fixed Views admission (migrated SQLite)", () => {
+  it("rechecks coverage inside the grouped statement rather than returning a stale total or zero", async () => {
+    const f = crossSiteFixture(2);
+    try {
+      const scope = {
+        snapshot: createSemanticSubjectDomain({
+          origin: "sites",
+          teamId: "team" as TeamId,
+          siteIds: f.ids as SiteId[],
+        }),
+        context: teamQueryContext("team", "private-dashboard", f.ids),
+        time: createQueryTime(
+          from,
+          twoDays.endExclusiveMs,
+          "UTC",
+          twoDays.nowMs,
+        ),
+        scopePreference: "auto" as const,
+      };
+      const { env } = f;
+      const prepared = await planD1PrivateRawFixedViews({ env }, scope);
+      expect(prepared).not.toBeNull();
+      // A real completed rollup appears after the initial metadata check.
+      const firstCompleteHour = Math.ceil(from / 3_600_000);
+      f.db
+        .prepare(
+          "INSERT INTO visit_hourly_aggregation_state(site_id,site_pk,aggregated_until_hour) SELECT site_id,site_pk,?1 FROM site_identities WHERE site_id=?2",
+        )
+        .run(firstCompleteHour, f.ids[0]!);
+      f.db
+        .prepare(
+          "INSERT INTO visit_hourly_rollups(site_id,site_pk,hour_bucket,views,input_cutoff_ms) SELECT site_id,site_pk,?1,99,?2 FROM site_identities WHERE site_id=?3",
+        )
+        .run(firstCompleteHour, (firstCompleteHour + 1) * 3_600_000, f.ids[0]!);
+      f.trace.preparedSql.length = 0;
+      const result = await prepared!(new AbortController().signal);
+      expect(result).toEqual({
+        ok: false,
+        error: {
+          kind: "invalid-input",
+          issues: [
+            { path: "timeRange", code: "fixed_views_raw_coverage_changed" },
+          ],
+        },
+      });
+      expect(f.trace.preparedSql).toHaveLength(1);
+      expect(f.trace.preparedSql[0]).toContain("CROSS JOIN visits");
+      f.trace.preparedSql.length = 0;
+      expect(await planD1PrivateRawFixedViews({ env }, scope)).toBeNull();
+      expect(f.trace.preparedSql).toHaveLength(1);
+      expect(f.trace.preparedSql[0]).toMatch(
+        /FROM visit_hourly_aggregation_state/,
+      );
+      expect(f.trace.preparedSql[0]).not.toContain("FROM visits");
+    } finally {
+      f.db.close();
     }
   });
 });

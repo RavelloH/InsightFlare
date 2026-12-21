@@ -15,6 +15,8 @@ import {
 import {
   type AnalyticsResult,
   EMPTY_FILTER_DOCUMENT,
+  type OverviewMetrics,
+  type QueryContext,
   type QueryTime,
 } from "@/lib/edge/analytics/contract";
 import type { EventExploreQuery } from "@/lib/edge/analytics/contract/operations/events";
@@ -28,6 +30,8 @@ import {
 } from "@/lib/edge/analytics/engine/semantic/subject";
 import { queryAuthorizedEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
 import { d1FilterSqlHistoryMiddleware } from "@/lib/edge/analytics/providers/d1/internal/filter-sql-history";
+import { allOverviewSitesUseRaw } from "@/lib/edge/analytics/providers/d1/internal/hourly-rollup-queries";
+import { queryTeamOverviewFromD1 } from "@/lib/edge/analytics/providers/d1/internal/team";
 import {
   createPrivateVisitComparisonPlan,
   type PrivateVisitComparisonSide,
@@ -226,6 +230,89 @@ export function executeD1PrivateVisitPair<T extends { readonly ok: boolean }>(
     }
   }
   return Promise.all([launch(0), launch(1)]);
+}
+
+interface PrivateRawFixedViewsQuery {
+  readonly snapshot: SemanticSubjectDomain;
+  readonly context: QueryContext;
+  readonly time: QueryTime;
+  readonly scopePreference: "auto" | "event";
+}
+
+/** Internal adapter only: admit one private authorized explicit-site scalar
+ * when the canonical Overview rollup rule says every site would be raw. */
+export async function planD1PrivateRawFixedViews(
+  { env }: D1TeamRuntimeBindings,
+  { snapshot, context, time, scopePreference }: PrivateRawFixedViewsQuery,
+  signal?: AbortSignal,
+): Promise<((signal: AbortSignal) => Promise<AnalyticsResult<number>>) | null> {
+  if (
+    snapshot.origin !== "sites" ||
+    snapshot.siteIds.length > 50 ||
+    !matchesPrivateScopedExploreSubject(context, snapshot) ||
+    !context.policy.allowedOperations.has("overview")
+  )
+    throw new AnalyticsProviderDomainError({
+      kind: "capability-denied",
+      capability: "overview",
+    });
+  signal?.throwIfAborted();
+  const siteIds = [...snapshot.siteIds];
+  const window = timeWindow(time);
+  const uncovered = await allOverviewSitesUseRaw(env, siteIds, window);
+  signal?.throwIfAborted();
+  if (!uncovered) return null;
+  const runtime = createAnalyticsQueryRuntime(
+    new AnalyticsProviderRegistry().register(
+      "overview",
+      typedQueryProviderFor("overview", async (request, execution) => {
+        execution?.signal?.throwIfAborted();
+        const rows = await queryTeamOverviewFromD1(
+          env,
+          siteIds,
+          timeWindow(request.time),
+          undefined,
+          undefined,
+          { requireUncovered: true },
+        );
+        execution?.signal?.throwIfAborted();
+        const current = {
+          views: 0,
+          sessions: 0,
+          visitors: 0,
+          bounces: 0,
+          totalDurationMs: 0,
+          durationViews: 0,
+        } satisfies OverviewMetrics;
+        for (const row of rows.values()) {
+          current.views += row.views;
+          current.sessions += row.sessions;
+          current.visitors += row.visitors;
+          current.bounces += row.bounces;
+          current.totalDurationMs += row.totalDuration;
+          current.durationViews += row.durationViews;
+        }
+        return {
+          value: { current },
+          source: "raw",
+          approximateVisitors: false,
+        };
+      }),
+    ),
+  );
+  return async (signal) => {
+    const result = await runtime.execute(
+      "overview",
+      {
+        context,
+        filters: EMPTY_FILTER_DOCUMENT,
+        scopePreference,
+        time,
+      },
+      { signal, capturedAtMs: time.capturedAtMs },
+    );
+    return result.ok ? { ...result, data: result.data.current.views } : result;
+  };
 }
 
 type PrivateEventSiteRankingQuery = Pick<

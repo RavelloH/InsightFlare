@@ -744,6 +744,329 @@ describe("dashboard resource API", () => {
     );
   });
 
+  it("uses one grouped read only for proven raw fixed views, preserving legacy rollup and filters", async () => {
+    const { database, env } = fixture();
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const traced = { ...env, DB: createSqliteD1Database(database, trace) };
+    const sites = Array.from({ length: 51 }, (_, i) => "site-a" + (i + 1));
+    const insertSite = database.prepare(
+      "INSERT INTO sites(id,team_id,name,domain) VALUES(?,'team-a',?,?)",
+    );
+    const identity = database.prepare(
+      "INSERT INTO site_identities(site_id) VALUES(?)",
+    );
+    database.exec("BEGIN");
+    for (const [index, site] of sites.entries()) {
+      if (index >= 2) insertSite.run(site, site, site + ".test");
+      identity.run(site);
+    }
+    identity.run("site-b1");
+    database.exec("COMMIT");
+    const membership = database.prepare(
+      "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='member'",
+    );
+    membership.run(JSON.stringify(sites));
+
+    const hour = 3_600_000;
+    const h = Math.floor((Date.now() - 10 * hour) / hour);
+    const start = h * hour + 15 * 60_000;
+    const end = start + 2 * hour;
+    const current = (h + 1) * hour + 60_000;
+    const reference = start - hour;
+    const visit = database.prepare(
+      "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) SELECT site_pk,site_id,?1,'same-local-session','same-local-visitor',?2,?3,?3,'complete','fixture.test' FROM site_identities WHERE site_id=?4",
+    );
+    for (const site of sites) visit.run("now-" + site, "/shown", current, site);
+    visit.run("excluded-start", "/shown", end, sites[0]);
+    visit.run("excluded-prior-boundary", "/ref", start - 1, sites[0]);
+    visit.run("foreign", "/shown", start, "site-b1");
+    visit.run("true-reference", "/ref", reference, sites[1]);
+    visit.run("false-reference-a", "/shown", reference, sites[0]);
+    visit.run("false-reference-b", "/shown", reference, sites[1]);
+
+    const id = "12345678-1234-4123-8123-123456789ad1";
+    const cardId = "fixed-views";
+    const config = (source: DataSource) => ({
+      version: 2,
+      defaults: {},
+      layout: { baseColumns: 6, items: [{ cardId, size: "cube" }] },
+      cards: [
+        {
+          id: cardId,
+          queries: [
+            {
+              id: "q",
+              kind: "fixed",
+              source,
+              context: { filterMode: "inherit" },
+              definitionId: "traffic.views",
+              shape: "scalar",
+            },
+          ],
+          transforms: [],
+          visualization: {
+            mode: "preset",
+            presetId: "metric",
+            presetVersion: 1,
+            bindings: { value: [{ datasetId: "q", fieldId: "value" }] },
+          },
+        },
+      ],
+    });
+    const insertDashboard = database.prepare(
+      "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,'member','team-a','private','Fixed views',?,2,1)",
+    );
+    const rawSource = (count: number): DataSource => ({
+      type: "sites",
+      siteIds: sites.slice(0, count).reverse(),
+    });
+    insertDashboard.run(
+      id,
+      JSON.stringify(dashboardConfigV2Schema.parse(config(rawSource(2)))),
+    );
+    const update = database.prepare(
+      "UPDATE dashboards SET config_json=? WHERE id=?",
+    );
+    const use = (source: DataSource) =>
+      update.run(JSON.stringify(config(source)), id);
+    const timeRange = (from: number, to: number) => ({
+      kind: "absolute",
+      from: new Date(from).toISOString(),
+      to: new Date(to).toISOString(),
+      timeZone: "Asia/Kathmandu",
+    });
+    const read = (other: Record<string, string> = {}) => {
+      trace.preparedSql.length = 0;
+      trace.bindings.length = 0;
+      return call(traced, "member", "GET", {
+        id,
+        query:
+          "?" +
+          new URLSearchParams({
+            configVersion: "2",
+            view: "data",
+            cardId,
+            timeRange: JSON.stringify(timeRange(start, end)),
+            ...other,
+          }),
+      });
+    };
+    const refs = () =>
+      trace.preparedSql.filter((sql) => factStatement.test(sql));
+    const snapshot = (value: number, from = start, to = end) => ({
+      rows: [{ values: { value: { kind: "value", value } } }],
+      totals: { value: { kind: "value", value } },
+      columns: [{ id: "value", unit: "count" }],
+      metadata: {
+        factSource: "fixed",
+        completeness: "complete",
+        precision: "exact",
+        window: { fromMs: from, toMs: to, timeZone: "Asia/Kathmandu" },
+      },
+    });
+    const oracle = (ids: string[]) =>
+      database
+        .prepare(
+          "SELECT count(*) AS n FROM visits WHERE site_id IN (" +
+            ids.map(() => "?").join(",") +
+            ") AND started_at>=? AND started_at<?",
+        )
+        .get(...ids, start, end)?.n;
+
+    use({ type: "site", siteId: sites[0]! });
+    const single = await read();
+    expect(single.status).toBe(200);
+    expect(single.json.data).toMatchObject({
+      status: "ok",
+      queriesExecuted: 1,
+      queryLimit: 8,
+      datasets: [snapshot(1)],
+    });
+    expect(refs()).toHaveLength(1);
+    expect(refs()[0]).not.toContain("overview_raw_admission");
+
+    for (const count of [2, 9, 50]) {
+      use(rawSource(count));
+      const raw = await read();
+      expect(oracle(sites.slice(0, count))).toBe(count);
+      expect(raw.status).toBe(200);
+      expect(raw.json.data).toMatchObject({
+        status: "ok",
+        queriesExecuted: 1,
+        queryLimit: 8,
+        datasets: [
+          {
+            ...snapshot(count),
+            metadata: {
+              ...snapshot(count).metadata,
+              provenance: "fixed",
+              provider: {
+                approximateVisitors: true,
+                sources: Array.from({ length: count }, () => ({
+                  source: "raw",
+                  filterScope: { resolved: "event" },
+                })),
+              },
+            },
+          },
+        ],
+      });
+      expect(refs()).toHaveLength(1);
+      expect(refs()[0]).toContain("overview_raw_admission");
+      expect(refs()[0]).toContain("CROSS JOIN visits");
+      expect(trace.bindings.every((binding) => binding.length <= 100)).toBe(
+        true,
+      );
+      expect(
+        trace.preparedSql.every(
+          (sql) => Buffer.byteLength(sql, "utf8") <= 100000,
+        ),
+      ).toBe(true);
+    }
+
+    const rawCompare = await read({
+      reference: JSON.stringify({ mode: "previous" }),
+    });
+    expect(rawCompare.json.data).toMatchObject({
+      status: "ok",
+      queriesExecuted: 2,
+      queryLimit: 8,
+      datasets: [snapshot(50)],
+      referenceDatasets: [snapshot(3, start - (end - start) - 1, start - 1)],
+    });
+    expect(refs()).toHaveLength(2);
+    expect(refs().every((sql) => sql.includes("overview_raw_admission"))).toBe(
+      true,
+    );
+
+    use(rawSource(9));
+    const unavailableReference = await read({
+      reference: JSON.stringify({
+        mode: "previous",
+        filterDsl: 'page.path eq "/ref"',
+      }),
+    });
+    expect(unavailableReference.json.data).toMatchObject({
+      status: "partial",
+      queriesExecuted: 1,
+      datasets: [snapshot(9)],
+      referenceDatasets: [],
+      queries: [
+        { status: "partial", referenceReason: "query_budget_exceeded" },
+      ],
+    });
+    expect(refs()).toHaveLength(1);
+
+    use(rawSource(2));
+    const comparison = await read({
+      filterDsl: 'page.path eq "/shown"',
+      reference: JSON.stringify({
+        mode: "previous",
+        filterDsl: 'page.path eq "/ref"',
+      }),
+    });
+    expect(comparison.json.data).toMatchObject({
+      status: "ok",
+      queriesExecuted: 4,
+      queryLimit: 8,
+      datasets: [snapshot(2)],
+      referenceDatasets: [snapshot(1, start - (end - start) - 1, start - 1)],
+    });
+    expect(refs()).toHaveLength(4);
+    expect(refs().some((sql) => sql.includes("overview_raw_admission"))).toBe(
+      false,
+    );
+
+    const emptyStart = end + 1000;
+    const emptyEnd = emptyStart + 1000;
+    const empty = await read({
+      timeRange: JSON.stringify(timeRange(emptyStart, emptyEnd)),
+    });
+    expect(empty.json.data).toMatchObject({
+      status: "ok",
+      queriesExecuted: 1,
+      datasets: [snapshot(0, emptyStart, emptyEnd)],
+    });
+    expect(refs()).toHaveLength(1);
+
+    // Half-open raw edges and an authoritative complete hour must never be
+    // counted together with the raw shadow Visit inside that covered hour.
+    visit.run("prefix-a", "/shown", start, sites[0]);
+    visit.run("suffix-a", "/shown", (h + 2) * hour + 1000, sites[0]);
+    database
+      .prepare(
+        "INSERT INTO visit_hourly_aggregation_state(site_id,site_pk,aggregated_until_hour) SELECT site_id,site_pk,?1 FROM site_identities WHERE site_id=?2",
+      )
+      .run(h + 1, sites[0]);
+    database
+      .prepare(
+        "INSERT INTO visit_hourly_rollups(site_id,site_pk,hour_bucket,views,input_cutoff_ms) SELECT site_id,site_pk,?1,4,?2 FROM site_identities WHERE site_id=?3",
+      )
+      .run(h + 1, (h + 2) * hour, sites[0]);
+    use({ type: "site", siteId: sites[0]! });
+    expect((await read()).json.data.datasets).toMatchObject([snapshot(6)]);
+    use(rawSource(2));
+    const mixed = await read();
+    expect(oracle(sites.slice(0, 2))).toBe(4);
+    expect(mixed.json.data).toMatchObject({
+      status: "ok",
+      queriesExecuted: 2,
+      datasets: [
+        {
+          ...snapshot(7),
+          metadata: {
+            ...snapshot(7).metadata,
+            provider: { sources: [{ source: "raw" }, { source: "rollup" }] },
+          },
+        },
+      ],
+    });
+    expect(refs().some((sql) => sql.includes("visit_hourly_rollups"))).toBe(
+      true,
+    );
+    expect(refs().some((sql) => sql.includes("overview_raw_admission"))).toBe(
+      false,
+    );
+    use(rawSource(8));
+    expect((await read()).json.data).toMatchObject({
+      status: "ok",
+      queriesExecuted: 8,
+      queryLimit: 8,
+      datasets: [snapshot(13)],
+    });
+    expect(refs().some((sql) => sql.includes("overview_raw_admission"))).toBe(
+      false,
+    );
+    use(rawSource(9));
+    expect((await read()).json.data).toMatchObject({
+      status: "unavailable",
+      queriesExecuted: 0,
+      queries: [{ status: "error", code: "query_budget_exceeded" }],
+      datasets: [],
+    });
+    expect(refs()).toHaveLength(0);
+
+    use(rawSource(51));
+    expect((await read()).status).toBe(422);
+    expect(refs()).toHaveLength(0);
+
+    use({ type: "sites", siteIds: [sites[0]!, "site-b1"] });
+    const foreign = await read();
+    expect(foreign.json.data).toMatchObject({
+      datasets: [],
+      queries: [{ status: "error", code: "capability-denied" }],
+    });
+    expect(refs()).toHaveLength(0);
+    use(rawSource(2));
+    membership.run(JSON.stringify([sites[0]]));
+    const revoked = await read();
+    expect(revoked.json.data).toMatchObject({
+      datasets: [],
+      queries: [{ status: "error", code: "capability-denied" }],
+    });
+    expect(refs()).toHaveLength(0);
+  });
+
   it("plans both private scalar Visit header windows in one bounded fact budget", async () => {
     const { database, env } = fixture();
     const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };

@@ -10,6 +10,7 @@ import {
   scopedFilterMetadata,
 } from "@/lib/edge/analytics/contract";
 import {
+  fullHourlyRollupBounds,
   queryOverviewAndTrendForSitesFromHourlyRollupsPartial,
   queryOverviewForSitesFromHourlyRollupsPartial,
 } from "@/lib/edge/analytics/providers/d1/internal/hourly-rollup-queries";
@@ -215,6 +216,26 @@ visit_source AS MATERIALIZED (
     AND started_at >= ? AND started_at < ?
 )`;
 }
+function guardedTeamOverviewRawSourceCte(siteCount: number): string {
+  // One authorized set of keys is shared by admission and the indexed fact
+  // read. CROSS JOIN puts the one-row admission check before the Visit seek.
+  return `
+selected_sites AS MATERIALIZED ${sitePksFromSiteIdsSql(siteCount)},
+overview_raw_admission AS MATERIALIZED (
+  SELECT NOT EXISTS(
+    SELECT 1 FROM visit_hourly_aggregation_state h
+    WHERE h.site_pk IN (SELECT site_pk FROM selected_sites)
+      AND h.aggregated_until_hour + 1 > ?
+  ) AS allowed
+),
+visit_source AS MATERIALIZED (
+  SELECT v.site_id, v.visitor_id, v.session_id, v.duration_ms
+  FROM overview_raw_admission admission CROSS JOIN visits v
+  WHERE admission.allowed
+    AND v.site_pk IN (SELECT site_pk FROM selected_sites)
+    AND v.started_at >= ? AND v.started_at < ?
+)`;
+}
 function teamOverviewCtes(metricSource: string, verifyBounce = false): string {
   const isBounce = verifyBounce
     ? "visit_count = 1 AND " +
@@ -269,8 +290,21 @@ export async function queryTeamOverviewFromD1(
   window: QueryWindow,
   diagnostics?: D1ReadDiagnostics,
   filters?: FilterDocument,
+  options?: { readonly requireUncovered?: boolean },
 ): Promise<Map<string, OverviewAggregateRow>> {
   if (siteIds.length === 0) return new Map();
+  if (
+    options?.requireUncovered &&
+    (hasEffectiveFilter(filters) ||
+      siteIds.length > MAX_SITE_IDS_PER_D1_QUERY - 1)
+  )
+    throw new AnalyticsProviderDomainError({
+      kind: "invalid-input",
+      issues: [{ path: "source", code: "fixed_views_raw_shape_not_supported" }],
+    });
+  const rawAdmission = options?.requireUncovered
+    ? fullHourlyRollupBounds(window)
+    : null;
   const result = new Map<string, OverviewAggregateRow>();
   const datasets = hasEffectiveFilter(filters)
     ? scopedDatasetsForSites(siteIds, window, filters, 2)
@@ -281,13 +315,20 @@ export async function queryTeamOverviewFromD1(
   for (const { siteIds: chunk, dataset } of datasets) {
     const sourceCte = dataset
       ? `${dataset.ctes},`
-      : `${buildTeamOverviewSourceCte(chunk.length)},`;
+      : rawAdmission
+        ? `${guardedTeamOverviewRawSourceCte(chunk.length)},`
+        : `${buildTeamOverviewSourceCte(chunk.length)},`;
     const metricSource = dataset?.visitRelation ?? "visit_source";
     const sql = `
 WITH
 ${sourceCte}
 ${teamOverviewCtes(metricSource, dataset !== null)}
 ${TEAM_OVERVIEW_SELECT}
+${
+  rawAdmission
+    ? "UNION ALL SELECT NULL, 0, 0, 0, 0, 0, 0 FROM overview_raw_admission WHERE NOT allowed"
+    : ""
+}
 `;
     const rows = await queryD1All<Record<string, unknown>>(
       env,
@@ -298,10 +339,24 @@ ${TEAM_OVERVIEW_SELECT}
             window.startMs,
             window.endExclusiveMs,
           ]
-        : visitSourceBindingsForSites(chunk, window),
+        : rawAdmission
+          ? [
+              ...chunk,
+              rawAdmission.firstFullHour,
+              window.startMs,
+              window.endExclusiveMs,
+            ]
+          : visitSourceBindingsForSites(chunk, window),
       diagnostics,
     );
     for (const row of rows) {
+      if (rawAdmission && row.siteId === null)
+        throw new AnalyticsProviderDomainError({
+          kind: "invalid-input",
+          issues: [
+            { path: "timeRange", code: "fixed_views_raw_coverage_changed" },
+          ],
+        });
       result.set(String(row.siteId ?? ""), {
         views: Number(row.views ?? 0),
         sessions: Number(row.sessions ?? 0),

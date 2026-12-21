@@ -3,7 +3,10 @@ import { z } from "zod";
 import type { PrivateCanvasPreviewCard } from "@/lib/custom-dashboards/contract/config-v2";
 import { isCategoryDimension } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
-import { executeD1PrivateVisitPair } from "@/lib/edge/analytics/composition/d1/create-team-runtime";
+import {
+  executeD1PrivateVisitPair,
+  planD1PrivateRawFixedViews,
+} from "@/lib/edge/analytics/composition/d1/create-team-runtime";
 import {
   createEdgeSiteAnalyticsRuntime,
   createEdgeTeamAnalyticsRuntime,
@@ -195,6 +198,46 @@ export function readPrivateCanvasCardData(
     siteIds,
   ) => (await readSiteSet(siteIds))?.identity ?? null;
 
+  const resolveRawFixedViews: CanvasCardReadOptions["resolveRawFixedViews"] =
+    dashboardTenant
+      ? async ({ siteIds, timeRange, scopePreference }, signal) => {
+          const scoped = await readSiteSet(siteIds);
+          if (!scoped) throw new Error("capability-denied");
+          const { subject } = scoped;
+          signal?.throwIfAborted();
+          const planned = await memo(
+            [
+              "raw-fixed-views-admission",
+              scoped.identity,
+              timeRange,
+              scopePreference,
+              nowMs,
+            ],
+            () =>
+              planD1PrivateRawFixedViews(
+                { env },
+                {
+                  snapshot: subject,
+                  context: teamQueryContext(
+                    dashboardTenant,
+                    audience,
+                    subject.siteIds,
+                  ),
+                  time: createQueryTime(
+                    Date.parse(timeRange.from),
+                    Date.parse(timeRange.to),
+                    timeRange.timeZone,
+                    nowMs,
+                  ),
+                  scopePreference,
+                },
+                request.signal,
+              ),
+          );
+          signal?.throwIfAborted();
+          return planned;
+        }
+      : undefined;
   const authorize: CanvasCardReadOptions["authorize"] = async (intent) => {
     if (intent.kind === "explore" || intent.input.subject.type === "site") {
       const siteId =
@@ -512,6 +555,7 @@ export function readPrivateCanvasCardData(
     factBrush: input.factBrush,
     authorize,
     authorizeSiteSet,
+    ...(resolveRawFixedViews ? { resolveRawFixedViews } : {}),
     executeFixed,
     executeExplore,
     ...(resolveScopedVisitExplore ? { resolveScopedVisitExplore } : {}),
