@@ -174,7 +174,7 @@ beforeEach(() => {
 });
 
 describe("/submit version-independent contract", () => {
-  it("limits opted-in ordinary event projection to Visit-linked v7 input", async () => {
+  it("projects both v7 ordinary identities without rewriting system and legacy events", async () => {
     // A real migrated SQLite D1 handles the replay preflight. Inspect the
     // forwarded facts: the public empty 204 is deliberately not a receipt.
     const db = createMigratedDatabase();
@@ -235,7 +235,7 @@ describe("/submit version-independent contract", () => {
       });
       expect(sent()[0].body.client.eventData).toEqual({ tier: "paid" });
       for (const [index, eventId, name, systemId, data] of [
-        [1, "standalone", "signup", null, properties],
+        [1, "standalone", "signup_public", null, { tier: "paid" }],
         [2, "observed", "#outbound_click", -100, observation],
       ] as const) {
         const forwarded = sent()[index];
