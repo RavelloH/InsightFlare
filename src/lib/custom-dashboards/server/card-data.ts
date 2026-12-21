@@ -49,6 +49,7 @@ import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
 import {
   type CanvasDemandPlan,
   compileInternalCanvasDemand,
+  compileScopedVisitAlignment,
   isNativeDemandVisitViews,
 } from "@/lib/custom-dashboards/query/canvas-card-schema";
 import {
@@ -1699,6 +1700,21 @@ function canvasGlobalWindow(
     timeZone: zone,
     interval: options.privateDashboard ? options.interval : undefined,
     customRange: { from, to },
+  });
+}
+
+/** Metadata-only planning for the closed internal alignment proof.
+ * Use the same current window resolver as existing Canvas card reads. */
+export function compilePrivateCanvasAlignmentWindow(
+  config: CanvasReadableConfig,
+  card: PrivateCanvasPreviewCard,
+  options: CanvasCardReadOptions,
+) {
+  const window = canvasGlobalWindow(config, options);
+  return compileScopedVisitAlignment(card, {
+    fromMs: window.from,
+    toMs: window.to,
+    timeZone: window.timeZone,
   });
 }
 

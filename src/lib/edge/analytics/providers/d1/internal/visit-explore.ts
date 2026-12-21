@@ -562,9 +562,7 @@ export async function queryAuthorizedVisitExploreFromD1(
   );
 }
 
-/** Admit a raw Visit scalar through the exact provider plan without reading
- * any facts. Distinct metrics count in-window (site, local ID) pairs only. */
-export function inspectRawVisitScalar(input: VisitExploreQuery): number {
+function validateRawVisitScalar(input: VisitExploreQuery) {
   const [measure] = input.measures;
   if (
     input.grain !== "visit" ||
@@ -586,6 +584,12 @@ export function inspectRawVisitScalar(input: VisitExploreQuery): number {
   validateVisitExplore(input);
   // Reject unsupported time equally for a populated and an empty grant.
   boundedReadRange(input);
+}
+
+/** Admit a raw Visit scalar through the exact provider plan without reading
+ * any facts. Distinct metrics count in-window (site, local ID) pairs only. */
+export function inspectRawVisitScalar(input: VisitExploreQuery): number {
+  validateRawVisitScalar(input);
   const { subject } = input.context;
   if (subject.kind === "site") return 2;
   const plan = planTeamVisitAggregates(
@@ -594,6 +598,117 @@ export function inspectRawVisitScalar(input: VisitExploreQuery): number {
     createTeamExploreFactStatementBudget(),
   );
   return (plan?.shards.length ?? 0) * 2;
+}
+
+type ScopedAlignmentInput = {
+  readonly subject: SemanticSubjectDomain;
+  readonly query: VisitExploreQuery;
+};
+
+/** Prepare the two separately authorised Views reads before either is
+ * dispatched. Its only consumer is the internal private Canvas proof. */
+export function preparePrivateVisitAlignment(
+  env: Env,
+  sides: readonly [ScopedAlignmentInput, ScopedAlignmentInput],
+  execution: EventExploreExecution,
+) {
+  const guard = () => guardEventExploreExecution(execution);
+  guard();
+  const { teamId } = sides[0].subject;
+  if (
+    !teamId ||
+    sides.some(
+      ({ subject, query }) =>
+        subject.teamId !== teamId ||
+        !subject.siteIds.length ||
+        !matchesPrivateScopedExploreSubject(query.context, subject) ||
+        !query.context.policy.allowedOperations.has("explore"),
+    )
+  )
+    throw new AnalyticsProviderDomainError({
+      kind: "capability-denied",
+      capability: "explore",
+    });
+  if (
+    !canRankScopedSites(
+      new Set(sides.flatMap(({ subject }) => subject.siteIds)).size,
+    )
+  )
+    expensive();
+  const current = sides[0].query.time;
+  for (const { query } of sides) {
+    validateRawVisitScalar(query);
+    if (
+      query.measures[0]?.operation !== "metric" ||
+      query.measures[0].metric !== "views" ||
+      query.scopePlan ||
+      query.time.fullHistory ||
+      query.time.readRange ||
+      query.time.filterRange ||
+      query.time.range.startMs !== current.range.startMs ||
+      query.time.range.endExclusiveMs !== current.range.endExclusiveMs ||
+      query.time.reportingTimeZone !== current.reportingTimeZone ||
+      query.time.capturedAtMs !== current.capturedAtMs ||
+      query.time.capturedAtMs !== execution.capturedAtMs
+    )
+      invalid("query", "unsupported_private_visit_alignment");
+  }
+  const budget = createTeamExploreFactStatementBudget();
+  const prepare = ({ subject, query }: ScopedAlignmentInput) => ({
+    subject,
+    query,
+    plan: planTeamVisitAggregates(subject.siteIds, query, budget, {
+      currentRawTeam: teamId,
+    }),
+  });
+  const prepared = [prepare(sides[0]), prepare(sides[1])] as const;
+  const readSides = new Set<0 | 1>();
+  return {
+    plannedFactStatements: prepared.reduce(
+      (n, side) => n + (side.plan?.shards.length ?? 0) * 2,
+      0,
+    ),
+    async read(index: 0 | 1, signal: AbortSignal) {
+      const bounded = {
+        ...execution,
+        signal: execution.signal
+          ? AbortSignal.any([execution.signal, signal])
+          : signal,
+      };
+      const check = () => guardEventExploreExecution(bounded);
+      check();
+      if (readSides.has(index))
+        invalid("query", "private_visit_alignment_already_read");
+      readSides.add(index);
+      const { subject, query, plan } = prepared[index];
+      return presentVisitExplore(
+        env,
+        ["private-visit-alignment-v1", teamId],
+        subject.siteIds,
+        query,
+        check,
+        async (side) => {
+          const rows = await readTeamVisitAggregates(env, side, plan, check);
+          const [row] = rows;
+          const id = side.measures[0]!.id;
+          const value = row?.measures[id];
+          if (
+            rows.length !== 1 ||
+            row?.key !== "[]" ||
+            Object.keys(row.dimensions).length !== 0 ||
+            typeof value !== "number" ||
+            !Number.isSafeInteger(value) ||
+            value < 0
+          )
+            throw new AnalyticsProviderDomainError({
+              kind: "data-unavailable",
+              retryable: false,
+            });
+          return rows;
+        },
+      );
+    },
+  };
 }
 
 function guardScopedApiVisitGroup(

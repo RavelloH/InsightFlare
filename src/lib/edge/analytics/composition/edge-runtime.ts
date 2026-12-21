@@ -4,6 +4,7 @@ export {
 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
 export {
   inspectRawVisitScalar,
+  preparePrivateVisitAlignment,
   prepareScopedApiVisitHourly,
   prepareScopedApiVisitSiteRanking,
 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";

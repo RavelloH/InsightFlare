@@ -25,6 +25,7 @@ import {
   type DataSource,
 } from "@/lib/custom-dashboards/contract/config";
 import {
+  buildPrivateCanvasVisitCard,
   dashboardConfigV2Schema,
   migrateDashboardConfigV1,
   PRIVATE_HOURLY_VISIT_MAX_POINTS,
@@ -36,6 +37,7 @@ import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filt
 import {
   readPrivateCanvasFusedVisitMetricDemandProof,
   readPrivateCanvasPairedDemandProof,
+  readPrivateCanvasVisitAlignmentProof,
 } from "@/lib/custom-dashboards/server/canvas-private";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
 import {
@@ -2906,6 +2908,296 @@ describe("dashboard resource API", () => {
       code: "capability-denied",
     });
     expect(factSql()).toHaveLength(0);
+  });
+
+  it("keeps two authorised scoped Visits values separate in the staged raw Project and Align read", async () => {
+    const { database, env } = fixture();
+    const dashboardId = "12345678-1234-4123-8123-123456789ae3";
+    const team = { type: "team", teamId: "team-a" } as const;
+    const subset = { type: "sites", siteIds: ["site-a1", "site-a2"] } as const;
+    const fresh = { type: "sites", siteIds: ["site-a4", "site-a5"] } as const;
+    const from = Date.UTC(2026, 10, 1, 5);
+    const to = from + 2 * 3_600_000;
+    const timeRange = {
+      kind: "absolute",
+      from: new Date(from).toISOString(),
+      to: new Date(to).toISOString(),
+      timeZone: "America/New_York",
+    };
+    const addSite = database.prepare(
+      "INSERT INTO sites(id,team_id,name,domain) VALUES(?,'team-a','Shared name',?)",
+    );
+    for (const site of ["site-a3", "site-a4", "site-a5"])
+      addSite.run(site, site + ".test");
+    database.exec(`
+      INSERT INTO site_identities(site_id)
+      SELECT id FROM sites WHERE id NOT IN ('site-a4', 'site-a5')
+    `);
+    const grant = database.prepare(
+      "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='member'",
+    );
+    const allowed = ["site-a1", "site-a2", "site-a3", "site-a4", "site-a5"];
+    grant.run(JSON.stringify(allowed));
+    const seed = database.prepare(`
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,
+        started_at,last_activity_at,status,hostname)
+      SELECT site_pk,site_id,?1,?1,?1,'/alignment',?2,?2,'complete','fixture.test'
+      FROM site_identities WHERE site_id=?3
+    `);
+    for (const [site, n] of [
+      ["site-a1", 2],
+      ["site-a2", 3],
+      ["site-a3", 4],
+      ["site-b1", 7],
+    ] as const)
+      for (let i = 0; i < n; i++)
+        seed.run(site + "-" + i, from + i * 1_800_000, site);
+    seed.run("before", from - 1, "site-a1");
+    seed.run("exclusive", to, "site-a2");
+    const oracle = database.prepare(`
+      SELECT
+        count(*) FILTER (WHERE s.team_id = 'team-a') AS team_views,
+        count(*) FILTER (WHERE s.id IN ('site-a1', 'site-a2')) AS subset_views,
+        count(*) FILTER (WHERE s.id IN ('site-a4', 'site-a5')) AS fresh_views
+      FROM visits v JOIN site_identities i USING (site_pk) JOIN sites s ON s.id = i.site_id
+      WHERE v.started_at >= ? AND v.started_at < ?
+    `);
+    const expected = oracle.get(from, to);
+    expect(expected).toEqual({
+      team_views: 9,
+      subset_views: 5,
+      fresh_views: 0,
+    });
+
+    const existing = insertReadOnlyScopedDashboard(
+      database,
+      dashboardId,
+      "member",
+      "team-a",
+      team,
+    );
+    const chart = buildPrivateCanvasVisitCard(
+      "aligned-card",
+      "Independent totals",
+      team,
+    );
+    const chosen = buildPrivateCanvasVisitCard("subset-card", "", {
+      ...subset,
+      siteIds: [...subset.siteIds],
+    });
+    if (!chart || !chosen)
+      throw new Error("Expected the existing authored Views shape");
+    const configForSubset = (
+      source: typeof fresh | typeof subset,
+      rightField = "views",
+    ) =>
+      privateScopedDashboardConfigSchema.parse({
+        ...existing,
+        layout: {
+          ...existing.layout,
+          items: [...existing.layout.items, { cardId: chart.id, size: "fat" }],
+        },
+        cards: [
+          ...existing.cards,
+          {
+            ...chart,
+            queries: [
+              chart.queries[0],
+              {
+                ...chosen.queries[0],
+                id: "chosen-views",
+                source,
+              },
+            ],
+            transforms: [
+              {
+                id: "named-team",
+                kind: "project",
+                inputs: ["visit-views"],
+                params: {
+                  fields: [
+                    { fieldId: "views", as: "team-views", label: "Team Views" },
+                  ],
+                },
+              },
+              {
+                id: "aligned",
+                kind: "align",
+                inputs: ["named-team", "chosen-views"],
+                params: {
+                  mode: "inner",
+                  broadcast: "right",
+                  keys: [],
+                  matchAbsent: "never",
+                  rightFields: [{ fieldId: rightField, as: "subset-views" }],
+                },
+              },
+            ],
+            visualization: {
+              mode: "preset",
+              presetId: "metric-list",
+              presetVersion: 1,
+              bindings: {
+                values: [
+                  { datasetId: "aligned", fieldId: "team-views" },
+                  { datasetId: "aligned", fieldId: "subset-views" },
+                ],
+              },
+            },
+          },
+        ],
+      });
+    const saveFixture = database.prepare(
+      "UPDATE dashboards SET config_json=? WHERE id=?",
+    );
+    async function load(config: ReturnType<typeof configForSubset>) {
+      saveFixture.run(JSON.stringify(config), dashboardId);
+      const allowedView = await call(env, "member", "GET", {
+        id: dashboardId,
+        query: "?configVersion=3",
+      });
+      expect(allowedView.status).toBe(200);
+      return privateScopedDashboardConfigSchema.parse(
+        allowedView.json.dashboard.config,
+      );
+    }
+    const saved = await load(configForSubset(subset));
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const actual = { ...env, DB: createSqliteD1Database(database, trace) };
+    const facts = () =>
+      trace.preparedSql.filter((sql) => factStatement.test(sql));
+    const read = (
+      config = saved,
+      request = new Request("https://app.test/dag-proof"),
+    ) =>
+      readPrivateCanvasVisitAlignmentProof(request, actual, {
+        config,
+        cardId: chart.id,
+        dashboardTeamId: "team-a",
+        session: session("member"),
+        timeRange,
+        nowMs: to + 1,
+      });
+    const request = new Request("https://app.test/dag-proof");
+    const paired = await read(saved, request);
+    if (!paired.ok) throw new Error(JSON.stringify(paired));
+    expect(paired).toMatchObject({
+      window: { fromMs: from, toMs: to, timeZone: "America/New_York" },
+      queriesExecuted: 2,
+      plannedFactStatements: 4,
+      roots: [
+        { datasetId: "aligned", fieldId: "team-views" },
+        { datasetId: "aligned", fieldId: "subset-views" },
+      ],
+    });
+    expect(paired.datasets.find(({ id }) => id === "aligned")).toMatchObject({
+      rows: [
+        {
+          key: [],
+          values: {
+            "team-views": datasetValue(9),
+            "subset-views": datasetValue(5),
+          },
+        },
+      ],
+    });
+    for (const id of ["visit-views", "chosen-views"]) {
+      expect(
+        paired.datasets.find((dataset) => dataset.id === id)?.metadata,
+      ).toMatchObject({
+        completeness: "complete",
+        provenance: "raw",
+        provider: {
+          query: {
+            time: {
+              range: { startMs: from, endExclusiveMs: to },
+              reportingTimeZone: "America/New_York",
+              capturedAtMs: to + 1,
+            },
+          },
+        },
+      });
+    }
+    expect(
+      trace.preparedSql.some((statement) =>
+        /^UPDATE "dashboards"/.test(statement),
+      ),
+    ).toBe(false);
+    expect(facts()).toHaveLength(4);
+    expect(facts().every((sql) => /authorized_visit_sites/.test(sql))).toBe(
+      true,
+    );
+    expect(
+      trace.bindings.filter(
+        (values) => values.includes(from) && values.includes(to),
+      ),
+    ).toHaveLength(4);
+    expect(
+      Math.max(...trace.bindings.map(({ length }) => length)),
+    ).toBeLessThanOrEqual(100);
+    expect(await read(saved, request)).toEqual({
+      ok: false,
+      code: "scoped_alignment_request_limit",
+    });
+    expect(facts()).toHaveLength(4);
+
+    trace.preparedSql.length = 0;
+    const actualZero = await read(await load(configForSubset(fresh)));
+    expect(actualZero).toMatchObject({ ok: true, plannedFactStatements: 4 });
+    if (!actualZero.ok) throw new Error(JSON.stringify(actualZero));
+    expect(
+      actualZero.datasets.find(({ id }) => id === "aligned"),
+    ).toMatchObject({
+      rows: [
+        {
+          key: [],
+          values: {
+            "team-views": datasetValue(9),
+            "subset-views": datasetValue(0),
+          },
+        },
+      ],
+    });
+    expect(facts()).toHaveLength(4);
+
+    trace.preparedSql.length = 0;
+    await expect(
+      read(configForSubset(subset, "missing")),
+    ).resolves.toMatchObject({
+      ok: false,
+      issue: {
+        code: "unknown_field",
+        path: ["transforms", 1, "params", "rightFields", 0, "fieldId"],
+      },
+    });
+    expect(facts()).toEqual([]);
+    await expect(
+      read(
+        saved,
+        new Request("https://app.test/dag-proof", {
+          signal: AbortSignal.abort(),
+        }),
+      ),
+    ).resolves.toEqual({ ok: false, code: "request-cancelled" });
+    expect(facts()).toEqual([]);
+    grant.run(JSON.stringify(allowed.filter((siteId) => siteId !== "site-a2")));
+    await expect(read()).resolves.toEqual({
+      ok: false,
+      code: "capability-denied",
+    });
+    expect(facts()).toEqual([]);
+
+    for (let i = 0; i < 46; i++) {
+      const site = "over-limit-" + i;
+      addSite.run(site, site + ".test");
+      allowed.push(site);
+    }
+    grant.run(JSON.stringify(allowed));
+    await expect(read()).resolves.toEqual({
+      ok: false,
+      code: "query-cost-exceeded",
+    });
+    expect(facts()).toEqual([]);
   });
 
   it("previews and CAS-saves only one named scalar Views Project through the private owner route", async () => {

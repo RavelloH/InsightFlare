@@ -1,11 +1,13 @@
 import { z } from "zod";
 
+import { executeCanvasTransforms } from "@/lib/analytics/canvas-transforms";
 import type { ColumnRef } from "@/lib/analytics/dataset";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { SCOPED_EXPLORE_CAPABILITIES } from "@/lib/api-v1/contract/dto/explore";
 import {
   type DashboardCardV2,
   type PrivateCanvasPreviewCard,
+  type PrivateCanvasQuery,
   type PrivateScopedDashboardConfig,
   privateScopedDashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -14,11 +16,15 @@ import type {
   PrivateCanvasObservedPreviewResult,
 } from "@/lib/custom-dashboards/contract/resource-v2";
 import { compileInternalCanvasDemand } from "@/lib/custom-dashboards/query/canvas-card-schema";
+import { adaptExploreDatasets } from "@/lib/custom-dashboards/query/canvas-explore-dataset";
 import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
 import { isCategoryDimension } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
-import { EVENT_EXPLORE_DEADLINE_MS } from "@/lib/edge/analytics/application/event-explore-policy";
+import {
+  EVENT_EXPLORE_DEADLINE_MS,
+  guardEventExploreExecution,
+} from "@/lib/edge/analytics/application/event-explore-policy";
 import {
   executeD1PrivateVisitPair,
   planD1PrivateRawFixedViews,
@@ -27,11 +33,13 @@ import {
   createEdgeSiteAnalyticsRuntime,
   createEdgeTeamAnalyticsRuntime,
   preparePrivateCanvasObservedHistogram,
+  preparePrivateVisitAlignment,
 } from "@/lib/edge/analytics/composition/edge-runtime";
 import { resolveTeamDashboardScope } from "@/lib/edge/analytics/composition/ssr-query-runtime";
 import {
   type AnalyticsResult,
   createQueryTime,
+  EMPTY_FILTER_DOCUMENT,
   type QueryContext,
   queryPolicyForAudience,
   type SiteId,
@@ -41,9 +49,11 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import { previousComparableRange } from "@/lib/edge/analytics/contract/helpers";
+import type { VisitExploreQuery } from "@/lib/edge/analytics/contract/operations/explore";
 import {
   createSemanticSubjectDomain,
   semanticSubjectAuthorizationKey,
+  type SemanticSubjectDomain,
 } from "@/lib/edge/analytics/engine/semantic/subject";
 import { semanticTemporalDomainsFromQueryTime } from "@/lib/edge/analytics/engine/semantic/time";
 import { assertSitesBelongToTeam } from "@/lib/edge/auth/member-site-access";
@@ -59,10 +69,12 @@ import type { Env } from "@/lib/edge/types";
 import {
   canvasExploreExecutor,
   canvasScopedExploreResolver,
+  type CanvasScopedExploreSource,
 } from "./canvas-host";
 import {
   type CanvasCardReadOptions,
   type CanvasReadableConfig,
+  compilePrivateCanvasAlignmentWindow,
   type DashboardQueryInput,
   type InternalCanvasDemandRead,
   type InternalCanvasPairedDemandRead,
@@ -378,11 +390,178 @@ export async function readPrivateCanvasFusedVisitMetricDemandProof(
   );
 }
 
+const requestedCanvasAlignments = new WeakSet<Request>();
+
+/** Internal staged read only. The caller must already have the authenticated
+ * owner's stored V3 config, as for the other private Canvas proofs. Never
+ * publish half an alignment, or mistake an unavailable input for zero. */
+export async function readPrivateCanvasVisitAlignmentProof(
+  request: Request,
+  env: Env,
+  input: Omit<
+    PrivateCanvasCardHostInput,
+    "card" | "config" | "allowScopedExplore" | "scheduler"
+  > & {
+    readonly config: PrivateScopedDashboardConfig;
+    readonly cardId: string;
+  },
+) {
+  const parsed = privateScopedDashboardConfigSchema.safeParse(input.config);
+  const card = parsed.success
+    ? parsed.data.cards.find(({ id }) => id === input.cardId)
+    : undefined;
+  if (
+    !parsed.success ||
+    !card ||
+    !input.dashboardTeamId ||
+    input.reference ||
+    input.factBrush
+  )
+    return { ok: false, code: "scoped_alignment_unavailable" } as const;
+  if (requestedCanvasAlignments.has(request))
+    return { ok: false, code: "scoped_alignment_request_limit" } as const;
+  requestedCanvasAlignments.add(request);
+  const config = parsed.data;
+  const host = privateCanvasCardHost(request, env, { ...input, config, card });
+  const execution = {
+    signal: request.signal,
+    capturedAtMs: host.nowMs,
+    deadlineMs: Date.now() + EVENT_EXPLORE_DEADLINE_MS,
+  };
+  try {
+    const compiled = compilePrivateCanvasAlignmentWindow(config, card, host);
+    if (!compiled.ok) return compiled;
+    guardEventExploreExecution(execution);
+    const { plan } = compiled;
+    const { fromMs, toMs, timeZone } = plan.window;
+    const time = createQueryTime(fromMs, toMs, timeZone, host.nowMs);
+    const timeRange = {
+      kind: "absolute" as const,
+      from: new Date(fromMs).toISOString(),
+      to: new Date(toMs).toISOString(),
+      timeZone: time.reportingTimeZone,
+    };
+    async function resolve(query: PrivateCanvasQuery) {
+      if (
+        query.kind !== "explore" ||
+        query.source.type === "site" ||
+        query.definition.source !== "visit"
+      )
+        return null;
+      const scoped = await host.resolveScopedSubject(query.source);
+      guardEventExploreExecution(execution);
+      const teamId = scoped?.subject.teamId;
+      if (
+        !scoped ||
+        teamId !== input.dashboardTeamId ||
+        !scoped.subject.siteIds.length
+      )
+        return null;
+      const definition = query.definition;
+      const scalar: VisitExploreQuery = {
+        ...definition,
+        grain: "visit",
+        context: teamQueryContext(
+          teamId,
+          "private-dashboard",
+          scoped.subject.siteIds,
+        ),
+        scopePreference: "auto",
+        filters: EMPTY_FILTER_DOCUMENT,
+        time,
+      };
+      return {
+        id: query.id,
+        subject: scoped.subject,
+        identity: scoped.identity,
+        query: scalar,
+        selection: { ...definition, timeRange },
+      };
+    }
+    const [left, right] = await Promise.all(plan.card.queries.map(resolve));
+    if (!left || !right)
+      return { ok: false, code: "capability-denied" } as const;
+    const pair = preparePrivateVisitAlignment(env, [left, right], execution);
+    const scheduler = createCanvasRequestScheduler();
+    const read = (
+      leaf: NonNullable<Awaited<ReturnType<typeof resolve>>>,
+      index: 0 | 1,
+    ) =>
+      scheduler.request(
+        leaf.identity,
+        ["private-visit-alignment-v1", leaf.selection, time],
+        async (signal) => {
+          const result = await pair.read(index, signal);
+          const data = result.value;
+          if (
+            result.source !== "raw" ||
+            data.comparison ||
+            data.pagination.hasMore ||
+            data.pagination.nextCursor
+          )
+            throw new AnalyticsProviderDomainError({
+              kind: "data-unavailable",
+              retryable: false,
+            });
+          return adaptExploreDatasets(leaf.id, leaf.selection, data, {
+            source: "raw",
+            time,
+            approximateVisitors: false,
+          }).current;
+        },
+        execution.signal,
+      );
+    // Settle both request subscriptions before combining rows. Cancellation
+    // guards stop additional fact statements; an in-flight D1 call may still
+    // finish but cannot enter this result or reset the request budget.
+    const results = await Promise.allSettled([read(left, 0), read(right, 1)]);
+    const datasets = results.map((result) => {
+      if (result.status === "rejected") throw result.reason;
+      return result.value;
+    });
+    guardEventExploreExecution(execution);
+    const transformed = executeCanvasTransforms(
+      datasets,
+      plan.card.transforms,
+      execution.signal,
+    );
+    if (!transformed.ok) return transformed;
+    const output = transformed.datasets.get(plan.roots[0].datasetId);
+    if (
+      output?.kind !== "table" ||
+      output.rows.length !== 1 ||
+      output.rows[0]?.key.length
+    )
+      return { ok: false, code: "data-unavailable" } as const;
+    return {
+      ok: true,
+      window: plan.window,
+      roots: plan.roots,
+      queriesExecuted: 2,
+      plannedFactStatements: pair.plannedFactStatements,
+      datasets: [...transformed.datasets.values()],
+    } as const;
+  } catch (error) {
+    if (request.signal.aborted)
+      return { ok: false, code: "request-cancelled" } as const;
+    if (error instanceof AnalyticsProviderDomainError)
+      return { ok: false, code: error.domainError.kind } as const;
+    throw error;
+  }
+}
+
 function privateCanvasCardHost(
   request: Request,
   env: Env,
   input: PrivateCanvasCardHostInput,
-): CanvasCardReadOptions {
+): CanvasCardReadOptions & {
+  readonly resolveScopedSubject: (
+    source: CanvasScopedExploreSource,
+  ) => Promise<{
+    readonly subject: SemanticSubjectDomain;
+    readonly identity: readonly unknown[];
+  } | null>;
+} {
   const { session, dashboardTeamId, timeRange } = input;
   const nowMs = input.nowMs ?? appNow();
   // Sibling cards and their reference reads must use the same actual site
@@ -565,14 +744,17 @@ function privateCanvasCardHost(
       : null;
   }, nowMs);
 
+  async function resolveScopedSubject(source: CanvasScopedExploreSource) {
+    return source.type === "team"
+      ? await readTeam(source.teamId)
+      : dashboardTenant
+        ? await readSiteSet(source.siteIds)
+        : null;
+  }
+
   const resolveScopedExplore = input.allowScopedExplore
     ? canvasScopedExploreResolver(async (source) => {
-        const scoped =
-          source.type === "team"
-            ? await readTeam(source.teamId)
-            : dashboardTenant
-              ? await readSiteSet(source.siteIds)
-              : null;
+        const scoped = await resolveScopedSubject(source);
         const teamId = scoped?.subject.teamId;
         if (!scoped || !teamId) return null;
         const { siteIds } = scoped.subject;
@@ -859,6 +1041,7 @@ function privateCanvasCardHost(
     factBrush: input.factBrush,
     authorize,
     authorizeSiteSet,
+    resolveScopedSubject,
     ...(resolveRawFixedViews ? { resolveRawFixedViews } : {}),
     executeFixed,
     executeExplore,
