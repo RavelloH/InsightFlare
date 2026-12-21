@@ -869,34 +869,49 @@ async function decideCollectionPolicy(
     "requestedPath" in eventData
       ? eventData.requestedPath
       : undefined;
+  const checkPath = (pathname: string) =>
+    matchBlockingRules(parsedBlockingRules, { ...requestContext, pathname });
   let blocking = matchBlockingRules(parsedBlockingRules, requestContext);
   if (blocking.allowed && typeof alternatePath === "string") {
-    blocking = matchBlockingRules(parsedBlockingRules, {
-      ...requestContext,
-      pathname: alternatePath,
-    });
+    blocking = checkPath(alternatePath);
   }
   const aliases = source === "submit" ? policy.pathAliases : undefined;
-  const canAlias =
-    !!aliases &&
-    (kind === "pageview" || (attachedEvent && kind === "custom_event"));
   const path = requestContext.pathname;
-  if (blocking.allowed && canAlias && typeof path === "string") {
-    // Preserve existing exact-rule checks for linked system observations,
-    // without applying numeric normalization to their privacy boundary.
-    const ordinaryPath =
-      kind === "pageview" ||
-      (candidate.eventName && !/^[@#]/.test(candidate.eventName));
-    const alias = aliases(path, ordinaryPath ? undefined : "exact-only");
-    if (alias !== path) {
-      blocking = matchBlockingRules(parsedBlockingRules, {
-        ...requestContext,
-        pathname: alias,
-      });
-      // A linked system observation must pass both privacy gates, but its
-      // own schema and context stay untouched.
-      if (blocking.allowed && ordinaryPath) candidate.pathname = alias;
+  const normalized =
+    blocking.allowed && aliases && typeof path === "string"
+      ? aliases(path)
+      : undefined;
+  if (normalized !== undefined && normalized !== path) {
+    blocking = checkPath(normalized);
+  }
+  if (
+    blocking.allowed &&
+    aliases &&
+    typeof alternatePath === "string" &&
+    alternatePath !== path
+  ) {
+    const normalizedAlternate = aliases(alternatePath);
+    if (
+      normalizedAlternate !== alternatePath &&
+      normalizedAlternate !== path &&
+      normalizedAlternate !== normalized
+    ) {
+      blocking = checkPath(normalizedAlternate);
     }
+  }
+  // Normalized paths are a privacy gate for all applicable v7 contexts.
+  // Writing them into analytics remains limited to the existing Visit scope.
+  if (
+    blocking.allowed &&
+    normalized !== undefined &&
+    normalized !== path &&
+    (kind === "pageview" ||
+      (attachedEvent &&
+        kind === "custom_event" &&
+        candidate.eventName &&
+        !/^[@#]/.test(candidate.eventName)))
+  ) {
+    candidate.pathname = normalized;
   }
   if (!blocking.allowed) {
     const firstBlock = blocking.blockedBy[0];

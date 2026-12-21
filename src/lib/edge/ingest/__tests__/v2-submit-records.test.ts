@@ -350,6 +350,186 @@ describe("submit records in the LogDO engine", () => {
     }
   });
   it.each([
+    {
+      label: "exact",
+      path: "/catalog/one",
+      normalized: "/catalog/section",
+      pathAliases: [{ from: "/catalog/one", to: "/catalog/section" }],
+      numericPathRules: [],
+    },
+    {
+      label: "numeric",
+      path: "/catalog/23",
+      normalized: "/catalog/:id",
+      pathAliases: [],
+      numericPathRules: [{ from: "/catalog/{id}", to: "/catalog/:id" }],
+    },
+  ])(
+    "keeps $label path-policy rejections out of WAL, D1, analytics and realtime after a settings update",
+    async ({ path, normalized, pathAliases, numericPathRules }) => {
+      const f = fixture(true, true);
+      try {
+        let blockedPaths: string[] = [];
+        let policyReads = 0;
+        const forward = vi.fn((url: string, init: RequestInit) => {
+          const next = new Request(url, init);
+          return new URL(url).pathname === "/events"
+            ? f.engine.ingestEvents(next)
+            : f.engine.ingest(next);
+        });
+        const env = {
+          ...f.env,
+          SITE_SETTINGS_KV: {
+            get: async () => {
+              policyReads++;
+              return JSON.stringify({
+                siteDomain: "example.com",
+                trackingStrength: "strong",
+                botProtectionEnabled: false,
+                pathBlacklist: blockedPaths,
+                ingestPathRules: { pathAliases, numericPathRules },
+              });
+            },
+          },
+          INGEST_DO: {
+            idFromName: (id: string) => id,
+            get: () => ({ fetch: forward }),
+          },
+        } as unknown as Env;
+        const ip = "203.0.113.5";
+        const collectToken = await issueCollectToken({
+          env,
+          siteId: "site",
+          ip,
+        });
+        const send = (records: Record<string, unknown>[]) =>
+          handleSubmitRequest(
+            new Request("https://collector.example/submit", {
+              method: "POST",
+              headers: {
+                origin: "https://example.com",
+                "cf-connecting-ip": ip,
+              },
+              body: JSON.stringify({
+                version: 1,
+                siteId: "site",
+                collectToken,
+                records,
+              }),
+            }),
+            env,
+          );
+        const context = { hostname: "example.com", pathname: path };
+        const page = (visitId: string) => ({
+          kind: "pageview",
+          recordId: "page-" + visitId,
+          visitId,
+          startedAt: Date.now(),
+          occurredAt: Date.now(),
+          visitorId: "visitor",
+          navigation: "initial",
+          context,
+        });
+        const event = (recordId: string, visitId?: string, system = false) => ({
+          kind: "event",
+          recordId,
+          occurredAt: Date.now(),
+          context,
+          identity: visitId
+            ? { kind: "visit", visitId }
+            : { kind: "standalone" },
+          name: system ? "#outbound_click" : "signup",
+          properties: system
+            ? { domain: "docs.example", url: "https://docs.example/guide" }
+            : { plan: "pro" },
+        });
+        expect(
+          (
+            await send([
+              page("previously-authorized"),
+              event("ordinary-fact", "previously-authorized"),
+              event("registered-fact", "previously-authorized", true),
+              event("standalone-fact"),
+            ])
+          ).status,
+        ).toBe(204);
+        await f.engine.forceFlush();
+        const visits = () =>
+          f.d1.db
+            .prepare("SELECT visit_id,pathname FROM visits ORDER BY visit_id")
+            .all();
+        const facts = () =>
+          f.d1.db
+            .prepare(
+              "SELECT event_id,event_name_id,visit_id FROM events ORDER BY event_id",
+            )
+            .all();
+        expect(visits()).toEqual([
+          { visit_id: "previously-authorized", pathname: normalized },
+        ]);
+        expect(facts().map((r) => r.event_id)).toEqual([
+          "ordinary-fact",
+          "registered-fact",
+          "standalone-fact",
+        ]);
+        expect(
+          facts().find((row) => row.event_id === "registered-fact"),
+        ).toMatchObject({
+          event_name_id: -100,
+          visit_id: "previously-authorized",
+        });
+        expect(
+          facts().find((row) => row.event_id === "standalone-fact")?.visit_id,
+        ).toBeNull();
+        expect(f.writeDataPoint).toHaveBeenCalled();
+        const persisted = { visits: visits(), facts: facts() };
+
+        // A cached SDK token still uses the current server-side authorization.
+        f.setTime(now + 1000);
+        for (const blockedPath of [path, normalized]) {
+          blockedPaths = [blockedPath];
+          const seq = f.state().seq;
+          forward.mockClear();
+          f.writeDataPoint.mockClear();
+          f.socketSend.mockClear();
+          const blocked = await send([
+            page("not-authorized"),
+            event("not-authorized-new-visit", "not-authorized", true),
+            event("not-authorized-prior-visit", "previously-authorized", true),
+            event("not-authorized-ordinary", "previously-authorized"),
+            event("not-authorized-standalone"),
+            event("not-authorized-independent-observation", undefined, true),
+            {
+              kind: "visibility",
+              recordId: "not-authorized-lifecycle",
+              occurredAt: Date.now(),
+              context,
+              visitId: "previously-authorized",
+              revision: 1,
+              state: "hidden",
+            },
+          ]);
+          expect(blocked.status).toBe(204);
+          expect(await blocked.text()).toBe("");
+          expect(forward).not.toHaveBeenCalled();
+          expect(f.state().seq).toBe(seq);
+          expect(f.writeDataPoint).not.toHaveBeenCalled();
+          expect(f.socketSend).not.toHaveBeenCalled();
+          await f.engine.forceFlush();
+          expect(f.writeDataPoint).not.toHaveBeenCalled();
+          expect(f.socketSend).not.toHaveBeenCalled();
+          expect({ visits: visits(), facts: facts() }).toEqual(persisted);
+        }
+        expect(policyReads).toBe(3);
+        f.restart();
+        expect({ visits: visits(), facts: facts() }).toEqual(persisted);
+      } finally {
+        f.close();
+      }
+    },
+  );
+
+  it.each([
     { mode: "exact", olderPath: "/older", otherPath: "/another" },
     { mode: "numeric", olderPath: "/products/18", otherPath: "/products/19" },
   ])(

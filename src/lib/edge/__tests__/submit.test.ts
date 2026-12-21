@@ -395,6 +395,145 @@ describe("/submit version-independent contract", () => {
     ).not.toMatch(/products|cart/);
   });
 
+  it.each([
+    {
+      label: "exact",
+      source: "/library/checklist",
+      normalized: "/library/review",
+      pathAliases: [{ from: "/library/checklist", to: "/library/review" }],
+      numericPathRules: [],
+    },
+    {
+      label: "numeric",
+      source: "/library/23",
+      normalized: "/library/:id",
+      pathAliases: [],
+      numericPathRules: [{ from: "/library/{id}", to: "/library/:id" }],
+    },
+  ])(
+    "authorizes every supplied v7 path in the $label policy without rewriting observation context",
+    async ({ source, normalized, pathAliases, numericPathRules }) => {
+      const configured = {
+        ...settings,
+        trackerFeatures: {
+          ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+          notFound: true,
+        },
+        ingestPathRules: { pathAliases, numericPathRules },
+      };
+      const withPath = (record: Rec) => ({
+        ...record,
+        context: { ...context, pathname: source },
+      });
+      const [pv, ordinary, ...lifecycle] = records().map(withPath);
+      const outboundProperties = {
+        domain: "docs.example",
+        url: "https://docs.example/guide",
+      };
+      const outbound = {
+        ...ordinary,
+        recordId: "linked-observation",
+        name: "#outbound_click",
+        properties: outboundProperties,
+      };
+      const alternate = {
+        ...ordinary,
+        context: { ...context, pathname: "/not-found" },
+        recordId: "missing-document",
+        name: "#404",
+        properties: { status: 404, detection: "router", requestedPath: source },
+      };
+      const items = [
+        pv,
+        ordinary,
+        outbound,
+        {
+          ...ordinary,
+          recordId: "standalone-policy-event",
+          identity: { kind: "standalone" },
+        },
+        {
+          ...outbound,
+          recordId: "standalone-policy-observation",
+          identity: { kind: "standalone" },
+        },
+        alternate,
+        ...lifecycle,
+      ];
+      // One issued token is kept across updates to the site settings.
+      const body = await batch(items);
+      const send = () => submit(req(body, { origin: "https://example.com" }));
+      readSettings.mockResolvedValue(configured);
+      expect((await send()).status).toBe(204);
+      expect(readSettings).toHaveBeenCalledTimes(1);
+      const accepted = sent();
+      expect(accepted).toHaveLength(items.length);
+      expect(
+        accepted.find(({ body }) => body.client?.kind === "pageview")?.body
+          .client.pathname,
+      ).toBe(normalized);
+      expect(
+        accepted.find(({ body }) => body.client?.eventId === "ev-1")?.body
+          .client.pathname,
+      ).toBe(normalized);
+      const linked = accepted.find(
+        ({ body }) => body.client?.eventId === "linked-observation",
+      );
+      expect(linked?.body.client).toMatchObject({
+        pathname: source,
+        eventName: "#outbound_click",
+        eventData: outboundProperties,
+      });
+      const missing = accepted.find(
+        ({ body }) => body.client?.eventId === "missing-document",
+      );
+      expect(missing?.body.client).toMatchObject({
+        pathname: "/not-found",
+        eventData: alternate.properties,
+      });
+      for (const row of lifecycle) {
+        expect(
+          accepted.find(({ body }) => body.client?.kind === row.kind)?.body
+            .client.pathname,
+        ).toBe(source);
+      }
+      const independent = accepted.flatMap(({ body }) => body.events ?? []);
+      expect(independent).toMatchObject([
+        {
+          eventId: "standalone-policy-event",
+          name: "signup",
+          visitId: null,
+        },
+        {
+          eventId: "standalone-policy-observation",
+          name: "#outbound_click",
+          systemId: -100,
+          visitId: null,
+        },
+      ]);
+      expect(JSON.parse(independent[1].properties)).toEqual(outboundProperties);
+
+      for (const blockedPath of [source, normalized]) {
+        readSettings.mockResolvedValue({
+          ...configured,
+          pathBlacklist: [blockedPath],
+        });
+        fetchMock.mockClear();
+        const response = await send();
+        expect(response.status).toBe(204);
+        expect(await response.text()).toBe("");
+        expect(fetchMock).not.toHaveBeenCalled();
+      }
+      expect(readSettings).toHaveBeenCalledTimes(3);
+      // Private transport telemetry may report the disposition, not its input.
+      expect(
+        JSON.stringify(env.REQUEST_ANALYTICS.writeDataPoint.mock.calls),
+      ).not.toMatch(
+        /\/library|missing-document|linked-observation|standalone-policy/,
+      );
+    },
+  );
+
   it("keeps the existing URL and previous Visit behavior if a dormant settings key is present", async () => {
     const legacy = {
       ...settings,
