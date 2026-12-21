@@ -3110,14 +3110,20 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             url.searchParams.get("configVersion") === "3" &&
             url.searchParams.get("view") === null;
           const resumeAfterFocus = async () => {
-            const entered = Promise.withResolvers<undefined>();
-            const release = Promise.withResolvers<undefined>();
+            let markEntered!: () => void;
+            const entered = new Promise<void>((resolve) => {
+              markEntered = resolve;
+            });
+            let allowResponse!: () => void;
+            const release = new Promise<void>((resolve) => {
+              allowResponse = resolve;
+            });
             // Pause transport only; the real local Worker decides access and revision.
             await page.route(
               isDetail,
               async (route) => {
-                entered.resolve(undefined);
-                await release.promise;
+                markEntered();
+                await release;
                 await route.continue();
               },
               { times: 1 },
@@ -3132,7 +3138,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
                 window.dispatchEvent(new Event("visibilitychange"));
               });
               await Promise.race([
-                entered.promise,
+                entered,
                 response.then(() => {
                   throw new Error(
                     "Focus detail refresh did not reach the pause",
@@ -3141,7 +3147,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
               ]);
               await expect(canvas).toHaveCount(0);
             } finally {
-              release.resolve(undefined);
+              allowResponse();
             }
             expect((await response).status()).toBe(200);
             await expect(add).toBeVisible();
