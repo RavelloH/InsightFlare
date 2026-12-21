@@ -872,15 +872,40 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
       const site = { type: "site", siteId: "s1" } as const;
       const sites = { type: "sites", siteIds: ["s2", "s1"] } as const;
       const team = { type: "team" } as const;
-      const capability = {
-        capability: "visit.views",
+      const commonCapability = {
         source: "visit",
         grain: "visit",
-        metric: "views",
         shape: "scalar",
         provenance: "raw",
         precision: "exact",
-      };
+        filters: false,
+        comparison: false,
+      } as const;
+      const viewing = {
+        ...commonCapability,
+        id: "visit.views",
+        metric: "views",
+        label: "Views",
+        semanticType: "visit-count",
+        additiveAcrossTime: true,
+      } as const;
+      const sessions = {
+        ...commonCapability,
+        id: "visit.sessions",
+        metric: "sessions",
+        label: "Sum of unique sessions per site",
+        semanticType: "site-local-distinct-session-count-sum",
+        additiveAcrossTime: false,
+      } as const;
+      const visitors = {
+        ...commonCapability,
+        id: "visit.site_local_visitors",
+        metric: "visitors",
+        label: "Sum of unique visitors per site",
+        semanticType: "site-local-distinct-visitor-count-sum",
+        additiveAcrossTime: false,
+      } as const;
+      const capabilities = [viewing, sessions, visitors];
       const noReads = factStatements();
       expect(noReads).toBe(0);
       for (const [subject, key, planned] of [
@@ -891,22 +916,20 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
         [team, empty, 0],
       ] as const) {
         expect(await read({ mode: "discover", subject }, key)).toEqual({
-          ...capability,
+          capabilities,
           mode: "discover",
           subjectType: subject.type,
-          filters: false,
-          comparison: false,
         });
         const { kind: _kind, ...returnedRange } = inputRange;
         expect(await read({ mode: "validate", subject, query }, key)).toEqual({
-          ...capability,
+          capability: viewing,
           mode: "validate",
           subjectType: subject.type,
           timeRange: returnedRange,
           valid: true,
         });
         expect(await read({ mode: "explain", subject, query }, key)).toEqual({
-          ...capability,
+          capability: viewing,
           mode: "explain",
           subjectType: subject.type,
           timeRange: returnedRange,
@@ -936,7 +959,7 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
         expect(
           await read({ mode: "execute", subject, query }, token),
         ).toMatchObject({
-          ...capability,
+          capability: viewing,
           mode: "execute",
           subjectType: subject.type,
           value,
@@ -1264,20 +1287,19 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
         },
         oauth,
       );
-      const { mode: _discoverMode, ...restCap } = await read(
-        { mode: "discover", subject: sites },
-        whole,
-      );
-      expect(cap).toMatchObject({
-        items: [
-          {
-            id: "visit.views",
-            ...restCap,
-            mode: "discover",
-            operation: "query_scoped_explore",
-            requiredScopes: ["analytics:read"],
-          },
-        ],
+      expect(await read({ mode: "discover", subject: sites }, whole)).toEqual({
+        mode: "discover",
+        subjectType: "sites",
+        capabilities,
+      });
+      expect(cap).toEqual({
+        items: capabilities.map((capability) => ({
+          ...capability,
+          subjectType: "sites",
+          operation: "query_scoped_explore",
+          requiredScopes: ["analytics:read"],
+          help: { topic: "query_scoped_explore", detail: "schema" },
+        })),
         cursor: null,
         hasMore: false,
       });
@@ -1303,6 +1325,11 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
             request: {
               properties: {
                 mode: { enum: ["validate", "explain", "execute"] },
+                query: {
+                  properties: {
+                    capability: { enum: capabilities.map(({ id }) => id) },
+                  },
+                },
               },
             },
             teamId: expect.any(Object),
@@ -1371,6 +1398,145 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
           oauth,
         ),
       ).toMatchObject({ value: 1 });
+
+      // Independent fixture: the same local IDs are reused on A and B.
+      // Duplicate visits, blank IDs, cross-window identities, unauthorized
+      // sites and both half-open boundaries distinguish every counting rule.
+      const offset = from + 120_000;
+      for (const [pk, siteId, id, sessionId, visitorId, ms] of [
+        [1, "s1", "outside-before", "previous", "previous", -1],
+        [1, "s1", "a-start", "x", "u", 0],
+        [1, "s1", "a-second-session", "y", "u", 11000],
+        [1, "s1", "a-visitor-only", " ", "v", 23000],
+        [1, "s1", "a-no-id", "", " ", 24000],
+        [1, "s1", "a-repeated", "x", "u", 35000],
+        [1, "s1", "outside-end", "after", "after", 60000],
+        [2, "s2", "b-start", "x", "u", 1000],
+        [2, "s2", "b-repeated", "x", "u", 49000],
+        [2, "s2", "b-second-visitor", "x", "z", 50000],
+        [3, "s3", "ungranted", "private", "private", 1000],
+        [2000, "foreign-site", "outside-tenant", "foreign", "foreign", 1000],
+      ] as const)
+        seed.run(
+          pk,
+          siteId,
+          "distinct-" + id,
+          sessionId,
+          visitorId,
+          offset + ms,
+          offset + ms,
+        );
+
+      const distinctGrant = await keyFor("distinct-restricted", "tenant", [
+        "s1",
+        "s2",
+      ]);
+      const range = (start: number, end: number) => ({
+        ...inputRange,
+        from: new Date(offset + start).toISOString(),
+        to: new Date(offset + end).toISOString(),
+      });
+      for (const [capability, exact, onA, left, right] of [
+        [sessions, 3, 2, 3, 2],
+        [visitors, 4, 2, 3, 3],
+      ] as const) {
+        const chosen = {
+          capability: capability.id,
+          timeRange: range(0, 60000),
+        };
+        const noDistinctFacts = factStatements();
+        for (const mode of ["validate", "explain"] as const) {
+          const request = { mode, subject: sites, query: chosen };
+          const rest = await read(request, whole);
+          expect(rest).toMatchObject(
+            mode === "validate"
+              ? { mode, capability, valid: true }
+              : { mode, capability, plannedFactStatements: 2 },
+          );
+          expect(await mcpRead(request, oauth)).toEqual(rest);
+        }
+        for (const mode of ["validate", "explain", "execute"]) {
+          const deniedRequest = {
+            mode,
+            subject: { type: "sites", siteIds: ["s1", "s3"] },
+            query: chosen,
+          };
+          await denied(deniedRequest, distinctGrant, 404, "resource_not_found");
+          await mcpError(
+            "query_scoped_explore",
+            { request: deniedRequest },
+            oauth,
+            "unavailable",
+          );
+          for (const extra of [
+            { comparison: true },
+            { dimensions: ["site"] },
+            { grain: capability.metric },
+          ]) {
+            const invalid = {
+              mode,
+              subject: sites,
+              query: { ...chosen, ...extra },
+            };
+            await denied(invalid, whole, 400, "validation_failed");
+            await mcpError("query_scoped_explore", { request: invalid }, oauth);
+          }
+        }
+        expect(factStatements()).toBe(noDistinctFacts);
+
+        const pair = { mode: "execute", subject: sites, query: chosen };
+        const real = await read(pair, distinctGrant);
+        expect(real).toMatchObject({ capability, value: exact });
+        expect(factStatements() - noDistinctFacts).toBe(2);
+        expect(await mcpRead(pair, oauth)).toEqual(real);
+        expect(factStatements() - noDistinctFacts).toBe(4);
+        // One absolute 60s window is not the sum of the adjacent windows.
+        for (const [timeRange, value] of [
+          [range(0, 30000), left],
+          [range(30000, 60000), right],
+        ] as const)
+          expect(
+            await mcpRead({ ...pair, query: { ...chosen, timeRange } }, oauth),
+          ).toMatchObject({ capability, value });
+        expect(left + right).toBeGreaterThan(exact);
+        expect(
+          await read({ ...pair, subject: site }, distinctGrant),
+        ).toMatchObject({
+          capability,
+          value: onA,
+        });
+        expect(
+          await mcpRead({ ...pair, subject: team }, oauth, "tenant"),
+        ).toMatchObject({
+          capability,
+          value: exact,
+        });
+        expect(await read({ ...pair, subject: team }, empty)).toMatchObject({
+          capability,
+          value: null,
+        });
+        // Facts exist but every identity is empty in this slice.
+        const onlyBlank = {
+          ...pair,
+          subject: site,
+          query: { ...chosen, timeRange: range(24000, 24001) },
+        };
+        expect(await mcpRead(onlyBlank, oauth)).toMatchObject({ value: 0 });
+        // The first window has 100 visits, but exactly one same-named local
+        // session/visitor per site, even when the tenant requires two shards.
+        const beforeShards = factStatements();
+        expect(
+          await read(
+            {
+              ...pair,
+              subject: team,
+              query: { ...chosen, timeRange: inputRange },
+            },
+            whole,
+          ),
+        ).toMatchObject({ capability, value: 99 });
+        expect(factStatements() - beforeShards).toBe(4);
+      }
 
       const beforeRejected = factStatements();
       for (const mode of ["validate", "explain", "execute"]) {
@@ -1511,38 +1677,48 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
         "INSERT INTO sites(id,team_id,name,domain) VALUES ('s1177','tenant','Same name','n1177.example.test')",
       );
       const beforeOver = factStatements();
-      for (const mode of ["validate", "explain", "execute"])
-        await denied(
-          { mode, subject: team, query },
-          whole,
-          422,
-          "query_too_expensive",
-        );
-      for (const mode of ["validate", "explain", "execute"])
-        await mcpError(
-          "query_scoped_explore",
-          { request: { mode, subject: team, query } },
-          whole,
-          "query_too_expensive",
-        );
+      for (const { id } of capabilities)
+        for (const mode of ["validate", "explain", "execute"]) {
+          const request = {
+            mode,
+            subject: team,
+            query: { ...query, capability: id },
+          };
+          await denied(request, whole, 422, "query_too_expensive");
+          await mcpError(
+            "query_scoped_explore",
+            { request },
+            whole,
+            "query_too_expensive",
+          );
+        }
       expect(factStatements()).toBe(beforeOver);
       db.prepare(
         `WITH RECURSIVE bulk(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM bulk WHERE n<20000)
         INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname)
         SELECT 2,'s2','extra-'||n,'s','u','/',?1,?1,'complete','fixture.example.test' FROM bulk`,
       ).run(from);
-      const beforeRows = factStatements();
-      expect(
-        await read({ mode: "validate", subject: team, query }, restricted),
-      ).toMatchObject({ valid: true });
-      expect(factStatements()).toBe(beforeRows);
-      await denied(
-        { mode: "execute", subject: team, query },
-        restricted,
-        422,
-        "query_too_expensive",
-      );
-      expect(factStatements() - beforeRows).toBe(1);
+      for (const { id } of capabilities) {
+        const beforeRows = factStatements();
+        const bounded = { ...query, capability: id };
+        expect(
+          await read(
+            { mode: "validate", subject: team, query: bounded },
+            restricted,
+          ),
+        ).toMatchObject({ valid: true });
+        expect(factStatements()).toBe(beforeRows);
+        const execute = { mode: "execute", subject: team, query: bounded };
+        await denied(execute, restricted, 422, "query_too_expensive");
+        expect(factStatements() - beforeRows).toBe(1);
+        await mcpError(
+          "query_scoped_explore",
+          { request: execute },
+          restricted,
+          "query_too_expensive",
+        );
+        expect(factStatements() - beforeRows).toBe(2);
+      }
       expect(
         Math.max(...trace.bindings.map((binding) => binding.length)),
       ).toBeLessThanOrEqual(100);

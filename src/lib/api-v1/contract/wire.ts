@@ -4,7 +4,7 @@ import { TRAFFIC_CHANNEL_IDS } from "@/lib/analytics/traffic-channel-rules";
 import { TypedBatchItemSchema } from "@/lib/api-v1/contract/dto/batch";
 import {
   SCOPED_EXPLORE_SUBJECT_TYPES,
-  SCOPED_VISIT_VIEWS,
+  ScopedExploreCapabilitySchema,
 } from "@/lib/api-v1/contract/dto/explore";
 import {
   SavedFilterDefinitionSchema,
@@ -77,27 +77,20 @@ export function apiV1SuccessEnvelopeSchema<
     })
     .strict();
 }
-const scopedExploreCapability = {
+const scopedExploreSubject = {
   subjectType: z.enum(SCOPED_EXPLORE_SUBJECT_TYPES),
-  capability: z.literal(SCOPED_VISIT_VIEWS),
-  source: z.literal("visit"),
-  grain: z.literal("visit"),
-  metric: z.literal("views"),
-  shape: z.literal("scalar"),
-  provenance: z.literal("raw"),
-  precision: z.literal("exact"),
 };
 const scopedExploreWindow = {
-  ...scopedExploreCapability,
+  ...scopedExploreSubject,
+  capability: ScopedExploreCapabilitySchema,
   timeRange: ApiV1AnalyticsResponseMetaSchema.shape.timeRange,
 };
 export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
   z.discriminatedUnion("mode", [
     z.strictObject({
-      ...scopedExploreCapability,
+      ...scopedExploreSubject,
       mode: z.literal("discover"),
-      filters: z.literal(false),
-      comparison: z.literal(false),
+      capabilities: z.array(ScopedExploreCapabilitySchema),
     }),
     z.strictObject({
       ...scopedExploreWindow,

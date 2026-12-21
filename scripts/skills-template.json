@@ -360,18 +360,18 @@
       "result": "Report ranked segments, selected metrics, filters, and the portion of traffic represented."
     },
     {
-      "id": "scoped_visit_views",
-      "intent": "Count raw visits exactly across an explicit site set or accessible team using the bounded Explore capability.",
+      "id": "scoped_visit_scalars",
+      "intent": "Get exact views or site-local distinct sessions or visitors across an authorized subject using bounded Explore.",
       "scope": "team",
       "requiredContext": ["approved subject", "time range"],
       "preparation": ["team.analytics.schema"],
       "operations": ["team.analytics.explore"],
       "decisionBranches": [
-        "Use mode=discover for the chosen subject before calling the operation. The only capability is visit.views, an unfiltered exact raw scalar; do not substitute it for a grouped, filtered or comparing query.",
+        "Use mode=discover for the chosen subject before calling the operation. Select visit.views, visit.sessions, or visit.site_local_visitors. They are exact raw Visit scalars, not grouped, filtered, or comparing queries.",
         "Validate and explain admit the same static plan as execute without reading facts. If the execute fact budget is exceeded, shorten the time range or select fewer sites.",
         "Use the credential's existing team; an explicit site set needs 2–50 distinct accessible sites. Reject rather than silently omit an explicit inaccessible site."
       ],
-      "result": "Report the exact count and window. Null means the authorized team site set is empty; zero means an authorized non-empty set has no matching visits."
+      "result": "Report the exact count and window. Distinct metrics sum per-site distinct counts and must not be added across windows or treated as cross-site unique identities. Null means the authorized team site set is empty; zero means no qualifying facts or identities for that metric."
     },
     {
       "id": "page_referrer_and_filter_exploration",

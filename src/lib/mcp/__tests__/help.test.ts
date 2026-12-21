@@ -553,11 +553,11 @@ describe("agent help contracts", () => {
 describe("shared agent skills", () => {
   it("preserves every legacy recipe and maps only actual tools and queries", () => {
     const api = skillDirectory().filter((x) => x.interfaces.api);
-    expect(api.map(({ id }) => id)).toContain("scoped_visit_views");
-    expect(api.filter(({ id }) => id !== "scoped_visit_views")).toHaveLength(
+    expect(api.map(({ id }) => id)).toContain("scoped_visit_scalars");
+    expect(api.filter(({ id }) => id !== "scoped_visit_scalars")).toHaveLength(
       27,
     );
-    expect(readAgentSkill("scoped_visit_views", "mcp")).toMatchObject({
+    expect(readAgentSkill("scoped_visit_scalars", "mcp")).toMatchObject({
       mcp: { tools: ["discover", "get_help", "query_scoped_explore"] },
     });
     expect(new Set(agentSkills.map((x) => x.id)).size).toBe(agentSkills.length);

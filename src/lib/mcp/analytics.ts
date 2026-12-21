@@ -157,15 +157,13 @@ export async function executeScopedMcpExplore(
   const { data } = result;
   return data.mode === "discover"
     ? {
-        items: [
-          {
-            id: data.capability,
-            ...data,
-            operation: "query_scoped_explore",
-            requiredScopes: ["analytics:read"],
-            help: { topic: "query_scoped_explore", detail: "schema" },
-          },
-        ],
+        items: data.capabilities.map((capability) => ({
+          ...capability,
+          subjectType: data.subjectType,
+          operation: "query_scoped_explore",
+          requiredScopes: ["analytics:read"],
+          help: { topic: "query_scoped_explore", detail: "schema" },
+        })),
         hasMore: false,
         cursor: null,
       }

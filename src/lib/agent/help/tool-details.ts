@@ -91,18 +91,19 @@ export const toolDetails = {
   },
   query_scoped_explore: {
     useCases: [
-      "Count raw visits across one or more authorized sites, without filters or grouping.",
+      "Count views or sum site-local distinct sessions or visitors, without filters or grouping.",
     ],
     parameters: {
       request:
-        "Shared scoped Explore request with subject, validate/explain/execute mode, and query capability visit.views.",
+        "Shared scoped Explore request with subject, validate/explain/execute mode, and a capability from discovery: visit.views, visit.sessions, or visit.site_local_visitors.",
       teamId:
         "Required for OAuth team selection. API keys derive the team from the credential.",
     },
     result:
-      "data describes the exact raw scalar and effective half-open range. Execute returns its value; zero means authorized sites with no matching visits. A verified empty API-key team returns null. Explain counts planned fact statements, excluding authorization metadata reads.",
+      "data describes the exact Visit-grain scalar and effective half-open range. Execute returns its value; zero means no contributing facts or eligible identities for that metric. A verified empty API-key team returns null. Explain counts planned fact statements, excluding authorization metadata reads.",
     limitations: [
-      "No filters, compare, dimensions, time buckets, other metrics, public shares or batch mode.",
+      "No filters, compare, dimensions, time buckets, Session/Visitor fact queries, public shares or batch mode.",
+      "Session and visitor IDs are distinct within each site for the full window. Totals are sums of those site-local counts, not cross-site unique people, and do not add across time buckets.",
       "This capability does not override credential restrictions, turn an empty OAuth site grant into team access, or replace existing general single-site query Explore.",
     ],
   },

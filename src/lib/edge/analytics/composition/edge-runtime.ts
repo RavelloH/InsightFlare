@@ -1,4 +1,4 @@
-export { inspectRawVisitViews } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
+export { inspectRawVisitScalar } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 
 import { createD1FunnelDefinitionResource } from "@/lib/edge/analytics/providers/d1/resources/funnels";
 import { createD1GoalDefinitionResource } from "@/lib/edge/analytics/providers/d1/resources/goals";

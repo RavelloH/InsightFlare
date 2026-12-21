@@ -525,16 +525,16 @@ export async function queryAuthorizedVisitExploreFromD1(
   );
 }
 
-/** Static admission for the narrow raw views scalar; it borrows the exact
- * provider plan and does not read candidates or expose any SQL. Runtime
- * still checks actual fact volume. Other request shapes remain unadvertised. */
-export function inspectRawVisitViews(input: VisitExploreQuery): number {
+/** Admit a raw Visit scalar through the exact provider plan without reading
+ * any facts. Distinct metrics count in-window (site, local ID) pairs only. */
+export function inspectRawVisitScalar(input: VisitExploreQuery): number {
   const [measure] = input.measures;
   if (
     input.grain !== "visit" ||
     input.measures.length !== 1 ||
     measure?.operation !== "metric" ||
-    measure.metric !== "views" ||
+    (measure.metric !== "views" &&
+      !scopedVisitDistinctSemanticType(measure.metric)) ||
     input.dimensions?.length ||
     input.statistics?.length ||
     input.filters?.root ||

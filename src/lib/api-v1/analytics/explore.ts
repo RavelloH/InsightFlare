@@ -2,7 +2,7 @@ import { createApiV1SiteQueryContext } from "@/lib/api-v1/analytics/query-contex
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { readBoundedJson } from "@/lib/api-v1/application/request-budget";
 import {
-  SCOPED_VISIT_VIEWS,
+  SCOPED_EXPLORE_CAPABILITIES,
   type ScopedExploreRequest,
   ScopedExploreRequestSchema,
   type SiteExploreQueryDto,
@@ -35,7 +35,7 @@ import {
 import {
   createEdgeSiteAnalyticsRuntime,
   createEdgeTeamAnalyticsRuntime,
-  inspectRawVisitViews,
+  inspectRawVisitScalar,
 } from "@/lib/edge/analytics/composition/edge-runtime";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
 import {
@@ -462,22 +462,17 @@ export async function runScopedExplore(
       teamId: principal.teamId as TeamId,
       siteIds: requested as readonly SiteId[],
     });
-    const capability = {
-      subjectType: snapshot.origin,
-      capability: SCOPED_VISIT_VIEWS,
-      source: "visit",
-      grain: "visit",
-      metric: "views",
-      shape: "scalar",
-      provenance: "raw",
-      precision: "exact",
-    } as const;
     if (mode === "discover")
       return {
         ok: true,
-        data: { ...capability, mode, filters: false, comparison: false },
+        data: {
+          mode,
+          subjectType: snapshot.origin,
+          capabilities: Object.values(SCOPED_EXPLORE_CAPABILITIES),
+        },
       };
 
+    const capability = SCOPED_EXPLORE_CAPABILITIES[input.query.capability];
     const resolved = resolveApiV1TimeRange(
       input.query.timeRange,
       execution.capturedAtMs,
@@ -502,7 +497,13 @@ export async function runScopedExplore(
     const query: VisitExploreQuery = {
       source: "visit",
       grain: "visit",
-      measures: [{ id: "views", operation: "metric", metric: "views" }],
+      measures: [
+        {
+          id: capability.metric,
+          operation: "metric",
+          metric: capability.metric,
+        },
+      ],
       dimensions: [],
       filters: EMPTY_FILTER_DOCUMENT,
       scopePreference: "auto",
@@ -510,7 +511,7 @@ export async function runScopedExplore(
         ...context,
         policy: {
           ...context.policy,
-          revision: context.policy.revision + ":subject-explore-views-v1",
+          revision: context.policy.revision + ":subject-explore-scalar-v1",
           allowedOperations: new Set(["explore"]),
           allowedFilters: new Set(),
           allowedDetails: new Set(),
@@ -523,9 +524,13 @@ export async function runScopedExplore(
         execution.capturedAtMs,
       ),
     };
-    const plannedFactStatements = inspectRawVisitViews(query);
+    const plannedFactStatements = inspectRawVisitScalar(query);
     guardEventExploreExecution(execution);
-    const prepared = { ...capability, timeRange: resolved };
+    const prepared = {
+      capability,
+      subjectType: snapshot.origin,
+      timeRange: resolved,
+    };
     if (mode === "validate")
       return { ok: true, data: { ...prepared, mode, valid: true } };
     if (mode === "explain")
@@ -551,7 +556,7 @@ export async function runScopedExplore(
     guardEventExploreExecution(execution);
     if (!result.ok) return scopedExploreFailure(result.error);
     const { rows, pagination } = result.data;
-    const value = rows[0]?.measures.views;
+    const value = rows[0]?.measures[capability.metric];
     if (
       result.data.source !== "visit" ||
       result.meta.source !== "raw" ||
