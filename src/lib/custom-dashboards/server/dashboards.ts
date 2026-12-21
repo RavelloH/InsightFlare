@@ -879,6 +879,7 @@ async function patch(
         where: and(
           eq(columns.id, param(row.id)),
           eq(columns.owner_user_id, param(session.userId)),
+          eq(columns.config_version, param(row.configVersion)),
           eq(columns.revision, param(input.expectedRevision)),
         ),
       })),
@@ -890,6 +891,8 @@ async function patch(
   if (Number(result.meta?.changes ?? 0) === 0) {
     if (current.ownerUserId !== session.userId)
       return fail(request, 403, "dashboard_forbidden");
+    if (current.configVersion !== row.configVersion)
+      return fail(request, 409, "dashboard_revision_conflict");
     return fail(request, 409, "dashboard_revision_conflict", {
       currentRevision: current.revision,
     });
@@ -911,11 +914,13 @@ async function remove(
     !isOwner && row.visibility === "team" && access?.canManage === true;
   if (!isOwner && !managerDelete)
     return fail(request, 403, "dashboard_forbidden");
-  await db(env).run(
+  const result = await db(env).run(
     compileD1Mutation(
       deleteFrom(schema.dashboards, (columns) =>
         and(
           eq(columns.id, param(row.id)),
+          eq(columns.config_version, param(row.configVersion)),
+          eq(columns.revision, param(row.revision)),
           managerDelete
             ? eq(columns.visibility, param("team"))
             : eq(columns.owner_user_id, param(session.userId)),
@@ -924,6 +929,8 @@ async function remove(
       { tag: "dashboards.delete" },
     ),
   );
+  if (Number(result.meta?.changes ?? 0) !== 1)
+    return fail(request, 409, "dashboard_revision_conflict");
   return jsonResponseFor(request, { deletedId: row.id });
 }
 

@@ -2054,6 +2054,53 @@ describe("dashboard resource API", () => {
     ).toBe("One");
   });
 
+  it.each(["PATCH", "DELETE"] as const)(
+    "does not let a stale portable %s change an explicitly converted dashboard",
+    async (method) => {
+      const { database, env } = fixture();
+      const dashboard = await createTeamDashboard(env, "member", "private");
+      const converted = JSON.stringify(
+        persistedScopedConfig({ type: "team", teamId: "team-a" }, [
+          "converted-card",
+        ]),
+      );
+      const convert = database.prepare(
+        "UPDATE dashboards SET config_version=3, config_json=?, revision=revision+1 WHERE id=?",
+      );
+      const racing = {
+        ...env,
+        DB: {
+          ...env.DB,
+          prepare(sql: string) {
+            if (/^(UPDATE|DELETE)\b/i.test(sql))
+              convert.run(converted, dashboard.id);
+            return env.DB.prepare(sql);
+          },
+        } as typeof env.DB,
+      };
+      const result = await call(racing, "member", method, {
+        id: dashboard.id,
+        ...(method === "PATCH"
+          ? { body: { expectedRevision: 2, name: "stale metadata" } }
+          : {}),
+      });
+      expect(result.status).toBe(409);
+      expect(result.json.error).not.toHaveProperty("currentRevision");
+      expect(
+        database
+          .prepare(
+            "SELECT config_version,config_json,revision,name FROM dashboards WHERE id=?",
+          )
+          .get(dashboard.id),
+      ).toEqual({
+        config_version: 3,
+        config_json: converted,
+        revision: 2,
+        name: "member private",
+      });
+    },
+  );
+
   it("lets managers delete shared dashboards but not edit or see private ones", async () => {
     const { env } = fixture();
     const shared = await createTeamDashboard(env, "member", "team");
