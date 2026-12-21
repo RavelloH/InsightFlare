@@ -1156,13 +1156,20 @@ describe("submit records in the LogDO engine", () => {
   });
 
   it.each([
-    { configured: false, fault: "none" },
-    { configured: true, fault: "none" },
-    { configured: true, fault: "D1 outage" },
-    { configured: true, fault: "lost response" },
+    // First setting, setting at cold retry, approved identity, storage fault.
+    [false, "absent", "anonymous", "none"],
+    [true, "active", "anonymous", "none"],
+    [true, "active", "anonymous", "D1 outage"],
+    [true, "active", "anonymous", "lost response"],
+    [true, "cleared", "all", "none"],
+    [true, "absent", "all", "none"],
+    [false, "absent", "all", "none"],
+    [false, "absent", "visitor", "D1 outage"],
+    [false, "absent", "user", "lost response"],
+    [false, "absent", "derived", "none"],
   ] as const)(
-    "persists a v7 standalone fact once without a Visit or Session (projection: $configured, fault: $fault)",
-    async ({ configured, fault }) => {
+    "persists a v7 standalone fact once without a Visit or Session (configured %s, cold %s, identity %s, fault %s)",
+    async (configured, cold, identity, fault) => {
       const f = fixture(true, true);
       try {
         const eventId = "standalone-ordinary";
@@ -1171,6 +1178,14 @@ describe("submit records in the LogDO engine", () => {
         const projectedName = "newsletter_public";
         const storedName = configured ? projectedName : name;
         const expectedAE = fault === "lost response" ? [] : [storedName];
+        const hasAll = identity === "all" || identity === "derived";
+        const visitorId =
+          hasAll || identity === "visitor" ? "audit-visitor" : null;
+        const sessionId = hasAll ? "audit-session" : null;
+        const userId = hasAll || identity === "user" ? "audit-user" : null;
+        let setting: "active" | "cleared" | "absent" = configured
+          ? "active"
+          : "absent";
         const rules = {
           rules: [
             {
@@ -1192,9 +1207,14 @@ describe("submit records in the LogDO engine", () => {
             get: async () =>
               JSON.stringify({
                 siteDomain: "example.com",
-                trackingStrength: "strong",
+                trackingStrength: identity === "derived" ? "weak" : "strong",
                 botProtectionEnabled: false,
-                ...(configured ? { ingestEventRules: rules } : {}),
+                ...(setting !== "absent"
+                  ? {
+                      ingestEventRules:
+                        setting === "active" ? rules : { rules: [] },
+                    }
+                  : {}),
               }),
           },
           INGEST_DO: {
@@ -1213,23 +1233,29 @@ describe("submit records in the LogDO engine", () => {
           siteId: "site",
           ip,
         });
-        const body = JSON.stringify({
-          version: 1,
-          siteId: "site",
-          collectToken,
-          records: [
-            {
-              kind: "event",
-              recordId: eventId,
-              occurredAt: now,
-              name,
-              properties,
-              identity: { kind: "standalone" },
-              context: { hostname: "example.com", pathname: "/newsletter" },
-            },
-          ],
-        });
-        const submit = async () => {
+        const body = (id: string, at: number) =>
+          JSON.stringify({
+            version: 1,
+            siteId: "site",
+            collectToken,
+            records: [
+              {
+                kind: "event",
+                recordId: id,
+                occurredAt: at,
+                name,
+                properties,
+                identity: {
+                  kind: "standalone",
+                  ...(visitorId ? { visitorId } : {}),
+                  ...(sessionId ? { sessionId } : {}),
+                  ...(userId ? { userId } : {}),
+                },
+                context: { hostname: "example.com", pathname: "/newsletter" },
+              },
+            ],
+          });
+        const submit = async (id = eventId, at = now) => {
           const response = await handleSubmitRequest(
             new Request("https://collector.example/submit", {
               method: "POST",
@@ -1237,7 +1263,7 @@ describe("submit records in the LogDO engine", () => {
                 origin: "https://example.com",
                 "cf-connecting-ip": ip,
               },
-              body,
+              body: body(id, at),
             }),
             env,
           );
@@ -1249,7 +1275,7 @@ describe("submit records in the LogDO engine", () => {
             .filter(([row]) => row.blobs?.[1] === eventId)
             .map(([row]) => row.blobs?.[0]);
         await Promise.all([submit(), submit()]);
-        expect(analytics()).toEqual([]);
+        expect.soft(analytics()).toEqual([]);
         expect(f.state().events.has(eventId)).toBe(true);
         // Recover the deferred effect from the newly marked, unflushed WAL.
         f.restart();
@@ -1298,9 +1324,12 @@ describe("submit records in the LogDO engine", () => {
             received_at: now,
             source: "browser",
             visit_id: null,
-            session_id: null,
-            visitor_id: null,
-            user_id: null,
+            session_id: identity === "derived" ? null : sessionId,
+            visitor_id:
+              identity === "derived"
+                ? expect.stringMatching(/^[0-9a-f]{64}$/)
+                : visitorId,
+            user_id: userId,
             properties_json: JSON.stringify(
               configured ? { tier: "paid" } : properties,
             ),
@@ -1313,6 +1342,11 @@ describe("submit records in the LogDO engine", () => {
             .map(([row]) => row.blobs?.[0]),
         ).toEqual(expectedAE);
 
+        const readFact = () =>
+          f.d1.db
+            .prepare("SELECT * FROM events WHERE event_id = ?")
+            .get(eventId);
+        const originalFact = readFact();
         // Count the first authorized fact in its original report hour only.
         const hour = Math.floor(now / HOUR_MS);
         const aggregation = await runEventAggregation({
@@ -1336,20 +1370,22 @@ describe("submit records in the LogDO engine", () => {
         f.engine.storageEngine.checkpoint();
         f.restart();
         expect(f.state().events.has(eventId)).toBe(false);
+        setting = cold;
         await submit();
-        expect(analytics()).toEqual(expectedAE);
-        if (configured) {
+        expect.soft(analytics()).toEqual(expectedAE);
+        if (cold !== "absent") {
           // Original event identity remains stable even when an unchanged
           // replay falls outside the normal client timestamp window.
           expect(f.state().events.has(eventId)).toBe(false);
           await f.engine.forceFlush();
         } else {
-          // The default, D1-preflight-free path retains its old disposition.
+          // With no settings field there is no ingress proof preflight.
           await expect(f.engine.forceFlush()).rejects.toThrow(
             "quarantined records",
           );
         }
-        expect(analytics()).toEqual(expectedAE);
+        expect.soft(analytics()).toEqual(expectedAE);
+        expect(readFact()).toEqual(originalFact);
         expect(
           f.d1.db.prepare("SELECT occurred_at,received_at FROM events").all(),
         ).toEqual([{ occurred_at: now, received_at: now }]);
@@ -1364,6 +1400,37 @@ describe("submit records in the LogDO engine", () => {
             message.includes(eventId),
           ),
         ).toEqual([]);
+        if (cold === "absent") {
+          // The missing proof cannot establish equivalence after the original
+          // timestamp window. Quarantine is terminal for this WAL item only.
+          const isolated = [...f.state().quarantined];
+          expect(isolated).toEqual([
+            [expect.any(Number), "conflicting_event_id"],
+          ]);
+          const next = "later-standalone";
+          const nextTime = now + 31 * 60_000;
+          await submit(next, nextTime);
+          await expect(f.engine.forceFlush()).rejects.toThrow(
+            "quarantined records",
+          );
+          expect(
+            f.d1.db
+              .prepare("SELECT event_id FROM events WHERE event_id = ?")
+              .get(next),
+          ).toEqual({ event_id: next });
+          expect(
+            f.writeDataPoint.mock.calls.filter(
+              ([row]) => row.blobs?.[1] === next,
+            ),
+          ).toHaveLength(1);
+          const cursor = f.state().cursor;
+          await f.engine.alarm();
+          expect(f.state().cursor).toBe(cursor);
+          expect([...f.state().quarantined]).toEqual(isolated);
+          expect.soft(analytics()).toEqual(expectedAE);
+        } else {
+          expect(f.state().quarantined.size).toBe(0);
+        }
       } finally {
         f.close();
       }
@@ -1490,13 +1557,20 @@ describe("submit records in the LogDO engine", () => {
       ).toBe(202);
       const delivered = () =>
         f.writeDataPoint.mock.calls.map(([row]) => row.blobs?.[1]);
-      expect(delivered()).toEqual(["trusted-server", "browser-with-identity"]);
+      expect(delivered()).toEqual(["trusted-server"]);
       await f.engine.forceFlush();
       expect(delivered()).toEqual([
         "trusted-server",
-        "browser-with-identity",
         "new-marked",
+        "browser-with-identity",
       ]);
+      expect(
+        f.d1.db
+          .prepare(
+            "SELECT user_id FROM events WHERE event_id = 'browser-with-identity'",
+          )
+          .get(),
+      ).toEqual({ user_id: "known" });
       expect(
         f.d1.db.prepare("SELECT event_id FROM events ORDER BY event_id").all(),
       ).toEqual([

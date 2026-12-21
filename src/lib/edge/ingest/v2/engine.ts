@@ -283,15 +283,12 @@ export class LogDoEngine {
               v: 4,
               ...(envelope.traceId ? { traceId: envelope.traceId } : {}),
               ...(admission ? { ordinaryReplayProof: admission.proof } : {}),
-              // Both callers are internal. Only /submit builds browser
-              // standalone envelopes; the trusted API uses source=server.
+              // Only /submit sends ordinary browser Standalone envelopes here.
+              // Optional approved identities do not make a Visit or prove a new insert.
               ...(admission ||
               (envelope.source === "browser" &&
                 envelope.systemId === null &&
-                envelope.visitId === null &&
-                envelope.sessionId === null &&
-                envelope.visitorId === null &&
-                envelope.userId === null)
+                envelope.visitId === null)
                 ? { deferStandaloneAnalytics: true as const }
                 : {}),
               siteId: this.host.siteId,
