@@ -170,7 +170,7 @@ describe("Canvas Focus details and pivot totals", () => {
       <CanvasDataTable model={model} locale="en" messages={messages} />,
     );
     expect(cells(el)).toEqual(["Zulu", "4", "Alpha", "4"]);
-    const countHeader = [...el.querySelectorAll("th")].find(
+    const countHeader = Array.from(el.querySelectorAll("th")).find(
       (node) => node.textContent === "Count",
     );
     expect(countHeader?.getAttribute("aria-sort")).toBe("none");
