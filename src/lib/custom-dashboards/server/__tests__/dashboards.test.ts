@@ -3853,6 +3853,70 @@ describe("dashboard resource API", () => {
       draftCard: draftIn(differenceConfig(saved)),
       timeRange,
     };
+    // A real ordinary stored card is the edit target. Previewing a dual
+    // draft with its ID must neither replace that card nor persist its graph.
+    expect(teamSavedCard.queries).toHaveLength(1);
+    expect(teamSavedCard.transforms).toEqual([]);
+    const dualDraft = {
+      ...body.draftCard,
+      id: teamSavedCard.id,
+      title: teamSavedCard.title,
+      description: teamSavedCard.description,
+    };
+    expect(dualDraft.queries[0]).toEqual(teamSavedCard.queries[0]);
+    trace.preparedSql.length = 0;
+    const authored = await preview(
+      { ...body, draftCard: dualDraft },
+      "member",
+      teamSavedCard.id,
+    );
+    expect(authored).toMatchObject({
+      status: 200,
+      cacheControl: "no-store",
+      json: {
+        data: {
+          cardId: teamSavedCard.id,
+          status: "ok",
+          queriesExecuted: 2,
+          queries: [
+            {
+              queryId: "visit-views",
+              status: "ok",
+              current: { rows: [{ values: { views: datasetValue(9) } }] },
+            },
+            {
+              queryId: "chosen-views",
+              status: "ok",
+              current: { rows: [{ values: { views: datasetValue(5) } }] },
+            },
+          ],
+          referenceDatasets: [],
+          transformIssues: [],
+        },
+      },
+    });
+    const authoredData = (
+      authored.json as {
+        data: Awaited<ReturnType<typeof readPrivateCanvasCardData>>;
+      }
+    ).data;
+    expect(deltaValue(authoredData)).toEqual(datasetValue(4));
+    expect(facts()).toHaveLength(4);
+    expect(
+      trace.preparedSql.some((sql) =>
+        /^\s*(?:INSERT|UPDATE|DELETE)\b/i.test(sql),
+      ),
+    ).toBe(false);
+    expect(record.get(dashboardId)).toEqual(original);
+    const reloaded = await getSavedCards([teamSavedCard.id]);
+    expect(reloaded.json.data).toEqual(baseline);
+    expect(reloaded).toMatchObject({
+      status: 200,
+      cache: "no-store",
+      facts: 2,
+      writes: [],
+    });
+    expect(record.get(dashboardId)).toEqual(original);
     const equal = configForSubset({
       type: "sites",
       siteIds: ["site-a1", "site-a2", "site-a3"],
