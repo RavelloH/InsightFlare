@@ -209,11 +209,20 @@ function MetricPlot(props: CanvasPlotProps) {
           small
         />
       ) : null;
-    const valueLabel = [
-      lead.column.label,
-      exactActual ?? actualText,
+    const fieldDescription = [
+      canvasFieldOverride(lead, model.visual)?.label ?? lead.column.label,
       lead.column.unit,
-      targetText,
+    ]
+      .filter((part): part is string => Boolean(part))
+      .join(" · ");
+    const targetDescription =
+      model.presetId === "gauge" && targetText != null
+        ? `${props.messages.customDashboards.canvas.editor.target} ${targetText}`
+        : undefined;
+    const valueLabel = [
+      fieldDescription,
+      exactActual ?? actualText,
+      targetDescription ?? targetText,
       priorLabel,
     ]
       .filter((v) => v != null)
@@ -224,7 +233,11 @@ function MetricPlot(props: CanvasPlotProps) {
         actualText={actualText}
         exactActual={exactActual}
         targetText={targetText}
+        targetDescription={targetDescription}
+        priorLegendLabel={priorLabel ?? undefined}
         valueLabel={valueLabel}
+        fieldDescription={fieldDescription}
+        large={props.size === "bigCube"}
         badge={priorBadge}
         min={domain.min}
         max={domain.max}

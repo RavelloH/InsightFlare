@@ -1,5 +1,9 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { ChartContainer } from "@insightflare/ui/chart";
+import {
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent,
+} from "@insightflare/ui/chart";
 import {
   Table,
   TableBody,
@@ -10,7 +14,14 @@ import {
   TableRow,
 } from "@insightflare/ui/table";
 import { VerticalScrollMask } from "@insightflare/ui/vertical-scroll-mask";
-import { PolarAngleAxis, PolarGrid, Radar, RadarChart } from "recharts";
+import {
+  PolarAngleAxis,
+  PolarGrid,
+  Radar,
+  RadarChart,
+  RadialBar,
+  RadialBarChart,
+} from "recharts";
 
 import {
   CHART_COMPARISON_DASH,
@@ -47,8 +58,16 @@ export interface CanvasMeterChartProps {
   readonly exactActual?: string;
   /** The formatted target, or the raw target number. */
   readonly targetText?: string | number | null;
+  /** Localized label and value for the gauge target. */
+  readonly targetDescription?: string;
+  /** Localized legend text for the previous-period marker. */
+  readonly priorLegendLabel?: string;
   /** Accessible and hover description of the whole meter. */
   readonly valueLabel: string;
+  /** The field name and unit, shown in the gauge footer. */
+  readonly fieldDescription?: string;
+  /** Use a larger central figure for the 2×2 gauge tile. */
+  readonly large?: boolean;
   /** Change against the previous period, drawn beside the figure. */
   readonly badge?: ReactNode;
   readonly min: number;
@@ -71,20 +90,32 @@ function MeterFigure({
   aria,
   after,
   badge,
+  className,
+  actualClassName,
+  actualColor,
 }: {
   readonly exactActual?: string;
   readonly actualText: string;
   readonly aria?: boolean;
   readonly after?: ReactNode;
   readonly badge?: ReactNode;
+  readonly className?: string;
+  readonly actualClassName?: string;
+  readonly actualColor?: string;
 }) {
   return (
-    <div className="flex flex-wrap items-end gap-x-1.5 gap-y-1">
+    <div
+      className={cn("flex flex-wrap items-end gap-x-1.5 gap-y-1", className)}
+    >
       <HoverHint content={exactActual}>
         <strong
           data-canvas-scalar
-          className="min-w-0 break-all font-mono text-2xl font-semibold tracking-tight tabular-nums"
+          className={cn(
+            "min-w-0 break-all font-mono text-2xl font-semibold tracking-tight tabular-nums",
+            actualClassName,
+          )}
           aria-label={aria ? exactActual : undefined}
+          style={actualColor ? { color: actualColor } : undefined}
         >
           <span
             data-canvas-scalar-display
@@ -101,13 +132,87 @@ function MeterFigure({
   );
 }
 
+interface GaugeArcMarker {
+  readonly ratio: number;
+  target: boolean;
+  previous: boolean;
+}
+
+interface GaugeAxisTickProps {
+  readonly cx?: number;
+  readonly cy?: number;
+  readonly x?: number;
+  readonly y?: number;
+  readonly radius?: number;
+  readonly payload?: {
+    readonly value?: unknown;
+    readonly coordinate?: number;
+  };
+}
+
+function GaugeMarkerTick({
+  cx = 0,
+  cy = 0,
+  x,
+  y,
+  radius = 0,
+  payload,
+  marker,
+  priorColor,
+}: GaugeAxisTickProps & {
+  readonly marker: GaugeArcMarker;
+  readonly priorColor: string;
+}) {
+  const coordinate = payload?.coordinate;
+  const tickRadius =
+    radius > 0
+      ? radius
+      : x !== undefined && y !== undefined
+        ? Math.hypot(x - cx, y - cy)
+        : 0;
+  if (!Number.isFinite(coordinate) || tickRadius <= 0) return <g />;
+  const angle = (coordinate! * Math.PI) / 180;
+  const point = (r: number, side = 0) => ({
+    x: cx + r * Math.cos(angle) - side * Math.sin(angle),
+    y: cy - r * Math.sin(angle) - side * Math.cos(angle),
+  });
+  const markerRadius = tickRadius * 0.91;
+  const targetStart = point(markerRadius - 11);
+  const targetEnd = point(markerRadius);
+  const targetPath = `M ${targetStart.x} ${targetStart.y} L ${targetEnd.x} ${targetEnd.y}`;
+  const previous = point(markerRadius + 2);
+  const previousSideA = point(markerRadius + 8, 3);
+  const previousSideB = point(markerRadius + 8, -3);
+  return (
+    <g aria-hidden="true">
+      {marker.target ? (
+        <g data-canvas-target>
+          <path d={targetPath} stroke="var(--card)" strokeWidth={4} />
+          <path d={targetPath} stroke="var(--foreground)" strokeWidth={2} />
+        </g>
+      ) : null}
+      {marker.previous ? (
+        <polygon
+          data-canvas-reference
+          points={`${previous.x},${previous.y} ${previousSideA.x},${previousSideA.y} ${previousSideB.x},${previousSideB.y}`}
+          fill={priorColor}
+        />
+      ) : null}
+    </g>
+  );
+}
+
 /** Gauge arc, bullet bar or progress bar with its figure. */
 export function CanvasMeterChart({
   kind,
   actualText,
   exactActual,
   targetText,
+  targetDescription,
+  priorLegendLabel,
   valueLabel,
+  fieldDescription,
+  large = false,
   badge,
   min,
   max,
@@ -119,92 +224,202 @@ export function CanvasMeterChart({
   color,
   thresholds,
 }: CanvasMeterChartProps) {
-  if (kind === "gauge")
+  if (kind === "gauge") {
+    const bandStarts = new Map([[0, color]]);
+    let actualColor: string | undefined;
+    const actual = clamped * (max - min) + min;
+    for (const threshold of [...thresholds].sort((a, b) => a.value - b.value)) {
+      const ratio = (threshold.value - min) / (max - min);
+      if (ratio < 1) bandStarts.set(Math.max(0, ratio), threshold.color);
+      if (threshold.value <= actual && !(outOfRange && clamped === 0))
+        actualColor = threshold.color;
+    }
+    const bands = [...bandStarts];
+    const segments = bands.flatMap(([start, bandColor], index) => {
+      const end = bands[index + 1]?.[0] ?? 1;
+      const filledEnd = Math.min(end, Math.max(start, clamped));
+      return [
+        { key: `filled-${index}`, length: filledEnd - start, fill: bandColor },
+        {
+          key: `track-${index}`,
+          length: end - filledEnd,
+          fill: thresholds.length
+            ? `color-mix(in srgb, ${bandColor} 24%, var(--muted))`
+            : "var(--muted)",
+        },
+      ].filter(({ length }) => length > 0);
+    });
+    const markerByRatio = new Map<number, GaugeArcMarker>();
+    const markerAt = (ratio: number) => {
+      const existing = markerByRatio.get(ratio);
+      if (existing) return existing;
+      const marker = {
+        ratio,
+        target: false,
+        previous: false,
+      };
+      markerByRatio.set(ratio, marker);
+      return marker;
+    };
+    if (targetRatio !== null && targetRatio >= 0 && targetRatio <= 1)
+      markerAt(targetRatio).target = true;
+    if (priorMark !== null) markerAt(priorMark).previous = true;
+    const markers = [...markerByRatio.values()].sort(
+      (a, b) => a.ratio - b.ratio,
+    );
+    const renderMarker = (tick: GaugeAxisTickProps) => {
+      const value = tick.payload?.value;
+      const ratio = typeof value === "number" ? value : Number(value);
+      const marker = markerByRatio.get(ratio);
+      return marker ? (
+        <GaugeMarkerTick marker={marker} priorColor={priorColor} {...tick} />
+      ) : (
+        <g />
+      );
+    };
+    const targetCaption = targetDescription ?? targetText;
+    const hasTargetMarker =
+      targetRatio !== null && targetRatio >= 0 && targetRatio <= 1;
+    // Radial series contain normalized arc lengths. Display the meter values instead.
+    const tooltipRows = [
+      {
+        dataKey: "actual",
+        name: fieldDescription,
+        value: actualText,
+        payload: { fill: actualColor ?? color },
+      },
+      ...(hasTargetMarker && targetCaption != null
+        ? [
+            {
+              dataKey: "target",
+              name: String(targetCaption),
+              payload: { fill: "var(--foreground)" },
+            },
+          ]
+        : []),
+      ...(priorMark !== null && priorLegendLabel
+        ? [
+            {
+              dataKey: "previous",
+              name: priorLegendLabel,
+              payload: { fill: priorColor },
+            },
+          ]
+        : []),
+    ];
+    const compactPriorLabel = large ? undefined : priorLegendLabel;
+    const rangeDescription = `${min} – ${max}${(!large || !hasTargetMarker) && targetCaption != null ? ` · ${targetCaption}` : ""}`;
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-2 px-4 pb-3">
-        <MeterFigure
-          exactActual={exactActual}
-          actualText={actualText}
-          aria
-          badge={badge}
-        />
-        <span className="-mt-1 text-xs text-muted-foreground">
-          {min} – {max}
-          {targetText != null ? ` · ${targetText}` : ""}
-        </span>
-        <HoverHint content={valueLabel}>
-          <svg
-            viewBox="0 0 120 65"
-            role="img"
-            aria-label={valueLabel}
-            // The figure sits at the top like every tile; the arc fills the
-            // rest and rests on the bottom edge.
-            preserveAspectRatio="xMidYMax meet"
-            className="min-h-0 w-full flex-1"
-          >
-            <path
-              d="M 12 58 A 48 48 0 0 1 108 58"
-              pathLength={100}
-              fill="none"
-              stroke="var(--border)"
-              strokeWidth={8}
-            />
-            <path
-              d="M 12 58 A 48 48 0 0 1 108 58"
-              pathLength={100}
-              fill="none"
-              stroke={color}
-              strokeWidth={8}
-              strokeDasharray={`${clamped * 100} 100`}
-            />
-            {thresholds.flatMap(({ value, color: markColor }, i) => {
-              const t = (value - min) / (max - min);
-              if (!(t >= 0 && t <= 1)) return [];
-              const cos = Math.cos(t * Math.PI);
-              const sin = Math.sin(t * Math.PI);
-              return [
-                <line
-                  key={i}
-                  data-canvas-threshold
-                  x1={60 - 41 * cos}
-                  y1={58 - 41 * sin}
-                  x2={60 - 55 * cos}
-                  y2={58 - 55 * sin}
-                  stroke={markColor}
-                  strokeWidth={1.5}
-                />,
-              ];
-            })}
-            {targetRatio != null && targetRatio >= 0 && targetRatio <= 1 ? (
-              <circle
-                cx={60 - 48 * Math.cos(targetRatio * Math.PI)}
-                cy={58 - 48 * Math.sin(targetRatio * Math.PI)}
-                r={3}
-                // A target is the card's own goal, drawn like the bullet and
-                // progress target lines; gold means period comparison only.
-                fill="var(--foreground)"
-              />
-            ) : null}
-            {priorMark !== null
-              ? (() => {
-                  // A small gold pointer outside the arc, tip inward.
-                  const cos = Math.cos(priorMark * Math.PI);
-                  const sin = Math.sin(priorMark * Math.PI);
-                  const at = (r: number, side: number) =>
-                    `${60 - r * cos + side * 2.75 * sin},${58 - r * sin - side * 2.75 * cos}`;
-                  return (
-                    <polygon
-                      data-canvas-reference
-                      points={`${at(52.5, 0)} ${at(58, 1)} ${at(58, -1)}`}
-                      fill={priorColor}
+      <div className="relative min-h-0 flex-1">
+        <div
+          className={cn(
+            "absolute inset-0 min-h-0",
+            compactPriorLabel && "-top-3 bottom-3",
+          )}
+        >
+          <div className="absolute inset-0" role="img" aria-label={valueLabel}>
+            <ChartContainer className="aspect-auto h-full min-h-0 w-full min-w-0">
+              <RadialBarChart
+                data={[
+                  Object.fromEntries(
+                    segments.map(({ key, length }) => [key, length]),
+                  ),
+                ]}
+                startAngle={180}
+                endAngle={0}
+                cx="50%"
+                cy="66%"
+                innerRadius={large ? "75%" : "80%"}
+                outerRadius={large ? "96%" : "100%"}
+                barCategoryGap={0}
+                margin={{
+                  top: 0,
+                  right: large ? 8 : 2,
+                  bottom: 0,
+                  left: large ? 8 : 2,
+                }}
+              >
+                {segments.map(({ key, fill }) => (
+                  <RadialBar
+                    key={key}
+                    stackId="gauge"
+                    dataKey={key}
+                    fill={fill}
+                    isAnimationActive={false}
+                  />
+                ))}
+                <ChartTooltip
+                  cursor={false}
+                  content={({ active }) => (
+                    <ChartTooltipContent
+                      active={active}
+                      payload={tooltipRows}
+                      hideLabel
+                      className="[&_.justify-between]:gap-3"
                     />
-                  );
-                })()
-              : null}
-          </svg>
-        </HoverHint>
+                  )}
+                />
+                <PolarAngleAxis
+                  type="number"
+                  domain={[0, 1]}
+                  allowDataOverflow
+                  ticks={markers.map(({ ratio }) => ratio) as never}
+                  tick={renderMarker}
+                  tickLine={false}
+                  axisLine={false}
+                  tickSize={0}
+                />
+              </RadialBarChart>
+            </ChartContainer>
+          </div>
+          <div className="pointer-events-none absolute inset-0 z-10">
+            <div className="absolute inset-x-0 top-[58%] -translate-y-1/2">
+              <MeterFigure
+                exactActual={exactActual}
+                actualText={actualText}
+                aria
+                actualColor={actualColor}
+                actualClassName={large ? "text-3xl" : "text-base"}
+                className="justify-center text-center [&>strong]:pointer-events-auto"
+              />
+            </div>
+            {badge && large ? (
+              <div className="pointer-events-auto absolute left-1/2 top-[70%] -translate-x-1/2">
+                {badge}
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div
+          className={cn(
+            "pointer-events-auto absolute z-20 flex flex-col items-center gap-0.5 text-center",
+            large ? "inset-x-4 bottom-3" : "inset-x-2 bottom-2",
+          )}
+        >
+          <div className="flex max-w-full items-center justify-center gap-1.5">
+            {fieldDescription ? (
+              <HoverHint content={fieldDescription} whenTruncated>
+                <span className="min-w-0 truncate text-xs text-muted-foreground">
+                  {fieldDescription}
+                </span>
+              </HoverHint>
+            ) : null}
+            {badge && !large ? <span className="shrink-0">{badge}</span> : null}
+          </div>
+          <div className="flex max-w-full flex-col items-center text-[0.6875rem] leading-4 text-muted-foreground">
+            <HoverHint content={rangeDescription} whenTruncated>
+              <span className="max-w-full truncate">{rangeDescription}</span>
+            </HoverHint>
+            {compactPriorLabel ? (
+              <HoverHint content={compactPriorLabel} whenTruncated>
+                <span className="max-w-full truncate">{compactPriorLabel}</span>
+              </HoverHint>
+            ) : null}
+          </div>
+        </div>
       </div>
     );
+  }
   return (
     // The figure stays at the top like every tile; the bar rests on the
     // bottom edge.

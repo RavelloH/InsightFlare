@@ -337,7 +337,7 @@ describe("Canvas presets in the V1 anatomy", () => {
     expect(fat).not.toMatch(/>\+\d/);
   });
 
-  it("marks thresholds on gauges and keeps bar thresholds above the fill", () => {
+  it("colors the gauge value by its threshold and keeps bar thresholds above the fill", () => {
     const scalar: DatasetTable = {
       ...share,
       columns: [measure],
@@ -349,6 +349,7 @@ describe("Canvas presets in the V1 anatomy", () => {
       color: { kind: "semanticRole", role: "threshold-warn" },
     });
     const markup = (presetId: string) => {
+      const size = presetId === "gauge" ? "cube" : "fat";
       const model = buildCanvasViewModel(
         presetVisualizationSchema.parse({
           mode: "preset",
@@ -365,20 +366,19 @@ describe("Canvas presets in the V1 anatomy", () => {
         }),
         [scalar],
         [],
-        "fat",
+        size,
       );
       expect(model.issues).toEqual([]);
       return renderToStaticMarkup(
         <CanvasBasicPlot
           model={model}
-          size="fat"
+          size={size}
           locale="en"
           messages={messages}
         />,
       );
     };
-    // The mark past the range is left out rather than pinned to the edge.
-    expect(markup("gauge").match(/data-canvas-threshold/g)).toHaveLength(2);
+    expect(markup("gauge")).toContain("color:var(--color-warning-indicator)");
     for (const presetId of ["bullet", "progress"]) {
       const bar = markup(presetId);
       expect(bar.match(/data-canvas-threshold/g)).toHaveLength(2);

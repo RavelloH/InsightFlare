@@ -572,10 +572,390 @@ function metricFixture(base: DashboardCardV2): DevFixture {
   };
 }
 
+function metricListFixture(): DevFixture {
+  const query = canvasEventQuery({
+    measures: [
+      count,
+      canvasNumeric("averageDuration", "avg", "/durationMs"),
+      canvasNumeric("totalTokens", "sum", "/tokens"),
+      { id: "models", operation: "count_distinct", field: model.field },
+      { id: "sources", operation: "count_distinct", field: source.field },
+    ],
+  });
+  const longestDuration = canvasEventQuery(
+    {
+      measures: [canvasNumeric("longestDuration", "max", "/durationMs")],
+    },
+    { id: "longest" },
+  );
+  const valueLabels = [
+    ...styled({
+      count: { label: "事件总数" },
+      averageDuration: { label: "平均耗时", format: "duration" },
+      totalTokens: { label: "Token 总量" },
+      models: { label: "涉及模型" },
+      sources: { label: "数据来源" },
+    }),
+    ...styled(
+      { longestDuration: { label: "最长耗时", format: "duration" } },
+      "longest",
+    ),
+  ];
+  const listCard = (
+    id: string,
+    title: string,
+    fields: readonly (string | readonly [string, string])[],
+    overrides: Preset["overrides"] = valueLabels,
+  ): DashboardCardV2 => ({
+    ...canvasCard(
+      "metric-list",
+      title,
+      [query, longestDuration],
+      { values: fields },
+      { overrides },
+    ),
+    id,
+  });
+  const formats = styled({
+    count: { label: "完整数字", format: "full" },
+    totalTokens: { label: "紧凑数字", format: "compact" },
+    averageDuration: {
+      label: "两位小数",
+      format: "decimal",
+      decimals: 2,
+    },
+  });
+  const longLabels = styled({
+    count: { label: "所选时间范围内记录的全部事件数量" },
+    averageDuration: {
+      label: "每次模型运行的平均响应耗时",
+      format: "duration",
+    },
+    totalTokens: { label: "所有模型运行累计生成的 Token 数量" },
+  });
+  const lowerIsBetter = styled({
+    averageDuration: { label: "平均耗时 · 越低越好", polarity: "negative-up" },
+  });
+  const sixValues = [
+    "count",
+    "averageDuration",
+    "totalTokens",
+    "models",
+    "sources",
+    ["longest", "longestDuration"] as const,
+  ];
+  const dashboard = page(
+    "307",
+    UI_TEST_PREFIX + "指标列表",
+    [
+      [listCard("metric-list_six_bigCube", "六项 · 2×2", sixValues), "bigCube"],
+      [
+        listCard("metric-list_three_tall", "三项 · 纵排", [
+          "count",
+          "averageDuration",
+          "totalTokens",
+        ]),
+        "tall",
+      ],
+      [
+        listCard("metric-list_four", "四项 · 纵排", sixValues.slice(0, 4)),
+        "tall",
+      ],
+      [listCard("metric-list_six_tall", "六项 · 纵排", sixValues), "tall"],
+      [
+        listCard("metric-list_duration", "时长格式与整数", [
+          "averageDuration",
+          "models",
+          ["longest", "longestDuration"],
+        ]),
+        "tall",
+      ],
+      [listCard("metric-list_one", "单项 · 横排", ["count"]), "fat"],
+      [
+        listCard("metric-list_two", "双项 · 横排", [
+          "count",
+          "averageDuration",
+        ]),
+        "fat",
+      ],
+      [
+        listCard("metric-list_three_fat", "三项 · 横排", [
+          "count",
+          "averageDuration",
+          "totalTokens",
+        ]),
+        "fat",
+      ],
+      [
+        listCard(
+          "metric-list_formats",
+          "完整数字、紧凑数字和小数",
+          ["count", "totalTokens", "averageDuration"],
+          formats,
+        ),
+        "fat",
+      ],
+      [
+        listCard(
+          "metric-list_long_labels",
+          "长标签截断",
+          ["count", "averageDuration", "totalTokens"],
+          longLabels,
+        ),
+        "fat",
+      ],
+      [
+        listCard(
+          "metric-list_lower_is_better",
+          "越低越好的对比状态",
+          ["averageDuration", "count", "totalTokens"],
+          lowerIsBetter,
+        ),
+        "fat",
+      ],
+      [
+        {
+          ...empty(
+            listCard("metric-list_empty", "无数据", [
+              "count",
+              "averageDuration",
+            ]),
+            "metric-list_empty",
+          ),
+          title: "无数据",
+        },
+        "fat",
+      ],
+      [
+        {
+          ...broken(
+            listCard("metric-list_binding_error", "配置错误", [
+              "count",
+              "averageDuration",
+            ]),
+            "metric-list_binding_error",
+          ),
+          title: "配置错误",
+        },
+        "fat",
+      ],
+      [
+        {
+          ...unavailable(
+            listCard("metric-list_source_unavailable", "数据来源不可用", [
+              "count",
+              "averageDuration",
+            ]),
+            "metric-list_source_unavailable",
+          ),
+          title: "数据来源不可用",
+        },
+        "fat",
+      ],
+    ],
+    "previous",
+  );
+  return {
+    ...dashboard,
+    description:
+      "用于检查指标列表在不同尺寸、条目数量、数值格式、对比和数据状态下的外观。",
+  };
+}
+
+function gaugeFixture(base: DashboardCardV2): DevFixture {
+  const latency = canvasNumeric("averageDuration", "avg", "/durationMs");
+  const latencyQuery = canvasEventQuery({ measures: [latency] });
+  const durationStyle = styled({
+    averageDuration: { label: "平均耗时", format: "duration" },
+  });
+  const gauge = (
+    id: string,
+    title: string,
+    options: Preset["options"],
+    query: DashboardCardV2["queries"][number] = latencyQuery,
+    value: string | readonly [string, string] = "averageDuration",
+    overrides: Preset["overrides"] = durationStyle,
+  ): DashboardCardV2 => ({
+    ...canvasCard(
+      "gauge",
+      title,
+      [query],
+      { value: [value] },
+      { options, overrides },
+    ),
+    id,
+  });
+  const compared = {
+    ...base,
+    id: "gauge_previous",
+    title: "与上期对比",
+    queries: base.queries.map((query) => ({
+      ...query,
+      context: { ...query.context, comparison: "previous" as const },
+    })),
+  };
+  const percent = canvasFixedQuery("traffic.bounce-rate", "scalar");
+  const score = canvasNumeric("score", "avg", "/scoreDelta");
+  const scoreQuery = canvasEventQuery({ measures: [score] });
+  const today = canvasEventQuery(
+    { measures: [latency] },
+    { id: "today", context: { range: { preset: "today" }, comparison: "off" } },
+  );
+  const yesterday = canvasEventQuery(
+    { measures: [latency] },
+    {
+      id: "yesterday",
+      context: { range: { preset: "yesterday" }, comparison: "off" },
+    },
+  );
+  const targetField: DashboardCardV2 = {
+    ...canvasCard(
+      "gauge",
+      "目标绑定到字段 · 昨日均值",
+      [today, yesterday],
+      {
+        value: [["today", "averageDuration"]],
+        target: [["yesterday", "averageDuration"]],
+      },
+      {
+        options: { range: { min: 0, max: 1500 } },
+        overrides: styled(
+          { averageDuration: { label: "今日均耗时", format: "duration" } },
+          "today",
+        ),
+      },
+    ),
+    id: "gauge_target_field",
+  };
+  const thresholds: NonNullable<Preset["options"]["threshold"]> = [
+    {
+      value: 400,
+      color: { kind: "semanticRole", role: "threshold-good" },
+    },
+    {
+      value: 650,
+      color: { kind: "semanticRole", role: "threshold-warn" },
+    },
+    {
+      value: 1200,
+      color: { kind: "semanticRole", role: "threshold-bad" },
+    },
+  ];
+  const withPrevious = {
+    ...base,
+    id: "gauge_thresholds_previous",
+    title: "多级阈值和上期对比",
+    queries: base.queries.map((query) => ({
+      ...query,
+      context: { ...query.context, comparison: "previous" as const },
+    })),
+    visualization: {
+      ...preset(base),
+      options: { ...preset(base).options, threshold: thresholds },
+    },
+  };
+  const emptyCard = {
+    ...empty(base, "gauge_empty"),
+    title: "无数据",
+  };
+  const brokenCard = {
+    ...broken(base, "gauge_binding_error"),
+    title: "配置错误",
+  };
+  const unavailableCard = {
+    ...unavailable(base, "gauge_source_unavailable"),
+    title: "数据来源不可用",
+  };
+  const dashboard = page("308", UI_TEST_PREFIX + "仪表图", [
+    [withPrevious, "bigCube"],
+    [targetField, "bigCube"],
+    [
+      gauge("gauge_range_only", "仅量程 · 无目标", {
+        range: { min: 0, max: 1500 },
+      }),
+      "cube",
+    ],
+    [
+      gauge(
+        "gauge_negative_range",
+        "负数范围和零目标",
+        { range: { min: -50, max: 50 }, target: 0 },
+        scoreQuery,
+        "score",
+        styled({
+          score: { label: "平均分差", format: "decimal", decimals: 1 },
+        }),
+      ),
+      "cube",
+    ],
+    [
+      gauge("gauge_below_range", "低于量程下限", {
+        range: { min: 1000, max: 2000 },
+        target: 1500,
+      }),
+      "cube",
+    ],
+    [
+      gauge("gauge_above_range", "超过量程上限", {
+        range: { min: 0, max: 100 },
+        target: 75,
+      }),
+      "cube",
+    ],
+    [variant(compared, "gauge_compare_big_cube", "对比上期 · 2×2"), "bigCube"],
+    [
+      gauge(
+        "gauge_percent",
+        "百分比 · 跳出率",
+        { range: { min: 0, max: 1 } },
+        percent,
+        "value",
+        styled({ value: { label: "跳出率", format: "percent", decimals: 1 } }),
+      ),
+      "cube",
+    ],
+    [
+      variant(base, "gauge_single_threshold", "单级阈值 · 警告", {
+        threshold: [
+          {
+            value: 600,
+            color: { kind: "semanticRole", role: "threshold-warn" },
+          },
+        ],
+      }),
+      "cube",
+    ],
+    [emptyCard, "cube"],
+    [brokenCard, "cube"],
+    [unavailableCard, "cube"],
+    [variant(base, "gauge_default_cube", "默认 · 1×1"), "cube"],
+    [
+      variant(base, "gauge_threshold_cube", "阈值 · 1×1", {
+        threshold: [
+          {
+            value: 600,
+            color: { kind: "semanticRole", role: "threshold-bad" },
+          },
+        ],
+      }),
+      "cube",
+    ],
+  ]);
+  return {
+    ...dashboard,
+    description:
+      "用于检查仪表图在不同尺寸、量程、目标、阈值、对比和数据状态下的外观。",
+  };
+}
+
 export function canvasUiTestFixtures(
   cards: readonly DashboardCardV2[],
 ): DevFixture[] {
-  return [metricFixture(pick(cards, "metric"))];
+  return [
+    metricFixture(pick(cards, "metric")),
+    metricListFixture(),
+    gaugeFixture(pick(cards, "gauge")),
+  ];
 }
 
 export function canvasDevFixtures(
