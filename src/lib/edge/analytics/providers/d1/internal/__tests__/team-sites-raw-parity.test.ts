@@ -1285,6 +1285,145 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
     }
   });
 
+  it("qualifies globally finalized site views in one authorized read before countIf and sumIf", async () => {
+    const local = crossSiteFixture(100);
+    try {
+      local.db.exec(`DELETE FROM visits;
+        INSERT INTO teams(id,name,slug,owner_user_id)
+          VALUES ('foreign','Foreign','foreign','owner');
+        UPDATE sites SET team_id='foreign' WHERE id='site-100';`);
+      const insert = local.db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,status,
+        started_at,last_activity_at,pathname,hostname
+      ) VALUES (?,?,?,'same-session','same-visitor','complete',?,?,'/','example.test')`);
+      for (const [pk, count] of [
+        [1, 1],
+        [2, 3],
+        [99, 7],
+        [100, 30],
+      ] as const)
+        for (let index = 0; index < count; index++)
+          insert.run(
+            pk,
+            "site-" + pk,
+            `condition-${pk}-${index}`,
+            from + index,
+            from + index,
+          );
+      for (let index = 0; index < 5; index++) {
+        insert.run(1, "site-1", "end-" + index, from + day, from + day);
+        insert.run(1, "site-1", "before-" + index, from - 1, from);
+      }
+      const time = createQueryTime(from, from + day, "UTC", twoDays.nowMs);
+      const node = (minimum: number) => ({
+        id: "qualified",
+        kind: "conditional" as const,
+        inputs: ["sites"],
+        params: {
+          predicate: {
+            fieldId: "views" as const,
+            operator: "ge" as const,
+            value: minimum,
+          },
+        },
+      });
+      expect(canvasTransformSchema.safeParse(node(3)).success).toBe(false);
+      async function read(ids: readonly string[]) {
+        local.trace.preparedSql.length = 0;
+        local.trace.bindings.length = 0;
+        const snapshot = createSemanticSubjectDomain({
+          origin: "team",
+          teamId: "team" as TeamId,
+          siteIds: ids.map((id) => id as SiteId),
+        });
+        return readRawVisitSiteMetricPartitionsFromD1(
+          local.env,
+          snapshot,
+          {
+            context: teamQueryContext(
+              "team",
+              "private-dashboard",
+              snapshot.siteIds,
+            ),
+            time,
+            authorizationFingerprint: "fixture-owner",
+          },
+          "sites",
+          "views",
+        );
+      }
+      for (const [ids, minimum, expected, reads] of [
+        [[], 0, [null, null], 0],
+        [["site-60"], 0, [0, null], 2],
+        [["site-1"], 3, [0, null], 2],
+        [["site-1"], 1, [1, 1], 2],
+        [["site-1", "site-2"], 3, [1, 3], 2],
+        [local.ids.slice(0, 99).reverse(), 3, [2, 10], 4],
+        [local.ids.slice(0, 99), 8, [0, null], 4],
+      ] as const) {
+        const proof = await read(ids);
+        const factReads = () =>
+          local.trace.preparedSql.filter((sql) => /\bFROM visits\b/i.test(sql));
+        expect(factReads()).toHaveLength(reads);
+        const before = local.trace.preparedSql.length;
+        const oracle = ids.length
+          ? local.db
+              .prepare(
+                `SELECT COUNT(*) AS eligible, SUM(views) AS selected
+                FROM (SELECT COUNT(*) AS views FROM visits AS v
+                  JOIN sites AS s ON s.id=v.site_id
+                  WHERE s.team_id='team'
+                    AND v.site_id IN (${ids.map(() => "?").join(",")})
+                    AND v.started_at>=? AND v.started_at<?
+                  GROUP BY v.site_id HAVING COUNT(*)>=?)`,
+              )
+              .get(...ids, from, from + day, minimum)
+          : { eligible: null, selected: null };
+        expect([oracle?.eligible, oracle?.selected]).toEqual(expected);
+        const result = executeInternalScopedMetricDag(proof, [node(minimum)]);
+        if (!result.ok) throw new Error(JSON.stringify(result.issue));
+        const output = result.datasets.get("qualified")!;
+        expect(output.rows).toEqual([
+          {
+            key: [],
+            values: {
+              countIf: datasetValue(expected[0]),
+              sumIf: datasetValue(expected[1]),
+            },
+          },
+        ]);
+        expect(
+          output.columns.map(({ id, additivity }) => [id, additivity]),
+        ).toEqual([
+          ["countIf", "non-additive"],
+          ["sumIf", "non-additive"],
+        ]);
+        expect(output.metadata).toMatchObject({
+          precision: "exact",
+          completeness: ids.length ? "complete" : "unknown",
+          provenance: "derived",
+          conditionalSummary: {
+            kind: "observed-site-qualification",
+            phase: "after-site-aggregation",
+            minimumViews: minimum,
+            coverage: ids.length ? "measured" : "empty-scope",
+          },
+        });
+        expect(output.metadata.analysis).toBeUndefined();
+        expect(output.totals).toBeUndefined();
+        expect(local.trace.preparedSql).toHaveLength(before);
+      }
+      await expect(read(["site-100"])).rejects.toMatchObject({
+        domainError: { kind: "not-found", resource: "site" },
+      });
+      expect(
+        local.trace.preparedSql.filter((sql) => /\bFROM visits\b/i.test(sql)),
+      ).toHaveLength(0);
+    } finally {
+      local.db.close();
+    }
+  });
+
   it("appends two valid result branches of one authorized native read without deduplicating or certifying their population", async () => {
     const local = crossSiteFixture(100);
     try {

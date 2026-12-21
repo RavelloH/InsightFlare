@@ -225,6 +225,13 @@ export interface DatasetMetadata {
     readonly siteKeyUniqueness: "not-proven";
     readonly population: "unproven";
   };
+  /** Conditional statistics over final authorized site rows, not fact filters. */
+  readonly conditionalSummary?: {
+    readonly kind: "observed-site-qualification";
+    readonly phase: "after-site-aggregation";
+    readonly minimumViews: number;
+    readonly coverage: "measured" | "empty-scope";
+  };
   /** Unpublished private description; never contains runtime proof or raw state. */
   readonly analysis?: PrivateVisitViewsAnalysis;
   /** Display label from this fixed query's already authorized resource; never an identifier. */

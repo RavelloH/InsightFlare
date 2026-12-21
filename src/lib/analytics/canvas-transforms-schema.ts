@@ -145,6 +145,23 @@ export const canvasRuntimeCastSchema = transform(
 
 export type CanvasRuntimeCast = z.output<typeof canvasRuntimeCastSchema>;
 
+/** The condition applies to already finalized native site-result rows. */
+export const canvasRuntimeConditionalSchema = transform(
+  "conditional",
+  1,
+  z.strictObject({
+    predicate: z.strictObject({
+      fieldId: z.literal("views"),
+      operator: z.literal("ge"),
+      value: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    }),
+  }),
+);
+
+export type CanvasRuntimeConditional = z.output<
+  typeof canvasRuntimeConditionalSchema
+>;
+
 /** Shared operator parameter entry for the existing persisted union and the
  * bounded internal demand lane. Runtime still uses the same evaluator. */
 const demandOperatorSchemas = {

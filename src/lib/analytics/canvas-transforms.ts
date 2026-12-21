@@ -10,6 +10,8 @@ import {
   type CanvasDemandTransform,
   type CanvasRuntimeCast,
   canvasRuntimeCastSchema,
+  type CanvasRuntimeConditional,
+  canvasRuntimeConditionalSchema,
   type CanvasRuntimeReaggregate,
   canvasRuntimeReaggregateSchema,
   type CanvasRuntimeTop,
@@ -38,6 +40,7 @@ import {
   alignCanvasTables,
   appendNativeVisitRows,
   castCanonicalRows,
+  conditionNativeVisitRows,
   filterCanvasRows,
   groupCanvasRows,
   nativeVisitCountColumns,
@@ -85,7 +88,8 @@ type CanvasRuntimeNode =
   | CanvasRuntimeReaggregate
   | CanvasRuntimeTop
   | CanvasRuntimeUnion
-  | CanvasRuntimeCast;
+  | CanvasRuntimeCast
+  | CanvasRuntimeConditional;
 type InternalMetricProof =
   | RawVisitSiteMetricPartitions
   | RawObservedHistogramPartitions
@@ -550,6 +554,15 @@ function evaluateCanvasNode(
         );
       table = topNativeVisitRows(node, first, meter);
       break;
+    case "conditional":
+      if (!isOriginalNativeVisitRows(proof, first))
+        return failCanvasTransform(
+          "unsupported_shape",
+          [...meter.path, "inputs"],
+          "Condition requires the original authorized finalized native site result",
+        );
+      table = conditionNativeVisitRows(node, first, meter);
+      break;
     case "union": {
       const second = source[1]!;
       if (!sameNativeSource?.has(first) || !sameNativeSource.has(second))
@@ -645,9 +658,11 @@ function run(
           ? canvasRuntimeTopSchema.safeParse(raw)
           : proof && raw?.kind === "union"
             ? canvasRuntimeUnionSchema.safeParse(raw)
-            : internalCast && raw?.kind === "cast"
-              ? canvasRuntimeCastSchema.safeParse(raw)
-              : canvasTransformSchema.safeParse(raw);
+            : proof && raw?.kind === "conditional"
+              ? canvasRuntimeConditionalSchema.safeParse(raw)
+              : internalCast && raw?.kind === "cast"
+                ? canvasRuntimeCastSchema.safeParse(raw)
+                : canvasTransformSchema.safeParse(raw);
     if (!parsed.success) {
       const first = parsed.error.issues[0];
       return failCanvasTransform(

@@ -249,6 +249,121 @@ describe("internal native Top eligibility", () => {
   });
 });
 
+describe("closed native conditional result aggregation", () => {
+  const window = { fromMs: 0, toMs: 100, timeZone: "UTC" };
+  const condition = (minimum: number, from = "source") => ({
+    id: "qualified",
+    kind: "conditional" as const,
+    inputs: [from],
+    params: {
+      predicate: {
+        fieldId: "views" as const,
+        operator: "ge" as const,
+        value: minimum,
+      },
+    },
+  });
+  function source(
+    rows: readonly { siteId: string; count: number }[],
+    sites = rows.map(({ siteId }) => siteId),
+  ) {
+    return RawVisitSiteMetricPartitions.fromCompleteCurrentRaw(
+      "views",
+      "source",
+      window,
+      sites,
+      rows,
+    )!;
+  }
+
+  it("separates no measurable scope, observed zero, and a nonmatching population", () => {
+    const measuredZero = source([{ siteId: "a", count: 0 }]);
+    const blank = source([], ["a"]);
+    const empty = source([]);
+    for (const [proof, threshold, expected, precision] of [
+      [measuredZero, 0, [v(1), v(0)], "complete"],
+      [measuredZero, 1, [v(0), nul], "complete"],
+      [blank, 0, [v(0), nul], "complete"],
+      [empty, 0, [nul, nul], "unknown"],
+    ] as const) {
+      const result = executeInternalScopedMetricDag(proof, [
+        condition(threshold),
+      ]);
+      if (!result.ok) throw new Error(JSON.stringify(result.issue));
+      const qualified = result.datasets.get("qualified")!;
+      expect(qualified.rows).toEqual([
+        { key: [], values: { countIf: expected[0], sumIf: expected[1] } },
+      ]);
+      expect(qualified.metadata).toMatchObject({
+        precision: "exact",
+        completeness: precision,
+        grain: "scalar",
+        conditionalSummary: {
+          phase: "after-site-aggregation",
+          minimumViews: threshold,
+        },
+      });
+      expect(qualified.metadata.analysis).toBeUndefined();
+      expect(qualified.totals).toBeUndefined();
+    }
+  });
+
+  it("rejects unsafe thresholds, overflow, detached or unauthorized table proofs", () => {
+    const proof = source([
+      { siteId: "a", count: Number.MAX_SAFE_INTEGER },
+      { siteId: "b", count: 1 },
+    ]);
+    expect(canvasTransformSchema.safeParse(condition(1)).success).toBe(false);
+    expect(executeInternalScopedMetricDag(proof, [condition(1)])).toMatchObject(
+      {
+        ok: false,
+        issue: {
+          code: "precision",
+          path: ["transforms", 0, "params", "predicate"],
+        },
+      },
+    );
+    for (const threshold of [-1, 0.25, Number.MAX_SAFE_INTEGER + 1])
+      expect(
+        executeInternalScopedMetricDag(proof, [condition(threshold)]),
+      ).toMatchObject({
+        ok: false,
+        issue: {
+          code: "invalid_transform",
+          path: ["transforms", 0, "params", "predicate", "value"],
+        },
+      });
+    expect(
+      executeInternalScopedMetricDag(proof, [
+        {
+          id: "copy",
+          kind: "project",
+          inputs: ["source"],
+          params: { fields: [{ fieldId: "site" }, { fieldId: "views" }] },
+        },
+        condition(1, "copy"),
+      ]),
+    ).toMatchObject({
+      ok: false,
+      issue: { code: "unsupported_shape", path: ["transforms", 1, "inputs"] },
+    });
+    expect(
+      executeInternalScopedMetricDag(proof, [
+        {
+          id: "top",
+          kind: "top",
+          inputs: ["source"],
+          params: { limit: 1, order: "views-desc", tie: "site-id-asc" },
+        },
+        condition(1, "top"),
+      ]),
+    ).toMatchObject({
+      ok: false,
+      issue: { code: "unsupported_shape", path: ["transforms", 1, "inputs"] },
+    });
+  });
+});
+
 describe("closed representational casts", () => {
   type Mode = Parameters<typeof canonicalCastColumn>[2];
   const cast = (

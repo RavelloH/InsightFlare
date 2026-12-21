@@ -1,5 +1,6 @@
 import type {
   CanvasRuntimeCast,
+  CanvasRuntimeConditional,
   CanvasRuntimeTop,
   CanvasRuntimeUnion,
   CanvasTransform,
@@ -78,6 +79,7 @@ function verifyNativeVisitRows(
   meter: CanvasTransformMeter,
   keyPath: readonly (string | number)[],
   measurePath: readonly (string | number)[],
+  observeViews?: (views: number) => void,
 ): void {
   const keys = new Set<string>();
   for (const row of input.rows) {
@@ -110,6 +112,7 @@ function verifyNativeVisitRows(
         "Input requires exact nonnegative view counts",
       );
     keys.add(identity.value);
+    observeViews?.(value.value);
   }
 }
 
@@ -174,6 +177,104 @@ export function topNativeVisitRows(
         upstreamRows: input.rows.length,
         returnedRows: rows.length,
         omittedRows: omitted,
+      }),
+    },
+  };
+}
+
+/** Evaluates one closed result predicate on final raw authorized site
+ * counts. It never constructs an event/Page filter or a second provider read. */
+export function conditionNativeVisitRows(
+  node: CanvasRuntimeConditional,
+  input: DatasetTable,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  requireCompleteCanvasTable(input, meter);
+  const fields = nativeVisitCountColumns(input.columns);
+  const analysis = input.metadata.analysis;
+  if (
+    !fields ||
+    !analysis ||
+    analysis.grain !== "site" ||
+    input.metadata.precision !== "exact" ||
+    input.metadata.provenance !== "raw" ||
+    input.metadata.factSource !== "visit"
+  )
+    return failCanvasTransform(
+      "unsupported_shape",
+      meter.path,
+      "Condition requires complete finalized native Visit counts by site",
+    );
+  const minimum = node.params.predicate.value;
+  let matched = 0;
+  let sum = 0n;
+  verifyNativeVisitRows(
+    input,
+    fields,
+    meter,
+    [...meter.path, "inputs"],
+    [...meter.path, "params", "predicate", "fieldId"],
+    (views) => {
+      meter.charge(1);
+      if (views < minimum) return;
+      matched++;
+      sum += BigInt(views);
+    },
+  );
+  if (sum > BigInt(Number.MAX_SAFE_INTEGER))
+    return failCanvasTransform(
+      "precision",
+      [...meter.path, "params", "predicate"],
+      "Selected view total exceeds the exact integer range",
+    );
+  meter.reserve(1, 2);
+  const measured = analysis.population !== "empty-scope";
+  const columns: readonly DatasetColumn[] = [
+    {
+      id: "countIf",
+      label: "Qualifying observed site rows",
+      role: "measure",
+      type: "integer",
+      unit: "count",
+      nullable: true,
+      aggregation: "countIf",
+      additivity: "non-additive",
+      semanticType: "observed-site-count",
+    },
+    {
+      ...fields.views,
+      id: "sumIf",
+      label: "Views of qualifying observed sites",
+      aggregation: "sumIf",
+      additivity: "non-additive",
+      nullable: true,
+    },
+  ];
+  const output = deriveCanvasTable(
+    node.id,
+    input,
+    columns,
+    [
+      {
+        key: [],
+        values: {
+          countIf: datasetValue(measured ? matched : null),
+          sumIf: datasetValue(measured && matched ? Number(sum) : null),
+        },
+      },
+    ],
+    { metadataGrain: "scalar" },
+  );
+  return {
+    ...output,
+    metadata: {
+      ...output.metadata,
+      completeness: measured ? "complete" : "unknown",
+      conditionalSummary: Object.freeze({
+        kind: "observed-site-qualification",
+        phase: "after-site-aggregation",
+        minimumViews: minimum,
+        coverage: measured ? "measured" : "empty-scope",
       }),
     },
   };
