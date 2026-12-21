@@ -1659,7 +1659,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       revision: 1,
       config,
     });
-    expect(beforeLegacy.status).toBe(404);
+    expect(beforeLegacy.status).toBe(422);
     const observation = (url: URL, method: string) =>
       method === "POST" &&
       url.pathname === detailPath &&

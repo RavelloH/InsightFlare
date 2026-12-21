@@ -304,7 +304,7 @@ describe("Canvas query editor", () => {
 describe("private observed activity preview", () => {
   it("renders exact measured zero bands, but no invented table for empty evidence", async () => {
     const host = document.createElement("div");
-    document.body.append(host);
+    document.body.appendChild(host);
     const root = createRoot(host);
     const client = new QueryClient();
     const timeRange = {
