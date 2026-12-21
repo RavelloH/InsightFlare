@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { executeInternalCanvasCastDag } from "@/lib/analytics/canvas-transforms";
 import { datasetValue, type TypedDataset } from "@/lib/analytics/dataset";
 import {
   dashboardConfigV2Schema,
@@ -547,6 +548,210 @@ describe("P3 private Canvas executes the authenticated native providers", () => 
         "visit",
       ]);
       expect((await read(false)).referenceDatasets).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("exact explicit Canvas casts over native SQLite data", () => {
+  const cast = (
+    id: string,
+    input: string,
+    fieldId: string,
+    as: string,
+    mode:
+      | "integer-to-text"
+      | "text-to-integer"
+      | "epoch-ms-to-utc"
+      | "utc-to-epoch-ms",
+  ) => ({
+    id,
+    kind: "cast" as const,
+    inputs: [input],
+    params: { fieldId, as, mode },
+  });
+
+  it("round-trips true Visit counts with a separate SQL integer oracle", async () => {
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const { db, env } = createFixture(trace);
+    try {
+      const chosen = config([
+        {
+          kind: "explore",
+          id: "Native",
+          source: a,
+          context,
+          definition: {
+            source: "visit",
+            measures: [{ id: "Views", operation: "metric", metric: "views" }],
+          },
+        },
+      ]);
+      const source = await readPrivateCanvasCardData(
+        new Request(request),
+        env,
+        {
+          session: claims("member"),
+          dashboardTeamId: "t",
+          config: chosen,
+          card: chosen.cards[0]!,
+          timeRange,
+          nowMs,
+        },
+      );
+      const native = get(source.datasets, "Native");
+      const views = native.columns.find(({ id }) => id === "Views")!;
+      expect(views).toMatchObject({ type: "integer", unit: null });
+      const before = trace.preparedSql.length;
+      const read = executeInternalCanvasCastDag(
+        [native],
+        [
+          cast("Text", "Native", "Views", "Canonical", "integer-to-text"),
+          cast("RoundTrip", "Text", "Canonical", "Back", "text-to-integer"),
+        ],
+      );
+      if (!read.ok) throw new Error(JSON.stringify(read.issue));
+      const oracle = db
+        .prepare(
+          "SELECT COUNT(*) AS actual, printf('%lld', COUNT(*)) AS ascii FROM visits WHERE site_pk=1 AND started_at >= ? AND started_at < ?",
+        )
+        .get(startMs, nowMs)!;
+      expect(oracle).toEqual({ actual: 3, ascii: "3" });
+      const output = read.datasets.get("RoundTrip")!;
+      expect(output.rows).toEqual([
+        {
+          key: [],
+          values: {
+            Views: datasetValue(3),
+            Canonical: datasetValue(oracle.ascii as string),
+            Back: datasetValue(oracle.actual as number),
+          },
+        },
+      ]);
+      expect(output.columns.find(({ id }) => id === "Canonical")).toMatchObject(
+        {
+          role: "measure",
+          unit: views.unit,
+          type: "string",
+          additivity: "non-additive",
+        },
+      );
+      expect(output.columns.find(({ id }) => id === "Back")).toMatchObject({
+        role: "measure",
+        unit: views.unit,
+        type: "integer",
+      });
+      expect(output.metadata).toMatchObject({
+        precision: "exact",
+        provenance: "derived",
+      });
+      expect(output.totals).toBeUndefined();
+      expect(output.metadata.analysis).toBeUndefined();
+      expect(trace.preparedSql).toHaveLength(before);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("retains independent UTC instants for both observed New York fall-back hours", async () => {
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const { db, env } = createFixture(trace);
+    try {
+      const start = Date.UTC(2026, 10, 1, 5);
+      const end = Date.UTC(2026, 10, 1, 7);
+      const first = start + 30 * 60_000 + 123;
+      const second = first + 3_600_000;
+      const insert = db.prepare(
+        "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) VALUES(1,'a',?1,?1,?1,'/',?2,?2,'complete','fixture.test')",
+      );
+      insert.run("fold-first", first);
+      insert.run("fold-second", second);
+      insert.run("fold-exclusive", end);
+      const chosen = config([
+        {
+          kind: "explore",
+          id: "Hourly",
+          source: a,
+          context,
+          definition: {
+            source: "visit",
+            interval: "hour",
+            dimensions: [
+              { id: "Hour", field: { kind: "visit", field: "visitedAt" } },
+            ],
+            measures: [{ id: "Views", operation: "metric", metric: "views" }],
+          },
+        },
+      ]);
+      const source = await readPrivateCanvasCardData(
+        new Request(request),
+        env,
+        {
+          session: claims("member"),
+          dashboardTeamId: "t",
+          config: chosen,
+          card: chosen.cards[0]!,
+          timeRange: {
+            kind: "absolute",
+            from: new Date(start).toISOString(),
+            to: new Date(end).toISOString(),
+            timeZone: "America/New_York",
+          },
+          nowMs,
+        },
+      );
+      const native = get(source.datasets, "Hourly");
+      const before = trace.preparedSql.length;
+      const read = executeInternalCanvasCastDag(
+        [native],
+        [
+          cast("UTC", "Hourly", "Hour", "Iso", "epoch-ms-to-utc"),
+          cast("Timestamp", "UTC", "Iso", "Back", "utc-to-epoch-ms"),
+        ],
+      );
+      if (!read.ok) throw new Error(JSON.stringify(read.issue));
+      const oracle = db
+        .prepare(
+          `WITH observed AS (
+        SELECT (started_at / 3600000) * 3600000 AS epoch, COUNT(*) AS n
+        FROM visits WHERE site_pk=1 AND started_at>=? AND started_at<?
+        GROUP BY epoch
+      ) SELECT epoch, n, strftime('%Y-%m-%dT%H:%M:%S', epoch / 1000, 'unixepoch') ||
+          '.' || printf('%03d', epoch % 1000) || 'Z' AS iso FROM observed ORDER BY epoch`,
+        )
+        .all(start, end);
+      expect(oracle.map(({ iso }) => iso)).toEqual([
+        "2026-11-01T05:00:00.000Z",
+        "2026-11-01T06:00:00.000Z",
+      ]);
+      const output = read.datasets.get("Timestamp")!;
+      expect(
+        output.rows.map(({ key, values }) => [
+          key,
+          values.Hour,
+          values.Iso,
+          values.Back,
+          values.Views,
+        ]),
+      ).toEqual(
+        oracle.map(({ epoch, n, iso }) => [
+          [datasetValue(epoch as number)],
+          datasetValue(epoch as number),
+          datasetValue(iso as string),
+          datasetValue(epoch as number),
+          datasetValue(n as number),
+        ]),
+      );
+      expect(output.metadata.window?.timeZone).toBe("America/New_York");
+      const back = output.columns.find(({ id }) => id === "Back");
+      expect(back).toMatchObject({
+        role: "dimension",
+        type: "instant",
+        unit: "epoch-ms",
+      });
+      expect(back?.dimensionIdentity).toBeUndefined();
+      expect(trace.preparedSql).toHaveLength(before);
     } finally {
       db.close();
     }

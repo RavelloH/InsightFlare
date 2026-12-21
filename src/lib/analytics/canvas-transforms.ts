@@ -8,6 +8,8 @@ import { compileCanvasFormula } from "./canvas-formula";
 import {
   CANVAS_TRANSFORM_LIMITS,
   type CanvasDemandTransform,
+  type CanvasRuntimeCast,
+  canvasRuntimeCastSchema,
   type CanvasRuntimeReaggregate,
   canvasRuntimeReaggregateSchema,
   type CanvasRuntimeTop,
@@ -35,6 +37,7 @@ import {
 import {
   alignCanvasTables,
   appendNativeVisitRows,
+  castCanonicalRows,
   filterCanvasRows,
   groupCanvasRows,
   nativeVisitCountColumns,
@@ -81,7 +84,8 @@ type CanvasRuntimeNode =
   | CanvasTransform
   | CanvasRuntimeReaggregate
   | CanvasRuntimeTop
-  | CanvasRuntimeUnion;
+  | CanvasRuntimeUnion
+  | CanvasRuntimeCast;
 type InternalMetricProof =
   | RawVisitSiteMetricPartitions
   | RawObservedHistogramPartitions
@@ -557,6 +561,9 @@ function evaluateCanvasNode(
       table = appendNativeVisitRows(node, first, second, meter);
       break;
     }
+    case "cast":
+      table = castCanonicalRows(node, first, meter);
+      break;
     case "align":
       table = alignCanvasTables(node, first, source[1]!, meter);
       break;
@@ -611,6 +618,7 @@ function run(
   transforms: readonly CanvasRuntimeNode[],
   makeMeter: ReturnType<typeof makeCanvasTransformMeter>,
   proof?: InternalMetricProof,
+  internalCast = false,
 ): Extract<CanvasTransformExecution, { ok: true }> {
   if (transforms.length > CANVAS_TRANSFORM_LIMITS.nodes)
     failCanvasTransform("budget", ["transforms"], "Too many transforms");
@@ -637,7 +645,9 @@ function run(
           ? canvasRuntimeTopSchema.safeParse(raw)
           : proof && raw?.kind === "union"
             ? canvasRuntimeUnionSchema.safeParse(raw)
-            : canvasTransformSchema.safeParse(raw);
+            : internalCast && raw?.kind === "cast"
+              ? canvasRuntimeCastSchema.safeParse(raw)
+              : canvasTransformSchema.safeParse(raw);
     if (!parsed.success) {
       const first = parsed.error.issues[0];
       return failCanvasTransform(
@@ -846,6 +856,24 @@ export function executeCanvasTransforms(
         "Transform cancelled",
       );
     return run(inputs, transforms, makeCanvasTransformMeter(signal));
+  } catch (error) {
+    if (error instanceof CanvasTransformFailure)
+      return { ok: false, issue: error.issue };
+    throw error;
+  }
+}
+
+/** Existing evaluator, after an authorized host supplies table data. No
+ * provider calls, scope change, proof capabilities or saved cast admission. */
+export function executeInternalCanvasCastDag(
+  inputs: readonly TypedDataset[],
+  transforms: readonly (CanvasTransform | CanvasRuntimeCast)[],
+  signal?: AbortSignal,
+): CanvasTransformExecution {
+  try {
+    const meter = makeCanvasTransformMeter(signal);
+    meter(0).charge(0);
+    return run(inputs, transforms, meter, undefined, true);
   } catch (error) {
     if (error instanceof CanvasTransformFailure)
       return { ok: false, issue: error.issue };

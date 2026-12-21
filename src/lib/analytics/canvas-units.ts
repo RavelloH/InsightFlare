@@ -79,6 +79,30 @@ export function canvasNumericValue(value: CanvasNumeric): number | string {
   );
 }
 
+const MAX_CANVAS_SAFE_INT = BigInt(Number.MAX_SAFE_INTEGER);
+
+/** Representation-only cast. Text must already be canonical base ten. */
+export function parseCanonicalCanvasIntegerText(text: string): number | null {
+  if (text.length > 17) return null;
+  const parsed = parseCanvasNumeric(text);
+  if (
+    !parsed.ok ||
+    parsed.value.kind !== "exact" ||
+    parsed.value.scale !== 0 ||
+    parsed.value.coefficient < -MAX_CANVAS_SAFE_INT ||
+    parsed.value.coefficient > MAX_CANVAS_SAFE_INT ||
+    canvasNumericValue(parsed.value) !== text
+  )
+    return null;
+  return Number(parsed.value.coefficient);
+}
+
+export function formatCanonicalCanvasIntegerText(value: number): string | null {
+  return Number.isSafeInteger(value) && !Object.is(value, -0)
+    ? BigInt(value).toString()
+    : null;
+}
+
 export function approximateCanvasNumeric(value: CanvasNumeric): {
   readonly value: number | null;
   readonly approximate: boolean;

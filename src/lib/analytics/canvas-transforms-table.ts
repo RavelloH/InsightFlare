@@ -1,4 +1,5 @@
 import type {
+  CanvasRuntimeCast,
   CanvasRuntimeTop,
   CanvasRuntimeUnion,
   CanvasTransform,
@@ -21,7 +22,12 @@ import {
   sortCanvasRows,
   uniqueCanvasColumns,
 } from "./canvas-transforms-support";
-import { type CanvasNumeric, compareCanvasNumeric } from "./canvas-units";
+import {
+  type CanvasNumeric,
+  compareCanvasNumeric,
+  formatCanonicalCanvasIntegerText,
+  parseCanonicalCanvasIntegerText,
+} from "./canvas-units";
 import {
   createDatasetKey,
   type DatasetColumn,
@@ -32,6 +38,10 @@ import {
   MISSING_DATASET_VALUE,
   NULL_DATASET_VALUE,
 } from "./dataset";
+import {
+  formatCanonicalAnalyticsUtcMs,
+  parseCanonicalAnalyticsUtcMs,
+} from "./time-zone";
 
 type Operation<K extends CanvasTransform["kind"]> = Extract<
   CanvasTransform,
@@ -262,6 +272,149 @@ export function appendNativeVisitRows(
       }),
     },
   };
+}
+
+type CastMode = CanvasRuntimeCast["params"]["mode"];
+
+/** Pure column validation is shared with execution; no cells or sample table
+ * are needed to decide whether this representation is compatible. */
+export function canonicalCastColumn(
+  source: DatasetColumn,
+  as: string,
+  mode: CastMode,
+): DatasetColumn | undefined {
+  let type: DatasetColumn["type"];
+  let unit = source.unit;
+  switch (mode) {
+    case "integer-to-text":
+      if (
+        source.type !== "integer" ||
+        unit === "epoch-ms" ||
+        unit === "iso-utc-ms"
+      )
+        return;
+      type = "string";
+      break;
+    case "text-to-integer":
+      if (
+        source.type !== "string" ||
+        unit === "epoch-ms" ||
+        unit === "iso-utc-ms"
+      )
+        return;
+      type = "integer";
+      break;
+    case "epoch-ms-to-utc":
+      if (
+        source.type !== "instant" ||
+        source.role !== "dimension" ||
+        unit !== "epoch-ms"
+      )
+        return;
+      type = "string";
+      unit = "iso-utc-ms";
+      break;
+    case "utc-to-epoch-ms":
+      if (
+        source.type !== "string" ||
+        source.role !== "dimension" ||
+        (unit !== null && unit !== "iso-utc-ms")
+      )
+        return;
+      type = "instant";
+      unit = "epoch-ms";
+      break;
+  }
+  return {
+    id: as,
+    label: as,
+    role: source.role,
+    type,
+    unit,
+    nullable: source.nullable,
+    semanticType: source.semanticType,
+    aggregation: null,
+    additivity: source.role === "measure" ? "non-additive" : "unknown",
+  };
+}
+
+function castCanonicalValue(
+  mode: CastMode,
+  value: DatasetValue,
+): DatasetValue | null {
+  if (value.kind !== "value") return value;
+  let result: string | number | null;
+  switch (mode) {
+    case "integer-to-text":
+      result =
+        typeof value.value === "number"
+          ? formatCanonicalCanvasIntegerText(value.value)
+          : null;
+      break;
+    case "text-to-integer":
+      result =
+        typeof value.value === "string"
+          ? parseCanonicalCanvasIntegerText(value.value)
+          : null;
+      break;
+    case "epoch-ms-to-utc":
+      result =
+        typeof value.value === "number"
+          ? formatCanonicalAnalyticsUtcMs(value.value)
+          : null;
+      break;
+    case "utc-to-epoch-ms":
+      result =
+        typeof value.value === "string"
+          ? parseCanonicalAnalyticsUtcMs(value.value)
+          : null;
+      break;
+  }
+  return result === null ? null : datasetValue(result);
+}
+
+export function castCanonicalRows(
+  node: CanvasRuntimeCast,
+  input: DatasetTable,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  const { fieldId, as, mode } = node.params;
+  const source = input.columns.find(({ id }) => id === fieldId);
+  if (!source)
+    return failCanvasTransform(
+      "unknown_field",
+      [...meter.path, "params", "fieldId"],
+      "Unknown cast field",
+    );
+  const converted = canonicalCastColumn(source, as, mode);
+  if (!converted)
+    return failCanvasTransform(
+      "incompatible_keys",
+      [...meter.path, "params", "fieldId"],
+      "Field type, role or unit does not support the requested exact cast",
+    );
+  if (input.columns.some(({ id }) => id === as))
+    return failCanvasTransform(
+      "duplicate_field",
+      [...meter.path, "params", "as"],
+      "A cast requires a fresh output field",
+    );
+  meter.reserve(input.rows.length, input.columns.length + 1);
+  return deriveCanvasTable(
+    node.id,
+    input,
+    [...input.columns, converted],
+    input.rows.map((row, index) => {
+      const value = castCanonicalValue(mode, canvasValue(row, fieldId));
+      if (value === null)
+        return failCanvasTransform(
+          "precision",
+          [...meter.path, "rows", index, "values", fieldId],
+          "Cell is not in the exact cast domain",
+        );
+      return { key: row.key, values: { ...row.values, [as]: value } };
+    }),
+  );
 }
 
 export function projectCanvasRows(

@@ -127,6 +127,24 @@ export const canvasRuntimeUnionSchema = transform(
 
 export type CanvasRuntimeUnion = z.output<typeof canvasRuntimeUnionSchema>;
 
+/** Explicit representational casts for the internal DAG only. */
+export const canvasRuntimeCastSchema = transform(
+  "cast",
+  1,
+  z.strictObject({
+    fieldId: id,
+    as: output,
+    mode: z.enum([
+      "integer-to-text",
+      "text-to-integer",
+      "epoch-ms-to-utc",
+      "utc-to-epoch-ms",
+    ]),
+  }),
+);
+
+export type CanvasRuntimeCast = z.output<typeof canvasRuntimeCastSchema>;
+
 /** Shared operator parameter entry for the existing persisted union and the
  * bounded internal demand lane. Runtime still uses the same evaluator. */
 const demandOperatorSchemas = {

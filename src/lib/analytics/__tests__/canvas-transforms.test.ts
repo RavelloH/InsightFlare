@@ -5,6 +5,7 @@ import {
   canvasTransformSchema,
   executeCanvasComparisonTransforms,
   executeCanvasTransforms,
+  executeInternalCanvasCastDag,
   executeInternalDemandedTransforms,
   executeInternalScopedMetricDag,
 } from "@/lib/analytics/canvas-transforms";
@@ -13,6 +14,7 @@ import {
   deriveCanvasTable,
   makeCanvasTransformMeter,
 } from "@/lib/analytics/canvas-transforms-support";
+import type { canonicalCastColumn } from "@/lib/analytics/canvas-transforms-table";
 import {
   appendNativeVisitRows,
   nativeVisitCountColumns,
@@ -244,6 +246,215 @@ describe("internal native Top eligibility", () => {
         path: ["transforms", 0, "params", "tie"],
       },
     });
+  });
+});
+
+describe("closed representational casts", () => {
+  type Mode = Parameters<typeof canonicalCastColumn>[2];
+  const cast = (
+    mode: Mode,
+    fieldId = "in",
+    as = "out",
+    input = "source",
+    id = "converted",
+  ) => ({
+    kind: "cast" as const,
+    id,
+    inputs: [input],
+    params: { mode, fieldId, as },
+  });
+  const count = { ...measure("in"), type: "integer" as const };
+  const epoch = { ...dim("in", "instant"), unit: "epoch-ms" };
+  const textTime = dim("in");
+  const intText = { ...count, type: "string" as const };
+  const tagged = (column: DatasetColumn, values: readonly DatasetValue[]) =>
+    table(
+      "source",
+      [column],
+      values.map((value, index) => row([v(index)], { in: value })),
+    );
+
+  it("keeps units, zero, null and missing explicit without copying identity or proof", () => {
+    const native = tagged(count, [
+      v(0),
+      v(-2),
+      v(Number.MAX_SAFE_INTEGER),
+      missing,
+      nul,
+    ]);
+    const read = executeInternalCanvasCastDag(
+      [native],
+      [
+        cast("integer-to-text"),
+        cast("text-to-integer", "out", "again", "converted", "roundtrip"),
+      ],
+    );
+    if (!read.ok) throw new Error(JSON.stringify(read.issue));
+    const restored = read.datasets.get("roundtrip")!;
+    expect(restored.rows.map(({ values }) => values.out)).toEqual([
+      v("0"),
+      v("-2"),
+      v("9007199254740991"),
+      missing,
+      nul,
+    ]);
+    expect(restored.rows.map(({ values }) => values.again)).toEqual(
+      native.rows.map(({ values }) => values.in),
+    );
+    expect(restored.rows.map(({ key }) => key)).toEqual(
+      native.rows.map(({ key }) => key),
+    );
+    expect(restored.columns[2]).toMatchObject({
+      type: "integer",
+      role: "measure",
+      unit: count.unit,
+      aggregation: null,
+      additivity: "non-additive",
+    });
+    expect(restored.columns[2]?.dimensionIdentity).toBeUndefined();
+    expect(restored.totals).toBeUndefined();
+    expect(
+      canvasTransformSchema.safeParse(cast("integer-to-text")).success,
+    ).toBe(false);
+    expect(
+      executeInternalCanvasCastDag(
+        [native],
+        [cast("integer-to-text", "in", "in")],
+      ),
+    ).toMatchObject({
+      ok: false,
+      issue: {
+        code: "duplicate_field",
+        path: ["transforms", 0, "params", "as"],
+      },
+    });
+  });
+
+  it("uses exact UTC whole milliseconds, including zero and a subsecond without rounding", () => {
+    const ms = 123;
+    const native = tagged(epoch, [
+      v(0),
+      v(ms),
+      v(253402300799999),
+      nul,
+      missing,
+    ]);
+    const result = executeInternalCanvasCastDag(
+      [native],
+      [
+        cast("epoch-ms-to-utc"),
+        cast("utc-to-epoch-ms", "out", "again", "converted", "roundtrip"),
+      ],
+    );
+    if (!result.ok) throw new Error(JSON.stringify(result.issue));
+    const output = result.datasets.get("roundtrip")!;
+    expect(output.rows.map(({ values }) => values.out)).toEqual([
+      v("1970-01-01T00:00:00.000Z"),
+      v("1970-01-01T00:00:00.123Z"),
+      v("9999-12-31T23:59:59.999Z"),
+      nul,
+      missing,
+    ]);
+    expect(output.rows.map(({ values }) => values.again)).toEqual(
+      native.rows.map(({ values }) => values.in),
+    );
+    expect(output.columns[1]).toMatchObject({
+      type: "string",
+      role: "dimension",
+      unit: "iso-utc-ms",
+    });
+    expect(output.columns[2]).toMatchObject({
+      type: "instant",
+      role: "dimension",
+      unit: "epoch-ms",
+    });
+    expect(output.columns[1]?.dimensionIdentity).toBeUndefined();
+    expect(output.columns[2]?.dimensionIdentity).toBeUndefined();
+  });
+
+  it("rejects ambiguous or malformed cells at their row/field, not through silent normalization", () => {
+    const invalid: [Mode, DatasetColumn, DatasetValue][] = [
+      ...[
+        "1.0",
+        "+1",
+        "01",
+        "-0",
+        "1e2",
+        " 1",
+        "9007199254740992",
+        "-9007199254740992",
+      ].map((value): [Mode, DatasetColumn, DatasetValue] => [
+        "text-to-integer",
+        intText,
+        v(value),
+      ]),
+      ...[-0, 1.5, 9007199254740992].map(
+        (value): [Mode, DatasetColumn, DatasetValue] => [
+          "integer-to-text",
+          count,
+          v(value),
+        ],
+      ),
+      ...[
+        "2026-11-01T01:30:00.000",
+        "2026-11-01T01:30:00.000-04:00",
+        "2026-02-30T00:00:00.000Z",
+        "2026-11-01T24:00:00.000Z",
+        "2026-11-01T05:00:60.000Z",
+        "2026-11-01T05:00:00.1234Z",
+        "2026-11-01T05:00:00Z",
+        "1969-12-31T23:59:59.999Z",
+      ].map((value): [Mode, DatasetColumn, DatasetValue] => [
+        "utc-to-epoch-ms",
+        textTime,
+        v(value),
+      ]),
+      ...[-1, -0, 12.5, 253402300800000].map(
+        (value): [Mode, DatasetColumn, DatasetValue] => [
+          "epoch-ms-to-utc",
+          epoch,
+          v(value),
+        ],
+      ),
+    ];
+    for (const [mode, column, value] of invalid)
+      expect(
+        executeInternalCanvasCastDag(
+          [tagged(column, [nul, value])],
+          [cast(mode)],
+        ),
+      ).toMatchObject({
+        ok: false,
+        issue: {
+          code: "precision",
+          path: ["transforms", 0, "rows", 1, "values", "in"],
+        },
+      });
+    expect(
+      executeInternalCanvasCastDag(
+        [tagged(count, [v(1000)])],
+        [cast("epoch-ms-to-utc")],
+      ),
+    ).toMatchObject({
+      ok: false,
+      issue: {
+        code: "incompatible_keys",
+        path: ["transforms", 0, "params", "fieldId"],
+      },
+    });
+    const approximate = tagged(count, [v(3)]);
+    const result = executeInternalCanvasCastDag(
+      [
+        {
+          ...approximate,
+          metadata: { ...approximate.metadata, precision: "approximate" },
+        },
+      ],
+      [cast("integer-to-text")],
+    );
+    expect(
+      result.ok && result.datasets.get("converted")?.metadata.precision,
+    ).toBe("approximate");
   });
 });
 
