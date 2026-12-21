@@ -31,7 +31,7 @@ import type { Env } from "@/lib/edge/types";
 
 const now = Date.parse("2026-12-16T15:00:00Z");
 const timeRange = {
-  kind: "absolute",
+  kind: "absolute" as const,
   from: new Date(now - 60_000).toISOString(),
   to: new Date(now).toISOString(),
   timeZone: "UTC",
@@ -375,17 +375,19 @@ describe("private targeted Event scalar (schema-backed SQLite)", () => {
       ]) {
         const filtered = await read(custom, "3", selection);
         expect(filtered.status).toBe(200);
-        expect((await filtered.json()).data).toMatchObject({
-          status: "unavailable",
-          queries: [
-            {
-              status: "error",
-              code: "private_event_count_unfiltered_only",
-              path: "filter",
-            },
-          ],
-          datasets: [],
-          referenceDatasets: [],
+        expect(await filtered.json()).toMatchObject({
+          data: {
+            status: "unavailable",
+            queries: [
+              {
+                status: "error",
+                code: "private_event_count_unfiltered_only",
+                path: "filter",
+              },
+            ],
+            datasets: [],
+            referenceDatasets: [],
+          },
         });
       }
       db.exec(
@@ -402,10 +404,12 @@ describe("private targeted Event scalar (schema-backed SQLite)", () => {
       );
       const empty = await read(custom, "3");
       expect(empty.status).toBe(200);
-      expect((await empty.json()).data).toMatchObject({
-        status: "ok",
-        datasets: [{ id: "explore", rows: [] }],
-        referenceDatasets: [],
+      expect(await empty.json()).toMatchObject({
+        data: {
+          status: "ok",
+          datasets: [{ id: "explore", rows: [] }],
+          referenceDatasets: [],
+        },
       });
       expect(facts()).toBe(beforeEmpty);
       expect(ids.map((id) => converted.get(id))).toEqual(afterConvert);
@@ -450,14 +454,16 @@ describe("private targeted Event scalar (schema-backed SQLite)", () => {
         );
       const legacyRead = await run("?" + new URLSearchParams(params));
       expect(legacyRead.status).toBe(200);
-      expect((await legacyRead.json()).data).toMatchObject({
-        status: "ok",
-        datasets: [
-          {
-            totals: { events: { kind: "value", value: 41 } },
-            metadata: { provenance: "rollup" },
-          },
-        ],
+      expect(await legacyRead.json()).toMatchObject({
+        data: {
+          status: "ok",
+          datasets: [
+            {
+              totals: { events: { kind: "value", value: 41 } },
+              metadata: { provenance: "rollup" },
+            },
+          ],
+        },
       });
       const before = trace.preparedSql.length;
       expect(
