@@ -4,8 +4,11 @@ import {
   type CanvasTransformIssue,
   executeCanvasComparisonTransforms,
   executeCanvasTransforms,
+  executeInternalDemandedTransforms,
+  type InternalCanvasNodeOutcome,
 } from "@/lib/analytics/canvas-transforms";
 import {
+  type ColumnRef,
   fixedDatasetResourceLabelSchema,
   type TypedDataset,
 } from "@/lib/analytics/dataset";
@@ -37,6 +40,7 @@ import {
   type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
+import type { CanvasDemandPlan } from "@/lib/custom-dashboards/query/canvas-card-schema";
 import {
   adaptExploreDatasets,
   assertCanvasExploreGrain,
@@ -2322,16 +2326,14 @@ async function fixedCanvasQuery(
   };
 }
 
-/**
- * Read-time budgets are scoped to this card. An explicitly request-owned
- * scheduler can reuse provider results with sibling cards without sharing
- * transformed results. Each subscriber passes trusted authority independently.
- */
-export async function readCanvasCardData(
+/** Each subscriber passes trusted authority independently. A request-owned
+ * scheduler may share provider results, but not transformed datasets or caps. */
+async function readCanvasCardQueries(
   config: CanvasReadableConfig,
   card: PrivateCanvasPreviewCard,
   options: CanvasCardReadOptions,
-): Promise<CanvasCardRead> {
+  demand?: CanvasDemandPlan["queryIds"],
+) {
   const timeLimit = AbortSignal.timeout(EVENT_EXPLORE_DEADLINE_MS);
   options = {
     ...options,
@@ -2419,7 +2421,10 @@ export async function readCanvasCardData(
             : "data_unavailable";
   // Stable ordering makes the <=8-unique budget deterministic. Cross-card
   // scheduling still permits four genuine simultaneous provider reads.
-  for (const [queryIndex, query] of card.queries.entries()) {
+  const requested = demand
+    ? card.queries.filter(({ id }) => demand.has(id))
+    : card.queries;
+  for (const [queryIndex, query] of requested.entries()) {
     try {
       options.signal?.throwIfAborted();
       if (query.kind === "explore") {
@@ -2432,7 +2437,7 @@ export async function readCanvasCardData(
             run,
             runResolved,
             () =>
-              readsUsed + (card.queries.length - queryIndex - 1) <
+              readsUsed + (requested.length - queryIndex - 1) <
               DASHBOARD_CARD_QUERY_LIMIT,
             undefined,
             boundedHourlyVisit,
@@ -2505,6 +2510,107 @@ export async function readCanvasCardData(
       };
     }
   }
+  return { queries, readsUsed, signal: options.signal };
+}
+
+export type InternalCanvasDemandRead =
+  | { readonly ok: false; readonly issue: CanvasTransformIssue }
+  | {
+      readonly ok: true;
+      readonly queriesExecuted: number;
+      readonly nodes: ReadonlyMap<string, InternalCanvasNodeOutcome>;
+      readonly roots: readonly {
+        readonly ref: ColumnRef;
+        readonly availability: CanvasDemandPlan["roots"][number]["availability"];
+        readonly status: InternalCanvasNodeOutcome["status"];
+        readonly code?: string;
+      }[];
+    };
+
+/** Internal current-only graph proof. Scope and every read continue to use the
+ * normal original card and host's existing gates; no stored selector calls it. */
+export async function readInternalDemandedCanvasCard(
+  config: CanvasReadableConfig,
+  plan: CanvasDemandPlan,
+  options: CanvasCardReadOptions,
+): Promise<InternalCanvasDemandRead> {
+  if (
+    !options.privateDashboard ||
+    config.version !== 2 ||
+    options.reference ||
+    options.factBrush ||
+    plan.card.queries.some(
+      (query) =>
+        plan.queryIds.has(query.id) && comparisonMode(config, query) !== "off",
+    )
+  )
+    return {
+      ok: false,
+      issue: {
+        code: "invalid_transform",
+        path: ["queries"],
+        message:
+          "Internal demand requires current-only private V2 without a fact brush",
+      },
+    };
+  const { card } = plan;
+  const { queries, readsUsed, signal } = await readCanvasCardQueries(
+    config,
+    card,
+    options,
+    plan.queryIds,
+  );
+  const inputs = new Map<string, InternalCanvasNodeOutcome>();
+  for (const query of queries) {
+    inputs.set(
+      query.queryId,
+      query.status === "error"
+        ? { status: "failed", code: query.code }
+        : {
+            status: query.status === "ok" ? "success" : "partial",
+            dataset: query.current,
+          },
+    );
+  }
+  const computed = executeInternalDemandedTransforms(
+    inputs,
+    plan.transforms,
+    signal,
+  );
+  const nodes = new Map<string, InternalCanvasNodeOutcome>();
+  for (const { id } of [...card.queries, ...card.transforms])
+    nodes.set(id, computed.get(id) ?? { status: "skipped" });
+  return {
+    ok: true,
+    queriesExecuted: readsUsed,
+    nodes,
+    roots: plan.roots.map(({ ref, availability }) => {
+      const result = nodes.get(ref.datasetId);
+      const base = { ref, availability };
+      if (!result)
+        return { ...base, status: "failed", code: "unknown_dataset" };
+      if (result.status === "failed")
+        return { ...base, status: result.status, code: result.code };
+      if (
+        (result.status === "success" || result.status === "partial") &&
+        !result.dataset.columns.some(({ id }) => id === ref.fieldId)
+      )
+        return { ...base, status: "failed", code: "unknown_field" };
+      return { ...base, status: result.status };
+    }),
+  };
+}
+
+export async function readCanvasCardData(
+  config: CanvasReadableConfig,
+  card: PrivateCanvasPreviewCard,
+  options: CanvasCardReadOptions,
+): Promise<CanvasCardRead> {
+  const { queries, readsUsed, signal } = await readCanvasCardQueries(
+    config,
+    card,
+    options,
+  );
   const inputs = queries.flatMap((query) =>
     query.status === "error" ? [] : [query.current],
   );
@@ -2516,14 +2622,10 @@ export async function readCanvasCardData(
         inputs,
         reference,
         card.transforms,
-        options.signal,
+        signal,
       )
     : {
-        current: executeCanvasTransforms(
-          inputs,
-          card.transforms,
-          options.signal,
-        ),
+        current: executeCanvasTransforms(inputs, card.transforms, signal),
         reference: undefined,
       };
   const datasets = transforms.current.ok

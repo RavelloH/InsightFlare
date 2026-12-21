@@ -470,6 +470,97 @@ function resolveNodeInputs(
   });
 }
 
+function verifyCanvasInputs(
+  source: readonly DatasetTable[],
+  verified: Set<TypedDataset>,
+  meter: CanvasTransformMeter,
+): void {
+  for (const table of source) {
+    if (verified.has(table)) continue;
+    if (
+      table.rows.length > CANVAS_TRANSFORM_LIMITS.rows ||
+      table.columns.length > CANVAS_TRANSFORM_LIMITS.columns ||
+      table.rows.length * table.columns.length > CANVAS_TRANSFORM_LIMITS.cells
+    ) {
+      failCanvasTransform(
+        "budget",
+        meter.path,
+        "Input table exceeds transform limits",
+      );
+    }
+    uniqueCanvasColumns(table.columns, meter);
+    verified.add(table);
+  }
+}
+
+function evaluateCanvasNode(
+  node: CanvasRuntimeNode,
+  source: readonly DatasetTable[],
+  meter: CanvasTransformMeter,
+  issues: CanvasTransformIssue[],
+  proof?: InternalMetricProof,
+): DatasetTable {
+  const first = source[0];
+  if (!first)
+    return failCanvasTransform(
+      "unknown_dataset",
+      meter.path,
+      "At least one input dataset is required",
+    );
+  let table: DatasetTable;
+  switch (node.kind) {
+    case "reaggregate":
+      table = reaggregateScopedMetric(node, first, proof, meter);
+      break;
+    case "align":
+      table = alignCanvasTables(node, first, source[1]!, meter);
+      break;
+    case "project":
+      table = projectCanvasRows(node, first, meter);
+      break;
+    case "sort": {
+      meter.reserve(first.rows.length, first.columns.length);
+      const rows = sortCanvasRows(
+        first.rows,
+        makeCanvasRowOrder(first, node.params.order, meter),
+      );
+      table = deriveCanvasTable(node.id, first, first.columns, rows, {
+        totals: first.totals,
+        totalProof: preserveCanvasTotalProof(first),
+      });
+      break;
+    }
+    case "filter":
+      table = filterCanvasRows(node, first, meter);
+      break;
+    case "group":
+      table = groupCanvasRows(node, first, meter);
+      break;
+    case "seriesSplit":
+      table = splitCanvasSeries(node, first, meter, source[1]);
+      break;
+    case "pivot":
+      table = pivotCanvasRows(node, first, meter);
+      break;
+    case "unpivot":
+      table = unpivotCanvasRows(node, first, meter);
+      break;
+    case "window":
+      table = windowCanvasRows(node, first, meter);
+      break;
+    case "normalize":
+      table = normalizeCanvasRows(node, first, meter);
+      break;
+    case "formula":
+      table =
+        node.params.dialect === "legacy-af"
+          ? legacyFormula(node, source, meter)
+          : namedFormula(node, first, meter, issues);
+      break;
+  }
+  return table;
+}
+
 function run(
   inputs: readonly TypedDataset[],
   transforms: readonly CanvasRuntimeNode[],
@@ -511,22 +602,7 @@ function run(
         "Duplicate dataset ID",
       );
     const source = resolveNodeInputs(node, available, meter);
-    for (const table of source) {
-      if (verifiedInputs.has(table)) continue;
-      if (
-        table.rows.length > CANVAS_TRANSFORM_LIMITS.rows ||
-        table.columns.length > CANVAS_TRANSFORM_LIMITS.columns ||
-        table.rows.length * table.columns.length > CANVAS_TRANSFORM_LIMITS.cells
-      ) {
-        failCanvasTransform(
-          "budget",
-          meter.path,
-          "Input table exceeds transform limits",
-        );
-      }
-      uniqueCanvasColumns(table.columns, meter);
-      verifiedInputs.add(table);
-    }
+    verifyCanvasInputs(source, verifiedInputs, meter);
     const depth =
       Math.max(0, ...source.map((dataset) => depths.get(dataset.id) ?? 0)) + 1;
     if (depth > CANVAS_TRANSFORM_LIMITS.depth)
@@ -535,68 +611,81 @@ function run(
         meter.path,
         "Transform dependency depth exceeded",
       );
-    const first = source[0];
-    if (!first)
-      return failCanvasTransform(
-        "unknown_dataset",
-        meter.path,
-        "At least one input dataset is required",
-      );
-    let table: DatasetTable;
-    switch (node.kind) {
-      case "reaggregate":
-        table = reaggregateScopedMetric(node, first, proof, meter);
-        break;
-      case "align":
-        table = alignCanvasTables(node, first, source[1]!, meter);
-        break;
-      case "project":
-        table = projectCanvasRows(node, first, meter);
-        break;
-      case "sort": {
-        meter.reserve(first.rows.length, first.columns.length);
-        const rows = sortCanvasRows(
-          first.rows,
-          makeCanvasRowOrder(first, node.params.order, meter),
-        );
-        table = deriveCanvasTable(node.id, first, first.columns, rows, {
-          totals: first.totals,
-          totalProof: preserveCanvasTotalProof(first),
-        });
-        break;
-      }
-      case "filter":
-        table = filterCanvasRows(node, first, meter);
-        break;
-      case "group":
-        table = groupCanvasRows(node, first, meter);
-        break;
-      case "seriesSplit":
-        table = splitCanvasSeries(node, first, meter, source[1]);
-        break;
-      case "pivot":
-        table = pivotCanvasRows(node, first, meter);
-        break;
-      case "unpivot":
-        table = unpivotCanvasRows(node, first, meter);
-        break;
-      case "window":
-        table = windowCanvasRows(node, first, meter);
-        break;
-      case "normalize":
-        table = normalizeCanvasRows(node, first, meter);
-        break;
-      case "formula":
-        table =
-          node.params.dialect === "legacy-af"
-            ? legacyFormula(node, source, meter)
-            : namedFormula(node, first, meter, issues);
-        break;
-    }
+    const table = evaluateCanvasNode(node, source, meter, issues, proof);
     available.set(node.id, table);
     depths.set(node.id, depth);
   }
   return { ok: true, datasets: available, issues };
+}
+
+export type InternalCanvasNodeOutcome =
+  | {
+      readonly status: "success" | "partial";
+      readonly dataset: TypedDataset;
+    }
+  | {
+      readonly status: "failed";
+      readonly code: string;
+      readonly issue?: CanvasTransformIssue;
+    }
+  | { readonly status: "blocked"; readonly dependencyId: string }
+  | { readonly status: "skipped" };
+
+/** Evaluate only compiled live Project/Pivot nodes. One meter and verifier
+ * remain shared over the whole card, including failed branches. A dependency
+ * failure is not treated as an empty input table. */
+export function executeInternalDemandedTransforms(
+  inputs: ReadonlyMap<string, InternalCanvasNodeOutcome>,
+  live: readonly {
+    readonly index: number;
+    readonly node: Extract<CanvasTransform, { kind: "project" | "pivot" }>;
+  }[],
+  signal?: AbortSignal,
+): ReadonlyMap<string, InternalCanvasNodeOutcome> {
+  const outcomes = new Map(inputs);
+  const available = new Map<string, TypedDataset>();
+  for (const [id, result] of inputs) {
+    if (result.status === "success" || result.status === "partial")
+      available.set(id, result.dataset);
+  }
+  const makeMeter = makeCanvasTransformMeter(signal);
+  const verified = new Set<TypedDataset>();
+  const issues: CanvasTransformIssue[] = [];
+  for (const { index, node } of live) {
+    const dependencyId = node.inputs[0]!;
+    const dependency = outcomes.get(dependencyId);
+    if (
+      !dependency ||
+      (dependency.status !== "success" && dependency.status !== "partial")
+    ) {
+      outcomes.set(node.id, { status: "blocked", dependencyId });
+      continue;
+    }
+    const meter = makeMeter(index);
+    try {
+      meter.charge(0);
+      const source = resolveNodeInputs(node, available, meter);
+      verifyCanvasInputs(source, verified, meter);
+      const dataset = evaluateCanvasNode(node, source, meter, issues);
+      outcomes.set(node.id, {
+        status:
+          dependency.status === "partial" ||
+          dataset.metadata.completeness === "partial"
+            ? "partial"
+            : "success",
+        dataset,
+      });
+      available.set(node.id, dataset);
+    } catch (error) {
+      if (!(error instanceof CanvasTransformFailure)) throw error;
+      outcomes.set(node.id, {
+        status: "failed",
+        code: error.issue.code,
+        issue: error.issue,
+      });
+    }
+  }
+  return outcomes;
 }
 
 export function executeCanvasTransforms(

@@ -1,13 +1,23 @@
+import { z } from "zod";
+
 import { executeCanvasTransforms } from "@/lib/analytics/canvas-transforms";
-import type {
-  ColumnRef,
-  DatasetColumn,
-  DatasetMetadata,
-  DatasetTable,
+import {
+  CANVAS_TRANSFORM_LIMITS,
+  type CanvasTransform,
+} from "@/lib/analytics/canvas-transforms-schema";
+import type { CanvasTransformIssue } from "@/lib/analytics/canvas-transforms-support";
+import { isCanvasPivotGeneratedFieldId } from "@/lib/analytics/canvas-transforms-table";
+import {
+  type ColumnRef,
+  columnRefSchema,
+  type DatasetColumn,
+  type DatasetMetadata,
+  type DatasetTable,
 } from "@/lib/analytics/dataset";
-import type {
-  DashboardCardV2,
-  DashboardQueryV2,
+import {
+  type DashboardCardV2,
+  dashboardCardV2Schema,
+  type DashboardQueryV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { ResolvedVisualField } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
@@ -101,6 +111,184 @@ function queryColumns(query: DashboardQueryV2): {
           : "table",
     columns,
     ...(query.shape === "matrix" ? { grain: "day-of-week/hour" } : {}),
+  };
+}
+
+type DemandTransform = Extract<CanvasTransform, { kind: "project" | "pivot" }>;
+
+export interface CanvasDemandPlan {
+  /** Full validated stored graph for scope/policy checks, never the live subset. */
+  readonly card: DashboardCardV2;
+  readonly queryIds: ReadonlySet<string>;
+  readonly transforms: readonly {
+    readonly index: number;
+    readonly node: DemandTransform;
+  }[];
+  readonly roots: readonly {
+    readonly ref: ColumnRef;
+    readonly availability: "known" | "deferred";
+  }[];
+}
+
+type DemandTable = {
+  readonly fields: ReadonlyMap<string, "known" | "deferred">;
+  readonly generatedPivotFields?: true;
+};
+
+const demandRootsSchema = z
+  .array(columnRefSchema)
+  .min(1)
+  .max(CANVAS_TRANSFORM_LIMITS.columns);
+
+function demandField(table: DemandTable, id: string) {
+  return (
+    table.fields.get(id) ??
+    (table.generatedPivotFields && isCanvasPivotGeneratedFieldId(id)
+      ? "deferred"
+      : undefined)
+  );
+}
+
+/** Internal demand proof, not an alternative stored graph or endpoint. Only
+ * enforce semantic field checks for reachable nodes; the whole original graph
+ * still passes the persisted graph contract, including visual references. */
+export function compileInternalCanvasDemand(
+  candidate: DashboardCardV2,
+  requested: readonly ColumnRef[],
+):
+  | { readonly ok: true; readonly plan: CanvasDemandPlan }
+  | { readonly ok: false; readonly issue: CanvasTransformIssue } {
+  const reject = (
+    code: CanvasTransformIssue["code"],
+    path: readonly (string | number)[],
+    message: string,
+  ) => ({ ok: false as const, issue: { code, path, message } });
+  const parsed = dashboardCardV2Schema.safeParse(candidate);
+  if (!parsed.success)
+    return reject(
+      "invalid_transform",
+      parsed.error.issues[0]?.path.map(String) ?? [],
+      "Invalid stored card graph",
+    );
+  const roots = demandRootsSchema.safeParse(requested);
+  if (!roots.success)
+    return reject("invalid_transform", ["roots"], "Invalid demand roots");
+
+  const card = parsed.data;
+  const live = new Set(roots.data.map(({ datasetId }) => datasetId));
+  const transforms: CanvasDemandPlan["transforms"][number][] = [];
+  for (let index = card.transforms.length - 1; index >= 0; index--) {
+    const node = card.transforms[index]!;
+    if (!live.has(node.id)) continue;
+    if (node.kind !== "project" && node.kind !== "pivot")
+      return reject(
+        "invalid_transform",
+        ["transforms", index, "kind"],
+        "Transform is outside the internal demand contract",
+      );
+    transforms.push({ index, node });
+    for (const input of node.inputs) live.add(input);
+  }
+  transforms.reverse();
+
+  const queryIds = new Set<string>();
+  const tables = new Map<string, DemandTable>();
+  for (const [index, query] of card.queries.entries()) {
+    if (!live.has(query.id)) continue;
+    try {
+      const schema = queryColumns(query);
+      if (schema.kind !== "table")
+        return reject(
+          "unsupported_shape",
+          ["queries", index],
+          "Demand execution requires a table query",
+        );
+      queryIds.add(query.id);
+      tables.set(query.id, {
+        fields: new Map(schema.columns.map(({ id }) => [id, "known"])),
+      });
+    } catch {
+      return reject(
+        "invalid_transform",
+        ["queries", index],
+        "Query has no usable static table contract",
+      );
+    }
+  }
+  for (const { index, node } of transforms) {
+    const table = tables.get(node.inputs[0]!);
+    if (!table)
+      return reject(
+        "unknown_dataset",
+        ["transforms", index, "inputs", 0],
+        "Missing demand input table",
+      );
+    const fields = new Map<string, "known" | "deferred">();
+    const kind = node.kind;
+    if (kind === "project") {
+      for (const [ix, field] of node.params.fields.entries()) {
+        const availability = demandField(table, field.fieldId);
+        const path = ["transforms", index, "params", "fields", ix] as const;
+        if (!availability)
+          return reject("unknown_field", [...path, "fieldId"], "Unknown field");
+        const id = field.as ?? field.fieldId;
+        if (fields.has(id))
+          return reject("duplicate_field", [...path, "as"], "Duplicate output");
+        fields.set(id, availability);
+      }
+    } else {
+      for (const [ix, id] of node.params.rowFields.entries()) {
+        const availability = demandField(table, id);
+        if (!availability)
+          return reject(
+            "unknown_field",
+            ["transforms", index, "params", "rowFields", ix],
+            "Unknown pivot row field",
+          );
+        fields.set(id, availability);
+      }
+      if (!demandField(table, node.params.columnField))
+        return reject(
+          "unknown_field",
+          ["transforms", index, "params", "columnField"],
+          "Unknown pivot category field",
+        );
+      const unknown = node.params.measures.findIndex(
+        (field) => !demandField(table, field),
+      );
+      if (unknown !== -1)
+        return reject(
+          "unknown_field",
+          ["transforms", index, "params", "measures", unknown],
+          "Unknown pivot measure",
+        );
+    }
+    tables.set(node.id, {
+      fields,
+      ...(kind === "pivot" ? { generatedPivotFields: true } : {}),
+    });
+  }
+  const compiledRoots: CanvasDemandPlan["roots"][number][] = [];
+  for (const [index, ref] of roots.data.entries()) {
+    const table = tables.get(ref.datasetId);
+    if (!table)
+      return reject(
+        "unknown_dataset",
+        ["roots", index, "datasetId"],
+        "Unknown demand dataset",
+      );
+    const availability = demandField(table, ref.fieldId);
+    if (!availability)
+      return reject(
+        "unknown_field",
+        ["roots", index, "fieldId"],
+        "Unknown demand field",
+      );
+    compiledRoots.push({ ref, availability });
+  }
+  return {
+    ok: true,
+    plan: { card, queryIds, transforms, roots: compiledRoots },
   };
 }
 

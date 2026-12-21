@@ -9,13 +9,20 @@ import {
   dashboardConfigV2Schema,
   type DashboardQueryV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
+import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
-import { readPrivateCanvasCardData } from "@/lib/custom-dashboards/server/canvas-private";
+import {
+  readPrivateCanvasCardData,
+  readPrivateCanvasDemandProof,
+} from "@/lib/custom-dashboards/server/canvas-private";
 import {
   CanvasRequestWindowError,
   readCanvasCardData,
 } from "@/lib/custom-dashboards/server/card-data";
-import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import {
+  createSqliteD1Database,
+  type SqliteD1Trace,
+} from "@/lib/db/__tests__/sqlite-d1";
 import { createD1FunnelDefinitionResource } from "@/lib/edge/analytics/providers/d1/resources/funnels";
 import { createD1GoalDefinitionResource } from "@/lib/edge/analytics/providers/d1/resources/goals";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
@@ -61,7 +68,7 @@ function claims(userId: string): EdgeSessionClaims {
     exp: 9_999_999_999,
   };
 }
-function createFixture() {
+function createFixture(trace?: SqliteD1Trace) {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync("docs/schema.sql", "utf8"));
   db.exec(`PRAGMA foreign_keys=ON;
@@ -160,7 +167,7 @@ function createFixture() {
   return {
     db,
     env: {
-      DB: createSqliteD1Database(db),
+      DB: createSqliteD1Database(db, trace),
       MAIN_SECRET: "local-native-provider-fixture",
       INGEST_DO: namespace,
     } as unknown as Env,
@@ -168,7 +175,11 @@ function createFixture() {
     namespace,
   };
 }
-function config(queries: readonly unknown[], filterDsl = "") {
+function config(
+  queries: readonly unknown[],
+  filterDsl = "",
+  transforms: readonly unknown[] = [],
+) {
   return dashboardConfigV2Schema.parse({
     version: 2,
     defaults: { comparison: { mode: "off" }, filterDsl },
@@ -177,7 +188,7 @@ function config(queries: readonly unknown[], filterDsl = "") {
       {
         id: "card",
         queries,
-        transforms: [],
+        transforms,
         visualization: {
           mode: "preset",
           presetId: "metric-list",
@@ -536,6 +547,338 @@ describe("P3 private Canvas executes the authenticated native providers", () => 
         "visit",
       ]);
       expect((await read(false)).referenceDatasets).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("internal Canvas current-only demand proof on native SQLite", () => {
+  const member = claims("member");
+  const ownRequest = () => new Request(request);
+  // Derived from ["string","US"] and the existing Views measure id. This is
+  // an asserted actual pivot key, not a fabricated column on an empty dataset.
+  const us = "p-cff67d0fe2bf98d8";
+  const missingValidPivotId = "p-9239c3a82749eea8";
+  const visit = (id: string, siteId = "a", filterDsl?: string) => ({
+    kind: "explore",
+    id,
+    source: { type: "site", siteId },
+    context: { ...context, ...(filterDsl ? { filterDsl } : {}) },
+    definition: {
+      source: "visit",
+      dimensions: [
+        { id: "Path", field: { kind: "visit", field: "pathname" } },
+        { id: "Country", field: { kind: "visit", field: "country" } },
+      ],
+      measures: [{ id: "Views", operation: "metric", metric: "views" }],
+    },
+  });
+  const project = (
+    id: string,
+    input: string,
+    fieldId: string,
+    as?: string,
+  ) => ({
+    kind: "project",
+    id,
+    inputs: [input],
+    params: { fields: [{ fieldId, ...(as ? { as } : {}) }] },
+  });
+  const pivot = (id: string, rowFields: readonly string[]) => ({
+    kind: "pivot",
+    id,
+    inputs: ["shared"],
+    params: { rowFields, columnField: "Country", measures: ["Views"] },
+  });
+  const factReads = (trace: SqliteD1Trace) =>
+    trace.preparedSql.filter((sql) => /\bFROM\s+"?visits\b/i.test(sql));
+  const principal = { session: member, dashboardTeamId: "t", timeRange, nowMs };
+
+  it("shares a live native query and intermediate, skips dead leaves, and isolates runtime and grant failures", async () => {
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const { db, env, doRead } = createFixture(trace);
+    try {
+      const chosen = config(
+        [
+          visit("visits"),
+          visit("twin"),
+          visit("denied", "b"),
+          visit("dead", "c"),
+          {
+            kind: "realtime",
+            id: "unusedLive",
+            definitionId: "realtime.active-visitors",
+            shape: "scalar",
+            source: a,
+            context,
+          },
+        ],
+        "",
+        [
+          {
+            kind: "project",
+            id: "shared",
+            inputs: ["visits"],
+            params: {
+              fields: ["Path", "Country", "Views"].map((fieldId) => ({
+                fieldId,
+              })),
+            },
+          },
+          pivot("pivoted", ["Path"]),
+          project("us", "pivoted", us, "UsViews"),
+          project("onlyPaths", "shared", "Path"),
+          pivot("duplicate", []),
+          project("blocked", "duplicate", "p-cff67d0fe2bf98d8"),
+          project("notObserved", "pivoted", missingValidPivotId, "NoRows"),
+          project("deniedProjection", "denied", "Views"),
+          project("deadProjection", "dead", "Views"),
+        ],
+      );
+      const execute = vi.fn();
+      const result = await readPrivateCanvasDemandProof(
+        ownRequest(),
+        env,
+        {
+          ...principal,
+          config: chosen,
+          card: chosen.cards[0]!,
+          scheduler: createCanvasRequestScheduler({ onExecute: execute }),
+        },
+        [
+          { datasetId: "us", fieldId: "UsViews" },
+          { datasetId: "onlyPaths", fieldId: "Path" },
+          { datasetId: "twin", fieldId: "Views" },
+          { datasetId: "blocked", fieldId: us },
+          { datasetId: "notObserved", fieldId: "NoRows" },
+          { datasetId: "deniedProjection", fieldId: "Views" },
+        ],
+      );
+      if (!result.ok) throw new Error(JSON.stringify(result.issue));
+      expect(result.queriesExecuted).toBe(1);
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(factReads(trace)).toHaveLength(2);
+      expect(trace.bindings.some((args) => args.includes("c"))).toBe(false);
+      expect(doRead).not.toHaveBeenCalled();
+      expect(
+        [...result.nodes].map(([id, outcome]) => [id, outcome.status]),
+      ).toEqual([
+        ["visits", "success"],
+        ["twin", "success"],
+        ["denied", "failed"],
+        ["dead", "skipped"],
+        ["unusedLive", "skipped"],
+        ["shared", "success"],
+        ["pivoted", "success"],
+        ["us", "success"],
+        ["onlyPaths", "success"],
+        ["duplicate", "failed"],
+        ["blocked", "blocked"],
+        ["notObserved", "failed"],
+        ["deniedProjection", "blocked"],
+        ["deadProjection", "skipped"],
+      ]);
+      expect(result.nodes.get("denied")).toEqual({
+        status: "failed",
+        code: "capability-denied",
+      });
+      expect(result.nodes.get("duplicate")).toMatchObject({
+        code: "non_unique_key",
+        issue: { path: ["transforms", 4] },
+      });
+      expect(result.nodes.get("blocked")).toEqual({
+        status: "blocked",
+        dependencyId: "duplicate",
+      });
+      expect(
+        result.roots.map(({ availability, status, code }) => [
+          availability,
+          status,
+          code,
+        ]),
+      ).toEqual([
+        ["deferred", "success", undefined],
+        ["known", "success", undefined],
+        ["known", "success", undefined],
+        ["deferred", "blocked", undefined],
+        ["deferred", "failed", "unknown_field"],
+        ["known", "blocked", undefined],
+      ]);
+      const actual = result.nodes.get("us");
+      if (actual?.status !== "success") throw new Error("No US branch");
+      const oracle = db
+        .prepare(
+          "SELECT count(*) AS n FROM visits WHERE site_pk=1 AND country='US' AND started_at>=? AND started_at<?",
+        )
+        .get(startMs, nowMs);
+      expect(oracle?.n).toBe(2);
+      expect(actual.dataset.rows.map(({ values }) => values.UsViews)).toEqual([
+        datasetValue(1),
+        datasetValue(1),
+      ]);
+
+      // The existing reader did not start pruning card queries or changing
+      // its first-transform-failure fallback.
+      const original = await readPrivateCanvasCardData(ownRequest(), env, {
+        ...principal,
+        config: chosen,
+        card: chosen.cards[0]!,
+      });
+      expect(original.queriesExecuted).toBe(2);
+      expect(
+        original.queries.map(({ queryId, status }) => [queryId, status]),
+      ).toEqual([
+        ["visits", "ok"],
+        ["twin", "ok"],
+        ["denied", "error"],
+        ["dead", "error"],
+        ["unusedLive", "ok"],
+      ]);
+      expect(original.datasets.map(({ id }) => id)).toEqual([
+        "visits",
+        "twin",
+        "unusedLive",
+      ]);
+      expect(original.transformIssues[0]?.issue.code).toBe("non_unique_key");
+      expect(doRead).toHaveBeenCalledTimes(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects provably unknown fields, duplicate aliases, invalid dead topology and non-current scope before any preparation", async () => {
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const { db, env } = createFixture(trace);
+    try {
+      const chosen = config([visit("visits")], "", [
+        {
+          ...project("duplicate", "visits", "Views", "same"),
+          params: {
+            fields: [
+              { fieldId: "Views", as: "same" },
+              { fieldId: "Path", as: "same" },
+            ],
+          },
+        },
+        project("typo", "visits", "NotAColumn"),
+      ]);
+      const base = { ...principal, config: chosen, card: chosen.cards[0]! };
+      const read = (
+        roots: Parameters<typeof readPrivateCanvasDemandProof>[3],
+      ) => readPrivateCanvasDemandProof(ownRequest(), env, base, roots);
+      await expect(
+        read([{ datasetId: "duplicate", fieldId: "same" }]),
+      ).resolves.toMatchObject({
+        ok: false,
+        issue: {
+          code: "duplicate_field",
+          path: ["transforms", 0, "params", "fields", 1, "as"],
+        },
+      });
+      await expect(
+        read([{ datasetId: "typo", fieldId: "NotAColumn" }]),
+      ).resolves.toMatchObject({
+        ok: false,
+        issue: {
+          code: "unknown_field",
+          path: ["transforms", 1, "params", "fields", 0, "fieldId"],
+        },
+      });
+      await expect(
+        read([{ datasetId: "undefined", fieldId: "Views" }]),
+      ).resolves.toMatchObject({
+        ok: false,
+        issue: { code: "unknown_dataset", path: ["roots", 0, "datasetId"] },
+      });
+      await expect(read([])).resolves.toMatchObject({
+        ok: false,
+        issue: { code: "invalid_transform", path: ["roots"] },
+      });
+      const invalidCard = {
+        ...base.card,
+        transforms: [
+          ...base.card.transforms,
+          {
+            id: "deadInvalid",
+            kind: "project" as const,
+            inputs: ["missing"],
+            params: { fields: [{ fieldId: "Views" }] },
+          },
+        ],
+      };
+      const root = [{ datasetId: "visits", fieldId: "Views" }];
+      await expect(
+        readPrivateCanvasDemandProof(
+          ownRequest(),
+          env,
+          { ...base, card: invalidCard },
+          root,
+        ),
+      ).resolves.toMatchObject({
+        ok: false,
+        issue: {
+          code: "invalid_transform",
+          path: ["transforms", "2", "inputs"],
+        },
+      });
+      await expect(
+        readPrivateCanvasDemandProof(
+          ownRequest(),
+          env,
+          {
+            ...base,
+            reference: { mode: "previous" },
+          },
+          root,
+        ),
+      ).resolves.toMatchObject({ ok: false, issue: { path: ["queries"] } });
+      expect(trace.preparedSql).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("retains the true eight-read cap on live distinct operations and counts no skipped query", async () => {
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const { db, env } = createFixture(trace);
+    try {
+      const live = Array.from({ length: 9 }, (_, index) =>
+        visit("q" + index, "a", 'page.path eq "/match-' + index + '"'),
+      );
+      const chosen = config([visit("dead"), ...live]);
+      const execute = vi.fn();
+      const result = await readPrivateCanvasDemandProof(
+        ownRequest(),
+        env,
+        {
+          ...principal,
+          config: chosen,
+          card: chosen.cards[0]!,
+          scheduler: createCanvasRequestScheduler({ onExecute: execute }),
+        },
+        live.map(({ id }) => ({ datasetId: id, fieldId: "Views" })),
+      );
+      if (!result.ok) throw new Error(JSON.stringify(result.issue));
+      expect(result.queriesExecuted).toBe(8);
+      expect(execute).toHaveBeenCalledTimes(8);
+      expect(factReads(trace)).toHaveLength(16);
+      expect(result.nodes.get("dead")).toEqual({ status: "skipped" });
+      expect(result.nodes.get("q8")).toEqual({
+        status: "failed",
+        code: "query_budget_exceeded",
+      });
+      expect(result.roots.map(({ status }) => status)).toEqual([
+        "success",
+        "success",
+        "success",
+        "success",
+        "success",
+        "success",
+        "success",
+        "success",
+        "failed",
+      ]);
     } finally {
       db.close();
     }

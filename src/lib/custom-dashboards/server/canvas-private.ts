@@ -1,12 +1,17 @@
 import { z } from "zod";
 
+import type { ColumnRef } from "@/lib/analytics/dataset";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { SCOPED_EXPLORE_CAPABILITIES } from "@/lib/api-v1/contract/dto/explore";
-import type { PrivateCanvasPreviewCard } from "@/lib/custom-dashboards/contract/config-v2";
+import type {
+  DashboardCardV2,
+  PrivateCanvasPreviewCard,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import type {
   PrivateCanvasObservedPreviewRequest,
   PrivateCanvasObservedPreviewResult,
 } from "@/lib/custom-dashboards/contract/resource-v2";
+import { compileInternalCanvasDemand } from "@/lib/custom-dashboards/query/canvas-card-schema";
 import { isCategoryDimension } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
@@ -56,7 +61,9 @@ import {
   type CanvasCardReadOptions,
   type CanvasReadableConfig,
   type DashboardQueryInput,
+  type InternalCanvasDemandRead,
   readCanvasCardData,
+  readInternalDemandedCanvasCard,
 } from "./card-data";
 
 const interval = z.enum(["minute", "hour", "day", "week", "month"]);
@@ -206,29 +213,66 @@ export async function readPrivateCanvasObservedPreview(
   };
 }
 
+type PrivateCanvasCardHostInput = {
+  readonly session: EdgeSessionClaims;
+  readonly dashboardTeamId: string | null;
+  readonly config: CanvasReadableConfig;
+  readonly card: PrivateCanvasPreviewCard;
+  /** Only an authenticated route with validated private sources may opt in. */
+  readonly allowScopedExplore?: boolean;
+  readonly timeRange?: unknown;
+  readonly interval?: CanvasCardReadOptions["interval"];
+  readonly reference?: CanvasCardReadOptions["reference"];
+  readonly factBrush?: CanvasCardReadOptions["factBrush"];
+  /** Trusted server prefetch only; never populate from a user request body. */
+  readonly nowMs?: number;
+  readonly scheduler?: CanvasCardReadOptions["scheduler"];
+};
+
 /** Private Dashboard context must already have authenticated its dashboard
  * resource. Each concrete data source (including legacy operands) is then
  * checked again through the existing site/team authorization gates. */
 export function readPrivateCanvasCardData(
   request: Request,
   env: Env,
-  input: {
-    readonly session: EdgeSessionClaims;
-    readonly dashboardTeamId: string | null;
-    readonly config: CanvasReadableConfig;
-    readonly card: PrivateCanvasPreviewCard;
-    /** Only an authenticated route with validated private sources may opt in. */
-    readonly allowScopedExplore?: boolean;
-    readonly timeRange?: unknown;
-    readonly interval?: CanvasCardReadOptions["interval"];
-    readonly reference?: CanvasCardReadOptions["reference"];
-    readonly factBrush?: CanvasCardReadOptions["factBrush"];
-    /** Trusted server prefetch only; never populate from a user request body. */
-    readonly nowMs?: number;
-    readonly scheduler?: CanvasCardReadOptions["scheduler"];
-  },
+  input: PrivateCanvasCardHostInput,
 ) {
-  const { session, dashboardTeamId, card, config, timeRange } = input;
+  return readCanvasCardData(
+    input.config,
+    input.card,
+    privateCanvasCardHost(request, env, input),
+  );
+}
+
+/** Internal proof entry only, with the same authenticated private host
+ * prerequisite as the full-card reader. No request field supplies the roots. */
+export async function readPrivateCanvasDemandProof(
+  request: Request,
+  env: Env,
+  input: Omit<PrivateCanvasCardHostInput, "card" | "allowScopedExplore"> & {
+    readonly card: DashboardCardV2;
+  },
+  roots: readonly ColumnRef[],
+): Promise<InternalCanvasDemandRead> {
+  const compiled = compileInternalCanvasDemand(input.card, roots);
+  if (!compiled.ok) return compiled;
+  return readInternalDemandedCanvasCard(
+    input.config,
+    compiled.plan,
+    privateCanvasCardHost(request, env, {
+      ...input,
+      card: compiled.plan.card,
+      allowScopedExplore: false,
+    }),
+  );
+}
+
+function privateCanvasCardHost(
+  request: Request,
+  env: Env,
+  input: PrivateCanvasCardHostInput,
+): CanvasCardReadOptions {
+  const { session, dashboardTeamId, timeRange } = input;
   const nowMs = input.nowMs ?? appNow();
   // Sibling cards and their reference reads must use the same actual site
   // membership. This cache is enabled only on the authenticated request.
@@ -693,7 +737,7 @@ export function readPrivateCanvasCardData(
     }
   }
 
-  return readCanvasCardData(config, card, {
+  return {
     nowMs,
     privateDashboard: true,
     scheduler: input.scheduler,
@@ -708,7 +752,7 @@ export function readPrivateCanvasCardData(
     executeExplore,
     ...(resolveScopedExplore ? { resolveScopedExplore } : {}),
     signal: request.signal,
-  });
+  };
 }
 
 /** Retention start/return events travel as event keys; anything else is ignored. */

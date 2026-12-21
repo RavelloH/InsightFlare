@@ -5,6 +5,7 @@ import {
   canvasTransformSchema,
   executeCanvasComparisonTransforms,
   executeCanvasTransforms,
+  executeInternalDemandedTransforms,
   executeInternalScopedMetricDag,
 } from "@/lib/analytics/canvas-transforms";
 import { deriveCanvasTable } from "@/lib/analytics/canvas-transforms-support";
@@ -128,6 +129,94 @@ const calendar: DatasetTable = {
   ...calendarData,
   metadata: { ...metadata, totalBasis: "independent-query" },
 };
+
+describe("internal demanded transform meter", () => {
+  it("does not reset the shared work limit across independent projections", () => {
+    const columns = Array.from({ length: 32 }, (_, i) => measure("v" + i));
+    const rows = Array.from({ length: 1_000 }, (_, index) =>
+      row(
+        [v(index)],
+        Object.fromEntries(columns.map(({ id }) => [id, v(index)])),
+      ),
+    );
+    const source = table("q", columns, rows);
+    const nodes = Array.from({ length: 9 }, (_, index) => ({
+      index,
+      node: {
+        kind: "project" as const,
+        id: "p" + index,
+        inputs: ["q"],
+        params: { fields: columns.map(({ id }) => ({ fieldId: id })) },
+      },
+    }));
+    const result = executeInternalDemandedTransforms(
+      new Map([["q", { status: "success", dataset: source }]]),
+      nodes,
+    );
+    for (let index = 0; index < 7; index++)
+      expect(result.get("p" + index)?.status).toBe("success");
+    expect(result.get("p7")).toMatchObject({
+      status: "failed",
+      issue: { code: "budget", path: ["transforms", 7] },
+    });
+    expect(result.get("p8")).toMatchObject({
+      status: "failed",
+      issue: { code: "budget", path: ["transforms", 8] },
+    });
+  });
+
+  it("propagates partial data, refuses a partial pivot and preserves an independent projection", () => {
+    const partial = {
+      ...itemData,
+      metadata: { ...itemData.metadata, completeness: "partial" as const },
+    };
+    const result = executeInternalDemandedTransforms(
+      new Map([["q", { status: "partial", dataset: partial }]]),
+      [
+        {
+          index: 1,
+          node: {
+            id: "projection",
+            inputs: ["q"],
+            kind: "project",
+            params: { fields: [{ fieldId: "value" }] },
+          },
+        },
+        {
+          index: 4,
+          node: {
+            id: "pivot",
+            inputs: ["q"],
+            kind: "pivot",
+            params: {
+              rowFields: ["k"],
+              columnField: "category",
+              measures: ["value"],
+            },
+          },
+        },
+        {
+          index: 5,
+          node: {
+            id: "blocked",
+            inputs: ["pivot"],
+            kind: "project",
+            params: { fields: [{ fieldId: "k" }] },
+          },
+        },
+      ],
+    );
+    expect(result.get("projection")?.status).toBe("partial");
+    expect(result.get("pivot")).toMatchObject({
+      status: "failed",
+      issue: { code: "incomplete_data", path: ["transforms", 4] },
+    });
+    expect(result.get("blocked")).toEqual({
+      status: "blocked",
+      dependencyId: "pivot",
+    });
+  });
+});
 
 describe("bounded Canvas transform DAG", () => {
   it("runs project/sort/result-filter without mutating fact totals", () => {
