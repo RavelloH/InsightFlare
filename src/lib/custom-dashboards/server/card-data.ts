@@ -106,8 +106,8 @@ import {
 
 import type {
   CanvasExplorePage,
-  CanvasScopedVisitExploreSource,
-  ResolvedCanvasScopedVisit,
+  CanvasScopedExploreSource,
+  ResolvedCanvasScopedExplore,
 } from "./canvas-host";
 
 export type DashboardQueryInput = {
@@ -1533,10 +1533,10 @@ export interface CanvasCardReadOptions {
     input: DashboardQueryInput,
     signal: AbortSignal,
   ) => Promise<unknown>;
-  /** Private draft preview only; the authenticated host supplies the verified closure. */
-  readonly resolveScopedVisitExplore?: (
-    source: CanvasScopedVisitExploreSource,
-  ) => Promise<ResolvedCanvasScopedVisit | null>;
+  /** Only the authenticated private host supplies the verified scoped resolver. */
+  readonly resolveScopedExplore?: (
+    source: CanvasScopedExploreSource,
+  ) => Promise<ResolvedCanvasScopedExplore | null>;
   readonly executeExplore?: (
     siteId: string,
     input: SiteExploreQueryDto,
@@ -1821,7 +1821,7 @@ async function exploreCanvasQuery(
   run: CanvasExecute,
   runResolved: ResolvedCanvasRead,
   hasContinuationBudget: () => boolean,
-  resolvedScope?: ResolvedCanvasScopedVisit,
+  resolvedScope?: ResolvedCanvasScopedExplore,
   boundedHourlyVisit = false,
   admittedFirstPage?: AnalyticsResult<ExploreResult>,
 ): Promise<CanvasQueryRead> {
@@ -1829,7 +1829,7 @@ async function exploreCanvasQuery(
   const siteId = source.type === "site" ? source.siteId : undefined;
   const siteExecute = options.executeExplore;
   const resolver = options.privateDashboard
-    ? options.resolveScopedVisitExplore
+    ? options.resolveScopedExplore
     : undefined;
   if (siteId === undefined ? !resolver : !siteExecute)
     return {
@@ -1986,7 +1986,7 @@ async function exploreCanvasQuery(
       return runResolved(
         scoped.identity,
         [
-          "private-scoped-visit-explore",
+          "private-scoped-explore",
           pageInput,
           filters,
           options.nowMs,

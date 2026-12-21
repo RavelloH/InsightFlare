@@ -209,6 +209,26 @@ export const ExploreParamsSchema = z.discriminatedUnion("source", [
   ExploreVisitParamsSchema,
 ]);
 export type ExploreParams = z.infer<typeof ExploreParamsSchema>;
+/** This private scalar shape reuses the selected-event V2 raw path. The
+ * untargeted V2 scalar can read hourly rollups, so it is not portable to the
+ * current team raw provider. Do not turn this into a public schema variant. */
+export function isTargetedEventCount(
+  input: Extract<ExploreParams, { source: "event" }>,
+): boolean {
+  const [measure] = input.measures;
+  return (
+    input.grain === "event" &&
+    Boolean(input.eventTargets?.length) &&
+    input.measures.length === 1 &&
+    measure?.operation === "count" &&
+    measure.entity === "event" &&
+    !input.dimensions.length &&
+    !input.statistics?.length &&
+    !input.statisticRollup &&
+    !input.interval &&
+    !input.sort
+  );
+}
 export type VisitExploreParams = z.infer<typeof ExploreVisitParamsSchema>;
 export type VisitExploreMeasure = z.infer<typeof visitMeasure>;
 export type VisitExploreField =

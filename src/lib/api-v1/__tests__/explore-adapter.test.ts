@@ -14,7 +14,7 @@ import {
   type SiteExploreQueryDto,
   SiteExploreQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/explore";
-import { canvasScopedVisitExploreResolver } from "@/lib/custom-dashboards/server/canvas-host";
+import { canvasScopedExploreResolver } from "@/lib/custom-dashboards/server/canvas-host";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
   createQueryTime,
@@ -281,7 +281,7 @@ describe("Private authorized Visit subject adapter", () => {
       teamId,
       siteIds: [],
     });
-    const resolve = canvasScopedVisitExploreResolver(
+    const resolve = canvasScopedExploreResolver(
       async (source) =>
         source.type === "team" && source.teamId === teamId
           ? {
@@ -327,7 +327,7 @@ describe("Private authorized Visit subject adapter", () => {
     const { options, execute } = request({
       context: teamQueryContext(teamId, "private-dashboard", siteIds),
     });
-    const read = canvasScopedVisitExploreResolver(
+    const read = canvasScopedExploreResolver(
       async () => ({
         ...options,
         snapshot,

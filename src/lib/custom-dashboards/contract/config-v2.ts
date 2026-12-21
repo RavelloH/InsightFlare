@@ -12,6 +12,7 @@ import { METRIC_THRESHOLDS } from "@/lib/dashboard/web-vitals-thresholds";
 import {
   ExploreEventParamsSchema,
   ExploreVisitParamsSchema,
+  isTargetedEventCount,
   scopedVisitDistinctSemanticType,
 } from "@/lib/edge/analytics/contract/operations/explore";
 
@@ -106,9 +107,10 @@ const {
   ...eventFields
 } = ExploreEventParamsSchema.shape;
 const visitExploreDefinition = z.strictObject(visitFields);
+const eventExploreDefinition = z.strictObject(eventFields);
 const exploreDefinition = z.discriminatedUnion("source", [
   visitExploreDefinition,
-  z.strictObject(eventFields),
+  eventExploreDefinition,
 ]);
 
 function validateExploreDefinition(
@@ -182,6 +184,20 @@ const privateScopedVisitExploreQuery = z.strictObject({
         code: "custom",
         path: ["statistics"],
         message: "Cross-project Visit previews do not support statistics.",
+      });
+  }),
+});
+
+const privateScopedEventExploreQuery = z.strictObject({
+  ...exploreQuery.shape,
+  source: privateScopedVisitExploreQuery.shape.source,
+  definition: eventExploreDefinition.superRefine((value, ctx) => {
+    validateExploreDefinition(value, ctx);
+    if (!isTargetedEventCount(value))
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Scoped Event requires a targeted event-grain count without dimensions or statistics.",
       });
   }),
 });
@@ -284,6 +300,7 @@ export const dashboardCardV2Schema = z
 export const privateCanvasQuerySchema = z.union([
   dashboardQueryV2Schema,
   privateScopedVisitExploreQuery,
+  privateScopedEventExploreQuery,
 ]);
 export type PrivateCanvasQuery = z.output<typeof privateCanvasQuerySchema>;
 
@@ -297,12 +314,17 @@ export const privateCanvasPreviewCardSchema = z
   .superRefine((card, ctx) => {
     validateCanvasCardGraph(card, ctx);
     for (const query of card.queries) {
-      if (
-        query.kind !== "explore" ||
-        query.definition.source !== "visit" ||
-        query.source.type === "site"
-      )
+      if (query.kind !== "explore" || query.source.type === "site") continue;
+      if (query.definition.source === "event") {
+        if (!privateCanvasTargetedEventCount(card))
+          ctx.addIssue({
+            code: "custom",
+            path: ["visualization"],
+            message:
+              "Scoped Event requires an unfiltered direct scalar with comparison disabled.",
+          });
         continue;
+      }
       const [measure] = query.definition.measures;
       if (
         measure?.operation === "metric" &&
@@ -323,17 +345,19 @@ export type PrivateCanvasPreviewCard = z.output<
   typeof privateCanvasPreviewCardSchema
 >;
 
-/** The first source-preview slice substitutes only a single additive Visit
- * query on an existing card. Reuse the scoped provider's exact capability for
- * both single-site and scoped modes, without accepting an arbitrary draft. */
+/** Source preview substitutes only a single proven portable Explore query
+ * on an existing card, without accepting an arbitrary draft. */
 export function privateCanvasSourcePreviewQuery(
   card: PrivateCanvasPreviewCard,
 ) {
   const query = card.queries[0];
   return card.queries.length === 1 &&
     query?.kind === "explore" &&
-    privateScopedVisitExploreQuery.shape.definition.safeParse(query.definition)
-      .success
+    (query.definition.source === "visit"
+      ? privateScopedVisitExploreQuery.shape.definition.safeParse(
+          query.definition,
+        ).success
+      : privateCanvasTargetedEventCount(card))
     ? query
     : null;
 }
@@ -476,6 +500,25 @@ function hasDirectScalarBinding(
   );
 }
 
+function privateCanvasTargetedEventCount(card: PrivateCanvasPreviewCard) {
+  const [query] = card.queries;
+  if (
+    query?.kind !== "explore" ||
+    query.definition.source !== "event" ||
+    !isTargetedEventCount(query.definition) ||
+    query.context.comparison !== "never" ||
+    query.context.filterDsl ||
+    query.context.operandFilterDsl ||
+    !["auto", "event"].includes(query.context.scopePreference)
+  )
+    return false;
+  return hasDirectScalarBinding(
+    card,
+    query.id,
+    query.definition.measures[0]!.id,
+  );
+}
+
 /** Private current-period ranking as a direct table over the existing Visit
  * site dimension. No compare, transformation, additional dimensions, ranks
  * from other query families, or ranking ordered by labels. */
@@ -583,10 +626,10 @@ export function privateCanvasConversionCard(config: DashboardConfigV2) {
   )
     return null;
   const query = privateCanvasSourcePreviewQuery(card);
+  if (!query || query.source.type !== "site") return null;
+  if (query.definition.source === "event")
+    return { card, source: query.source };
   if (
-    !query ||
-    query.source.type !== "site" ||
-    query.definition.source !== "visit" ||
     query.context.filterDsl ||
     query.context.operandFilterDsl ||
     query.context.scopePreference !== "auto"

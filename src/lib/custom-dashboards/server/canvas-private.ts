@@ -39,7 +39,7 @@ import type { Env } from "@/lib/edge/types";
 
 import {
   canvasExploreExecutor,
-  canvasScopedVisitExploreResolver,
+  canvasScopedExploreResolver,
 } from "./canvas-host";
 import {
   type CanvasCardReadOptions,
@@ -70,7 +70,7 @@ export function readPrivateCanvasCardData(
     readonly config: CanvasReadableConfig;
     readonly card: PrivateCanvasPreviewCard;
     /** Only an authenticated route with validated private sources may opt in. */
-    readonly allowScopedVisitExplore?: boolean;
+    readonly allowScopedExplore?: boolean;
     readonly timeRange?: unknown;
     readonly interval?: CanvasCardReadOptions["interval"];
     readonly reference?: CanvasCardReadOptions["reference"];
@@ -262,8 +262,8 @@ export function readPrivateCanvasCardData(
       : null;
   }, nowMs);
 
-  const resolveScopedVisitExplore = input.allowScopedVisitExplore
-    ? canvasScopedVisitExploreResolver(async (source) => {
+  const resolveScopedExplore = input.allowScopedExplore
+    ? canvasScopedExploreResolver(async (source) => {
         const scoped =
           source.type === "team"
             ? await readTeam(source.teamId)
@@ -558,7 +558,7 @@ export function readPrivateCanvasCardData(
     ...(resolveRawFixedViews ? { resolveRawFixedViews } : {}),
     executeFixed,
     executeExplore,
-    ...(resolveScopedVisitExplore ? { resolveScopedVisitExplore } : {}),
+    ...(resolveScopedExplore ? { resolveScopedExplore } : {}),
     signal: request.signal,
   });
 }

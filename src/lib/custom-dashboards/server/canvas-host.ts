@@ -1,5 +1,6 @@
 import {
   executeAuthorizedExplore,
+  executePrivateEventCountSubjectExplore,
   executePrivateVisitSubjectExplore,
   matchesPrivateVisitExploreSubject,
 } from "@/lib/api-v1/analytics/explore";
@@ -65,10 +66,7 @@ export function canvasExploreExecutor(
   };
 }
 
-export type CanvasScopedVisitExploreSource = Exclude<
-  DataSource,
-  { type: "site" }
->;
+export type CanvasScopedExploreSource = Exclude<DataSource, { type: "site" }>;
 
 type ScopedVisitExploreResult = AnalyticsResult<ExploreResult>;
 type ScopedVisitPairResult = [
@@ -76,7 +74,7 @@ type ScopedVisitPairResult = [
   ScopedVisitExploreResult,
 ];
 
-export interface AuthorizedCanvasScopedVisit extends AuthorizedCanvasExploreSite {
+export interface AuthorizedCanvasScopedExplore extends AuthorizedCanvasExploreSite {
   readonly snapshot: SemanticSubjectDomain;
   readonly executePair?: (
     run: (
@@ -92,7 +90,7 @@ export type CanvasExplorePage = {
   readonly factBrush?: ExploreFactBrush;
 };
 
-export interface ResolvedCanvasScopedVisit {
+export interface ResolvedCanvasScopedExplore {
   readonly identity: readonly unknown[];
   readonly execute: (
     input: SiteExploreQueryDto,
@@ -109,14 +107,14 @@ export interface ResolvedCanvasScopedVisit {
 /** Only the authenticated private host supplies this resolver. The resolved
  * executor owns the exact subject and authority for every page and window;
  * the saved source selection or DTO cannot substitute either of them. */
-export function canvasScopedVisitExploreResolver(
+export function canvasScopedExploreResolver(
   resolve: (
-    source: CanvasScopedVisitExploreSource,
-  ) => Promise<AuthorizedCanvasScopedVisit | null>,
+    source: CanvasScopedExploreSource,
+  ) => Promise<AuthorizedCanvasScopedExplore | null>,
   nowMs: number,
 ): (
-  source: CanvasScopedVisitExploreSource,
-) => Promise<ResolvedCanvasScopedVisit | null> {
+  source: CanvasScopedExploreSource,
+) => Promise<ResolvedCanvasScopedExplore | null> {
   return async (source) => {
     const authority = await resolve(source);
     if (
@@ -137,7 +135,7 @@ export function canvasScopedVisitExploreResolver(
     if (!matchesRequest) return null;
 
     const identity = [
-      "private-canvas-visit-subject-v1",
+      "private-canvas-explore-subject-v1",
       snapshot,
       authority.identity,
     ];
@@ -146,8 +144,8 @@ export function canvasScopedVisitExploreResolver(
       signal: AbortSignal,
       runtime = executor,
       deadlineMs?: number,
-    ) =>
-      executePrivateVisitSubjectExplore({
+    ) => {
+      const options = {
         ...page,
         snapshot,
         context,
@@ -157,7 +155,11 @@ export function canvasScopedVisitExploreResolver(
         executor: runtime,
         secrets,
         deadlineMs,
-      });
+      };
+      return page.input.source === "visit"
+        ? executePrivateVisitSubjectExplore(options)
+        : executePrivateEventCountSubjectExplore(options);
+    };
     const executePair = authority.executePair;
     return {
       identity,
@@ -168,7 +170,17 @@ export function canvasScopedVisitExploreResolver(
             executePair(
               sides: readonly [CanvasExplorePage, CanvasExplorePage],
               signal: AbortSignal,
-            ) {
+            ): Promise<ScopedVisitPairResult> {
+              if (sides.some(({ input }) => input.source !== "visit")) {
+                const unavailable: ScopedVisitExploreResult = {
+                  ok: false,
+                  error: {
+                    kind: "unsupported-operation",
+                    operation: "explore",
+                  },
+                };
+                return Promise.resolve([unavailable, unavailable]);
+              }
               const deadlineMs = Date.now() + EVENT_EXPLORE_DEADLINE_MS;
               return executePair((index, runtime) =>
                 execute(sides[index], signal, runtime, deadlineMs),

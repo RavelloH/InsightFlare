@@ -1293,7 +1293,7 @@ async function readPrivateScopedDashboard(
     return readSinglePrivateCanvasCard(
       request,
       env,
-      { ...input, card, allowScopedVisitExplore: source.type !== "site" },
+      { ...input, card, allowScopedExplore: source.type !== "site" },
       privateCanvasNoStore,
     );
   }
@@ -1323,7 +1323,7 @@ async function readPrivateScopedDashboard(
       env,
       saved.config,
       cardIds,
-      { ...input, allowScopedVisitExplore: true },
+      { ...input, allowScopedExplore: true },
       "private-scoped",
     );
   }
@@ -1338,7 +1338,7 @@ async function readPrivateScopedDashboard(
     {
       ...input,
       card,
-      allowScopedVisitExplore: true,
+      allowScopedExplore: true,
     },
     privateCanvasNoStore,
   );
@@ -1400,8 +1400,13 @@ async function canvasCardData(
       if (!scopedPreview.success || scopedPreview.data.draftCard.id !== cardId)
         return fail(request, 400, "invalid_dashboard");
       const { draftCard, ...draftSelection } = scopedPreview.data;
+      // Event counts activate only through explicit V2 owner conversion
+      // and the version-aware saved/source-preview path, not a draft payload.
       const hasScopedVisit = draftCard.queries.some(
-        (query) => query.kind === "explore" && query.source.type !== "site",
+        (query) =>
+          query.kind === "explore" &&
+          query.definition.source === "visit" &&
+          query.source.type !== "site",
       );
       if (
         !hasScopedVisit ||
@@ -1454,7 +1459,7 @@ async function canvasCardData(
   return readSinglePrivateCanvasCard(request, env, {
     ...input,
     card,
-    allowScopedVisitExplore: scopedDraftCard !== undefined,
+    allowScopedExplore: scopedDraftCard !== undefined,
   });
 }
 

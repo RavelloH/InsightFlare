@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 import {
+  type CanvasCardSelection,
   canvasSavedCardBatchRequest,
   canvasSavedCardRequest,
 } from "@/lib/custom-dashboards/contract/canvas-http";
@@ -13,10 +14,11 @@ import {
   dashboardConfigV2Schema,
   type DashboardQueryV2,
   migrateDashboardConfigV1,
+  privateCanvasConversionCard,
   privateCanvasPreviewCardSchema,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
-import type { CanvasScopedVisitExploreSource } from "@/lib/custom-dashboards/server/canvas-host";
+import type { CanvasScopedExploreSource } from "@/lib/custom-dashboards/server/canvas-host";
 import { readPrivateCanvasCardData } from "@/lib/custom-dashboards/server/canvas-private";
 import { readCanvasCardData } from "@/lib/custom-dashboards/server/card-data";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
@@ -142,6 +144,427 @@ function sourceCardConfig(
     ],
   });
 }
+
+function targetedEventConfig(eventTargets: unknown) {
+  const base = config("a");
+  const card = base.cards[0]!;
+  return dashboardConfigV2Schema.parse({
+    ...base,
+    cards: [
+      {
+        ...card,
+        queries: [
+          {
+            id: "explore",
+            kind: "explore",
+            source: { type: "site", siteId: "a" },
+            context: { filterMode: "inherit", comparison: "never" },
+            definition: {
+              source: "event",
+              grain: "event",
+              eventTargets,
+              measures: [{ id: "events", operation: "count", entity: "event" }],
+            },
+          },
+        ],
+        visualization: {
+          mode: "preset",
+          presetId: "metric",
+          presetVersion: 1,
+          bindings: { value: [{ datasetId: "explore", fieldId: "events" }] },
+        },
+      },
+    ],
+  });
+}
+
+function seedTargetedEventFacts(db: DatabaseSync) {
+  db.exec(`INSERT INTO event_names(id,site_pk,name) VALUES
+    (12,1,'@purchase'),(23,2,'@purchase'),(34,3,'@purchase'),(56,1,'noise');`);
+  const insert = db.prepare(`INSERT INTO events(
+    site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,
+    properties_json,node_count,payload_bytes
+  ) VALUES (?1,?2,?3,?4,?4,?5,?6,?7,?8,?9)`);
+  const event = (
+    site: number,
+    id: string,
+    name: number,
+    occurredAt: number,
+    source: "browser" | "server" | "internal",
+    linkedVisit: string | null = null,
+  ) => {
+    const payload =
+      name === -1
+        ? JSON.stringify({ orderId: id, amountMinor: 200, currency: "USD" })
+        : "{}";
+    insert.run(
+      site,
+      id,
+      name,
+      occurredAt,
+      source,
+      linkedVisit,
+      payload,
+      name === -1 ? 4 : 1,
+      Buffer.byteLength(payload),
+    );
+  };
+  const from = now - 60_000;
+  db.prepare(
+    "UPDATE visits SET started_at=?,last_activity_at=? WHERE visit_id='a0'",
+  ).run(from - 3_000, from - 2_000);
+  event(1, "same-local", 12, from, "browser", "a0");
+  event(1, "standalone-a", 12, now - 1, "server");
+  event(1, "system-a", -1, now - 1, "internal");
+  event(2, "same-local", 23, now - 2, "server");
+  event(2, "system-b1", -1, now - 5, "browser", "hidden-b");
+  event(2, "system-b2", -1, now - 3, "server");
+  event(2, "system-b3", -1, now - 7, "internal");
+  event(3, "foreign-custom", 34, now - 1, "server");
+  event(3, "foreign-system", -1, now - 1, "internal");
+  event(1, "early", 12, from - 1, "server");
+  event(1, "exclusive-custom", 12, now, "server");
+  event(2, "exclusive-system", -1, now, "server");
+  event(1, "unselected", 56, now - 1, "server");
+}
+
+describe("private targeted Event scalar (schema-backed SQLite)", () => {
+  it("explicitly converts genuine V2 counts without altering targets, and reads only the authorized half-open event set", async () => {
+    const { db, env, trace } = fixture();
+    try {
+      seedTargetedEventFacts(db);
+      db.exec(
+        `UPDATE team_members SET site_ids_json='["a","b"]' WHERE user_id='limited'`,
+      );
+      const ids = [
+        "00000000-0000-4000-8000-000000000011",
+        "00000000-0000-4000-8000-000000000012",
+        "00000000-0000-4000-8000-000000000013",
+      ] as const;
+      const chosen = [
+        targetedEventConfig(["custom:@purchase"]),
+        targetedEventConfig([{ name: "@purchase", system: true }]),
+        targetedEventConfig(["missing"]),
+      ] as const;
+      const insert = db.prepare(`INSERT INTO dashboards(
+        id,owner_user_id,team_id,visibility,name,config_json,config_version,revision
+      ) VALUES (?,'limited','t','private','Event scalar',?,2,1)`);
+      for (const [i, id] of ids.entries())
+        insert.run(id, JSON.stringify(chosen[i]));
+      const route = (
+        id: string,
+        suffix: string,
+        who = "limited",
+        method = "GET",
+        body?: unknown,
+      ) =>
+        handleDashboards(
+          new Request(
+            "https://app.test/api/private/dashboards/" + id + suffix,
+            {
+              method,
+              ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            },
+          ),
+          env,
+          { session: session(who), dashboardId: id },
+        );
+      const save = (id: string, source: unknown, who = "limited") =>
+        route(
+          id,
+          "?configVersion=3&view=convert-source&cardId=card",
+          who,
+          "PATCH",
+          { expectedRevision: 1, source },
+        );
+      const read = (
+        id: string,
+        version: "2" | "3",
+        selection: CanvasCardSelection = {},
+        who?: string,
+      ) => {
+        const { params } = canvasSavedCardRequest(
+          id,
+          "card",
+          { timeRange, ...selection },
+          version,
+        );
+        return route(id, "?" + new URLSearchParams(params), who);
+      };
+      const facts = () =>
+        trace.preparedSql.filter((sql) => /\bFROM\s+"?events\b/i.test(sql))
+          .length;
+      const scalar = (count: number) => ({
+        status: "ok",
+        queriesExecuted: 1,
+        queryLimit: 8,
+        referenceDatasets: [],
+        datasets: [
+          {
+            id: "explore",
+            totals: { events: { kind: "value", value: count } },
+            rows: [{ values: { events: { kind: "value", value: count } } }],
+            metadata: {
+              provenance: "raw",
+              completeness: "complete",
+              factSource: "event",
+            },
+          },
+        ],
+      });
+      const [custom, system, missing] = ids;
+      const team = { type: "team", teamId: "t" };
+      const explicit = { type: "sites", siteIds: ["b", "a"] };
+      for (const [i, count] of [2, 1, 0].entries()) {
+        const response = await read(ids[i]!, "2");
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ data: scalar(count) });
+      }
+      const preConvert = facts();
+      expect(preConvert).toBeGreaterThan(0);
+      expect((await save(custom, team, "owner")).status).toBe(404);
+      expect(
+        (await save(custom, { type: "sites", siteIds: ["a", "c"] })).status,
+      ).toBe(400);
+      expect(
+        (await save(custom, { type: "team", teamId: "another" })).status,
+      ).toBe(400);
+      expect(facts()).toBe(preConvert);
+      expect((await save(custom, team)).status).toBe(200);
+      expect((await save(system, explicit)).status).toBe(200);
+      expect((await save(missing, team)).status).toBe(200);
+      expect(facts()).toBe(preConvert);
+      const converted = db.prepare(
+        "SELECT config_json,config_version,revision FROM dashboards WHERE id=?",
+      );
+      const afterConvert = ids.map((id) => converted.get(id));
+      const sources = [team, { ...explicit, siteIds: ["a", "b"] }, team];
+      for (const [i, count] of [3, 4, 0].entries()) {
+        const id = ids[i]!;
+        const stored = afterConvert[i]!;
+        expect(stored).toMatchObject({ config_version: 3, revision: 2 });
+        const original = chosen[i]!;
+        expect(JSON.parse(String(stored.config_json))).toEqual({
+          ...original,
+          version: 3,
+          cards: original.cards.map((card) => ({
+            ...card,
+            queries: card.queries.map((query) => ({
+              ...query,
+              source: sources[i],
+            })),
+          })),
+        });
+        const beforeRead = facts();
+        const response = await read(id, "3", {
+          comparison: "previous",
+          reference: { mode: "same", filterDsl: 'event.source eq "internal"' },
+        });
+        expect(response.status).toBe(200);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(await response.json()).toMatchObject({ data: scalar(count) });
+        expect(facts() - beforeRead).toBe(2);
+      }
+
+      const beforeBlocked = facts();
+      expect((await read(custom, "2")).status).toBe(422);
+      expect((await read(custom, "3", {}, "owner")).status).toBe(404);
+      for (const selection of [
+        { filterDsl: 'event.source eq "internal"' },
+        { scopePreference: "session" as const },
+      ]) {
+        const filtered = await read(custom, "3", selection);
+        expect(filtered.status).toBe(200);
+        expect((await filtered.json()).data).toMatchObject({
+          status: "unavailable",
+          queries: [
+            {
+              status: "error",
+              code: "private_event_count_unfiltered_only",
+              path: "filter",
+            },
+          ],
+          datasets: [],
+          referenceDatasets: [],
+        });
+      }
+      db.exec(
+        `UPDATE team_members SET site_ids_json='["a"]' WHERE user_id='limited'`,
+      );
+      expect((await read(system, "3")).status).toBe(404);
+      expect(facts()).toBe(beforeBlocked);
+      const restricted = await read(custom, "3");
+      expect(await restricted.json()).toMatchObject({ data: scalar(2) });
+      expect(facts() - beforeBlocked).toBe(2);
+      const beforeEmpty = facts();
+      db.exec(
+        `UPDATE team_members SET site_ids_json='[]' WHERE user_id='limited'`,
+      );
+      const empty = await read(custom, "3");
+      expect(empty.status).toBe(200);
+      expect((await empty.json()).data).toMatchObject({
+        status: "ok",
+        datasets: [{ id: "explore", rows: [] }],
+        referenceDatasets: [],
+      });
+      expect(facts()).toBe(beforeEmpty);
+      expect(ids.map((id) => converted.get(id))).toEqual(afterConvert);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("leaves all-event rollup-compatible and wider Event queries in V2", async () => {
+    const { db, env, trace } = fixture();
+    try {
+      seedTargetedEventFacts(db);
+      const id = "00000000-0000-4000-8000-000000000015";
+      const legacy = targetedEventConfig(undefined);
+      const chosenHour = Math.floor(now / 3_600_000) - 48;
+      db.prepare(
+        "INSERT INTO event_hourly_aggregation_state(site_pk,aggregated_until_hour) VALUES (1,?)",
+      ).run(chosenHour);
+      db.prepare(
+        `INSERT INTO event_hourly_rollups(
+        site_pk,event_name_id,hour_bucket,event_count,count_complete,input_cutoff_ms
+      ) VALUES (1,12,?,41,1,?)`,
+      ).run(chosenHour, now);
+      db.prepare(
+        `INSERT INTO dashboards(
+        id,owner_user_id,team_id,visibility,name,config_json,config_version,revision
+      ) VALUES (?,'owner','t','private','All events',?,2,1)`,
+      ).run(id, JSON.stringify(legacy));
+      const { path, params } = canvasSavedCardRequest(id, "card", {
+        timeRange: {
+          kind: "absolute",
+          from: new Date(chosenHour * 3_600_000).toISOString(),
+          to: new Date((chosenHour + 1) * 3_600_000).toISOString(),
+          timeZone: "UTC",
+        },
+      });
+      const run = (suffix: string, init?: RequestInit) =>
+        handleDashboards(
+          new Request("https://app.test" + path + suffix, init),
+          env,
+          { session: session("owner"), dashboardId: id },
+        );
+      const legacyRead = await run("?" + new URLSearchParams(params));
+      expect(legacyRead.status).toBe(200);
+      expect((await legacyRead.json()).data).toMatchObject({
+        status: "ok",
+        datasets: [
+          {
+            totals: { events: { kind: "value", value: 41 } },
+            metadata: { provenance: "rollup" },
+          },
+        ],
+      });
+      const before = trace.preparedSql.length;
+      expect(
+        (
+          await run("?configVersion=3&view=convert-source&cardId=card", {
+            method: "PATCH",
+            body: JSON.stringify({
+              expectedRevision: 1,
+              source: { type: "team", teamId: "t" },
+            }),
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        trace.preparedSql
+          .slice(before)
+          .some((sql) =>
+            /\b(?:events|event_hourly_rollups|UPDATE)\b/i.test(sql),
+          ),
+      ).toBe(false);
+      const base = targetedEventConfig(["custom:@purchase"]);
+      const card = base.cards[0]!;
+      const query = card.queries[0]!;
+      if (query.kind !== "explore" || query.definition.source !== "event")
+        throw new Error("invalid fixture");
+      for (const different of [
+        { ...query, context: { ...query.context, comparison: "off" } },
+        { ...query, context: { ...query.context, comparison: "previous" } },
+        {
+          ...query,
+          context: {
+            ...query.context,
+            filterDsl: 'event.source eq "internal"',
+          },
+        },
+        {
+          ...query,
+          definition: {
+            ...query.definition,
+            grain: "visit",
+            measures: [{ id: "events", operation: "count", entity: "visit" }],
+          },
+        },
+        {
+          ...query,
+          definition: {
+            ...query.definition,
+            sort: { id: "events", direction: "desc" },
+          },
+        },
+        {
+          ...query,
+          definition: {
+            ...query.definition,
+            dimensions: [
+              { id: "eventkey", field: { kind: "event", field: "key" } },
+            ],
+          },
+        },
+        {
+          ...query,
+          definition: {
+            ...query.definition,
+            measures: [{ id: "events", operation: "count", entity: "visitor" }],
+          },
+        },
+      ]) {
+        const old = dashboardConfigV2Schema.parse({
+          ...base,
+          cards: [{ ...card, queries: [different] }],
+        });
+        expect(privateCanvasConversionCard(old)).toBeNull();
+        expect(
+          privateCanvasPreviewCardSchema.safeParse({
+            ...card,
+            queries: [{ ...different, source: { type: "team", teamId: "t" } }],
+          }).success,
+        ).toBe(false);
+      }
+      const scoped = {
+        ...card,
+        queries: [{ ...query, source: { type: "team", teamId: "t" } }],
+      };
+      expect(privateCanvasPreviewCardSchema.safeParse(scoped).success).toBe(
+        true,
+      );
+      expect(
+        dashboardConfigV2Schema.safeParse({ ...base, cards: [scoped] }).success,
+      ).toBe(false);
+      const request = await run("?configVersion=2&view=data&cardId=card", {
+        method: "POST",
+        body: JSON.stringify({ draftCard: scoped, timeRange }),
+      });
+      expect(request.status).toBe(400);
+      expect(
+        db
+          .prepare("SELECT config_version,revision FROM dashboards WHERE id=?")
+          .get(id),
+      ).toEqual({
+        config_version: 2,
+        revision: 1,
+      });
+    } finally {
+      db.close();
+    }
+  });
+});
 
 describe("Canvas private real Dashboard data authority", () => {
   it("pools real SQL facts across different card projections per dashboard request, never across selections or revoked access", async () => {
@@ -600,7 +1023,7 @@ describe("Canvas private real Dashboard data authority", () => {
       const query = card.queries[0]!;
       if (query.kind !== "explore") throw new Error("invalid fixture");
       const run = (
-        source: CanvasScopedVisitExploreSource,
+        source: CanvasScopedExploreSource,
         actor: EdgeSessionClaims,
         dashboardTeamId: string | null,
         enabled = true,
@@ -626,7 +1049,7 @@ describe("Canvas private real Dashboard data authority", () => {
                 },
               },
             }),
-            ...(enabled ? { allowScopedVisitExplore: true } : {}),
+            ...(enabled ? { allowScopedExplore: true } : {}),
             nowMs: now,
             timeRange,
           },

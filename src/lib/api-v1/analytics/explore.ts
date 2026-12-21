@@ -25,6 +25,7 @@ import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract
 import {
   type ExploreQuery,
   type ExploreResult,
+  isTargetedEventCount,
   normalizeExploreEventTarget,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import {
@@ -130,13 +131,33 @@ export function executePrivateVisitSubjectExplore(
     readonly snapshot: SemanticSubjectDomain;
   },
 ): Promise<AnalyticsResult<ExploreResult>> {
-  return executeExplore(options, options.snapshot);
+  return executeExplore(options, {
+    snapshot: options.snapshot,
+    source: "visit",
+  });
+}
+
+/** Only the private owner Canvas may execute this exact targeted scalar on
+ * an already verified subject. Site REST/MCP continue to use the site adapter. */
+export function executePrivateEventCountSubjectExplore(
+  options: AuthorizedExploreRequest & {
+    readonly snapshot: SemanticSubjectDomain;
+  },
+): Promise<AnalyticsResult<ExploreResult>> {
+  return executeExplore(options, {
+    snapshot: options.snapshot,
+    source: "event",
+  });
 }
 
 async function executeExplore(
   options: AuthorizedExploreRequest,
-  subjectSnapshot?: SemanticSubjectDomain,
+  privateSubject?: {
+    readonly snapshot: SemanticSubjectDomain;
+    readonly source: "visit" | "event";
+  },
 ): Promise<AnalyticsResult<ExploreResult>> {
+  const subjectSnapshot = privateSubject?.snapshot;
   const {
     input,
     context,
@@ -169,7 +190,7 @@ async function executeExplore(
       ok: false,
       error: { kind: "capability-denied", capability: "explore" },
     };
-  if (subjectSnapshot && input.source !== "visit")
+  if (privateSubject && input.source !== privateSubject.source)
     return {
       ok: false,
       error: { kind: "unsupported-operation", operation: "explore" },
@@ -181,6 +202,19 @@ async function executeExplore(
       !validExploreFactBrush(factBrush))
   )
     return invalid("filter", "invalid_fact_brush");
+  if (privateSubject?.source === "event" && input.source === "event") {
+    if (!isTargetedEventCount(input) || input.comparison || input.page?.cursor)
+      return invalid("source", "unsupported_private_event_count");
+    const declaredScope = savedFilterScopePreferenceFromDocument(filters);
+    if (
+      factBrush ||
+      input.filter ||
+      filters.root ||
+      (input.scope && input.scope !== "auto" && input.scope !== "event") ||
+      (declaredScope && declaredScope !== "auto" && declaredScope !== "event")
+    )
+      return invalid("filter", "private_event_count_unfiltered_only");
+  }
   const denied = exploreProjectionDenied(context, input);
   if (denied)
     return {
