@@ -14,6 +14,8 @@ import {
   canvasRuntimeConditionalSchema,
   type CanvasRuntimeCumulativeMean,
   canvasRuntimeCumulativeMeanSchema,
+  type CanvasRuntimeNormalizeVisitShare,
+  canvasRuntimeNormalizeVisitShareSchema,
   type CanvasRuntimeReaggregate,
   canvasRuntimeReaggregateSchema,
   type CanvasRuntimeResample,
@@ -59,6 +61,7 @@ import {
 import {
   cumulativeObservedVisitMean,
   normalizeCanvasRows,
+  normalizeCoveredVisitShare,
   windowCanvasRows,
 } from "./canvas-transforms-window";
 import {
@@ -101,7 +104,8 @@ type CanvasRuntimeNode =
   | CanvasRuntimeConditional
   | CanvasRuntimeZeroFill
   | CanvasRuntimeResample
-  | CanvasRuntimeCumulativeMean;
+  | CanvasRuntimeCumulativeMean
+  | CanvasRuntimeNormalizeVisitShare;
 type InternalMetricProof =
   | RawVisitSiteMetricPartitions
   | RawObservedHistogramPartitions
@@ -608,6 +612,18 @@ function evaluateCanvasNode(
       };
       break;
     }
+    case "normalizeVisitShare": {
+      const hours =
+        proof instanceof RawObservedVisitHours ? proof.hoursFor(first) : null;
+      if (!hours)
+        return failCanvasTransform(
+          "unsupported_shape",
+          [...meter.path, "inputs"],
+          "Stored Visit share needs the original whole covered report",
+        );
+      table = normalizeCoveredVisitShare(node, first, hours, meter);
+      break;
+    }
     case "cumulativeMean": {
       const hours =
         proof instanceof RawObservedVisitHours ? proof.hoursFor(first) : null;
@@ -778,9 +794,12 @@ function run(
                   : proof instanceof RawObservedVisitHours &&
                       raw?.kind === "cumulativeMean"
                     ? canvasRuntimeCumulativeMeanSchema.safeParse(raw)
-                    : internalCast && raw?.kind === "cast"
-                      ? canvasRuntimeCastSchema.safeParse(raw)
-                      : canvasTransformSchema.safeParse(raw);
+                    : proof instanceof RawObservedVisitHours &&
+                        raw?.kind === "normalizeVisitShare"
+                      ? canvasRuntimeNormalizeVisitShareSchema.safeParse(raw)
+                      : internalCast && raw?.kind === "cast"
+                        ? canvasRuntimeCastSchema.safeParse(raw)
+                        : canvasTransformSchema.safeParse(raw);
     if (!parsed.success) {
       const first = parsed.error.issues[0];
       return failCanvasTransform(

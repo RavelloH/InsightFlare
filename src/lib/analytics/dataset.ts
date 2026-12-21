@@ -255,6 +255,14 @@ export interface DatasetMetadata {
     readonly missing: "confirmed-stored-absence";
     readonly roundedQuotients: number;
   };
+  /** Describes only the current covered D1 raw report, not a reusable total. */
+  readonly storedVisitShare?: {
+    readonly kind: "stored-visit-hour-share";
+    readonly basis: "whole-covered-report";
+    readonly reportViews: number;
+    readonly denominator: "positive" | "zero";
+    readonly roundedQuotients: number;
+  };
   /** Unpublished private description; never contains runtime proof or raw state. */
   readonly analysis?: PrivateVisitViewsAnalysis;
   /** Display label from this fixed query's already authorized resource; never an identifier. */

@@ -12,6 +12,7 @@ import {
 } from "@/lib/analytics/canvas-transforms";
 import {
   canvasRuntimeCumulativeMeanSchema,
+  canvasRuntimeNormalizeVisitShareSchema,
   canvasRuntimeResampleSchema,
 } from "@/lib/analytics/canvas-transforms-schema";
 import { datasetValue, RawObservedVisitHours } from "@/lib/analytics/dataset";
@@ -2373,6 +2374,239 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         issue: {
           code: "precision",
           path: ["transforms", 0, "params", "frame"],
+        },
+      });
+    } finally {
+      local.db.close();
+    }
+  });
+
+  it("normalizes sparse retained Visit hours against the whole covered population only", async () => {
+    const local = crossSiteFixture(3);
+    try {
+      local.db.exec(`DELETE FROM visits;
+        INSERT INTO teams(id,name,slug,owner_user_id) VALUES ('other','Other','other','owner');
+        UPDATE sites SET team_id='other' WHERE id='site-3';`);
+      const hour = 3_600_000;
+      const start = Date.UTC(2026, 10, 1, 4),
+        end = start + 4 * hour;
+      const zone = "America/New_York";
+      const siteIds: readonly SiteId[] = [
+        "site-1" as SiteId,
+        "site-2" as SiteId,
+      ];
+      const read = async (sites: readonly SiteId[] = siteIds) => {
+        local.trace.preparedSql.length = 0;
+        local.trace.bindings.length = 0;
+        const scope = createSemanticSubjectDomain({
+          origin: "team",
+          teamId: "team" as TeamId,
+          siteIds: sites,
+        });
+        return readRawObservedVisitHoursFromD1(
+          local.env,
+          scope,
+          {
+            context: teamQueryContext(
+              "team",
+              "private-dashboard",
+              scope.siteIds,
+            ),
+            time: createQueryTime(start, end, zone, end),
+            authorizationFingerprint: "owner-fixture",
+          },
+          "native",
+          { now: () => end + 1 },
+        );
+      };
+      const put = local.db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,status,started_at,last_activity_at,pathname,hostname
+      ) VALUES (?,?,?,'s','v','complete',?,?,'/','test')`);
+      const oracle = local.db.prepare(`WITH selected AS (
+          SELECT CAST((v.started_at-?)/? AS INTEGER) AS utc_hour
+          FROM visits v JOIN site_identities i ON i.site_pk=v.site_pk
+          JOIN sites s ON s.id=i.site_id
+          WHERE s.team_id='team' AND v.started_at>=? AND v.started_at<?
+        ), hours(utc_hour) AS (VALUES(0),(1),(2),(3)),
+        hourly AS (
+          SELECT hours.utc_hour,COUNT(selected.utc_hour) AS views
+          FROM hours LEFT JOIN selected ON selected.utc_hour=hours.utc_hour
+          GROUP BY hours.utc_hour
+        ), whole AS (
+          SELECT *,SUM(views) OVER() AS report_views FROM hourly
+        )
+        SELECT utc_hour,views,report_views,
+          CAST(views AS REAL)/nullif(report_views,0) AS share
+        FROM whole ORDER BY utc_hour`);
+      const operator = {
+        id: "share",
+        kind: "normalizeVisitShare" as const,
+        inputs: ["native"],
+        params: {
+          unit: "ratio" as const,
+          basis: "whole-covered-report" as const,
+        },
+      };
+      const fill = {
+        id: "filled",
+        kind: "zeroFill" as const,
+        inputs: ["native"],
+        params: { mode: "confirmed-stored-absence" as const },
+      };
+      const facts = () =>
+        local.trace.preparedSql.filter((sql) => /\bFROM visits\b/i.test(sql));
+      const asPublic: unknown = JSON.parse(JSON.stringify(operator));
+      expect(canvasTransformSchema.safeParse(asPublic).success).toBe(false);
+      expect(
+        canvasRuntimeNormalizeVisitShareSchema.safeParse({
+          ...operator,
+          params: { ...operator.params, basis: "after-filter" },
+        }).success,
+      ).toBe(false);
+      expect(
+        canvasRuntimeNormalizeVisitShareSchema.safeParse({
+          ...operator,
+          params: { ...operator.params, unit: "percent" },
+        }).success,
+      ).toBe(false);
+      for (const [first, repeat, whole, rounded] of [
+        [1, 2, 3, 2],
+        [1, 3, 4, 0],
+        [0, 0, 0, 0],
+      ] as const) {
+        local.db.exec("DELETE FROM visits");
+        for (const [bucket, n, pk] of [
+          [1, first, 1],
+          [2, repeat, 2],
+        ] as const) {
+          const ts = start + bucket * hour;
+          for (let j = 0; j < n; j++)
+            put.run(
+              pk,
+              "site-" + pk,
+              `observed-${bucket}-${j}`,
+              ts + j,
+              ts + j,
+            );
+        }
+        put.run(3, "site-3", "foreign", start, start);
+        put.run(1, "site-1", "exclusive-before", start - 1, start);
+        put.run(2, "site-2", "exclusive-after", end, end);
+        const proof = await read();
+        expect(facts()).toHaveLength(2);
+        const before = local.trace.preparedSql.length;
+        const expected = oracle.all(start, hour, start, end);
+        expect(expected.map((r) => r.views)).toEqual([0, first, repeat, 0]);
+        const result = executeInternalScopedMetricDag(proof, [operator]);
+        if (!result.ok) throw new Error(JSON.stringify(result.issue));
+        const output = result.datasets.get("share")!;
+        expect(output.rows).toEqual(
+          expected.map((r, i) => {
+            const lo = start + i * hour;
+            expect(r.report_views).toBe(whole);
+            return {
+              key: [datasetValue(lo)],
+              values: {
+                bucketStart: datasetValue(lo),
+                bucketEndExclusive: datasetValue(lo + hour),
+                utcOffsetSeconds: datasetValue(i < 2 ? -14400 : -18000),
+                views: datasetValue(Number(r.views)),
+                observation: datasetValue(
+                  r.views ? "stored" : "confirmed-absent",
+                ),
+                shareOfReportViews: datasetValue(
+                  r.share === null ? null : Number(r.share),
+                ),
+              },
+            };
+          }),
+        );
+        expect(output.columns.at(-1)).toMatchObject({
+          id: "shareOfReportViews",
+          unit: "ratio",
+          type: "number",
+          nullable: true,
+          additivity: "non-additive",
+        });
+        expect(output.metadata).toMatchObject({
+          provenance: "derived",
+          precision: rounded ? "approximate" : "exact",
+          completeness: "complete",
+          storedVisitShare: {
+            kind: "stored-visit-hour-share",
+            basis: "whole-covered-report",
+            reportViews: whole,
+            denominator: whole ? "positive" : "zero",
+            roundedQuotients: rounded,
+          },
+        });
+        expect(output.metadata.analysis).toBeUndefined();
+        expect(output.metadata.totalBasis).toBeUndefined();
+        expect(output.metadata.additivePartitionFields).toBeUndefined();
+        expect(output.totals).toBeUndefined();
+        expect(
+          executeInternalScopedMetricDag(proof, [
+            fill,
+            { ...operator, inputs: ["filled"] },
+          ]),
+        ).toMatchObject({
+          ok: false,
+          issue: {
+            code: "unsupported_shape",
+            path: ["transforms", 1, "inputs"],
+          },
+        });
+        expect(
+          executeInternalScopedMetricDag(proof, [
+            operator,
+            { ...operator, id: "reused", inputs: ["share"] },
+          ]),
+        ).toMatchObject({
+          ok: false,
+          issue: { code: "unsupported_shape" },
+        });
+        const projected = executeInternalScopedMetricDag(proof, [
+          operator,
+          {
+            id: "projection",
+            inputs: ["share"],
+            kind: "project",
+            params: { fields: [{ fieldId: "shareOfReportViews" }] },
+          },
+        ]);
+        expect(
+          projected.ok &&
+            projected.datasets.get("projection")?.metadata.storedVisitShare,
+        ).toBeUndefined();
+        expect(local.trace.preparedSql).toHaveLength(before);
+      }
+      await expect(read([])).rejects.toMatchObject({
+        domainError: { kind: "data-unavailable" },
+      });
+      expect(facts()).toHaveLength(0);
+      await expect(read(["site-3" as SiteId])).rejects.toMatchObject({
+        domainError: { kind: "not-found" },
+      });
+      expect(facts()).toHaveLength(0);
+      const grid = Array.from({ length: 2 }, (_, i) => ({
+        startMs: start + i * hour,
+        endExclusiveMs: start + (i + 1) * hour,
+        utcOffsetSeconds: -14400,
+      }));
+      const unsafe = RawObservedVisitHours.fromCoveredCurrentRaw(
+        "native",
+        { fromMs: start, toMs: start + 2 * hour, timeZone: zone },
+        grid,
+        [
+          { ...grid[0]!, views: Number.MAX_SAFE_INTEGER },
+          { ...grid[1]!, views: 1 },
+        ],
+      )!;
+      expect(executeInternalScopedMetricDag(unsafe, [operator])).toMatchObject({
+        ok: false,
+        issue: {
+          code: "precision",
+          path: ["transforms", 0, "params", "basis"],
         },
       });
     } finally {

@@ -1,5 +1,6 @@
 import type {
   CanvasRuntimeCumulativeMean,
+  CanvasRuntimeNormalizeVisitShare,
   CanvasTransform,
 } from "./canvas-transforms-schema";
 import {
@@ -293,8 +294,8 @@ export function windowCanvasRows(
 }
 
 /** Dividing exact safe integers is exact in binary only if the reduced
- * denominator is a power of two. The prefix count is strictly positive. */
-function hasExactPrefixQuotient(sum: number, count: number): boolean {
+ * denominator is a power of two. The original denominator must be positive. */
+function hasExactIntegerQuotient(sum: number, count: number): boolean {
   while (count % 2 === 0) count /= 2;
   return sum % count === 0;
 }
@@ -349,7 +350,7 @@ export function cumulativeObservedVisitMean(
       );
     sum += add;
     const count = i + 1;
-    if (!hasExactPrefixQuotient(sum, count)) roundedQuotients++;
+    if (!hasExactIntegerQuotient(sum, count)) roundedQuotients++;
     const original = rawVisitObservationRow(hour);
     return {
       ...original,
@@ -370,6 +371,80 @@ export function cumulativeObservedVisitMean(
       prefixMean: {
         kind: "stored-visit-hour-prefix",
         ...node.params,
+        roundedQuotients,
+      },
+    },
+  };
+}
+
+/** Uses the same arithmetic/meter as normalize, but the report total comes
+ * only from this sealed exhaustive source and never enters reusable totals. */
+export function normalizeCoveredVisitShare(
+  node: CanvasRuntimeNormalizeVisitShare,
+  input: DatasetTable,
+  hours: NonNullable<ReturnType<RawObservedVisitHours["hoursFor"]>>,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  const views = getCanvasColumn(input, "views", meter);
+  const columns: readonly DatasetColumn[] = [
+    ...input.columns,
+    {
+      ...views,
+      id: "shareOfReportViews",
+      label: "Share of report stored views",
+      type: "number",
+      unit: "ratio",
+      aggregation: "report:share",
+      additivity: "non-additive",
+      semanticType: "ratio",
+      nullable: true,
+    },
+  ];
+  uniqueCanvasColumns(columns, meter);
+  meter.reserve(hours.length, columns.length);
+  let total = 0;
+  for (const { views: observed } of hours) {
+    meter.charge(1);
+    const add = observed ?? 0;
+    if (add > Number.MAX_SAFE_INTEGER - total)
+      return failCanvasTransform(
+        "precision",
+        [...meter.path, "params", "basis"],
+        "Stored report views exceed the exact integer bound",
+      );
+    total += add;
+  }
+  let roundedQuotients = 0;
+  const rows = hours.map((hour) => {
+    const original = rawVisitObservationRow(hour);
+    const numerator = hour.views ?? 0;
+    const ratio =
+      total > 0
+        ? applyCanvasNumeric("/", number(numerator), number(total), meter)
+        : null;
+    if (total > 0 && !hasExactIntegerQuotient(numerator, total))
+      roundedQuotients++;
+    return {
+      ...original,
+      values: {
+        ...original.values,
+        shareOfReportViews: ratio
+          ? numericCanvasResult(ratio)
+          : NULL_DATASET_VALUE,
+      },
+    };
+  });
+  const derived = deriveCanvasTable(node.id, input, columns, rows);
+  return {
+    ...derived,
+    metadata: {
+      ...derived.metadata,
+      precision: roundedQuotients ? "approximate" : "exact",
+      storedVisitShare: {
+        kind: "stored-visit-hour-share",
+        basis: node.params.basis,
+        reportViews: total,
+        denominator: total === 0 ? "zero" : "positive",
         roundedQuotients,
       },
     },

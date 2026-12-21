@@ -202,6 +202,19 @@ export type CanvasRuntimeCumulativeMean = z.output<
   typeof canvasRuntimeCumulativeMeanSchema
 >;
 
+/** Only the complete retained raw report can supply the whole denominator. */
+export const canvasRuntimeNormalizeVisitShareSchema = transform(
+  "normalizeVisitShare",
+  1,
+  z.strictObject({
+    unit: z.literal("ratio"),
+    basis: z.literal("whole-covered-report"),
+  }),
+);
+export type CanvasRuntimeNormalizeVisitShare = z.output<
+  typeof canvasRuntimeNormalizeVisitShareSchema
+>;
+
 /** Shared operator parameter entry for the existing persisted union and the
  * bounded internal demand lane. Runtime still uses the same evaluator. */
 const demandOperatorSchemas = {
