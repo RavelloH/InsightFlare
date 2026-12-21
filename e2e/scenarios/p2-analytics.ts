@@ -3152,17 +3152,19 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           );
         };
         const verifyVisible = async () => {
-          const card = canvas
-            .locator("[data-canvas-preset=metric][data-canvas-density]")
-            .filter({
-              has: page.getByRole("heading", { name: titleText, exact: true }),
-            });
+          const card = canvas.locator("[data-canvas-preset=metric]").filter({
+            has: page.getByRole("heading", { name: titleText, exact: true }),
+          });
           await expect(
             card.getByRole("heading", { name: titleText, exact: true }),
           ).toBeVisible();
-          await expect(card.locator("[data-canvas-scalar-display]")).toHaveText(
-            "5",
+          const chart = card.locator(
+            "[data-canvas-preset=metric][data-canvas-density]",
           );
+          await expect(chart).toBeVisible();
+          await expect(
+            chart.locator("[data-canvas-scalar-display]"),
+          ).toHaveText("5");
           await expect(
             card.getByRole("button", {
               name: /Counts stored visits .* Dashboard filters and comparison do not apply/,
