@@ -814,6 +814,302 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     // the real SQLite protocol tests, not expensive duplicated browser data.
   });
 
+  test("DAG A2 scoped Session and Visitor histograms share observed facts", async ({
+    baseURL,
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    if (
+      !baseURL ||
+      !["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseURL).hostname)
+    )
+      throw new Error("This histogram fixture needs a local Worker.");
+
+    const username = "dag-observed-facts-owner";
+    const password = "dag-observed-facts-local-only";
+    await signIn(page, "admin", context.adminPassword);
+    const owner = await apiRequest<User & { team: Team }>(
+      page,
+      "POST",
+      "/api/private/admin/users",
+      {
+        username,
+        email: username + "@example.test",
+        name: username,
+        password,
+        systemRole: "user",
+        teamName: "DAG observed facts",
+        teamSlug: "dag-observed-facts",
+      },
+    );
+    expect(owner.status).toBe(200);
+    const teamId = owner.payload.data!.team.id;
+    const makeSite = async (label: string) => {
+      const site = await apiRequest<{ id: string }>(
+        page,
+        "POST",
+        "/api/private/admin/sites",
+        {
+          teamId,
+          name: "Observed facts " + label,
+          domain: "dag-observed-" + label + ".example.test",
+          publicEnabled: false,
+        },
+      );
+      expect(site.status).toBe(200);
+      return site.payload.data!.id;
+    };
+    const a = await makeSite("a");
+    const b = await makeSite("b");
+    const c = await makeSite("excluded");
+    const start = Date.parse("2026-12-16T10:00:00Z");
+    const end = start + 3_600_000;
+    const sameVisitor = "dag-private-fixture-visitor";
+    const sameSession = "dag-private-fixture-session";
+    const observations = [
+      [a, "a-one", start, sameSession, sameVisitor],
+      [a, "a-two", start + 10, sameSession, sameVisitor],
+      [
+        a,
+        "a-other",
+        start + 11,
+        "dag-private-fixture-session-two",
+        sameVisitor,
+      ],
+      [
+        a,
+        "a-no-session",
+        start + 12,
+        " \t\u00a0",
+        "dag-private-fixture-other-visitor",
+      ],
+      [b, "b-one", start, sameSession, sameVisitor],
+      [b, "b-two", start + 9, sameSession, sameVisitor],
+      [b, "b-three", start + 10, sameSession, sameVisitor],
+      [
+        b,
+        "b-other",
+        start + 11,
+        "dag-private-fixture-session-three",
+        sameVisitor,
+      ],
+      [b, "b-last", end - 1, "dag-private-fixture-session-four", sameVisitor],
+      [a, "exclusive", end, sameSession, sameVisitor],
+      [a, "before", start - 1, "dag-private-fixture-before", sameVisitor],
+      [c, "denied", start, sameSession, sameVisitor],
+    ] as const;
+    const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
+      sql: [
+        "INSERT OR IGNORE INTO site_identities(site_id) VALUES " +
+          [a, b, c].map((id) => "(" + sqlText(id) + ")").join(",") +
+          ";",
+        ...observations.map(
+          ([site, visit, timestamp, session, visitor]) =>
+            "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) VALUES (" +
+            [
+              "(SELECT site_pk FROM site_identities WHERE site_id=" +
+                sqlText(site) +
+                ")",
+              sqlText(site),
+              sqlText("dag-private-fixture-" + visit),
+              sqlText(session),
+              sqlText(visitor),
+              "'/dag-observed-fixture'",
+              timestamp,
+              timestamp,
+              "'complete'",
+              "'fixture.example.test'",
+            ].join(",") +
+            ");",
+        ),
+      ].join("\n"),
+    });
+    expect(seed.status).toBe(200);
+
+    await signIn(page, username, password);
+    const issued = await apiRequest<{
+      key: { scopes: string[]; siteIds: string[] };
+      secret: string;
+    }>(page, "POST", "/api/private/admin/api-keys", {
+      teamId,
+      name: "Local histogram read fixture",
+      expiresInDays: 30,
+      scopes: ["analytics:read"],
+      siteIds: [a, b],
+    });
+    expect(issued.status).toBe(200);
+    const token = issued.payload.data!.secret;
+    expect(issued.payload.data!.key.scopes).toEqual(["analytics:read"]);
+    expect([...issued.payload.data!.key.siteIds].sort()).toEqual([a, b].sort());
+    const rest = (request: Record<string, unknown>) =>
+      apiV1Request<unknown>(
+        page,
+        "POST",
+        "/api/v1/team/analytics/explore",
+        token,
+        request,
+      );
+    const protocol = async (name: string, args: Record<string, unknown>) => {
+      const { status, text } = await page.evaluate(
+        async ({ name, args, token }) => {
+          const reply = await fetch("/mcp", {
+            method: "POST",
+            credentials: "omit",
+            headers: {
+              authorization: "Bearer " + token,
+              accept: "application/json, text/event-stream",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 29,
+              method: "tools/call",
+              params: { name, arguments: args },
+            }),
+          });
+          return { status: reply.status, text: await reply.text() };
+        },
+        { name, args, token },
+      );
+      expect(status).toBe(200);
+      const record = text.trimStart().startsWith("{")
+        ? text
+        : text
+            .split(/\r?\n/)
+            .find((line) => line.startsWith("data: "))
+            ?.slice(6);
+      if (!record) throw new Error("Missing local histogram MCP reply");
+      const reply = JSON.parse(record) as {
+        id: number;
+        error?: unknown;
+        result?: {
+          isError?: boolean;
+          structuredContent?: { data?: unknown; items?: unknown };
+          content?: { text?: string }[];
+        };
+      };
+      expect(reply.id).toBe(29);
+      expect(reply.error).toBeUndefined();
+      return reply.result;
+    };
+    const subject = { type: "sites", siteIds: [a, b] };
+    const timeRange = {
+      kind: "absolute",
+      from: new Date(start).toISOString(),
+      to: new Date(end).toISOString(),
+      timeZone: "UTC",
+    };
+    const expectations = [
+      {
+        id: "session.observed_views_histogram",
+        grain: "session",
+        measured: {
+          observedSessionCount: 5,
+          buckets: { one: 3, two: 1, threeToFive: 1, sixPlus: 0 },
+        },
+        empty: { observedSessionCount: 0, reason: "no_observed_sessions" },
+      },
+      {
+        id: "visitor.observed_sessions_histogram",
+        grain: "visitor",
+        measured: {
+          observedVisitorCount: 3,
+          buckets: { zero: 1, one: 0, two: 1, threePlus: 1 },
+        },
+        empty: { observedVisitorCount: 0, reason: "no_observed_visitors" },
+      },
+    ] as const;
+    const capability = expectations.map(({ id, grain }) => ({
+      id,
+      grain,
+      shape: "histogram",
+      evidence: "report-only",
+      outsideReport: "unknown",
+      additiveAcrossTime: false,
+    }));
+    const discovery = await rest({ mode: "discover", subject });
+    expect(discovery.status).toBe(200);
+    expect(discovery.payload.data).toMatchObject({
+      capabilities: expect.arrayContaining(capability),
+    });
+    expect(
+      (
+        await protocol("discover", {
+          type: "capability",
+          scopedExplore: { subject },
+        })
+      )?.structuredContent,
+    ).toMatchObject({ items: expect.arrayContaining(capability) });
+
+    for (const { id, grain, measured, empty } of expectations) {
+      const query = { capability: id, timeRange };
+      for (const mode of ["validate", "explain", "execute"] as const) {
+        const request = { mode, subject, query };
+        const response = await rest(request);
+        expect(response.status).toBe(200);
+        expect(response.payload.data).toMatchObject({
+          mode,
+          subjectType: "sites",
+          capability: { id, grain, shape: "histogram" },
+          ...(mode === "validate"
+            ? { valid: true }
+            : mode === "explain"
+              ? { plannedFactStatements: 1, checksFactVolumeAtExecution: true }
+              : { status: "observed", ...measured }),
+        });
+        expect(JSON.stringify(response.payload.data)).not.toMatch(
+          /dag-private-fixture|site_pk|session_id|visitor_id|candidate_pages/,
+        );
+        const mcp = await protocol("query_scoped_explore", { request });
+        expect(mcp?.isError).not.toBe(true);
+        expect(mcp?.structuredContent?.data).toEqual(response.payload.data);
+      }
+      const noData = {
+        mode: "execute",
+        subject,
+        query: {
+          ...query,
+          timeRange: {
+            ...timeRange,
+            from: new Date(end + 1).toISOString(),
+            to: new Date(end + 1001).toISOString(),
+          },
+        },
+      };
+      const emptyResult = await rest(noData);
+      expect(emptyResult.status).toBe(200);
+      expect(emptyResult.payload.data).toMatchObject({
+        status: "empty",
+        buckets: null,
+        ...empty,
+      });
+      expect(
+        (await protocol("query_scoped_explore", { request: noData }))
+          ?.structuredContent?.data,
+      ).toEqual(emptyResult.payload.data);
+
+      const denied = {
+        mode: "execute",
+        subject: { type: "sites", siteIds: [a, c] },
+        query,
+      };
+      const deniedRest = await rest(denied);
+      expect(deniedRest.status).toBe(404);
+      expect(deniedRest.payload).toMatchObject({
+        error: { code: "resource_not_found" },
+      });
+      const deniedMcp = await protocol("query_scoped_explore", {
+        request: denied,
+      });
+      expect(deniedMcp?.isError).toBe(true);
+      expect(deniedMcp?.structuredContent).toBeUndefined();
+      expect(JSON.parse(deniedMcp?.content?.[0]?.text ?? "{}")).toMatchObject({
+        code: "unavailable",
+      });
+      expect(JSON.stringify(deniedMcp)).not.toContain(c);
+    }
+  });
+
   test("DAG A1 targeted Event: owner conversion keeps ordinary and system counts distinct", async ({
     baseURL,
     browser,
