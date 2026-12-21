@@ -10,6 +10,8 @@ import {
   type CanvasDemandTransform,
   type CanvasRuntimeReaggregate,
   canvasRuntimeReaggregateSchema,
+  type CanvasRuntimeTop,
+  canvasRuntimeTopSchema,
   type CanvasTransform,
   canvasTransformSchema,
 } from "./canvas-transforms-schema";
@@ -35,6 +37,7 @@ import {
   pivotCanvasRows,
   projectCanvasRows,
   splitCanvasSeries,
+  topNativeVisitRows,
   unpivotCanvasRows,
 } from "./canvas-transforms-table";
 import {
@@ -54,7 +57,7 @@ import {
   observedFixedBandRows,
   type RawObservedHistogramPartitions,
   type RawObservedSessionPageMomentPartitions,
-  type RawVisitSiteMetricPartitions,
+  RawVisitSiteMetricPartitions,
   type TypedDataset,
 } from "./dataset";
 
@@ -70,7 +73,8 @@ export type CanvasTransformExecution =
   | { readonly ok: false; readonly issue: CanvasTransformIssue };
 
 type FormulaNode = Extract<CanvasTransform, { kind: "formula" }>;
-type CanvasRuntimeNode = CanvasTransform | CanvasRuntimeReaggregate;
+type CanvasRuntimeNode =
+  CanvasTransform | CanvasRuntimeReaggregate | CanvasRuntimeTop;
 type InternalMetricProof =
   | RawVisitSiteMetricPartitions
   | RawObservedHistogramPartitions
@@ -513,6 +517,20 @@ function evaluateCanvasNode(
     case "reaggregate":
       table = reaggregateScopedMetric(node, first, proof, meter);
       break;
+    case "top":
+      if (
+        !(proof instanceof RawVisitSiteMetricPartitions) ||
+        proof.table !== first ||
+        first.metadata.analysis?.grain !== "site" ||
+        first.metadata.analysis.metric !== "visit.views"
+      )
+        return failCanvasTransform(
+          "unsupported_shape",
+          meter.path,
+          "Top requires the original complete authorized raw Visit site result",
+        );
+      table = topNativeVisitRows(node, first, meter);
+      break;
     case "align":
       table = alignCanvasTables(node, first, source[1]!, meter);
       break;
@@ -586,7 +604,9 @@ function run(
     const parsed =
       proof && raw?.kind === "reaggregate"
         ? canvasRuntimeReaggregateSchema.safeParse(raw)
-        : canvasTransformSchema.safeParse(raw);
+        : proof && raw?.kind === "top"
+          ? canvasRuntimeTopSchema.safeParse(raw)
+          : canvasTransformSchema.safeParse(raw);
     if (!parsed.success) {
       const first = parsed.error.issues[0];
       return failCanvasTransform(

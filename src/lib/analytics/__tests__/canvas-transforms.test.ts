@@ -8,7 +8,15 @@ import {
   executeInternalDemandedTransforms,
   executeInternalScopedMetricDag,
 } from "@/lib/analytics/canvas-transforms";
-import { deriveCanvasTable } from "@/lib/analytics/canvas-transforms-support";
+import {
+  CanvasTransformFailure,
+  deriveCanvasTable,
+  makeCanvasTransformMeter,
+} from "@/lib/analytics/canvas-transforms-support";
+import {
+  nativeVisitTopColumns,
+  topNativeVisitRows,
+} from "@/lib/analytics/canvas-transforms-table";
 import {
   type DatasetColumn,
   type DatasetRow,
@@ -129,6 +137,114 @@ const calendar: DatasetTable = {
   ...calendarData,
   metadata: { ...metadata, totalBasis: "independent-query" },
 };
+
+describe("internal native Top eligibility", () => {
+  it("refuses unknown coverage, ambiguous tie keys and invalid numeric cells", () => {
+    const proof = RawVisitSiteMetricPartitions.fromCompleteCurrentRaw(
+      "views",
+      "sites",
+      { fromMs: 0, toMs: 100, timeZone: "UTC" },
+      ["site-z", "site-a"],
+      [
+        { siteId: "site-z", count: 3 },
+        { siteId: "site-a", count: 3 },
+      ],
+    )!;
+    const { table: source } = proof;
+    const node = {
+      id: "rank",
+      kind: "top" as const,
+      inputs: ["sites"],
+      params: {
+        limit: 1,
+        order: "views-desc" as const,
+        tie: "site-id-asc" as const,
+      },
+    };
+    expect(nativeVisitTopColumns(source.columns)).toEqual({
+      site: source.columns[0],
+      views: source.columns[1],
+    });
+    expect(
+      nativeVisitTopColumns([measure("views"), dim("label")]),
+    ).toBeUndefined();
+    const last = source.rows[1]!;
+    for (const [input, code] of [
+      [
+        {
+          ...source,
+          metadata: { ...source.metadata, completeness: "unknown" as const },
+        },
+        "incomplete_data",
+      ],
+      [
+        {
+          ...source,
+          metadata: {
+            ...source.metadata,
+            completeness: "partial" as const,
+            truncated: true,
+          },
+        },
+        "incomplete_data",
+      ],
+      [
+        {
+          ...source,
+          metadata: { ...source.metadata, precision: "approximate" as const },
+        },
+        "unsupported_shape",
+      ],
+      [{ ...source, rows: [last, last] }, "non_unique_key"],
+      [
+        { ...source, rows: [{ ...last, key: [v("wrong-id")] }] },
+        "non_unique_key",
+      ],
+      [
+        {
+          ...source,
+          rows: [{ ...last, values: { ...last.values, site: missing } }],
+        },
+        "non_unique_key",
+      ],
+      [
+        {
+          ...source,
+          rows: [{ ...last, values: { ...last.values, views: nul } }],
+        },
+        "precision",
+      ],
+      [
+        {
+          ...source,
+          rows: [{ ...last, values: { ...last.values, views: v(1.5) } }],
+        },
+        "precision",
+      ],
+    ] as const) {
+      try {
+        topNativeVisitRows(node, input, makeCanvasTransformMeter()(0));
+        throw new Error("An unsupported Top input was admitted");
+      } catch (error) {
+        expect(error).toBeInstanceOf(CanvasTransformFailure);
+        expect((error as CanvasTransformFailure).issue.code).toBe(code);
+      }
+    }
+    const result = executeInternalScopedMetricDag(proof, [
+      {
+        ...node,
+        params: { ...node.params, tie: "last" },
+      } as unknown as typeof node,
+    ]);
+    expect(result).toMatchObject({
+      ok: false,
+      issue: {
+        code: "invalid_transform",
+        path: ["transforms", 0, "params", "tie"],
+      },
+    });
+  });
+});
 
 describe("internal demanded transform meter", () => {
   it("does not reset the shared work limit across independent projections", () => {

@@ -105,6 +105,19 @@ export type CanvasRuntimeReaggregate = z.infer<
   typeof canvasRuntimeReaggregateSchema
 >;
 
+/** First closed ranking admission; not part of saved or wire operators. */
+export const canvasRuntimeTopSchema = transform(
+  "top",
+  1,
+  z.strictObject({
+    limit: z.number().int().min(1).max(50),
+    order: z.literal("views-desc"),
+    tie: z.literal("site-id-asc"),
+  }),
+);
+
+export type CanvasRuntimeTop = z.output<typeof canvasRuntimeTopSchema>;
+
 /** Shared operator parameter entry for the existing persisted union and the
  * bounded internal demand lane. Runtime still uses the same evaluator. */
 const demandOperatorSchemas = {

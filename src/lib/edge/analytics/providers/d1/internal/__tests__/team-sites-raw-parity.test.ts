@@ -1285,6 +1285,209 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
     }
   });
 
+  it("limits complete authorized Visit site counts after global aggregation and explicit site-ID ties", async () => {
+    const local = crossSiteFixture(100);
+    try {
+      local.db.exec(`DELETE FROM visits;
+        INSERT INTO teams(id,name,slug,owner_user_id)
+          VALUES ('foreign','Foreign','foreign','owner');
+        UPDATE sites SET team_id='foreign' WHERE id='site-100';`);
+      const add = local.db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,status,
+        started_at,last_activity_at,pathname,hostname
+      ) VALUES (?,?,?,'session','visitor','complete',?,?,'/','example.test')`);
+      for (const [pk, count] of [
+        [1, 5],
+        [2, 2],
+        [3, 9],
+        [10, 5],
+        [98, 12],
+        [99, 9],
+        [100, 30],
+      ] as const)
+        for (let index = 0; index < count; index++)
+          add.run(
+            pk,
+            "site-" + pk,
+            `top-${pk}-${index}`,
+            from + index,
+            from + index,
+          );
+      for (const instant of [from - 1, from + day])
+        for (let index = 0; index < 25; index++)
+          add.run(
+            40,
+            "site-40",
+            `outside-${instant}-${index}`,
+            instant,
+            instant,
+          );
+      const time = createQueryTime(from, from + day, "UTC", twoDays.nowMs);
+      const top = (limit: number) => ({
+        id: "ranked",
+        kind: "top" as const,
+        inputs: ["sites"],
+        params: {
+          limit,
+          order: "views-desc" as const,
+          tie: "site-id-asc" as const,
+        },
+      });
+      const reaggregate = (id: string, input: string) => ({
+        id,
+        kind: "reaggregate" as const,
+        inputs: [input],
+        params: { fieldId: "views", as: "sum" },
+      });
+      expect(canvasTransformSchema.safeParse(top(2)).success).toBe(false);
+      async function read(
+        ids: readonly string[],
+        audience: "private-dashboard" | "api-v1" = "private-dashboard",
+      ) {
+        const snapshot = createSemanticSubjectDomain({
+          origin: "team",
+          teamId: "team" as TeamId,
+          siteIds: ids.map((id) => id as SiteId),
+        });
+        local.trace.preparedSql.length = 0;
+        local.trace.bindings.length = 0;
+        return readRawVisitSiteMetricPartitionsFromD1(
+          local.env,
+          snapshot,
+          {
+            context: teamQueryContext("team", audience, snapshot.siteIds),
+            time,
+            authorizationFingerprint: "fixture-owner",
+          },
+          "sites",
+          "views",
+        );
+      }
+      async function run(
+        ids: readonly string[],
+        wanted: number,
+        statements: number,
+      ) {
+        const proof = await read(ids);
+        const fact = () =>
+          local.trace.preparedSql.filter((sql) => /\bFROM visits\b/i.test(sql));
+        expect(fact()).toHaveLength(statements);
+        const oracle = ids.length
+          ? local.db
+              .prepare(
+                `SELECT v.site_id AS site, COUNT(*) AS views
+                FROM visits AS v JOIN sites AS s ON s.id = v.site_id
+                WHERE s.team_id = 'team'
+                  AND v.site_id IN (${ids.map(() => "?").join(",")})
+                  AND v.started_at >= ? AND v.started_at < ?
+                GROUP BY v.site_id ORDER BY views DESC, site COLLATE BINARY ASC LIMIT ?`,
+              )
+              .all(...ids, from, from + day, wanted)
+          : [];
+        const result = executeInternalScopedMetricDag(proof, [top(wanted)]);
+        if (!result.ok) throw new Error(JSON.stringify(result.issue));
+        const ranked = result.datasets.get("ranked")!;
+        const omitted = proof.table.rows.length - oracle.length;
+        expect(ranked.rows.map(({ values }) => values)).toEqual(
+          oracle.map(({ site, views }) => ({
+            site: datasetValue(site as string),
+            views: datasetValue(views as number),
+          })),
+        );
+        expect(ranked.metadata).toMatchObject({
+          provenance: "derived",
+          completeness: omitted ? "partial" : "complete",
+          precision: "exact",
+          cursor: null,
+          ...(omitted ? { truncated: true } : {}),
+          window: { fromMs: from, toMs: from + day, timeZone: "UTC" },
+          topSelection: {
+            kind: "top-n",
+            limit: wanted,
+            order: "views-desc",
+            tie: "site-id-asc",
+            upstreamRows: proof.table.rows.length,
+            returnedRows: oracle.length,
+            omittedRows: omitted,
+          },
+        });
+        expect(ranked.totals).toBeUndefined();
+        expect(ranked.metadata.analysis).toBeUndefined();
+        expect(ranked.metadata.additivePartitionFields).toBeUndefined();
+        expect(ranked.metadata.totalBasis).toBeUndefined();
+        expect(
+          executeInternalScopedMetricDag(proof, [
+            top(wanted),
+            reaggregate("not_mergeable", "ranked"),
+          ]),
+        ).toMatchObject({
+          ok: false,
+          issue: {
+            code: "unsupported_shape",
+            path: ["transforms", 1, "params", "fieldId"],
+          },
+        });
+        expect(fact()).toHaveLength(statements);
+        return { proof, ranked };
+      }
+
+      await run([], 2, 0);
+      await run(["site-60"], 2, 2);
+      await run(["site-1"], 1, 2);
+      await run(["site-1", "site-2"], 1, 2);
+      const domain = local.ids.slice(0, 99);
+      const ranked = await run([...domain].reverse(), 2, 4);
+      expect(ranked.ranked.rows.map(({ key }) => key)).toEqual([
+        [datasetValue("site-98")],
+        [datasetValue("site-3")],
+      ]);
+      local.db.exec("UPDATE sites SET name='ZZZ' WHERE id='site-3'");
+      const renamed = await run(domain, 2, 4);
+      expect(renamed.ranked.rows).toEqual(ranked.ranked.rows);
+      await run(domain, 50, 4);
+      const { proof } = ranked;
+      expect(executeInternalScopedMetricDag(proof, [top(0)])).toMatchObject({
+        ok: false,
+        issue: {
+          code: "invalid_transform",
+          path: ["transforms", 0, "params", "limit"],
+        },
+      });
+      expect(executeInternalScopedMetricDag(proof, [top(51)])).toMatchObject({
+        ok: false,
+        issue: { code: "invalid_transform" },
+      });
+      expect(
+        executeInternalScopedMetricDag(proof, [
+          {
+            kind: "project",
+            id: "detached",
+            inputs: ["sites"],
+            params: { fields: [{ fieldId: "site" }, { fieldId: "views" }] },
+          },
+          { ...top(2), inputs: ["detached"] },
+        ]),
+      ).toMatchObject({
+        ok: false,
+        issue: { code: "unsupported_shape", path: ["transforms", 1] },
+      });
+      await expect(read(["site-100"])).rejects.toMatchObject({
+        domainError: { kind: "not-found", resource: "site" },
+      });
+      expect(
+        local.trace.preparedSql.filter((sql) => /\bFROM visits\b/i.test(sql)),
+      ).toHaveLength(0);
+      await expect(read(["site-1"], "api-v1")).rejects.toMatchObject({
+        domainError: { kind: "not-found", resource: "site" },
+      });
+      expect(
+        local.trace.preparedSql.filter((sql) => /\bFROM visits\b/i.test(sql)),
+      ).toHaveLength(0);
+    } finally {
+      local.db.close();
+    }
+  });
+
   it("reaggregates a true scalar Visit.views count under the sealed raw site proof", async () => {
     const local = crossSiteFixture(100);
     try {

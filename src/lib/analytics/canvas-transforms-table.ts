@@ -1,4 +1,7 @@
-import type { CanvasTransform } from "./canvas-transforms-schema";
+import type {
+  CanvasRuntimeTop,
+  CanvasTransform,
+} from "./canvas-transforms-schema";
 import {
   applyCanvasNumeric,
   assertCanvasNumericColumn,
@@ -9,10 +12,12 @@ import {
   deriveCanvasTable,
   failCanvasTransform,
   getCanvasColumn,
+  makeCanvasRowOrder,
   numericCanvasResult,
   numericCanvasValue,
   preserveCanvasTotalProof,
   requireCompleteCanvasTable,
+  sortCanvasRows,
   uniqueCanvasColumns,
 } from "./canvas-transforms-support";
 import { type CanvasNumeric, compareCanvasNumeric } from "./canvas-units";
@@ -35,6 +40,116 @@ const cell = (value: string | number | boolean): DatasetValue => ({
   kind: "value",
   value,
 });
+
+/** Pure known columns for the closed raw site score. The runtime still
+ * requires the original provider table and verifies actual identity cells. */
+export function nativeVisitTopColumns(columns: readonly DatasetColumn[]) {
+  const site = columns.find(({ id }) => id === "site");
+  const views = columns.find(({ id }) => id === "views");
+  if (
+    columns.length !== 2 ||
+    site?.type !== "string" ||
+    site.role !== "dimension" ||
+    site.semanticType !== "site" ||
+    views?.type !== "integer" ||
+    views.role !== "measure" ||
+    views.unit !== "count" ||
+    views.aggregation !== "views"
+  )
+    return undefined;
+  return { site, views };
+}
+
+/** Run only after complete existing native site aggregation. Limits must
+ * never change who was counted, create an Other row, or retain total proof. */
+export function topNativeVisitRows(
+  node: CanvasRuntimeTop,
+  input: DatasetTable,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  requireCompleteCanvasTable(input, meter);
+  if (
+    input.metadata.precision !== "exact" ||
+    input.metadata.provenance !== "raw" ||
+    input.metadata.factSource !== "visit" ||
+    input.metadata.grain !== "site"
+  )
+    return failCanvasTransform(
+      "unsupported_shape",
+      meter.path,
+      "Top requires exact raw Visit site counts",
+    );
+  const fields = nativeVisitTopColumns(input.columns);
+  if (!fields)
+    return failCanvasTransform(
+      "unsupported_shape",
+      meter.path,
+      "Top requires native Visit views and a stable site key",
+    );
+  const keys = new Set<string>();
+  for (const row of input.rows) {
+    meter.charge(1);
+    const identity = canvasValue(row, fields.site.id);
+    const value = canvasValue(row, fields.views.id);
+    if (
+      identity.kind !== "value" ||
+      typeof identity.value !== "string" ||
+      !/^[A-Za-z0-9_-]{1,120}$/.test(identity.value) ||
+      row.key.length !== 1 ||
+      row.key[0]?.kind !== "value" ||
+      row.key[0].value !== identity.value ||
+      keys.has(identity.value)
+    )
+      return failCanvasTransform(
+        "non_unique_key",
+        [...meter.path, "params", "tie"],
+        "Top requires unique comparable canonical site keys",
+      );
+    if (
+      value.kind !== "value" ||
+      typeof value.value !== "number" ||
+      !Number.isSafeInteger(value.value) ||
+      value.value < 0
+    )
+      return failCanvasTransform(
+        "precision",
+        [...meter.path, "params", "order"],
+        "Top requires exact nonnegative view counts",
+      );
+    keys.add(identity.value);
+  }
+  meter.reserve(input.rows.length, input.columns.length);
+  const rows = sortCanvasRows(
+    input.rows,
+    makeCanvasRowOrder(
+      input,
+      [
+        { fieldId: fields.views.id, direction: "desc", absent: "last" },
+        { fieldId: fields.site.id, direction: "asc", absent: "last" },
+      ],
+      meter,
+    ),
+  ).slice(0, node.params.limit);
+  const output = deriveCanvasTable(node.id, input, input.columns, rows);
+  const omitted = input.rows.length - rows.length;
+  return {
+    ...output,
+    metadata: {
+      ...output.metadata,
+      ...(omitted ? { completeness: "partial", truncated: true } : {}),
+      cursor: null,
+      topSelection: Object.freeze({
+        kind: "top-n",
+        order: node.params.order,
+        tie: node.params.tie,
+        limit: node.params.limit,
+        upstreamRows: input.rows.length,
+        returnedRows: rows.length,
+        omittedRows: omitted,
+      }),
+    },
+  };
+}
 
 export function projectCanvasRows(
   node: Operation<"project">,

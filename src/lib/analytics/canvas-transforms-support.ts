@@ -231,6 +231,7 @@ export function deriveCanvasTable(
   // coverage, or lineage proof merely because their input supplied metadata.
   const sourceMetadata = { ...source.metadata };
   delete sourceMetadata.analysis;
+  delete sourceMetadata.topSelection;
   const window = source.metadata.window;
   const report = source.metadata.analysis?.report;
   const finalizedAnalysis =

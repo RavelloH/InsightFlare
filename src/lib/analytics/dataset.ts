@@ -206,6 +206,16 @@ export function describeFinalizedPrivateVisitViews(
 }
 
 export interface DatasetMetadata {
+  /** Internal result selection, not a complete population or a merge proof. */
+  readonly topSelection?: {
+    readonly kind: "top-n";
+    readonly order: "views-desc";
+    readonly tie: "site-id-asc";
+    readonly limit: number;
+    readonly upstreamRows: number;
+    readonly returnedRows: number;
+    readonly omittedRows: number;
+  };
   /** Unpublished private description; never contains runtime proof or raw state. */
   readonly analysis?: PrivateVisitViewsAnalysis;
   /** Display label from this fixed query's already authorized resource; never an identifier. */
