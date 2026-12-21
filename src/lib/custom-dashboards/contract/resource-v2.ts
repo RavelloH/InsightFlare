@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-import { AnalyticsTimeRangeInputDtoSchema } from "@/lib/api-v1/contract/dto/analytics";
+import {
+  AnalyticsTimeRangeInputDtoSchema,
+  QueryTimeRangeDtoSchema,
+} from "@/lib/api-v1/contract/dto/analytics";
+import { ScopedExploreResponseSchema } from "@/lib/api-v1/contract/wire";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
 import { FILTER_DSL_MAX_LENGTH } from "@/lib/filter-contract/filter-dsl";
 
@@ -125,6 +129,89 @@ export const privateCanvasSourcePreviewRequestSchema = z.strictObject({
   ...canvasSelection,
   source: dataSourceSchema,
 });
+
+export const PRIVATE_CANVAS_OBSERVED_CAPABILITIES = [
+  "session.observed_views_histogram",
+  "visitor.observed_sessions_histogram",
+] as const;
+export const privateCanvasObservedPreviewRequestSchema = z.strictObject({
+  capability: z.enum(PRIVATE_CANVAS_OBSERVED_CAPABILITIES),
+  source: dataSourceSchema,
+  timeRange: QueryTimeRangeDtoSchema.extend({
+    kind: z.literal("absolute"),
+  }).required({ timeZone: true }),
+  filterDsl: canvasSelection.filterDsl,
+  scopePreference: canvasSelection.scopePreference,
+  comparison: canvasSelection.comparison,
+  reference: canvasSelection.reference,
+});
+export type PrivateCanvasObservedPreviewRequest = z.output<
+  typeof privateCanvasObservedPreviewRequestSchema
+>;
+
+export function privateCanvasObservedPreviewIdentity(
+  viewerId: string,
+  dashboardId: string,
+  revision: number,
+  grantedSiteIds: readonly string[],
+  input: PrivateCanvasObservedPreviewRequest,
+) {
+  const source =
+    input.source.type === "sites"
+      ? [input.source.type, [...input.source.siteIds].sort()]
+      : input.source.type === "site"
+        ? [input.source.type, input.source.siteId]
+        : [input.source.type, input.source.teamId];
+  return JSON.stringify([
+    viewerId,
+    dashboardId,
+    revision,
+    [...grantedSiteIds].sort(),
+    input.capability,
+    source,
+    input.timeRange.from,
+    input.timeRange.to,
+    input.timeRange.timeZone,
+  ]);
+}
+
+const observedHistogramResult =
+  ScopedExploreResponseSchema.shape.data.transform((value, ctx) => {
+    if (value.mode === "execute" && "status" in value) return value;
+    ctx.addIssue({
+      code: "custom",
+      message: "Expected a scoped observed histogram.",
+    });
+    return z.NEVER;
+  });
+export type PrivateCanvasObservedPreviewResult = z.output<
+  typeof observedHistogramResult
+>;
+
+export const privateCanvasObservedPreviewResponseSchema = z.object({
+  data: z.strictObject({
+    source: dataSourceSchema,
+    result: observedHistogramResult,
+  }),
+});
+
+export function privateCanvasObservedSelectionBlocked(
+  selection: Pick<
+    PrivateCanvasObservedPreviewRequest,
+    "filterDsl" | "scopePreference" | "comparison" | "reference"
+  >,
+  defaults: DashboardConfigV2["defaults"],
+): boolean {
+  return (
+    // The unfiltered preview must never mistake an empty, still-syncing
+    // header for an override of the dashboard's saved filter/scope.
+    Boolean(defaults.filterDsl.trim() || selection.filterDsl?.trim()) ||
+    (defaults.scopePreference ?? "auto") !== "auto" ||
+    (selection.scopePreference ?? "auto") !== "auto" ||
+    Boolean(selection.reference) ||
+    (selection.comparison ?? defaults.comparison?.mode ?? "off") !== "off"
+  );
+}
 
 export const privateCanvasSourceSaveRequestSchema = z.strictObject({
   expectedRevision: updateDashboardInputSchema.shape.expectedRevision.max(

@@ -1,8 +1,16 @@
 import { z } from "zod";
 
+import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
+import { SCOPED_EXPLORE_CAPABILITIES } from "@/lib/api-v1/contract/dto/explore";
 import type { PrivateCanvasPreviewCard } from "@/lib/custom-dashboards/contract/config-v2";
+import type {
+  PrivateCanvasObservedPreviewRequest,
+  PrivateCanvasObservedPreviewResult,
+} from "@/lib/custom-dashboards/contract/resource-v2";
 import { isCategoryDimension } from "@/lib/custom-dashboards/query/category";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
+import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
+import { EVENT_EXPLORE_DEADLINE_MS } from "@/lib/edge/analytics/application/event-explore-policy";
 import {
   executeD1PrivateVisitPair,
   planD1PrivateRawFixedViews,
@@ -10,11 +18,13 @@ import {
 import {
   createEdgeSiteAnalyticsRuntime,
   createEdgeTeamAnalyticsRuntime,
+  preparePrivateCanvasObservedHistogram,
 } from "@/lib/edge/analytics/composition/edge-runtime";
 import { resolveTeamDashboardScope } from "@/lib/edge/analytics/composition/ssr-query-runtime";
 import {
   type AnalyticsResult,
   createQueryTime,
+  type QueryContext,
   queryPolicyForAudience,
   type SiteId,
   siteQueryContext,
@@ -27,6 +37,7 @@ import {
   createSemanticSubjectDomain,
   semanticSubjectAuthorizationKey,
 } from "@/lib/edge/analytics/engine/semantic/subject";
+import { semanticTemporalDomainsFromQueryTime } from "@/lib/edge/analytics/engine/semantic/time";
 import { assertSitesBelongToTeam } from "@/lib/edge/auth/member-site-access";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
 import { resolvePrivateSiteForSession } from "@/lib/edge/auth/site-access";
@@ -56,6 +67,143 @@ const categorySort = z.enum(["views", "sessions", "visitors"]);
 function unwrap<T>(result: AnalyticsResult<T>) {
   if (!result.ok) throw new Error(result.error.kind);
   return result;
+}
+
+/** Only the private dashboard owner action calls this boundary. Re-resolve
+ * the current session's grants, never fabricate an API principal or treat a
+ * chooser list/previous preview as authority. */
+export async function readPrivateCanvasObservedPreview(
+  request: Request,
+  env: Env,
+  session: EdgeSessionClaims,
+  dashboardTeamId: string,
+  input: PrivateCanvasObservedPreviewRequest,
+): Promise<{
+  readonly source: PrivateCanvasObservedPreviewRequest["source"];
+  readonly result: PrivateCanvasObservedPreviewResult;
+} | null> {
+  const teamId = dashboardTeamId as TeamId;
+  const scope = await resolveTeamDashboardScope({
+    request,
+    env,
+    session,
+    teamId,
+  });
+  if (
+    scope instanceof Response ||
+    scope.teamId !== teamId ||
+    (input.source.type === "team" && input.source.teamId !== teamId)
+  )
+    return null;
+  const { allowedSiteIds } = scope;
+  const directory =
+    allowedSiteIds?.length === 0
+      ? []
+      : await createEdgeTeamAnalyticsRuntime({
+          env,
+          teamId,
+          allowedSiteIds,
+        }).readAuthorizedSiteIds();
+  request.signal.throwIfAborted();
+  const source =
+    input.source.type === "sites"
+      ? { ...input.source, siteIds: [...input.source.siteIds].sort() }
+      : input.source;
+  const ids =
+    source.type === "team"
+      ? directory
+      : source.type === "sites"
+        ? source.siteIds
+        : [source.siteId];
+  const active = new Set(directory);
+  if (ids.some((id) => !active.has(id))) return null;
+  const subject = createSemanticSubjectDomain({
+    origin: source.type,
+    teamId,
+    siteIds: ids.map((id) => id as SiteId),
+  });
+
+  const now = appNow();
+  const report = resolveApiV1TimeRange(input.timeRange, now);
+  if (!report)
+    throw new AnalyticsProviderDomainError({
+      kind: "invalid-input",
+      issues: [{ path: "timeRange", code: "invalid_time_range" }],
+    });
+  const time = semanticTemporalDomainsFromQueryTime(
+    createQueryTime(
+      Date.parse(report.from),
+      Date.parse(report.to),
+      report.timeZone,
+      now,
+    ),
+  );
+  const verified = teamQueryContext(
+    teamId,
+    "private-dashboard",
+    subject.siteIds,
+  );
+  const authority: QueryContext = {
+    ...verified,
+    policy: {
+      ...verified.policy,
+      revision: verified.policy.revision + ":observed-preview-v1",
+      allowedOperations: new Set(["explore"]),
+      allowedDimensions: new Set(),
+      allowedFilters: new Set(),
+      allowedDetails: new Set(),
+      cursorPagination: false,
+    },
+  };
+  const execution = {
+    signal: request.signal,
+    deadlineMs: Date.now() + EVENT_EXPLORE_DEADLINE_MS,
+  };
+  const common = {
+    mode: "execute" as const,
+    subjectType: source.type,
+    timeRange: report,
+  };
+  if (input.capability === "session.observed_views_histogram") {
+    const plan = preparePrivateCanvasObservedHistogram(
+      "session",
+      env,
+      subject,
+      authority,
+      time,
+      execution,
+    );
+    const { observedCount, ...histogram } = await plan.execute();
+    return {
+      source,
+      result: {
+        ...common,
+        capability: SCOPED_EXPLORE_CAPABILITIES[input.capability],
+        ...(histogram.status === "empty"
+          ? { ...histogram, observedSessionCount: 0 as const }
+          : { ...histogram, observedSessionCount: observedCount }),
+      },
+    };
+  }
+  const plan = preparePrivateCanvasObservedHistogram(
+    "visitor",
+    env,
+    subject,
+    authority,
+    time,
+    execution,
+  );
+  const { observedCount, ...histogram } = await plan.execute();
+  return {
+    source,
+    result: {
+      ...common,
+      capability: SCOPED_EXPLORE_CAPABILITIES[input.capability],
+      ...(histogram.status === "empty"
+        ? { ...histogram, observedVisitorCount: 0 as const }
+        : { ...histogram, observedVisitorCount: observedCount }),
+    },
+  };
 }
 
 /** Private Dashboard context must already have authenticated its dashboard

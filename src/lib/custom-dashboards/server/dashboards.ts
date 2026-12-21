@@ -8,6 +8,7 @@ import {
   encodeCanvasCardBatchStreamLine,
   parseCanvasCardBatchIds,
   PRIVATE_CANVAS_CONVERSION_VIEW,
+  PRIVATE_CANVAS_OBSERVED_PREVIEW_VIEW,
   PRIVATE_CANVAS_SOURCE_SAVE_VIEW,
 } from "@/lib/custom-dashboards/contract/canvas-http";
 import {
@@ -48,6 +49,8 @@ import {
   parseCanvasCardReference,
   parseCanvasCardSelection,
   previewCanvasCardSchema,
+  privateCanvasObservedPreviewRequestSchema,
+  privateCanvasObservedSelectionBlocked,
   privateCanvasSourcePreviewRequestSchema,
   privateCanvasSourceSaveRequestSchema,
   privateScopedCanvasPreviewRequestSchema,
@@ -97,6 +100,7 @@ import {
   update,
 } from "@/lib/db";
 import { D1_MAX_BOUND_PARAMETERS } from "@/lib/db/d1-budget";
+import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import { canAccessMemberSite } from "@/lib/edge/auth/member-site-access";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
 import { readTeamAccessForIdentity } from "@/lib/edge/auth/site-access";
@@ -1231,10 +1235,12 @@ async function readPrivateScopedDashboard(
     request.method === "GET" &&
     (view === null || view === "data" || view === "data-batch");
   const sourcePreview = request.method === "POST" && view === "source-preview";
+  const observedPreview =
+    request.method === "POST" && view === PRIVATE_CANVAS_OBSERVED_PREVIEW_VIEW;
   const sourceSave =
     request.method === "PATCH" && view === PRIVATE_CANVAS_SOURCE_SAVE_VIEW;
   if (
-    (!read && !sourcePreview && !sourceSave) ||
+    (!read && !sourcePreview && !sourceSave && !observedPreview) ||
     params.getAll("configVersion").length !== 1 ||
     params.get("configVersion") !== version ||
     params.getAll("view").length > 1
@@ -1250,6 +1256,47 @@ async function readPrivateScopedDashboard(
     ]))
   )
     return fail(request, 404, "dashboard_not_found");
+
+  if (observedPreview) {
+    if (params.has("cardId")) return fail(request, 400, "invalid_dashboard");
+    const body = await readBody(request);
+    if (body instanceof Response) return body;
+    const preview = privateCanvasObservedPreviewRequestSchema.safeParse(body);
+    if (!preview.success) return fail(request, 400, "invalid_dashboard");
+    if (
+      privateCanvasObservedSelectionBlocked(preview.data, saved.config.defaults)
+    )
+      return fail(request, 422, "dashboard_observed_preview_incompatible");
+    if (
+      !(await validateSourceAccess(request, env, session, teamId, [
+        preview.data.source,
+      ]))
+    )
+      return fail(request, 404, "dashboard_not_found");
+    const { readPrivateCanvasObservedPreview } =
+      await import("./canvas-private");
+    try {
+      const result = await readPrivateCanvasObservedPreview(
+        request,
+        env,
+        session,
+        teamId,
+        preview.data,
+      );
+      return result
+        ? jsonResponseFor(request, { data: result }, 200, privateCanvasNoStore)
+        : fail(request, 404, "dashboard_not_found");
+    } catch (error) {
+      if (!(error instanceof AnalyticsProviderDomainError)) throw error;
+      if (error.domainError.kind === "not-found")
+        return fail(request, 404, "dashboard_not_found");
+      if (error.domainError.kind === "invalid-input")
+        return fail(request, 400, "invalid_dashboard");
+      if (error.domainError.kind === "query-cost-exceeded")
+        return fail(request, 422, "dashboard_observed_preview_out_of_budget");
+      throw error;
+    }
+  }
 
   if (sourceSave) {
     const cardId = privateScopedCanvasCardId(params);

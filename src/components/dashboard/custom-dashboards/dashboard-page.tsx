@@ -1,5 +1,6 @@
 import {
   lazy,
+  type ReactNode,
   Suspense,
   useCallback,
   useEffect,
@@ -80,11 +81,15 @@ import {
   dashboardKeys,
   DashboardRequestError,
   deleteDashboard,
+  previewPrivateCanvasObservedActivity,
   privateScopedCanvasDashboardDetailQueryOptions,
   savePrivateCanvasCardSource,
   updateCanvasDashboard,
 } from "@/lib/custom-dashboards/client/api";
-import { canvasDashboardNavigationHref } from "@/lib/custom-dashboards/contract/canvas-http";
+import {
+  type CanvasCardSelection,
+  canvasDashboardNavigationHref,
+} from "@/lib/custom-dashboards/contract/canvas-http";
 import {
   DASHBOARD_LIMITS,
   type DataSource,
@@ -100,10 +105,14 @@ import {
   samePrivateCanvasSource,
   withPrivateCanvasPreviewSource,
 } from "@/lib/custom-dashboards/contract/config-v2";
-import type {
-  CanvasDashboardDetail,
-  DashboardTransportDetail,
-  PrivateScopedCanvasDashboardResponse,
+import {
+  type CanvasDashboardDetail,
+  type DashboardTransportDetail,
+  PRIVATE_CANVAS_OBSERVED_CAPABILITIES,
+  privateCanvasObservedPreviewIdentity,
+  type PrivateCanvasObservedPreviewRequest,
+  privateCanvasObservedSelectionBlocked,
+  type PrivateScopedCanvasDashboardResponse,
 } from "@/lib/custom-dashboards/contract/resource-v2";
 import {
   BASE_LAYOUT_COLUMNS,
@@ -1713,6 +1722,9 @@ function PrivateCanvasSourceChooser({
   messages,
   onPreview,
   conversion = false,
+  previewDisabled = false,
+  onEdit,
+  renderAfter,
 }: {
   readonly source: DataSource;
   readonly catalog: SourceCatalog;
@@ -1721,6 +1733,9 @@ function PrivateCanvasSourceChooser({
   readonly messages: AppMessages;
   readonly onPreview: (source: DataSource) => void;
   readonly conversion?: boolean;
+  readonly previewDisabled?: boolean;
+  readonly onEdit?: () => void;
+  readonly renderAfter?: (source: DataSource | null) => ReactNode;
 }) {
   const copy = messages.customDashboards.editor;
   const [wholeTeam, setWholeTeam] = useState(source.type === "team");
@@ -1749,7 +1764,10 @@ function PrivateCanvasSourceChooser({
           { id: "team", label: copy.wholeTeam },
           { id: "sites", label: copy.sectionSources },
         ]}
-        onChange={(value) => setWholeTeam(value === "team")}
+        onChange={(value) => {
+          onEdit?.();
+          setWholeTeam(value === "team");
+        }}
       />
       {!wholeTeam ? (
         <fieldset className="grid max-h-48 gap-2 overflow-auto">
@@ -1762,13 +1780,14 @@ function PrivateCanvasSourceChooser({
                   selected.length >= DASHBOARD_LIMITS.sitesPerSource &&
                   !selected.includes(site.id)
                 }
-                onCheckedChange={(checked) =>
+                onCheckedChange={(checked) => {
+                  onEdit?.();
                   setSiteIds(
                     checked === true
                       ? [...selected, site.id]
                       : selected.filter((id) => id !== site.id),
-                  )
-                }
+                  );
+                }}
               />
               {site.name}
             </Label>
@@ -1780,12 +1799,287 @@ function PrivateCanvasSourceChooser({
         size="sm"
         variant="outline"
         className="w-fit"
-        disabled={!chosen || (conversion && chosen.type === "site")}
+        disabled={
+          previewDisabled || !chosen || (conversion && chosen.type === "site")
+        }
         onClick={() => chosen && onPreview(chosen)}
       >
         {conversion ? canvasCopy(locale, "reviewSource") : copy.preview}
       </Button>
+      {renderAfter?.(chosen)}
     </div>
+  );
+}
+
+export function ObservedActivityResult({
+  dashboardId,
+  request,
+  requestKey,
+  attempt,
+  locale,
+}: {
+  readonly dashboardId: string;
+  readonly request: PrivateCanvasObservedPreviewRequest;
+  readonly requestKey: string;
+  readonly attempt: number;
+  readonly locale: Locale;
+}) {
+  const preview = useQuery({
+    queryKey: ["private-canvas-observed-preview", requestKey, attempt],
+    queryFn: ({ signal }) =>
+      previewPrivateCanvasObservedActivity(dashboardId, request, signal),
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const copy = (key: Parameters<typeof canvasCopy>[1]) =>
+    canvasCopy(locale, key);
+  if (preview.isPending || preview.isFetching)
+    return (
+      <div role="status">
+        <Spinner className="size-4" />
+      </div>
+    );
+  if (preview.isError || !preview.data) {
+    const error = preview.error;
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        {copy(
+          error instanceof DashboardRequestError &&
+            error.code === "dashboard_observed_preview_out_of_budget"
+            ? "observedBudget"
+            : error instanceof DashboardRequestError &&
+                error.code === "dashboard_observed_preview_incompatible"
+              ? "observedUnsupported"
+              : "observedUnavailable",
+        )}
+      </p>
+    );
+  }
+  const result = preview.data;
+  const { status, capability, timeRange } = result;
+  const session = capability.grain === "session";
+  const format = new Intl.NumberFormat(locale);
+  const copyLabel = copy(
+    session ? "observedSessionCount" : "observedVisitorCount",
+  );
+  const scopeWindow = formatI18nTemplate(copy("observedWindow"), {
+    from: timeRange.from,
+    to: timeRange.to,
+    zone: timeRange.timeZone,
+  });
+  return (
+    <div
+      className="grid gap-2 border-t border-border pt-3 text-sm"
+      role="status"
+    >
+      <p className="break-words text-xs text-muted-foreground">{scopeWindow}</p>
+      {status === "empty" ? (
+        <p>
+          {copy(
+            result.reason === "empty_subject"
+              ? "observedEmptyScope"
+              : session
+                ? "observedEmptySessions"
+                : "observedEmptyVisitors",
+          )}
+        </p>
+      ) : (
+        <>
+          <p>
+            {copyLabel}:{" "}
+            <span className="font-medium tabular-nums">
+              {format.format(
+                "observedSessionCount" in result
+                  ? result.observedSessionCount
+                  : result.observedVisitorCount,
+              )}
+            </span>
+          </p>
+          <table className="w-full border-collapse text-start">
+            <thead>
+              <tr className="border-b border-border text-xs text-muted-foreground">
+                <th scope="col" className="py-1 text-start font-medium">
+                  {copy("observedBand")}
+                </th>
+                <th scope="col" className="py-1 text-end font-medium">
+                  {copyLabel}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries(capability.bands).map(([key, { min, max }]) => {
+                const buckets: Readonly<Record<string, number>> =
+                  result.buckets;
+                const label =
+                  max === null
+                    ? `${format.format(min)}+`
+                    : min === max
+                      ? format.format(min)
+                      : `${format.format(min)}–${format.format(max)}`;
+                return (
+                  <tr key={key} className="border-b border-border">
+                    <th
+                      scope="row"
+                      className="py-1.5 text-start font-normal tabular-nums"
+                    >
+                      {label}
+                    </th>
+                    <td className="py-1.5 text-end tabular-nums">
+                      {format.format(buckets[key]!)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {!session ? (
+            <p className="text-xs text-muted-foreground">
+              {copy("observedZeroVisitors")}
+            </p>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function PrivateCanvasObservedActivity({
+  dashboard,
+  team,
+  userId,
+  catalog,
+  initialSource,
+  selection,
+  ready,
+  locale,
+  messages,
+}: {
+  readonly dashboard: PrivateScopedDashboard;
+  readonly team: CatalogTeam;
+  readonly userId: string;
+  readonly catalog: SourceCatalog;
+  readonly initialSource: DataSource;
+  readonly selection: CanvasCardSelection;
+  readonly ready: boolean;
+  readonly locale: Locale;
+  readonly messages: AppMessages;
+}) {
+  const [capability, setCapability] = useState<
+    PrivateCanvasObservedPreviewRequest["capability"] | null
+  >(null);
+  const [submitted, setSubmitted] = useState<{
+    key: string;
+    attempt: number;
+  } | null>(null);
+  const attempt = useRef(0);
+  const copy = (key: Parameters<typeof canvasCopy>[1]) =>
+    canvasCopy(locale, key);
+  const blocked = privateCanvasObservedSelectionBlocked(
+    selection,
+    dashboard.config.defaults,
+  );
+  const timeRange = selection.timeRange;
+  const [sessionId, visitorId] = PRIVATE_CANVAS_OBSERVED_CAPABILITIES;
+  const grants = catalog.sites
+    .filter(({ teamId }) => teamId === team.id)
+    .map(({ id }) => id);
+  const requestFor = (
+    source: DataSource | null,
+  ): PrivateCanvasObservedPreviewRequest | null => {
+    if (
+      !source ||
+      !capability ||
+      blocked ||
+      !ready ||
+      timeRange?.kind !== "absolute" ||
+      !timeRange.timeZone
+    )
+      return null;
+    return {
+      capability,
+      source,
+      timeRange: { ...timeRange, timeZone: timeRange.timeZone },
+      ...(selection.filterDsl !== undefined
+        ? { filterDsl: selection.filterDsl }
+        : {}),
+      ...(selection.scopePreference !== undefined
+        ? { scopePreference: selection.scopePreference }
+        : {}),
+      ...(selection.comparison ? { comparison: selection.comparison } : {}),
+      ...(selection.reference ? { reference: selection.reference } : {}),
+    };
+  };
+  const keyFor = (request: PrivateCanvasObservedPreviewRequest) =>
+    privateCanvasObservedPreviewIdentity(
+      userId,
+      dashboard.id,
+      dashboard.revision,
+      grants,
+      request,
+    );
+  return (
+    <AdvancedOptions label={copy("observedActivity")}>
+      <div
+        className="grid max-w-md gap-2"
+        data-private-canvas-observed-preview=""
+      >
+        <p className="text-xs text-muted-foreground">
+          {copy("observedEvidence")} {copy("sourcePreviewHint")}
+        </p>
+        <Choice
+          label={copy("observedGrain")}
+          placeholder={copy("observedChoose")}
+          value={capability ?? ""}
+          options={[
+            { id: sessionId, label: copy("observedSessionDistribution") },
+            { id: visitorId, label: copy("observedVisitorDistribution") },
+          ]}
+          onChange={(value) => {
+            setSubmitted(null);
+            if (value === sessionId || value === visitorId)
+              setCapability(value);
+          }}
+        />
+        {blocked ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            {copy("observedUnsupported")}
+          </p>
+        ) : null}
+        <PrivateCanvasSourceChooser
+          source={initialSource}
+          catalog={catalog}
+          team={team}
+          locale={locale}
+          messages={messages}
+          previewDisabled={!capability || blocked || !ready}
+          onEdit={() => setSubmitted(null)}
+          onPreview={(source) => {
+            const request = requestFor(source);
+            if (request)
+              setSubmitted({
+                key: keyFor(request),
+                attempt: ++attempt.current,
+              });
+          }}
+          renderAfter={(source) => {
+            const request = requestFor(source);
+            if (!request || submitted?.key !== keyFor(request)) return null;
+            return (
+              <ObservedActivityResult
+                key={JSON.stringify([submitted.key, submitted.attempt])}
+                dashboardId={dashboard.id}
+                request={request}
+                requestKey={submitted.key}
+                attempt={submitted.attempt}
+                locale={locale}
+              />
+            );
+          }}
+        />
+      </div>
+    </AdvancedOptions>
   );
 }
 
@@ -1987,6 +2281,24 @@ function PrivateScopedCanvasBody({
               }}
             />
           </AdvancedOptions>
+          <PrivateCanvasObservedActivity
+            key={JSON.stringify([
+              candidate.card.id,
+              selection,
+              catalog.sites.map(({ id }) => id).sort(),
+              rangeApplied,
+              queryReady,
+            ])}
+            dashboard={dashboard}
+            team={team}
+            userId={userId}
+            catalog={catalog}
+            initialSource={candidate.query.source}
+            selection={selection}
+            ready={rangeApplied && queryReady}
+            locale={locale}
+            messages={messages}
+          />
           {preview ? (
             <div className="flex flex-wrap items-center gap-2">
               <p role="status" className="text-sm text-muted-foreground">

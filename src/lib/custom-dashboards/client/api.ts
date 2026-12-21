@@ -10,6 +10,7 @@ import {
   canvasSavedCardRequest,
   createCanvasCardBatchStreamDecoder,
   PRIVATE_CANVAS_CONVERSION_VIEW,
+  PRIVATE_CANVAS_OBSERVED_PREVIEW_VIEW,
   PRIVATE_CANVAS_SOURCE_SAVE_VIEW,
 } from "@/lib/custom-dashboards/contract/canvas-http";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
@@ -18,6 +19,7 @@ import {
   isDashboardConfigV2,
   migrateDashboardConfigV1,
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  samePrivateCanvasSource,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type {
   CreateDashboardInput,
@@ -30,6 +32,8 @@ import {
   type CanvasDashboardDetail,
   type createCanvasDashboardInputSchema,
   type DashboardTransportDetail,
+  type PrivateCanvasObservedPreviewRequest,
+  privateCanvasObservedPreviewResponseSchema,
   type privateCanvasSourceSaveRequestSchema,
   privateCanvasSourceSaveResponseSchema,
   type PrivateScopedCanvasDashboardResponse,
@@ -413,6 +417,40 @@ export async function previewPrivateCanvasCardSource(
   if (response?.data?.cardId !== cardId)
     throw new DashboardRequestError(502, "request_failed");
   return response.data;
+}
+
+/** No draft config or credentials are sent. Verify that the response is for
+ * the authorized selection and exact effective report before rendering it. */
+export async function previewPrivateCanvasObservedActivity(
+  dashboardId: string,
+  input: PrivateCanvasObservedPreviewRequest,
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams({
+    configVersion: privateScopedVersion,
+    view: PRIVATE_CANVAS_OBSERVED_PREVIEW_VIEW,
+  });
+  const response = await request<unknown>(
+    `${BASE}/${encodeURIComponent(dashboardId)}?${params}`,
+    {
+      method: "POST",
+      signal,
+      body: JSON.stringify(input),
+    },
+  );
+  const parsed = privateCanvasObservedPreviewResponseSchema.safeParse(response);
+  if (!parsed.success) throw new DashboardRequestError(502, "request_failed");
+  const { source, result } = parsed.data.data;
+  if (
+    !samePrivateCanvasSource(input.source, source) ||
+    result.subjectType !== input.source.type ||
+    result.capability.id !== input.capability ||
+    Date.parse(result.timeRange.from) !== Date.parse(input.timeRange.from) ||
+    Date.parse(result.timeRange.to) !== Date.parse(input.timeRange.to) ||
+    result.timeRange.timeZone !== input.timeRange.timeZone
+  )
+    throw new DashboardRequestError(502, "request_failed");
+  return result;
 }
 
 /** An explicit owner-only source edit. On success the caller re-reads the

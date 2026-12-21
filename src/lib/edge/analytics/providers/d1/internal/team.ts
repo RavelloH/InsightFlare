@@ -21,6 +21,7 @@ import {
   scopedFilterMetadata,
 } from "@/lib/edge/analytics/contract";
 import {
+  matchesPrivateObservedHistogramSubject,
   matchesPrivateScopedExploreSubject,
   matchesScopedApiExploreSubject,
   type SemanticSubjectDomain,
@@ -950,8 +951,49 @@ export function prepareScopedApiObservedHistogram<
   time: SemanticTemporalDomains,
   execution: EventExploreExecution,
 ) {
+  return prepareObservedHistogram(
+    grain,
+    env,
+    subject,
+    context,
+    time,
+    execution,
+    matchesScopedApiExploreSubject(context, subject),
+  );
+}
+
+export function preparePrivateCanvasObservedHistogram<
+  Grain extends ObservedPageEntityGrain,
+>(
+  grain: Grain,
+  env: Env,
+  subject: SemanticSubjectDomain,
+  context: QueryContext,
+  time: SemanticTemporalDomains,
+  execution: EventExploreExecution,
+) {
+  return prepareObservedHistogram(
+    grain,
+    env,
+    subject,
+    context,
+    time,
+    execution,
+    matchesPrivateObservedHistogramSubject(context, subject),
+  );
+}
+
+function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
+  grain: Grain,
+  env: Env,
+  subject: SemanticSubjectDomain,
+  context: QueryContext,
+  time: SemanticTemporalDomains,
+  execution: EventExploreExecution,
+  authorized: boolean,
+) {
   const { teamId } = subject;
-  if (!teamId || !matchesScopedApiExploreSubject(context, subject))
+  if (!teamId || !authorized)
     throw new AnalyticsProviderDomainError({
       kind: "not-found",
       resource: "site",

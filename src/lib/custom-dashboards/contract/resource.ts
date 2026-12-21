@@ -90,6 +90,8 @@ export const DASHBOARD_ERROR_CODES = [
   "invalid_time_zone",
   "dashboard_too_large",
   "dashboard_not_found",
+  "dashboard_observed_preview_incompatible",
+  "dashboard_observed_preview_out_of_budget",
   "dashboard_forbidden",
   "dashboard_revision_conflict",
   "dashboard_source_out_of_scope",

@@ -5,7 +5,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import { makeCanvasQuery } from "@/components/dashboard/custom-dashboards/canvas-editor-model";
 import { CanvasQueryEditor } from "@/components/dashboard/custom-dashboards/canvas-query-editor";
+import { ObservedActivityResult } from "@/components/dashboard/custom-dashboards/dashboard-page";
 import type { SourceCatalog } from "@/components/dashboard/custom-dashboards/source-catalog";
+import { SCOPED_EXPLORE_CAPABILITIES } from "@/lib/api-v1/contract/dto/explore";
 import type { DashboardQueryV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import { getMessages } from "@/lib/i18n/messages";
 
@@ -296,5 +298,112 @@ describe("Canvas query editor", () => {
         expect(removed()).toBe(1);
       },
     );
+  });
+});
+
+describe("private observed activity preview", () => {
+  it("renders exact measured zero bands, but no invented table for empty evidence", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const client = new QueryClient();
+    const timeRange = {
+      kind: "absolute",
+      from: "2026-11-01T05:00:00.000Z",
+      to: "2026-11-01T07:00:00.000Z",
+      timeZone: "America/New_York",
+    } as const;
+    const request = {
+      capability: "visitor.observed_sessions_histogram",
+      source: { type: "team", teamId: "team" },
+      timeRange,
+    } as const;
+    const originalFetch = globalThis.fetch;
+    const copy = messages.customDashboards.canvas.editor;
+    const response = (status: "empty" | "observed") =>
+      Response.json({
+        data: {
+          source: request.source,
+          result: {
+            mode: "execute",
+            subjectType: "team",
+            timeRange: {
+              from: timeRange.from,
+              to: timeRange.to,
+              timeZone: timeRange.timeZone,
+            },
+            capability: SCOPED_EXPLORE_CAPABILITIES[request.capability],
+            ...(status === "empty"
+              ? {
+                  status,
+                  reason: "no_observed_visitors",
+                  observedVisitorCount: 0,
+                  buckets: null,
+                }
+              : {
+                  status,
+                  observedVisitorCount: 2,
+                  buckets: { zero: 1, one: 0, two: 1, threePlus: 0 },
+                }),
+          },
+        },
+      });
+    const render = (attempt: number) =>
+      act(async () => {
+        root.render(
+          <QueryClientProvider client={client}>
+            <ObservedActivityResult
+              dashboardId="board"
+              requestKey="same-authority"
+              request={request}
+              attempt={attempt}
+              locale="en"
+            />
+          </QueryClientProvider>,
+        );
+      });
+    try {
+      globalThis.fetch = vi.fn(async () => response("observed"));
+      await render(1);
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(
+          Array.from(host.querySelectorAll("tbody tr")).map(
+            (row) => row.textContent,
+          ),
+        ).toEqual(["01", "10", "21", "3+0"]);
+      });
+      expect(host.textContent).toContain(copy.observedZeroVisitors);
+      expect(host.textContent).toContain(timeRange.timeZone);
+      expect(host.textContent).toContain(timeRange.from);
+      let finishObsolete!: (value: Response) => void;
+      const obsolete = new Promise<Response>((resolve) => {
+        finishObsolete = resolve;
+      });
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      fetch.mockImplementationOnce(() => obsolete);
+      fetch.mockImplementationOnce(async () => response("empty"));
+      globalThis.fetch = fetch;
+      await render(2);
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      const oldSignal = fetch.mock.calls[0]?.[1]?.signal;
+      await render(3);
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(host.textContent).toContain(copy.observedEmptyVisitors);
+      });
+      expect(oldSignal?.aborted).toBe(true);
+      await act(async () => {
+        finishObsolete(response("observed"));
+        await obsolete;
+      });
+      expect(host.textContent).toContain(copy.observedEmptyVisitors);
+      expect(host.querySelector("table")).toBeNull();
+    } finally {
+      globalThis.fetch = originalFetch;
+      await act(async () => root.unmount());
+      client.clear();
+      host.remove();
+    }
   });
 });

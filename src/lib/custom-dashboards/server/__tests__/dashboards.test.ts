@@ -7,6 +7,7 @@ import { dispatchApiV1CoreRoute } from "@/lib/api-v1/application/core-dispatcher
 import {
   getPrivateScopedCanvasDashboard,
   previewPrivateCanvasCardSource,
+  previewPrivateCanvasObservedActivity,
   readPrivateScopedCanvasCard,
   readPrivateScopedCanvasCardBatch,
   savePrivateCanvasCardSource,
@@ -213,6 +214,346 @@ const factStatement =
   /\b(?:visits|events|visit_hourly_rollups|event_hourly_rollups)\b/i;
 
 describe("dashboard resource API", () => {
+  it("previews observed Session and Visitor histograms only for a live private Canvas owner without saving", async () => {
+    const { database, env } = fixture();
+    const id = "4317dcb9-6ab3-461a-a582-1a176a5b0db1";
+    const limitedId = "4317dcb9-6ab3-461a-a582-1a176a5b0db2";
+    const team = { type: "team", teamId: "team-a" } as const;
+    insertReadOnlyScopedDashboard(database, id, "owner", "team-a", team);
+    insertReadOnlyScopedDashboard(
+      database,
+      limitedId,
+      "limited",
+      "team-a",
+      team,
+    );
+    database.exec("INSERT INTO site_identities(site_id) SELECT id FROM sites");
+    const record = () =>
+      database
+        .prepare(
+          "SELECT config_json, config_version, revision FROM dashboards WHERE id=?",
+        )
+        .get(id);
+    const original = record();
+    const from = Date.parse("2026-12-15T05:00:00.000Z");
+    const to = from + 3_600_000;
+    const timeRange = {
+      kind: "absolute",
+      from: new Date(from).toISOString(),
+      to: new Date(to).toISOString(),
+      timeZone: "America/New_York",
+    } as const;
+    const seed = database.prepare(`INSERT INTO visits(
+      site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname
+    ) SELECT site_pk,site_id,?1,?2,?3,'/',?4,?4,'complete','fixture.test'
+      FROM site_identities WHERE site_id=?5`);
+    for (const [site, id, session, visitor, at] of [
+      [
+        "site-a1",
+        "first",
+        "protected-local-session",
+        "protected-local-visitor",
+        from,
+      ],
+      [
+        "site-a1",
+        "second",
+        "protected-local-session",
+        "protected-local-visitor",
+        from + 1,
+      ],
+      [
+        "site-a1",
+        "only-visitor",
+        " \t\u00a0",
+        "protected-blank-session-visitor",
+        from,
+      ],
+      [
+        "site-a2",
+        "third",
+        "protected-local-session",
+        "protected-local-visitor",
+        from,
+      ],
+      [
+        "site-a2",
+        "exclusive",
+        "protected-local-session",
+        "protected-local-visitor",
+        to,
+      ],
+      [
+        "site-b1",
+        "foreign",
+        "protected-foreign-session",
+        "protected-foreign-visitor",
+        from,
+      ],
+    ] as const)
+      seed.run(id, session, visitor, at, site);
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const traced = {
+      ...env,
+      DB: createSqliteD1Database(database, trace),
+    } as Env;
+    const action = "?configVersion=3&view=entity-observation-preview";
+    const sessionHist = {
+      source: team,
+      capability: "session.observed_views_histogram",
+      timeRange,
+    } as const;
+    const visitorHist = {
+      ...sessionHist,
+      capability: "visitor.observed_sessions_histogram",
+    } as const;
+    const run = (
+      body: unknown,
+      userId = "owner",
+      dashboardId = id,
+      query = action,
+    ) => call(traced, userId, "POST", { id: dashboardId, query, body });
+    const count = () =>
+      trace.preparedSql.filter((sql) => factStatement.test(sql)).length;
+
+    const left = await run(sessionHist);
+    expect(left.status).toBe(200);
+    expect(left.json.data).toMatchObject({
+      source: team,
+      result: {
+        status: "observed",
+        observedSessionCount: 2,
+        buckets: { one: 1, two: 1, threeToFive: 0, sixPlus: 0 },
+        capability: {
+          grain: "session",
+          evidence: "report-only",
+          provenance: "raw",
+          outsideReport: "unknown",
+        },
+        timeRange: {
+          from: timeRange.from,
+          to: timeRange.to,
+          timeZone: timeRange.timeZone,
+        },
+      },
+    });
+    const chosenSites = {
+      type: "sites",
+      siteIds: ["site-a2", "site-a1"],
+    } as const;
+    const right = await run({ ...visitorHist, source: chosenSites });
+    expect(right.status).toBe(200);
+    expect(right.json.data).toMatchObject({
+      source: { type: "sites", siteIds: ["site-a1", "site-a2"] },
+      result: {
+        status: "observed",
+        observedVisitorCount: 3,
+        buckets: { zero: 1, one: 2, two: 0, threePlus: 0 },
+        capability: {
+          grain: "visitor",
+          evidence: "report-only",
+          provenance: "raw",
+          outsideReport: "unknown",
+        },
+      },
+    });
+    expect(JSON.stringify(right.json.data)).not.toMatch(
+      /protected-|candidate_pages|session_id|visitor_id/,
+    );
+    expect(count()).toBe(2);
+    expect(
+      (
+        await run({
+          ...visitorHist,
+          timeRange: {
+            ...timeRange,
+            from: new Date(to + 1).toISOString(),
+            to: new Date(to + 1000).toISOString(),
+          },
+        })
+      ).json.data.result,
+    ).toMatchObject({
+      status: "empty",
+      reason: "no_observed_visitors",
+      observedVisitorCount: 0,
+      buckets: null,
+    });
+    expect(
+      (await run(visitorHist, "limited", limitedId)).json.data.result,
+    ).toMatchObject({
+      status: "observed",
+      observedVisitorCount: 2,
+      buckets: { zero: 1, one: 1, two: 0, threePlus: 0 },
+    });
+    expect(
+      (
+        await run({
+          ...sessionHist,
+          source: { type: "site", siteId: "site-a1" },
+        })
+      ).json.data.result,
+    ).toMatchObject({
+      status: "observed",
+      observedSessionCount: 1,
+      buckets: { one: 0, two: 1, threeToFive: 0, sixPlus: 0 },
+    });
+    expect(record()).toEqual(original);
+
+    const admitted = count();
+    for (const user of ["admin", "member", "outsider"])
+      expect((await run(sessionHist, user)).status).toBe(404);
+    expect(
+      (
+        await run({
+          ...sessionHist,
+          source: { type: "sites", siteIds: ["site-a1", "site-b1"] },
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await run(
+          { ...sessionHist, source: { type: "site", siteId: "site-a2" } },
+          "limited",
+          limitedId,
+        )
+      ).status,
+    ).toBe(404);
+    const revocable = {
+      ...visitorHist,
+      source: { type: "site", siteId: "site-a1" },
+    };
+    database
+      .prepare(
+        "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='limited'",
+      )
+      .run(JSON.stringify(["site-a2"]));
+    expect((await run(revocable, "limited", limitedId)).status).toBe(404);
+    for (const change of [
+      { filterDsl: 'page.path eq "/"' },
+      { scopePreference: "visitor" },
+      { comparison: "previous" },
+      { reference: { mode: "previous" } },
+    ]) {
+      const blocked = await run({ ...sessionHist, ...change });
+      expect(blocked.status).toBe(422);
+      expect(blocked.json.error.code).toBe(
+        "dashboard_observed_preview_incompatible",
+      );
+    }
+    for (const change of [
+      { factBrush: { kind: "site" } },
+      { capability: "visit.sessions" },
+      { interval: "day" },
+    ])
+      expect((await run({ ...sessionHist, ...change })).status).toBe(400);
+    expect(
+      (await run(sessionHist, "owner", id, action + "&cardId=read-only-card"))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await run(
+          sessionHist,
+          "owner",
+          id,
+          "?configVersion=2&view=entity-observation-preview",
+        )
+      ).status,
+    ).toBe(422);
+    const overBudget = await run({
+      ...sessionHist,
+      timeRange: {
+        ...timeRange,
+        from: new Date(from - 91 * 86_400_000).toISOString(),
+      },
+    });
+    expect(overBudget.status).toBe(422);
+    expect(overBudget.json.error.code).toBe(
+      "dashboard_observed_preview_out_of_budget",
+    );
+    expect(count()).toBe(admitted);
+    expect(record()).toEqual(original);
+
+    const saved = persistedScopedConfig(team, ["read-only-card"]);
+    database.prepare("UPDATE dashboards SET config_json=? WHERE id=?").run(
+      JSON.stringify({
+        ...saved,
+        defaults: { ...saved.defaults, filterDsl: 'page.path eq "/"' },
+      }),
+      id,
+    );
+    for (const input of [
+      sessionHist,
+      { ...sessionHist, filterDsl: "", scopePreference: "auto" },
+    ]) {
+      const blockedDefault = await run(input);
+      expect(blockedDefault.status).toBe(422);
+      expect(blockedDefault.json.error.code).toBe(
+        "dashboard_observed_preview_incompatible",
+      );
+    }
+    expect(count()).toBe(admitted);
+  });
+
+  it("does not accept an observed preview response from another source or window", async () => {
+    const { database, env } = fixture();
+    const id = "4317dcb9-6ab3-461a-a582-1a176a5b0db3";
+    insertReadOnlyScopedDashboard(database, id, "owner", "team-a", {
+      type: "team",
+      teamId: "team-a",
+    });
+    const timeRange = {
+      kind: "absolute",
+      from: "2026-12-15T05:00:00.000Z",
+      to: "2026-12-15T06:00:00.000Z",
+      timeZone: "UTC",
+    } as const;
+    const input = {
+      source: { type: "site", siteId: "site-a1" },
+      capability: "session.observed_views_histogram",
+      timeRange,
+    } as const;
+    const originalFetch = globalThis.fetch;
+    const route = (url: string, init: RequestInit | undefined) =>
+      handleDashboards(
+        new Request(new URL(url, "https://app.test"), init),
+        env,
+        { session: session("owner"), dashboardId: id },
+      );
+    try {
+      globalThis.fetch = vi.fn(async (url, init) => route(String(url), init));
+      expect(
+        await previewPrivateCanvasObservedActivity(id, input),
+      ).toMatchObject({
+        status: "empty",
+        reason: "no_observed_sessions",
+      });
+      const mutate = (change: "window" | "source") =>
+        vi.fn(async (url, init) => {
+          const actual = await route(String(url), init);
+          const body = (await actual.json()) as {
+            data: { source: DataSource; result: { timeRange: { to: string } } };
+          };
+          if (change === "window")
+            body.data.result.timeRange.to = "2026-12-15T07:00:00.000Z";
+          else body.data.source = { type: "site", siteId: "site-a2" };
+          return Response.json(body);
+        });
+      for (const change of ["source", "window"] as const) {
+        globalThis.fetch = mutate(change);
+        await expect(
+          previewPrivateCanvasObservedActivity(id, input),
+        ).rejects.toMatchObject({
+          status: 502,
+          code: "request_failed",
+        });
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("reads a persisted private team card with its exact current scope and leaves old clients read-only", async () => {
     const { database, env } = fixture();
     const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };

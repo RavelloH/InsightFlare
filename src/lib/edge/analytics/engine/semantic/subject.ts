@@ -90,6 +90,22 @@ export function matchesPrivateScopedExploreSubject(
   );
 }
 
+/** Private observed activity accepts its own verified owner subject, including
+ * one explicit site. It never widens the older scoped Canvas Explore rule. */
+export function matchesPrivateObservedHistogramSubject(
+  context: QueryContext,
+  snapshot: SemanticSubjectDomain,
+): boolean {
+  const { subject, policy } = context;
+  return (
+    subject.kind === "team" &&
+    policy.audience === "private-dashboard" &&
+    hasBoundedExplorePolicy(policy) &&
+    !policy.cursorPagination &&
+    matchesVerifiedTeamSnapshot(subject, snapshot)
+  );
+}
+
 /** A separate bounded transport policy, not a route to private queries. */
 export function matchesScopedApiExploreSubject(
   context: QueryContext,
@@ -99,12 +115,18 @@ export function matchesScopedApiExploreSubject(
   return (
     subject.kind === "team" &&
     policy.audience === "api-v1" &&
+    hasBoundedExplorePolicy(policy) &&
+    matchesVerifiedTeamSnapshot(subject, snapshot)
+  );
+}
+
+function hasBoundedExplorePolicy(policy: QueryPolicy): boolean {
+  return (
     policy.allowedOperations.size === 1 &&
     policy.allowedOperations.has("explore") &&
     policy.allowedFilters.size === 0 &&
     policy.allowedDetails.size === 0 &&
-    policy.allowedDimensions.size === 0 &&
-    matchesVerifiedTeamSnapshot(subject, snapshot)
+    policy.allowedDimensions.size === 0
   );
 }
 

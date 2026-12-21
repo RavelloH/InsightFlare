@@ -2,7 +2,10 @@ export {
   prepareScopedApiEventCount,
   prepareScopedApiEventSiteRanking,
 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
-export { prepareScopedApiObservedHistogram } from "@/lib/edge/analytics/providers/d1/internal/team";
+export {
+  preparePrivateCanvasObservedHistogram,
+  prepareScopedApiObservedHistogram,
+} from "@/lib/edge/analytics/providers/d1/internal/team";
 export {
   inspectRawVisitScalar,
   prepareScopedApiVisitHourly,

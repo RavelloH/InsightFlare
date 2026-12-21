@@ -140,6 +140,9 @@ export function parseCanvasCardBatchIds(
     : null;
 }
 
+export const PRIVATE_CANVAS_OBSERVED_PREVIEW_VIEW =
+  "entity-observation-preview";
+
 export interface CanvasCardSelection {
   readonly timeRange?: AnalyticsTimeRangeInputDto;
   readonly interval?: DashboardInterval;
