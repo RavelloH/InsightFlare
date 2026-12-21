@@ -111,8 +111,8 @@ document.querySelector("#play").onclick=()=>document.querySelector("#player").pl
 async function attachFixture() {
   const events: CollectEventV1[] = [];
   const failures: string[] = [];
-  const server = createServer(async (req, res) => {
-    try {
+  const server = createServer((req, res) => {
+    const handleRequest = async () => {
       const url = new URL(req.url ?? "/", "http://fixture.test");
       if (url.pathname === "/submit") {
         assert.equal(req.method, "POST");
@@ -162,10 +162,13 @@ async function attachFixture() {
       } else if (url.pathname === "/fixture-page") {
         res.writeHead(200, { "content-type": "text/html" }).end(pageHtml);
       } else res.writeHead(404).end();
-    } catch (error) {
+    };
+    void handleRequest().catch((error: unknown) => {
       failures.push(String(error));
-      res.writeHead(500).end();
-    }
+      if (res.destroyed || res.writableEnded) return;
+      if (res.headersSent) res.destroy();
+      else res.writeHead(500).end();
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address() as AddressInfo;
