@@ -1596,6 +1596,252 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     }
   });
 
+  test("DAG A4 private V2 native metric-list owner draft", async ({
+    baseURL,
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    if (
+      !baseURL ||
+      !["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseURL).hostname)
+    )
+      throw new Error("This Canvas preview fixture needs a local Worker.");
+
+    const slug = "dag-a4-native-draft";
+    const username = slug + "-owner";
+    const password = slug + "-local-password";
+    const cardId = "a4-metric-list";
+    await signIn(page, "admin", context.adminPassword);
+    const owner = await apiRequest<User & { team: Team }>(
+      page,
+      "POST",
+      "/api/private/admin/users",
+      {
+        username,
+        email: username + "@example.test",
+        name: "A4 owner preview",
+        password,
+        systemRole: "user",
+        teamName: "A4 metric preview",
+        teamSlug: slug,
+      },
+    );
+    expect(owner.status, JSON.stringify(owner.payload)).toBe(200);
+    const { team } = owner.payload.data!;
+    async function makeSite(label: "A" | "B") {
+      const result = await apiRequest<{ id: string }>(
+        page,
+        "POST",
+        "/api/private/admin/sites",
+        {
+          teamId: team.id,
+          name: "A4 draft " + label,
+          domain: slug + "-" + label.toLowerCase() + ".example.test",
+          publicEnabled: false,
+        },
+      );
+      expect(result.status, JSON.stringify(result.payload)).toBe(200);
+      return result.payload.data!.id;
+    }
+    const a = await makeSite("A");
+    const b = await makeSite("B");
+    const clock = await context.e2eControlRequest<{ nowMs: number }>(
+      page,
+      "GET",
+      "clock",
+    );
+    expect(clock.status).toBe(200);
+    const present = clock.payload.data!.nowMs;
+    const at = present - 60_000;
+    const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
+      sql: [
+        "INSERT OR IGNORE INTO site_identities(site_id) VALUES (" +
+          sqlText(a) +
+          "),(" +
+          sqlText(b) +
+          ");",
+        ...(
+          [
+            ["a1", a, at],
+            ["a2", a, at + 1],
+            ["a3", a, at + 2],
+            ["b1", b, at],
+            ["b-outside", b, present + 12 * 60 * 60_000],
+          ] as const
+        ).map(
+          ([suffix, siteId, timestamp]) =>
+            "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) " +
+            "SELECT site_pk,site_id," +
+            [
+              sqlText(slug + "-" + suffix),
+              sqlText(slug + "-" + suffix),
+              sqlText(slug + "-" + suffix),
+              "'/'",
+              timestamp,
+              timestamp,
+              "'complete'",
+              "'fixture.test'",
+            ].join(",") +
+            " FROM site_identities WHERE site_id=" +
+            sqlText(siteId) +
+            ";",
+        ),
+      ].join("\n"),
+    });
+    expect(seed.status, JSON.stringify(seed.payload)).toBe(200);
+
+    const visit = (id: string, siteId: string) => ({
+      kind: "explore",
+      id,
+      source: { type: "site", siteId },
+      context: { filterMode: "inherit" },
+      definition: {
+        source: "visit",
+        measures: [{ id: "Views", operation: "metric", metric: "views" }],
+      },
+    });
+    const config = {
+      version: 2,
+      defaults: { range: { preset: "7d" }, comparison: { mode: "off" } },
+      layout: { baseColumns: 6, items: [{ cardId, size: "fat" }] },
+      cards: [
+        {
+          id: cardId,
+          title: "A4 Draft Visits",
+          queries: [visit("First", a), visit("Second", b)],
+          transforms: [
+            {
+              kind: "project",
+              id: "Left",
+              inputs: ["First"],
+              params: {
+                fields: [{ fieldId: "Views", as: "SiteA", label: "Site A" }],
+              },
+            },
+            {
+              kind: "align",
+              id: "Both",
+              inputs: ["Left", "Second"],
+              params: {
+                mode: "inner",
+                matchAbsent: "never",
+                broadcast: "right",
+                keys: [],
+                rightFields: [{ fieldId: "Views", as: "SiteB" }],
+              },
+            },
+          ],
+          visualization: {
+            mode: "preset",
+            presetId: "metric-list",
+            presetVersion: 1,
+            bindings: {
+              values: [
+                { datasetId: "Both", fieldId: "SiteA" },
+                { datasetId: "Both", fieldId: "SiteB" },
+              ],
+            },
+          },
+        },
+      ],
+    };
+    await signIn(page, username, password);
+    const created = await apiRequest<{
+      dashboard: { id: string; revision: number; config: unknown };
+    }>(page, "POST", "/api/private/dashboards", {
+      teamId: team.id,
+      name: "A4 native draft preview",
+      visibility: "private",
+      config,
+    });
+    expect(created.status, JSON.stringify(created.payload)).toBe(201);
+    const dashboardId = created.payload.dashboard!.id;
+    const detailPath = "/api/private/dashboards/" + dashboardId;
+    const detail = () =>
+      apiRequest<{ dashboard: unknown }>(
+        page,
+        "GET",
+        detailPath + "?configVersion=2",
+      );
+    const before = await detail();
+    expect(before.status).toBe(200);
+    expect(before.payload.dashboard).toMatchObject({ revision: 1, config });
+    const changes: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === detailPath && request.method() === "PATCH")
+        changes.push(request.method());
+    });
+    await page.goto(
+      "/en/app/" +
+        team.slug +
+        "/dashboards/" +
+        encodeURIComponent(dashboardId) +
+        "?range=7d&comparison=off",
+      {
+        waitUntil: "domcontentloaded",
+      },
+    );
+    const card = page.locator('[data-card-id="' + cardId + '"]');
+    await expect(card.locator("[data-canvas-scalar-display]")).toHaveText([
+      "3",
+      "1",
+    ]);
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const pending = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        response.request().method() === "POST" &&
+        url.pathname === detailPath &&
+        url.searchParams.get("view") === "data" &&
+        url.searchParams.get("cardId") === cardId
+      );
+    });
+    await card
+      .locator('section[data-slot="card"]')
+      .dblclick({ timeout: 10_000 });
+    const preview = await pending;
+    expect(preview.status()).toBe(200);
+    expect(preview.request().postDataJSON()).toMatchObject({ config });
+    const payload = await preview.json();
+    expect(payload.data).toMatchObject({
+      status: "ok",
+      queriesExecuted: 2,
+      queries: [
+        { queryId: "First", status: "ok" },
+        { queryId: "Second", status: "ok" },
+      ],
+      datasets: [
+        { id: "First" },
+        { id: "Second" },
+        { id: "Left" },
+        {
+          id: "Both",
+          rows: [
+            {
+              key: [],
+              values: {
+                SiteA: { kind: "value", value: 3 },
+                SiteB: { kind: "value", value: 1 },
+              },
+            },
+          ],
+        },
+      ],
+      referenceDatasets: [],
+      transformIssues: [],
+    });
+    const editor = page.getByRole("dialog", { name: "Edit card", exact: true });
+    const rendered = editor.locator(
+      "[data-card-editor-preview] [data-canvas-scalar-display]",
+    );
+    await expect(rendered).toHaveText(["3", "1"]);
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeHidden();
+    expect(changes).toEqual([]);
+    expect(await detail()).toEqual(before);
+  });
+
   test("DAG A2 private Canvas observed activity: owner preview without saving", async ({
     baseURL,
     page,
