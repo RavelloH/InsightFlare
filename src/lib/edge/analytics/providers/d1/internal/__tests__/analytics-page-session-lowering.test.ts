@@ -51,7 +51,10 @@ import {
   type NativePrimitiveFieldId,
 } from "@/lib/edge/analytics/providers/d1/internal/analytics-primitive-predicate-lowering";
 import { AnalyticsLogicalToDbLowerer } from "@/lib/edge/analytics/providers/d1/internal/analytics-relational-lowering";
-import { readObservedSessionFacts } from "@/lib/edge/analytics/providers/d1/internal/team";
+import {
+  readObservedSessionFacts,
+  readObservedVisitorFacts,
+} from "@/lib/edge/analytics/providers/d1/internal/team";
 import type { Env } from "@/lib/edge/types";
 import {
   evaluateFilterDocument,
@@ -5018,7 +5021,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
   });
 });
 
-describe("bounded observed Session facts in the real D1 IR", () => {
+describe("bounded observed Site-local entity facts in the real D1 IR", () => {
   const from = Date.parse("2026-11-01T05:00:00Z") as EpochMs;
   const to = (from + 26 * 3_600_000) as EpochMs;
   const report = { startMs: from, endExclusiveMs: to };
@@ -5063,6 +5066,10 @@ describe("bounded observed Session facts in the real D1 IR", () => {
       read(siteIds: readonly string[]) {
         const { context, subject } = scope(siteIds);
         return readObservedSessionFacts(env, context, subject, time);
+      },
+      readVisitors(siteIds: readonly string[]) {
+        const { context, subject } = scope(siteIds);
+        return readObservedVisitorFacts(env, context, subject, time);
       },
     };
   }
@@ -5256,6 +5263,186 @@ describe("bounded observed Session facts in the real D1 IR", () => {
       expect(factSql(f.trace)).toHaveLength(2);
       const queryIndex = f.trace.preparedSql.indexOf(factSql(f.trace).at(-1)!);
       expect(f.trace.bindings[queryIndex]).toContain(2); // remaining one + overflow sentinel
+    } finally {
+      db.close();
+    }
+  });
+
+  it("counts exact observed Visitor views and nonblank Session membership on the same Pages, without mixing sites", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 99);
+      for (let site = 1; site <= 99; site++) {
+        f.insert.run(
+          site,
+          "s" + site,
+          "start-" + site,
+          "shared-session",
+          from,
+          from,
+        );
+        f.insert.run(
+          site,
+          "s" + site,
+          "same-session-" + site,
+          "shared-session",
+          from + 3_600_000,
+          from + 3_600_000,
+        );
+        f.insert.run(
+          site,
+          "s" + site,
+          "next-day-" + site,
+          "later-session",
+          from + 25 * 3_600_000,
+          from + 25 * 3_600_000,
+        );
+      }
+      f.insert.run(1, "s1", "blank-session", " \t\u00a0", from, from);
+      f.insert.run(1, "s1", "actual-spaced-id", " shared-session ", from, from);
+      f.insert.run(
+        1,
+        "s1",
+        "other-visitor-same-session",
+        "shared-session",
+        from,
+        from,
+      );
+      f.insert.run(1, "s1", "other-visitor-blank-session", "", from, from);
+      f.insert.run(1, "s1", "without-any-session", "", from, from);
+      f.insert.run(1, "s1", "missing-visitor", "should-not-count", from, from);
+      f.insert.run(
+        1,
+        "s1",
+        "left-of-report",
+        "previous-session",
+        from - 1,
+        from + 500,
+      );
+      f.insert.run(1, "s1", "right-of-report", "excluded-session", to, to);
+      f.insert.run(
+        9999,
+        "foreign-site",
+        "foreign-visitor",
+        "foreign-session",
+        from,
+        from,
+      );
+      db.prepare(
+        "UPDATE visits SET visitor_id='other' WHERE visit_id IN ('other-visitor-same-session','other-visitor-blank-session')",
+      ).run();
+      db.prepare(
+        "UPDATE visits SET visitor_id='none' WHERE visit_id='without-any-session'",
+      ).run();
+      db.prepare(
+        "UPDATE visits SET visitor_id=? WHERE visit_id='missing-visitor'",
+      ).run("\t \u00a0");
+
+      for (const count of [1, 2, 50, 99]) {
+        f.trace.preparedSql.length = 0;
+        f.trace.bindings.length = 0;
+        const result = await f.readVisitors(f.ids.slice(0, count));
+        expect(result).toMatchObject({
+          grain: "visitor",
+          source: "raw",
+          report,
+          evidence: "report-only",
+          outsideReport: "unknown",
+        });
+        const expected = Array.from({ length: count }, (_, index) => ({
+          identity: [index + 1, "same-visitor"],
+          viewsInReport: index === 0 ? 5 : 3,
+          distinctSessionsInReport: index === 0 ? 3 : 2,
+        }));
+        expect(result.facts).toHaveLength(count + 2);
+        expect(result.facts).toEqual(
+          expect.arrayContaining([
+            ...expected,
+            {
+              identity: [1, "other"],
+              viewsInReport: 2,
+              distinctSessionsInReport: 1,
+            },
+            {
+              identity: [1, "none"],
+              viewsInReport: 1,
+              distinctSessionsInReport: 0,
+            },
+          ]),
+        );
+        const statements = factSql(f.trace);
+        expect(statements).toHaveLength(count === 99 ? 2 : 1);
+        for (const sql of statements) {
+          const bindings = f.trace.bindings[f.trace.preparedSql.indexOf(sql)];
+          expect(bindings!.length).toBeLessThanOrEqual(D1_MAX_BOUND_PARAMETERS);
+          expect(Buffer.byteLength(sql, "utf8")).toBeLessThanOrEqual(
+            D1_MAX_SQL_UTF8_BYTES,
+          );
+          expect(
+            explainQueryPlan(db, { sql, bindings }).some(
+              (detail) =>
+                detail.includes("idx_visits_site_pk_started_at") &&
+                detail.includes("site_pk=? AND started_at>? AND started_at<?"),
+            ),
+          ).toBe(true);
+        }
+      }
+      // A stale authorized snapshot does not degrade to a narrowed partial result.
+      db.prepare("UPDATE sites SET team_id='foreign' WHERE id='s2'").run();
+      f.trace.preparedSql.length = 0;
+      await expect(f.readVisitors(["s1", "s2"])).rejects.toMatchObject({
+        domainError: { kind: "not-found", resource: "site" },
+      });
+      expect(factSql(f.trace)).toHaveLength(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("keeps Visitor DISTINCT within the existing statement and cumulative Page budgets", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 2281);
+      await expect(f.readVisitors(f.ids)).rejects.toMatchObject({
+        domainError: { kind: "query-cost-exceeded" },
+      });
+      expect(factSql(f.trace)).toHaveLength(0);
+      expect((await f.readVisitors(f.ids.slice(0, 2280))).facts).toEqual([]);
+      expect(factSql(f.trace)).toHaveLength(24);
+      expect(
+        Math.max(...f.trace.bindings.map((bindings) => bindings.length)),
+      ).toBe(D1_MAX_BOUND_PARAMETERS);
+      f.trace.preparedSql.length = 0;
+      f.trace.bindings.length = 0;
+      db.prepare(
+        `
+        WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<19999)
+        INSERT INTO visits(
+          site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname
+        ) SELECT 1,'s1','dense-'||n,'valid-session','','/',?1,?1,'complete','fixture.example.test'
+        FROM ids
+      `,
+      ).run(from);
+      f.insert.run(99, "s99", "at-cap", "valid-session", from, from);
+      expect((await f.readVisitors(f.ids.slice(0, 99))).facts).toEqual([
+        {
+          identity: [99, "same-visitor"],
+          viewsInReport: 1,
+          distinctSessionsInReport: 1,
+        },
+      ]);
+      expect(factSql(f.trace)).toHaveLength(2);
+      f.trace.preparedSql.length = 0;
+      f.trace.bindings.length = 0;
+      f.insert.run(99, "s99", "over-cap", "valid-session", from, from);
+      await expect(f.readVisitors(f.ids.slice(0, 99))).rejects.toMatchObject({
+        domainError: { kind: "query-cost-exceeded" },
+      });
+      const statements = factSql(f.trace);
+      expect(statements).toHaveLength(2);
+      expect(
+        f.trace.bindings[f.trace.preparedSql.indexOf(statements[1]!)],
+      ).toContain(2);
     } finally {
       db.close();
     }

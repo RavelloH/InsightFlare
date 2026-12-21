@@ -37,10 +37,12 @@ import { sitePksFromSiteIdsSql } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 
 import {
-  compileObservedSessionShard,
-  isObservedSessionTime,
-  OBSERVED_SESSION_MAX_CANDIDATE_PAGES,
+  compileObservedPageEntityShard,
+  isObservedPageEntityTime,
+  OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
+  type ObservedPageEntityCandidateRow,
 } from "./analytics-page-session-lowering";
+import type { ObservedPageEntityGrain } from "./analytics-relational-storage";
 import type {
   DimensionRow,
   Interval,
@@ -749,23 +751,79 @@ export async function listTeamSites(
   recordD1RowsRead(diagnostics, result);
   return result.results;
 }
-interface ObservedSessionFact {
-  /** Internal grouping identity. Never a UI/API/MCP payload. */
-  readonly identity: readonly [sitePk: number, sessionId: string];
-  readonly viewsInReport: number;
-}
+/** Internal grouping identity. Never a UI/API/MCP payload. */
+type ObservedCompoundKey = readonly [
+  canonicalSitePk: number,
+  localEntityId: string,
+];
 
-/** First closed Session grain. Receives the already-authorized private team
- * request and its immutable selection; refreshes the live tenant directory.
- * Session completeness, timestamps outside the report, and Event-only
- * membership are deliberately not inferred from these raw Page observations.
- * No public or dashboard operation registers this internal relation yet. */
-export async function readObservedSessionFacts(
+/** Window-observed Page membership. Neither whole Session completeness nor
+ * Event-only membership is inferred. No product operation registers this. */
+export function readObservedSessionFacts(
   env: Env,
   context: QueryContext,
   subject: SemanticSubjectDomain,
   time: SemanticTemporalDomains,
   execution?: EventExploreExecution,
+) {
+  return readObservedPageEntityFacts(
+    "session",
+    env,
+    context,
+    subject,
+    time,
+    execution,
+    (identity, row) => ({ identity, viewsInReport: row.candidate_pages }),
+  );
+}
+
+/** Visitor membership comes only from Pages in the report and is site-local.
+ * A Session is counted once for a Visitor if an observed Page has both keys;
+ * this is not authoritative session ownership or additive across Visitors. */
+export function readObservedVisitorFacts(
+  env: Env,
+  context: QueryContext,
+  subject: SemanticSubjectDomain,
+  time: SemanticTemporalDomains,
+  execution?: EventExploreExecution,
+) {
+  return readObservedPageEntityFacts(
+    "visitor",
+    env,
+    context,
+    subject,
+    time,
+    execution,
+    (identity, row) => {
+      if (row.distinct_sessions === undefined)
+        throw new AnalyticsProviderDomainError({
+          kind: "internal",
+          operation: "explore",
+        });
+      return {
+        identity,
+        viewsInReport: row.candidate_pages,
+        distinctSessionsInReport: row.distinct_sessions,
+      };
+    },
+  );
+}
+
+/** One materialization, budget and live-authority path for the closed facts. */
+async function readObservedPageEntityFacts<
+  Grain extends ObservedPageEntityGrain,
+  Fact,
+>(
+  grain: Grain,
+  env: Env,
+  context: QueryContext,
+  subject: SemanticSubjectDomain,
+  time: SemanticTemporalDomains,
+  execution: EventExploreExecution | undefined,
+  materialize: (
+    identity: ObservedCompoundKey,
+    row: ObservedPageEntityCandidateRow,
+  ) => Fact,
 ) {
   const { teamId } = subject;
   if (
@@ -777,10 +835,10 @@ export async function readObservedSessionFacts(
       kind: "not-found",
       resource: "site",
     });
-  if (!isObservedSessionTime(time))
+  if (!isObservedPageEntityTime(time))
     throw new AnalyticsProviderDomainError({
       kind: "invalid-input",
-      issues: [{ path: "time", code: "session_facts_report_equals_evidence" }],
+      issues: [{ path: "time", code: `${grain}_facts_report_equals_evidence` }],
     });
   if (
     time.candidate.endExclusiveMs - time.candidate.startMs >
@@ -809,9 +867,9 @@ export async function readObservedSessionFacts(
     siteIds: Object.freeze([...subject.siteIds]),
   };
   const frozenTime = createSemanticTemporalDomains(time);
-  // One binding for live tenant ownership and one for raw candidate LIMIT
-  // in addition to the two half-open bounds.
-  const chunks = siteIdChunks(snapshot.siteIds, 2);
+  // Two half-open bounds, plus tenant, LIMIT and (only for Visitors) the
+  // distinct-Session nonblank test. A site is never split across shards.
+  const chunks = siteIdChunks(snapshot.siteIds, grain === "session" ? 2 : 3);
   createTeamExploreFactStatementBudget().reserve(chunks.length);
   const allowed = new Set(
     (await listTeamSites(env, teamId)).map((site) => site.id),
@@ -823,12 +881,13 @@ export async function readObservedSessionFacts(
       resource: "site",
     });
 
-  let remainingPages = OBSERVED_SESSION_MAX_CANDIDATE_PAGES;
-  const facts: ObservedSessionFact[] = [];
+  let remainingPages = OBSERVED_PAGE_ENTITY_MAX_CANDIDATES;
+  const facts: Fact[] = [];
   const db = createD1DatabaseClient(env.DB);
   for (const chunk of chunks) {
     guard();
-    const query = compileObservedSessionShard(
+    const query = compileObservedPageEntityShard(
+      grain,
       snapshot,
       frozenTime,
       // These chunks are a partition of the verified branded identities.
@@ -840,16 +899,12 @@ export async function readObservedSessionFacts(
     for (const row of results) {
       remainingPages -= row.candidate_pages;
       if (remainingPages < 0) teamExploreFactBudgetExceeded();
-      if (row.session_id !== null && row.session_id.trim() !== "") {
-        facts.push({
-          identity: [row.site_pk, row.session_id],
-          viewsInReport: row.candidate_pages,
-        });
-      }
+      if (row.entity_id !== null && row.entity_id.trim() !== "")
+        facts.push(materialize([row.site_pk, row.entity_id], row));
     }
   }
   return {
-    grain: "session" as const,
+    grain,
     source: "raw" as const,
     report: frozenTime.candidate,
     evidence: "report-only" as const,

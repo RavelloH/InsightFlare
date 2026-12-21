@@ -47,7 +47,7 @@ export type AnalyticsSourceValue =
     }
   | {
       readonly kind: "entity";
-      readonly entity: "observation" | "page" | "event" | "session";
+      readonly entity: "observation" | "page" | "event" | "session" | "visitor";
       readonly keys: readonly AnyExpression[];
       readonly present: Predicate;
       readonly nullable: boolean;
@@ -59,12 +59,15 @@ export interface LoweredAnalyticsSource {
   readonly values: ReadonlyMap<SlotId, AnalyticsSourceValue>;
 }
 
+export type ObservedPageEntityGrain = "session" | "visitor";
+
 export type AnalyticsRelationalStorageContext = {
   readonly time: SemanticTemporalDomains;
 } & (
   | { readonly siteId: string }
   | {
-      readonly observedSessionShard: {
+      readonly observedPageEntityShard: {
+        readonly grain: ObservedPageEntityGrain;
         readonly teamId: string;
         readonly siteIds: readonly string[];
       };
@@ -144,7 +147,14 @@ export class AnalyticsRelationalStorage {
         throw new Error(
           `${path}.values: A Page source cannot bind Event fields.`,
         );
-      this.#requireRelationships(relationships, ["page.session"], path);
+      this.#requireRelationships(
+        relationships,
+        "observedPageEntityShard" in this.#context &&
+          this.#context.observedPageEntityShard.grain === "visitor"
+          ? ["page.session", "page.visitor"]
+          : ["page.session"],
+        path,
+      );
       activity = "page";
       carrier = this.#pages(node.temporalDomain, pageColumns);
     } else if (node.entity === "event") {
@@ -257,6 +267,18 @@ export class AnalyticsRelationalStorage {
               ),
             );
             break;
+          case "page.visitor": {
+            const id = column(carrier, "visitor_id");
+            values.set(binding.slot, {
+              kind: "entity",
+              entity: "visitor",
+              keys: [column(carrier, "site_pk"), id],
+              present: isNotNull(id),
+              nullable: true,
+              candidateBounded: node.temporalDomain === "candidate",
+            });
+            break;
+          }
           case "event.observation":
             if (node.entity !== "event")
               throw new Error(
@@ -338,8 +360,8 @@ export class AnalyticsRelationalStorage {
   #sites(): AnalyticsDbRelation {
     if (this.#sitesCache) return this.#sitesCache;
     const identities = scan(schema.site_identities);
-    if ("observedSessionShard" in this.#context) {
-      const { teamId, siteIds } = this.#context.observedSessionShard;
+    if ("observedPageEntityShard" in this.#context) {
+      const { teamId, siteIds } = this.#context.observedPageEntityShard;
       const sites = scan(schema.sites);
       const owned = filter(sites, eq(sites.columns.team_id, param(teamId)));
       // Enforce live ownership in the same statement as the fact read.
@@ -526,6 +548,16 @@ export class AnalyticsRelationalStorage {
         ))
     )
       columns.add("session_id");
+    if (
+      node.entity === "page" &&
+      node.values.some(
+        (binding) =>
+          binding.kind === "related-entity" &&
+          binding.relationship === "page.visitor" &&
+          requiredSlots.has(binding.slot),
+      )
+    )
+      columns.add("visitor_id");
     for (const { binding, contract } of contracts) {
       if (!requiredSlots.has(binding.slot) || contract.activity !== "page")
         continue;
@@ -707,7 +739,7 @@ export class AnalyticsRelationalStorage {
       // The bounded candidate materialization charges absent/blank Pages too;
       // it removes missing memberships after counting the complete result.
       present:
-        "observedSessionShard" in this.#context
+        "observedPageEntityShard" in this.#context
           ? isNotNull(id)
           : this.#sessionPresent(id),
       nullable: true,

@@ -49,6 +49,7 @@ import {
   AnalyticsLogicalToDbLowerer as createAnalyticsLowerer,
   AnalyticsRelationalLoweringError,
 } from "./analytics-relational-lowering";
+import type { ObservedPageEntityGrain } from "./analytics-relational-storage";
 
 export interface AnalyticsPageSessionLoweringInput {
   readonly document: unknown;
@@ -907,60 +908,82 @@ export function lowerAnalyticsPagePathToSessionQuery(
   return lowerAnalyticsPagePathSessionPlan(builder.finish());
 }
 
-export const OBSERVED_SESSION_MAX_CANDIDATE_PAGES = 20_000;
+export const OBSERVED_PAGE_ENTITY_MAX_CANDIDATES = 20_000;
 
-interface ObservedSessionCandidateRow {
+export interface ObservedPageEntityCandidateRow {
   readonly site_pk: number;
-  readonly session_id: string | null;
+  readonly entity_id: string | null;
   readonly candidate_pages: number;
+  readonly distinct_sessions?: number;
 }
 
-/** Private bounded candidate materialization, not a wire capability.
- * A shard contains all observations for each site it covers. Grouping retains
- * missing memberships only for budget accounting; the provider emits facts
- * only for nonblank site-local keys, after checking the complete budget. */
-export function compileObservedSessionShard(
+/** Private bounded candidate materialization, not a wire capability. Sites
+ * stay wholly in one shard. Missing memberships are returned only for budget
+ * accounting; the provider emits nonblank facts after checking the budget. */
+export function compileObservedPageEntityShard(
+  grain: ObservedPageEntityGrain,
   subject: SemanticSubjectDomain & { readonly teamId: string },
   time: SemanticTemporalDomains,
   siteIds: readonly SiteId[],
   remainingPages: number,
-): CompiledQuery<ObservedSessionCandidateRow> {
+): CompiledQuery<ObservedPageEntityCandidateRow> {
   const builder = new LogicalPlanBuilder({
     subject,
     time,
-    scope: resolveAnalyticsScope("session"),
+    scope: resolveAnalyticsScope(grain),
   });
   const pages = builder.source("page", {
     temporalDomain: "candidate",
-    relationships: ["page.session"],
+    relationships:
+      grain === "session" ? ["page.session"] : ["page.visitor", "page.session"],
   });
   const bounded = builder.limit(pages, remainingPages + 1);
+  const visitor = grain === "visitor";
   const grouped = builder.aggregate(
     bounded,
-    { session: builder.slot(bounded, "relationship:page.session") },
-    [{ kind: "count-rows", name: "candidatePages" }],
+    { key: builder.slot(bounded, `relationship:page.${grain}`) },
+    [
+      { kind: "count-rows", name: "candidatePages" },
+      ...(visitor
+        ? [
+            {
+              kind: "count-distinct",
+              name: "distinctSessions",
+              expression: builder.slot(bounded, "relationship:page.session"),
+            } as const,
+          ]
+        : []),
+    ],
   );
-  builder.output("session-candidates", grouped, [
-    { name: "session", slot: "session" },
+  builder.output("observed-page-entity-candidates", grouped, [
+    { name: "key", slot: "key" },
     { name: "candidatePages", slot: "candidatePages" },
+    ...(visitor
+      ? [{ name: "distinctSessions", slot: "distinctSessions" }]
+      : []),
   ]);
   const plan = validateLogicalPlan(builder.finish());
   const output = plan.outputs[0]!;
   const lowerer = new createAnalyticsLowerer(plan, {
-    observedSessionShard: { teamId: subject.teamId, siteIds },
+    observedPageEntityShard: { grain, teamId: subject.teamId, siteIds },
     time: plan.context.time,
   });
   const relation = lowerer.projectOutput(lowerer.lower(output), [
     { name: "site_pk", slot: output.fields[0]!.slot, component: 0 },
-    { name: "session_id", slot: output.fields[0]!.slot, component: 1 },
+    { name: "entity_id", slot: output.fields[0]!.slot, component: 1 },
     { name: "candidate_pages", slot: output.fields[1]!.slot },
+    ...(visitor
+      ? [{ name: "distinct_sessions", slot: output.fields[2]!.slot }]
+      : []),
   ]);
   return compileD1Query(lowerLogicalPlan(relation), {
-    tag: "analytics.session-facts.observed-pages",
-  }) as CompiledQuery<ObservedSessionCandidateRow>;
+    tag: `analytics.${grain}-facts.observed-pages`,
+  }) as CompiledQuery<ObservedPageEntityCandidateRow>;
 }
 
-export function isObservedSessionTime(time: SemanticTemporalDomains): boolean {
+export function isObservedPageEntityTime(
+  time: SemanticTemporalDomains,
+): boolean {
   return (
     rangeIsSafe(time.candidate) &&
     Number.isSafeInteger(time.capturedAtMs) &&

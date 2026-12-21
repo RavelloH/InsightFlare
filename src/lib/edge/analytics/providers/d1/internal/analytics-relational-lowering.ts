@@ -3,8 +3,10 @@ import {
   and,
   antiJoin,
   callFunction,
+  caseWhen,
   coalesce,
   count,
+  countDistinct,
   distinct,
   eq,
   filter,
@@ -62,6 +64,7 @@ import {
   type AnalyticsDbRelation,
   AnalyticsRelationalStorage,
   type AnalyticsRelationalStorageContext,
+  type ObservedPageEntityGrain,
 } from "./analytics-relational-storage";
 
 type SlotLayout =
@@ -670,7 +673,7 @@ export class AnalyticsLogicalToDbLowerer {
   >();
   readonly #requiredSlots = new Map<RelationId, Set<SlotId>>();
   readonly #storage: AnalyticsRelationalStorage;
-  readonly #observedSession: boolean;
+  readonly #observedPageEntity?: ObservedPageEntityGrain;
 
   constructor(
     plan: ValidatedLogicalPlan,
@@ -682,7 +685,10 @@ export class AnalyticsLogicalToDbLowerer {
       plan.slots.map((slot) => [slot.id, slot] as const),
     );
     this.#storage = new AnalyticsRelationalStorage(storageContext);
-    this.#observedSession = "observedSessionShard" in storageContext;
+    this.#observedPageEntity =
+      "observedPageEntityShard" in storageContext
+        ? storageContext.observedPageEntityShard.grain
+        : undefined;
   }
 
   lower(output: LogicalOutput): LoweredAnalyticsLogicalOutput {
@@ -868,7 +874,7 @@ export class AnalyticsLogicalToDbLowerer {
       case "limit": {
         const source = this.#nodes.get(node.input);
         if (
-          !this.#observedSession ||
+          !this.#observedPageEntity ||
           source?.kind !== "source" ||
           source.entity !== "page" ||
           source.temporalDomain !== "candidate"
@@ -1661,8 +1667,12 @@ export class AnalyticsLogicalToDbLowerer {
   }
 
   #lowerAggregate(node: AggregateNode, path: string): LoweredRelation {
-    if (this.#observedSession && node.groups.length)
-      return this.#lowerObservedSessionAggregate(node, path);
+    if (this.#observedPageEntity && node.groups.length)
+      return this.#lowerObservedPageEntityAggregate(
+        node,
+        path,
+        this.#observedPageEntity,
+      );
     if (
       node.groups.length !== 0 ||
       node.measures.length !== 1 ||
@@ -1701,70 +1711,113 @@ export class AnalyticsLogicalToDbLowerer {
     return { relation, slots, candidateActivitySessionRestricted: false };
   }
 
-  #lowerObservedSessionAggregate(
+  #lowerObservedPageEntityAggregate(
     node: AggregateNode,
     path: string,
+    grain: ObservedPageEntityGrain,
   ): LoweredRelation {
     const [group] = node.groups;
-    const [measure] = node.measures;
+    const [views, sessions] = node.measures;
     const groupSlot =
       group?.expression.kind === "slot" ? group.expression.slot : undefined;
     const bounded = this.#nodes.get(node.input);
     const source =
       bounded?.kind === "limit" ? this.#nodes.get(bounded.input) : undefined;
+    const samePageBinding = (
+      slot: SlotId,
+      relationship: "page.session" | "page.visitor",
+    ) =>
+      source?.kind === "source" &&
+      source.values.some(
+        (value) =>
+          value.kind === "related-entity" &&
+          value.relationship === relationship &&
+          value.slot === slot,
+      );
     if (
       node.groups.length !== 1 ||
       !group ||
       groupSlot === undefined ||
-      node.measures.length !== 1 ||
-      measure?.kind !== "count-rows" ||
-      source?.kind !== "source" ||
-      !source.values.some(
-        (value) =>
-          value.kind === "related-entity" &&
-          value.relationship === "page.session" &&
-          value.slot === groupSlot,
-      )
+      views?.kind !== "count-rows" ||
+      node.measures.length !== (grain === "session" ? 1 : 2) ||
+      !samePageBinding(groupSlot, `page.${grain}`)
     )
       reject(
         path,
-        "Expected a closed grouped COUNT_ROWS over bounded Page-to-Session evidence.",
+        "Expected grouped COUNT_ROWS over bounded Page entity evidence.",
       );
     const input = this.#lowerNode(node.input);
-    const slot = input.slots.get(groupSlot);
+    const keys = input.slots.get(groupSlot);
     if (
-      slot?.kind !== "entity" ||
-      slot.type.entity !== "session" ||
-      slot.keyColumns.length !== 2 ||
-      !slot.candidateBounded
+      keys?.kind !== "entity" ||
+      keys.type.entity !== grain ||
+      keys.keyColumns.length !== 2 ||
+      !keys.candidateBounded
     )
-      reject(path, "Expected a candidate-bounded compound Session key.");
-    // Keep the missing-member groups in this internal candidate result so the
-    // executor counts *all* scanned Page rows against its raw volume budget.
+      reject(path, "Expected a candidate-bounded compound entity key.");
+    // Keep missing-member groups so the executor charges all scanned Pages.
     const groupBy = Object.fromEntries(
       [
-        ...slot.keyColumns,
-        ...(slot.presentColumn ? [slot.presentColumn] : []),
+        ...keys.keyColumns,
+        ...(keys.presentColumn ? [keys.presentColumn] : []),
       ].map((name) => [name, relationColumn(input.relation, name, path)]),
     );
-    const countColumn = "observed_views";
-    const relation: AnalyticsDbRelation = aggregate(input.relation, {
-      groupBy,
-      aggregates: { [countColumn]: count() },
+    const aggregates: Record<string, AnyExpression> = {
+      observed_views: count(),
+    };
+    const countSlot = (column: string): SlotLayout => ({
+      kind: "scalar",
+      type: { kind: "scalar", scalar: "number" },
+      nullable: false,
+      valueColumn: column,
+      candidateBounded: false,
     });
     const slots = new Map<SlotId, SlotLayout>([
-      [group.slot, slot],
-      [
-        measure.output,
-        {
-          kind: "scalar",
-          type: { kind: "scalar", scalar: "number" },
-          nullable: false,
-          valueColumn: countColumn,
-          candidateBounded: false,
-        },
-      ],
+      [group.slot, keys],
+      [views.output, countSlot("observed_views")],
     ]);
+    if (grain === "visitor") {
+      if (
+        sessions?.kind !== "count-distinct" ||
+        sessions.input.kind !== "slot" ||
+        !samePageBinding(sessions.input.slot, "page.session")
+      )
+        reject(
+          path,
+          "Visitor sessions must be distinct memberships on the same bounded Pages.",
+        );
+      const value = readValue(
+        input.relation,
+        input.slots,
+        sessions.input.slot,
+        path,
+      );
+      if (
+        value.kind !== "entity" ||
+        value.entity !== "session" ||
+        value.keys.length !== 2 ||
+        value.keys[1]?.resultType.affinity !== "text" ||
+        !value.candidateBounded
+      )
+        reject(path, "Expected a candidate-bounded site-local Session key.");
+      const id = value.keys[1] as SqlExpression<
+        string | null,
+        ExpressionResultType<"text", boolean>
+      >;
+      // Both memberships come from the same Page. The group includes its
+      // site_pk, so the local session ID exactly represents the compound
+      // Session key here. Trim is only an eligibility test, not an ID rewrite.
+      aggregates.observed_sessions = countDistinct(
+        caseWhen([
+          { when: neq(callFunction("trim", id), param("")), then: id },
+        ]),
+      );
+      slots.set(sessions.output, countSlot("observed_sessions"));
+    }
+    const relation: AnalyticsDbRelation = aggregate(input.relation, {
+      groupBy,
+      aggregates,
+    });
     return { relation, slots, candidateActivitySessionRestricted: false };
   }
 
@@ -1930,8 +1983,15 @@ export class AnalyticsLogicalToDbLowerer {
           case "aggregate": {
             const source = this.#nodes.get(node.input);
             const group = node.groups[0];
-            if (this.#observedSession && group?.expression.kind === "slot") {
-              add(node.input, [group.expression.slot]);
+            if (this.#observedPageEntity && group?.expression.kind === "slot") {
+              const measure = node.measures[1];
+              add(node.input, [
+                group.expression.slot,
+                ...(measure?.kind === "count-distinct" &&
+                measure.input.kind === "slot"
+                  ? [measure.input.slot]
+                  : []),
+              ]);
             } else if (source) {
               add(node.input, source.output);
             }
@@ -1959,7 +2019,10 @@ export class AnalyticsLogicalToDbLowerer {
             ]);
             break;
           case "limit":
-            add(node.input, this.#observedSession ? [...needed] : node.output);
+            add(
+              node.input,
+              this.#observedPageEntity ? [...needed] : node.output,
+            );
             break;
         }
       }
