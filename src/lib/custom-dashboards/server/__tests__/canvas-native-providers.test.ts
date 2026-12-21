@@ -934,6 +934,12 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
     const { db, env } = createFixture(trace);
     const otherSites = ["d", "e", "f", "g", "h", "i", "j"];
     const guards = holdNativeGuard(env);
+    const execute = vi.fn();
+    const scheduler = createCanvasRequestScheduler({
+      onExecute: execute,
+      retainSettled: true,
+    });
+    const subscriptions = vi.spyOn(scheduler, "request");
     try {
       seedMoreSites(db, otherSites);
       const chosen = config(
@@ -946,7 +952,6 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
         "",
         [align("paired", "a", "b")],
       );
-      const execute = vi.fn();
       const pending = readPrivateCanvasDemandProof(
         ownRequest(),
         env,
@@ -955,10 +960,7 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
           session: claims("owner"),
           config: chosen,
           card: chosen.cards[0]!,
-          scheduler: createCanvasRequestScheduler({
-            onExecute: execute,
-            retainSettled: true,
-          }),
+          scheduler,
         },
         [
           { datasetId: "paired", fieldId: "RightViews" },
@@ -966,7 +968,9 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
           ...otherSites.map((datasetId) => ({ datasetId, fieldId: "Views" })),
         ],
       );
-      await vi.waitFor(() => expect(guards.seen).toEqual(["a", "b", "d", "e"]));
+      await vi.waitFor(() =>
+        expect([...guards.seen].sort()).toEqual(["a", "b", "d", "e"]),
+      );
       expect(guards.max()).toBe(4);
       // Finish the right-hand input first and leave unrelated d held.
       guards.release("b");
@@ -980,7 +984,19 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
       if (!result.ok) throw new Error(JSON.stringify(result.issue));
       expect(result.queriesExecuted).toBe(8);
       expect(guards.max()).toBe(4);
-      expect(guards.seen).toEqual(["a", "b", "d", "e", "f", "g", "h", "i"]);
+      expect([...guards.seen].sort()).toEqual([
+        "a",
+        "b",
+        "d",
+        "e",
+        "f",
+        "g",
+        "h",
+        "i",
+      ]);
+      expect(
+        subscriptions.mock.calls.map(([, operation]) => operation[1]),
+      ).toEqual(["a", "b", "d", "e", "f", "g", "h", "i"]);
       expect(execute).toHaveBeenCalledTimes(8);
       expect(factReads(trace)).toHaveLength(16);
       const order = result.settlementOrder!;
@@ -1034,7 +1050,9 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
           [{ datasetId: "paired", fieldId: "RightViews" }],
         );
       const first = read();
-      await vi.waitFor(() => expect(guards.seen).toEqual(["a", "b"]));
+      await vi.waitFor(() =>
+        expect([...guards.seen].sort()).toEqual(["a", "b"]),
+      );
       const twin = read();
       await vi.waitFor(() => expect(subscribed).toHaveBeenCalledTimes(4));
       expect(execute).toHaveBeenCalledTimes(2);
@@ -1071,6 +1089,8 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
         [align("paired", "a", "b")],
       );
       const execute = vi.fn();
+      const scheduler = createCanvasRequestScheduler({ onExecute: execute });
+      const subscriptions = vi.spyOn(scheduler, "request");
       const pending = readPrivateCanvasDemandProof(
         new Request(request, { signal: controller.signal }),
         env,
@@ -1079,7 +1099,7 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
           session: claims("owner"),
           config: chosen,
           card: chosen.cards[0]!,
-          scheduler: createCanvasRequestScheduler({ onExecute: execute }),
+          scheduler,
         },
         [
           { datasetId: "paired", fieldId: "RightViews" },
@@ -1088,7 +1108,9 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
             .map((datasetId) => ({ datasetId, fieldId: "Views" })),
         ],
       );
-      await vi.waitFor(() => expect(guards.seen).toEqual(["a", "b", "d", "e"]));
+      await vi.waitFor(() =>
+        expect([...guards.seen].sort()).toEqual(["a", "b", "d", "e"]),
+      );
       controller.abort();
       const result = await pending;
       if (!result.ok) throw new Error(JSON.stringify(result.issue));
@@ -1100,7 +1122,10 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
       expect(result.nodes.get("paired")?.status).toBe("blocked");
       for (const id of sites) guards.release(id);
       await vi.waitFor(() => expect(guards.active()).toBe(0));
-      expect(guards.seen).toEqual(["a", "b", "d", "e"]);
+      expect([...guards.seen].sort()).toEqual(["a", "b", "d", "e"]);
+      expect(
+        subscriptions.mock.calls.map(([, operation]) => operation[1]),
+      ).toEqual(sites);
       expect(execute).toHaveBeenCalledTimes(4);
       expect(factReads(trace)).toHaveLength(4);
     } finally {
