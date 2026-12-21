@@ -77,6 +77,8 @@ import {
 } from "./analytics-relational-lowering";
 import type { ObservedPageEntityGrain } from "./analytics-relational-storage";
 
+export { OBSERVED_PAGE_ENTITY_MAX_CANDIDATES } from "./analytics-relational-storage";
+
 export interface AnalyticsPageSessionLoweringInput {
   readonly document: unknown;
   readonly siteIds: readonly SiteId[];
@@ -934,8 +936,6 @@ export function lowerAnalyticsPagePathToSessionQuery(
   return lowerAnalyticsPagePathSessionPlan(builder.finish());
 }
 
-export const OBSERVED_PAGE_ENTITY_MAX_CANDIDATES = 20_000;
-
 /** Explicit Page observation qualification, not a dashboard filter and
  * not a condition on the containing Session/Visitor. Only this one registered
  * native field/operator is admitted to the internal histogram experiment. */
@@ -976,20 +976,48 @@ function lowerObservedPageEntityShard(
   time: SemanticTemporalDomains,
   siteIds: readonly SiteId[],
   remainingPages: number,
-  pagePredicate?: ObservedPagePathEquality,
+  intent?:
+    | { readonly kind: "path"; readonly equality: ObservedPagePathEquality }
+    | { readonly kind: "expanded-session" },
 ) {
+  const expanded = intent?.kind === "expanded-session";
+  const pagePredicate = intent?.kind === "path" ? intent.equality : undefined;
   const builder = new LogicalPlanBuilder({
     subject,
     time,
     scope: resolveAnalyticsScope(grain),
   });
   const pages = builder.source("page", {
-    temporalDomain: "candidate",
+    temporalDomain: expanded ? "read" : "candidate",
     relationships:
       grain === "session" ? ["page.session"] : ["page.visitor", "page.session"],
     ...(pagePredicate ? { attributes: ["page.path"] } : {}),
+    ...(expanded ? { includeOccurrenceTime: true } : {}),
   });
   const bounded = builder.limit(pages, remainingPages + 1);
+  const phase = expanded
+    ? {
+        beforeReport: builder.compare(
+          "lt",
+          builder.slot(bounded, "time"),
+          builder.literal(new Date(time.candidate.startMs).toISOString(), {
+            kind: "scalar",
+            scalar: "datetime",
+          }),
+        ),
+        afterReport: builder.compare(
+          "gte",
+          builder.slot(bounded, "time"),
+          builder.literal(
+            new Date(time.candidate.endExclusiveMs).toISOString(),
+            {
+              kind: "scalar",
+              scalar: "datetime",
+            },
+          ),
+        ),
+      }
+    : {};
   // Qualify on individual bounded Pages, before their rows are combined.
   // A second grouping key keeps rejected evidence in a separate partition:
   // all partitions are charged, but only the true partition feeds any band.
@@ -1010,6 +1038,7 @@ function lowerObservedPageEntityShard(
     {
       key: builder.slot(bounded, `relationship:page.${grain}`),
       ...(eligible ? { eligible } : {}),
+      ...phase,
     },
     [
       { kind: "count-rows", name: "candidatePages" },
@@ -1031,11 +1060,24 @@ function lowerObservedPageEntityShard(
       ? [{ name: "distinctSessions", slot: "distinctSessions" }]
       : []),
     ...(eligible ? [{ name: "eligible", slot: "eligible" }] : []),
+    ...(expanded
+      ? [
+          { name: "before_report", slot: "beforeReport" },
+          { name: "after_report", slot: "afterReport" },
+        ]
+      : []),
   ]);
   const plan = validateLogicalPlan(builder.finish());
   const output = plan.outputs[0]!;
   const lowerer = new createAnalyticsLowerer(plan, {
-    observedPageEntityShard: { grain, teamId: subject.teamId, siteIds },
+    observedPageEntityShard: expanded
+      ? {
+          grain: "session",
+          teamId: subject.teamId,
+          siteIds,
+          evidence: "expanded-session",
+        }
+      : { grain, teamId: subject.teamId, siteIds },
     time: plan.context.time,
   });
   return lowerer.projectOutput(lowerer.lower(output), [
@@ -1047,6 +1089,9 @@ function lowerObservedPageEntityShard(
       : []),
     ...(eligible
       ? [{ name: "eligible", slot: output.fields.at(-1)!.slot }]
+      : []),
+    ...(expanded
+      ? output.fields.slice(-2).map(({ name, slot }) => ({ name, slot }))
       : []),
   ]);
 }
@@ -1069,6 +1114,39 @@ export function compileObservedPageEntityShard(
     ),
     { tag: `analytics.${grain}-facts.observed-pages` },
   ) as CompiledQuery<ObservedPageEntityCandidateRow>;
+}
+
+export type ObservedSessionEvidencePartitionRow = Omit<
+  ObservedPageEntityCandidateRow,
+  "distinct_sessions"
+> & {
+  readonly before_report: 0 | 1;
+  readonly after_report: 0 | 1;
+};
+
+/** Single bounded carrier: preserve every raw Page in the budget sentinel;
+ * only phase flags, membership and a count survive grouping. */
+export function compileObservedSessionEvidenceShard(
+  subject: SemanticSubjectDomain & { readonly teamId: string },
+  time: SemanticTemporalDomains,
+  siteIds: readonly SiteId[],
+  remainingPages: number,
+): CompiledQuery<ObservedSessionEvidencePartitionRow> {
+  return compileD1Query(
+    lowerLogicalPlan(
+      lowerObservedPageEntityShard(
+        "session",
+        subject,
+        time,
+        siteIds,
+        remainingPages,
+        {
+          kind: "expanded-session",
+        },
+      ),
+    ),
+    { tag: "analytics.session-facts.expanded-page-evidence" },
+  ) as CompiledQuery<ObservedSessionEvidencePartitionRow>;
 }
 
 export const OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS = {
@@ -1100,7 +1178,7 @@ export function compileObservedPageEntityHistogramShard<
     time,
     siteIds,
     remainingPages,
-    pagePredicate,
+    pagePredicate ? { kind: "path", equality: pagePredicate } : undefined,
   );
   // The validated lowerer produces both values from COUNT, whose affinity
   // is non-null integer. Keep that affinity through the projected columns.

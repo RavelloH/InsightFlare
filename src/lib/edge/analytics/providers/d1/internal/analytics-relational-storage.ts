@@ -60,6 +60,8 @@ export interface LoweredAnalyticsSource {
 }
 
 export type ObservedPageEntityGrain = "session" | "visitor";
+export const OBSERVED_PAGE_ENTITY_MAX_CANDIDATES = 20_000;
+export const OBSERVED_PAGE_ENTITY_MAX_WINDOW_MS = 90 * 86_400_000;
 
 export type AnalyticsRelationalStorageContext = {
   readonly time: SemanticTemporalDomains;
@@ -67,10 +69,12 @@ export type AnalyticsRelationalStorageContext = {
   | { readonly siteId: string }
   | {
       readonly observedPageEntityShard: {
-        readonly grain: ObservedPageEntityGrain;
         readonly teamId: string;
         readonly siteIds: readonly string[];
-      };
+      } & (
+        | { readonly grain: ObservedPageEntityGrain; readonly evidence?: never }
+        | { readonly grain: "session"; readonly evidence: "expanded-session" }
+      );
     }
 );
 

@@ -42,6 +42,7 @@ import { createSemanticTemporalDomains } from "@/lib/edge/analytics/engine/seman
 import {
   type AnalyticsPageSessionLoweringInput,
   compileObservedPageEntityHistogramShard,
+  compileObservedSessionEvidenceShard,
   lowerAnalyticsFilteredSessionCountPlan,
   lowerAnalyticsFilteredSessionOverviewPairPlan,
   lowerAnalyticsFilteredSessionViewsPlan,
@@ -58,9 +59,10 @@ import { AnalyticsLogicalToDbLowerer } from "@/lib/edge/analytics/providers/d1/i
 import {
   prepareInternalObservedPagePathHistogram,
   preparePrivateCanvasObservedHistogram,
+  readObservedSessionEvidenceFacts,
   readObservedSessionFacts,
   readObservedVisitorFacts,
-  stageSessionEvidenceWindow,
+  resolveObservedSessionEvidenceWindow,
 } from "@/lib/edge/analytics/providers/d1/internal/team";
 import type { Env } from "@/lib/edge/types";
 import {
@@ -5275,7 +5277,7 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
     }
   });
 
-  it("stages a clipped-safe separate evidence window without opening a provider or guessing a Session boundary", async () => {
+  it("validates report/evidence separately without opening a provider or widening the report-only route", async () => {
     const db = createMigratedDatabase();
     try {
       const f = fixture(db, 2);
@@ -5292,9 +5294,8 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         capturedAtMs: e1,
         reportingTimeZone: "America/New_York" as ReportingTimeZone,
       });
-      expect(stageSessionEvidenceWindow(evidenceTime)).toEqual({
-        kind: "unsupported",
-        code: "d1_session_evidence_partition_not_lowered",
+      expect(resolveObservedSessionEvidenceWindow(evidenceTime)).toEqual({
+        kind: "bounded",
         report,
         evidence,
         beforeReport: { startMs: e0, endExclusiveMs: r0 },
@@ -5305,25 +5306,25 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         rawPageBudget: 20_000,
       });
       expect(
-        stageSessionEvidenceWindow({
+        resolveObservedSessionEvidenceWindow({
           ...evidenceTime,
           read: { kind: "bounded", range: report },
         }),
       ).toEqual({ kind: "report-only" });
       expect(
-        stageSessionEvidenceWindow({
+        resolveObservedSessionEvidenceWindow({
           ...evidenceTime,
           read: { kind: "bounded", range: { ...evidence, endExclusiveMs: r1 } },
         }),
-      ).toMatchObject({ kind: "unsupported", afterReport: null });
+      ).toMatchObject({ kind: "bounded", afterReport: null });
       expect(
-        stageSessionEvidenceWindow({
+        resolveObservedSessionEvidenceWindow({
           ...evidenceTime,
           read: { kind: "bounded", range: { ...evidence, startMs: r0 } },
         }),
-      ).toMatchObject({ kind: "unsupported", beforeReport: null });
+      ).toMatchObject({ kind: "bounded", beforeReport: null });
       expect(
-        stageSessionEvidenceWindow({
+        resolveObservedSessionEvidenceWindow({
           ...evidenceTime,
           read: {
             kind: "bounded",
@@ -5332,7 +5333,7 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         }),
       ).toEqual({ kind: "invalid", code: "evidence_must_enclose_report" });
       expect(
-        stageSessionEvidenceWindow({
+        resolveObservedSessionEvidenceWindow({
           ...evidenceTime,
           read: {
             kind: "bounded",
@@ -5341,19 +5342,19 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         }),
       ).toEqual({ kind: "invalid", code: "evidence_must_enclose_report" });
       expect(
-        stageSessionEvidenceWindow({
+        resolveObservedSessionEvidenceWindow({
           ...evidenceTime,
           read: { kind: "retained-history" },
         }),
       ).toEqual({ kind: "invalid", code: "bounded_evidence_required" });
       expect(
-        stageSessionEvidenceWindow({
+        resolveObservedSessionEvidenceWindow({
           ...evidenceTime,
           filter: { startMs: e0, endExclusiveMs: e1 },
         }),
       ).toEqual({ kind: "invalid", code: "bounded_evidence_required" });
       expect(
-        stageSessionEvidenceWindow({
+        resolveObservedSessionEvidenceWindow({
           ...evidenceTime,
           read: {
             kind: "bounded",
@@ -5362,8 +5363,8 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         }),
       ).toEqual({ kind: "invalid", code: "evidence_window_too_wide" });
 
-      // With the Page time slot supported, a bounded read-domain Session
-      // reducer is still not supported. Do not fall back to multiple reads.
+      // The old report-only context must not allow a read-domain LIMIT.
+      // Expanded evidence is a distinct internal physical intent.
       const builder = new LogicalPlanBuilder({
         subject,
         time: evidenceTime,
@@ -5589,7 +5590,7 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
   it("has an independent migrated SQLite oracle for report-active Sessions and two half-open evidence sides across a DST fold", async () => {
     const db = createMigratedDatabase();
     try {
-      const f = fixture(db, 3);
+      const f = fixture(db, 99);
       const r0 = Date.parse("2026-11-01T05:30:00Z") as EpochMs;
       const r1 = Date.parse("2026-11-01T06:30:00Z") as EpochMs;
       const e0 = Date.parse("2026-11-01T05:00:00Z") as EpochMs;
@@ -5733,9 +5734,316 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
       });
       expect(unchanged.facts).toHaveLength(4);
       expect(factSql(f.trace)).toHaveLength(1);
+
+      const expanded = await readObservedSessionEvidenceFacts(
+        f.env,
+        context,
+        subject,
+        time,
+      );
+      const expected = oracle.map(({ identity, views, before, after }) => ({
+        identity: JSON.parse(identity),
+        viewsInReport: views,
+        beforeReport: before,
+        afterReport: after,
+      }));
+      expect(expanded).toMatchObject({
+        grain: "session",
+        source: "raw",
+        report,
+        evidence: "bounded",
+        evidenceWindow: evidence,
+        outsideEvidence: "unknown",
+        facts: expect.arrayContaining(expected),
+      });
+      expect(expanded.facts).toHaveLength(4);
+      expect(factSql(f.trace)).toHaveLength(2);
+      const query = factSql(f.trace).at(-1)!;
+      expect(query.match(/\bFROM\s+"visits"/gi)).toHaveLength(1);
+      expect(query).not.toContain("last_activity_at");
+      const bindings = f.trace.bindings[f.trace.preparedSql.indexOf(query)]!;
+      expect(bindings).toEqual(
+        expect.arrayContaining([r0, r1, e0, e1, 20_001]),
+      );
+      expect(bindings.filter((item) => typeof item === "string")).toEqual([
+        "s1",
+        "s2",
+        "tenant",
+      ]);
+
+      f.insert.run(99, "s99", "same-key-before-later-shard", "both", e0, r0);
+      f.insert.run(99, "s99", "same-key-on-later-shard", "both", r0, r0);
+      for (const [ids, match, reads] of [
+        [["s1"], expected.filter((fact) => fact.identity[0] === 1), 1],
+        [f.ids.slice(0, 51).filter((id) => id !== "s3"), expected, 1],
+        [
+          f.ids,
+          [
+            ...expected,
+            {
+              identity: [3, "both"],
+              viewsInReport: 1,
+              beforeReport: "unknown",
+              afterReport: "unknown",
+            },
+            {
+              identity: [99, "both"],
+              viewsInReport: 1,
+              beforeReport: "observed",
+              afterReport: "unknown",
+            },
+          ],
+          2,
+        ],
+      ] as const) {
+        const selectedScope = scope(ids);
+        const beforeReads = factSql(f.trace).length;
+        const partitioned = await readObservedSessionEvidenceFacts(
+          f.env,
+          selectedScope.context,
+          selectedScope.subject,
+          time,
+        );
+        expect(partitioned.facts).toEqual(expect.arrayContaining(match));
+        expect(partitioned.facts).toHaveLength(match.length);
+        expect(factSql(f.trace).length - beforeReads).toBe(reads);
+      }
+
+      // Revocation never reuses the previously compiled authorized snapshot.
+      const beforeRevocation = factSql(f.trace).length;
+      db.prepare("UPDATE sites SET team_id='foreign' WHERE id='s2'").run();
+      await expect(
+        readObservedSessionEvidenceFacts(f.env, context, subject, time),
+      ).rejects.toMatchObject({
+        domainError: { kind: "not-found", resource: "site" },
+      });
+      expect(factSql(f.trace)).toHaveLength(beforeRevocation);
     } finally {
       db.close();
     }
+  });
+
+  it("reserves the exact expanded physical budget and charges 20,001 Pages outside report across shards", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 2305);
+      const report = {
+        startMs: (from + 1) as EpochMs,
+        endExclusiveMs: (to - 1) as EpochMs,
+      };
+      const expanded = createSemanticTemporalDomains({
+        candidate: report,
+        read: { kind: "bounded", range: time.candidate },
+        reportingTimeZone: time.reportingTimeZone,
+        capturedAtMs: time.capturedAtMs,
+      });
+      const { subject: small, context: smallContext } = scope(
+        f.ids.slice(0, 2),
+      );
+      const sample = compileObservedSessionEvidenceShard(
+        { ...small, teamId: "tenant" as TeamId },
+        expanded,
+        small.siteIds.slice(0, 1),
+        OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
+      );
+      const width = D1_MAX_BOUND_PARAMETERS - (sample.bindings!.length - 1);
+      const atCapacity = 24 * width;
+      const read = (ids: readonly string[]) => {
+        const { subject, context } = scope(ids);
+        return readObservedSessionEvidenceFacts(
+          f.env,
+          context,
+          subject,
+          expanded,
+        );
+      };
+      await expect(read(f.ids.slice(0, atCapacity + 1))).rejects.toMatchObject({
+        domainError: { kind: "query-cost-exceeded" },
+      });
+      await expect(
+        readObservedSessionEvidenceFacts(
+          f.env,
+          teamQueryContext("tenant", "private-dashboard", ["s1"]),
+          small,
+          expanded,
+        ),
+      ).rejects.toMatchObject({ domainError: { kind: "not-found" } });
+      await expect(
+        readObservedSessionEvidenceFacts(f.env, smallContext, small, expanded, {
+          signal: AbortSignal.abort(),
+        }),
+      ).rejects.toMatchObject({ domainError: { kind: "request-cancelled" } });
+      await expect(
+        readObservedSessionEvidenceFacts(
+          f.env,
+          {
+            ...smallContext,
+            policy: {
+              ...smallContext.policy,
+              limits: {
+                ...smallContext.policy.limits,
+                maxRangeMs: report.endExclusiveMs - report.startMs,
+              },
+            },
+          },
+          small,
+          expanded,
+        ),
+      ).rejects.toMatchObject({
+        domainError: { kind: "range-not-supported", reason: "too-wide" },
+      });
+      expect(factSql(f.trace)).toHaveLength(0);
+
+      await expect(read(f.ids.slice(0, atCapacity))).resolves.toMatchObject({
+        facts: [],
+      });
+      const full = factSql(f.trace);
+      expect(full).toHaveLength(24);
+      expect(
+        full.every(
+          (sql) =>
+            sql.match(/\bFROM\s+"visits"/gi)?.length === 1 &&
+            Buffer.byteLength(sql, "utf8") <= D1_MAX_SQL_UTF8_BYTES,
+        ),
+      ).toBe(true);
+      expect(Math.max(...f.trace.bindings.map((binds) => binds.length))).toBe(
+        D1_MAX_BOUND_PARAMETERS,
+      );
+
+      db.prepare(
+        `
+        WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<19999)
+        INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname)
+        SELECT 1,'s1','outside-only-'||n,'','visitor','/',?1,?2,'complete','fixture.example.test' FROM ids
+      `,
+      ).run(from, report.startMs);
+      f.insert.run(
+        99,
+        "s99",
+        "after-at-budget",
+        "outside-report",
+        report.endExclusiveMs,
+        to,
+      );
+      f.trace.preparedSql.length = 0;
+      f.trace.bindings.length = 0;
+      await expect(read(f.ids.slice(0, 99))).resolves.toMatchObject({
+        facts: [],
+      });
+      expect(factSql(f.trace)).toHaveLength(2);
+      f.insert.run(
+        99,
+        "s99",
+        "after-past-budget",
+        "outside-report",
+        report.endExclusiveMs,
+        to,
+      );
+      f.trace.preparedSql.length = 0;
+      f.trace.bindings.length = 0;
+      await expect(read(f.ids.slice(0, 99))).rejects.toMatchObject({
+        domainError: { kind: "query-cost-exceeded" },
+      });
+      const overflow = factSql(f.trace);
+      expect(overflow).toHaveLength(2);
+      expect(
+        f.trace.bindings[f.trace.preparedSql.indexOf(overflow[1]!)],
+      ).toContain(2);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects malformed phase and domain before opening the expanded carrier", () => {
+    const { subject } = scope(["s1", "s2"]);
+    const report = {
+      startMs: (from + 1) as EpochMs,
+      endExclusiveMs: (to - 1) as EpochMs,
+    };
+    const expanded = createSemanticTemporalDomains({
+      candidate: report,
+      read: { kind: "bounded", range: time.candidate },
+      reportingTimeZone: time.reportingTimeZone,
+      capturedAtMs: time.capturedAtMs,
+    });
+    const plan = (start: EpochMs, left: "lt" | "gte" = "lt") => {
+      const builder = new LogicalPlanBuilder({
+        subject,
+        time: expanded,
+        scope: resolveAnalyticsScope("session"),
+      });
+      const page = builder.source("page", {
+        temporalDomain: "read",
+        relationships: ["page.session"],
+        includeOccurrenceTime: true,
+      });
+      const bounded = builder.limit(page, 11);
+      const occurrence = builder.slot(bounded, "time");
+      const iso = (at: EpochMs) =>
+        builder.literal(new Date(at).toISOString(), {
+          kind: "scalar",
+          scalar: "datetime",
+        });
+      const grouped = builder.aggregate(
+        bounded,
+        {
+          session: builder.slot(bounded, "relationship:page.session"),
+          before: builder.compare(left, occurrence, iso(start)),
+          after: builder.compare("gte", occurrence, iso(report.endExclusiveMs)),
+        },
+        [{ kind: "count-rows", name: "rawRows" }],
+      );
+      builder.output("expanded-proof", grouped, [
+        { name: "key", slot: "session" },
+        { name: "before", slot: "before" },
+        { name: "after", slot: "after" },
+        { name: "raw", slot: "rawRows" },
+      ]);
+      return validateLogicalPlan(builder.finish());
+    };
+    const storage = {
+      observedPageEntityShard: {
+        grain: "session",
+        teamId: "tenant",
+        siteIds: subject.siteIds,
+        evidence: "expanded-session",
+      },
+      time: expanded,
+    } as const;
+    for (const logical of [plan(from), plan(report.startMs, "gte")])
+      expect(() =>
+        new AnalyticsLogicalToDbLowerer(logical, storage).lower(
+          logical.outputs[0]!,
+        ),
+      ).toThrow("Expected the canonical Session report boundary predicate.");
+    const valid = plan(report.startMs);
+    // A second carrier must not be admitted by the physical mode.
+    const multipleCarriers = {
+      ...valid,
+      nodes: [...valid.nodes, valid.nodes[0]!],
+    };
+    expect(
+      () => new AnalyticsLogicalToDbLowerer(multipleCarriers, storage),
+    ).toThrow(
+      "Expanded Session evidence requires one bounded native Page carrier.",
+    );
+    expect(
+      () => new AnalyticsLogicalToDbLowerer(valid, { ...storage, time }),
+    ).toThrow(
+      "Expanded Session evidence requires the same authorized bounded Page domain.",
+    );
+    expect(
+      () =>
+        new AnalyticsLogicalToDbLowerer(valid, {
+          ...storage,
+          observedPageEntityShard: {
+            ...storage.observedPageEntityShard,
+            siteIds: ["foreign-site"],
+          },
+        }),
+    ).toThrow(
+      "Expanded Session evidence requires the same authorized bounded Page domain.",
+    );
   });
 
   const pagePath = {

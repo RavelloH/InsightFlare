@@ -64,6 +64,8 @@ import {
   type AnalyticsDbRelation,
   AnalyticsRelationalStorage,
   type AnalyticsRelationalStorageContext,
+  OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
+  OBSERVED_PAGE_ENTITY_MAX_WINDOW_MS,
   type ObservedPageEntityGrain,
 } from "./analytics-relational-storage";
 
@@ -680,6 +682,99 @@ export interface AnalyticsDbOutputColumn {
   readonly component?: number;
 }
 
+type ReportEvidenceBoundaries = {
+  readonly start: { readonly epochMs: number; readonly iso: string };
+  readonly end: { readonly epochMs: number; readonly iso: string };
+};
+
+function resolveExpandedSessionBoundaries(
+  plan: ValidatedLogicalPlan,
+  storage: AnalyticsRelationalStorageContext,
+): ReportEvidenceBoundaries | undefined {
+  if (
+    !("observedPageEntityShard" in storage) ||
+    storage.observedPageEntityShard.evidence !== "expanded-session"
+  )
+    return undefined;
+  const { subject, time, scope } = plan.context;
+  const { candidate, read, filter } = storage.time;
+  const shard = storage.observedPageEntityShard;
+  const authorized = new Set<string>(subject.siteIds);
+  if (
+    shard.grain !== "session" ||
+    scope.logicalScope !== "session" ||
+    (subject.origin !== "sites" && subject.origin !== "team") ||
+    subject.teamId !== shard.teamId ||
+    shard.siteIds.length === 0 ||
+    new Set(shard.siteIds).size !== shard.siteIds.length ||
+    shard.siteIds.some((siteId) => !authorized.has(siteId)) ||
+    filter !== undefined ||
+    time.filter !== undefined ||
+    read.kind !== "bounded" ||
+    time.read.kind !== "bounded" ||
+    time.reportingTimeZone !== storage.time.reportingTimeZone ||
+    time.capturedAtMs !== storage.time.capturedAtMs ||
+    time.candidate.startMs !== candidate.startMs ||
+    time.candidate.endExclusiveMs !== candidate.endExclusiveMs ||
+    time.read.range.startMs !== read.range.startMs ||
+    time.read.range.endExclusiveMs !== read.range.endExclusiveMs ||
+    !Number.isSafeInteger(read.range.startMs) ||
+    !Number.isSafeInteger(read.range.endExclusiveMs) ||
+    read.range.startMs > candidate.startMs ||
+    read.range.endExclusiveMs < candidate.endExclusiveMs ||
+    read.range.endExclusiveMs - read.range.startMs >
+      OBSERVED_PAGE_ENTITY_MAX_WINDOW_MS ||
+    candidate.startMs >= candidate.endExclusiveMs ||
+    (read.range.startMs === candidate.startMs &&
+      read.range.endExclusiveMs === candidate.endExclusiveMs)
+  )
+    reject(
+      "context",
+      "Expanded Session evidence requires the same authorized bounded Page domain.",
+    );
+  // This private mode admits exactly one read carrier and reduction.
+  // General joins, filters, or an additional independent candidate scan
+  // cannot participate, even in a syntactically valid Logical Plan.
+  const [source, bounded, grouped] = plan.nodes;
+  if (
+    plan.nodes.length !== 3 ||
+    source?.kind !== "source" ||
+    source.entity !== "page" ||
+    source.temporalDomain !== "read" ||
+    source.values.length !== 3 ||
+    !source.values.some((value) => value.kind === "self") ||
+    !source.values.some(
+      (value) =>
+        value.kind === "related-entity" &&
+        value.relationship === "page.session",
+    ) ||
+    !source.values.some((value) => value.kind === "occurrence-time") ||
+    bounded?.kind !== "limit" ||
+    bounded.input !== source.id ||
+    grouped?.kind !== "aggregate" ||
+    grouped.input !== bounded.id ||
+    plan.outputs.length !== 1 ||
+    plan.outputs[0]?.relation !== grouped.id
+  )
+    reject(
+      "nodes",
+      "Expanded Session evidence requires one bounded native Page carrier.",
+    );
+  const boundary = (epochMs: number) => {
+    const instant = new Date(epochMs);
+    if (!Number.isSafeInteger(epochMs) || instant.getTime() !== epochMs)
+      reject(
+        "context",
+        "Expanded Session report boundaries require canonical integer milliseconds.",
+      );
+    return { epochMs, iso: instant.toISOString() };
+  };
+  return {
+    start: boundary(candidate.startMs),
+    end: boundary(candidate.endExclusiveMs),
+  };
+}
+
 /** Memoized per-node lowering from validated Analytics IR into Generic DB Relations. */
 export class AnalyticsLogicalToDbLowerer {
   readonly #plan: ValidatedLogicalPlan;
@@ -696,6 +791,7 @@ export class AnalyticsLogicalToDbLowerer {
   readonly #requiredSlots = new Map<RelationId, Set<SlotId>>();
   readonly #storage: AnalyticsRelationalStorage;
   readonly #observedPageEntity?: ObservedPageEntityGrain;
+  readonly #expandedSession?: ReportEvidenceBoundaries;
 
   constructor(
     plan: ValidatedLogicalPlan,
@@ -711,6 +807,10 @@ export class AnalyticsLogicalToDbLowerer {
       "observedPageEntityShard" in storageContext
         ? storageContext.observedPageEntityShard.grain
         : undefined;
+    this.#expandedSession = resolveExpandedSessionBoundaries(
+      plan,
+      storageContext,
+    );
   }
 
   lower(output: LogicalOutput): LoweredAnalyticsLogicalOutput {
@@ -899,7 +999,12 @@ export class AnalyticsLogicalToDbLowerer {
           !this.#observedPageEntity ||
           source?.kind !== "source" ||
           source.entity !== "page" ||
-          source.temporalDomain !== "candidate"
+          source.temporalDomain !==
+            (this.#expandedSession ? "read" : "candidate") ||
+          (this.#expandedSession &&
+            (!Number.isSafeInteger(node.count) ||
+              node.count < 1 ||
+              node.count > OBSERVED_PAGE_ENTITY_MAX_CANDIDATES + 1))
         )
           reject(
             path,
@@ -1746,7 +1851,8 @@ export class AnalyticsLogicalToDbLowerer {
     path: string,
     grain: ObservedPageEntityGrain,
   ): LoweredRelation {
-    const [group, qualification] = node.groups;
+    const [group, qualification, after] = node.groups;
+    const evidence = this.#expandedSession;
     const [views, sessions] = node.measures;
     const groupSlot =
       group?.expression.kind === "slot" ? group.expression.slot : undefined;
@@ -1765,14 +1871,16 @@ export class AnalyticsLogicalToDbLowerer {
           value.slot === slot,
       );
     if (
-      (node.groups.length !== 1 && node.groups.length !== 2) ||
+      (evidence
+        ? grain !== "session" || node.groups.length !== 3
+        : node.groups.length !== 1 && node.groups.length !== 2) ||
       !group ||
       groupSlot === undefined ||
       views?.kind !== "count-rows" ||
       node.measures.length !== (grain === "session" ? 1 : 2) ||
       source?.kind !== "source" ||
       source.entity !== "page" ||
-      source.temporalDomain !== "candidate" ||
+      source.temporalDomain !== (evidence ? "read" : "candidate") ||
       !samePageBinding(groupSlot, `page.${grain}`)
     )
       reject(
@@ -1785,9 +1893,14 @@ export class AnalyticsLogicalToDbLowerer {
       keys?.kind !== "entity" ||
       keys.type.entity !== grain ||
       keys.keyColumns.length !== 2 ||
-      !keys.candidateBounded
+      keys.candidateBounded === Boolean(evidence)
     )
-      reject(path, "Expected a candidate-bounded compound entity key.");
+      reject(
+        path,
+        evidence
+          ? "Expected a compound Session key on the bounded read Page domain."
+          : "Expected a candidate-bounded compound entity key.",
+      );
     // Keep missing-member groups so the executor charges all scanned Pages.
     const groupBy = Object.fromEntries(
       [
@@ -1809,7 +1922,78 @@ export class AnalyticsLogicalToDbLowerer {
       [group.slot, keys],
       [views.output, countSlot("observed_views")],
     ]);
-    if (qualification) {
+    if (evidence) {
+      const addEvidencePhase = (
+        binding: NonNullable<typeof qualification>,
+        operator: "lt" | "gte",
+        boundary: ReportEvidenceBoundaries["start"],
+        name: string,
+      ) => {
+        const predicate = binding.expression;
+        if (
+          predicate.kind !== "comparison" ||
+          predicate.operator !== operator ||
+          predicate.stringNormalization !== undefined ||
+          predicate.left.kind !== "slot" ||
+          predicate.right.kind !== "literal" ||
+          predicate.right.valueType.scalar !== "datetime" ||
+          predicate.right.value !== boundary.iso
+        )
+          reject(
+            path,
+            "Expected the canonical Session report boundary predicate.",
+          );
+        const { slot } = predicate.left;
+        if (
+          !source.values.some(
+            (value) => value.kind === "occurrence-time" && value.slot === slot,
+          )
+        )
+          reject(
+            path,
+            "Expanded Session boundaries require the same Page occurrence slot.",
+          );
+        const clock = readValue(input.relation, input.slots, slot, path);
+        if (
+          clock.kind !== "scalar" ||
+          clock.type.kind !== "scalar" ||
+          clock.type.scalar !== "datetime" ||
+          clock.nullable ||
+          clock.expression.resultType.affinity !== "integer" ||
+          clock.expression.resultType.nullable
+        )
+          reject(
+            path,
+            "Expanded Session boundaries require the native integer Page clock.",
+          );
+        // The logical ISO literal is a proof of the frozen report boundary,
+        // not an arbitrary datetime input to coerce or implicitly compare.
+        const epoch = param(boundary.epochMs);
+        groupBy[name] =
+          operator === "lt"
+            ? lt(clock.expression, epoch)
+            : gte(clock.expression, epoch);
+        slots.set(binding.slot, {
+          kind: "scalar",
+          type: { kind: "scalar", scalar: "boolean" },
+          nullable: false,
+          valueColumn: name,
+          candidateBounded: false,
+        });
+      };
+      if (!qualification || !after)
+        reject(
+          path,
+          "Expanded Session evidence requires both report boundaries.",
+        );
+      addEvidencePhase(
+        qualification,
+        "lt",
+        evidence.start,
+        "before_report_phase",
+      );
+      addEvidencePhase(after, "gte", evidence.end, "after_report_phase");
+    } else if (qualification) {
       const predicate = qualification.expression;
       if (
         predicate.kind !== "comparison" ||

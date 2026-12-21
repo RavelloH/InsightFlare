@@ -43,6 +43,7 @@ import type { Env } from "@/lib/edge/types";
 import {
   compileObservedPageEntityHistogramShard,
   compileObservedPageEntityShard,
+  compileObservedSessionEvidenceShard,
   isObservedPageEntityTime,
   OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS,
   OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
@@ -51,7 +52,10 @@ import {
   type ObservedPagePathEquality,
   resolveObservedPagePathEquality,
 } from "./analytics-page-session-lowering";
-import type { ObservedPageEntityGrain } from "./analytics-relational-storage";
+import {
+  OBSERVED_PAGE_ENTITY_MAX_WINDOW_MS,
+  type ObservedPageEntityGrain,
+} from "./analytics-relational-storage";
 import type {
   DimensionRow,
   Interval,
@@ -766,6 +770,37 @@ type ObservedCompoundKey = readonly [
   localEntityId: string,
 ];
 
+function requireObservedPageFactsTeam(
+  context: QueryContext,
+  subject: SemanticSubjectDomain,
+) {
+  const { teamId } = subject;
+  if (
+    !teamId ||
+    !matchesPrivateScopedExploreSubject(context, subject) ||
+    !context.policy.allowedOperations.has("explore")
+  )
+    throw new AnalyticsProviderDomainError({
+      kind: "not-found",
+      resource: "site",
+    });
+  return teamId;
+}
+
+function observedPageFactsGuard(execution?: EventExploreExecution) {
+  // The report clock is not the execution clock.
+  const now = execution?.now ?? Date.now;
+  const bounded = {
+    ...execution,
+    now,
+    deadlineMs: Math.min(
+      execution?.deadlineMs ?? Infinity,
+      now() + EVENT_EXPLORE_DEADLINE_MS,
+    ),
+  };
+  return () => guardEventExploreExecution(bounded);
+}
+
 /** Window-observed Page membership. Neither whole Session completeness nor
  * Event-only membership is inferred. No product operation registers this. */
 export function readObservedSessionFacts(
@@ -834,16 +869,7 @@ async function readObservedPageEntityFacts<
     row: ObservedPageEntityCandidateRow,
   ) => Fact,
 ) {
-  const { teamId } = subject;
-  if (
-    !teamId ||
-    !matchesPrivateScopedExploreSubject(context, subject) ||
-    !context.policy.allowedOperations.has("explore")
-  )
-    throw new AnalyticsProviderDomainError({
-      kind: "not-found",
-      resource: "site",
-    });
+  const teamId = requireObservedPageFactsTeam(context, subject);
   if (!isObservedPageEntityTime(time))
     throw new AnalyticsProviderDomainError({
       kind: "invalid-input",
@@ -858,17 +884,7 @@ async function readObservedPageEntityFacts<
       reason: "too-wide",
     });
 
-  // The report clock is not the execution clock.
-  const now = execution?.now ?? Date.now;
-  const bounded = {
-    ...execution,
-    now,
-    deadlineMs: Math.min(
-      execution?.deadlineMs ?? Infinity,
-      now() + EVENT_EXPLORE_DEADLINE_MS,
-    ),
-  };
-  const guard = () => guardEventExploreExecution(bounded);
+  const guard = observedPageFactsGuard(execution);
   guard();
   const snapshot = {
     ...subject,
@@ -940,20 +956,18 @@ type ObservedPageEntityHistogram<Grain extends ObservedPageEntityGrain> =
       readonly buckets: ObservedPageEntityBuckets<Grain>;
     };
 
-const SCOPED_ENTITY_REPORT_MAX_MS = 90 * 86_400_000;
-
-export type StagedSessionEvidenceWindow =
+export type ObservedSessionEvidenceWindow =
   | { readonly kind: "report-only" }
   | {
       readonly kind: "invalid";
       readonly code:
         | "bounded_evidence_required"
         | "evidence_must_enclose_report"
-        | "evidence_window_too_wide";
+        | "evidence_window_too_wide"
+        | "report_boundaries_not_canonical";
     }
   | {
-      readonly kind: "unsupported";
-      readonly code: "d1_session_evidence_partition_not_lowered";
+      readonly kind: "bounded";
       readonly report: TimeRange;
       readonly evidence: TimeRange;
       readonly beforeReport: TimeRange | null;
@@ -964,13 +978,13 @@ export type StagedSessionEvidenceWindow =
       readonly rawPageBudget: number;
     };
 
-/** Stage only. Neither a plan that can execute nor a discovered capability.
+/** Validate distinct internal report and raw evidence domains.
  * Eligibility needs a nonblank site-local Session on an actual report Page.
  * Extra Pages may prove positive evidence for that same entity on one side;
  * no observation there is unknown, not a Session boundary or duration. */
-export function stageSessionEvidenceWindow(
+export function resolveObservedSessionEvidenceWindow(
   time: SemanticTemporalDomains,
-): StagedSessionEvidenceWindow {
+): ObservedSessionEvidenceWindow {
   if (isObservedPageEntityTime(time)) return { kind: "report-only" };
   const safe = (range: TimeRange) =>
     Number.isSafeInteger(range.startMs) &&
@@ -991,11 +1005,18 @@ export function stageSessionEvidenceWindow(
     evidence.endExclusiveMs < report.endExclusiveMs
   )
     return { kind: "invalid", code: "evidence_must_enclose_report" };
-  if (evidence.endExclusiveMs - evidence.startMs > SCOPED_ENTITY_REPORT_MAX_MS)
+  if (
+    evidence.endExclusiveMs - evidence.startMs >
+    OBSERVED_PAGE_ENTITY_MAX_WINDOW_MS
+  )
     return { kind: "invalid", code: "evidence_window_too_wide" };
+  if (
+    new Date(report.startMs).getTime() !== report.startMs ||
+    new Date(report.endExclusiveMs).getTime() !== report.endExclusiveMs
+  )
+    return { kind: "invalid", code: "report_boundaries_not_canonical" };
   return {
-    kind: "unsupported",
-    code: "d1_session_evidence_partition_not_lowered",
+    kind: "bounded",
     report: { ...report },
     evidence: { ...evidence },
     beforeReport:
@@ -1013,6 +1034,161 @@ export function stageSessionEvidenceWindow(
     entities: "site-local-sessions-observed-in-report",
     absence: "unknown",
     rawPageBudget: OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
+  };
+}
+
+/** Internal only: one bounded raw Page statement per shard. Session keys
+ * never cross the transport boundary; neither presence nor absence of
+ * out-of-report observations implies an entire Session was observed. */
+export async function readObservedSessionEvidenceFacts(
+  env: Env,
+  context: QueryContext,
+  subject: SemanticSubjectDomain,
+  time: SemanticTemporalDomains,
+  execution?: EventExploreExecution,
+) {
+  const teamId = requireObservedPageFactsTeam(context, subject);
+  const window = resolveObservedSessionEvidenceWindow(time);
+  if (window.kind !== "bounded")
+    throw new AnalyticsProviderDomainError({
+      kind: "invalid-input",
+      issues: [
+        {
+          path: "time",
+          code:
+            window.kind === "invalid"
+              ? window.code
+              : "expanded_evidence_required",
+        },
+      ],
+    });
+  if (
+    window.evidence.endExclusiveMs - window.evidence.startMs >
+    (context.policy.limits.maxRangeMs ?? Infinity)
+  )
+    throw new AnalyticsProviderDomainError({
+      kind: "range-not-supported",
+      reason: "too-wide",
+    });
+  const guard = observedPageFactsGuard(execution);
+  guard();
+  const snapshot = {
+    ...subject,
+    teamId,
+    siteIds: Object.freeze([...subject.siteIds]),
+  };
+  const frozenTime = createSemanticTemporalDomains(time);
+  const cap = window.rawPageBudget;
+  const compile = (ids: readonly SiteId[], remainingPages: number) => {
+    try {
+      return compileObservedSessionEvidenceShard(
+        snapshot,
+        frozenTime,
+        ids,
+        remainingPages,
+      );
+    } catch (error) {
+      if (error instanceof D1StatementBudgetError)
+        teamExploreFactBudgetExceeded();
+      throw error;
+    }
+  };
+  const sample = snapshot.siteIds.length
+    ? compile(snapshot.siteIds.slice(0, 1), cap)
+    : null;
+  // One bind per site and two evidence bounds. Measure the remaining
+  // exact fixed cost, including the phase comparisons.
+  const reserved = sample ? Math.max(0, sample.bindings!.length - 3) : 0;
+  const chunks = siteIdChunks(snapshot.siteIds, reserved).map((ids) =>
+    ids.map((id) => id as SiteId),
+  );
+  createTeamExploreFactStatementBudget().reserve(chunks.length);
+  const plan = chunks.map((ids) => {
+    guard();
+    return { ids, fullBudgetStatement: compile(ids, cap) };
+  });
+  if (plan.length > 0) {
+    const allowed = new Set(
+      (await listTeamSites(env, teamId)).map((site) => site.id),
+    );
+    guard();
+    if (snapshot.siteIds.some((id) => !allowed.has(id)))
+      throw new AnalyticsProviderDomainError({
+        kind: "not-found",
+        resource: "site",
+      });
+  }
+
+  type EvidenceFact = {
+    readonly identity: ObservedCompoundKey;
+    readonly viewsInReport: number;
+    readonly beforeReport: "observed" | "unknown";
+    readonly afterReport: "observed" | "unknown";
+  };
+  const facts: EvidenceFact[] = [];
+  const db = createD1DatabaseClient(env.DB);
+  let remaining = cap;
+  for (const { ids, fullBudgetStatement } of plan) {
+    guard();
+    const { results } = await db.all(
+      remaining === cap ? fullBudgetStatement : compile(ids, remaining),
+    );
+    guard();
+    const groups = new Map<
+      string,
+      {
+        readonly identity: ObservedCompoundKey;
+        viewsInReport: number;
+        before: boolean;
+        after: boolean;
+      }
+    >();
+    for (const row of results) {
+      if (
+        !Number.isSafeInteger(row.candidate_pages) ||
+        row.candidate_pages < 1 ||
+        (row.before_report !== 0 && row.before_report !== 1) ||
+        (row.after_report !== 0 && row.after_report !== 1) ||
+        (row.before_report && row.after_report)
+      )
+        throw new AnalyticsProviderDomainError({
+          kind: "internal",
+          operation: "explore",
+        });
+      remaining -= row.candidate_pages;
+      if (remaining < 0) teamExploreFactBudgetExceeded();
+      if (row.entity_id === null || row.entity_id.trim() === "") continue;
+      const identity: ObservedCompoundKey = [row.site_pk, row.entity_id];
+      const key = JSON.stringify(identity);
+      const group = groups.get(key) ?? {
+        identity,
+        viewsInReport: 0,
+        before: false,
+        after: false,
+      };
+      if (row.before_report) group.before = true;
+      else if (row.after_report) group.after = true;
+      else group.viewsInReport += row.candidate_pages;
+      groups.set(key, group);
+    }
+    for (const group of groups.values()) {
+      if (group.viewsInReport === 0) continue;
+      facts.push({
+        identity: group.identity,
+        viewsInReport: group.viewsInReport,
+        beforeReport: group.before ? "observed" : "unknown",
+        afterReport: group.after ? "observed" : "unknown",
+      });
+    }
+  }
+  return {
+    grain: "session" as const,
+    source: "raw" as const,
+    report: window.report,
+    evidence: "bounded" as const,
+    evidenceWindow: window.evidence,
+    outsideEvidence: "unknown" as const,
+    facts,
   };
 }
 
@@ -1133,7 +1309,7 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
     time.candidate.endExclusiveMs - time.candidate.startMs >
     Math.min(
       context.policy.limits.maxRangeMs ?? Infinity,
-      SCOPED_ENTITY_REPORT_MAX_MS,
+      OBSERVED_PAGE_ENTITY_MAX_WINDOW_MS,
     )
   )
     teamExploreFactBudgetExceeded();
