@@ -506,7 +506,8 @@ export async function runScopedExplore(
     const snapshot = createSemanticSubjectDomain({
       origin: subject.type,
       teamId: principal.teamId as TeamId,
-      siteIds: requested as readonly SiteId[],
+      // The live authorized directory has verified every requested site.
+      siteIds: requested.map((id) => id as SiteId),
     });
     const canRankSites = canRankScopedSites(snapshot.siteIds.length);
     if (mode === "discover")
