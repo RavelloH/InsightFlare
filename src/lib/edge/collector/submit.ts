@@ -13,6 +13,7 @@ import {
   createOrdinaryReplayProver,
   type OrdinaryReplayAdmission,
   prepareOrdinaryReplayBatch,
+  type ReplayIdentity,
 } from "@/lib/edge/ingest/processing/replay-proof";
 import type { M3EventRecord } from "@/lib/edge/ingest/v2/writers/event-writer";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
@@ -423,12 +424,10 @@ export async function handleSubmitRequest(
   const stub = () => env.INGEST_DO.get(env.INGEST_DO.idFromName(siteId));
   const policy = collectRequestPolicy(env, siteId, logger);
   type Ready = Extract<PreparedCollectForward, { forward: true }>;
-  type OrdinaryLinked = Extract<CollectRecordV1, { kind: "event" }> & {
-    identity: { kind: "visit"; visitId: string };
-  };
-  const eligible = (record: CollectRecordV1): record is OrdinaryLinked =>
+  const eligible = (
+    record: CollectRecordV1,
+  ): record is Extract<CollectRecordV1, { kind: "event" }> =>
     record.kind === "event" &&
-    record.identity.kind === "visit" &&
     !isReservedEventName(record.name) &&
     !record.bridge;
   const matchesOrigin = (record: CollectRecordV1) =>
@@ -491,7 +490,12 @@ export async function handleSubmitRequest(
     return prepared.forward ? prepared : undefined;
   }
 
-  async function deliver(record: CollectRecordV1, prepared: Ready) {
+  async function deliver(
+    record: CollectRecordV1,
+    prepared: Ready,
+    admission?: OrdinaryReplayAdmission,
+    standaloneFact?: EventEnvelopeV1,
+  ) {
     const standalone =
       record.kind === "event" && record.identity.kind === "standalone";
     const delivered = standalone
@@ -501,21 +505,26 @@ export async function handleSubmitRequest(
           body: JSON.stringify({
             siteId: prepared.siteId,
             events: [
-              await standaloneEnvelope(
-                request,
-                env,
-                record,
-                prepared.envelope.client,
-                receivedAt,
-                trace.id,
-              ),
+              standaloneFact ??
+                (await standaloneEnvelope(
+                  request,
+                  env,
+                  record,
+                  prepared.envelope.client,
+                  receivedAt,
+                  trace.id,
+                )),
             ],
+            ...(admission ? { ordinaryReplay: admission } : {}),
           }),
         })
       : await stub().fetch("https://ingest.internal/ingest", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify(prepared.envelope),
+          body: JSON.stringify({
+            ...prepared.envelope,
+            ...(admission ? { ordinaryReplay: admission } : {}),
+          }),
         });
     if (!delivered.ok) logger?.warn("submit.downstream_unavailable");
   }
@@ -539,6 +548,7 @@ export async function handleSubmitRequest(
     prepared: Ready;
     needsAdmission?: boolean;
     admission?: OrdinaryReplayAdmission;
+    standaloneFact?: EventEnvelopeV1;
   };
   const ready: Routed[] = [];
   let prove: ReturnType<typeof createOrdinaryReplayProver> | undefined;
@@ -567,6 +577,26 @@ export async function handleSubmitRequest(
       )
         continue;
       const approved = original as CollectProperties;
+      let standalone: EventEnvelopeV1 | undefined;
+      let identity: ReplayIdentity;
+      if (record.identity.kind === "visit") {
+        identity = record.identity;
+      } else {
+        standalone = await standaloneEnvelope(
+          request,
+          env,
+          record,
+          client,
+          receivedAt,
+          trace.id,
+        );
+        identity = {
+          kind: "standalone",
+          sessionId: standalone.sessionId,
+          visitorId: standalone.visitorId,
+          userId: standalone.userId,
+        };
+      }
       const projection = role.project(client.eventName, approved);
       if (
         !projection ||
@@ -579,7 +609,7 @@ export async function handleSubmitRequest(
         await (prove ??= createOrdinaryReplayProver(env, siteId))
       )({
         recordId: record.recordId,
-        visitId: record.identity.visitId,
+        identity,
         occurredAt: record.occurredAt,
         name: client.eventName,
         properties: approved,
@@ -594,24 +624,44 @@ export async function handleSubmitRequest(
         eventDataJson: payload.json,
         nodeCount: payload.nodeCount,
         payloadBytes: payload.payloadBytes,
-        occurredAt: resolveTrustedClientTimestamp(
-          record.occurredAt,
-          prepared.envelope.request.receivedAt,
-        ),
-        receivedAt: prepared.envelope.request.receivedAt,
+        occurredAt:
+          standalone?.occurredAt ??
+          resolveTrustedClientTimestamp(
+            record.occurredAt,
+            prepared.envelope.request.receivedAt,
+          ),
+        receivedAt:
+          standalone?.receivedAt ?? prepared.envelope.request.receivedAt,
         sequence: null,
         source: "browser",
-        visitId: record.identity.visitId,
-        sessionId: null,
-        visitorId: null,
-        userId: null,
+        visitId: identity.kind === "visit" ? identity.visitId : null,
+        sessionId: standalone?.sessionId ?? null,
+        visitorId: standalone?.visitorId ?? null,
+        userId: standalone?.userId ?? null,
       };
-      Object.assign(client, {
-        eventName: projection.name,
-        eventData: projection.properties,
-      });
-      prepared.envelope.request.body = JSON.stringify(client);
-      const routed = { record, prepared, needsAdmission: true };
+      if (!standalone) {
+        Object.assign(client, {
+          eventName: projection.name,
+          eventData: projection.properties,
+        });
+        prepared.envelope.request.body = JSON.stringify(client);
+      }
+      const routed: Routed = {
+        record,
+        prepared,
+        needsAdmission: true,
+        ...(standalone
+          ? {
+              standaloneFact: {
+                ...standalone,
+                name: fact.eventName,
+                properties: fact.eventDataJson,
+                nodeCount: fact.nodeCount,
+                payloadBytes: fact.payloadBytes,
+              },
+            }
+          : {}),
+      };
       ready.push(routed);
       assignments.push({ routed, prepared: fact, proof: marker });
     } catch {
@@ -638,9 +688,12 @@ export async function handleSubmitRequest(
   for (const item of ready) {
     if (item.needsAdmission && !item.admission) continue;
     try {
-      if (item.admission)
-        item.prepared.envelope.ordinaryReplay = item.admission;
-      await deliver(item.record, item.prepared);
+      await deliver(
+        item.record,
+        item.prepared,
+        item.admission,
+        item.standaloneFact,
+      );
     } catch {
       logger?.warn("submit.private_processing_failed");
     }

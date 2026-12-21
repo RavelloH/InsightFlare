@@ -4,6 +4,7 @@ import { jsonResponse } from "@/lib/edge/ingest/normalize";
 import {
   isOrdinaryReplayProof,
   ORDINARY_REPLAY_NEGATIVE_MAX_AGE_MS,
+  type OrdinaryReplayAdmission,
 } from "@/lib/edge/ingest/processing/replay-proof";
 import {
   pushInitialRealtimeSnapshotFromSource,
@@ -115,6 +116,29 @@ function browserEvent(
   };
 }
 
+function isReplayAdmission(value: unknown): value is OrdinaryReplayAdmission {
+  if (!value || typeof value !== "object") return false;
+  const { checkedAt, proof } = value as Partial<OrdinaryReplayAdmission>;
+  return (
+    isOrdinaryReplayProof(proof) &&
+    typeof checkedAt === "number" &&
+    Number.isSafeInteger(checkedAt) &&
+    checkedAt > 0
+  );
+}
+
+function isFreshReplayAdmission(
+  admission: OrdinaryReplayAdmission,
+  receivedAt: number,
+  now: number,
+): boolean {
+  const fresh = (at: number) =>
+    Number.isSafeInteger(at) &&
+    now >= at &&
+    now - at <= ORDINARY_REPLAY_NEGATIVE_MAX_AGE_MS;
+  return fresh(admission.checkedAt) && fresh(receivedAt);
+}
+
 export class LogDoEngine {
   readonly storageEngine: LogDoStorageEngine;
   readonly maintenance: LogDoMaintenance;
@@ -190,14 +214,14 @@ export class LogDoEngine {
     return this.admitted(() => this.ingestRequest(request));
   }
 
-  /** Authorized server events, already validated by the Worker API edge. */
+  /** Authorized server events or browser standalone facts from the Worker. */
   ingestEvents(request: Request): Promise<Response> {
     return this.admitted(() => this.ingestEventsRequest(request));
   }
 
   private async ingestEventsRequest(request: Request): Promise<Response> {
     const logger = currentInvocationLogger();
-    let body: { siteId?: unknown; events?: unknown };
+    let body: { siteId?: unknown; events?: unknown; ordinaryReplay?: unknown };
     try {
       body = await request.json();
     } catch {
@@ -212,31 +236,62 @@ export class LogDoEngine {
     )
       return new Response("Bad Request", { status: 400 });
     const envelopes = body.events;
+    const admission = body.ordinaryReplay;
+    // The internal /submit adapter sends exactly one already prepared
+    // standalone fact per admission. The trusted server batch is unchanged.
+    if (
+      admission !== undefined &&
+      (!isReplayAdmission(admission) ||
+        envelopes.length !== 1 ||
+        envelopes[0]?.source !== "browser" ||
+        envelopes[0].systemId !== null ||
+        envelopes[0].visitId !== null)
+    )
+      return new Response("Bad Request", { status: 400 });
     const operation = this.ingress.then(() => {
       const engine = this.storageEngine;
       const completions: Promise<unknown>[] = [];
       let duplicate = false;
-      const results = envelopes.map((envelope) => {
-        if (engine.state.events.has(envelope.eventId)) {
+      const results = envelopes.flatMap((envelope) => {
+        const prior = engine.state.events.get(envelope.eventId);
+        if (prior) {
           duplicate = true;
-          return { eventId: envelope.eventId, durable: "wal" as const };
+          if (admission && prior.ordinaryReplayProof !== admission.proof) {
+            logger?.warn(
+              prior.ordinaryReplayProof
+                ? "do.ingest.ordinary_replay_conflict"
+                : "do.ingest.ordinary_replay_unverifiable",
+            );
+            return [];
+          }
+          return [{ eventId: envelope.eventId, durable: "wal" as const }];
+        }
+        const receivedNow = this.host.now();
+        if (
+          admission &&
+          !isFreshReplayAdmission(admission, envelope.receivedAt, receivedNow)
+        ) {
+          logger?.warn("do.ingest.ordinary_replay_admission_expired");
+          return [];
         }
         // The synchronous prefix of maintenance.ingest appends before yielding.
         completions.push(
           this.maintenance.ingest({
             k: "ev",
-            t: this.host.now(),
+            t: receivedNow,
             r: {
               v: 4,
               ...(envelope.traceId ? { traceId: envelope.traceId } : {}),
+              ...(admission ? { ordinaryReplayProof: admission.proof } : {}),
               // Both callers are internal. Only /submit builds browser
               // standalone envelopes; the trusted API uses source=server.
-              ...(envelope.source === "browser" &&
-              envelope.systemId === null &&
-              envelope.visitId === null &&
-              envelope.sessionId === null &&
-              envelope.visitorId === null &&
-              envelope.userId === null
+              ...(admission ||
+              (envelope.source === "browser" &&
+                envelope.systemId === null &&
+                envelope.visitId === null &&
+                envelope.sessionId === null &&
+                envelope.visitorId === null &&
+                envelope.userId === null)
                 ? { deferStandaloneAnalytics: true as const }
                 : {}),
               siteId: this.host.siteId,
@@ -257,7 +312,7 @@ export class LogDoEngine {
             },
           }),
         );
-        return { eventId: envelope.eventId, durable: "wal" as const };
+        return [{ eventId: envelope.eventId, durable: "wal" as const }];
       });
       // A retried event may still be confirming its original append.
       if (duplicate) completions.push(this.reconcile());
@@ -302,9 +357,7 @@ export class LogDoEngine {
         !envelope.client.visitId ||
         !envelope.client.eventName ||
         isReservedEventName(envelope.client.eventName) ||
-        !isOrdinaryReplayProof(proof.proof) ||
-        !Number.isSafeInteger(proof.checkedAt) ||
-        proof.checkedAt < 1)
+        !isReplayAdmission(proof))
     )
       return badRequest();
 
@@ -444,14 +497,13 @@ export class LogDoEngine {
         }
         // A stale negative from the Worker must never create new effects.
         // Existing matching hot facts are already suppressed regardless.
-        const admissionNow = this.host.now();
-        const fresh = (at: number) =>
-          Number.isSafeInteger(at) &&
-          admissionNow >= at &&
-          admissionNow - at <= ORDINARY_REPLAY_NEGATIVE_MAX_AGE_MS;
         if (
           !prior &&
-          (!fresh(proof.checkedAt) || !fresh(envelope.request.receivedAt))
+          !isFreshReplayAdmission(
+            proof,
+            envelope.request.receivedAt,
+            this.host.now(),
+          )
         )
           return {
             completion: Promise.resolve(

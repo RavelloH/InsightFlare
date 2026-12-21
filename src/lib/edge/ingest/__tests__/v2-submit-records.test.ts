@@ -155,7 +155,7 @@ describe("submit records in the LogDO engine", () => {
       await f.engine.ingest(pv("linked"));
       const input = {
         recordId: "proof-event",
-        visitId: "linked",
+        identity: { kind: "visit" as const, visitId: "linked" },
         name: "original_event",
         occurredAt: now,
         properties: { plan: "docs", code: 1 },
@@ -175,7 +175,7 @@ describe("submit records in the LogDO engine", () => {
       expect(
         await proveOrdinaryReplayInput(f.env, "site", {
           ...input,
-          visitId: "elsewhere",
+          identity: { kind: "visit", visitId: "elsewhere" },
         }),
       ).not.toBe(original);
       const prepared = (name: string): M3EventRecord => ({
@@ -189,7 +189,7 @@ describe("submit records in the LogDO engine", () => {
         receivedAt: now,
         sequence: null,
         source: "browser",
-        visitId: input.visitId,
+        visitId: input.identity.visitId,
         sessionId: null,
         visitorId: null,
         userId: null,
@@ -759,240 +759,324 @@ describe("submit records in the LogDO engine", () => {
     }
   });
 
-  it("projects opt-in linked ordinary input once through real /submit, WAL and D1, including changed and removed rules", async () => {
-    const f = fixture(true, true);
-    const query = (sql: string) =>
-      sql.includes("AS replay_input_proof") &&
-      sql.includes(
-        "WHERE e.site_pk=(SELECT site_pk FROM site_identities WHERE site_id=?)",
-      );
-    try {
-      const prepare = f.d1.prepare.bind(f.d1);
-      let unavailable = false;
-      let proofReads = 0;
-      const statements = vi.spyOn(f.d1, "prepare").mockImplementation((sql) => {
-        if (query(sql)) {
-          ++proofReads;
-          if (unavailable) throw new Error("test db temporarily unavailable");
-        }
-        return prepare(sql);
-      });
-      let rules: object | undefined;
-      let blockedPaths: string[] = [];
-      const logical = "ordinary-visit";
-      const forwarded: string[] = [];
-      const env = {
-        ...f.env,
-        SITE_SETTINGS_KV: {
-          get: async () =>
-            JSON.stringify({
-              siteDomain: "example.com",
-              trackingStrength: "strong",
-              botProtectionEnabled: false,
-              ingestEventRules: rules,
-              pathBlacklist: blockedPaths,
-            }),
-        },
-        INGEST_DO: {
-          idFromName: (id: string) => id,
-          get: () => ({
-            fetch: (url: string, init: RequestInit) => {
-              forwarded.push(String(init.body));
-              return f.engine.ingest(new Request(url, init));
-            },
-          }),
-        },
-      } as unknown as Env;
-      const ip = "203.0.113.5";
-      const collectToken = await issueCollectToken({ env, siteId: "site", ip });
-      const send = async (records: Record<string, unknown>[]) => {
-        forwarded.length = 0;
-        const request = new Request("https://collector.example/submit", {
-          method: "POST",
-          headers: { origin: "https://example.com", "cf-connecting-ip": ip },
-          body: JSON.stringify({
-            version: 1,
-            siteId: "site",
-            collectToken,
-            records,
-          }),
-        });
-        const response = await handleSubmitRequest(request, env);
-        expect(response.status).toBe(204);
-        expect(await response.text()).toBe("");
-      };
-      const page = (visitId: string) => ({
-        kind: "pageview",
-        recordId: "page-" + visitId,
-        occurredAt: Date.now(),
-        visitId,
-        startedAt: Date.now(),
-        navigation: "initial",
-        visitorId: "visitor",
-        context: { hostname: "example.com", pathname: "/form" },
-      });
-      const event = (
-        recordId: string,
-        name = "cta",
-        pathname = "/form",
-        plan = "pro",
-        occurredAt = now,
-        visitId = logical,
-      ) => ({
-        kind: "event",
-        recordId,
-        occurredAt,
-        name,
-        properties: { plan, text: "fixture-private-unlisted" },
-        identity: { kind: "visit", visitId },
-        context: { hostname: "example.com", pathname },
-      });
-      const setProjection = (to: string) => {
-        rules = {
-          rules: [
-            {
-              from: "cta",
-              to,
-              fields: [
-                {
-                  from: "plan",
-                  to: "tier",
-                  values: [
-                    { from: "pro", to: "public_paid" },
-                    { from: "free", to: "public_free" },
-                  ],
-                },
-              ],
-            },
-          ],
-        };
-      };
-      const fact = (id: string) =>
-        f.d1.db
-          .prepare(
-            "SELECT n.name,e.properties_json,length(e.ordinary_replay_proof) AS proofBytes FROM events e JOIN event_names n ON n.id=e.event_name_id WHERE e.site_pk=1 AND e.event_id=?",
-          )
-          .get(id);
-      const effects = (id: string) =>
-        f.writeDataPoint.mock.calls.flatMap(([row]) =>
-          row?.blobs?.[1] === id ? [row.blobs[0]] : [],
+  it.each(["visit", "standalone"] as const)(
+    "projects opt-in %s ordinary input once through real /submit, WAL and D1, including changed and removed rules",
+    async (kind) => {
+      const f = fixture(true, true);
+      const query = (sql: string) =>
+        sql.includes("AS replay_input_proof") &&
+        sql.includes(
+          "WHERE e.site_pk=(SELECT site_pk FROM site_identities WHERE site_id=?)",
         );
-      // Existing unconfigured site retains the ordinary event and skips the D1 preflight.
-      await send([page(logical), event("legacy-off", "cta_before_opt_in")]);
-      expect(proofReads).toBe(0);
-      await f.engine.forceFlush();
-      expect(fact("legacy-off")).toEqual({
-        name: "cta_before_opt_in",
-        properties_json: '{"plan":"pro","text":"fixture-private-unlisted"}',
-        proofBytes: null,
-      });
+      try {
+        const prepare = f.d1.prepare.bind(f.d1);
+        let unavailable = false;
+        let proofReads = 0;
+        const statements = vi
+          .spyOn(f.d1, "prepare")
+          .mockImplementation((sql) => {
+            if (query(sql)) {
+              ++proofReads;
+              if (unavailable)
+                throw new Error("test db temporarily unavailable");
+            }
+            return prepare(sql);
+          });
+        let rules: object | undefined;
+        let blockedPaths: string[] = [];
+        const logical = "ordinary-visit";
+        const forwarded: string[] = [];
+        const env = {
+          ...f.env,
+          SITE_SETTINGS_KV: {
+            get: async () =>
+              JSON.stringify({
+                siteDomain: "example.com",
+                trackingStrength: "strong",
+                botProtectionEnabled: false,
+                ingestEventRules: rules,
+                pathBlacklist: blockedPaths,
+              }),
+          },
+          INGEST_DO: {
+            idFromName: (id: string) => id,
+            get: () => ({
+              fetch: (url: string, init: RequestInit) => {
+                forwarded.push(String(init.body));
+                const next = new Request(url, init);
+                return new URL(url).pathname === "/events"
+                  ? f.engine.ingestEvents(next)
+                  : f.engine.ingest(next);
+              },
+            }),
+          },
+        } as unknown as Env;
+        const ip = "203.0.113.5";
+        const collectToken = await issueCollectToken({
+          env,
+          siteId: "site",
+          ip,
+        });
+        const send = async (records: Record<string, unknown>[]) => {
+          forwarded.length = 0;
+          const request = new Request("https://collector.example/submit", {
+            method: "POST",
+            headers: { origin: "https://example.com", "cf-connecting-ip": ip },
+            body: JSON.stringify({
+              version: 1,
+              siteId: "site",
+              collectToken,
+              records,
+            }),
+          });
+          const response = await handleSubmitRequest(request, env);
+          expect(response.status).toBe(204);
+          expect(await response.text()).toBe("");
+        };
+        const page = (visitId: string) => ({
+          kind: "pageview",
+          recordId: "page-" + visitId,
+          occurredAt: Date.now(),
+          visitId,
+          startedAt: Date.now(),
+          navigation: "initial",
+          visitorId: "visitor",
+          context: { hostname: "example.com", pathname: "/form" },
+        });
+        const event = (
+          recordId: string,
+          name = "cta",
+          pathname = "/form",
+          plan = "pro",
+          occurredAt = now,
+          visitId = logical,
+        ) => ({
+          kind: "event",
+          recordId,
+          occurredAt,
+          name,
+          properties: { plan, text: "fixture-private-unlisted" },
+          identity:
+            kind === "visit"
+              ? { kind, visitId }
+              : {
+                  kind,
+                  visitorId: "approved-visitor",
+                  sessionId: "approved-session",
+                  userId: "approved-user",
+                },
+          context: { hostname: "example.com", pathname },
+        });
+        const setProjection = (to: string) => {
+          rules = {
+            rules: [
+              {
+                from: "cta",
+                to,
+                fields: [
+                  {
+                    from: "plan",
+                    to: "tier",
+                    values: [
+                      { from: "pro", to: "public_paid" },
+                      { from: "free", to: "public_free" },
+                    ],
+                  },
+                ],
+              },
+            ],
+          };
+        };
+        const fact = (id: string) =>
+          f.d1.db
+            .prepare(
+              "SELECT n.name,e.properties_json,length(e.ordinary_replay_proof) AS proofBytes FROM events e JOIN event_names n ON n.id=e.event_name_id WHERE e.site_pk=1 AND e.event_id=?",
+            )
+            .get(id);
+        const effects = (id: string) =>
+          f.writeDataPoint.mock.calls.flatMap(([row]) =>
+            row?.blobs?.[1] === id ? [row.blobs[0]] : [],
+          );
+        // Existing unconfigured site retains the ordinary event and skips the D1 preflight.
+        await send([page(logical), event("legacy-off", "cta_before_opt_in")]);
+        expect(proofReads).toBe(0);
+        await f.engine.forceFlush();
+        expect(fact("legacy-off")).toEqual({
+          name: "cta_before_opt_in",
+          properties_json: '{"plan":"pro","text":"fixture-private-unlisted"}',
+          proofBytes: null,
+        });
 
-      setProjection("cta_public");
-      blockedPaths = ["/private"];
-      const accepted = event("mapped-once");
-      await send([
-        accepted,
-        event("unknown-name", "unmatched"),
-        event("raw-blocked", "cta", "/private"),
-        event("unmatched-blocked", "unmatched", "/private"),
-        event("target-direct", "cta_public"),
-      ]);
-      expect(proofReads).toBe(1);
-      expect(forwarded).toHaveLength(2);
-      const mapped = forwarded.find((body) => body.includes("mapped-once"))!;
-      expect(mapped).toContain("public_paid");
-      expect(mapped).not.toMatch(/fixture-private-unlisted|"plan"|private/);
-      await f.engine.forceFlush();
-      expect(fact("mapped-once")).toEqual({
-        name: "cta_public",
-        properties_json: '{"tier":"public_paid"}',
-        proofBytes: 32,
-      });
-      expect(fact("unknown-name")).toEqual({
-        name: "unmatched",
-        properties_json: '{"plan":"pro","text":"fixture-private-unlisted"}',
-        proofBytes: 32,
-      });
-      for (const id of ["raw-blocked", "unmatched-blocked", "target-direct"])
-        expect(fact(id)).toBeUndefined();
+        setProjection("cta_public");
+        blockedPaths = ["/private"];
+        const accepted = event("mapped-once");
+        await send([
+          accepted,
+          event("unknown-name", "unmatched"),
+          event("raw-blocked", "cta", "/private"),
+          event("unmatched-blocked", "unmatched", "/private"),
+          event("target-direct", "cta_public"),
+        ]);
+        expect(proofReads).toBe(1);
+        expect(forwarded).toHaveLength(2);
+        const mapped = forwarded.find((body) => body.includes("mapped-once"))!;
+        expect(mapped).toContain("public_paid");
+        expect(mapped).not.toMatch(/fixture-private-unlisted|"plan"|private/);
+        await f.engine.forceFlush();
+        expect(fact("mapped-once")).toEqual({
+          name: "cta_public",
+          properties_json: '{"tier":"public_paid"}',
+          proofBytes: 32,
+        });
+        expect(fact("unknown-name")).toEqual({
+          name: "unmatched",
+          properties_json: '{"plan":"pro","text":"fixture-private-unlisted"}',
+          proofBytes: 32,
+        });
+        for (const id of ["raw-blocked", "unmatched-blocked", "target-direct"])
+          expect(fact(id)).toBeUndefined();
 
-      setProjection("cta_second");
-      await send([accepted]);
-      expect(forwarded).toEqual([]);
-      await send([event("mapped-once", "cta", "/form", "free")]);
-      expect(proofReads).toBe(3);
-      expect(forwarded).toEqual([]);
-      f.setTime(now + 31 * 60_000);
-      await f.engine.alarm();
-      f.engine.storageEngine.checkpoint();
-      f.restart();
-      expect(f.state().events.has("mapped-once")).toBe(false);
-      await send([accepted]);
-      expect(proofReads).toBe(4);
-      expect(forwarded).toEqual([]);
+        setProjection("cta_second");
+        await send([accepted]);
+        expect(forwarded).toEqual([]);
+        await send([event("mapped-once", "cta", "/form", "free")]);
+        expect(proofReads).toBe(3);
+        expect(forwarded).toEqual([]);
+        f.setTime(now + 31 * 60_000);
+        await f.engine.alarm();
+        f.engine.storageEngine.checkpoint();
+        f.restart();
+        expect(f.state().events.has("mapped-once")).toBe(false);
+        await send([accepted]);
+        expect(proofReads).toBe(4);
+        expect(forwarded).toEqual([]);
 
-      blockedPaths = ["/form"];
-      await send([accepted, event("privacy-revoked", "unmatched")]);
-      expect(proofReads).toBe(4);
-      expect(forwarded).toEqual([]);
-      blockedPaths = [];
-      const nextLogical = "fresh-ordinary-visit";
-      await send([
-        page(nextLogical),
-        event("new-mapping", "cta", "/form", "free", Date.now(), nextLogical),
-      ]);
-      expect(proofReads).toBe(5);
-      await f.engine.forceFlush();
-      expect(fact("new-mapping")).toEqual({
-        name: "cta_second",
-        properties_json: '{"tier":"public_free"}',
-        proofBytes: 32,
-      });
+        blockedPaths = ["/form"];
+        await send([accepted, event("privacy-revoked", "unmatched")]);
+        expect(proofReads).toBe(4);
+        expect(forwarded).toEqual([]);
+        blockedPaths = [];
+        const nextLogical = "fresh-ordinary-visit";
+        await send([
+          page(nextLogical),
+          event("new-mapping", "cta", "/form", "free", Date.now(), nextLogical),
+        ]);
+        expect(proofReads).toBe(5);
+        await f.engine.forceFlush();
+        expect(fact("new-mapping")).toEqual({
+          name: "cta_second",
+          properties_json: '{"tier":"public_free"}',
+          proofBytes: 32,
+        });
 
-      rules = { rules: [] }; // off for new events, but preserve prior admission proof.
-      await send([
-        accepted,
-        event("after-disable", "cta", "/form", "free", Date.now(), nextLogical),
-      ]);
-      expect(proofReads).toBe(6);
-      expect(forwarded).toHaveLength(1);
-      await f.engine.forceFlush();
-      expect(fact("after-disable")).toEqual({
-        name: "cta",
-        properties_json: '{"plan":"free","text":"fixture-private-unlisted"}',
-        proofBytes: 32,
-      });
-      expect(effects("mapped-once")).toEqual(["cta_public"]);
-      expect(
-        f.socketSend.mock.calls.filter(([msg]) => msg.includes("mapped-once")),
-      ).toHaveLength(1);
+        rules = { rules: [] }; // off for new events, but preserve prior admission proof.
+        await send([
+          accepted,
+          event(
+            "after-disable",
+            "cta",
+            "/form",
+            "free",
+            Date.now(),
+            nextLogical,
+          ),
+        ]);
+        expect(proofReads).toBe(6);
+        expect(forwarded).toHaveLength(1);
+        await f.engine.forceFlush();
+        expect(fact("after-disable")).toEqual({
+          name: "cta",
+          properties_json: '{"plan":"free","text":"fixture-private-unlisted"}',
+          proofBytes: 32,
+        });
+        expect(effects("mapped-once")).toEqual(["cta_public"]);
+        expect(
+          f.socketSend.mock.calls.filter(([msg]) =>
+            msg.includes("mapped-once"),
+          ),
+        ).toHaveLength(kind === "visit" ? 1 : 0);
+        expect(
+          f.d1.db
+            .prepare(
+              "SELECT visit_id,session_id,visitor_id,user_id FROM events WHERE event_id='mapped-once'",
+            )
+            .get(),
+        ).toEqual(
+          kind === "visit"
+            ? {
+                visit_id: logical,
+                session_id: null,
+                visitor_id: null,
+                user_id: null,
+              }
+            : {
+                visit_id: null,
+                session_id: "approved-session",
+                visitor_id: "approved-visitor",
+                user_id: "approved-user",
+              },
+        );
 
-      setProjection("cta_second");
-      await send(
-        Array.from({ length: 20 }, (_, i) =>
-          event("budget-" + i, "cta", "/form", "pro", Date.now(), nextLogical),
-        ),
-      );
-      expect(proofReads).toBe(7);
-      const last = statements.mock.calls
-        .filter(([sql]) => query(sql))
-        .at(-1)?.[0];
-      expect(last?.match(/\?/g)).toHaveLength(21);
-      expect(forwarded).toHaveLength(20);
+        setProjection("cta_second");
+        await send(
+          Array.from({ length: 20 }, (_, i) =>
+            event(
+              "budget-" + i,
+              "cta",
+              "/form",
+              "pro",
+              Date.now(),
+              nextLogical,
+            ),
+          ),
+        );
+        expect(proofReads).toBe(7);
+        const last = statements.mock.calls
+          .filter(([sql]) => query(sql))
+          .at(-1)?.[0];
+        expect(last?.match(/\?/g)).toHaveLength(21);
+        expect(forwarded).toHaveLength(20);
 
-      unavailable = true;
-      await send([
-        page("independent-after-failure"),
-        event("unavailable", "cta", "/form", "pro", Date.now(), nextLogical),
-      ]);
-      expect(proofReads).toBe(8);
-      expect(forwarded).toHaveLength(1);
-      expect(forwarded[0]).toContain("independent-after-failure");
-      expect(f.state().events.has("unavailable")).toBe(false);
-    } finally {
-      f.close();
-    }
-  });
+        unavailable = true;
+        await send([
+          page("independent-after-failure"),
+          event("unavailable", "cta", "/form", "pro", Date.now(), nextLogical),
+        ]);
+        expect(proofReads).toBe(8);
+        expect(forwarded).toHaveLength(1);
+        expect(forwarded[0]).toContain("independent-after-failure");
+        expect(f.state().events.has("unavailable")).toBe(false);
+        unavailable = false;
+        const before = proofReads;
+        // An older, untransformed fact with no proof remains unchanged on
+        // opt-in. The same ID is not permission to re-project it.
+        await send([event("legacy-off", "cta_before_opt_in")]);
+        expect(forwarded).toEqual([]);
+        expect(fact("legacy-off")).toMatchObject({ proofBytes: null });
+
+        const otherIdentity =
+          kind === "visit"
+            ? { kind: "standalone" }
+            : { kind: "visit", visitId: logical };
+        await send([{ ...accepted, identity: otherIdentity }]);
+        expect(forwarded).toEqual([]);
+        await send([
+          {
+            ...accepted,
+            identity:
+              kind === "visit"
+                ? { kind, visitId: nextLogical }
+                : { ...accepted.identity, sessionId: "replacement-session" },
+          },
+        ]);
+        expect(forwarded).toEqual([]);
+        expect(proofReads).toBe(before + 3);
+        expect(effects("mapped-once")).toEqual(["cta_public"]);
+      } finally {
+        f.close();
+      }
+    },
+  );
 
   it("deduplicates a retried visit event by record ID", async () => {
     const f = fixture();
@@ -1071,19 +1155,27 @@ describe("submit records in the LogDO engine", () => {
     }
   });
 
-  it.each([false, true])(
-    "persists a v7 standalone fact once without a Visit or Session (projection configured: %s)",
-    async (configured) => {
+  it.each([
+    { configured: false, fault: "none" },
+    { configured: true, fault: "none" },
+    { configured: true, fault: "D1 outage" },
+    { configured: true, fault: "lost response" },
+  ] as const)(
+    "persists a v7 standalone fact once without a Visit or Session (projection: $configured, fault: $fault)",
+    async ({ configured, fault }) => {
       const f = fixture(true, true);
       try {
         const eventId = "standalone-ordinary";
         const name = "newsletter_signup";
         const properties = { plan: "pro", channel: "newsletter" };
+        const projectedName = "newsletter_public";
+        const storedName = configured ? projectedName : name;
+        const expectedAE = fault === "lost response" ? [] : [storedName];
         const rules = {
           rules: [
             {
               from: name,
-              to: "newsletter_public",
+              to: projectedName,
               fields: [
                 {
                   from: "plan",
@@ -1161,8 +1253,21 @@ describe("submit records in the LogDO engine", () => {
         expect(f.state().events.has(eventId)).toBe(true);
         // Recover the deferred effect from the newly marked, unflushed WAL.
         f.restart();
+        if (fault === "D1 outage") {
+          f.d1.failBeforeBatch = true;
+          await expect(f.engine.forceFlush()).rejects.toThrow(
+            "injected D1 outage",
+          );
+          expect(f.d1.db.prepare("SELECT event_id FROM events").all()).toEqual(
+            [],
+          );
+          expect(analytics()).toEqual([]);
+          f.d1.failBeforeBatch = false;
+          await submit();
+        }
+        if (fault === "lost response") f.d1.loseResponseAfterCommit = true;
         await f.engine.forceFlush();
-        expect(analytics()).toEqual([name]);
+        expect(analytics()).toEqual(expectedAE);
         f.engine.storageEngine.checkpoint();
         f.restart();
         expect(f.state().events.has(eventId)).toBe(true);
@@ -1180,7 +1285,7 @@ describe("submit records in the LogDO engine", () => {
             .prepare(
               `SELECT e.event_id,n.name,e.occurred_at,e.received_at,e.source,
                 e.visit_id,e.session_id,e.visitor_id,e.user_id,e.properties_json,
-                e.ordinary_replay_proof
+                length(e.ordinary_replay_proof) AS proof_bytes
               FROM events e JOIN event_names n ON n.id=e.event_name_id
               WHERE e.site_pk=1`,
             )
@@ -1188,7 +1293,7 @@ describe("submit records in the LogDO engine", () => {
         ).toEqual([
           {
             event_id: eventId,
-            name,
+            name: storedName,
             occurred_at: now,
             received_at: now,
             source: "browser",
@@ -1196,18 +1301,19 @@ describe("submit records in the LogDO engine", () => {
             session_id: null,
             visitor_id: null,
             user_id: null,
-            properties_json: JSON.stringify(properties),
-            ordinary_replay_proof: null,
+            properties_json: JSON.stringify(
+              configured ? { tier: "paid" } : properties,
+            ),
+            proof_bytes: configured ? 32 : null,
           },
         ]);
         expect(
           f.writeDataPoint.mock.calls
             .filter(([row]) => row.blobs?.[1] === eventId)
             .map(([row]) => row.blobs?.[0]),
-        ).toEqual([name]);
+        ).toEqual(expectedAE);
 
-        // Run the production rollup on the closed hour; the replay must not
-        // count again or appear under the configured projection target.
+        // Count the first authorized fact in its original report hour only.
         const hour = Math.floor(now / HOUR_MS);
         const aggregation = await runEventAggregation({
           db: createDatabaseRuntime(env.DB),
@@ -1223,7 +1329,7 @@ describe("submit records in the LogDO engine", () => {
               WHERE r.site_pk=1`,
             )
             .all(),
-        ).toEqual([{ name, hour_bucket: hour, event_count: 1 }]);
+        ).toEqual([{ name: storedName, hour_bucket: hour, event_count: 1 }]);
 
         f.setTime(now + 31 * 60_000);
         await f.engine.alarm();
@@ -1231,12 +1337,19 @@ describe("submit records in the LogDO engine", () => {
         f.restart();
         expect(f.state().events.has(eventId)).toBe(false);
         await submit();
-        expect(analytics()).toEqual([name]);
-        // Keep the existing expired-timestamp and conflicting-ID disposition.
-        await expect(f.engine.forceFlush()).rejects.toThrow(
-          "quarantined records",
-        );
-        expect(analytics()).toEqual([name]);
+        expect(analytics()).toEqual(expectedAE);
+        if (configured) {
+          // Original event identity remains stable even when an unchanged
+          // replay falls outside the normal client timestamp window.
+          expect(f.state().events.has(eventId)).toBe(false);
+          await f.engine.forceFlush();
+        } else {
+          // The default, D1-preflight-free path retains its old disposition.
+          await expect(f.engine.forceFlush()).rejects.toThrow(
+            "quarantined records",
+          );
+        }
+        expect(analytics()).toEqual(expectedAE);
         expect(
           f.d1.db.prepare("SELECT occurred_at,received_at FROM events").all(),
         ).toEqual([{ occurred_at: now, received_at: now }]);
@@ -1457,205 +1570,230 @@ describe("submit records in the LogDO engine", () => {
     }
   });
 
-  it("keeps public batch validation, site-local identity and independently counted standalone effects across cold replay", async () => {
-    const f = fixture(true, true);
-    const otherStorage = new DurableSqlHarness();
-    try {
-      const otherSite = "another-site";
-      f.d1.db
-        .prepare("INSERT INTO site_identities(site_pk,site_id) VALUES (2,?)")
-        .run(otherSite);
-      initializeWalSchema(otherStorage);
-      initializeWalMeta(otherStorage);
-      const db = createDatabaseRuntime(f.env.DB);
-      const otherHost: LogDoHost = {
-        ...f.host,
-        storage: otherStorage,
-        siteId: otherSite,
-        resolveDatabase: async () => ({ db, sitePk: 2 }),
-      };
-      let other = new LogDoEngine(otherHost);
-      const forward = vi.fn(
-        async (id: string, url: string, init: RequestInit) => {
-          if (new URL(url).pathname !== "/events")
-            throw Error("unexpected destination");
-          const res = await (id === "site" ? f.engine : other).ingestEvents(
-            new Request(url, init),
+  it.each([false, true])(
+    "keeps public batch validation, site-local identity and independently counted standalone effects across cold replay (opt-in: %s)",
+    async (configured) => {
+      const f = fixture(true, true);
+      const otherStorage = new DurableSqlHarness();
+      try {
+        const otherSite = "another-site";
+        f.d1.db
+          .prepare("INSERT INTO site_identities(site_pk,site_id) VALUES (2,?)")
+          .run(otherSite);
+        initializeWalSchema(otherStorage);
+        initializeWalMeta(otherStorage);
+        const db = createDatabaseRuntime(f.env.DB);
+        const otherHost: LogDoHost = {
+          ...f.host,
+          storage: otherStorage,
+          siteId: otherSite,
+          resolveDatabase: async () => ({ db, sitePk: 2 }),
+        };
+        let other = new LogDoEngine(otherHost);
+        const forward = vi.fn(
+          async (id: string, url: string, init: RequestInit) => {
+            if (new URL(url).pathname !== "/events")
+              throw Error("unexpected destination");
+            const res = await (id === "site" ? f.engine : other).ingestEvents(
+              new Request(url, init),
+            );
+            return res;
+          },
+        );
+        const env = {
+          ...f.env,
+          SITE_SETTINGS_KV: {
+            get: async () =>
+              JSON.stringify({
+                siteDomain: "example.com",
+                trackingStrength: "strong",
+                botProtectionEnabled: false,
+                ...(configured
+                  ? {
+                      ingestEventRules: {
+                        rules: [
+                          {
+                            from: "newsletter_signup",
+                            to: "newsletter_public",
+                            fields: [],
+                          },
+                        ],
+                      },
+                    }
+                  : {}),
+              }),
+          },
+          INGEST_DO: {
+            idFromName: (id: string) => id,
+            get: (id: string) => ({
+              fetch: (url: string, init: RequestInit) => forward(id, url, init),
+            }),
+          },
+        } as unknown as Env;
+        const ip = "203.0.113.5";
+        const shared = "same-local-event";
+        const record = {
+          kind: "event",
+          recordId: shared,
+          occurredAt: now,
+          name: "newsletter_signup",
+          properties: {},
+          identity: { kind: "standalone" },
+          context: { hostname: "example.com", pathname: "/newsletter" },
+        };
+        const send = async (id: string, records: (typeof record)[]) => {
+          const collectToken = await issueCollectToken({ env, siteId: id, ip });
+          return handleSubmitRequest(
+            new Request("https://collector.example/submit", {
+              method: "POST",
+              headers: {
+                origin: "https://example.com",
+                "cf-connecting-ip": ip,
+              },
+              body: JSON.stringify({
+                version: 1,
+                siteId: id,
+                collectToken,
+                records,
+              }),
+            }),
+            env,
           );
-          return res;
-        },
-      );
-      const env = {
-        ...f.env,
-        SITE_SETTINGS_KV: {
-          get: async () =>
-            JSON.stringify({
-              siteDomain: "example.com",
-              trackingStrength: "strong",
-              botProtectionEnabled: false,
-            }),
-        },
-        INGEST_DO: {
-          idFromName: (id: string) => id,
-          get: (id: string) => ({
-            fetch: (url: string, init: RequestInit) => forward(id, url, init),
-          }),
-        },
-      } as unknown as Env;
-      const ip = "203.0.113.5";
-      const shared = "same-local-event";
-      const record = {
-        kind: "event",
-        recordId: shared,
-        occurredAt: now,
-        name: "newsletter_signup",
-        properties: {},
-        identity: { kind: "standalone" },
-        context: { hostname: "example.com", pathname: "/newsletter" },
-      };
-      const send = async (id: string, records: (typeof record)[]) => {
-        const collectToken = await issueCollectToken({ env, siteId: id, ip });
-        return handleSubmitRequest(
-          new Request("https://collector.example/submit", {
-            method: "POST",
-            headers: { origin: "https://example.com", "cf-connecting-ip": ip },
-            body: JSON.stringify({
-              version: 1,
-              siteId: id,
-              collectToken,
-              records,
-            }),
-          }),
-          env,
-        );
-      };
-      const invalid = await send("site", [record, record]);
-      expect(invalid.status).toBe(422);
-      expect(await invalid.text()).toContain("duplicate_record_id");
-      expect(forward).not.toHaveBeenCalled();
-      for (const id of ["site", otherSite]) {
-        expect((await send(id, [record])).status).toBe(204);
-        expect((await send(id, [record])).status).toBe(204);
-      }
-      expect(forward).toHaveBeenCalledTimes(4);
-      expect(f.writeDataPoint).not.toHaveBeenCalled();
-      const sql: { query: string; binds: number }[] = [];
-      const prepare = f.d1.prepare.bind(f.d1);
-      const traced = vi.spyOn(f.d1, "prepare").mockImplementation((query) => {
-        const row = { query, binds: 0 };
-        sql.push(row);
-        const statement = prepare(query);
-        const bind = statement.bind.bind(statement);
-        vi.spyOn(statement, "bind").mockImplementation((...params) => {
-          row.binds = params.length;
-          return bind(...params);
+        };
+        const invalid = await send("site", [record, record]);
+        expect(invalid.status).toBe(422);
+        expect(await invalid.text()).toContain("duplicate_record_id");
+        expect(forward).not.toHaveBeenCalled();
+        for (const id of ["site", otherSite]) {
+          expect((await send(id, [record])).status).toBe(204);
+          expect((await send(id, [record])).status).toBe(204);
+        }
+        expect(forward).toHaveBeenCalledTimes(4);
+        expect(f.writeDataPoint).not.toHaveBeenCalled();
+        const sql: { query: string; binds: number }[] = [];
+        const prepare = f.d1.prepare.bind(f.d1);
+        const traced = vi.spyOn(f.d1, "prepare").mockImplementation((query) => {
+          const row = { query, binds: 0 };
+          sql.push(row);
+          const statement = prepare(query);
+          const bind = statement.bind.bind(statement);
+          vi.spyOn(statement, "bind").mockImplementation((...params) => {
+            row.binds = params.length;
+            return bind(...params);
+          });
+          return statement;
         });
-        return statement;
-      });
-      const beforeBatches = f.d1.batchCalls;
-      await f.engine.forceFlush();
-      await other.forceFlush();
-      traced.mockRestore();
-      const flushBatches = f.d1.batchCalls - beforeBatches;
-      expect(flushBatches).toBe(2);
-      expect(
-        sql.filter(({ query }) => query.includes("RETURNING event_id")),
-      ).toHaveLength(2);
-      expect(
-        sql.filter(({ query }) => query.includes("e.event_id IN (")),
-      ).toHaveLength(2);
-      expect(Math.max(...sql.map(({ binds }) => binds))).toBeLessThanOrEqual(
-        100,
-      );
-      // Resource evidence describes these two fresh local flushes only.
-      if (process.env.INSIGHTFLARE_E2E_COST_TRACE === "1")
-        console.info("standalone-fresh-two-sites", {
-          statements: sql.length,
-          batches: flushBatches,
-          totalBinds: sql.reduce((total, row) => total + row.binds, 0),
-          maxBinds: Math.max(...sql.map(({ binds }) => binds)),
-        });
-      const effects = () =>
-        f.writeDataPoint.mock.calls
-          .filter(([row]) => row.blobs?.[1] === shared)
-          .map(([row]) => row.indexes?.[0])
-          .sort();
-      expect(effects()).toEqual([otherSite, "site"]);
-      const facts = () =>
-        f.d1.db
-          .prepare(
-            "SELECT site_pk, event_id,visit_id,session_id,visitor_id,user_id FROM events ORDER BY site_pk",
-          )
-          .all();
-      const expected = [1, 2].map((site_pk) => ({
-        site_pk,
-        event_id: shared,
-        visit_id: null,
-        session_id: null,
-        visitor_id: null,
-        user_id: null,
-      }));
-      expect(facts()).toEqual(expected);
-      f.setTime(now + 31 * 60_000);
-      await f.engine.alarm();
-      await other.alarm();
-      f.engine.storageEngine.checkpoint();
-      other.storageEngine.checkpoint();
-      f.restart();
-      other = new LogDoEngine(otherHost);
-      expect([
-        f.state().events.has(shared),
-        other.storageEngine.state.events.has(shared),
-      ]).toEqual([false, false]);
-      // Replay already prepared facts to examine D1 duplicate identity, not the public
-      // 30s client-clock normalization (tested separately above).
-      const duplicate = standaloneBrowserEvent(shared);
-      for (const [id, engine] of [
-        ["site", f.engine],
-        [otherSite, other],
-      ] as const) {
-        const r = await engine.ingestEvents(
-          new Request("https://internal/events", {
-            method: "POST",
-            body: JSON.stringify({
-              siteId: id,
-              events: [duplicate, duplicate],
-            }),
-          }),
+        const beforeBatches = f.d1.batchCalls;
+        await f.engine.forceFlush();
+        await other.forceFlush();
+        traced.mockRestore();
+        const flushBatches = f.d1.batchCalls - beforeBatches;
+        expect(flushBatches).toBe(2);
+        expect(
+          sql.filter(({ query }) => query.includes("RETURNING event_id")),
+        ).toHaveLength(2);
+        expect(
+          sql.filter(({ query }) => query.includes("e.event_id IN (")),
+        ).toHaveLength(2);
+        expect(Math.max(...sql.map(({ binds }) => binds))).toBeLessThanOrEqual(
+          100,
         );
-        expect(r.status).toBe(202);
-        await engine.forceFlush();
+        // Resource evidence describes these two fresh local flushes only.
+        if (process.env.INSIGHTFLARE_E2E_COST_TRACE === "1")
+          console.info("standalone-fresh-two-sites", {
+            statements: sql.length,
+            batches: flushBatches,
+            totalBinds: sql.reduce((total, row) => total + row.binds, 0),
+            maxBinds: Math.max(...sql.map(({ binds }) => binds)),
+          });
+        const effects = () =>
+          f.writeDataPoint.mock.calls
+            .filter(([row]) => row.blobs?.[1] === shared)
+            .map(([row]) => row.indexes?.[0])
+            .sort();
+        expect(effects()).toEqual([otherSite, "site"]);
+        const facts = () =>
+          f.d1.db
+            .prepare(
+              "SELECT site_pk, event_id,visit_id,session_id,visitor_id,user_id FROM events ORDER BY site_pk",
+            )
+            .all();
+        const expected = [1, 2].map((site_pk) => ({
+          site_pk,
+          event_id: shared,
+          visit_id: null,
+          session_id: null,
+          visitor_id: null,
+          user_id: null,
+        }));
+        expect(facts()).toEqual(expected);
+        f.setTime(now + 31 * 60_000);
+        await f.engine.alarm();
+        await other.alarm();
+        f.engine.storageEngine.checkpoint();
+        other.storageEngine.checkpoint();
+        f.restart();
+        other = new LogDoEngine(otherHost);
+        expect([
+          f.state().events.has(shared),
+          other.storageEngine.state.events.has(shared),
+        ]).toEqual([false, false]);
+        if (configured) {
+          for (const id of ["site", otherSite])
+            expect((await send(id, [record])).status).toBe(204);
+          expect(forward).toHaveBeenCalledTimes(4);
+        } else {
+          // Replay the earlier prepared facts to exercise the unconfigured
+          // path's D1 deduplication without client timestamp normalization.
+          const duplicate = standaloneBrowserEvent(shared);
+          for (const [id, engine] of [
+            ["site", f.engine],
+            [otherSite, other],
+          ] as const) {
+            const r = await engine.ingestEvents(
+              new Request("https://internal/events", {
+                method: "POST",
+                body: JSON.stringify({
+                  siteId: id,
+                  events: [duplicate, duplicate],
+                }),
+              }),
+            );
+            expect(r.status).toBe(202);
+            await engine.forceFlush();
+          }
+        }
+        expect(effects()).toEqual([otherSite, "site"]);
+        expect(facts()).toEqual(expected);
+        expect(
+          f.socketSend.mock.calls.filter(([body]) => body.includes(shared)),
+        ).toEqual([]);
+        const hour = Math.floor(now / HOUR_MS);
+        expect(
+          (
+            await runEventAggregation({
+              db,
+              now: (hour + 13) * HOUR_MS,
+              limits: { steps: 24 },
+            })
+          ).failed,
+        ).toBe(0);
+        expect(
+          f.d1.db
+            .prepare(
+              "SELECT site_pk,event_count FROM event_hourly_rollups ORDER BY site_pk",
+            )
+            .all(),
+        ).toEqual([
+          { site_pk: 1, event_count: 1 },
+          { site_pk: 2, event_count: 1 },
+        ]);
+      } finally {
+        otherStorage.close();
+        f.close();
       }
-      expect(effects()).toEqual([otherSite, "site"]);
-      expect(facts()).toEqual(expected);
-      expect(
-        f.socketSend.mock.calls.filter(([body]) => body.includes(shared)),
-      ).toEqual([]);
-      const hour = Math.floor(now / HOUR_MS);
-      expect(
-        (
-          await runEventAggregation({
-            db,
-            now: (hour + 13) * HOUR_MS,
-            limits: { steps: 24 },
-          })
-        ).failed,
-      ).toBe(0);
-      expect(
-        f.d1.db
-          .prepare(
-            "SELECT site_pk,event_count FROM event_hourly_rollups ORDER BY site_pk",
-          )
-          .all(),
-      ).toEqual([
-        { site_pk: 1, event_count: 1 },
-        { site_pk: 2, event_count: 1 },
-      ]);
-    } finally {
-      otherStorage.close();
-      f.close();
-    }
-  });
+    },
+  );
 
   it("stores a Visit-less standalone browser event and deduplicates retries", async () => {
     const f = fixture();

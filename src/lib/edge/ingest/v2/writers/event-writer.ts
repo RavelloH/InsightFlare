@@ -98,7 +98,6 @@ export function assertM3Record(record: M3EventRecord): void {
       (!/^[a-f0-9]{64}$/.test(record.ordinaryReplayProof) ||
         record.systemId !== null ||
         record.source !== "browser" ||
-        record.visitId === null ||
         /^[#@]/.test(record.eventName))) ||
     !record.eventId ||
     !validIdentifier(record.eventId, limits.eventId) ||

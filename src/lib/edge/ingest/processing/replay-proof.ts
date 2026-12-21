@@ -41,13 +41,21 @@ function canonical(value: CollectJson): string {
   return JSON.stringify(value);
 }
 
-/** Research boundary, not wired to the default /submit flow. Invoke only
- * after verifying site, origin, input schema and both privacy checks. Input is
- * the already approved original ordinary fact, BEFORE changing name/props.
- * No context URLs, raw referrer, token, user labels or client transport header. */
+export type ReplayIdentity =
+  | { kind: "visit"; visitId: string }
+  | {
+      kind: "standalone";
+      sessionId: string | null;
+      visitorId: string | null;
+      userId: string | null;
+    };
+
+/** Prove only an already approved original ordinary fact, before projecting
+ * name or properties. Standalone identity is the policy-approved fact
+ * identity, not unfiltered client claims or a fabricated Visit. */
 type ApprovedInput = {
   recordId: string;
-  visitId: string;
+  identity: ReplayIdentity;
   occurredAt: number;
   name: string;
   properties: CollectProperties;
@@ -67,19 +75,28 @@ export async function createOrdinaryReplayProver(env: Env, siteId: string) {
   return async (input: ApprovedInput): Promise<string> => {
     if (
       !input.recordId ||
-      !input.visitId ||
+      (input.identity.kind === "visit" && !input.identity.visitId) ||
       !Number.isSafeInteger(input.occurredAt) ||
       input.occurredAt < 1 ||
       !input.name ||
       isReservedEventName(input.name)
     )
       throw Error("invalid_ordinary_replay_input");
+    // Keep the existing Visit input representation exactly as accepted.
+    const identity: CollectJson[] =
+      input.identity.kind === "visit"
+        ? ["visit", input.identity.visitId]
+        : [
+            "standalone-v1",
+            input.identity.sessionId,
+            input.identity.visitorId,
+            input.identity.userId,
+          ];
     const message = canonical([
       siteId,
       input.recordId,
       "browser",
-      "visit",
-      input.visitId,
+      ...identity,
       input.occurredAt,
       input.name,
       input.properties,
@@ -120,7 +137,7 @@ export async function prepareOrdinaryReplayBatch(
       ({ proof, prepared }) =>
         !isOrdinaryReplayProof(proof) ||
         !prepared.eventId ||
-        !prepared.visitId ||
+        (prepared.visitId !== null && !prepared.visitId) ||
         prepared.source !== "browser" ||
         prepared.systemId !== null ||
         isReservedEventName(prepared.eventName),
