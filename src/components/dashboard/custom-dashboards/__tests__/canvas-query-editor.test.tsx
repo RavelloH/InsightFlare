@@ -8,9 +8,11 @@ import { CanvasQueryEditor } from "@/components/dashboard/custom-dashboards/canv
 import {
   ObservedActivityResult,
   retainsPrivateVisitCardDraft,
+  terminalPrivateVisitDraftError,
 } from "@/components/dashboard/custom-dashboards/dashboard-page";
 import type { SourceCatalog } from "@/components/dashboard/custom-dashboards/source-catalog";
 import { SCOPED_EXPLORE_CAPABILITIES } from "@/lib/api-v1/contract/dto/explore";
+import { DashboardRequestError } from "@/lib/custom-dashboards/client/api";
 import type { DashboardQueryV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import { getMessages } from "@/lib/i18n/messages";
 
@@ -101,6 +103,33 @@ const catalog: SourceCatalog = {
 };
 
 describe("private Visits form draft reauthorization", () => {
+  it("discards only known terminal write rejections, not a transport or generic error", () => {
+    expect(
+      terminalPrivateVisitDraftError(
+        new DashboardRequestError(409, "dashboard_revision_conflict", 4),
+      ),
+    ).toBe("revision");
+    expect(
+      terminalPrivateVisitDraftError(
+        new DashboardRequestError(404, "dashboard_not_found"),
+      ),
+    ).toBe("authority");
+    expect(
+      terminalPrivateVisitDraftError(
+        new DashboardRequestError(400, "dashboard_source_out_of_scope"),
+      ),
+    ).toBe("source");
+    for (const failure of [
+      new TypeError("Failed to fetch"),
+      new DashboardRequestError(404, "request_failed"),
+      new DashboardRequestError(502, "request_failed"),
+      new DashboardRequestError(400, "invalid_dashboard"),
+      null,
+    ]) {
+      expect(terminalPrivateVisitDraftError(failure)).toBeNull();
+    }
+  });
+
   it("retains pending input and accepts only the same revision and complete scoped selection", () => {
     const draft = {
       revision: 3,

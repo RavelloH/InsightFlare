@@ -1755,6 +1755,19 @@ export function retainsPrivateVisitCardDraft(
   );
 }
 
+/** Only a typed authoring rejection invalidates a draft without a successful
+ * detail recheck. Network/server failures are not evidence of lost access. */
+export function terminalPrivateVisitDraftError(error: unknown) {
+  if (!(error instanceof DashboardRequestError)) return null;
+  if (error.status === 409 && error.code === "dashboard_revision_conflict")
+    return "revision";
+  if (error.status === 404 && error.code === "dashboard_not_found")
+    return "authority";
+  if (error.status === 400 && error.code === "dashboard_source_out_of_scope")
+    return "source";
+  return null;
+}
+
 function PrivateCanvasSourceChooser({
   source,
   catalog,
@@ -2259,6 +2272,7 @@ function PrivateScopedCanvasBody({
     choice: defaultScopedSourceChoice,
   };
   const addVisit = useMutation({
+    retry: false,
     mutationFn: (source: Exclude<DataSource, { type: "site" }>) =>
       addPrivateCanvasVisitCard(dashboard.id, {
         expectedRevision: dashboard.revision,
@@ -2271,19 +2285,29 @@ function PrivateScopedCanvasBody({
       toast.success(messages.customDashboards.toasts.saved);
     },
     onError: (error) => {
-      // The person can keep the typed title and selection until deciding to
-      // reload. Do not retry a stale write against a newer revision.
-      if (
-        error instanceof DashboardRequestError &&
-        error.code === "dashboard_revision_conflict"
-      ) {
-        toast.error(messages.customDashboards.toasts.conflict, {
+      const terminal = terminalPrivateVisitDraftError(error);
+      if (!terminal) {
+        errorToast(messages, error);
+        return;
+      }
+      onVisitDraftChange(null);
+      const copy = messages.customDashboards;
+      toast.error(
+        terminal === "revision"
+          ? copy.toasts.conflict
+          : terminal === "authority"
+            ? copy.notFound
+            : copy.toasts.outOfScope,
+        {
           action: {
-            label: messages.customDashboards.toasts.reload,
+            label: copy.toasts.reload,
             onClick: () => void refreshSavedSource(),
           },
-        });
-      } else errorToast(messages, error);
+        },
+      );
+      // The same authenticated detail read removes protected data when the
+      // write has already confirmed loss of dashboard authority.
+      if (terminal === "authority") void refreshSavedSource();
     },
   });
   const previewCard = preview ? cards.get(preview.card.id) : undefined;
@@ -2330,7 +2354,10 @@ function PrivateScopedCanvasBody({
           .join(" · ")}
       />
 
-      {!catalog.loading && !catalog.unavailable && canAddVisit ? (
+      {!catalog.loading &&
+      !catalog.unavailable &&
+      canAddVisit &&
+      !terminalPrivateVisitDraftError(addVisit.error) ? (
         <AdvancedOptions
           label={canvasCopy(locale, "addScopedVisits")}
           open={activeDraft.open}
