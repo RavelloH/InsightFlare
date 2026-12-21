@@ -53,6 +53,7 @@ import {
 } from "@/lib/edge/analytics/providers/d1/internal/team";
 import {
   queryAuthorizedVisitExploreFromD1,
+  readRawObservedVisitHoursFromD1,
   readRawVisitSiteMetricPartitionsFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 import { readTeamBreakdown } from "@/lib/edge/analytics/providers/d1/operations/team-breakdown";
@@ -1419,6 +1420,315 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
       expect(
         local.trace.preparedSql.filter((sql) => /\bFROM visits\b/i.test(sql)),
       ).toHaveLength(0);
+    } finally {
+      local.db.close();
+    }
+  });
+
+  it("fills only absent stored raw observations using exact covered DST intervals", async () => {
+    const local = crossSiteFixture(51);
+    const reset = () => {
+      local.trace.preparedSql.length = 0;
+      local.trace.bindings.length = 0;
+    };
+    try {
+      local.db.exec(`DELETE FROM visits;
+        INSERT INTO teams(id,name,slug,owner_user_id) VALUES ('outside','Outside','outside','owner');
+        UPDATE sites SET team_id='outside' WHERE id='site-51';
+        DELETE FROM site_identities WHERE site_id='site-50';`);
+      const ids = local.ids.slice(0, 50);
+      const put = local.db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,status,
+        started_at,last_activity_at,pathname,hostname
+      ) VALUES (?,?,?,'x','y','complete',?,?,'/','example.test')`);
+      const hour = 3_600_000;
+      const startNYFall = Date.UTC(2026, 10, 1, 4);
+      const startNYSpring = Date.UTC(2026, 2, 8, 5);
+      const startLordHowe = Date.UTC(2026, 3, 4, 14);
+      const read = async (
+        start: number,
+        end: number,
+        zone: string,
+        sites: readonly string[] = ids,
+        options: {
+          stageClock?: number;
+          workingEnv?: Env;
+          capture?: number;
+          deadlineMs?: number;
+          audience?: "private-dashboard" | "api-v1";
+        } = {},
+      ) => {
+        reset();
+        const snapshot = createSemanticSubjectDomain({
+          origin: "team",
+          teamId: "team" as TeamId,
+          siteIds: sites.map((id) => id as SiteId),
+        });
+        return readRawObservedVisitHoursFromD1(
+          options.workingEnv ?? local.env,
+          snapshot,
+          {
+            context: teamQueryContext(
+              "team",
+              options.audience ?? "private-dashboard",
+              snapshot.siteIds,
+            ),
+            time: createQueryTime(start, end, zone, options.capture ?? end),
+            authorizationFingerprint: "owner-test",
+          },
+          "observed",
+          {
+            now: () => options.stageClock ?? end + 1,
+            deadlineMs: options.deadlineMs,
+          },
+        );
+      };
+      const fill = {
+        id: "filled",
+        kind: "zeroFill" as const,
+        inputs: ["observed"],
+        params: { mode: "confirmed-stored-absence" as const },
+      };
+      function run(proof: Awaited<ReturnType<typeof read>>) {
+        const result = executeInternalScopedMetricDag(proof, [fill]);
+        if (!result.ok) throw new Error(JSON.stringify(result.issue));
+        return result.datasets.get("filled")!;
+      }
+      const factSql = () =>
+        local.trace.preparedSql.filter((sql) => /\bFROM visits\b/i.test(sql));
+      expect(canvasTransformSchema.safeParse(fill).success).toBe(false);
+      for (const [zone, start, boundaries, offsets] of [
+        [
+          "America/New_York",
+          startNYFall,
+          [0, 1, 2, 3, 4],
+          [-14400, -14400, -18000, -18000],
+        ],
+        [
+          "America/New_York",
+          startNYSpring,
+          [0, 1, 2, 3, 4],
+          [-18000, -18000, -14400, -14400],
+        ],
+        [
+          "Australia/Lord_Howe",
+          startLordHowe,
+          [0, 1, 1.5, 2.5],
+          [39600, 37800, 37800],
+        ],
+      ] as const) {
+        local.db.exec("DELETE FROM visits");
+        const times = boundaries.map((n) => start + n * hour);
+        const end = times.at(-1)!;
+        const seen = times[2]!;
+        put.run(1, "site-1", "edge", seen, seen);
+        put.run(2, "site-2", "second", seen + 10, seen + 10);
+        put.run(1, "site-1", "excluded-end", end, end);
+        put.run(2, "site-2", "excluded-before", start - 1, start);
+        put.run(51, "site-51", "foreign", start, start);
+        const proof = await read(start, end, zone);
+        expect(factSql()).toHaveLength(2);
+        expect(local.trace.preparedSql).toHaveLength(3); // + one zero-fact census.
+        expect(factSql()[1]).toContain(
+          "FROM observed_visit_window WHERE covered<>50",
+        );
+        expect(proof.table.rows.map((row) => row.values.bucketStart)).toEqual([
+          datasetValue(seen),
+        ]);
+        const output = run(proof);
+        const native = local.db.prepare(`SELECT COUNT(*) AS n
+          FROM visits v JOIN site_identities i ON i.site_pk=v.site_pk
+          JOIN sites s ON s.id=i.site_id
+          WHERE s.team_id='team' AND v.started_at>=? AND v.started_at<?`);
+        const expectedRows = times.slice(0, -1).map((boundary, i) => {
+          const stop = times[i + 1]!;
+          const n = native.get(boundary, stop)?.n;
+          return {
+            key: [datasetValue(boundary)],
+            values: {
+              bucketStart: datasetValue(boundary),
+              bucketEndExclusive: datasetValue(stop),
+              utcOffsetSeconds: datasetValue(offsets[i]!),
+              views: datasetValue(Number(n)),
+              observation: datasetValue(n ? "stored" : "confirmed-absent"),
+            },
+          };
+        });
+        expect(output.rows).toEqual(expectedRows);
+        expect(output.metadata).toMatchObject({
+          completeness: "complete",
+          precision: "exact",
+          provenance: "derived",
+          zeroFill: {
+            kind: "stored-visit-absence",
+            observedBuckets: 1,
+            filledBuckets: offsets.length - 1,
+          },
+        });
+        expect(output.metadata.analysis).toBeUndefined();
+        expect(output.metadata.additivePartitionFields).toBeUndefined();
+        expect(output.totals).toBeUndefined();
+        expect(factSql()).toHaveLength(2);
+        expect(executeCanvasTransforms([output], [fill])).toMatchObject({
+          ok: false,
+        });
+        expect(
+          executeInternalScopedMetricDag(proof, [
+            {
+              id: "copy",
+              kind: "project",
+              inputs: ["observed"],
+              params: {
+                fields: [{ fieldId: "bucketStart" }, { fieldId: "views" }],
+              },
+            },
+            { ...fill, inputs: ["copy"] },
+          ]),
+        ).toMatchObject({
+          ok: false,
+          issue: {
+            code: "unsupported_shape",
+            path: ["transforms", 1, "inputs"],
+          },
+        });
+        expect(
+          executeInternalScopedMetricDag(proof, [
+            fill,
+            {
+              id: "aggregate",
+              kind: "reaggregate",
+              inputs: ["filled"],
+              params: { fieldId: "views", as: "total" },
+            },
+          ]),
+        ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+      }
+      local.db.exec("DELETE FROM visits");
+      const noObservations = await read(
+        startNYFall,
+        startNYFall + hour,
+        "UTC",
+        ["site-50"],
+      );
+      expect(noObservations.table.rows).toHaveLength(0);
+      expect(run(noObservations).rows[0]?.values).toMatchObject({
+        views: datasetValue(0),
+        observation: datasetValue("confirmed-absent"),
+      });
+      expect(factSql()).toHaveLength(2);
+      const cap = await read(startNYFall, startNYFall + 100 * hour, "UTC");
+      expect(run(cap).rows).toHaveLength(100);
+      expect(factSql()).toHaveLength(2);
+      for (const [sites, scope, kind] of [
+        [[], "private-dashboard", "data-unavailable"],
+        [["site-51"], "private-dashboard", "not-found"],
+        [["site-1"], "api-v1", "not-found"],
+        [local.ids, "private-dashboard", "query-cost-exceeded"],
+      ] as const) {
+        await expect(
+          read(startNYFall, startNYFall + hour, "UTC", sites, {
+            audience: scope,
+          }),
+        ).rejects.toMatchObject({ domainError: { kind } });
+        expect(factSql()).toHaveLength(0);
+      }
+      await expect(
+        read(startNYFall, startNYFall + 101 * hour, "UTC"),
+      ).rejects.toMatchObject({
+        domainError: { kind: "query-cost-exceeded" },
+      });
+      expect(factSql()).toHaveLength(0);
+      await expect(
+        read(startNYFall + 1, startNYFall + hour, "UTC"),
+      ).rejects.toMatchObject({
+        domainError: { kind: "invalid-input" },
+      });
+      expect(factSql()).toHaveLength(0);
+      await expect(
+        read(startNYFall, startNYFall + hour, "UTC", ids, {
+          capture: startNYFall,
+        }),
+      ).rejects.toMatchObject({
+        domainError: { kind: "invalid-input" },
+      });
+      expect(factSql()).toHaveLength(0);
+      await expect(
+        read(startNYFall, startNYFall + hour, "UTC", ids, {
+          stageClock: startNYFall,
+        }),
+      ).rejects.toMatchObject({
+        domainError: { kind: "invalid-input" },
+      });
+      expect(factSql()).toHaveLength(0);
+
+      await expect(
+        read(startNYFall, startNYFall + hour, "UTC", ids, {
+          deadlineMs: startNYFall + hour,
+        }),
+      ).rejects.toMatchObject({
+        domainError: { kind: "deadline-exceeded" },
+      });
+      expect(local.trace.preparedSql).toHaveLength(0);
+      const changeStart = local.db.prepare(
+        "UPDATE sites SET created_at=? WHERE id='site-2'",
+      );
+      for (const lower of [0, Math.floor(startNYFall / 1000) + 1]) {
+        changeStart.run(lower);
+        await expect(
+          read(startNYFall, startNYFall + hour, "UTC"),
+        ).rejects.toMatchObject({
+          domainError: { kind: "data-unavailable" },
+        });
+        expect(factSql()).toHaveLength(0);
+      }
+      // Change the authority/coverage only after the fact-budget statement.
+      // The actual result statement must itself withhold facts and no zeros
+      // can be minted on the strength of the earlier census.
+      for (const test of ["coverage", "tenant"] as const) {
+        changeStart.run(2);
+        local.db.exec("UPDATE sites SET team_id='team' WHERE id='site-2'");
+        const canonical = local.env.DB;
+        const workingEnv = {
+          ...local.env,
+          DB: {
+            prepare(sql: string) {
+              if (sql.includes("qualified AS MATERIALIZED")) {
+                if (test === "coverage")
+                  changeStart.run(Math.floor(startNYFall / 1000) + 1);
+                else
+                  local.db.exec(
+                    "UPDATE sites SET team_id='outside' WHERE id='site-2'",
+                  );
+              }
+              return canonical.prepare(sql);
+            },
+          } as D1Database,
+        };
+        await expect(
+          read(startNYFall, startNYFall + hour, "UTC", ids, { workingEnv }),
+        ).rejects.toMatchObject({
+          domainError: {
+            kind: test === "coverage" ? "data-unavailable" : "not-found",
+          },
+        });
+        expect(factSql()).toHaveLength(2);
+      }
+      // Existing raw row sentinel still fails instead of filling a truncated scan.
+      local.db.exec("UPDATE sites SET team_id='team' WHERE id='site-2'");
+      changeStart.run(2);
+      local.db
+        .prepare(
+          `WITH RECURSIVE n(v) AS (VALUES(1) UNION ALL SELECT v+1 FROM n WHERE v<20001)
+        INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,status,started_at,last_activity_at,pathname,hostname)
+        SELECT 1,'site-1','cap-'||v,' ','','complete',?,?,'/','example.test' FROM n`,
+        )
+        .run(startNYFall, startNYFall);
+      await expect(
+        read(startNYFall, startNYFall + hour, "UTC"),
+      ).rejects.toMatchObject({
+        domainError: { kind: "query-cost-exceeded" },
+      });
+      expect(factSql()).toHaveLength(1);
     } finally {
       local.db.close();
     }

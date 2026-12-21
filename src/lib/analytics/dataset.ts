@@ -232,6 +232,12 @@ export interface DatasetMetadata {
     readonly minimumViews: number;
     readonly coverage: "measured" | "empty-scope";
   };
+  /** Covered D1 observations at read time, not collection or historical completeness. */
+  readonly zeroFill?: {
+    readonly kind: "stored-visit-absence";
+    readonly observedBuckets: number;
+    readonly filledBuckets: number;
+  };
   /** Unpublished private description; never contains runtime proof or raw state. */
   readonly analysis?: PrivateVisitViewsAnalysis;
   /** Display label from this fixed query's already authorized resource; never an identifier. */
@@ -325,6 +331,183 @@ export interface CohortDataset extends DatasetBase {
 }
 
 export type TypedDataset = DatasetTable | FunnelDataset | CohortDataset;
+
+export interface RawVisitHourInterval {
+  readonly startMs: number;
+  readonly endExclusiveMs: number;
+  readonly utcOffsetSeconds: number;
+}
+type RawVisitHour = RawVisitHourInterval & { readonly views: number | null };
+
+const rawVisitHourColumns = Object.freeze(
+  (
+    [
+      {
+        id: "bucketStart",
+        label: "Bucket start",
+        role: "dimension",
+        type: "instant",
+        unit: "epoch-ms",
+        nullable: false,
+        aggregation: null,
+        additivity: "unknown",
+        semanticType: "time-bucket-start",
+      },
+      {
+        id: "bucketEndExclusive",
+        label: "Bucket end (exclusive)",
+        role: "dimension",
+        type: "instant",
+        unit: "epoch-ms",
+        nullable: false,
+        aggregation: null,
+        additivity: "unknown",
+        semanticType: "time-bucket-end",
+      },
+      {
+        id: "utcOffsetSeconds",
+        label: "UTC offset",
+        role: "dimension",
+        type: "integer",
+        unit: "seconds",
+        nullable: false,
+        aggregation: null,
+        additivity: "unknown",
+        semanticType: "utc-offset",
+      },
+      {
+        id: "views",
+        label: "Stored views",
+        role: "measure",
+        type: "integer",
+        unit: "count",
+        nullable: false,
+        aggregation: "count",
+        additivity: "non-additive",
+        semanticType: "visit.views",
+      },
+      {
+        id: "observation",
+        label: "Stored observation status",
+        role: "dimension",
+        type: "string",
+        unit: null,
+        nullable: false,
+        aggregation: null,
+        additivity: "unknown",
+        semanticType: null,
+      },
+    ] satisfies DatasetColumn[]
+  ).map((field) => Object.freeze(field)),
+);
+
+export function rawVisitHourRow(hour: RawVisitHour): DatasetRow {
+  const cell = (x: number | string) => Object.freeze(datasetValue(x));
+  const start = cell(hour.startMs);
+  return Object.freeze({
+    key: Object.freeze([start]),
+    values: Object.freeze({
+      bucketStart: start,
+      bucketEndExclusive: cell(hour.endExclusiveMs),
+      utcOffsetSeconds: cell(hour.utcOffsetSeconds),
+      views: cell(hour.views ?? 0),
+      observation: cell(hour.views === null ? "confirmed-absent" : "stored"),
+    }),
+  });
+}
+
+/** Request-local proof minted by a completed current, single-snapshot D1 raw
+ * reader. Neither serializing a Dataset nor deserializing dates recreates it. */
+export class RawObservedVisitHours {
+  readonly #hours: readonly RawVisitHour[];
+
+  private constructor(
+    readonly table: DatasetTable,
+    hours: readonly RawVisitHour[],
+  ) {
+    this.#hours = hours;
+    Object.freeze(this);
+  }
+
+  static fromCoveredCurrentRaw(
+    datasetId: string,
+    report: DatasetWindow,
+    grid: readonly RawVisitHourInterval[],
+    observed: readonly (RawVisitHourInterval & { readonly views: number })[],
+  ): RawObservedVisitHours | null {
+    const frozenReport = datasetAnalysisWindowSchema.safeParse(report);
+    if (
+      !/^[A-Za-z0-9_-]{1,64}$/.test(datasetId) ||
+      !frozenReport.success ||
+      !grid.length ||
+      grid.length > 100 ||
+      observed.length > grid.length ||
+      grid[0]?.startMs !== report.fromMs ||
+      grid.at(-1)?.endExclusiveMs !== report.toMs
+    )
+      return null;
+    let next = report.fromMs;
+    const byStart = new Map<number, RawVisitHourInterval>();
+    for (const hour of grid) {
+      if (
+        hour.startMs !== next ||
+        !Number.isSafeInteger(hour.endExclusiveMs) ||
+        hour.endExclusiveMs <= hour.startMs ||
+        !Number.isSafeInteger(hour.utcOffsetSeconds) ||
+        Math.abs(hour.utcOffsetSeconds) >= 86_400
+      )
+        return null;
+      byStart.set(hour.startMs, hour);
+      next = hour.endExclusiveMs;
+    }
+    const counts = new Map<number, number>();
+    for (const hour of observed) {
+      const interval = byStart.get(hour.startMs);
+      if (
+        !interval ||
+        hour.endExclusiveMs !== interval.endExclusiveMs ||
+        hour.utcOffsetSeconds !== interval.utcOffsetSeconds ||
+        !Number.isSafeInteger(hour.views) ||
+        hour.views < 1 ||
+        counts.has(hour.startMs)
+      )
+        return null;
+      counts.set(hour.startMs, hour.views);
+    }
+    const hours = Object.freeze(
+      grid.map(({ startMs, endExclusiveMs, utcOffsetSeconds }) =>
+        Object.freeze({
+          startMs,
+          endExclusiveMs,
+          utcOffsetSeconds,
+          views: counts.get(startMs) ?? null,
+        }),
+      ),
+    );
+    const table: DatasetTable = Object.freeze({
+      id: datasetId,
+      kind: "table",
+      columns: rawVisitHourColumns,
+      rows: Object.freeze(
+        hours.filter(({ views }) => views !== null).map(rawVisitHourRow),
+      ),
+      metadata: Object.freeze({
+        factSource: "visit",
+        provenance: "raw",
+        precision: "exact",
+        completeness: "complete",
+        window: frozenReport.data,
+        grain: "visit-observation-hour",
+      }),
+    });
+    return new RawObservedVisitHours(table, hours);
+  }
+
+  /** Native proof is tied to the original immutable table, not its fields. */
+  hoursFor(table: DatasetTable): readonly RawVisitHour[] | null {
+    return table === this.table ? this.#hours : null;
+  }
+}
 
 export function datasetValue(
   value: string | number | boolean | DatasetInterval | null | undefined,

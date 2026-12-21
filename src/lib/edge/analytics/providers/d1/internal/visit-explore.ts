@@ -4,7 +4,10 @@ import {
   RAW_VISIT_SITE_METRIC_RECIPES,
   type RawVisitPartitionMetric,
 } from "@/lib/analytics/calculation";
-import { RawVisitSiteMetricPartitions } from "@/lib/analytics/dataset";
+import {
+  RawObservedVisitHours,
+  RawVisitSiteMetricPartitions,
+} from "@/lib/analytics/dataset";
 import { D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
@@ -67,6 +70,7 @@ import {
   buildTimeBuckets,
   buildVisitSourceCte,
   buildVisitSourceCteForSites,
+  observedVisitWindowCte,
   queryD1All,
   type QueryWindow,
   type TimeBucket,
@@ -218,6 +222,7 @@ function numeric(v: unknown, integer = false): number | null {
 interface VisitGroupPlanOptions {
   readonly canonicalSiteKey?: boolean;
   readonly currentRawTeam?: TeamId;
+  readonly proveObservedLowerBound?: true;
   readonly timeBuckets?: TimeBucket[];
 }
 
@@ -684,20 +689,7 @@ export function prepareScopedApiVisitSiteRanking(
   };
 }
 
-/** Plan the complete calendar once, then reuse its exact UTC boundaries
- * in the canonical Visit set reducer. No filling gaps or paging the series. */
-export function prepareScopedApiVisitHourly(
-  env: Env,
-  snapshot: SemanticSubjectDomain,
-  input: VisitExploreQuery,
-  execution: EventExploreExecution,
-) {
-  const { guard, measureId, dimensionId } = guardScopedApiVisitGroup(
-    snapshot,
-    input,
-    execution,
-    "hour",
-  );
+function completeVisitHourlyGrid(input: VisitExploreQuery): TimeBucket[] {
   boundedReadRange(input);
   const { range, reportingTimeZone } = input.time;
   const rejectWindow = () => {
@@ -732,10 +724,27 @@ export function prepareScopedApiVisitHourly(
     calendar.buckets.at(-1)?.endExclusiveMs !== range.endExclusiveMs
   )
     rejectWindow();
-  const timeBuckets = calendar.buckets.map((bucket) => ({
+  return calendar.buckets.map((bucket) => ({
     ...bucket,
     timestampMs: bucket.startMs,
   }));
+}
+
+/** Plan the complete calendar once, then reuse its exact UTC boundaries
+ * in the canonical Visit set reducer. No filling gaps or paging the series. */
+export function prepareScopedApiVisitHourly(
+  env: Env,
+  snapshot: SemanticSubjectDomain,
+  input: VisitExploreQuery,
+  execution: EventExploreExecution,
+) {
+  const { guard, measureId, dimensionId } = guardScopedApiVisitGroup(
+    snapshot,
+    input,
+    execution,
+    "hour",
+  );
+  const timeBuckets = completeVisitHourlyGrid(input);
   const plan = planTeamVisitAggregates(
     snapshot.siteIds,
     input,
@@ -754,43 +763,188 @@ export function prepareScopedApiVisitHourly(
       if (!plan) return null;
       const result = await readTeamVisitAggregates(env, input, plan, guard);
       guard();
-      const offsetAt = createCalendarUtcOffsetReader(reportingTimeZone);
-      const seen = new Set<number>();
-      const rows = result.map((row) => {
-        const key = row.dimensions[dimensionId];
-        const views = row.measures[measureId];
-        const bucket =
-          key?.kind === "value" && typeof key.value === "number"
-            ? byStart.get(key.value)
-            : undefined;
-        if (
-          !bucket ||
-          seen.has(bucket.startMs) ||
-          typeof views !== "number" ||
-          !Number.isSafeInteger(views) ||
-          views < 1
-        )
-          throw new AnalyticsProviderDomainError({
-            kind: "data-unavailable",
-            retryable: false,
-          });
-        seen.add(bucket.startMs);
-        return {
-          bucket,
-          views,
-          utcOffsetSeconds: offsetAt(bucket.startMs),
-        };
-      });
-      return rows
-        .sort((a, b) => a.bucket.startMs - b.bucket.startMs)
-        .map(({ bucket, views, utcOffsetSeconds }) => ({
-          bucketStart: new Date(bucket.startMs).toISOString(),
-          bucketEndExclusive: new Date(bucket.endExclusiveMs).toISOString(),
-          utcOffsetSeconds,
-          views,
-        }));
+      return decodeVisitHourlyRows(
+        result,
+        byStart,
+        measureId,
+        dimensionId,
+        input.time.reportingTimeZone,
+      ).map(({ startMs, endExclusiveMs, utcOffsetSeconds, views }) => ({
+        bucketStart: new Date(startMs).toISOString(),
+        bucketEndExclusive: new Date(endExclusiveMs).toISOString(),
+        utcOffsetSeconds,
+        views,
+      }));
     },
   };
+}
+
+function decodeVisitHourlyRows(
+  result: readonly ExploreRow[],
+  byStart: ReadonlyMap<number, TimeBucket>,
+  measureId: string,
+  dimensionId: string,
+  timeZone: VisitExploreQuery["time"]["reportingTimeZone"],
+) {
+  const offsetAt = createCalendarUtcOffsetReader(timeZone);
+  const seen = new Set<number>();
+  return result
+    .map((row) => {
+      const key = row.dimensions[dimensionId];
+      const views = row.measures[measureId];
+      const bucket =
+        key?.kind === "value" && typeof key.value === "number"
+          ? byStart.get(key.value)
+          : undefined;
+      if (
+        !bucket ||
+        seen.has(bucket.startMs) ||
+        typeof views !== "number" ||
+        !Number.isSafeInteger(views) ||
+        views < 1
+      )
+        return unavailableObservedVisitWindow();
+      seen.add(bucket.startMs);
+      return {
+        startMs: bucket.startMs,
+        endExclusiveMs: bucket.endExclusiveMs,
+        utcOffsetSeconds: offsetAt(bucket.startMs),
+        views,
+      };
+    })
+    .sort((a, b) => a.startMs - b.startMs);
+}
+
+function unavailableObservedVisitWindow(): never {
+  throw new AnalyticsProviderDomainError({
+    kind: "data-unavailable",
+    retryable: false,
+  });
+}
+
+/** Whole-window D1 stored observations only at this read, not proof of site
+ * activity, ingestion delivery/timeliness, or pre-reset historical coverage. */
+export async function readRawObservedVisitHoursFromD1(
+  env: Env,
+  snapshot: SemanticSubjectDomain,
+  request: Pick<
+    VisitExploreQuery,
+    "context" | "time" | "authorizationFingerprint"
+  >,
+  datasetId: string,
+  execution: EventExploreExecution = {},
+): Promise<RawObservedVisitHours> {
+  const now = execution.now ?? Date.now;
+  const bounded = {
+    ...execution,
+    now,
+    deadlineMs: Math.min(
+      execution.deadlineMs ?? Infinity,
+      now() + EVENT_EXPLORE_DEADLINE_MS,
+    ),
+  };
+  const guard = () => guardEventExploreExecution(bounded);
+  guard();
+  const { context, time, authorizationFingerprint } = request;
+  const { teamId } = snapshot;
+  if (
+    !teamId ||
+    !matchesPrivateScopedExploreSubject(context, snapshot) ||
+    !context.policy.allowedOperations.has("explore") ||
+    !authorizationFingerprint
+  )
+    denyChangedVisitPartitionScope();
+  if (
+    Object.keys(request).some(
+      (key) => !["context", "time", "authorizationFingerprint"].includes(key),
+    ) ||
+    time.fullHistory ||
+    time.readRange ||
+    time.filterRange ||
+    time.filterRangeEmpty ||
+    time.paginationBinding ||
+    !Number.isSafeInteger(time.range.startMs) ||
+    !Number.isSafeInteger(time.range.endExclusiveMs) ||
+    !Number.isSafeInteger(time.capturedAtMs) ||
+    time.range.startMs < 1000 ||
+    time.range.endExclusiveMs > time.capturedAtMs ||
+    time.capturedAtMs > now() ||
+    time.range.endExclusiveMs - time.range.startMs >
+      (context.policy.limits.maxRangeMs ?? Infinity)
+  )
+    invalid("timeRange", "unsupported_covered_observation_window");
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(datasetId))
+    invalid("query", "unsupported_observation_dataset_id");
+  const siteIds = [...snapshot.siteIds];
+  if (siteIds.length === 0) unavailableObservedVisitWindow();
+  if (siteIds.length > 50) expensive();
+  const current = {
+    range: {
+      startMs: time.range.startMs,
+      endExclusiveMs: time.range.endExclusiveMs,
+    },
+    capturedAtMs: time.capturedAtMs,
+    reportingTimeZone: time.reportingTimeZone,
+  };
+  const input = {
+    context,
+    time: current,
+    authorizationFingerprint,
+    source: "visit",
+    grain: "visit",
+    interval: "hour",
+    scopePreference: "auto",
+    dimensions: [
+      { id: "bucketStart", field: { kind: "visit", field: "visitedAt" } },
+    ],
+    measures: [{ id: "views", operation: "metric", metric: "views" }],
+  } satisfies VisitExploreQuery;
+  validateVisitExplore(input);
+  const timeBuckets = completeVisitHourlyGrid(input);
+  const plan = planTeamVisitAggregates(
+    siteIds,
+    input,
+    createTeamExploreFactStatementBudget(),
+    { timeBuckets, currentRawTeam: teamId, proveObservedLowerBound: true },
+  );
+  if (plan?.shards.length !== 1) expensive();
+  const [grant] = await queryD1All<{ authorized: number; covered: number }>(
+    env,
+    `WITH ${observedVisitWindowCte(siteIds.length)} SELECT authorized,covered FROM observed_visit_window`,
+    [...siteIds, teamId, Math.floor(current.range.startMs / 1000)],
+  );
+  guard();
+  if (grant?.authorized !== siteIds.length) denyChangedVisitPartitionScope();
+  if (grant?.covered !== siteIds.length) unavailableObservedVisitWindow();
+  const rows = await readTeamVisitAggregates(env, input, plan, guard);
+  guard();
+  const byStart = new Map<number, TimeBucket>(
+    timeBuckets.map((b) => [b.startMs, b]),
+  );
+  const observed = decodeVisitHourlyRows(
+    rows,
+    byStart,
+    "views",
+    "bucketStart",
+    current.reportingTimeZone,
+  );
+  const offsetAt = createCalendarUtcOffsetReader(current.reportingTimeZone);
+  return (
+    RawObservedVisitHours.fromCoveredCurrentRaw(
+      datasetId,
+      {
+        fromMs: current.range.startMs,
+        toMs: current.range.endExclusiveMs,
+        timeZone: current.reportingTimeZone,
+      },
+      timeBuckets.map(({ startMs, endExclusiveMs }) => ({
+        startMs,
+        endExclusiveMs,
+        utcOffsetSeconds: offsetAt(startMs),
+      })),
+      observed,
+    ) ?? unavailableObservedVisitWindow()
+  );
 }
 
 function denyChangedVisitPartitionScope(): never {
@@ -1010,7 +1164,8 @@ function planTeamVisitAggregates(
   const reservedBindings =
     (brush ? 2 : 0) +
     (atoms.includes("bounces") ? 2 : 0) +
-    (options?.currentRawTeam ? 1 : 0);
+    (options?.currentRawTeam ? 1 : 0) +
+    (options?.proveObservedLowerBound ? 1 : 0);
   let shards;
   try {
     shards = usesScopedDataset
@@ -1046,6 +1201,7 @@ function planTeamVisitAggregates(
     shards,
     atoms,
     currentRawTeam: options?.currentRawTeam,
+    proveObservedLowerBound: options?.proveObservedLowerBound,
   };
 }
 
@@ -1065,8 +1221,21 @@ async function readTeamVisitAggregates(
   ) => void,
 ): Promise<ExploreRow[]> {
   if (!plan) return [];
-  const { range, w, dimensions, brush, shards, atoms, currentRawTeam } = plan;
-  const authority = currentRawTeam ? "team" : undefined;
+  const {
+    range,
+    w,
+    dimensions,
+    brush,
+    shards,
+    atoms,
+    currentRawTeam,
+    proveObservedLowerBound,
+  } = plan;
+  const authority = currentRawTeam
+    ? proveObservedLowerBound
+      ? "team-observed-window"
+      : "team"
+    : undefined;
   const { dims, dimSql, dimLimits, decode } = dimensions;
   const names = dimSql.map((d) => d.alias);
   const usesBounces = atoms.includes("bounces");
@@ -1144,30 +1313,46 @@ async function readTeamVisitAggregates(
     const bindingRange = [
       ...chunk,
       ...(currentRawTeam ? [currentRawTeam] : []),
+      ...(proveObservedLowerBound ? [Math.floor(range.startMs / 1000)] : []),
       range.startMs,
       range.endExclusiveMs,
     ];
-    const set = sitePksFromSiteIdsSql(chunk.length, authority);
-    const visitBudgetSql = currentRawTeam
-      ? `WITH authorized_visit_sites AS MATERIALIZED ${set}
+    const set = sitePksFromSiteIdsSql(
+      chunk.length,
+      currentRawTeam ? "team" : undefined,
+    );
+    const visitBudgetSql = proveObservedLowerBound
+      ? `WITH ${observedVisitWindowCte(chunk.length)}
+        SELECT count(*) AS n,
+          (SELECT authorized FROM observed_visit_window) AS authorized,
+          (SELECT covered FROM observed_visit_window) AS covered
+        FROM (SELECT 1 FROM visits
+          WHERE site_pk IN (SELECT site_pk FROM authorized_visit_sites)
+            AND started_at >= ? AND started_at < ?
+            AND (SELECT covered FROM observed_visit_window)=${chunk.length}
+          LIMIT ${MAX_VISITS + 1})`
+      : currentRawTeam
+        ? `WITH authorized_visit_sites AS MATERIALIZED ${set}
         SELECT count(*) AS n, (SELECT count(*) FROM authorized_visit_sites) AS authorized
         FROM (SELECT 1 FROM visits
           WHERE site_pk IN (SELECT site_pk FROM authorized_visit_sites)
             AND started_at >= ? AND started_at < ?
           LIMIT ${MAX_VISITS + 1})`
-      : `
+        : `
       SELECT count(*) AS n FROM (SELECT 1 FROM visits
         WHERE site_pk IN ${set} AND started_at >= ? AND started_at < ?
         LIMIT ${MAX_VISITS + 1})
     `;
-    const [visitBudget] = await queryD1All<{ n: number; authorized?: number }>(
-      env,
-      visitBudgetSql,
-      bindingRange,
-    );
+    const [visitBudget] = await queryD1All<{
+      n: number;
+      authorized?: number;
+      covered?: number;
+    }>(env, visitBudgetSql, bindingRange);
     guard();
     if (currentRawTeam && visitBudget?.authorized !== chunk.length)
       denyChangedVisitPartitionScope();
+    if (proveObservedLowerBound && visitBudget?.covered !== chunk.length)
+      unavailableObservedVisitWindow();
     if (!visitBudget || (visits += visitBudget.n) > MAX_VISITS) expensive();
     if (dataset?.visitReadsEventFacts) {
       const [eventBudget] = await queryD1All<{
@@ -1200,11 +1385,16 @@ async function readTeamVisitAggregates(
       FROM qualified f ${bounceJoin} ${groupBy} LIMIT ${MAX_GROUPS + 1}`;
     // The sentinel couples full site coverage to the same statement that
     // produced the atoms. A move away and back cannot look like an empty site.
-    const sealedAggregate = currentRawTeam
+    const sealedAggregate = proveObservedLowerBound
       ? `SELECT * FROM (${aggregate})
+        UNION ALL SELECT ${projections.map(() => "NULL").join(",")},
+          CASE WHEN authorized<>${chunk.length} THEN -1 ELSE -2 END
+        FROM observed_visit_window WHERE covered<>${chunk.length}`
+      : currentRawTeam
+        ? `SELECT * FROM (${aggregate})
         UNION ALL SELECT ${projections.map(() => "NULL").join(",")}, -1
         WHERE (SELECT count(*) FROM authorized_visit_sites) <> ${chunk.length}`
-      : aggregate;
+        : aggregate;
     const sql = `
       WITH ${dataset?.ctes ?? buildVisitSourceCteForSites(chunk.length, authority)},
       qualified AS MATERIALIZED (
@@ -1217,7 +1407,12 @@ async function readTeamVisitAggregates(
     const bindings = [
       ...(dataset
         ? dataset.bindings.map((b) => b.value)
-        : visitSourceBindingsForSites(chunk, w, currentRawTeam)),
+        : visitSourceBindingsForSites(
+            chunk,
+            w,
+            currentRawTeam,
+            proveObservedLowerBound,
+          )),
       ...(brush ? [brush.fromMs, brush.toMs] : []),
       ...(usesBounces ? [w.startMs, w.endExclusiveMs] : []),
     ];
@@ -1227,6 +1422,11 @@ async function readTeamVisitAggregates(
     guard();
     if (currentRawTeam && raw.some((row) => row.candidate_count === -1))
       denyChangedVisitPartitionScope();
+    if (
+      proveObservedLowerBound &&
+      raw.some((row) => row.candidate_count === -2)
+    )
+      unavailableObservedVisitWindow();
     candidates += Number(raw[0]?.candidate_count ?? 0);
     if (
       candidates > MAX_VISITS ||

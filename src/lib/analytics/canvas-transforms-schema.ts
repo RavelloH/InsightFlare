@@ -162,6 +162,16 @@ export type CanvasRuntimeConditional = z.output<
   typeof canvasRuntimeConditionalSchema
 >;
 
+/** Zero only after a complete same-snapshot retained raw Visit scan. */
+export const canvasRuntimeZeroFillSchema = transform(
+  "zeroFill",
+  1,
+  z.strictObject({ mode: z.literal("confirmed-stored-absence") }),
+);
+export type CanvasRuntimeZeroFill = z.output<
+  typeof canvasRuntimeZeroFillSchema
+>;
+
 /** Shared operator parameter entry for the existing persisted union and the
  * bounded internal demand lane. Runtime still uses the same evaluator. */
 const demandOperatorSchemas = {

@@ -18,6 +18,8 @@ import {
   canvasRuntimeTopSchema,
   type CanvasRuntimeUnion,
   canvasRuntimeUnionSchema,
+  type CanvasRuntimeZeroFill,
+  canvasRuntimeZeroFillSchema,
   type CanvasTransform,
   canvasTransformSchema,
 } from "./canvas-transforms-schema";
@@ -67,6 +69,8 @@ import {
   observedFixedBandRows,
   type RawObservedHistogramPartitions,
   type RawObservedSessionPageMomentPartitions,
+  RawObservedVisitHours,
+  rawVisitHourRow,
   RawVisitSiteMetricPartitions,
   type TypedDataset,
 } from "./dataset";
@@ -89,11 +93,13 @@ type CanvasRuntimeNode =
   | CanvasRuntimeTop
   | CanvasRuntimeUnion
   | CanvasRuntimeCast
-  | CanvasRuntimeConditional;
+  | CanvasRuntimeConditional
+  | CanvasRuntimeZeroFill;
 type InternalMetricProof =
   | RawVisitSiteMetricPartitions
   | RawObservedHistogramPartitions
-  | RawObservedSessionPageMomentPartitions;
+  | RawObservedSessionPageMomentPartitions
+  | RawObservedVisitHours;
 
 function formulaIssue(
   issues: CanvasTransformIssue[],
@@ -418,7 +424,10 @@ function reaggregateScopedMetric(
   meter: CanvasTransformMeter,
 ): DatasetTable {
   const { fieldId, as } = node.params;
-  const result = proof?.reaggregate(input, fieldId, () => meter.charge(1));
+  const result =
+    proof instanceof RawObservedVisitHours
+      ? undefined
+      : proof?.reaggregate(input, fieldId, () => meter.charge(1));
   if (result?.kind !== "exact")
     return failCanvasTransform(
       result?.kind === "unsafe-integer" ? "precision" : "unsupported_shape",
@@ -563,6 +572,35 @@ function evaluateCanvasNode(
         );
       table = conditionNativeVisitRows(node, first, meter);
       break;
+    case "zeroFill": {
+      const hours =
+        proof instanceof RawObservedVisitHours ? proof.hoursFor(first) : null;
+      if (!hours)
+        return failCanvasTransform(
+          "unsupported_shape",
+          [...meter.path, "inputs"],
+          "Zero fill requires the original covered stored Visit hourly observations",
+        );
+      meter.reserve(hours.length, first.columns.length);
+      const derived = deriveCanvasTable(
+        node.id,
+        first,
+        first.columns,
+        hours.map(rawVisitHourRow),
+      );
+      table = {
+        ...derived,
+        metadata: {
+          ...derived.metadata,
+          zeroFill: {
+            kind: "stored-visit-absence",
+            observedBuckets: first.rows.length,
+            filledBuckets: hours.length - first.rows.length,
+          },
+        },
+      };
+      break;
+    }
     case "union": {
       const second = source[1]!;
       if (!sameNativeSource?.has(first) || !sameNativeSource.has(second))
@@ -660,9 +698,12 @@ function run(
             ? canvasRuntimeUnionSchema.safeParse(raw)
             : proof && raw?.kind === "conditional"
               ? canvasRuntimeConditionalSchema.safeParse(raw)
-              : internalCast && raw?.kind === "cast"
-                ? canvasRuntimeCastSchema.safeParse(raw)
-                : canvasTransformSchema.safeParse(raw);
+              : proof instanceof RawObservedVisitHours &&
+                  raw?.kind === "zeroFill"
+                ? canvasRuntimeZeroFillSchema.safeParse(raw)
+                : internalCast && raw?.kind === "cast"
+                  ? canvasRuntimeCastSchema.safeParse(raw)
+                  : canvasTransformSchema.safeParse(raw);
     if (!parsed.success) {
       const first = parsed.error.issues[0];
       return failCanvasTransform(
