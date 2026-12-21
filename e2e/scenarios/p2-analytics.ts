@@ -1003,7 +1003,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         const plot = page.locator(
           "[data-private-scoped-canvas] [data-canvas-preset=time-bar][data-canvas-density]",
         );
-        const bars = plot.locator(".recharts-bar-rectangle");
+        const bars = plot.locator(
+          ".recharts-bar-rectangle path.recharts-rectangle",
+        );
         const all = [foldStart, secondFold, barAfterGap];
         await verifyHourlyBatch(await initial, all);
 
