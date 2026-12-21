@@ -132,6 +132,27 @@ export interface TeamExploreFactStatementBudget {
   reserve(statements: number): void;
 }
 
+export type PrivateCanvasFactExecution = EventExploreExecution & {
+  readonly capturedAtMs: number;
+};
+
+const privateCanvasFactBudgets = new WeakMap<
+  PrivateCanvasFactExecution,
+  ReturnType<typeof createTeamExploreFactStatementBudget>
+>();
+
+/** The host supplies the trusted execution object, never a client value.
+ * There is no shared provider result here, only physical capacity. */
+export function privateCanvasFactBudget(execution: PrivateCanvasFactExecution) {
+  guardEventExploreExecution(execution);
+  let budget = privateCanvasFactBudgets.get(execution);
+  if (!budget) {
+    budget = createTeamExploreFactStatementBudget();
+    privateCanvasFactBudgets.set(execution, budget);
+  }
+  return budget;
+}
+
 function guardTeamExploreShardCount(
   siteCount: number,
   sitesPerShard: number,

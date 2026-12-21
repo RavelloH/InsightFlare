@@ -258,6 +258,10 @@ type PrivateCanvasCardHostInput = {
 };
 
 type ScopedViewsRequest = NonNullable<ReturnType<typeof getScopedViewsRequest>>;
+type MeteredCanvasProof = {
+  readonly kind: "exact-views" | "paired-visit" | "exact-event";
+  readonly state: ScopedViewsRequest;
+};
 
 /** Private Dashboard context must already have authenticated its dashboard
  * resource. Each concrete data source (including legacy operands) is then
@@ -351,8 +355,7 @@ export async function readPrivateCanvasPairedDemandProof(
         scheduler: state.scheduler,
         allowScopedExplore: true,
       },
-      undefined,
-      state.execution,
+      { kind: "paired-visit", state },
     ),
     input.includePeriodComparison,
   );
@@ -460,27 +463,53 @@ function scopedViewsOperation(time: QueryTime) {
   ] as const;
 }
 
+type MeteredScalarProofInput = Omit<
+  PrivateCanvasCardHostInput,
+  "card" | "config" | "allowScopedExplore" | "ownerDraftNativeReads"
+> & {
+  readonly config: PrivateScopedDashboardConfig;
+  readonly cardId: string;
+};
+
 /** Internal proof of the ordinary saved-card reader on the shared raw
- * meter. No production transport can select this executor. */
-export async function readPrivateCanvasMeteredVisitViewsProof(
+ * meter. No production transport can select these executors. */
+export function readPrivateCanvasMeteredVisitViewsProof(
   request: Request,
   env: Env,
-  input: Omit<
-    PrivateCanvasCardHostInput,
-    "card" | "config" | "allowScopedExplore" | "ownerDraftNativeReads"
-  > & {
-    readonly config: PrivateScopedDashboardConfig;
-    readonly cardId: string;
-  },
+  input: MeteredScalarProofInput,
+) {
+  return readMeteredScalarProof(request, env, input, "exact-views");
+}
+
+export function readPrivateCanvasMeteredEventCountProof(
+  request: Request,
+  env: Env,
+  input: MeteredScalarProofInput,
+) {
+  return readMeteredScalarProof(request, env, input, "exact-event");
+}
+
+async function readMeteredScalarProof(
+  request: Request,
+  env: Env,
+  input: MeteredScalarProofInput,
+  kind: "exact-views" | "exact-event",
 ) {
   const parsed = privateScopedDashboardConfigSchema.safeParse(input.config);
   if (!parsed.success || !input.dashboardTeamId || input.factBrush) return null;
   const config = parsed.data;
   const card = config.cards.find(({ id }) => id === input.cardId);
-  if (!card || privateCanvasIndependentVisitMetric(card) !== "views")
-    return null;
+  if (!card) return null;
   const [query] = card.queries;
   if (!query || query.source.type === "site") return null;
+  if (
+    kind === "exact-views"
+      ? privateCanvasIndependentVisitMetric(card) !== "views"
+      : card.queries.length !== 1 ||
+        query.kind !== "explore" ||
+        query.definition.source !== "event"
+  )
+    return null;
   const state = getScopedViewsRequest(request, env, input);
   if (!state) return null;
   const host = privateCanvasCardHost(
@@ -494,7 +523,7 @@ export async function readPrivateCanvasMeteredVisitViewsProof(
       scheduler: state.scheduler,
       allowScopedExplore: true,
     },
-    state,
+    { kind, state },
   );
   return readCanvasCardData(config, card, host);
 }
@@ -705,8 +734,7 @@ function privateCanvasCardHost(
   request: Request,
   env: Env,
   input: PrivateCanvasCardHostInput,
-  scopedViews?: ScopedViewsRequest,
-  pairedVisitRequest?: ScopedViewsRequest["execution"],
+  metered?: MeteredCanvasProof,
 ): CanvasCardReadOptions & {
   readonly resolveScopedSubject: (
     source: CanvasScopedExploreSource,
@@ -716,6 +744,12 @@ function privateCanvasCardHost(
   } | null>;
 } {
   const { session, dashboardTeamId, timeRange } = input;
+  const scopedViews =
+    metered?.kind === "exact-views" ? metered.state : undefined;
+  const pairedVisitRequest =
+    metered?.kind === "paired-visit" ? metered.state.execution : undefined;
+  const eventRequest =
+    metered?.kind === "exact-event" ? metered.state.execution : undefined;
   const nowMs = input.nowMs ?? appNow();
   // Sibling cards and their reference reads must use the same actual site
   // membership. This cache is enabled only on the authenticated request.
@@ -934,10 +968,11 @@ function privateCanvasCardHost(
                   return plan.read(0, subscriber);
                 },
               })
-            : pairedVisitRequest
+            : pairedVisitRequest || eventRequest
               ? createD1TeamQueryRuntime({
                   env,
                   privateSharedVisitRequest: pairedVisitRequest,
+                  privateSharedEventRequest: eventRequest,
                 })
               : createEdgeTeamAnalyticsRuntime({
                   env,
@@ -945,7 +980,7 @@ function privateCanvasCardHost(
                   allowedSiteIds: siteIds,
                 }),
           secrets: env,
-          ...(scopedViews
+          ...(scopedViews || eventRequest
             ? {}
             : {
                 executePair: (run) =>

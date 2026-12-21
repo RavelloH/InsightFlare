@@ -44,6 +44,10 @@ import { readTeamTimeseries } from "@/lib/edge/analytics/providers/d1/operations
 import type { Env } from "@/lib/edge/types";
 interface D1TeamRuntimeBindings {
   readonly env: Env;
+  /** Internal targeted Event Canvas proof; never derives from the DTO. */
+  readonly privateSharedEventRequest?: Parameters<
+    typeof queryAuthorizedEventExploreFromD1
+  >[4];
   /** Internal paired-Visit Canvas proof; preserves canonical page/filter planning. */
   readonly privateSharedVisitRequest?: Parameters<
     typeof queryAuthorizedVisitExploreFromD1
@@ -146,6 +150,11 @@ function buildD1TeamProviderRegistry(
           ),
         };
         guardEventExploreExecution(bounded);
+        if (options.privateSharedEventRequest && request.source !== "event")
+          throw new AnalyticsProviderDomainError({
+            kind: "unsupported-operation",
+            operation: "explore",
+          });
         if (options.privateCurrentVisitViews) {
           if (request.source !== "visit" || privateVisitPairSide)
             throw new AnalyticsProviderDomainError({
@@ -182,6 +191,7 @@ function buildD1TeamProviderRegistry(
           request,
           bounded,
           privateEventProjection,
+          options.privateSharedEventRequest,
         );
         guardEventExploreExecution(bounded);
         return { ...result, value: { ...result.value, source: "event" } };
@@ -214,7 +224,11 @@ function buildD1TeamProviderRegistry(
       }),
     );
 
-  if (options.privateCurrentVisitViews || options.privateSharedVisitRequest)
+  if (
+    options.privateCurrentVisitViews ||
+    options.privateSharedVisitRequest ||
+    options.privateSharedEventRequest
+  )
     registry.useMiddleware(async (operation, input, next) => {
       if (operation !== "explore")
         throw new AnalyticsProviderDomainError({

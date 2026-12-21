@@ -89,6 +89,8 @@ import { reportSingleVisitSessionSql } from "./report-bounces";
 import { scopedDatasetFor } from "./scoped-dataset";
 import {
   createTeamExploreFactStatementBudget,
+  privateCanvasFactBudget,
+  type PrivateCanvasFactExecution,
   scopedDatasetsForSites,
   siteIdChunks,
   type TeamExploreFactStatementBudget,
@@ -491,7 +493,7 @@ export async function queryAuthorizedVisitExploreFromD1(
   input: VisitExploreQuery,
   execution: EventExploreExecution,
   pairedSide?: PrivateVisitComparisonSide,
-  scopedRequest?: ScopedVisitRequestExecution,
+  scopedRequest?: PrivateCanvasFactExecution,
 ): Promise<TypedQueryProviderResult<ExploreResult>> {
   const guard = () => guardEventExploreExecution(execution);
   guard();
@@ -564,7 +566,7 @@ export async function queryAuthorizedVisitExploreFromD1(
             );
         };
         return scopedRequest
-          ? planScopedCanvasVisitFacts(scopedRequest, prepare)
+          ? privateCanvasFactBudget(scopedRequest).planAtomically(prepare)
           : prepare(createTeamExploreFactStatementBudget());
       },
     },
@@ -619,37 +621,10 @@ type ScopedAlignmentInput = {
 
 type ScopedAlignmentRead = () => Promise<ExploreRow[]>;
 
-type ScopedVisitRequestExecution = EventExploreExecution & {
-  readonly capturedAtMs: number;
-};
-
-const scopedAlignmentRequests = new WeakMap<
-  ScopedVisitRequestExecution,
-  {
-    readonly budget: ReturnType<typeof createTeamExploreFactStatementBudget>;
-    readonly admitted: Map<string, ScopedAlignmentRead>;
-  }
+const scopedAlignmentReads = new WeakMap<
+  PrivateCanvasFactExecution,
+  Map<string, ScopedAlignmentRead>
 >();
-
-function scopedAlignmentState(execution: ScopedVisitRequestExecution) {
-  let state = scopedAlignmentRequests.get(execution);
-  if (!state) {
-    state = {
-      budget: createTeamExploreFactStatementBudget(),
-      admitted: new Map(),
-    };
-    scopedAlignmentRequests.set(execution, state);
-  }
-  return state;
-}
-
-function planScopedCanvasVisitFacts<T>(
-  execution: ScopedVisitRequestExecution,
-  prepare: (budget: TeamExploreFactStatementBudget) => T,
-) {
-  guardEventExploreExecution(execution);
-  return scopedAlignmentState(execution).budget.planAtomically(prepare);
-}
 
 /** This internal proof shares the ordinary 24-statement D1 meter across
  * staged graphs over one execution object. Reserve both sides atomically
@@ -657,7 +632,7 @@ function planScopedCanvasVisitFacts<T>(
 export function preparePrivateVisitAlignment(
   env: Env,
   sides: readonly [ScopedAlignmentInput, ScopedAlignmentInput?],
-  execution: ScopedVisitRequestExecution,
+  execution: PrivateCanvasFactExecution,
 ) {
   const live = sides.filter((side) => side !== undefined);
   const guard = () => guardEventExploreExecution(execution);
@@ -726,7 +701,13 @@ export function preparePrivateVisitAlignment(
     side,
     query: physicalQuery(side.query),
   }));
-  const { budget, admitted } = scopedAlignmentState(execution);
+  const budget = privateCanvasFactBudget(execution);
+  let reads = scopedAlignmentReads.get(execution);
+  if (!reads) {
+    reads = new Map();
+    scopedAlignmentReads.set(execution, reads);
+  }
+  const admitted = reads;
   const pending = new Map<string, ScopedAlignmentRead>();
   let plannedFactStatements = 0;
   const stagingBudget: TeamExploreFactStatementBudget = {
@@ -1903,7 +1884,7 @@ function comparisonSlot<T>() {
 /** Run independent existing validation for both filters before admitting
  * their exact D1 plans. Reference facts still wait for successful current. */
 export function createPrivateVisitComparisonPlan(
-  scopedRequest?: ScopedVisitRequestExecution,
+  scopedRequest?: PrivateCanvasFactExecution,
 ) {
   const slots = [
     comparisonSlot<PreparePrivateVisitSide | null>(),
@@ -1944,7 +1925,7 @@ export function createPrivateVisitComparisonPlan(
         }
       };
       return scopedRequest
-        ? planScopedCanvasVisitFacts(scopedRequest, prepare)
+        ? privateCanvasFactBudget(scopedRequest).planAtomically(prepare)
         : prepare(createTeamExploreFactStatementBudget());
     },
   );

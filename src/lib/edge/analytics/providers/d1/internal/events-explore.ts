@@ -66,6 +66,8 @@ import { compileJsonPointerValue } from "./filter-json-pointer-value";
 import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
 import {
   createTeamExploreFactStatementBudget,
+  privateCanvasFactBudget,
+  type PrivateCanvasFactExecution,
   scopedDatasetsForSites,
   siteIdChunks,
   type TeamExploreFactStatementBudget,
@@ -605,8 +607,12 @@ export async function queryAuthorizedEventExploreFromD1(
   input: EventExploreQuery,
   execution: EventExploreExecution,
   privateProjection?: InternalEventProjection,
+  scopedRequest?: PrivateCanvasFactExecution,
 ): Promise<TypedQueryProviderResult<EventExploreResult>> {
-  const guard = () => guardEventExploreExecution(execution);
+  const guard = () => {
+    guardEventExploreExecution(execution);
+    if (scopedRequest) guardEventExploreExecution(scopedRequest);
+  };
   guard();
   const subject = input.context.subject;
   if (
@@ -628,6 +634,24 @@ export async function queryAuthorizedEventExploreFromD1(
     },
   };
   validateEventExploreInput(checked);
+  if (
+    scopedRequest &&
+    (privateProjection ||
+      checked.time.capturedAtMs !== scopedRequest.capturedAtMs ||
+      !checked.eventTargets?.length ||
+      checked.measures.length !== 1 ||
+      checked.dimensions?.length ||
+      checked.interval ||
+      checked.sort ||
+      checked.statisticRollup ||
+      checked.comparison ||
+      checked.page?.cursor ||
+      checked.factBrush ||
+      checked.filters?.root ||
+      (checked.scopePreference !== "auto" &&
+        checked.scopePreference !== "event"))
+  )
+    invalid("query", "unsupported_private_event_count");
   if (checked.grain !== "event")
     invalid("grain", "unsupported_cross_site_event_grain");
   const measure = checked.measures.findIndex(
@@ -686,11 +710,15 @@ export async function queryAuthorizedEventExploreFromD1(
     guard,
     {
       prepare: (current, reference) => {
-        const budget = createTeamExploreFactStatementBudget();
-        const currentPlan = planAuthorizedEventCounts(siteIds, current, budget);
-        const referencePlan = reference
-          ? planAuthorizedEventCounts(siteIds, reference, budget)
-          : undefined;
+        const prepare = (budget: TeamExploreFactStatementBudget) => ({
+          currentPlan: planAuthorizedEventCounts(siteIds, current, budget),
+          referencePlan: reference
+            ? planAuthorizedEventCounts(siteIds, reference, budget)
+            : undefined,
+        });
+        const { currentPlan, referencePlan } = scopedRequest
+          ? privateCanvasFactBudget(scopedRequest).planAtomically(prepare)
+          : prepare(createTeamExploreFactStatementBudget());
         return async (side) => ({
           rows: await readAuthorizedEventCounts(
             env,

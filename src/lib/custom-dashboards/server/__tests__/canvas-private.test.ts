@@ -11,15 +11,22 @@ import {
 } from "@/lib/custom-dashboards/contract/canvas-http";
 import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
 import {
+  buildPrivateCanvasVisitCard,
   dashboardConfigV2Schema,
   type DashboardQueryV2,
   migrateDashboardConfigV1,
   privateCanvasConversionCard,
   privateCanvasPreviewCardSchema,
+  privateScopedDashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
 import type { CanvasScopedExploreSource } from "@/lib/custom-dashboards/server/canvas-host";
-import { readPrivateCanvasCardData } from "@/lib/custom-dashboards/server/canvas-private";
+import {
+  readPrivateCanvasCardData,
+  readPrivateCanvasMeteredEventCountProof,
+  readPrivateCanvasMeteredVisitViewsProof,
+  readPrivateCanvasPairedDemandProof,
+} from "@/lib/custom-dashboards/server/canvas-private";
 import { readCanvasCardData } from "@/lib/custom-dashboards/server/card-data";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
 import {
@@ -364,6 +371,178 @@ describe("private targeted Event scalar (schema-backed SQLite)", () => {
         expect(response.headers.get("cache-control")).toBe("no-store");
         expect(await response.json()).toMatchObject({ data: scalar(count) });
         expect(facts() - beforeRead).toBe(2);
+      }
+
+      // The same authorized saved dashboard can exercise both typed Event
+      // identities and the Visit providers under one internal request quota.
+      const customSaved = privateScopedDashboardConfigSchema.parse(
+        JSON.parse(String(afterConvert[0]!.config_json)),
+      );
+      function eventCard(index: number, cardId: string) {
+        const scoped = privateScopedDashboardConfigSchema.parse(
+          JSON.parse(String(afterConvert[index]!.config_json)),
+        ).cards[0]!;
+        return {
+          ...scoped,
+          id: cardId,
+          queries: scoped.queries.map((query) => ({ ...query, source: team })),
+        };
+      }
+      const ordinary = buildPrivateCanvasVisitCard("visit", "", team);
+      if (!ordinary) throw new Error("Missing canonical Visit Views card");
+      const paired = {
+        ...ordinary,
+        id: "paired",
+        queries: ordinary.queries.map((query) => ({
+          ...query,
+          context: {
+            ...query.context,
+            filterMode: "inherit",
+            comparison: "off",
+          },
+        })),
+      };
+      const portfolioCards = [
+        eventCard(0, "custom-event"),
+        eventCard(1, "system-event"),
+        eventCard(2, "missing-event"),
+        ordinary,
+        paired,
+      ];
+      const portfolio = privateScopedDashboardConfigSchema.parse({
+        ...customSaved,
+        layout: {
+          ...customSaved.layout,
+          items: portfolioCards.map(({ id }) => ({ cardId: id, size: "cube" })),
+        },
+        cards: portfolioCards,
+      });
+      const storeFixture = db.prepare(
+        "UPDATE dashboards SET config_json=? WHERE id=?",
+      );
+      storeFixture.run(JSON.stringify(portfolio), custom);
+      const request = () =>
+        new Request("https://app.test/api/private/dashboards/" + custom);
+      const physical = () =>
+        trace.preparedSql.filter((sql) =>
+          /\b(?:visits|events|visit_hourly_rollups|event_hourly_rollups)\b/i.test(
+            sql,
+          ),
+        ).length;
+      const baseInput = {
+        config: portfolio,
+        session: session("limited"),
+        dashboardTeamId: "t",
+        timeRange,
+        nowMs: now,
+      };
+      const stagedEvent = (req: Request, cardId: string, range = timeRange) =>
+        readPrivateCanvasMeteredEventCountProof(req, env, {
+          ...baseInput,
+          cardId,
+          timeRange: range,
+        });
+      try {
+        const originalCard = portfolio.cards.find(
+          ({ id }) => id === "custom-event",
+        )!;
+        const baseline = await readPrivateCanvasCardData(request(), env, {
+          ...baseInput,
+          card: originalCard,
+          allowScopedExplore: true,
+        });
+        const historical = {
+          ...timeRange,
+          from: new Date(now - 120_000).toISOString(),
+          to: timeRange.from,
+        };
+        const isolated = request();
+        let measured = physical();
+        const customCurrent = await stagedEvent(isolated, "custom-event");
+        expect(customCurrent).toEqual(baseline);
+        expect(customCurrent).toMatchObject(scalar(3));
+        expect(physical() - measured).toBe(2);
+        measured = physical();
+        expect(await stagedEvent(isolated, "custom-event")).toEqual(baseline);
+        expect(physical() - measured).toBe(0);
+        expect(await stagedEvent(isolated, "system-event")).toMatchObject(
+          scalar(4),
+        );
+        expect(
+          await stagedEvent(isolated, "custom-event", historical),
+        ).toMatchObject(scalar(1));
+        expect(
+          await stagedEvent(isolated, "system-event", historical),
+        ).toMatchObject(scalar(0));
+        expect(await stagedEvent(isolated, "missing-event")).toMatchObject(
+          scalar(0),
+        );
+        expect(physical() - measured).toBe(8);
+
+        const mixed = request();
+        measured = physical();
+        for (let i = 0; i < 11; i++) {
+          expect(
+            await readPrivateCanvasMeteredVisitViewsProof(mixed, env, {
+              ...baseInput,
+              cardId: ordinary.id,
+              timeRange: {
+                ...timeRange,
+                from: new Date(now - 60_000 - i * 1000).toISOString(),
+              },
+            }),
+          ).toMatchObject({ status: "ok" });
+        }
+        expect(physical() - measured).toBe(22);
+        expect(
+          await readPrivateCanvasPairedDemandProof(mixed, env, {
+            ...baseInput,
+            cardId: paired.id,
+            reference: { mode: "previous" },
+          }),
+        ).toMatchObject({
+          roots: [
+            {
+              side: "current",
+              outcome: { status: "failed", code: "query-cost-exceeded" },
+            },
+            { side: "reference", outcome: { status: "blocked" } },
+          ],
+        });
+        expect(physical() - measured).toBe(22);
+        expect(await stagedEvent(mixed, "custom-event")).toEqual(baseline);
+        expect(physical() - measured).toBe(24);
+        expect(await stagedEvent(mixed, "custom-event")).toEqual(baseline);
+        for (const outcome of [
+          await stagedEvent(mixed, "system-event"),
+          await stagedEvent(mixed, "custom-event", historical),
+          await stagedEvent(mixed, "missing-event"),
+        ]) {
+          expect(outcome).toMatchObject({
+            status: "unavailable",
+            queries: [{ status: "error", code: "query-cost-exceeded" }],
+            datasets: [],
+          });
+        }
+        expect(
+          await readPrivateCanvasMeteredEventCountProof(mixed, env, {
+            ...baseInput,
+            config: {
+              ...portfolio,
+              defaults: { ...portfolio.defaults, scopePreference: "session" },
+            },
+            cardId: "custom-event",
+          }),
+        ).toMatchObject({
+          status: "unavailable",
+          queries: [
+            { status: "error", code: "private_event_count_unfiltered_only" },
+          ],
+          datasets: [],
+        });
+        expect(physical() - measured).toBe(24);
+      } finally {
+        storeFixture.run(String(afterConvert[0]!.config_json), custom);
       }
 
       const beforeBlocked = facts();
