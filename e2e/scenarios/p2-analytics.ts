@@ -1651,7 +1651,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       "clock",
     );
     expect(clock.status).toBe(200);
-    const present = clock.payload.data!.nowMs;
+    const present = clock.payload?.data?.nowMs;
+    if (present === undefined) throw new Error("Missing local Worker clock");
     const at = present - 60_000;
     const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
       sql: [
