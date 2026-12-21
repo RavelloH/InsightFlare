@@ -1654,6 +1654,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const present = clock.payload?.data?.nowMs;
     if (present === undefined) throw new Error("Missing local Worker clock");
     const at = present - 60_000;
+    const reportFrom = present - 600_000;
     const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
       sql: [
         "INSERT OR IGNORE INTO site_identities(site_id) VALUES (" +
@@ -1667,7 +1668,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             ["a2", a, at + 1],
             ["a3", a, at + 2],
             ["b1", b, at],
-            ["b-outside", b, present + 12 * 60 * 60_000],
+            ["b-outside", b, present],
           ] as const
         ).map(
           ([suffix, siteId, timestamp]) =>
@@ -1695,7 +1696,12 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       kind: "explore",
       id,
       source: { type: "site", siteId },
-      context: { filterMode: "inherit" },
+      // The suite's frozen Worker clock need not match Chromium's wall clock.
+      // Both existing fixed binding ranges describe the exact seeded window.
+      context: {
+        filterMode: "inherit",
+        range: { preset: "custom", from: reportFrom, to: present },
+      },
       definition: {
         source: "visit",
         measures: [{ id: "Views", operation: "metric", metric: "views" }],
@@ -1818,6 +1824,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         { id: "Left" },
         {
           id: "Both",
+          metadata: { window: { fromMs: reportFrom, toMs: present } },
           rows: [
             {
               key: [],
