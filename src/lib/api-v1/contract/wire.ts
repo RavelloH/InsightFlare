@@ -4,6 +4,7 @@ import { TRAFFIC_CHANNEL_IDS } from "@/lib/analytics/traffic-channel-rules";
 import { TypedBatchItemSchema } from "@/lib/api-v1/contract/dto/batch";
 import {
   SCOPED_EXPLORE_SUBJECT_TYPES,
+  ScopedEventSiteRankingCapabilitySchema,
   ScopedExploreCapabilitySchema,
   ScopedExploreScalarCapabilitySchema,
   ScopedVisitHourlyCapabilitySchema,
@@ -16,8 +17,8 @@ import {
 import {
   ExploreColumnSchema,
   ExploreRowSchema,
+  SCOPED_SITE_RANKING_MAX_SITES,
   SCOPED_VISIT_HOURLY_MAX_BUCKETS,
-  SCOPED_VISIT_SITE_RANKING_MAX_SITES,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import {
   ActiveVisitorsSchema,
@@ -93,13 +94,14 @@ const scopedPossibleHourBuckets = z
   .describe(
     "All possible complete reporting-hour buckets in the requested window, including omitted intervals.",
   );
+const scopedRankRowSchema = z.strictObject({ siteId: z.string().min(1) });
 const scopedExploreWindow = {
   ...scopedExploreSubject,
   capability: ScopedExploreCapabilitySchema,
   eventKey: z
     .string()
     .optional()
-    .describe("Exact requested key for event.count only."),
+    .describe("Exact requested key for scoped Event queries only."),
   timeRange: ApiV1AnalyticsResponseMetaSchema.shape.timeRange,
 };
 export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
@@ -135,12 +137,9 @@ export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
       capability: ScopedVisitSiteRankingCapabilitySchema,
       rows: z
         .array(
-          z.strictObject({
-            siteId: z.string().min(1),
-            views: z.number().int().positive(),
-          }),
+          scopedRankRowSchema.extend({ views: z.number().int().positive() }),
         )
-        .max(SCOPED_VISIT_SITE_RANKING_MAX_SITES)
+        .max(SCOPED_SITE_RANKING_MAX_SITES)
         .describe(
           "Complete ranked set of sites with observed views. Missing sites are not zero-filled; no page or cursor.",
         ),
@@ -164,6 +163,21 @@ export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
         .nullable()
         .describe(
           "Positive observed raw counts ordered by UTC. Missing buckets are not zero-filled. Null means the verified team has no authorized sites.",
+        ),
+    }),
+    z.strictObject({
+      ...scopedExploreSubject,
+      timeRange: scopedExploreWindow.timeRange,
+      mode: z.literal("execute"),
+      capability: ScopedEventSiteRankingCapabilitySchema,
+      eventKey: z.string(),
+      rows: z
+        .array(
+          scopedRankRowSchema.extend({ events: z.number().int().positive() }),
+        )
+        .max(SCOPED_SITE_RANKING_MAX_SITES)
+        .describe(
+          "Complete ranking of sites with observations of the requested event. No zero fill, names, page or cursor.",
         ),
     }),
   ]),

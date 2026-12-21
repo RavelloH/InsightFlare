@@ -23,10 +23,11 @@ import {
 import { comparisonMetricRegistry } from "@/lib/edge/analytics/contract/comparison-metrics";
 import {
   orderExploreRows,
+  presentScopedSiteRank,
   visitExploreColumns,
 } from "@/lib/edge/analytics/contract/event-explore-presentation";
 import {
-  canRankScopedVisitSites,
+  canRankScopedSites,
   type ExploreResult,
   type ExploreRow,
   ExploreVisitParamsSchema,
@@ -646,7 +647,7 @@ export function prepareScopedApiVisitSiteRanking(
     execution,
     "site",
   );
-  if (!canRankScopedVisitSites(snapshot.siteIds.length)) expensive();
+  if (!canRankScopedSites(snapshot.siteIds.length)) expensive();
   const plan = planTeamVisitAggregates(
     snapshot.siteIds,
     input,
@@ -654,38 +655,24 @@ export function prepareScopedApiVisitSiteRanking(
     { canonicalSiteKey: true },
   );
   guard();
-  const allowed = new Set<string>(snapshot.siteIds);
   return {
     plannedFactStatements: (plan?.shards.length ?? 0) * 2,
     execute: async () => {
       guard();
       const result = await readTeamVisitAggregates(env, input, plan, guard);
       guard();
-      const seen = new Set<string>();
-      const rows = result.map((row) => {
-        const key = row.dimensions[dimensionId];
-        const views = row.measures[measureId];
-        if (
-          key?.kind !== "value" ||
-          typeof key.value !== "string" ||
-          !allowed.has(key.value) ||
-          seen.has(key.value) ||
-          typeof views !== "number" ||
-          !Number.isSafeInteger(views) ||
-          views < 1
-        )
-          throw new AnalyticsProviderDomainError({
-            kind: "data-unavailable",
-            retryable: false,
-          });
-        seen.add(key.value);
-        return { siteId: key.value, views };
-      });
-      return rows.sort(
-        (a, b) =>
-          b.views - a.views ||
-          (a.siteId < b.siteId ? -1 : a.siteId > b.siteId ? 1 : 0),
+      const rows = presentScopedSiteRank(
+        result,
+        snapshot.siteIds,
+        dimensionId,
+        measureId,
       );
+      if (!rows)
+        throw new AnalyticsProviderDomainError({
+          kind: "data-unavailable",
+          retryable: false,
+        });
+      return rows.map(({ siteId, value }) => ({ siteId, views: value }));
     },
   };
 }

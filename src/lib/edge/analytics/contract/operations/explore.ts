@@ -50,11 +50,11 @@ export function scopedVisitDistinctSemanticType(metric: string) {
     : null;
 }
 
-export const SCOPED_VISIT_SITE_RANKING_MAX_SITES = 50;
+export const SCOPED_SITE_RANKING_MAX_SITES = 50;
 export const SCOPED_VISIT_HOURLY_MAX_BUCKETS = 100;
 
-export function canRankScopedVisitSites(siteCount: number): boolean {
-  return siteCount > 0 && siteCount <= SCOPED_VISIT_SITE_RANKING_MAX_SITES;
+export function canRankScopedSites(siteCount: number): boolean {
+  return siteCount > 0 && siteCount <= SCOPED_SITE_RANKING_MAX_SITES;
 }
 
 export const VISIT_EXPLORE_DIMENSIONS = [

@@ -38,6 +38,7 @@ import {
   createEdgeTeamAnalyticsRuntime,
   inspectRawVisitScalar,
   prepareScopedApiEventCount,
+  prepareScopedApiEventSiteRanking,
   prepareScopedApiVisitHourly,
   prepareScopedApiVisitSiteRanking,
 } from "@/lib/edge/analytics/composition/edge-runtime";
@@ -59,7 +60,8 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
 import {
-  canRankScopedVisitSites,
+  canRankScopedSites,
+  type ExploreEventQuery,
   type ExploreQuery,
   type ExploreResult,
   isTargetedEventCount,
@@ -506,7 +508,7 @@ export async function runScopedExplore(
       teamId: principal.teamId as TeamId,
       siteIds: requested as readonly SiteId[],
     });
-    const canRankSites = canRankScopedVisitSites(snapshot.siteIds.length);
+    const canRankSites = canRankScopedSites(snapshot.siteIds.length);
     if (mode === "discover")
       return {
         ok: true,
@@ -514,13 +516,14 @@ export async function runScopedExplore(
           mode,
           subjectType: snapshot.origin,
           capabilities: Object.values(SCOPED_EXPLORE_CAPABILITIES).filter(
-            (capability) =>
-              capability.id !== "visit.views_by_site" || canRankSites,
+            (capability) => capability.shape !== "ranking" || canRankSites,
           ),
         },
       };
 
-    const ranking = input.query.capability === "visit.views_by_site";
+    const ranking =
+      input.query.capability === "visit.views_by_site" ||
+      input.query.capability === "event.count_by_site";
     const hourly = input.query.capability === "visit.views_by_hour";
     if (ranking && !canRankSites) {
       const empty = snapshot.siteIds.length === 0;
@@ -589,7 +592,10 @@ export async function runScopedExplore(
           explorePrincipalIdentity(principal),
         ),
       );
-    if (input.query.capability === "event.count") {
+    if (
+      input.query.capability === "event.count" ||
+      input.query.capability === "event.count_by_site"
+    ) {
       const eventKey = input.query.eventKey;
       const target = scopedExploreEventTarget(eventKey);
       if (target === null)
@@ -605,21 +611,48 @@ export async function runScopedExplore(
           ]),
         };
       const authorizationFingerprint = await scopedAuthorization();
+      const eventQuery: ExploreEventQuery = {
+        source: "event",
+        grain: "event",
+        eventTargets: [target],
+        measures: [{ id: "events", operation: "count", entity: "event" }],
+        dimensions: [],
+        filters: EMPTY_FILTER_DOCUMENT,
+        scopePreference: "event",
+        authorizationFingerprint,
+        context,
+        time,
+      };
+      if (input.query.capability === "event.count_by_site") {
+        const prepared = {
+          ...window,
+          capability: SCOPED_EXPLORE_CAPABILITIES["event.count_by_site"],
+          eventKey,
+        };
+        const planned = prepareScopedApiEventSiteRanking(
+          env,
+          snapshot,
+          eventQuery,
+          execution,
+        );
+        return await completeScopedExplore(
+          mode,
+          prepared,
+          planned.plannedFactStatements,
+          async () => ({
+            ok: true,
+            data: {
+              ...prepared,
+              mode: "execute",
+              rows: await planned.execute(),
+            },
+          }),
+        );
+      }
       const planned = prepareScopedApiEventCount(
         env,
         snapshot,
-        {
-          source: "event",
-          grain: "event",
-          eventTargets: [target],
-          measures: [{ id: "events", operation: "count", entity: "event" }],
-          dimensions: [],
-          filters: EMPTY_FILTER_DOCUMENT,
-          scopePreference: "event",
-          authorizationFingerprint,
-          context,
-          time,
-        },
+        eventQuery,
         execution,
       );
       const prepared = {

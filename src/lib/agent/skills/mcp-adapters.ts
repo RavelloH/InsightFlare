@@ -69,7 +69,7 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
       "Execute when an actual count is needed. Report the chosen subject and effective half-open window. Do not present null or a denied grant as zero.",
     ],
     limitations: [
-      "Unfiltered exact raw counts, site rankings for 1 to 50 authorized sites, or at most 100 complete reporting-hour buckets with an explicit IANA time zone. Site-local distinct counts are not additive across time. Named Event counts need one namespaced key. No comparisons, arbitrary grouping, historical all-event rollups, or batching.",
+      "Unfiltered exact raw counts, site rankings for 1 to 50 authorized sites, or at most 100 complete reporting-hour buckets with an explicit IANA time zone. Site-local distinct counts are not additive across time. Named Event counts and their site rankings need one namespaced key. No comparisons, arbitrary grouping, historical all-event rollups, or batching.",
     ],
   },
   page_referrer_and_filter_exploration: {

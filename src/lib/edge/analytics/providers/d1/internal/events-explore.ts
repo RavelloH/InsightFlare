@@ -18,6 +18,7 @@ import {
 import {
   eventExploreColumns,
   orderExploreRows,
+  presentScopedSiteRank,
 } from "@/lib/edge/analytics/contract/event-explore-presentation";
 import {
   eventKeySql,
@@ -32,6 +33,7 @@ import {
   type EventExploreRow,
   type EventFieldRef,
 } from "@/lib/edge/analytics/contract/operations/events";
+import { canRankScopedSites } from "@/lib/edge/analytics/contract/operations/explore";
 import { exploreStatisticFields } from "@/lib/edge/analytics/contract/operations/explore-statistics";
 import {
   matchesScopedApiExploreSubject,
@@ -69,17 +71,17 @@ import {
   type TeamExploreFactStatementBudget,
 } from "./team";
 
-// Provider-internal only. This is not an accepted EventFieldRef and is not
-// bound to REST, MCP, public share, or Canvas. The Event raw source exposes
-// site_id from site_identities joined on the Event fact's own site_pk.
-const PRIVATE_EVENT_SITE_COLUMN = {
+// The raw Event source resolves site_id from the Event's own site_pk.
+// Only closed provider call sites can request this projection; it is not a
+// generic EventFieldRef or a dimension on the published Explore contract.
+const EVENT_SITE_RANKING_COLUMN = {
   id: "site",
   role: "dimension",
   valueType: "string",
   nullable: false,
   unit: null,
 } as const satisfies EventExploreColumn;
-type PrivateEventProjection = "site-ranking";
+type InternalEventProjection = "site-ranking";
 
 const MAX_FACTS = 20_000;
 const MAX_GROUPS = 1_000;
@@ -279,12 +281,12 @@ async function readEventRowsFromSource(
   source: ReturnType<typeof buildEventFilteredSourceCte>,
   guard: () => void,
   enforceSqlBudget = false,
-  privateProjection?: PrivateEventProjection,
+  projection?: InternalEventProjection,
 ): Promise<{ rows: EventExploreRow[]; candidateCount: number }> {
   const window = queryWindow(input.time);
   const dimensions =
-    privateProjection === "site-ranking"
-      ? [{ id: PRIVATE_EVENT_SITE_COLUMN.id, field: null }]
+    projection === "site-ranking"
+      ? [{ id: EVENT_SITE_RANKING_COLUMN.id, field: null }]
       : (input.dimensions ?? []);
   const buckets = input.interval
     ? buildTimeBuckets(window, input.interval)
@@ -486,7 +488,7 @@ bounded AS MATERIALIZED (
   const rows = raw.map((r) => {
     const values = rawDims(dimensionNames.map((id) => r[id]));
     if (
-      privateProjection === "site-ranking" &&
+      projection === "site-ranking" &&
       (values[0]?.kind !== "value" ||
         typeof values[0].value !== "string" ||
         !values[0].value)
@@ -602,7 +604,7 @@ export async function queryAuthorizedEventExploreFromD1(
   env: Env,
   input: EventExploreQuery,
   execution: EventExploreExecution,
-  privateProjection?: PrivateEventProjection,
+  privateProjection?: InternalEventProjection,
 ): Promise<TypedQueryProviderResult<EventExploreResult>> {
   const guard = () => guardEventExploreExecution(execution);
   guard();
@@ -647,7 +649,7 @@ export async function queryAuthorizedEventExploreFromD1(
     const [count] = checked.measures;
     if (
       checked.measures.length !== 1 ||
-      count?.id === PRIVATE_EVENT_SITE_COLUMN.id
+      count?.id === EVENT_SITE_RANKING_COLUMN.id
     )
       invalid("measures", "unsupported_private_event_site_ranking");
     if (
@@ -706,14 +708,14 @@ export async function queryAuthorizedEventExploreFromD1(
   );
 }
 
-/** Additive provider entry for the authenticated API contract only. This
- * does not grant team Event Explore in the generic runtime, and the caller
- * cannot select the private projection or alter the verified site snapshot. */
-export function prepareScopedApiEventCount(
+/** This authenticated API read is separate from the generic registry and
+ * cannot reuse a private-dashboard audience, projection input or site list. */
+function prepareScopedApiEventRead(
   env: Env,
   snapshot: SemanticSubjectDomain,
   input: EventExploreQuery & { readonly source: "event" },
   execution: EventExploreExecution,
+  projection?: InternalEventProjection,
 ) {
   const guard = () => guardEventExploreExecution(execution);
   guard();
@@ -725,6 +727,8 @@ export function prepareScopedApiEventCount(
       kind: "capability-denied",
       capability: "explore",
     });
+  if (projection && !canRankScopedSites(snapshot.siteIds.length))
+    tooExpensive();
   const [measure] = input.measures;
   if (
     input.source !== "event" ||
@@ -748,11 +752,16 @@ export function prepareScopedApiEventCount(
     input.time.filterRange ||
     input.scopePreference !== "event"
   )
-    invalid("query", "unsupported_scoped_event_count");
+    invalid("query", "unsupported_scoped_event_read");
   const checked = prepareScopedQuery("explore", input);
   validateEventExploreInput(checked);
-  checkRangeBudget(checked);
-  guardEventExplorePresentationCost(checked, undefined, 0, 50, false);
+  guardEventExplorePresentationCost(
+    checked,
+    undefined,
+    Number(projection === "site-ranking"),
+    50,
+    false,
+  );
   const plan = planAuthorizedEventCounts(
     snapshot.siteIds,
     checked,
@@ -761,13 +770,42 @@ export function prepareScopedApiEventCount(
   guard();
   return {
     plannedFactStatements: (plan?.shards.length ?? 0) * 2,
-    execute: async () => {
+    measureId: measure.id,
+    read: async () => {
       guard();
       if (!plan) return null;
-      const rows = await readAuthorizedEventCounts(env, checked, plan, guard);
+      const rows = await readAuthorizedEventCounts(
+        env,
+        checked,
+        plan,
+        guard,
+        projection,
+      );
       guard();
+      return rows;
+    },
+  };
+}
+
+export function prepareScopedApiEventCount(
+  env: Env,
+  snapshot: SemanticSubjectDomain,
+  input: EventExploreQuery & { readonly source: "event" },
+  execution: EventExploreExecution,
+) {
+  const { plannedFactStatements, measureId, read } = prepareScopedApiEventRead(
+    env,
+    snapshot,
+    input,
+    execution,
+  );
+  return {
+    plannedFactStatements,
+    execute: async () => {
+      const rows = await read();
+      if (!rows) return null;
       const [row] = rows;
-      const value = row?.measures[measure.id];
+      const value = row?.measures[measureId];
       if (
         rows.length !== 1 ||
         row?.key !== "[]" ||
@@ -780,6 +818,41 @@ export function prepareScopedApiEventCount(
           retryable: false,
         });
       return value;
+    },
+  };
+}
+
+export function prepareScopedApiEventSiteRanking(
+  env: Env,
+  snapshot: SemanticSubjectDomain,
+  input: EventExploreQuery & { readonly source: "event" },
+  execution: EventExploreExecution,
+) {
+  const { plannedFactStatements, measureId, read } = prepareScopedApiEventRead(
+    env,
+    snapshot,
+    input,
+    execution,
+    "site-ranking",
+  );
+  return {
+    plannedFactStatements,
+    execute: async () => {
+      const raw = await read();
+      const rows =
+        raw &&
+        presentScopedSiteRank(
+          raw,
+          snapshot.siteIds,
+          EVENT_SITE_RANKING_COLUMN.id,
+          measureId,
+        );
+      if (!rows)
+        throw new AnalyticsProviderDomainError({
+          kind: "data-unavailable",
+          retryable: false,
+        });
+      return rows.map(({ siteId, value }) => ({ siteId, events: value }));
     },
   };
 }
@@ -823,7 +896,7 @@ async function readAuthorizedEventCounts(
   input: EventExploreQuery,
   plan: ReturnType<typeof planAuthorizedEventCounts>,
   guard: () => void,
-  privateProjection?: PrivateEventProjection,
+  projection?: InternalEventProjection,
 ): Promise<EventExploreRow[]> {
   if (!plan) return [];
   const { range, needsPayload, shards } = plan;
@@ -885,7 +958,7 @@ filtered_events AS (SELECT * FROM ${dataset.eventRelation})`,
       },
       guard,
       true,
-      privateProjection,
+      projection,
     );
     guard();
     candidates += part.candidateCount;
@@ -1110,11 +1183,11 @@ async function presentEventExplore(
         ) => EventExploreReader;
       },
   usesHybrid: boolean,
-  privateProjection?: PrivateEventProjection,
+  privateProjection?: InternalEventProjection,
 ): Promise<TypedQueryProviderResult<EventExploreResult>> {
   const columns = eventExploreColumns(input);
   if (privateProjection === "site-ranking")
-    columns.unshift(PRIVATE_EVENT_SITE_COLUMN);
+    columns.unshift(EVENT_SITE_RANKING_COLUMN);
   const dimensions =
     (input.dimensions?.length ?? 0) +
     Number(privateProjection === "site-ranking");

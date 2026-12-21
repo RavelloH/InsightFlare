@@ -946,7 +946,19 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         semanticType: "visit-count-by-reporting-hour",
         additiveAcrossTime: true,
       } as const;
-      const capabilities = [...scalars, ranking, hourly];
+      const eventRanking = {
+        ...namedEvent,
+        id: "event.count_by_site",
+        shape: "ranking",
+        dimension: "site",
+        order: "events-desc-site-id-asc",
+        label: "Occurrences of one named event ranked by site",
+        semanticType: "named-event-observation-count-by-stable-site",
+        additiveAcrossTime: false,
+        maxSites: 50,
+        zeroCountRows: false,
+      } as const;
+      const capabilities = [...scalars, ranking, hourly, eventRanking];
       const noRanking = [...scalars, hourly];
       const noReads = factStatements();
       expect(noReads).toBe(0);
@@ -1366,15 +1378,26 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
             request: {
               properties: {
                 mode: { enum: ["validate", "explain", "execute"] },
-                query: expect.any(Object),
+                query: {
+                  oneOf: expect.arrayContaining([
+                    expect.objectContaining({
+                      properties: expect.objectContaining({
+                        capability: {
+                          type: "string",
+                          enum: ["event.count", "event.count_by_site"],
+                        },
+                        eventKey: expect.objectContaining({ type: "string" }),
+                      }),
+                      required: ["capability", "eventKey", "timeRange"],
+                    }),
+                  ]),
+                },
               },
             },
             teamId: expect.any(Object),
           },
         },
       });
-      expect(JSON.stringify(scopedHelp)).toContain('"const":"event.count"');
-      expect(JSON.stringify(scopedHelp)).toContain('"eventKey"');
       expect(
         await payload(
           "get_help",
@@ -2062,7 +2085,7 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
           (1,1,'@purchase'),(2,2,'@purchase'),(3,3,'@purchase'),(4,2000,'@purchase'),(5,1,'custom:literal');`);
       seed.run(
         1,
-        "s1",
+        "foreign-site",
         "linked-old",
         "old-s",
         "old-u",
@@ -2246,6 +2269,184 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
           value: null,
         });
       }
+      const eventRankQuery = {
+        ...eventQuery,
+        capability: "event.count_by_site",
+      };
+      const eventRank = {
+        mode: "execute",
+        subject: sites,
+        query: eventRankQuery,
+      };
+      const eventRankBefore = factStatements();
+      for (const mode of ["validate", "explain"] as const)
+        for (const [subject, key, statements] of [
+          [site, distinctGrant, 2],
+          [sites, distinctGrant, 2],
+          [set50Subject, exact50, 4],
+          [team, exact50, 4],
+        ] as const) {
+          const request = { mode, subject, query: eventRankQuery };
+          const result = await read(request, key);
+          expect(result).toMatchObject({
+            capability: eventRanking,
+            eventKey: "custom:@purchase",
+            ...(mode === "explain"
+              ? { plannedFactStatements: statements }
+              : { valid: true }),
+          });
+          expect(await mcpRead(request, key)).toEqual(result);
+        }
+      for (const mode of ["validate", "explain", "execute"]) {
+        const request = { ...eventRank, mode };
+        await denied(
+          { ...request, subject: team },
+          over50,
+          422,
+          "query_too_expensive",
+        );
+        await mcpError(
+          "query_scoped_explore",
+          { request: { ...request, subject: team } },
+          over50,
+          "query_too_expensive",
+        );
+        await denied(
+          { ...request, subject: team },
+          empty,
+          400,
+          "validation_failed",
+        );
+        await mcpError(
+          "query_scoped_explore",
+          { request: { ...request, subject: team } },
+          empty,
+          "invalid_input",
+        );
+        const mixed = {
+          ...request,
+          subject: { type: "sites", siteIds: ["s1", "foreign-site"] },
+        };
+        await denied(mixed, whole, 404, "resource_not_found");
+        await mcpError(
+          "query_scoped_explore",
+          { request: mixed },
+          oauth,
+          "unavailable",
+        );
+        await denied(request, noScope, 403, "missing_scope");
+        for (const extra of [
+          { eventKey: undefined },
+          { eventKey: "@purchase" },
+          { eventKey: "system:@unregistered" },
+          { dimensions: ["event.site"] },
+          { property: "/orderId" },
+          { page: { limit: 1 } },
+          { comparison: true },
+          { interval: "hour" },
+        ]) {
+          const invalidRequest = {
+            ...request,
+            query: { ...eventRankQuery, ...extra },
+          };
+          await denied(invalidRequest, distinctGrant, 400, "validation_failed");
+          await mcpError(
+            "query_scoped_explore",
+            { request: invalidRequest },
+            oauth,
+          );
+        }
+      }
+      expect(factStatements()).toBe(eventRankBefore);
+      const customRank = [
+        { siteId: "s1", events: 2 },
+        { siteId: "s2", events: 2 },
+      ];
+      const systemRank = [
+        { siteId: "s2", events: 2 },
+        { siteId: "s1", events: 1 },
+      ];
+      for (const [eventKey, rows] of [
+        ["custom:@purchase", customRank],
+        ["system:@purchase", systemRank],
+        ["custom:custom:literal", [{ siteId: "s1", events: 1 }]],
+        ["custom:unknown-ordinary", []],
+      ] as const) {
+        const request = {
+          ...eventRank,
+          query: { ...eventRankQuery, eventKey },
+        };
+        const sqlBefore = factStatements();
+        const result = await read(request, distinctGrant);
+        expect(result).toEqual({
+          mode: "execute",
+          capability: eventRanking,
+          eventKey,
+          subjectType: "sites",
+          timeRange: {
+            from: eventRange.from,
+            to: eventRange.to,
+            timeZone: "UTC",
+          },
+          rows,
+        });
+        expect(await mcpRead(request, oauth)).toEqual(result);
+        expect(factStatements() - sqlBefore).toBe(4);
+        expect(JSON.stringify(result)).not.toMatch(
+          /display name|fixture.example.test|NOT_IN_COUNT_CONTENT|foreign-site/,
+        );
+      }
+      db.prepare("UPDATE sites SET name=? WHERE id='s2'").run(
+        "renamed Event site",
+      );
+      expect(await mcpRead(eventRank, oauth)).toMatchObject({
+        rows: customRank,
+      });
+      expect(
+        await read(
+          { ...eventRank, subject: { type: "site", siteId: "s1" } },
+          distinctGrant,
+        ),
+      ).toMatchObject({
+        rows: customRank.slice(0, 1),
+      });
+      const newEventName = db.prepare(
+        "INSERT INTO event_names(id,site_pk,name) VALUES(?,?,'rank-complete')",
+      );
+      for (let i = 1; i <= 50; i++) {
+        newEventName.run(100 + i, i);
+        eventSeed.run(
+          i,
+          "identical-local-id",
+          100 + i,
+          eventFrom + 1,
+          eventFrom + 1,
+          "server",
+          null,
+          "{}",
+          1,
+          2,
+        );
+      }
+      const allEventRanks = factStatements();
+      const named50 = await mcpRead(
+        {
+          ...eventRank,
+          subject: team,
+          query: { ...eventRankQuery, eventKey: "custom:rank-complete" },
+        },
+        exact50,
+      );
+      expect(named50).toMatchObject({
+        capability: eventRanking,
+        rows: [...set50].sort().map((siteId) => ({ siteId, events: 1 })),
+      });
+      expect(
+        Object.hasOwn(named50, "cursor") ||
+          Object.hasOwn(named50, "pagination"),
+      ).toBe(false);
+      expect(factStatements() - allEventRanks).toBe(4);
+
       const s1All = await call(
         {
           timeRange: eventRange,
@@ -2415,6 +2616,19 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
           views: index === 0 ? 2 : 1,
         })),
       });
+      const eventRankRecheck = factStatements();
+      await mcpError(
+        "query_scoped_explore",
+        { request: eventRank },
+        oauth,
+        "unavailable",
+      );
+      expect(factStatements()).toBe(eventRankRecheck);
+      expect(
+        await mcpRead({ ...eventRank, subject: team }, oauth, "tenant"),
+      ).toMatchObject({
+        rows: [{ siteId: "s1", events: 2 }],
+      });
       const beforeEventRecheck = factStatements();
       await mcpError(
         "query_scoped_explore",
@@ -2491,6 +2705,15 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         "query_too_expensive",
       );
       expect(factStatements() - namedRows).toBe(2);
+      await denied(eventRank, distinctGrant, 422, "query_too_expensive");
+      expect(factStatements() - namedRows).toBe(3);
+      await mcpError(
+        "query_scoped_explore",
+        { request: eventRank },
+        distinctGrant,
+        "query_too_expensive",
+      );
+      expect(factStatements() - namedRows).toBe(4);
 
       // More than the existing Visit statement cap must reject before any facts.
       db.exec(`WITH RECURSIVE sites_to_add(n) AS (VALUES (566) UNION ALL SELECT n+1 FROM sites_to_add WHERE n<1176)

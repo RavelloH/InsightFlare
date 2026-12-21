@@ -146,6 +146,40 @@ export function orderExploreRows(
   });
 }
 
+/** Normalize a complete, already-merged one-metric site presentation.
+ * Absence is not a zero; any malformed or unauthorized key rejects all rows. */
+export function presentScopedSiteRank(
+  rows: readonly EventExploreRow[],
+  authorizedSiteIds: readonly string[],
+  dimensionId: string,
+  measureId: string,
+) {
+  const allowed = new Set(authorizedSiteIds);
+  const seen = new Set<string>();
+  const result: { siteId: string; value: number }[] = [];
+  for (const row of rows) {
+    const key = row.dimensions[dimensionId];
+    const value = row.measures[measureId];
+    if (
+      key?.kind !== "value" ||
+      typeof key.value !== "string" ||
+      !allowed.has(key.value) ||
+      seen.has(key.value) ||
+      typeof value !== "number" ||
+      !Number.isSafeInteger(value) ||
+      value < 1
+    )
+      return null;
+    seen.add(key.value);
+    result.push({ siteId: key.value, value });
+  }
+  return result.sort(
+    (a, b) =>
+      b.value - a.value ||
+      (a.siteId < b.siteId ? -1 : a.siteId > b.siteId ? 1 : 0),
+  );
+}
+
 export function visitExploreColumns(
   input: Pick<VisitExploreQuery, "dimensions" | "measures" | "statistics">,
 ): ExploreColumn[] {

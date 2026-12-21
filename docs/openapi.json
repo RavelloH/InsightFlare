@@ -220,7 +220,10 @@
                             "properties": {
                               "capability": {
                                 "type": "string",
-                                "const": "event.count"
+                                "enum": [
+                                  "event.count",
+                                  "event.count_by_site"
+                                ]
                               },
                               "eventKey": {
                                 "type": "string",
@@ -646,10 +649,6 @@
                                         "type": "string",
                                         "const": "site"
                                       },
-                                      "order": {
-                                        "type": "string",
-                                        "const": "views-desc-site-id-asc"
-                                      },
                                       "maxSites": {
                                         "type": "number",
                                         "const": 50
@@ -657,6 +656,10 @@
                                       "zeroCountRows": {
                                         "type": "boolean",
                                         "const": false
+                                      },
+                                      "order": {
+                                        "type": "string",
+                                        "const": "views-desc-site-id-asc"
                                       }
                                     },
                                     "required": [
@@ -673,9 +676,9 @@
                                       "semanticType",
                                       "additiveAcrossTime",
                                       "dimension",
-                                      "order",
                                       "maxSites",
-                                      "zeroCountRows"
+                                      "zeroCountRows",
+                                      "order"
                                     ],
                                     "additionalProperties": false
                                   },
@@ -777,6 +780,100 @@
                                       "maxBuckets"
                                     ],
                                     "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "provenance": {
+                                        "type": "string",
+                                        "const": "raw"
+                                      },
+                                      "precision": {
+                                        "type": "string",
+                                        "const": "exact"
+                                      },
+                                      "filters": {
+                                        "type": "boolean",
+                                        "const": false
+                                      },
+                                      "comparison": {
+                                        "type": "boolean",
+                                        "const": false
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "const": "event.count_by_site"
+                                      },
+                                      "shape": {
+                                        "type": "string",
+                                        "const": "ranking"
+                                      },
+                                      "source": {
+                                        "type": "string",
+                                        "const": "event"
+                                      },
+                                      "grain": {
+                                        "type": "string",
+                                        "const": "event"
+                                      },
+                                      "metric": {
+                                        "type": "string",
+                                        "const": "events"
+                                      },
+                                      "label": {
+                                        "type": "string",
+                                        "const": "Occurrences of one named event ranked by site"
+                                      },
+                                      "semanticType": {
+                                        "type": "string",
+                                        "const": "named-event-observation-count-by-stable-site"
+                                      },
+                                      "additiveAcrossTime": {
+                                        "type": "boolean",
+                                        "const": false,
+                                        "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+                                      },
+                                      "dimension": {
+                                        "type": "string",
+                                        "const": "site"
+                                      },
+                                      "maxSites": {
+                                        "type": "number",
+                                        "const": 50
+                                      },
+                                      "zeroCountRows": {
+                                        "type": "boolean",
+                                        "const": false
+                                      },
+                                      "order": {
+                                        "type": "string",
+                                        "const": "events-desc-site-id-asc"
+                                      },
+                                      "eventKeyRequired": {
+                                        "type": "boolean",
+                                        "const": true
+                                      }
+                                    },
+                                    "required": [
+                                      "provenance",
+                                      "precision",
+                                      "filters",
+                                      "comparison",
+                                      "id",
+                                      "shape",
+                                      "source",
+                                      "grain",
+                                      "metric",
+                                      "label",
+                                      "semanticType",
+                                      "additiveAcrossTime",
+                                      "dimension",
+                                      "maxSites",
+                                      "zeroCountRows",
+                                      "order",
+                                      "eventKeyRequired"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 ]
                               }
@@ -801,10 +898,10 @@
                               ]
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability8"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability9"
                             },
                             "eventKey": {
-                              "description": "Exact requested key for event.count only.",
+                              "description": "Exact requested key for scoped Event queries only.",
                               "type": "string"
                             },
                             "timeRange": {
@@ -846,10 +943,10 @@
                               ]
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability8"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability9"
                             },
                             "eventKey": {
-                              "description": "Exact requested key for event.count only.",
+                              "description": "Exact requested key for scoped Event queries only.",
                               "type": "string"
                             },
                             "timeRange": {
@@ -897,10 +994,10 @@
                               ]
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability7"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability8"
                             },
                             "eventKey": {
-                              "description": "Exact requested key for event.count only.",
+                              "description": "Exact requested key for scoped Event queries only.",
                               "type": "string"
                             },
                             "timeRange": {
@@ -951,7 +1048,7 @@
                               "const": "execute"
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability2"
                             },
                             "rows": {
                               "maxItems": 50,
@@ -1006,7 +1103,7 @@
                               "const": "execute"
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability4"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability5"
                             },
                             "possibleBuckets": {
                               "type": "integer",
@@ -1065,6 +1162,65 @@
                             "mode",
                             "capability",
                             "possibleBuckets",
+                            "rows"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "subjectType": {
+                              "type": "string",
+                              "enum": [
+                                "site",
+                                "sites",
+                                "team"
+                              ]
+                            },
+                            "timeRange": {
+                              "$ref": "#/components/schemas/AnalyticsValue2"
+                            },
+                            "mode": {
+                              "type": "string",
+                              "const": "execute"
+                            },
+                            "capability": {
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability"
+                            },
+                            "eventKey": {
+                              "type": "string"
+                            },
+                            "rows": {
+                              "maxItems": 50,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "siteId": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "events": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "siteId",
+                                  "events"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "description": "Complete ranking of sites with observations of the requested event. No zero fill, names, page or cursor."
+                            }
+                          },
+                          "required": [
+                            "subjectType",
+                            "timeRange",
+                            "mode",
+                            "capability",
+                            "eventKey",
                             "rows"
                           ],
                           "additionalProperties": false
@@ -75439,6 +75595,100 @@
           },
           "id": {
             "type": "string",
+            "const": "event.count_by_site"
+          },
+          "shape": {
+            "type": "string",
+            "const": "ranking"
+          },
+          "source": {
+            "type": "string",
+            "const": "event"
+          },
+          "grain": {
+            "type": "string",
+            "const": "event"
+          },
+          "metric": {
+            "type": "string",
+            "const": "events"
+          },
+          "label": {
+            "type": "string",
+            "const": "Occurrences of one named event ranked by site"
+          },
+          "semanticType": {
+            "type": "string",
+            "const": "named-event-observation-count-by-stable-site"
+          },
+          "additiveAcrossTime": {
+            "type": "boolean",
+            "const": false,
+            "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+          },
+          "dimension": {
+            "type": "string",
+            "const": "site"
+          },
+          "maxSites": {
+            "type": "number",
+            "const": 50
+          },
+          "zeroCountRows": {
+            "type": "boolean",
+            "const": false
+          },
+          "order": {
+            "type": "string",
+            "const": "events-desc-site-id-asc"
+          },
+          "eventKeyRequired": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "provenance",
+          "precision",
+          "filters",
+          "comparison",
+          "id",
+          "shape",
+          "source",
+          "grain",
+          "metric",
+          "label",
+          "semanticType",
+          "additiveAcrossTime",
+          "dimension",
+          "maxSites",
+          "zeroCountRows",
+          "order",
+          "eventKeyRequired"
+        ],
+        "additionalProperties": false
+      },
+      "TeamAnalyticsExploreCapability2": {
+        "type": "object",
+        "properties": {
+          "provenance": {
+            "type": "string",
+            "const": "raw"
+          },
+          "precision": {
+            "type": "string",
+            "const": "exact"
+          },
+          "filters": {
+            "type": "boolean",
+            "const": false
+          },
+          "comparison": {
+            "type": "boolean",
+            "const": false
+          },
+          "id": {
+            "type": "string",
             "const": "visit.views_by_site"
           },
           "shape": {
@@ -75474,10 +75724,6 @@
             "type": "string",
             "const": "site"
           },
-          "order": {
-            "type": "string",
-            "const": "views-desc-site-id-asc"
-          },
           "maxSites": {
             "type": "number",
             "const": 50
@@ -75485,6 +75731,10 @@
           "zeroCountRows": {
             "type": "boolean",
             "const": false
+          },
+          "order": {
+            "type": "string",
+            "const": "views-desc-site-id-asc"
           }
         },
         "required": [
@@ -75501,13 +75751,13 @@
           "semanticType",
           "additiveAcrossTime",
           "dimension",
-          "order",
           "maxSites",
-          "zeroCountRows"
+          "zeroCountRows",
+          "order"
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability2": {
+      "TeamAnalyticsExploreCapability3": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -75576,7 +75826,7 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability3": {
+      "TeamAnalyticsExploreCapability4": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -75645,7 +75895,7 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability4": {
+      "TeamAnalyticsExploreCapability5": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -75744,7 +75994,7 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability5": {
+      "TeamAnalyticsExploreCapability6": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -75818,7 +76068,7 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability6": {
+      "TeamAnalyticsExploreCapability7": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -81612,19 +81862,19 @@
           "additionalProperties": false
         }
       },
-      "TeamAnalyticsExploreCapability7": {
+      "TeamAnalyticsExploreCapability8": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability6"
-          },
-          {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability2"
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability7"
           },
           {
             "$ref": "#/components/schemas/TeamAnalyticsExploreCapability3"
           },
           {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability5"
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability4"
+          },
+          {
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability6"
           }
         ]
       },
@@ -81746,16 +81996,19 @@
           }
         ]
       },
-      "TeamAnalyticsExploreCapability8": {
+      "TeamAnalyticsExploreCapability9": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability7"
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability8"
+          },
+          {
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability2"
+          },
+          {
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability5"
           },
           {
             "$ref": "#/components/schemas/TeamAnalyticsExploreCapability"
-          },
-          {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability4"
           }
         ]
       }

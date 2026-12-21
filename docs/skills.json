@@ -424,7 +424,7 @@
         "team.analytics.explore"
       ],
       "decisionBranches": [
-        "Use mode=discover for the chosen subject before calling the operation. Select one discovered capability: visit.views, visit.sessions, visit.site_local_visitors, event.count, visit.views_by_site or visit.views_by_hour. A named Event needs one custom:<name> or system:<registered name> key. Ranking requires 1 to 50 authorized sites; hourly series requires an absolute range with explicit IANA zone and at most 100 complete reporting-hour buckets. No filters, arbitrary grouping or comparisons.",
+        "Use mode=discover for the chosen subject before calling the operation. Select one discovered capability: visit.views, visit.sessions, visit.site_local_visitors, event.count, event.count_by_site, visit.views_by_site or visit.views_by_hour. Event counts and Event site rankings need one custom:<name> or system:<registered name> key. Ranking requires 1 to 50 authorized sites; hourly series requires an absolute range with explicit IANA zone and at most 100 complete reporting-hour buckets. No filters, arbitrary grouping or comparisons.",
         "Validate and explain admit the same static plan as execute without reading facts. If the execute fact budget is exceeded, shorten the time range or select fewer sites.",
         "Use the credential's existing team; an explicit site set needs 2–50 distinct accessible sites. Reject rather than silently omit an explicit inaccessible site."
       ],
