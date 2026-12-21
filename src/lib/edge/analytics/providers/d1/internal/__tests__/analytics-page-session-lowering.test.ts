@@ -27,9 +27,14 @@ import {
   type SqliteD1Trace,
 } from "@/lib/db/__tests__/sqlite-d1";
 import { schema } from "@/lib/db/schema";
+import type { EventExploreExecution } from "@/lib/edge/analytics/application/event-explore-policy";
+import { requireObservedFactReadScope } from "@/lib/edge/analytics/application/query-validation";
+import { preparePrivateCanvasObservedHistogram } from "@/lib/edge/analytics/composition/edge-runtime";
 import { teamQueryContext } from "@/lib/edge/analytics/contract";
 import type {
   EpochMs,
+  ObservedFactReadScope,
+  QueryContext,
   ReportingTimeZone,
   SiteId,
   TeamId,
@@ -43,8 +48,14 @@ import {
 import type { LogicalPlan } from "@/lib/edge/analytics/engine/logical/plan";
 import { validateLogicalPlan } from "@/lib/edge/analytics/engine/logical/validator";
 import { resolveAnalyticsScope } from "@/lib/edge/analytics/engine/semantic/entities";
-import { createSemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic/subject";
-import { createSemanticTemporalDomains } from "@/lib/edge/analytics/engine/semantic/time";
+import {
+  createSemanticSubjectDomain,
+  type SemanticSubjectDomain,
+} from "@/lib/edge/analytics/engine/semantic/subject";
+import {
+  createSemanticTemporalDomains,
+  type SemanticTemporalDomains,
+} from "@/lib/edge/analytics/engine/semantic/time";
 import {
   type AnalyticsPageSessionLoweringInput,
   compileObservedPageEntityHistogramShard,
@@ -64,13 +75,12 @@ import {
 } from "@/lib/edge/analytics/providers/d1/internal/analytics-primitive-predicate-lowering";
 import { AnalyticsLogicalToDbLowerer } from "@/lib/edge/analytics/providers/d1/internal/analytics-relational-lowering";
 import {
-  prepareInternalObservedPagePathHistogram,
-  preparePrivateCanvasObservedHistogram,
-  readObservedSessionEvidenceFacts,
-  readObservedSessionFacts,
-  readObservedVisitorFacts,
-  readScopedObservedHistogramPartitionsFromD1,
-  readScopedObservedSessionPageMomentPartitionsFromD1,
+  prepareInternalObservedPagePathHistogram as planQualifiedHistogram,
+  readObservedSessionEvidenceFacts as readEvidence,
+  readObservedSessionFacts as readSessions,
+  readObservedVisitorFacts as readVisitors,
+  readScopedObservedHistogramPartitionsFromD1 as readHistogramPartitions,
+  readScopedObservedSessionPageMomentPartitionsFromD1 as readSessionMoments,
   resolveObservedSessionEvidenceWindow,
 } from "@/lib/edge/analytics/providers/d1/internal/team";
 import type { Env } from "@/lib/edge/types";
@@ -85,6 +95,89 @@ import {
   type FilterOperator,
   normalizeFilterDocument,
 } from "@/lib/filter-contract/filters";
+
+// Staged readers use the same application admission as their production
+// counterparts. Keep the SQLite assertions on both sides of that seam.
+function withPrivateFactAdmission<Result>(
+  read: (
+    env: Env,
+    scope: ObservedFactReadScope<"private-facts">,
+    time: SemanticTemporalDomains,
+    execution?: EventExploreExecution,
+  ) => Promise<Result>,
+) {
+  return async (
+    env: Env,
+    context: QueryContext,
+    subject: SemanticSubjectDomain,
+    time: SemanticTemporalDomains,
+    execution?: EventExploreExecution,
+  ) =>
+    read(
+      env,
+      requireObservedFactReadScope("private-facts", context, subject),
+      time,
+      execution,
+    );
+}
+const readObservedSessionFacts = withPrivateFactAdmission(readSessions);
+const readObservedVisitorFacts = withPrivateFactAdmission(readVisitors);
+const readObservedSessionEvidenceFacts = withPrivateFactAdmission(readEvidence);
+
+function prepareInternalObservedPagePathHistogram<
+  Grain extends "session" | "visitor",
+>(
+  grain: Grain,
+  env: Env,
+  subject: SemanticSubjectDomain,
+  context: QueryContext,
+  time: SemanticTemporalDomains,
+  execution: EventExploreExecution,
+  equality: ObservedPagePathEquality,
+) {
+  return planQualifiedHistogram(
+    grain,
+    env,
+    requireObservedFactReadScope("private-histogram", context, subject),
+    time,
+    execution,
+    equality,
+  );
+}
+async function readScopedObservedHistogramPartitionsFromD1(
+  grain: "session" | "visitor",
+  env: Env,
+  context: QueryContext,
+  subject: SemanticSubjectDomain,
+  time: SemanticTemporalDomains,
+  datasetId: string,
+  execution?: EventExploreExecution,
+) {
+  return readHistogramPartitions(
+    grain,
+    env,
+    requireObservedFactReadScope("private-histogram", context, subject),
+    time,
+    datasetId,
+    execution,
+  );
+}
+async function readScopedObservedSessionPageMomentPartitionsFromD1(
+  env: Env,
+  context: QueryContext,
+  subject: SemanticSubjectDomain,
+  time: SemanticTemporalDomains,
+  datasetId: string,
+  execution?: EventExploreExecution,
+) {
+  return readSessionMoments(
+    env,
+    requireObservedFactReadScope("private-histogram", context, subject),
+    time,
+    datasetId,
+    execution,
+  );
+}
 
 const CANDIDATE_RANGE = { startMs: 100, endExclusiveMs: 200 } as const;
 const READ_RANGE = { startMs: 0, endExclusiveMs: 100 } as const;
@@ -5093,6 +5186,28 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
   }
   const factSql = (trace: SqliteD1Trace) =>
     trace.preparedSql.filter((sql) => /\bFROM\s+"visits"/i.test(sql));
+
+  it("keeps the application-issued observed scope frozen and off the wire", () => {
+    const { context, subject } = scope(["s2", "s1"]);
+    const bound = requireObservedFactReadScope(
+      "private-facts",
+      context,
+      subject,
+    );
+    expect(bound.subject).toEqual(subject);
+    expect(bound.maxRangeMs).toBe(context.policy.limits.maxRangeMs ?? Infinity);
+    expect(Object.isFrozen(bound)).toBe(true);
+    expect(Object.isFrozen(bound.subject)).toBe(true);
+    expect(Object.isFrozen(bound.subject.siteIds)).toBe(true);
+    expect(JSON.stringify(bound)).toBe("{}");
+    expect(() =>
+      requireObservedFactReadScope("api-histogram", context, subject),
+    ).toThrowError(
+      expect.objectContaining({
+        domainError: { kind: "not-found", resource: "site" },
+      }),
+    );
+  });
 
   it("groups 1/2/50/99 sites without merging local IDs or inferring complete sessions", async () => {
     const db = createMigratedDatabase();

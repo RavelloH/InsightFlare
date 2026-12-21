@@ -3,15 +3,22 @@ export {
   prepareScopedApiEventSiteRanking,
 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
 export {
-  preparePrivateCanvasObservedHistogram,
-  prepareScopedApiObservedHistogram,
-} from "@/lib/edge/analytics/providers/d1/internal/team";
-export {
   inspectRawVisitScalar,
   prepareScopedApiVisitHourly,
   prepareScopedApiVisitSiteRanking,
 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 
+import type { EventExploreExecution } from "@/lib/edge/analytics/application/event-explore-policy";
+import { requireObservedFactReadScope } from "@/lib/edge/analytics/application/query-validation";
+import type { QueryContext } from "@/lib/edge/analytics/contract";
+import type { SemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic/subject";
+import type { SemanticTemporalDomains } from "@/lib/edge/analytics/engine/semantic/time";
+import type { ObservedPagePathEquality } from "@/lib/edge/analytics/providers/d1/internal/analytics-page-session-lowering";
+import type { ObservedPageEntityGrain } from "@/lib/edge/analytics/providers/d1/internal/analytics-relational-storage";
+import {
+  preparePrivateCanvasObservedHistogram as planPrivateHistogram,
+  prepareScopedApiObservedHistogram as planApiHistogram,
+} from "@/lib/edge/analytics/providers/d1/internal/team";
 import { createD1FunnelDefinitionResource } from "@/lib/edge/analytics/providers/d1/resources/funnels";
 import { createD1GoalDefinitionResource } from "@/lib/edge/analytics/providers/d1/resources/goals";
 import type { FunnelDefinitionResource } from "@/lib/edge/analytics/resources/funnels";
@@ -97,4 +104,46 @@ export function createEdgeTeamAnalyticsRuntime(
     readSiteCount: comparisonRuntime.readSiteCount,
     readAuthorizedSiteIds: comparisonRuntime.readAuthorizedSiteIds,
   };
+}
+
+/** Public callers can only plan this aggregate through the API admission. */
+export function prepareScopedApiObservedHistogram<
+  Grain extends ObservedPageEntityGrain,
+>(
+  grain: Grain,
+  env: Env,
+  subject: SemanticSubjectDomain,
+  context: QueryContext,
+  time: SemanticTemporalDomains,
+  execution: EventExploreExecution,
+  pageObservations?: ObservedPagePathEquality,
+) {
+  return planApiHistogram(
+    grain,
+    env,
+    requireObservedFactReadScope("api-histogram", context, subject),
+    time,
+    execution,
+    pageObservations,
+  );
+}
+
+/** The private preview has its own verified authority and no qualifier. */
+export function preparePrivateCanvasObservedHistogram<
+  Grain extends ObservedPageEntityGrain,
+>(
+  grain: Grain,
+  env: Env,
+  subject: SemanticSubjectDomain,
+  context: QueryContext,
+  time: SemanticTemporalDomains,
+  execution: EventExploreExecution,
+) {
+  return planPrivateHistogram(
+    grain,
+    env,
+    requireObservedFactReadScope("private-histogram", context, subject),
+    time,
+    execution,
+  );
 }

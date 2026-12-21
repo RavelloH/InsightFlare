@@ -7,7 +7,10 @@ import {
   AnalyticsProviderRegistry,
   typedQueryProviderFor,
 } from "@/lib/edge/analytics/application/provider-registry";
-import type { QueryExecutionContext } from "@/lib/edge/analytics/application/service";
+import {
+  createPrivateEventSiteRankingExecutor,
+  requireTeamExploreDispatch,
+} from "@/lib/edge/analytics/application/query-validation";
 import {
   type AnalyticsQueryExecutor,
   createAnalyticsQueryRuntime,
@@ -19,11 +22,6 @@ import {
   type QueryContext,
   type QueryTime,
 } from "@/lib/edge/analytics/contract";
-import type { EventExploreQuery } from "@/lib/edge/analytics/contract/operations/events";
-import type {
-  ExploreQuery,
-  ExploreResult,
-} from "@/lib/edge/analytics/contract/operations/explore";
 import {
   matchesPrivateScopedExploreSubject,
   type SemanticSubjectDomain,
@@ -186,21 +184,7 @@ function buildD1TeamProviderRegistry(
       }),
     );
 
-  registry.useMiddleware(async (operation, input, next) => {
-    if (operation === "explore") {
-      const query = input as ExploreQuery;
-      if (
-        query.context.subject.kind !== "team" ||
-        (query.source === "event" &&
-          query.context.policy.audience !== "private-dashboard")
-      )
-        throw new AnalyticsProviderDomainError({
-          kind: "capability-denied",
-          capability: "explore",
-        });
-    }
-    return next(input);
-  });
+  registry.useMiddleware(requireTeamExploreDispatch);
   registry.useMiddleware(d1FilterSqlHistoryMiddleware(options.env));
   return registry;
 }
@@ -315,57 +299,14 @@ export async function planD1PrivateRawFixedViews(
   };
 }
 
-type PrivateEventSiteRankingQuery = Pick<
-  EventExploreQuery,
-  "context" | "time" | "eventTargets" | "page"
-> & {
-  readonly snapshot: SemanticSubjectDomain;
-  readonly authorizationFingerprint: string;
-};
-
-/** Staged private-only adapter. A trusted host must supply current authority;
- * no route, saved Canvas definition, or generic Explore selector calls this. */
+/** Staged private-only assembly; application policy owns the closed query. */
 export function createD1PrivateEventSiteRankingAdapter(
   options: D1TeamRuntimeBindings,
 ) {
   const runtime = createAnalyticsQueryRuntime(
     buildD1TeamProviderRegistry(options, "site-ranking"),
   );
-  return async (
-    input: PrivateEventSiteRankingQuery,
-    {
-      signal,
-      deadlineMs,
-      now,
-    }: Pick<QueryExecutionContext, "signal" | "deadlineMs" | "now"> = {},
-  ): Promise<AnalyticsResult<ExploreResult>> => {
-    if (
-      !input.authorizationFingerprint ||
-      !matchesPrivateScopedExploreSubject(input.context, input.snapshot) ||
-      !input.context.policy.allowedOperations.has("explore")
-    )
-      return {
-        ok: false,
-        error: { kind: "capability-denied", capability: "explore" },
-      };
-    // Build the one supported shape explicitly. No DTO, arbitrary filters,
-    // selector dimensions, compute graph, or reference period can enter here.
-    return runtime.execute(
-      "explore",
-      {
-        source: "event",
-        grain: "event",
-        scopePreference: "event",
-        measures: [{ id: "events", operation: "count", entity: "event" }],
-        dimensions: [],
-        sort: { id: "events", direction: "desc" },
-        context: input.context,
-        time: input.time,
-        authorizationFingerprint: input.authorizationFingerprint,
-        eventTargets: input.eventTargets,
-        page: input.page,
-      },
-      { signal, deadlineMs, now },
-    );
-  };
+  return createPrivateEventSiteRankingExecutor((query, execution) =>
+    runtime.execute("explore", query, execution),
+  );
 }

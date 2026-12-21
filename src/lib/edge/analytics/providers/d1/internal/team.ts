@@ -17,7 +17,6 @@ import {
   guardEventExploreExecution,
 } from "@/lib/edge/analytics/application/event-explore-policy";
 import type {
-  QueryContext,
   SiteId,
   TeamDashboardData,
   TimeRange,
@@ -26,12 +25,8 @@ import {
   type FilterDocument,
   scopedFilterMetadata,
 } from "@/lib/edge/analytics/contract";
-import {
-  matchesPrivateObservedHistogramSubject,
-  matchesPrivateScopedExploreSubject,
-  matchesScopedApiExploreSubject,
-  type SemanticSubjectDomain,
-} from "@/lib/edge/analytics/engine/semantic/subject";
+import type { ObservedFactReadScope } from "@/lib/edge/analytics/contract/types";
+import type { SemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic/subject";
 import {
   createSemanticTemporalDomains,
   type SemanticTemporalDomains,
@@ -777,23 +772,6 @@ type ObservedCompoundKey = readonly [
   localEntityId: string,
 ];
 
-function requireObservedPageFactsTeam(
-  context: QueryContext,
-  subject: SemanticSubjectDomain,
-) {
-  const { teamId } = subject;
-  if (
-    !teamId ||
-    !matchesPrivateScopedExploreSubject(context, subject) ||
-    !context.policy.allowedOperations.has("explore")
-  )
-    throw new AnalyticsProviderDomainError({
-      kind: "not-found",
-      resource: "site",
-    });
-  return teamId;
-}
-
 function observedPageFactsGuard(execution?: EventExploreExecution) {
   // The report clock is not the execution clock.
   const now = execution?.now ?? Date.now;
@@ -812,16 +790,14 @@ function observedPageFactsGuard(execution?: EventExploreExecution) {
  * Event-only membership is inferred. No product operation registers this. */
 export function readObservedSessionFacts(
   env: Env,
-  context: QueryContext,
-  subject: SemanticSubjectDomain,
+  scope: ObservedFactReadScope<"private-facts">,
   time: SemanticTemporalDomains,
   execution?: EventExploreExecution,
 ) {
   return readObservedPageEntityFacts(
     "session",
     env,
-    context,
-    subject,
+    scope,
     time,
     execution,
     (identity, row) => ({ identity, viewsInReport: row.candidate_pages }),
@@ -833,16 +809,14 @@ export function readObservedSessionFacts(
  * this is not authoritative session ownership or additive across Visitors. */
 export function readObservedVisitorFacts(
   env: Env,
-  context: QueryContext,
-  subject: SemanticSubjectDomain,
+  scope: ObservedFactReadScope<"private-facts">,
   time: SemanticTemporalDomains,
   execution?: EventExploreExecution,
 ) {
   return readObservedPageEntityFacts(
     "visitor",
     env,
-    context,
-    subject,
+    scope,
     time,
     execution,
     (identity, row) => {
@@ -867,8 +841,7 @@ async function readObservedPageEntityFacts<
 >(
   grain: Grain,
   env: Env,
-  context: QueryContext,
-  subject: SemanticSubjectDomain,
+  scope: ObservedFactReadScope<"private-facts">,
   time: SemanticTemporalDomains,
   execution: EventExploreExecution | undefined,
   materialize: (
@@ -876,16 +849,14 @@ async function readObservedPageEntityFacts<
     row: ObservedPageEntityCandidateRow,
   ) => Fact,
 ) {
-  const teamId = requireObservedPageFactsTeam(context, subject);
+  const { subject: snapshot, maxRangeMs } = scope;
+  const { teamId } = snapshot;
   if (!isObservedPageEntityTime(time))
     throw new AnalyticsProviderDomainError({
       kind: "invalid-input",
       issues: [{ path: "time", code: `${grain}_facts_report_equals_evidence` }],
     });
-  if (
-    time.candidate.endExclusiveMs - time.candidate.startMs >
-    (context.policy.limits.maxRangeMs ?? Infinity)
-  )
+  if (time.candidate.endExclusiveMs - time.candidate.startMs > maxRangeMs)
     throw new AnalyticsProviderDomainError({
       kind: "range-not-supported",
       reason: "too-wide",
@@ -893,11 +864,6 @@ async function readObservedPageEntityFacts<
 
   const guard = observedPageFactsGuard(execution);
   guard();
-  const snapshot = {
-    ...subject,
-    teamId,
-    siteIds: Object.freeze([...subject.siteIds]),
-  };
   const frozenTime = createSemanticTemporalDomains(time);
   // Two half-open bounds, plus tenant, LIMIT and (only for Visitors) the
   // distinct-Session nonblank test. A site is never split across shards.
@@ -1049,12 +1015,12 @@ export function resolveObservedSessionEvidenceWindow(
  * out-of-report observations implies an entire Session was observed. */
 export async function readObservedSessionEvidenceFacts(
   env: Env,
-  context: QueryContext,
-  subject: SemanticSubjectDomain,
+  scope: ObservedFactReadScope<"private-facts">,
   time: SemanticTemporalDomains,
   execution?: EventExploreExecution,
 ) {
-  const teamId = requireObservedPageFactsTeam(context, subject);
+  const { subject: snapshot, maxRangeMs } = scope;
+  const { teamId } = snapshot;
   const window = resolveObservedSessionEvidenceWindow(time);
   if (window.kind !== "bounded")
     throw new AnalyticsProviderDomainError({
@@ -1069,21 +1035,13 @@ export async function readObservedSessionEvidenceFacts(
         },
       ],
     });
-  if (
-    window.evidence.endExclusiveMs - window.evidence.startMs >
-    (context.policy.limits.maxRangeMs ?? Infinity)
-  )
+  if (window.evidence.endExclusiveMs - window.evidence.startMs > maxRangeMs)
     throw new AnalyticsProviderDomainError({
       kind: "range-not-supported",
       reason: "too-wide",
     });
   const guard = observedPageFactsGuard(execution);
   guard();
-  const snapshot = {
-    ...subject,
-    teamId,
-    siteIds: Object.freeze([...subject.siteIds]),
-  };
   const frozenTime = createSemanticTemporalDomains(time);
   const cap = window.rawPageBudget;
   const compile = (ids: readonly SiteId[], remainingPages: number) => {
@@ -1206,8 +1164,7 @@ export function prepareScopedApiObservedHistogram<
 >(
   grain: Grain,
   env: Env,
-  subject: SemanticSubjectDomain,
-  context: QueryContext,
+  scope: ObservedFactReadScope<"api-histogram">,
   time: SemanticTemporalDomains,
   execution: EventExploreExecution,
   pageObservations?: ObservedPagePathEquality,
@@ -1215,11 +1172,9 @@ export function prepareScopedApiObservedHistogram<
   return prepareObservedHistogram(
     grain,
     env,
-    subject,
-    context,
+    scope,
     time,
     execution,
-    matchesScopedApiExploreSubject(context, subject),
     pageObservations === undefined ? undefined : { equality: pageObservations },
   );
 }
@@ -1229,20 +1184,11 @@ export function preparePrivateCanvasObservedHistogram<
 >(
   grain: Grain,
   env: Env,
-  subject: SemanticSubjectDomain,
-  context: QueryContext,
+  scope: ObservedFactReadScope<"private-histogram">,
   time: SemanticTemporalDomains,
   execution: EventExploreExecution,
 ) {
-  return prepareObservedHistogram(
-    grain,
-    env,
-    subject,
-    context,
-    time,
-    execution,
-    matchesPrivateObservedHistogramSubject(context, subject),
-  );
+  return prepareObservedHistogram(grain, env, scope, time, execution);
 }
 
 /** Staged internal capacity only. The caller must carry the same verified
@@ -1253,22 +1199,14 @@ export function prepareInternalObservedPagePathHistogram<
 >(
   grain: Grain,
   env: Env,
-  subject: SemanticSubjectDomain,
-  context: QueryContext,
+  scope: ObservedFactReadScope<"private-histogram">,
   time: SemanticTemporalDomains,
   execution: EventExploreExecution,
   equality: ObservedPagePathEquality,
 ) {
-  return prepareObservedHistogram(
-    grain,
-    env,
-    subject,
-    context,
-    time,
-    execution,
-    matchesPrivateObservedHistogramSubject(context, subject),
-    { equality },
-  );
+  return prepareObservedHistogram(grain, env, scope, time, execution, {
+    equality,
+  });
 }
 
 /** Internal Query→DAG state from the same fixed-bin compiler. The captured
@@ -1278,8 +1216,7 @@ export async function readScopedObservedHistogramPartitionsFromD1<
 >(
   grain: Grain,
   env: Env,
-  context: QueryContext,
-  subject: SemanticSubjectDomain,
+  scope: ObservedFactReadScope<"private-histogram">,
   time: SemanticTemporalDomains,
   datasetId: string,
   execution: EventExploreExecution = {},
@@ -1293,7 +1230,7 @@ export async function readScopedObservedHistogramPartitionsFromD1<
       now() + EVENT_EXPLORE_DEADLINE_MS,
     ),
   };
-  const expected = [...subject.siteIds];
+  const expected = scope.subject.siteIds;
   const window = {
     fromMs: time.candidate.startMs,
     toMs: time.candidate.endExclusiveMs,
@@ -1310,11 +1247,9 @@ export async function readScopedObservedHistogramPartitionsFromD1<
   const plan = prepareObservedHistogram(
     grain,
     env,
-    subject,
-    context,
+    scope,
     time,
     bounded,
-    matchesPrivateObservedHistogramSubject(context, subject),
     undefined,
     (siteIds, row) => {
       const counts: Record<string, number> = {};
@@ -1349,23 +1284,16 @@ export async function readScopedObservedHistogramPartitionsFromD1<
 function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
   grain: Grain,
   env: Env,
-  subject: SemanticSubjectDomain,
-  context: QueryContext,
+  scope: ObservedFactReadScope<"api-histogram" | "private-histogram">,
   time: SemanticTemporalDomains,
   execution: EventExploreExecution,
-  authorized: boolean,
   qualification?: { readonly equality: ObservedPagePathEquality },
   captureSealedPartition?: (
     ids: readonly SiteId[],
     row: ObservedPageEntityHistogramShard<Grain>,
   ) => void,
 ) {
-  const { teamId } = subject;
-  if (!teamId || !authorized)
-    throw new AnalyticsProviderDomainError({
-      kind: "not-found",
-      resource: "site",
-    });
+  const { subject: snapshot, maxRangeMs } = scope;
   const guard = () => guardEventExploreExecution(execution);
   guard();
   const pagePredicate = qualification
@@ -1381,12 +1309,7 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
         },
       ],
     });
-  validateObservedReportWindow(grain, context, time);
-  const snapshot = {
-    ...subject,
-    teamId,
-    siteIds: Object.freeze([...subject.siteIds]),
-  };
+  validateObservedReportWindow(grain, maxRangeMs, time);
   const frozenTime = createSemanticTemporalDomains(time);
   const rows = prepareBoundedObservedReportRows(
     env,
@@ -1444,7 +1367,7 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
 
 function validateObservedReportWindow(
   grain: ObservedPageEntityGrain,
-  context: QueryContext,
+  maxRangeMs: number,
   time: SemanticTemporalDomains,
 ) {
   if (!isObservedPageEntityTime(time))
@@ -1459,10 +1382,7 @@ function validateObservedReportWindow(
     });
   if (
     time.candidate.endExclusiveMs - time.candidate.startMs >
-    Math.min(
-      context.policy.limits.maxRangeMs ?? Infinity,
-      OBSERVED_PAGE_ENTITY_MAX_WINDOW_MS,
-    )
+    Math.min(maxRangeMs, OBSERVED_PAGE_ENTITY_MAX_WINDOW_MS)
   )
     teamExploreFactBudgetExceeded();
 }
@@ -1471,26 +1391,15 @@ function validateObservedReportWindow(
  * shares the bounded shard scanner with the closed Session/Visitor bins. */
 export async function readScopedObservedSessionPageMomentPartitionsFromD1(
   env: Env,
-  context: QueryContext,
-  subject: SemanticSubjectDomain,
+  scope: ObservedFactReadScope<"private-histogram">,
   time: SemanticTemporalDomains,
   datasetId: string,
   execution?: EventExploreExecution,
 ): Promise<RawObservedSessionPageMomentPartitions> {
-  const { teamId } = subject;
-  if (!teamId || !matchesPrivateObservedHistogramSubject(context, subject))
-    throw new AnalyticsProviderDomainError({
-      kind: "not-found",
-      resource: "site",
-    });
+  const { subject: snapshot, maxRangeMs } = scope;
   const guard = observedPageFactsGuard(execution);
   guard();
-  validateObservedReportWindow("session", context, time);
-  const snapshot = {
-    ...subject,
-    teamId,
-    siteIds: Object.freeze([...subject.siteIds]),
-  };
+  validateObservedReportWindow("session", maxRangeMs, time);
   const frozen = createSemanticTemporalDomains(time);
   const rows = prepareBoundedObservedReportRows(
     env,
