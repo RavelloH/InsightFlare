@@ -17,14 +17,11 @@ import {
 } from "recharts";
 
 import {
-  CHART_FLUSH_MARGIN,
   CHART_GRID,
-  CHART_MARGIN,
   CHART_MAX_BAR_SIZE,
   CHART_MIN_TICK_GAP,
   CHART_STROKE_WIDTH,
   CHART_TICK,
-  CHART_Y_AXIS_WIDTH,
   chartActiveDot,
   chartDurationScale,
   chartFitDomain,
@@ -32,6 +29,7 @@ import {
   chartGradientDefs,
   chartGradientId,
   ChartLegend,
+  chartPlotMargin,
   type ChartPolarity,
   type ChartReferenceLabels,
   chartReferenceRows,
@@ -42,7 +40,7 @@ import {
   useChartAnimation,
 } from "../charts/chart-chrome";
 import { KPI_AREA_COLOR, SINGLE_SERIES_COLOR } from "../charts/chart-palette";
-import { canvasLegend } from "./plot-kit";
+import { canvasAxisWidth, canvasLegend } from "./plot-kit";
 
 /**
  * The Canvas "layer" plot (lines, areas, bars, steps, streams, combos, bands,
@@ -101,6 +99,8 @@ export interface CanvasLayer {
   readonly overlay?: boolean;
   /** A category bar's previous period, read through its own layer's tooltip. */
   readonly referenceOf?: string;
+  /** A previous-period time series paired with its current series in legends. */
+  readonly comparisonOf?: string;
   readonly dynamic?: ReadonlyMap<
     CanvasLayerScalar,
     {
@@ -492,6 +492,61 @@ export function CanvasLayerChart({
     ...r,
     projected: projectChecked(axes[r.axis], r.value),
   }));
+  const axisWidth = (axis: "left" | "right") => {
+    const axisLayers = visible.filter((layer) => layer.axis === axis);
+    const values =
+      plane.stack === "expand"
+        ? []
+        : plane.rows.flatMap((row) => {
+            const rowValues = axisLayers.flatMap((layer) => {
+              const value = row[layer.key];
+              return typeof value === "number"
+                ? [value]
+                : Array.isArray(value)
+                  ? value
+                  : [];
+            });
+            const comparisonValues = axisLayers.flatMap((layer) => {
+              const value = plane.referenceMarks?.get(
+                JSON.stringify([row.x, layer.key]),
+              )?.cell?.value;
+              return typeof value === "number" ? [value] : [];
+            });
+            return plane.stack
+              ? [
+                  ...rowValues,
+                  ...comparisonValues,
+                  rowValues.reduce((sum, value) => sum + value, 0),
+                  comparisonValues.reduce((sum, value) => sum + value, 0),
+                ]
+              : [...rowValues, ...comparisonValues];
+          });
+    const scale = axes[axis];
+    const labels = values.flatMap((value) => {
+      const projected = project(scale, value);
+      return projected === null ? [] : [formatTick(projected, axis)];
+    });
+    if (plane.stack === "expand")
+      labels.push(formatTick(0, axis), formatTick(1, axis));
+    for (const value of [
+      ...(plane.sharedDomain?.[axis] ?? []),
+      ...(plane.axisOptions?.[axis]?.domain
+        ? [
+            plane.axisOptions[axis]!.domain!.min,
+            plane.axisOptions[axis]!.domain!.max,
+          ]
+        : []),
+    ]) {
+      const projected = project(scale, value);
+      if (projected !== null) labels.push(formatTick(projected, axis));
+    }
+    for (const reference of references)
+      if (reference.axis === axis)
+        labels.push(formatTick(reference.projected, axis));
+    return canvasAxisWidth(labels);
+  };
+  const leftWidth = axisWidth("left");
+  const rightWidth = axisWidth("right");
   const curve = (l: CanvasLayer) =>
     l.step ? "stepAfter" : l.smooth ? "monotone" : "linear";
   const labelsFor = (l: CanvasLayer, inside: boolean) =>
@@ -508,7 +563,26 @@ export function CanvasLayerChart({
     ) : null;
   // Without axes the plot runs to the card's left, right and bottom edges.
   const flush = !showAxes;
-  const legendShown = shouldLegend && plane.layers.length > 1;
+  const comparisonMark = plane.referenceMarks
+    ? [...plane.referenceMarks.values()].find(({ tick }) => tick)
+    : undefined;
+  const hasComparisonLegend = Boolean(
+    comparisonMark && !plane.layers.some(({ referenceOf }) => referenceOf),
+  );
+  const legendShown =
+    shouldLegend && (plane.layers.length > 1 || hasComparisonLegend);
+  const comparisonLayers = new Map<string, CanvasLayer>();
+  for (const layer of plane.layers) {
+    const currentKey = layer.comparisonOf ?? layer.referenceOf;
+    if (currentKey) comparisonLayers.set(currentKey, layer);
+  }
+  const comparisonLayerKeys = new Set(comparisonLayers.values());
+  const legendLayers = plane.layers
+    .filter((layer) => !comparisonLayerKeys.has(layer))
+    .flatMap((layer) => {
+      const comparison = comparisonLayers.get(layer.key);
+      return comparison ? [layer, comparison] : [layer];
+    });
   const colorOf = new Map(
     plane.layers.map((layer) => [layer.key, layer.color]),
   );
@@ -518,13 +592,25 @@ export function CanvasLayerChart({
     return mark === "area" || mark === "band";
   });
   const legend = canvasLegend(
-    plane.layers.map((layer) => ({
-      key: layer.key,
-      label: layer.label,
-      color: layer.color,
-      dashed: Boolean(layer.dash),
-      pressed: !hidden.has(layer.key),
-    })),
+    [
+      ...(hasComparisonLegend && comparisonMark
+        ? [
+            {
+              key: "previous-period",
+              label: referenceLabels.previous,
+              color: comparisonMark.color,
+              line: true,
+            },
+          ]
+        : []),
+      ...legendLayers.map((layer) => ({
+        key: layer.key,
+        label: layer.label,
+        color: layer.color,
+        dashed: Boolean(layer.dash),
+        pressed: !hidden.has(layer.key),
+      })),
+    ],
     compact && !focus,
   );
   if (invalid)
@@ -545,7 +631,7 @@ export function CanvasLayerChart({
       >
         <ComposedChart
           data={chartRows}
-          margin={flush ? CHART_FLUSH_MARGIN : { ...CHART_MARGIN, left: 0 }}
+          margin={chartPlotMargin(showAxes)}
           stackOffset={plane.stack}
         >
           {filled.length
@@ -593,7 +679,7 @@ export function CanvasLayerChart({
               tick={CHART_TICK}
               tickLine={false}
               axisLine={false}
-              width={CHART_Y_AXIS_WIDTH}
+              width={leftWidth}
               scale="linear"
             />
           ) : null}
@@ -608,7 +694,7 @@ export function CanvasLayerChart({
               tick={CHART_TICK}
               tickLine={false}
               axisLine={false}
-              width={CHART_Y_AXIS_WIDTH}
+              width={rightWidth}
               scale="linear"
             />
           ) : null}

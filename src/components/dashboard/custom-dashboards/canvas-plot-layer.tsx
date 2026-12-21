@@ -76,6 +76,7 @@ interface Layer {
   readonly overlay?: boolean;
   /** A category bar's previous period, read through its own layer's tooltip. */
   readonly referenceOf?: string;
+  readonly comparisonOf?: string;
   readonly dynamic?: ReadonlyMap<
     Scalar,
     {
@@ -348,6 +349,9 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
   const { model } = props;
   if (model.visual.mode !== "preset") return null;
   const { options } = model.visual;
+  const previousLabel = chartReferenceLabels(props.messages).previous;
+  const comparisonLayerLabel = (label: string) =>
+    previousLabel ? `${label} · ${previousLabel}` : `${label} · −`;
   const preset = model.presetId;
   const isTime = preset !== "category-bar";
   const x = dataRole(props, isTime ? "time" : "category");
@@ -568,11 +572,12 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
           overlay: true,
           referenceOf: base.key,
           color,
-          label: `${base.label} · −`,
+          label: comparisonLayerLabel(base.label),
         });
       }
       const ref = model.referenceRoles.value?.[idx];
-      if (!series && isTime && ref) {
+      if (isTime && ref) {
+        const oldSeries = series ? model.referenceRoles.series?.[0] : undefined;
         const oldX = xFieldFor(x, ref);
         const prev = ref.dataset.metadata.window,
           current = v.dataset.metadata.window;
@@ -582,9 +587,13 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
           prev.timeZone === current.timeZone &&
           prev.toMs - prev.fromMs === current.toMs - current.fromMs;
         // Do not shift when the period/time-zone cannot prove a shared bucket axis.
-        if (oldX && sameDuration) {
-          const key = `ref${idx}`;
-          let populated = false;
+        if (
+          oldX &&
+          sameDuration &&
+          (!series || oldSeries?.dataset === ref.dataset)
+        ) {
+          const currentLayers = series ? [...named.values()] : [base];
+          const populated = new Set<string>();
           const toCurrentBucket =
             sameDuration && current && prev
               ? previousBucketAligner(
@@ -603,8 +612,13 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
                 : null;
             if (next == null || typeof next !== "number" || !allRows.has(next))
               continue;
+            const currentLayer = oldSeries
+              ? named.get(createDatasetKey([canvasFieldValue(oldSeries, row)]))
+              : base;
+            if (!currentLayer) continue;
+            const key = series ? `ref-${currentLayer.key}` : `ref${idx}`;
             if (!set(next, key, plotValue(ref, row))) return null;
-            populated = true;
+            populated.add(currentLayer.key);
             exact.set(
               JSON.stringify([next, key]),
               formatCanvasFieldCell(
@@ -615,19 +629,27 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
               ),
             );
           }
-          if (populated)
+          for (const layer of currentLayers) {
+            if (!populated.has(layer.key)) continue;
+            const key = series ? `ref-${layer.key}` : `ref${idx}`;
+            const seriesIndex = currentLayers.findIndex(
+              ({ key }) => key === layer.key,
+            );
             layers.push({
-              ...base,
+              ...layer,
               key,
               mark: "line",
               overlay: true,
+              comparisonOf: layer.key,
               dash: CHART_COMPARISON_DASH,
-              color:
-                values.length > 1
+              color: series
+                ? canvasComparisonColor(seriesIndex, currentLayers.length)
+                : values.length > 1
                   ? canvasComparisonColor(idx, values.length)
                   : COMPARISON,
-              label: `${base.label} · −`,
+              label: comparisonLayerLabel(layer.label),
             });
+          }
         }
       }
     }

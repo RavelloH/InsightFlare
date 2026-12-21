@@ -1231,6 +1231,23 @@ export function canvasUiTestFixtures(
         layout.push([{ ...card, title: caseTitle(title) }, size]);
       };
       add(primary, base, "默认");
+      if (chart.id === "line" && sizeIndex === 0) {
+        const visual = preset(sample);
+        for (const interpolation of ["linear", "monotone"] as const) {
+          add(
+            primary,
+            {
+              ...sample,
+              id: `${sample.id}-ui-interpolation-${interpolation}`,
+              visualization: {
+                ...visual,
+                options: { ...visual.options, interpolation },
+              },
+            },
+            interpolation === "linear" ? "线性插值" : "单调插值",
+          );
+        }
+      }
       if (base.queries.length)
         add(primary, withComparison(base, "previous"), "上期对比");
       for (const card of states) add(primary, card, card.title);

@@ -51,7 +51,7 @@ export const CHART_MARGIN = { top: 4, right: 12, bottom: 0 } as const;
 
 /**
  * Plot margin inside the `px-2` chart frame. With axes, the left side is the
- * axis's own width and the right keeps 12px for the last tick label (`top`
+ * axis's own width and the sides keep 8px and 12px for tick labels (`top`
  * leaves room for the top one). Without them, the plot runs to the card's
  * left, right and bottom edges (its frame drops the padding too); the top
  * keeps its room.
@@ -61,7 +61,7 @@ export function chartPlotMargin(
   top: number = CHART_MARGIN.top,
 ) {
   return showAxes
-    ? { ...CHART_MARGIN, top, left: 0 }
+    ? { ...CHART_MARGIN, top, left: 8 }
     : { ...CHART_FLUSH_MARGIN, top };
 }
 
@@ -299,28 +299,39 @@ export interface ChartLegendItem {
   readonly color: string;
   /** Comparison or user-dashed series: a short dashed line, not a square. */
   readonly dashed?: boolean;
+  /** A solid line or comparison tick: a short line, not a square. */
+  readonly line?: boolean;
   /** With onToggle the item is a toggle button reporting this state. */
   readonly pressed?: boolean;
 }
 
-/** The legend swatch alone: 8x8 square, or a 10px dashed line. */
+/** The legend swatch alone: an 8x8 square or a 10px solid/dashed line. */
 export function ChartLegendSwatch({
   color,
   dashed = false,
+  line = false,
 }: {
   readonly color: string;
   readonly dashed?: boolean;
+  readonly line?: boolean;
 }) {
   return (
     <span
       aria-hidden="true"
-      className="inline-block shrink-0"
-      style={
-        dashed
-          ? { width: 10, borderTop: `2px dashed ${color}` }
-          : { width: 8, height: 8, background: color }
-      }
-    />
+      className="relative inline-block h-2 w-[10px] shrink-0 align-middle"
+    >
+      {dashed || line ? (
+        <span
+          className="absolute inset-x-0 top-1/2 block -translate-y-1/2"
+          style={{ borderTop: `2px ${dashed ? "dashed" : "solid"} ${color}` }}
+        />
+      ) : (
+        <span
+          className="absolute left-1/2 top-1/2 size-2 -translate-x-1/2 -translate-y-1/2"
+          style={{ background: color }}
+        />
+      )}
+    </span>
   );
 }
 
@@ -349,7 +360,11 @@ export function ChartLegend({
       {items.map((item) => {
         const content = (
           <>
-            <ChartLegendSwatch color={item.color} dashed={item.dashed} />
+            <ChartLegendSwatch
+              color={item.color}
+              dashed={item.dashed}
+              line={item.line}
+            />
             {item.content ? (
               <span className="max-w-48 min-w-0">{item.content}</span>
             ) : (
