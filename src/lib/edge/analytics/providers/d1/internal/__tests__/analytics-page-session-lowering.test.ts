@@ -29,7 +29,10 @@ import {
 import { schema } from "@/lib/db/schema";
 import type { EventExploreExecution } from "@/lib/edge/analytics/application/event-explore-policy";
 import { requireObservedFactReadScope } from "@/lib/edge/analytics/application/query-validation";
-import { preparePrivateCanvasObservedHistogram } from "@/lib/edge/analytics/composition/edge-runtime";
+import {
+  preparePrivateCanvasObservedHistogram,
+  prepareScopedApiObservedHistogram,
+} from "@/lib/edge/analytics/composition/edge-runtime";
 import { teamQueryContext } from "@/lib/edge/analytics/contract";
 import type {
   EpochMs,
@@ -6401,6 +6404,169 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         observedCount: 4,
         buckets: { zero: 1, one: 2, two: 1, threePlus: 0 },
       });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("admits exactly a ninety-day report and distinguishes an empty qualified Session set from measured zero bands", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 2);
+      const { context, subject } = observedHistogramScope(f.ids);
+      const apiContext: QueryContext = {
+        ...context,
+        policy: {
+          ...context.policy,
+          audience: "api-v1",
+          cursorPagination: true,
+        },
+      };
+      const ceiling = (from + 90 * 86_400_000) as EpochMs;
+      const bounded = (end: EpochMs, evidenceStart = from) => {
+        const candidate = { startMs: from, endExclusiveMs: end };
+        return createSemanticTemporalDomains({
+          candidate,
+          read: {
+            kind: "bounded",
+            range: { startMs: evidenceStart, endExclusiveMs: end },
+          },
+          capturedAtMs: end,
+          reportingTimeZone: time.reportingTimeZone,
+        });
+      };
+      const atCeiling = bounded(ceiling);
+      const equality = {
+        field: "page.path",
+        operator: "eq",
+        value: " /Evidence ",
+      } as const;
+      const page = db.prepare(`
+        INSERT INTO visits (
+          site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 'complete', 'fixture.example.test')
+      `);
+      page.run(
+        1,
+        "s1",
+        "matching-no-session",
+        " ",
+        "known-visitor",
+        "/Evidence",
+        from,
+      );
+      page.run(
+        2,
+        "s2",
+        "mixed-case",
+        "actual-session",
+        "other-visitor",
+        "/evidence",
+        ceiling - 1,
+      );
+      page.run(
+        2,
+        "s2",
+        "exclusive-report-end",
+        "not-in-report",
+        "not-in-report",
+        "/Evidence",
+        ceiling,
+      );
+      page.run(
+        9999,
+        "foreign-site",
+        "irrelevant-team",
+        "foreign-session",
+        "foreign-visitor",
+        "/Evidence",
+        from,
+      );
+      const matched = db
+        .prepare(
+          `
+        SELECT count(DISTINCT CASE WHEN trim(session_id) <> '' THEN session_id END) AS sessions,
+               count(DISTINCT visitor_id) AS visitors
+        FROM visits
+        WHERE site_pk IN (1, 2) AND started_at >= ? AND started_at < ?
+          AND pathname = '/Evidence' COLLATE BINARY
+      `,
+        )
+        .get(from, ceiling);
+      expect(matched).toEqual({ sessions: 0, visitors: 1 });
+
+      const session = (
+        range: SemanticTemporalDomains,
+        selection: ObservedPagePathEquality = equality,
+      ) =>
+        prepareScopedApiObservedHistogram(
+          "session",
+          f.env,
+          subject,
+          apiContext,
+          range,
+          {},
+          selection,
+        );
+      expect(() => session(bounded((ceiling + 1) as EpochMs))).toThrowError(
+        expect.objectContaining({
+          domainError: { kind: "query-cost-exceeded", cost: 10_000 },
+        }),
+      );
+      expect(() =>
+        session(bounded(ceiling, (from - 1) as EpochMs)),
+      ).toThrowError(
+        expect.objectContaining({
+          domainError: {
+            kind: "invalid-input",
+            issues: [
+              {
+                path: "query.timeRange",
+                code: "session_facts_report_equals_evidence",
+              },
+            ],
+          },
+        }),
+      );
+      expect(factSql(f.trace)).toHaveLength(0);
+
+      const emptySessions = session(atCeiling);
+      const visitsWithoutSessions = prepareScopedApiObservedHistogram(
+        "visitor",
+        f.env,
+        subject,
+        apiContext,
+        atCeiling,
+        {},
+        equality,
+      );
+      const otherCase = session(atCeiling, { ...equality, value: "/evidence" });
+      expect(emptySessions.plannedFactStatements).toBe(1);
+      expect(visitsWithoutSessions.plannedFactStatements).toBe(1);
+      expect(otherCase.plannedFactStatements).toBe(1);
+      expect(factSql(f.trace)).toHaveLength(0);
+      await expect(emptySessions.execute()).resolves.toEqual({
+        status: "empty",
+        reason: "no_observed_sessions",
+        observedCount: 0,
+        buckets: null,
+      });
+      await expect(visitsWithoutSessions.execute()).resolves.toEqual({
+        status: "observed",
+        observedCount: 1,
+        buckets: { zero: 1, one: 0, two: 0, threePlus: 0 },
+      });
+      await expect(otherCase.execute()).resolves.toEqual({
+        status: "observed",
+        observedCount: 1,
+        buckets: { one: 1, two: 0, threeToFive: 0, sixPlus: 0 },
+      });
+      expect(factSql(f.trace)).toHaveLength(3);
+      expect(
+        factSql(f.trace).every(
+          (statement) => !/\bJOIN\s+"?events\b/i.test(statement),
+        ),
+      ).toBe(true);
     } finally {
       db.close();
     }

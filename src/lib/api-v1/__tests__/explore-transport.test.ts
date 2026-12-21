@@ -1074,6 +1074,122 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         });
         expect(factStatements() - before).toBe(reads);
       }
+      {
+        const valid = JSON.stringify({
+          mode: "execute",
+          subject: sites,
+          query,
+        });
+        const sendBody = (
+          body: BodyInit,
+          media: HeadersInit,
+          signal?: AbortSignal,
+        ) => {
+          const headers = new Headers(media);
+          headers.set("authorization", "Bearer " + restricted);
+          const init: RequestInit & { duplex?: "half" } = {
+            method: "POST",
+            headers,
+            body,
+            signal,
+            ...(body instanceof ReadableStream
+              ? { duplex: "half" as const }
+              : {}),
+          };
+          return app.fetch(new Request(endpoint, init), env, ctx);
+        };
+        const jsonMedia = { "content-type": "application/json" };
+        const before = factStatements();
+        for (const [headers, body, status, code, issue] of [
+          [
+            { "content-type": "text/plain" },
+            valid,
+            415,
+            "unsupported_media_type",
+            null,
+          ],
+          [
+            { ...jsonMedia, "content-encoding": "gzip" },
+            valid,
+            415,
+            "unsupported_media_type",
+            null,
+          ],
+          [
+            { ...jsonMedia, accept: "text/html, text/plain" },
+            valid,
+            406,
+            "not_acceptable",
+            null,
+          ],
+          [jsonMedia, "{", 400, "validation_failed", "invalid_json"],
+          [
+            jsonMedia,
+            " ".repeat(64 * 1024 + 1),
+            413,
+            "payload_too_large",
+            "body_too_large",
+          ],
+        ] as const) {
+          const response = await sendBody(body, headers);
+          expect(response.status, code).toBe(status);
+          expect(response.headers.get("cache-control")).toBe(
+            "private, no-store",
+          );
+          const error = await response.json();
+          expect(error).toMatchObject({
+            error: {
+              code,
+              ...(issue ? { issues: [{ path: "", code: issue }] } : {}),
+            },
+          });
+          expect(error).not.toHaveProperty("data");
+          expect(factStatements()).toBe(before);
+        }
+
+        // One request arrives already cancelled; the other disconnects while
+        // the real handler is consuming its body, after auth and media checks.
+        const duringUpload = new AbortController();
+        let pulls = 0;
+        const interruptedBody = new ReadableStream<Uint8Array>(
+          {
+            pull(stream) {
+              pulls++;
+              duringUpload.abort();
+              stream.error(duringUpload.signal.reason);
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        for (const [body, signal] of [
+          [valid, AbortSignal.abort()],
+          [interruptedBody, duringUpload.signal],
+        ] as const) {
+          const cancelled = await sendBody(body, jsonMedia, signal);
+          expect(cancelled.status).toBe(499);
+          expect(cancelled.headers.get("cache-control")).toBe(
+            "private, no-store",
+          );
+          const result = await cancelled.json();
+          expect(result).toMatchObject({
+            error: { code: "request_cancelled" },
+          });
+          expect(result).not.toHaveProperty("data");
+          expect(factStatements()).toBe(before);
+        }
+        expect(pulls).toBe(1);
+
+        const accepted = await sendBody(valid, {
+          "content-type": "Application/JSON; charset=UTF-8",
+          accept: "text/plain, application/*",
+        });
+        expect(accepted.status).toBe(200);
+        expect(accepted.headers.get("cache-control")).toBe("private, no-store");
+        expect(
+          ScopedExploreResponseSchema.parse(await accepted.json()).data,
+        ).toMatchObject({ mode: "execute", subjectType: "sites", value: 3 });
+        expect(factStatements() - before).toBe(2);
+      }
       const emptyWindow = {
         ...inputRange,
         from: new Date(to + 1).toISOString(),
