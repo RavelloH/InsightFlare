@@ -16,7 +16,10 @@ import {
   siteQueryContext,
   teamQueryContext,
 } from "@/lib/edge/analytics/contract";
-import type { EventExploreQuery } from "@/lib/edge/analytics/contract/operations/events";
+import {
+  EventExploreParamsSchema,
+  type EventExploreQuery,
+} from "@/lib/edge/analytics/contract/operations/events";
 import type {
   ExploreRow,
   VisitExploreQuery,
@@ -1172,6 +1175,248 @@ describe("authorized cross-site Event Explore (migrated SQLite)", () => {
           {},
         ),
       ).rejects.toMatchObject({ cursorKind: "event-explore" });
+    }
+  });
+
+  it("ranks linked and standalone Events by their canonical site over the full authorized set", async () => {
+    const base = {
+      eventTargets: ["context"],
+      dimensions: [],
+    } satisfies Partial<EventExploreQuery>;
+    const bottom = ["site-1", "site-99"];
+    const ids = selected(f.ids, 50);
+    const oracle = () =>
+      f.db
+        .prepare(
+          `SELECT si.site_id AS site,count(*) AS n,
+      count(e.visit_id) AS linked,count(*)-count(e.visit_id) AS standalone
+      FROM events e JOIN site_identities si ON si.site_pk=e.site_pk
+      JOIN event_names n ON n.owner_scope=e.name_owner_scope AND n.id=e.event_name_id
+      WHERE e.site_pk IN (1,99) AND n.name='context' AND e.occurred_at>=? AND e.occurred_at<?
+      GROUP BY si.site_id ORDER BY count(*) DESC,si.site_id`,
+        )
+        .all(from, twoDays.endExclusiveMs);
+    expect(oracle()).toEqual([
+      { site: "site-99", n: 2, linked: 1, standalone: 1 },
+      { site: "site-1", n: 1, linked: 1, standalone: 0 },
+    ]);
+    const rank = (
+      select: readonly string[],
+      overrides: Partial<EventExploreQuery> = {},
+    ) =>
+      queryAuthorizedEventExploreFromD1(
+        f.env,
+        teamEvent(select, { ...base, ...overrides }),
+        {},
+        "site-ranking",
+      );
+    const rankingRows = (ranked: Awaited<ReturnType<typeof rank>>) =>
+      ranked.value.rows.map((row) => [
+        row.key,
+        row.dimensions.site,
+        row.measures.n,
+      ]);
+    const expected = () =>
+      oracle().map(({ site, n }) => {
+        const dimension = { kind: "value", value: site };
+        return [JSON.stringify([dimension]), dimension, n];
+      });
+    for (const [scope, statements] of [
+      [bottom, 2],
+      [ids, 4],
+    ] as const) {
+      f.trace.preparedSql.length = 0;
+      f.trace.bindings.length = 0;
+      const result = await rank(scope);
+      expect(result.source).toBe("raw");
+      expect(result.value.columns).toEqual([
+        {
+          id: "site",
+          role: "dimension",
+          valueType: "string",
+          nullable: false,
+          unit: null,
+        },
+        expect.objectContaining({ id: "n", role: "measure" }),
+      ]);
+      expect(result.value).not.toHaveProperty("comparison");
+      expect(rankingRows(result)).toEqual(expected());
+      expect(f.trace.preparedSql).toHaveLength(statements);
+      expect(f.trace.bindings.every((values) => values.length <= 100)).toBe(
+        true,
+      );
+    }
+    const merged = await rank(ids, { page: { limit: 1 } });
+    expect(rankingRows(merged)).toEqual(expected().slice(0, 1));
+    const { nextCursor } = merged.value.pagination;
+    expect(nextCursor).toEqual(expect.any(String));
+    const next = await rank([...ids].reverse(), {
+      page: { limit: 1, cursor: nextCursor },
+    });
+    expect(rankingRows(next)).toEqual(expected().slice(1));
+    expect(next.value.pagination).toMatchObject({
+      hasMore: false,
+      nextCursor: null,
+    });
+
+    expect(rankingRows(await rank(["site-99"]))).toEqual(
+      expected().slice(0, 1),
+    );
+    f.trace.preparedSql.length = 0;
+    expect(await rank([])).toMatchObject({
+      value: { rows: [], pagination: { returned: 0, hasMore: false } },
+    });
+    expect(f.trace.preparedSql).toHaveLength(0);
+    // The unprojected reader still produces a single current Event count
+    // and its original descriptor (no new field when reached normally).
+    const original = await queryAuthorizedEventExploreFromD1(
+      f.env,
+      teamEvent(ids, base),
+      {},
+    );
+    expect(original.value.columns.map(({ id }) => id)).toEqual(["n"]);
+    expect(original.value.rows).toEqual([
+      { key: "[]", dimensions: {}, measures: { n: 3 } },
+    ]);
+  });
+
+  it("uses a half-open Event window and stable site ties independently of the Visit window and site label", async () => {
+    const seed = f.db.prepare(`INSERT INTO events
+      (site_pk,event_id,event_name_id,occurred_at,received_at,source,properties_json,node_count,payload_bytes)
+      VALUES(?, ?, (SELECT id FROM event_names WHERE name='context' AND site_pk=?), ?, ?, 'server', '{}',1,2)`);
+    const rank = () =>
+      queryAuthorizedEventExploreFromD1(
+        f.env,
+        teamEvent(selected(f.ids, 50), {
+          eventTargets: ["context"],
+          dimensions: [],
+        }),
+        {},
+        "site-ranking",
+      );
+    try {
+      f.db
+        .prepare("INSERT INTO event_names(site_pk,name) VALUES (2,'context')")
+        .run();
+      for (const [pk, id, t] of [
+        [1, "rank-bound-included", from],
+        [2, "rank-denied-first", from + 1],
+        [2, "rank-denied-repeat", from + 2],
+        [2, "rank-denied-top", from + 3],
+        [99, "rank-bound-before", from - 1],
+        [99, "rank-bound-at-end", twoDays.endExclusiveMs],
+      ] as const)
+        seed.run(pk, id, pk, t, t);
+      const before = await rank();
+      expect(
+        before.value.rows.map((row) => [row.dimensions.site, row.measures.n]),
+      ).toEqual([
+        [{ kind: "value", value: "site-1" }, 2],
+        [{ kind: "value", value: "site-99" }, 2],
+      ]);
+      f.db.prepare("UPDATE sites SET name='Zulu' WHERE id='site-1'").run();
+      expect((await rank()).value.rows).toEqual(before.value.rows);
+    } finally {
+      f.db
+        .prepare("UPDATE sites SET name='Same label' WHERE id='site-1'")
+        .run();
+      f.db
+        .prepare("DELETE FROM events WHERE event_id IN (?,?,?,?,?,?)")
+        .run(
+          "rank-bound-included",
+          "rank-bound-before",
+          "rank-bound-at-end",
+          "rank-denied-first",
+          "rank-denied-repeat",
+          "rank-denied-top",
+        );
+      f.db
+        .prepare("DELETE FROM event_names WHERE site_pk=2 AND name='context'")
+        .run();
+    }
+  });
+
+  it("rejects unsupported private Event ranking shapes without reading facts", async () => {
+    const ids = ["site-1", "site-99"];
+    const base = { dimensions: [] } satisfies Partial<EventExploreQuery>;
+    expect(
+      EventExploreParamsSchema.safeParse({
+        grain: "event",
+        measures: [{ id: "n", operation: "count", entity: "event" }],
+        dimensions: [{ id: "site", field: { kind: "event", field: "site" } }],
+      }).success,
+    ).toBe(false);
+    f.trace.preparedSql.length = 0;
+    await expect(
+      queryAuthorizedEventExploreFromD1(
+        f.env,
+        teamEvent(ids, {
+          ...base,
+          context: teamQueryContext("team", "api-v1", ids),
+        }),
+        {},
+        "site-ranking",
+      ),
+    ).rejects.toMatchObject({
+      domainError: { kind: "capability-denied", capability: "explore" },
+    });
+    expect(f.trace.preparedSql).toHaveLength(0);
+    for (const [override, path, code] of [
+      [
+        { dimensions: [{ id: "key", field: { kind: "event", field: "key" } }] },
+        "dimensions",
+        "unsupported_private_event_site_ranking",
+      ],
+      [
+        {
+          comparison: {
+            referenceTime: createQueryTime(
+              from - day,
+              from,
+              "UTC",
+              twoDays.nowMs,
+            ),
+          },
+        },
+        "comparison",
+        "unsupported_private_event_site_ranking",
+      ],
+      [
+        { sort: { id: "n", direction: "asc" } },
+        "sort",
+        "unsupported_private_event_site_ranking",
+      ],
+      [
+        { scopePreference: "session" },
+        "filters",
+        "unsupported_private_event_site_ranking",
+      ],
+      [
+        {
+          measures: [{ id: "site", operation: "count", entity: "event" }],
+          sort: { id: "site", direction: "desc" },
+        },
+        "measures",
+        "unsupported_private_event_site_ranking",
+      ],
+      [
+        { measures: [{ id: "n", operation: "count", entity: "visitor" }] },
+        "measures.0",
+        "unsupported_cross_site_event_measure",
+      ],
+    ] satisfies Array<[Partial<EventExploreQuery>, string, string]>) {
+      f.trace.preparedSql.length = 0;
+      await expect(
+        queryAuthorizedEventExploreFromD1(
+          f.env,
+          teamEvent(ids, { ...base, ...override }),
+          {},
+          "site-ranking",
+        ),
+      ).rejects.toMatchObject({
+        domainError: { kind: "invalid-input", issues: [{ path, code }] },
+      });
+      expect(f.trace.preparedSql).toHaveLength(0);
     }
   });
 

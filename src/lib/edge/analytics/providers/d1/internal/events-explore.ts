@@ -17,13 +17,14 @@ import {
 } from "@/lib/edge/analytics/contract";
 import {
   eventExploreColumns,
-  orderEventExploreRows,
+  orderExploreRows,
 } from "@/lib/edge/analytics/contract/event-explore-presentation";
 import {
   eventKeySql,
   eventTargetKey,
 } from "@/lib/edge/analytics/contract/event-identity";
 import {
+  type EventExploreColumn,
   type EventExploreDimensionValue,
   EventExploreParamsSchema,
   type EventExploreQuery,
@@ -63,6 +64,18 @@ import {
   siteIdChunks,
   type TeamExploreFactStatementBudget,
 } from "./team";
+
+// Provider-internal only. This is not an accepted EventFieldRef and is not
+// bound to REST, MCP, public share, or Canvas. The Event raw source exposes
+// site_id from site_identities joined on the Event fact's own site_pk.
+const PRIVATE_EVENT_SITE_COLUMN = {
+  id: "site",
+  role: "dimension",
+  valueType: "string",
+  nullable: false,
+  unit: null,
+} as const satisfies EventExploreColumn;
+type PrivateEventProjection = "site-ranking";
 
 const MAX_FACTS = 20_000;
 const MAX_GROUPS = 1_000;
@@ -262,9 +275,13 @@ async function readEventRowsFromSource(
   source: ReturnType<typeof buildEventFilteredSourceCte>,
   guard: () => void,
   enforceSqlBudget = false,
+  privateProjection?: PrivateEventProjection,
 ): Promise<{ rows: EventExploreRow[]; candidateCount: number }> {
   const window = queryWindow(input.time);
-  const dimensions = input.dimensions ?? [];
+  const dimensions =
+    privateProjection === "site-ranking"
+      ? [{ id: PRIVATE_EVENT_SITE_COLUMN.id, field: null }]
+      : (input.dimensions ?? []);
   const buckets = input.interval
     ? buildTimeBuckets(window, input.interval)
     : undefined;
@@ -283,7 +300,16 @@ async function readEventRowsFromSource(
   const selector = predicates.length ? "WHERE " + predicates.join(" AND ") : "";
   const fields: SqlField[] = [];
   const dimensionNames = dimensions.map((d) => {
-    fields.push(fieldSql(d.field, bucket));
+    fields.push(
+      d.field
+        ? fieldSql(d.field, bucket)
+        : {
+            // Never infer ownership from the optional linked Visit.
+            sql: "CASE WHEN fe.site_id IS NULL THEN NULL ELSE json_object('t',1,'v',fe.site_id) END",
+            bindings: [],
+            type: 1,
+          },
+    );
     return "f" + (fields.length - 1);
   });
   const measureNames = input.measures.map((m) => {
@@ -390,7 +416,7 @@ bounded AS MATERIALIZED (
       dimensionValue(
         values[i],
         buckets,
-        d.field.kind === "event" && d.field.field === "occurredAt",
+        d.field?.kind === "event" && d.field.field === "occurredAt",
       ),
     );
   const bindings = [
@@ -455,6 +481,13 @@ bounded AS MATERIALIZED (
     tooExpensive();
   const rows = raw.map((r) => {
     const values = rawDims(dimensionNames.map((id) => r[id]));
+    if (
+      privateProjection === "site-ranking" &&
+      (values[0]?.kind !== "value" ||
+        typeof values[0].value !== "string" ||
+        !values[0].value)
+    )
+      invalid("dimensions", "event_site_identity_unavailable");
     return attachExploreStatistics(
       {
         key: JSON.stringify(values),
@@ -558,11 +591,14 @@ async function readResultRows(
 }
 
 /** Count observations over the concrete authorized team snapshot only.
- * No second site list or alternative audience may be supplied. */
+ * No second site list or alternative audience may be supplied. The optional
+ * private projection is deliberately a provider call-site choice, not data
+ * read from EventExploreQuery or its public parameter schema. */
 export async function queryAuthorizedEventExploreFromD1(
   env: Env,
   input: EventExploreQuery,
   execution: EventExploreExecution,
+  privateProjection?: PrivateEventProjection,
 ): Promise<TypedQueryProviderResult<EventExploreResult>> {
   const guard = () => guardEventExploreExecution(execution);
   guard();
@@ -603,9 +639,42 @@ export async function queryAuthorizedEventExploreFromD1(
       "unsupported_cross_site_event_dimension",
     );
 
+  if (privateProjection === "site-ranking") {
+    const [count] = checked.measures;
+    if (
+      checked.measures.length !== 1 ||
+      count?.id === PRIVATE_EVENT_SITE_COLUMN.id
+    )
+      invalid("measures", "unsupported_private_event_site_ranking");
+    if (
+      checked.dimensions?.length ||
+      checked.interval ||
+      checked.statisticRollup
+    )
+      invalid("dimensions", "unsupported_private_event_site_ranking");
+    if (checked.comparison)
+      invalid("comparison", "unsupported_private_event_site_ranking");
+    if (checked.sort?.id !== count?.id || checked.sort?.direction !== "desc")
+      invalid("sort", "unsupported_private_event_site_ranking");
+    if (
+      checked.factBrush ||
+      checked.filters?.root ||
+      checked.scopePreference === "visitor" ||
+      checked.scopePreference === "session" ||
+      checked.scopePlan?.scope === "visitor" ||
+      checked.scopePlan?.scope === "session"
+    )
+      invalid("filters", "unsupported_private_event_site_ranking");
+  }
+
   return presentEventExplore(
     env,
-    ["event-explore-team-v1", subject.teamId],
+    [
+      privateProjection === "site-ranking"
+        ? "event-explore-team-site-rank-v1"
+        : "event-explore-team-v1",
+      subject.teamId,
+    ],
     siteIds,
     checked,
     guard,
@@ -622,12 +691,14 @@ export async function queryAuthorizedEventExploreFromD1(
             side,
             side === reference ? referencePlan : currentPlan,
             guard,
+            privateProjection,
           ),
           source: "raw",
         });
       },
     },
     false,
+    privateProjection,
   );
 }
 
@@ -670,6 +741,7 @@ async function readAuthorizedEventCounts(
   input: EventExploreQuery,
   plan: ReturnType<typeof planAuthorizedEventCounts>,
   guard: () => void,
+  privateProjection?: PrivateEventProjection,
 ): Promise<EventExploreRow[]> {
   if (!plan) return [];
   const { range, needsPayload, shards } = plan;
@@ -731,6 +803,7 @@ filtered_events AS (SELECT * FROM ${dataset.eventRelation})`,
       },
       guard,
       true,
+      privateProjection,
     );
     guard();
     candidates += part.candidateCount;
@@ -910,7 +983,14 @@ async function presentEventExplore(
         ) => EventExploreReader;
       },
   usesHybrid: boolean,
+  privateProjection?: PrivateEventProjection,
 ): Promise<TypedQueryProviderResult<EventExploreResult>> {
+  const columns = eventExploreColumns(input);
+  if (privateProjection === "site-ranking")
+    columns.unshift(PRIVATE_EVENT_SITE_COLUMN);
+  const dimensions =
+    (input.dimensions?.length ?? 0) +
+    Number(privateProjection === "site-ranking");
   const limit = input.page?.limit ?? 50;
   if (input.page?.cursor && !input.authorizationFingerprint)
     throw new InvalidCursorError("event-explore");
@@ -941,9 +1021,9 @@ async function presentEventExplore(
         metricCount: input.measures.length + (input.statistics?.length ?? 0),
         projectionFields:
           input.measures.length +
-          (input.dimensions?.length ?? 0) +
+          dimensions +
           exploreStatisticFields(input.statistics).length,
-        dimensionCardinality: Math.max(1, (input.dimensions?.length ?? 0) * 10),
+        dimensionCardinality: Math.max(1, dimensions * 10),
         eventPayloadComplexity: Math.max(1, projectedPropertyCount(input)),
         pageLimit: limit,
         bucketCount: Math.max(bucketCount, refBucketCount),
@@ -1008,7 +1088,7 @@ async function presentEventExplore(
     typeof reader === "function" ? reader : reader.prepare(input, ref);
   const current = await read(input);
   guard();
-  const rows = orderEventExploreRows(current.rows, input);
+  const rows = orderExploreRows(current.rows, columns, input.sort);
   const start = cursor ? rows.findIndex((r) => r.key === cursor.key) + 1 : 0;
   if (cursor && !start) throw new InvalidCursorError("event-explore");
   const page = rows.slice(start, start + limit);
@@ -1023,7 +1103,7 @@ async function presentEventExplore(
     guard();
     const referenceResult = await read(ref);
     guard();
-    const refRows = orderEventExploreRows(referenceResult.rows, input);
+    const refRows = orderExploreRows(referenceResult.rows, columns, input.sort);
     if (refRows.length > limit) tooExpensive();
     comparison = { referenceTime: reference, rows: refRows };
     if (referenceResult.source !== resultSource) resultSource = "mixed";
@@ -1031,7 +1111,7 @@ async function presentEventExplore(
   return {
     source: resultSource,
     value: {
-      columns: eventExploreColumns(input),
+      columns,
       rows: page,
       pagination: {
         limit,
