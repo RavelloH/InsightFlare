@@ -5,7 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import { makeCanvasQuery } from "@/components/dashboard/custom-dashboards/canvas-editor-model";
 import { CanvasQueryEditor } from "@/components/dashboard/custom-dashboards/canvas-query-editor";
-import { ObservedActivityResult } from "@/components/dashboard/custom-dashboards/dashboard-page";
+import {
+  ObservedActivityResult,
+  retainsPrivateVisitCardDraft,
+} from "@/components/dashboard/custom-dashboards/dashboard-page";
 import type { SourceCatalog } from "@/components/dashboard/custom-dashboards/source-catalog";
 import { SCOPED_EXPLORE_CAPABILITIES } from "@/lib/api-v1/contract/dto/explore";
 import type { DashboardQueryV2 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -96,6 +99,52 @@ const catalog: SourceCatalog = {
   scopeTeamId: "team",
   loading: false,
 };
+
+describe("private Visits form draft reauthorization", () => {
+  it("retains pending input and accepts only the same revision and complete scoped selection", () => {
+    const draft = {
+      revision: 3,
+      open: true,
+      title: "Unsaved",
+      choice: { wholeTeam: false, siteIds: ["site", "other"] },
+    };
+    const ready = { status: "ready", revision: 3, catalog } as const;
+    expect(retainsPrivateVisitCardDraft(draft, { status: "pending" })).toBe(
+      true,
+    );
+    expect(retainsPrivateVisitCardDraft(draft, ready)).toBe(true);
+    expect(retainsPrivateVisitCardDraft(draft, { ...ready, revision: 4 })).toBe(
+      false,
+    );
+    expect(retainsPrivateVisitCardDraft(draft, { status: "unavailable" })).toBe(
+      false,
+    );
+    expect(
+      retainsPrivateVisitCardDraft(draft, {
+        ...ready,
+        catalog: { ...catalog, sites: [], loading: true },
+      }),
+    ).toBe(true);
+    for (const changed of [
+      { ...catalog, sites: [catalog.sites[0]!] },
+      { ...catalog, unavailable: true },
+      {
+        ...catalog,
+        sites: catalog.sites.map((site) =>
+          site.id === "other" ? { ...site, teamId: "different" } : site,
+        ),
+      },
+    ]) {
+      expect(
+        retainsPrivateVisitCardDraft(draft, { ...ready, catalog: changed }),
+      ).toBe(false);
+    }
+    expect(draft).toMatchObject({
+      title: "Unsaved",
+      choice: { siteIds: ["site", "other"] },
+    });
+  });
+});
 
 async function harness(
   start: DashboardQueryV2,

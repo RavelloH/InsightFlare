@@ -20,6 +20,8 @@ export interface SourceCatalog {
   readonly teams: readonly CatalogTeam[];
   readonly sites: readonly CatalogSite[];
   readonly loading: boolean;
+  /** Authoring must not restore a draft from an unavailable scoped catalog. */
+  readonly unavailable?: boolean;
   /** The team dashboard's own scope, not the viewer's other memberships. */
   readonly scopeTeamId?: string | null;
   /** Human label for a stored source; unknown ids stay visible as ids. */
@@ -61,6 +63,8 @@ export function useSourceCatalog(
   const loading = results.some(
     (result) => result.isPending || (Boolean(scopeTeamId) && result.isFetching),
   );
+  const unavailable =
+    Boolean(scopeTeamId) && results.some((result) => result.isError);
   return useMemo(() => {
     const siteNames = new Map(sites.map((site) => [site.id, site.name]));
     const teamNames = new Map(teams.map((team) => [team.id, team.name]));
@@ -68,6 +72,7 @@ export function useSourceCatalog(
       teams,
       sites,
       loading,
+      unavailable,
       scopeTeamId,
       label: (source) => {
         if (source.type === "site")
@@ -77,5 +82,5 @@ export function useSourceCatalog(
         return source.siteIds.map((id) => siteNames.get(id) ?? id).join(" + ");
       },
     };
-  }, [loading, sites, teams, scopeTeamId]);
+  }, [loading, unavailable, sites, teams, scopeTeamId]);
 }

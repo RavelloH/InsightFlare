@@ -350,6 +350,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await privateCanvasScenario({ baseURL, browser, page }, "author-visits");
   });
 
+  test("DAG A6 private owner reconciles an unsaved Visits draft on focus", async ({
+    baseURL,
+    browser,
+    page,
+  }) => {
+    await privateCanvasScenario({ baseURL, browser, page }, "author-focus");
+  });
+
   test("DAG A1 explicit source conversion: single-site owner, persisted selection and revocation", async ({
     baseURL,
     browser,
@@ -2242,12 +2250,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       | "hourly-bars"
       | "paired"
       | "fixed-views"
-      | "author-visits",
+      | "author-visits"
+      | "author-focus",
   ) {
     test.setTimeout(180_000);
     const paired = scenario === "paired";
     const fixedViews = scenario === "fixed-views";
-    const authorVisits = scenario === "author-visits";
+    const authorFocus = scenario === "author-focus";
+    const authorVisits = scenario === "author-visits" || authorFocus;
     const convert =
       scenario !== "existing" && !paired && !fixedViews && !authorVisits;
     const visitors = scenario === "visitors";
@@ -2255,7 +2265,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const dst = scenario === "dst";
     const hourlyBars = scenario === "hourly-bars";
     const slug = authorVisits
-      ? "a6-author-visits"
+      ? authorFocus
+        ? "a6-author-focus"
+        : "a6-author-visits"
       : fixedViews
         ? "a1-fixed-views"
         : hourlyBars
@@ -2272,7 +2284,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
                     ? "a1-convert"
                     : "a1-canvas";
     const dashboardId = authorVisits
-      ? "34567890-1234-4234-8234-123456789ab0"
+      ? authorFocus
+        ? "34567890-1234-4234-8234-123456789ab1"
+        : "34567890-1234-4234-8234-123456789ab0"
       : fixedViews
         ? "34567890-1234-4234-8234-123456789ab4"
         : hourlyBars
@@ -3082,6 +3096,111 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           canvas.getByRole("checkbox", { name: c.name, exact: true }),
         ).toHaveCount(0);
         await expect(save).toBeEnabled();
+        if (authorFocus) {
+          const siteA = canvas.getByRole("checkbox", {
+            name: a.name,
+            exact: true,
+          });
+          const siteB = canvas.getByRole("checkbox", {
+            name: b.name,
+            exact: true,
+          });
+          const isDetail = (url: URL) =>
+            url.pathname === detailPath &&
+            url.searchParams.get("configVersion") === "3" &&
+            url.searchParams.get("view") === null;
+          const resumeAfterFocus = async () => {
+            const entered = Promise.withResolvers<undefined>();
+            const release = Promise.withResolvers<undefined>();
+            // Pause transport only; the real local Worker decides access and revision.
+            await page.route(
+              isDetail,
+              async (route) => {
+                entered.resolve(undefined);
+                await release.promise;
+                await route.continue();
+              },
+              { times: 1 },
+            );
+            const response = page.waitForResponse(
+              (res) =>
+                res.request().method() === "GET" &&
+                isDetail(new URL(res.url())),
+            );
+            try {
+              await page.evaluate(() => {
+                window.dispatchEvent(new Event("visibilitychange"));
+              });
+              await Promise.race([
+                entered.promise,
+                response.then(() => {
+                  throw new Error(
+                    "Focus detail refresh did not reach the pause",
+                  );
+                }),
+              ]);
+              await expect(canvas).toHaveCount(0);
+            } finally {
+              release.resolve(undefined);
+            }
+            expect((await response).status()).toBe(200);
+            await expect(add).toBeVisible();
+          };
+
+          await resumeAfterFocus();
+          await expect(title).toHaveValue(titleText);
+          await expect(siteA).toBeChecked();
+          await expect(siteB).toBeChecked();
+          await expect(save).toBeEnabled();
+          expect(
+            scopedRequests.filter(({ method }) => method === "PATCH"),
+          ).toEqual([]);
+          expect((await readSaved()).payload.dashboard).toEqual(
+            beforeDashboard,
+          );
+
+          // Another authorized edit changes the revision while these choices are open.
+          const addFromAnotherEditor = await apiRequest(
+            page,
+            "PATCH",
+            detailPath + "?configVersion=3&view=add-visit-card",
+            {
+              expectedRevision: 1,
+              title: "Other editor committed",
+              source: { type: "sites", siteIds: [a.id, b.id].sort() },
+            },
+          );
+          expect(addFromAnotherEditor.status).toBe(200);
+          await resumeAfterFocus();
+          await expect(title).toBeHidden();
+          await add.click();
+          await expect(title).toHaveValue("");
+          await expect(
+            canvas.getByRole("combobox", { name: "Source", exact: true }),
+          ).not.toHaveText("Data sources");
+          await expect(siteA).toHaveCount(0);
+          await expect(siteB).toHaveCount(0);
+          const stored = await readSaved();
+          expect(stored.status).toBe(200);
+          expect(stored.payload.dashboard).toMatchObject({
+            revision: 2,
+            config: {
+              cards: [
+                ...original.cards,
+                expect.objectContaining({ title: "Other editor committed" }),
+              ],
+            },
+          });
+          expect(JSON.stringify(stored.payload.dashboard)).not.toContain(
+            titleText,
+          );
+          expect(
+            scopedRequests.filter(({ method }) => method === "PATCH"),
+          ).toEqual([
+            { method: "PATCH", version: "3", view: "add-visit-card" },
+          ]);
+          return;
+        }
         const waitForNewBatch = () =>
           page.waitForResponse((response) => {
             const url = new URL(response.url());

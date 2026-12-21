@@ -1715,6 +1715,46 @@ function DashboardBody({
 
 type PrivateScopedDashboard = PrivateScopedCanvasDashboardResponse["dashboard"];
 
+type ScopedSourceChoice = {
+  readonly wholeTeam: boolean;
+  readonly siteIds: readonly string[];
+};
+
+type PrivateVisitCardDraft = {
+  readonly revision: number;
+  readonly open: boolean;
+  readonly title: string;
+  readonly choice: ScopedSourceChoice;
+};
+const defaultScopedSourceChoice: ScopedSourceChoice = {
+  wholeTeam: true,
+  siteIds: [],
+};
+
+/** Refresh may hide the editor without discarding a draft. A settled result
+ * is required to validate its original authority, revision and entire source;
+ * never restore only the accessible part of an explicit selection. */
+export function retainsPrivateVisitCardDraft(
+  draft: PrivateVisitCardDraft,
+  view:
+    | { readonly status: "pending" | "unavailable" }
+    | {
+        readonly status: "ready";
+        readonly revision: number;
+        readonly catalog: SourceCatalog;
+      },
+): boolean {
+  if (view.status !== "ready") return view.status === "pending";
+  if (draft.revision !== view.revision) return false;
+  if (view.catalog.loading) return true;
+  if (view.catalog.unavailable) return false;
+  return draft.choice.siteIds.every((id) =>
+    view.catalog.sites.some(
+      (site) => site.id === id && site.teamId === view.catalog.scopeTeamId,
+    ),
+  );
+}
+
 function PrivateCanvasSourceChooser({
   source,
   catalog,
@@ -1727,6 +1767,7 @@ function PrivateCanvasSourceChooser({
   actionLabel,
   onEdit,
   renderAfter,
+  controlledChoice,
 }: {
   readonly source: DataSource;
   readonly catalog: SourceCatalog;
@@ -1739,16 +1780,25 @@ function PrivateCanvasSourceChooser({
   readonly actionLabel?: string;
   readonly onEdit?: () => void;
   readonly renderAfter?: (source: DataSource | null) => ReactNode;
+  readonly controlledChoice?: {
+    readonly value: ScopedSourceChoice;
+    readonly onChange: (value: ScopedSourceChoice) => void;
+  };
 }) {
   const copy = messages.customDashboards.editor;
-  const [wholeTeam, setWholeTeam] = useState(source.type === "team");
-  const [siteIds, setSiteIds] = useState<readonly string[]>(() =>
-    source.type === "site"
-      ? [source.siteId]
-      : source.type === "sites"
-        ? source.siteIds
-        : [],
+  const [internalChoice, setInternalChoice] = useState<ScopedSourceChoice>(
+    () => ({
+      wholeTeam: source.type === "team",
+      siteIds:
+        source.type === "site"
+          ? [source.siteId]
+          : source.type === "sites"
+            ? source.siteIds
+            : [],
+    }),
   );
+  const { wholeTeam, siteIds } = controlledChoice?.value ?? internalChoice;
+  const updateChoice = controlledChoice?.onChange ?? setInternalChoice;
   const sites = catalog.sites.filter((site) => site.teamId === team.id);
   const selected = siteIds.filter((id) => sites.some((site) => site.id === id));
   const chosen: DataSource | null = wholeTeam
@@ -1769,7 +1819,7 @@ function PrivateCanvasSourceChooser({
         ]}
         onChange={(value) => {
           onEdit?.();
-          setWholeTeam(value === "team");
+          updateChoice({ wholeTeam: value === "team", siteIds });
         }}
       />
       {!wholeTeam ? (
@@ -1785,11 +1835,13 @@ function PrivateCanvasSourceChooser({
                 }
                 onCheckedChange={(checked) => {
                   onEdit?.();
-                  setSiteIds(
-                    checked === true
-                      ? [...selected, site.id]
-                      : selected.filter((id) => id !== site.id),
-                  );
+                  updateChoice({
+                    wholeTeam,
+                    siteIds:
+                      checked === true
+                        ? [...selected, site.id]
+                        : selected.filter((id) => id !== site.id),
+                  });
                 }}
               />
               {site.name}
@@ -2096,6 +2148,9 @@ function PrivateScopedCanvasBody({
   locale,
   messages,
   appliedDefaults,
+  catalog,
+  visitDraft,
+  onVisitDraftChange,
 }: {
   readonly dashboard: PrivateScopedDashboard;
   readonly team: CatalogTeam;
@@ -2103,6 +2158,9 @@ function PrivateScopedCanvasBody({
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly appliedDefaults: { current: string | null };
+  readonly catalog: SourceCatalog;
+  readonly visitDraft: PrivateVisitCardDraft | null;
+  readonly onVisitDraftChange: (draft: PrivateVisitCardDraft | null) => void;
 }) {
   const searchParams = useSearchParams();
   const rangeApplied = useCanvasSavedDefaults(
@@ -2113,8 +2171,6 @@ function PrivateScopedCanvasBody({
   );
   const { queryReady } = useDashboardQuery();
   const selection = useCanvasCardSelection();
-  const teamCatalog = useMemo(() => [team], [team]);
-  const catalog = useSourceCatalog(userId, teamCatalog, team.id);
   const scopedSiteName = useMemo(() => {
     const names = new Map(catalog.sites.map(({ id, name }) => [id, name]));
     return (id: string) => names.get(id);
@@ -2196,18 +2252,21 @@ function PrivateScopedCanvasBody({
       await refreshSavedSource();
     },
   });
-  const [addVisitOpen, setAddVisitOpen] = useState(false);
-  const [visitTitle, setVisitTitle] = useState("");
+  const activeDraft = visitDraft ?? {
+    revision: dashboard.revision,
+    open: false,
+    title: "",
+    choice: defaultScopedSourceChoice,
+  };
   const addVisit = useMutation({
     mutationFn: (source: Exclude<DataSource, { type: "site" }>) =>
       addPrivateCanvasVisitCard(dashboard.id, {
         expectedRevision: dashboard.revision,
-        title: visitTitle.trim(),
+        title: activeDraft.title.trim(),
         source,
       }),
     onSuccess: async () => {
-      setAddVisitOpen(false);
-      setVisitTitle("");
+      onVisitDraftChange(null);
       await refreshSavedSource();
       toast.success(messages.customDashboards.toasts.saved);
     },
@@ -2271,11 +2330,11 @@ function PrivateScopedCanvasBody({
           .join(" · ")}
       />
 
-      {!catalog.loading && canAddVisit ? (
+      {!catalog.loading && !catalog.unavailable && canAddVisit ? (
         <AdvancedOptions
           label={canvasCopy(locale, "addScopedVisits")}
-          open={addVisitOpen}
-          onOpenChange={setAddVisitOpen}
+          open={activeDraft.open}
+          onOpenChange={(open) => onVisitDraftChange({ ...activeDraft, open })}
         >
           <fieldset
             disabled={addVisit.isPending || saveSource.isPending}
@@ -2287,8 +2346,13 @@ function PrivateScopedCanvasBody({
             <Label className="grid gap-1.5">
               {canvasCopy(locale, "scopedVisitsTitle")}
               <Input
-                value={visitTitle}
-                onChange={(event) => setVisitTitle(event.target.value)}
+                value={activeDraft.title}
+                onChange={(event) =>
+                  onVisitDraftChange({
+                    ...activeDraft,
+                    title: event.target.value,
+                  })
+                }
                 maxLength={DASHBOARD_LIMITS.titleLength}
               />
             </Label>
@@ -2301,6 +2365,11 @@ function PrivateScopedCanvasBody({
               conversion
               previewDisabled={addVisit.isPending || saveSource.isPending}
               actionLabel={canvasCopy(locale, "saveScopedVisits")}
+              controlledChoice={{
+                value: activeDraft.choice,
+                onChange: (choice) =>
+                  onVisitDraftChange({ ...activeDraft, choice }),
+              }}
               onPreview={(source) => {
                 if (source.type !== "site" && !addVisit.isPending)
                   addVisit.mutate(source);
@@ -2443,21 +2512,37 @@ function PrivateScopedCanvasBody({
   );
 }
 
-export function PrivateScopedCanvasPage({
-  dashboardId,
-  userId,
-  team,
-  locale,
-  messages,
-}: {
+type PrivateScopedCanvasPageProps = {
   readonly dashboardId: string;
   readonly userId: string;
   readonly team: CatalogTeam;
   readonly locale: Locale;
   readonly messages: AppMessages;
-}) {
+};
+
+export function PrivateScopedCanvasPage(props: PrivateScopedCanvasPageProps) {
+  const { userId, team, dashboardId } = props;
+  // Draft input (not dashboard data) belongs only to this authenticated view.
+  return (
+    <PrivateScopedCanvasOwner
+      key={JSON.stringify([userId, team.id, dashboardId])}
+      {...props}
+    />
+  );
+}
+
+function PrivateScopedCanvasOwner({
+  dashboardId,
+  userId,
+  team,
+  locale,
+  messages,
+}: PrivateScopedCanvasPageProps) {
   const copy = messages.customDashboards;
   const appliedDefaults = useRef<string | null>(null);
+  const [visitDraft, setVisitDraft] = useState<PrivateVisitCardDraft | null>(
+    null,
+  );
   const query = useQuery({
     ...privateScopedCanvasDashboardDetailQueryOptions(
       userId,
@@ -2475,18 +2560,38 @@ export function PrivateScopedCanvasPage({
           ? "missing"
           : "error"
         : "ready";
+  const teamCatalog = useMemo(
+    () => (state === "ready" ? [team] : []),
+    [state, team],
+  );
+  const catalog = useSourceCatalog(userId, teamCatalog, team.id);
+  const current = state === "ready" ? query.data?.dashboard : undefined;
+  const draftValid =
+    !visitDraft ||
+    retainsPrivateVisitCardDraft(
+      visitDraft,
+      current
+        ? { status: "ready", revision: current.revision, catalog }
+        : { status: state === "loading" ? "pending" : "unavailable" },
+    );
+  // Drop a definitively invalid draft before children render; do not leave
+  // old title/source text available to a later successful recheck.
+  if (!draftValid) setVisitDraft(null);
   // Do not retain the previous sources or chart tree in an exit animation
   // while current authorization is being checked.
-  if (state === "ready" && query.data)
+  if (current)
     return (
       <PrivateScopedCanvasBody
-        key={`${query.data.dashboard.id}:${query.data.dashboard.revision}`}
-        dashboard={query.data.dashboard}
+        key={`${current.id}:${current.revision}`}
+        dashboard={current}
         userId={userId}
         team={team}
         locale={locale}
         messages={messages}
         appliedDefaults={appliedDefaults}
+        catalog={catalog}
+        visitDraft={draftValid ? visitDraft : null}
+        onVisitDraftChange={setVisitDraft}
       />
     );
   if (state === "loading")
