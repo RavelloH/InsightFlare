@@ -210,7 +210,8 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
         to: new Date(now).toISOString(),
         timeZone: "UTC",
       };
-      insertRow(database, "legacy", legacyMetric(), 1);
+      const legacy = legacyMetric();
+      insertRow(database, "legacy", legacy, 1);
       const baseline = snapshot(database, "legacy");
       const base = {
         subject: team,
@@ -219,20 +220,52 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
         timeRange,
       } as const;
 
-      for (const selector of [{}, { configVersion: 2 }] as const)
-        await expect(
-          execute("get_resource", {
-            ...base,
-            id: "legacy",
-            cardId: "views",
-            ...selector,
-          }),
-        ).resolves.toMatchObject({
-          data: {
-            cardId: "views",
-            datasets: [{ totals: { value: { kind: "value", value: 2 } } }],
-          },
-        });
+      const cardRead = {
+        ...base,
+        view: "both",
+        id: "legacy",
+        cardId: "views",
+      } as const;
+      const legacyRead = await execute("get_resource", cardRead);
+      expect(legacyRead).toMatchObject({
+        version: "1",
+        definition: {
+          version: "1",
+          data: { configVersion: 1, card: legacy.cards[0] },
+        },
+        data: {
+          cardId: "views",
+          status: "ok",
+          queriesExecuted: 1,
+          bindings: [{ bindingId: "views-binding", status: "ok", value: 2 }],
+        },
+      });
+      expect(legacyRead).not.toHaveProperty(
+        "definition.data.storedConfigVersion",
+      );
+      expect(legacyRead).not.toHaveProperty("data.datasets");
+      const normalized = await execute("get_resource", {
+        ...cardRead,
+        configVersion: 2,
+      });
+      expect(normalized).toMatchObject({
+        version: "1",
+        definition: { data: { configVersion: 2, storedConfigVersion: 1 } },
+        data: {
+          cardId: "views",
+          status: "ok",
+          queriesExecuted: 1,
+          datasetEncoding: "typed-dataset-refs-v1",
+          queries: [{ queryId: "views-binding", datasetId: "views-binding" }],
+          datasets: [
+            {
+              id: "views-binding",
+              totals: { value: { kind: "value", value: 2 } },
+            },
+          ],
+        },
+      });
+      expect(normalized).not.toHaveProperty("data.bindings");
       expect(snapshot(database, "legacy")).toEqual(baseline);
       await expect(
         execute("get_resource", { ...base, id: "legacy" }),
@@ -299,6 +332,83 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
         revision: 1,
         name: "Explore facts",
       });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("preserves the released REST legacy read and explicitly projects V2 without writing", async () => {
+    const { database, env } = fixture();
+    try {
+      const id = "historical";
+      const legacy = legacyMetric();
+      insertRow(database, id, legacy, 1);
+      const before = snapshot(database, id);
+      const principal: ApiKeyPrincipal = {
+        keyId: "synthetic-key",
+        teamId: "project-team",
+        prefix: "fixture",
+        scopes: ["analysis:read"],
+        siteIds: ["site-a"],
+      };
+      const get = (search = "", auth = principal, target = id) =>
+        dispatchApiV1CoreRoute({
+          routeId: "core.team.dashboards.get",
+          dashboardId: target,
+          request: new Request(
+            "https://app.example.test/api/v1/team/dashboards/" +
+              target +
+              search,
+          ),
+          env,
+          principal: auth,
+        });
+      const check = async (search: string, expected: object) => {
+        const response = await get(search);
+        expect(response.status).toBe(200);
+        const raw: unknown = (await response.json()).data;
+        expect(TeamDashboardDetailSchema.parse(raw)).toEqual(raw);
+        expect(raw).toMatchObject(expected);
+        return raw;
+      };
+      const summary = await check("", {
+        id,
+        configVersion: 1,
+        revision: 1,
+        cards: [{ id: "views", visualization: "metric" }],
+        canEdit: false,
+        canDelete: false,
+      });
+      expect(summary).not.toHaveProperty("config");
+      expect(summary).not.toHaveProperty("card");
+      const full = await check("?includeConfig=true", {
+        id,
+        configVersion: 1,
+        config: legacy,
+      });
+      expect(full).not.toHaveProperty("storedConfigVersion");
+      await check("?cardId=views", { configVersion: 1, card: legacy.cards[0] });
+      await check("?includeConfig=true&configVersion=2", {
+        configVersion: 2,
+        storedConfigVersion: 1,
+        config: migrateDashboardConfigV1(legacy),
+      });
+      expect((await get("?configVersion=1")).status).toBe(400);
+      const restricted = { ...principal, siteIds: ["site-b"] };
+      for (const selector of ["", "&configVersion=2"]) {
+        const response = await get(
+          "?includeConfig=true" + selector,
+          restricted,
+        );
+        expect(response.status).toBe(404);
+        const payload: unknown = await response.json();
+        expect(payload).toMatchObject({
+          error: { code: "resource_not_found" },
+        });
+        expect(payload).not.toHaveProperty("data");
+        expect(JSON.stringify(payload)).not.toContain("site-a");
+      }
+      expect(snapshot(database, id)).toEqual(before);
     } finally {
       database.close();
     }

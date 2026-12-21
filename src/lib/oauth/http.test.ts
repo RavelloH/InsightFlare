@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
 
+import { P3_PRESETS } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { createDatabaseRuntime } from "@/lib/db";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { insertFixtureEvent } from "@/lib/edge/analytics/providers/d1/internal/__tests__/m3-event-fixture";
@@ -1730,6 +1731,68 @@ for (const method of ["none", "client_secret_post"]) {
             preset: "last_7_days",
             timeZone: "UTC",
           } as const;
+          const comparisonOverview = await callResult("query", {
+            subject,
+            type: "overview",
+            timeRange: dashboardWindow,
+          });
+          const dayMs = 86_400_000;
+          const utcToday = Math.floor(Date.now() / dayMs) * dayMs;
+          const trendDays = [utcToday - 2 * dayMs, utcToday - dayMs] as const;
+          const visitIds = [
+            "v1-trend-first",
+            "v1-trend-second",
+            "v1-trend-third",
+          ];
+          db.prepare("INSERT INTO site_identities(site_id) VALUES ('s')").run();
+          const insertVisit = db.prepare(
+            `INSERT INTO visits(visit_id,site_id,visitor_id,session_id,status,started_at,last_activity_at,pathname,hostname,site_pk)
+            VALUES(?, 's', 'v1-trend-visitor', 'v1-trend-session', 'complete', ?, ?, '/trend-fixture', 'example.org',
+              (SELECT site_pk FROM site_identities WHERE site_id='s'))`,
+          );
+          for (const [index, id] of visitIds.entries()) {
+            const stamp = trendDays[index === 0 ? 0 : 1] + dayMs / 2 + index;
+            insertVisit.run(id, stamp, stamp);
+          }
+          const migratedTile = {
+            queries: [
+              {
+                id: "views-binding",
+                kind: "fixed",
+                definitionId: "traffic.views",
+                shape: "scalar",
+              },
+              {
+                id: "views-binding-trend",
+                kind: "fixed",
+                definitionId: "traffic.views",
+                shape: "time-series",
+              },
+            ],
+            visualization: {
+              bindings: {
+                trend: [{ datasetId: "views-binding-trend", fieldId: "value" }],
+              },
+            },
+          };
+          const migratedRead = {
+            cardId: "views",
+            status: "ok",
+            queriesExecuted: 2,
+            datasetEncoding: "typed-dataset-refs-v1",
+            queries: [
+              {
+                queryId: "views-binding",
+                status: "ok",
+                datasetId: "views-binding",
+              },
+              {
+                queryId: "views-binding-trend",
+                status: "ok",
+                datasetId: "views-binding-trend",
+              },
+            ],
+          };
           const cardData = await callResult("get_resource", {
             ...dashboardItem,
             view: "both",
@@ -1738,47 +1801,63 @@ for (const method of ["none", "client_secret_post"]) {
           });
           expect(cardData.definition.data).toMatchObject({
             configVersion: 2,
-            card: { id: "views" },
+            card: { id: "views", ...migratedTile },
           });
-          expect(cardData.data).toMatchObject({
-            cardId: "views",
-            status: "ok",
-            queriesExecuted: 1,
-            datasetEncoding: "typed-dataset-refs-v1",
-            queries: [
-              {
-                queryId: "views-binding",
-                status: "ok",
-                datasetId: "views-binding",
-              },
-            ],
-            datasets: [
-              {
-                id: "views-binding",
-                totals: { value: { kind: "value", value: expect.any(Number) } },
-              },
-            ],
-          });
-          const comparisonOverview = await callResult("query", {
+          expect(cardData.data).toMatchObject(migratedRead);
+          const metricOverview = await callResult("query", {
             subject,
             type: "overview",
-            timeRange: {
-              kind: "preset",
-              preset: "last_7_days",
-              timeZone: "UTC",
-            },
+            timeRange: dashboardWindow,
           });
-          const actualViews = comparisonOverview.data.current.views;
-          expect(cardData.data.datasets[0].totals.value.value).toBe(
-            actualViews,
-          );
-          expect(cardData.data.queries[0]).not.toHaveProperty("current");
+          const actualViews = metricOverview.data.current.views;
+          expect(actualViews).toBe(3);
+          // Compare both outputs to the regular analytics queries for the
+          // same scope/range, not to another converted Canvas card.
+          const comparisonTrend = await callResult("query", {
+            subject,
+            type: "timeseries",
+            timeRange: dashboardWindow,
+            params: { interval: "day" },
+          });
+          const points = comparisonTrend.data.points as {
+            timestampMs: number;
+            views: number;
+          }[];
+          expect(comparisonTrend.data.interval).toBe("day");
+          expect(
+            points
+              .filter(({ views }) => views > 0)
+              .map(({ timestampMs, views }) => ({ timestampMs, views })),
+          ).toEqual([
+            { timestampMs: trendDays[0], views: 1 },
+            { timestampMs: trendDays[1], views: 2 },
+          ]);
+          const migratedDatasets = [
+            {
+              id: "views-binding",
+              totals: { value: { kind: "value", value: actualViews } },
+            },
+            {
+              id: "views-binding-trend",
+              kind: "table",
+              rows: points.map(({ timestampMs, views }) => ({
+                values: {
+                  time: { kind: "value", value: timestampMs },
+                  value: { kind: "value", value: views },
+                },
+              })),
+            },
+          ];
+          expect(cardData.data.datasets).toMatchObject(migratedDatasets);
+          for (const query of cardData.data.queries)
+            expect(query).not.toHaveProperty("current");
           // The legacy read format belongs to an actual V1 row, not to a
           // newly created canvas which accepted a V1 write payload.
           const legacyDashboardId = "p3-stored-v1";
+          const legacyConfig = JSON.stringify(dashboardCreate.data.config);
           db.prepare(
             "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,'u',NULL,'private','Historical dashboard',?,1,1)",
-          ).run(legacyDashboardId, JSON.stringify(dashboardCreate.data.config));
+          ).run(legacyDashboardId, legacyConfig);
           const legacyItem = { ...dashboardItem, id: legacyDashboardId };
           const legacyData = await callResult("get_resource", {
             ...legacyItem,
@@ -1788,11 +1867,45 @@ for (const method of ["none", "client_secret_post"]) {
           });
           expect(legacyData).toMatchObject({
             version: "1",
-            definition: { data: { configVersion: 1 } },
+            definition: {
+              version: "1",
+              data: {
+                configVersion: 1,
+                card: {
+                  id: "views",
+                  slots: { value: { bindings: [{ id: "views-binding" }] } },
+                },
+              },
+            },
             data: {
-              bindings: [{ bindingId: "views-binding", value: actualViews }],
+              cardId: "views",
+              status: "ok",
+              queriesExecuted: 1,
+              bindings: [
+                {
+                  bindingId: "views-binding",
+                  status: "ok",
+                  value: actualViews,
+                },
+              ],
             },
           });
+          expect(legacyData.definition.data).not.toHaveProperty(
+            "storedConfigVersion",
+          );
+          expect(legacyData.data).not.toHaveProperty("datasetEncoding");
+          expect(legacyData.data).not.toHaveProperty("datasets");
+          const compatibleRead = {
+            version: "1",
+            definition: {
+              data: {
+                configVersion: 2,
+                storedConfigVersion: 1,
+                card: { id: "views", ...migratedTile },
+              },
+            },
+            data: { ...migratedRead, datasets: migratedDatasets },
+          };
           const normalizedLegacyData = await callResult("get_resource", {
             ...legacyItem,
             configVersion: 2,
@@ -1800,35 +1913,25 @@ for (const method of ["none", "client_secret_post"]) {
             cardId: "views",
             timeRange: dashboardWindow,
           });
-          expect(normalizedLegacyData).toMatchObject({
-            version: "1",
-            definition: { data: { configVersion: 2, storedConfigVersion: 1 } },
-            data: {
-              datasetEncoding: "typed-dataset-refs-v1",
-              queries: [
-                { queryId: "views-binding", datasetId: "views-binding" },
-              ],
-              datasets: [
-                {
-                  id: "views-binding",
-                  totals: { value: { kind: "value", value: actualViews } },
-                },
-              ],
-            },
-          });
+          expect(normalizedLegacyData).toMatchObject(compatibleRead);
           expect(
             db
               .prepare(
-                "SELECT config_version,revision FROM dashboards WHERE id=?",
+                "SELECT config_json,config_version,revision FROM dashboards WHERE id=?",
               )
               .get(legacyDashboardId),
           ).toEqual({
+            config_json: legacyConfig,
             config_version: 1,
             revision: 1,
           });
           db.prepare("DELETE FROM dashboards WHERE id=?").run(
             legacyDashboardId,
           );
+          db.prepare("DELETE FROM visits WHERE visit_id IN (?,?,?)").run(
+            ...visitIds,
+          );
+          db.prepare("DELETE FROM site_identities WHERE site_id='s'").run();
           expect(
             (
               await call("save_resource", {
@@ -2106,7 +2209,12 @@ for (const method of ["none", "client_secret_post"]) {
               {
                 id: "native-views",
                 metadata: { factSource: "visit", precision: "exact" },
-                totals: { views: { kind: "value", value: actualViews } },
+                totals: {
+                  views: {
+                    kind: "value",
+                    value: comparisonOverview.data.current.views,
+                  },
+                },
               },
             ],
           });
@@ -2336,7 +2444,9 @@ for (const method of ["none", "client_secret_post"]) {
                   expect.objectContaining({
                     dashboardId: target.id,
                     cardId: "views",
-                    slotId,
+                    // Newly saved Canvas uses the V2 Funnel role. The
+                    // distinct historical V1 card still has a "steps" slot.
+                    slotId: sourceParams.funnelId ? "step" : slotId,
                     bindingId: "views-binding",
                   }),
                 ]),
@@ -3319,16 +3429,23 @@ for (const method of ["none", "client_secret_post"]) {
           };
           const presetIds: string[] = [];
           let presetCursor: string | undefined;
-          for (const expectedLength of [20, 20, 8]) {
+          const canonical = P3_PRESETS.map(({ id }) => id);
+          // The frozen registry is asserted independently in canvas-v2-help.
+          // This transport must return the same ordered catalog in capped pages.
+          expect(canonical).toHaveLength(47);
+          for (const offset of [0, 20, 40]) {
             const page = (
               await helpWithinBudget({ ...canvasArgs, cursor: presetCursor })
             ).presets;
-            expect(page.items).toHaveLength(expectedLength);
-            expect(page.hasMore).toBe(expectedLength === 20);
-            presetIds.push(...page.items.map(({ id }: { id: string }) => id));
+            const pageIds = page.items.map(({ id }: { id: string }) => id);
+            expect(pageIds).toEqual(canonical.slice(offset, offset + 20));
+            expect(page.hasMore).toBe(offset < 40);
+            expect(Boolean(page.cursor)).toBe(offset < 40);
+            presetIds.push(...pageIds);
             presetCursor = page.cursor ?? undefined;
           }
-          expect(new Set(presetIds).size).toBe(48);
+          expect(presetIds).toEqual(canonical);
+          expect(new Set(presetIds).size).toBe(presetIds.length);
           expect(presetCursor).toBeUndefined();
           const filteredCanvas = await helpWithinBudget({
             ...canvasArgs,
@@ -3589,9 +3706,18 @@ for (const method of ["none", "client_secret_post"]) {
           db.exec(
             "UPDATE users SET system_role='admin'; UPDATE team_members SET role='owner'",
           );
-          expect(
-            JSON.parse(await (await rpc("tools/list", {})).text()).result.tools,
-          ).toHaveLength(6);
+          const restrictedTools = JSON.parse(
+            await (await rpc("tools/list", {})).text(),
+          ).result.tools.map(({ name }: { name: string }) => name);
+          expect(restrictedTools.sort()).toEqual([
+            "discover",
+            "get_context",
+            "get_help",
+            "process_filter",
+            "query",
+            "query_batch",
+            "query_scoped_explore",
+          ]);
 
           const expanded = await editGrant({
             id: grant.id,
