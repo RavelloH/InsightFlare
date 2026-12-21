@@ -38,6 +38,7 @@ import {
   createEdgeTeamAnalyticsRuntime,
   inspectRawVisitScalar,
   prepareScopedApiEventCount,
+  prepareScopedApiVisitSiteRanking,
 } from "@/lib/edge/analytics/composition/edge-runtime";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
 import {
@@ -57,6 +58,7 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
 import {
+  canRankScopedVisitSites,
   type ExploreQuery,
   type ExploreResult,
   isTargetedEventCount,
@@ -391,16 +393,28 @@ type ScopedExploreExecution = {
   readonly deadlineMs: number;
 };
 
-type ScopedExploreScalar = Pick<
-  Extract<ScopedExploreResponse, { mode: "execute" }>,
-  "capability" | "eventKey" | "subjectType" | "timeRange"
+type ScopedExplorePrepared = Omit<
+  Extract<ScopedExploreResponse, { mode: "validate" }>,
+  "mode" | "valid"
 >;
+
+type ScopedExploreScalar = Omit<
+  Extract<ScopedExploreResponse, { mode: "execute"; value: number | null }>,
+  "mode" | "value"
+>;
+
+function scopedScalarResult(
+  prepared: ScopedExploreScalar,
+  value: number | null,
+): ScopedExploreResult {
+  return { ok: true, data: { ...prepared, mode: "execute", value } };
+}
 
 async function completeScopedExplore(
   mode: Exclude<ScopedExploreRequest["mode"], "discover">,
-  prepared: ScopedExploreScalar,
+  prepared: ScopedExplorePrepared,
   plannedFactStatements: number,
-  read: () => Promise<number | null | ScopedExploreFailure>,
+  read: () => Promise<ScopedExploreResult>,
 ): Promise<ScopedExploreResult> {
   if (mode === "validate")
     return { ok: true, data: { ...prepared, mode, valid: true } };
@@ -414,9 +428,7 @@ async function completeScopedExplore(
         checksFactVolumeAtExecution: true,
       },
     };
-  const value = await read();
-  if (value !== null && typeof value === "object") return value;
-  return { ok: true, data: { ...prepared, mode, value } };
+  return read();
 }
 
 function scopedExploreFailure(
@@ -493,17 +505,38 @@ export async function runScopedExplore(
       teamId: principal.teamId as TeamId,
       siteIds: requested as readonly SiteId[],
     });
+    const canRankSites = canRankScopedVisitSites(snapshot.siteIds.length);
     if (mode === "discover")
       return {
         ok: true,
         data: {
           mode,
           subjectType: snapshot.origin,
-          capabilities: Object.values(SCOPED_EXPLORE_CAPABILITIES),
+          capabilities: Object.values(SCOPED_EXPLORE_CAPABILITIES).filter(
+            (capability) =>
+              capability.id !== "visit.views_by_site" || canRankSites,
+          ),
         },
       };
 
-    const capability = SCOPED_EXPLORE_CAPABILITIES[input.query.capability];
+    const ranking = input.query.capability === "visit.views_by_site";
+    if (ranking && !canRankSites) {
+      const empty = snapshot.siteIds.length === 0;
+      const code = empty ? "validation_failed" : "query_too_expensive";
+      return {
+        ok: false,
+        code,
+        issues: fromInputIssues([
+          {
+            path: "subject",
+            code,
+            message: empty
+              ? "Choose a subject with at least one authorized site for ranking."
+              : "Choose a site or no more than 50 authorized sites for a complete ranking.",
+          },
+        ]),
+      };
+    }
     const resolved = resolveApiV1TimeRange(
       input.query.timeRange,
       execution.capturedAtMs,
@@ -528,7 +561,9 @@ export async function runScopedExplore(
       execution.capturedAtMs,
     );
     const initialContext =
-      subject.type === "site" && input.query.capability !== "event.count"
+      subject.type === "site" &&
+      !ranking &&
+      input.query.capability !== "event.count"
         ? siteQueryContext(subject.siteId, "api-v1")
         : teamQueryContext(principal.teamId, "api-v1", snapshot.siteIds);
     const context: QueryContext = {
@@ -542,11 +577,15 @@ export async function runScopedExplore(
         allowedDetails: new Set(),
       },
     };
-    const prepared = {
-      capability,
-      subjectType: snapshot.origin,
-      timeRange: resolved,
-    };
+    const window = { subjectType: snapshot.origin, timeRange: resolved };
+    const scopedAuthorization = () =>
+      paginationBinding(
+        semanticSubjectAuthorizationKey(
+          snapshot,
+          context.policy,
+          explorePrincipalIdentity(principal),
+        ),
+      );
     if (input.query.capability === "event.count") {
       const eventKey = input.query.eventKey;
       const target = scopedExploreEventTarget(eventKey);
@@ -562,13 +601,7 @@ export async function runScopedExplore(
             },
           ]),
         };
-      const authorizationFingerprint = await paginationBinding(
-        semanticSubjectAuthorizationKey(
-          snapshot,
-          context.policy,
-          explorePrincipalIdentity(principal),
-        ),
-      );
+      const authorizationFingerprint = await scopedAuthorization();
       const planned = prepareScopedApiEventCount(
         env,
         snapshot,
@@ -586,15 +619,55 @@ export async function runScopedExplore(
         },
         execution,
       );
+      const prepared = {
+        ...window,
+        capability: SCOPED_EXPLORE_CAPABILITIES["event.count"],
+        eventKey,
+      };
       return await completeScopedExplore(
         mode,
-        { ...prepared, eventKey },
+        prepared,
         planned.plannedFactStatements,
-        planned.execute,
+        async () => scopedScalarResult(prepared, await planned.execute()),
+      );
+    }
+    if (input.query.capability === "visit.views_by_site") {
+      const authorizationFingerprint = await scopedAuthorization();
+      const prepared = {
+        ...window,
+        capability: SCOPED_EXPLORE_CAPABILITIES["visit.views_by_site"],
+      };
+      const planned = prepareScopedApiVisitSiteRanking(
+        env,
+        snapshot,
+        {
+          source: "visit",
+          grain: "visit",
+          measures: [{ id: "views", operation: "metric", metric: "views" }],
+          dimensions: [{ id: "site", field: { kind: "visit", field: "site" } }],
+          sort: { id: "views", direction: "desc" },
+          filters: EMPTY_FILTER_DOCUMENT,
+          scopePreference: "auto",
+          authorizationFingerprint,
+          context,
+          time,
+        },
+        execution,
+      );
+      return await completeScopedExplore(
+        mode,
+        prepared,
+        planned.plannedFactStatements,
+        async () => ({
+          ok: true,
+          data: { ...prepared, mode: "execute", rows: await planned.execute() },
+        }),
       );
     }
 
-    const metric = SCOPED_EXPLORE_CAPABILITIES[input.query.capability].metric;
+    const capability = SCOPED_EXPLORE_CAPABILITIES[input.query.capability];
+    const prepared = { ...window, capability };
+    const metric = capability.metric;
     const query: VisitExploreQuery = {
       source: "visit",
       grain: "visit",
@@ -639,7 +712,10 @@ export async function runScopedExplore(
               value < 0)
         )
           return { ok: false, code: "data_unavailable" };
-        return typeof value === "number" ? value : null;
+        return scopedScalarResult(
+          prepared,
+          typeof value === "number" ? value : null,
+        );
       },
     );
   } catch (error) {

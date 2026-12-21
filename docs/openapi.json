@@ -159,7 +159,8 @@
                                 "enum": [
                                   "visit.views",
                                   "visit.sessions",
-                                  "visit.site_local_visitors"
+                                  "visit.site_local_visitors",
+                                  "visit.views_by_site"
                                 ]
                               },
                               "timeRange": {
@@ -242,7 +243,7 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "oneOf": [
+                      "anyOf": [
                         {
                           "type": "object",
                           "properties": {
@@ -263,12 +264,293 @@
                               "items": {
                                 "oneOf": [
                                   {
+                                    "oneOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "provenance": {
+                                            "type": "string",
+                                            "const": "raw"
+                                          },
+                                          "precision": {
+                                            "type": "string",
+                                            "const": "exact"
+                                          },
+                                          "filters": {
+                                            "type": "boolean",
+                                            "const": false
+                                          },
+                                          "comparison": {
+                                            "type": "boolean",
+                                            "const": false
+                                          },
+                                          "id": {
+                                            "type": "string",
+                                            "const": "visit.views"
+                                          },
+                                          "shape": {
+                                            "type": "string",
+                                            "const": "scalar"
+                                          },
+                                          "source": {
+                                            "type": "string",
+                                            "const": "visit"
+                                          },
+                                          "grain": {
+                                            "type": "string",
+                                            "const": "visit"
+                                          },
+                                          "metric": {
+                                            "type": "string",
+                                            "const": "views"
+                                          },
+                                          "label": {
+                                            "type": "string",
+                                            "const": "Views"
+                                          },
+                                          "semanticType": {
+                                            "type": "string",
+                                            "const": "visit-count"
+                                          },
+                                          "additiveAcrossTime": {
+                                            "type": "boolean",
+                                            "const": true,
+                                            "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+                                          }
+                                        },
+                                        "required": [
+                                          "provenance",
+                                          "precision",
+                                          "filters",
+                                          "comparison",
+                                          "id",
+                                          "shape",
+                                          "source",
+                                          "grain",
+                                          "metric",
+                                          "label",
+                                          "semanticType",
+                                          "additiveAcrossTime"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "provenance": {
+                                            "type": "string",
+                                            "const": "raw"
+                                          },
+                                          "precision": {
+                                            "type": "string",
+                                            "const": "exact"
+                                          },
+                                          "filters": {
+                                            "type": "boolean",
+                                            "const": false
+                                          },
+                                          "comparison": {
+                                            "type": "boolean",
+                                            "const": false
+                                          },
+                                          "id": {
+                                            "type": "string",
+                                            "const": "visit.sessions"
+                                          },
+                                          "shape": {
+                                            "type": "string",
+                                            "const": "scalar"
+                                          },
+                                          "source": {
+                                            "type": "string",
+                                            "const": "visit"
+                                          },
+                                          "grain": {
+                                            "type": "string",
+                                            "const": "visit"
+                                          },
+                                          "metric": {
+                                            "type": "string",
+                                            "const": "sessions"
+                                          },
+                                          "label": {
+                                            "type": "string",
+                                            "const": "Sum of unique sessions per site"
+                                          },
+                                          "semanticType": {
+                                            "type": "string",
+                                            "const": "site-local-distinct-session-count-sum"
+                                          },
+                                          "additiveAcrossTime": {
+                                            "type": "boolean",
+                                            "const": false,
+                                            "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+                                          }
+                                        },
+                                        "required": [
+                                          "provenance",
+                                          "precision",
+                                          "filters",
+                                          "comparison",
+                                          "id",
+                                          "shape",
+                                          "source",
+                                          "grain",
+                                          "metric",
+                                          "label",
+                                          "semanticType",
+                                          "additiveAcrossTime"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "provenance": {
+                                            "type": "string",
+                                            "const": "raw"
+                                          },
+                                          "precision": {
+                                            "type": "string",
+                                            "const": "exact"
+                                          },
+                                          "filters": {
+                                            "type": "boolean",
+                                            "const": false
+                                          },
+                                          "comparison": {
+                                            "type": "boolean",
+                                            "const": false
+                                          },
+                                          "id": {
+                                            "type": "string",
+                                            "const": "visit.site_local_visitors"
+                                          },
+                                          "shape": {
+                                            "type": "string",
+                                            "const": "scalar"
+                                          },
+                                          "source": {
+                                            "type": "string",
+                                            "const": "visit"
+                                          },
+                                          "grain": {
+                                            "type": "string",
+                                            "const": "visit"
+                                          },
+                                          "metric": {
+                                            "type": "string",
+                                            "const": "visitors"
+                                          },
+                                          "label": {
+                                            "type": "string",
+                                            "const": "Sum of unique visitors per site"
+                                          },
+                                          "semanticType": {
+                                            "type": "string",
+                                            "const": "site-local-distinct-visitor-count-sum"
+                                          },
+                                          "additiveAcrossTime": {
+                                            "type": "boolean",
+                                            "const": false,
+                                            "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+                                          }
+                                        },
+                                        "required": [
+                                          "provenance",
+                                          "precision",
+                                          "filters",
+                                          "comparison",
+                                          "id",
+                                          "shape",
+                                          "source",
+                                          "grain",
+                                          "metric",
+                                          "label",
+                                          "semanticType",
+                                          "additiveAcrossTime"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "provenance": {
+                                            "type": "string",
+                                            "const": "raw"
+                                          },
+                                          "precision": {
+                                            "type": "string",
+                                            "const": "exact"
+                                          },
+                                          "filters": {
+                                            "type": "boolean",
+                                            "const": false
+                                          },
+                                          "comparison": {
+                                            "type": "boolean",
+                                            "const": false
+                                          },
+                                          "id": {
+                                            "type": "string",
+                                            "const": "event.count"
+                                          },
+                                          "shape": {
+                                            "type": "string",
+                                            "const": "scalar"
+                                          },
+                                          "source": {
+                                            "type": "string",
+                                            "const": "event"
+                                          },
+                                          "grain": {
+                                            "type": "string",
+                                            "const": "event"
+                                          },
+                                          "metric": {
+                                            "type": "string",
+                                            "const": "events"
+                                          },
+                                          "label": {
+                                            "type": "string",
+                                            "const": "Occurrences of one named event"
+                                          },
+                                          "semanticType": {
+                                            "type": "string",
+                                            "const": "named-event-observation-count"
+                                          },
+                                          "additiveAcrossTime": {
+                                            "type": "boolean",
+                                            "const": true,
+                                            "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+                                          },
+                                          "eventKeyRequired": {
+                                            "type": "boolean",
+                                            "const": true
+                                          }
+                                        },
+                                        "required": [
+                                          "provenance",
+                                          "precision",
+                                          "filters",
+                                          "comparison",
+                                          "id",
+                                          "shape",
+                                          "source",
+                                          "grain",
+                                          "metric",
+                                          "label",
+                                          "semanticType",
+                                          "additiveAcrossTime",
+                                          "eventKeyRequired"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    ]
+                                  },
+                                  {
                                     "type": "object",
                                     "properties": {
-                                      "shape": {
-                                        "type": "string",
-                                        "const": "scalar"
-                                      },
                                       "provenance": {
                                         "type": "string",
                                         "const": "raw"
@@ -287,7 +569,11 @@
                                       },
                                       "id": {
                                         "type": "string",
-                                        "const": "visit.views"
+                                        "const": "visit.views_by_site"
+                                      },
+                                      "shape": {
+                                        "type": "string",
+                                        "const": "ranking"
                                       },
                                       "source": {
                                         "type": "string",
@@ -303,243 +589,51 @@
                                       },
                                       "label": {
                                         "type": "string",
-                                        "const": "Views"
+                                        "const": "Views ranked by site"
                                       },
                                       "semanticType": {
                                         "type": "string",
-                                        "const": "visit-count"
-                                      },
-                                      "additiveAcrossTime": {
-                                        "type": "boolean",
-                                        "const": true,
-                                        "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
-                                      }
-                                    },
-                                    "required": [
-                                      "shape",
-                                      "provenance",
-                                      "precision",
-                                      "filters",
-                                      "comparison",
-                                      "id",
-                                      "source",
-                                      "grain",
-                                      "metric",
-                                      "label",
-                                      "semanticType",
-                                      "additiveAcrossTime"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "shape": {
-                                        "type": "string",
-                                        "const": "scalar"
-                                      },
-                                      "provenance": {
-                                        "type": "string",
-                                        "const": "raw"
-                                      },
-                                      "precision": {
-                                        "type": "string",
-                                        "const": "exact"
-                                      },
-                                      "filters": {
-                                        "type": "boolean",
-                                        "const": false
-                                      },
-                                      "comparison": {
-                                        "type": "boolean",
-                                        "const": false
-                                      },
-                                      "id": {
-                                        "type": "string",
-                                        "const": "visit.sessions"
-                                      },
-                                      "source": {
-                                        "type": "string",
-                                        "const": "visit"
-                                      },
-                                      "grain": {
-                                        "type": "string",
-                                        "const": "visit"
-                                      },
-                                      "metric": {
-                                        "type": "string",
-                                        "const": "sessions"
-                                      },
-                                      "label": {
-                                        "type": "string",
-                                        "const": "Sum of unique sessions per site"
-                                      },
-                                      "semanticType": {
-                                        "type": "string",
-                                        "const": "site-local-distinct-session-count-sum"
+                                        "const": "visit-count-by-stable-site"
                                       },
                                       "additiveAcrossTime": {
                                         "type": "boolean",
                                         "const": false,
                                         "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+                                      },
+                                      "dimension": {
+                                        "type": "string",
+                                        "const": "site"
+                                      },
+                                      "order": {
+                                        "type": "string",
+                                        "const": "views-desc-site-id-asc"
+                                      },
+                                      "maxSites": {
+                                        "type": "number",
+                                        "const": 50
+                                      },
+                                      "zeroCountRows": {
+                                        "type": "boolean",
+                                        "const": false
                                       }
                                     },
                                     "required": [
-                                      "shape",
                                       "provenance",
                                       "precision",
                                       "filters",
                                       "comparison",
                                       "id",
-                                      "source",
-                                      "grain",
-                                      "metric",
-                                      "label",
-                                      "semanticType",
-                                      "additiveAcrossTime"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "shape": {
-                                        "type": "string",
-                                        "const": "scalar"
-                                      },
-                                      "provenance": {
-                                        "type": "string",
-                                        "const": "raw"
-                                      },
-                                      "precision": {
-                                        "type": "string",
-                                        "const": "exact"
-                                      },
-                                      "filters": {
-                                        "type": "boolean",
-                                        "const": false
-                                      },
-                                      "comparison": {
-                                        "type": "boolean",
-                                        "const": false
-                                      },
-                                      "id": {
-                                        "type": "string",
-                                        "const": "visit.site_local_visitors"
-                                      },
-                                      "source": {
-                                        "type": "string",
-                                        "const": "visit"
-                                      },
-                                      "grain": {
-                                        "type": "string",
-                                        "const": "visit"
-                                      },
-                                      "metric": {
-                                        "type": "string",
-                                        "const": "visitors"
-                                      },
-                                      "label": {
-                                        "type": "string",
-                                        "const": "Sum of unique visitors per site"
-                                      },
-                                      "semanticType": {
-                                        "type": "string",
-                                        "const": "site-local-distinct-visitor-count-sum"
-                                      },
-                                      "additiveAcrossTime": {
-                                        "type": "boolean",
-                                        "const": false,
-                                        "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
-                                      }
-                                    },
-                                    "required": [
                                       "shape",
-                                      "provenance",
-                                      "precision",
-                                      "filters",
-                                      "comparison",
-                                      "id",
-                                      "source",
-                                      "grain",
-                                      "metric",
-                                      "label",
-                                      "semanticType",
-                                      "additiveAcrossTime"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "shape": {
-                                        "type": "string",
-                                        "const": "scalar"
-                                      },
-                                      "provenance": {
-                                        "type": "string",
-                                        "const": "raw"
-                                      },
-                                      "precision": {
-                                        "type": "string",
-                                        "const": "exact"
-                                      },
-                                      "filters": {
-                                        "type": "boolean",
-                                        "const": false
-                                      },
-                                      "comparison": {
-                                        "type": "boolean",
-                                        "const": false
-                                      },
-                                      "id": {
-                                        "type": "string",
-                                        "const": "event.count"
-                                      },
-                                      "source": {
-                                        "type": "string",
-                                        "const": "event"
-                                      },
-                                      "grain": {
-                                        "type": "string",
-                                        "const": "event"
-                                      },
-                                      "metric": {
-                                        "type": "string",
-                                        "const": "events"
-                                      },
-                                      "label": {
-                                        "type": "string",
-                                        "const": "Occurrences of one named event"
-                                      },
-                                      "semanticType": {
-                                        "type": "string",
-                                        "const": "named-event-observation-count"
-                                      },
-                                      "additiveAcrossTime": {
-                                        "type": "boolean",
-                                        "const": true,
-                                        "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
-                                      },
-                                      "eventKeyRequired": {
-                                        "type": "boolean",
-                                        "const": true
-                                      }
-                                    },
-                                    "required": [
-                                      "shape",
-                                      "provenance",
-                                      "precision",
-                                      "filters",
-                                      "comparison",
-                                      "id",
                                       "source",
                                       "grain",
                                       "metric",
                                       "label",
                                       "semanticType",
                                       "additiveAcrossTime",
-                                      "eventKeyRequired"
+                                      "dimension",
+                                      "order",
+                                      "maxSites",
+                                      "zeroCountRows"
                                     ],
                                     "additionalProperties": false
                                   }
@@ -566,7 +660,7 @@
                               ]
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability5"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability7"
                             },
                             "eventKey": {
                               "description": "Exact requested key for event.count only.",
@@ -605,7 +699,7 @@
                               ]
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability5"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability7"
                             },
                             "eventKey": {
                               "description": "Exact requested key for event.count only.",
@@ -650,7 +744,7 @@
                               ]
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability5"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability6"
                             },
                             "eventKey": {
                               "description": "Exact requested key for event.count only.",
@@ -684,6 +778,61 @@
                             "value"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "subjectType": {
+                              "type": "string",
+                              "enum": [
+                                "site",
+                                "sites",
+                                "team"
+                              ]
+                            },
+                            "timeRange": {
+                              "$ref": "#/components/schemas/AnalyticsValue2"
+                            },
+                            "mode": {
+                              "type": "string",
+                              "const": "execute"
+                            },
+                            "capability": {
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability"
+                            },
+                            "rows": {
+                              "maxItems": 50,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "siteId": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "views": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "siteId",
+                                  "views"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "description": "Complete ranked set of sites with observed views. Missing sites are not zero-filled; no page or cursor."
+                            }
+                          },
+                          "required": [
+                            "subjectType",
+                            "timeRange",
+                            "mode",
+                            "capability",
+                            "rows"
+                          ],
+                          "additionalProperties": false
                         }
                       ]
                     },
@@ -713,12 +862,12 @@
                     "mode": "discover",
                     "capabilities": [
                       {
-                        "shape": "scalar",
                         "provenance": "raw",
                         "precision": "exact",
                         "filters": false,
                         "comparison": false,
                         "id": "visit.views",
+                        "shape": "scalar",
                         "source": "visit",
                         "grain": "visit",
                         "metric": "views",
@@ -727,12 +876,12 @@
                         "additiveAcrossTime": true
                       },
                       {
-                        "shape": "scalar",
                         "provenance": "raw",
                         "precision": "exact",
                         "filters": false,
                         "comparison": false,
                         "id": "visit.views",
+                        "shape": "scalar",
                         "source": "visit",
                         "grain": "visit",
                         "metric": "views",
@@ -741,12 +890,12 @@
                         "additiveAcrossTime": true
                       },
                       {
-                        "shape": "scalar",
                         "provenance": "raw",
                         "precision": "exact",
                         "filters": false,
                         "comparison": false,
                         "id": "visit.views",
+                        "shape": "scalar",
                         "source": "visit",
                         "grain": "visit",
                         "metric": "views",
@@ -75037,10 +75186,95 @@
       "TeamAnalyticsExploreCapability": {
         "type": "object",
         "properties": {
+          "provenance": {
+            "type": "string",
+            "const": "raw"
+          },
+          "precision": {
+            "type": "string",
+            "const": "exact"
+          },
+          "filters": {
+            "type": "boolean",
+            "const": false
+          },
+          "comparison": {
+            "type": "boolean",
+            "const": false
+          },
+          "id": {
+            "type": "string",
+            "const": "visit.views_by_site"
+          },
           "shape": {
             "type": "string",
-            "const": "scalar"
+            "const": "ranking"
           },
+          "source": {
+            "type": "string",
+            "const": "visit"
+          },
+          "grain": {
+            "type": "string",
+            "const": "visit"
+          },
+          "metric": {
+            "type": "string",
+            "const": "views"
+          },
+          "label": {
+            "type": "string",
+            "const": "Views ranked by site"
+          },
+          "semanticType": {
+            "type": "string",
+            "const": "visit-count-by-stable-site"
+          },
+          "additiveAcrossTime": {
+            "type": "boolean",
+            "const": false,
+            "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+          },
+          "dimension": {
+            "type": "string",
+            "const": "site"
+          },
+          "order": {
+            "type": "string",
+            "const": "views-desc-site-id-asc"
+          },
+          "maxSites": {
+            "type": "number",
+            "const": 50
+          },
+          "zeroCountRows": {
+            "type": "boolean",
+            "const": false
+          }
+        },
+        "required": [
+          "provenance",
+          "precision",
+          "filters",
+          "comparison",
+          "id",
+          "shape",
+          "source",
+          "grain",
+          "metric",
+          "label",
+          "semanticType",
+          "additiveAcrossTime",
+          "dimension",
+          "order",
+          "maxSites",
+          "zeroCountRows"
+        ],
+        "additionalProperties": false
+      },
+      "TeamAnalyticsExploreCapability2": {
+        "type": "object",
+        "properties": {
           "provenance": {
             "type": "string",
             "const": "raw"
@@ -75060,6 +75294,10 @@
           "id": {
             "type": "string",
             "const": "visit.sessions"
+          },
+          "shape": {
+            "type": "string",
+            "const": "scalar"
           },
           "source": {
             "type": "string",
@@ -75088,12 +75326,12 @@
           }
         },
         "required": [
-          "shape",
           "provenance",
           "precision",
           "filters",
           "comparison",
           "id",
+          "shape",
           "source",
           "grain",
           "metric",
@@ -75103,13 +75341,9 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability2": {
+      "TeamAnalyticsExploreCapability3": {
         "type": "object",
         "properties": {
-          "shape": {
-            "type": "string",
-            "const": "scalar"
-          },
           "provenance": {
             "type": "string",
             "const": "raw"
@@ -75129,6 +75363,10 @@
           "id": {
             "type": "string",
             "const": "visit.site_local_visitors"
+          },
+          "shape": {
+            "type": "string",
+            "const": "scalar"
           },
           "source": {
             "type": "string",
@@ -75157,12 +75395,12 @@
           }
         },
         "required": [
-          "shape",
           "provenance",
           "precision",
           "filters",
           "comparison",
           "id",
+          "shape",
           "source",
           "grain",
           "metric",
@@ -75172,13 +75410,9 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability3": {
+      "TeamAnalyticsExploreCapability4": {
         "type": "object",
         "properties": {
-          "shape": {
-            "type": "string",
-            "const": "scalar"
-          },
           "provenance": {
             "type": "string",
             "const": "raw"
@@ -75198,6 +75432,10 @@
           "id": {
             "type": "string",
             "const": "event.count"
+          },
+          "shape": {
+            "type": "string",
+            "const": "scalar"
           },
           "source": {
             "type": "string",
@@ -75230,12 +75468,12 @@
           }
         },
         "required": [
-          "shape",
           "provenance",
           "precision",
           "filters",
           "comparison",
           "id",
+          "shape",
           "source",
           "grain",
           "metric",
@@ -75246,13 +75484,9 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability4": {
+      "TeamAnalyticsExploreCapability5": {
         "type": "object",
         "properties": {
-          "shape": {
-            "type": "string",
-            "const": "scalar"
-          },
           "provenance": {
             "type": "string",
             "const": "raw"
@@ -75272,6 +75506,10 @@
           "id": {
             "type": "string",
             "const": "visit.views"
+          },
+          "shape": {
+            "type": "string",
+            "const": "scalar"
           },
           "source": {
             "type": "string",
@@ -75300,12 +75538,12 @@
           }
         },
         "required": [
-          "shape",
           "provenance",
           "precision",
           "filters",
           "comparison",
           "id",
+          "shape",
           "source",
           "grain",
           "metric",
@@ -81040,19 +81278,19 @@
           "additionalProperties": false
         }
       },
-      "TeamAnalyticsExploreCapability5": {
+      "TeamAnalyticsExploreCapability6": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability4"
-          },
-          {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability"
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability5"
           },
           {
             "$ref": "#/components/schemas/TeamAnalyticsExploreCapability2"
           },
           {
             "$ref": "#/components/schemas/TeamAnalyticsExploreCapability3"
+          },
+          {
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability4"
           }
         ]
       },
@@ -81171,6 +81409,16 @@
               "type"
             ],
             "additionalProperties": false
+          }
+        ]
+      },
+      "TeamAnalyticsExploreCapability7": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability6"
+          },
+          {
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability"
           }
         ]
       }

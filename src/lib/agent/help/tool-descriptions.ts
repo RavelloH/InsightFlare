@@ -10,7 +10,7 @@ export const toolDescriptions = {
   query:
     "Query aggregate site or team analytics, including traffic, events, conversions and performance. Use get_help for query-specific guidance.",
   query_scoped_explore:
-    "Read exact raw Visit and named Event counts for a site, selected sites, or a team. Use get_help for the contract.",
+    "Read exact raw Visit and named Event counts, or rank views by authorized site. Use get_help for the contract.",
   query_batch:
     "Run independent analytics queries together for reports and comparisons.",
   process_filter:

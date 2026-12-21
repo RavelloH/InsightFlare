@@ -6,6 +6,7 @@ import {
   ExploreEventParamsSchema,
   ExploreVisitParamsSchema,
   SCOPED_VISIT_DISTINCT_METRICS,
+  SCOPED_VISIT_SITE_RANKING_MAX_SITES,
 } from "@/lib/edge/analytics/contract/operations/explore";
 
 import {
@@ -68,16 +69,29 @@ const scopedEventCount = {
   additiveAcrossTime: true,
   eventKeyRequired: true,
 } as const;
+const scopedVisitSiteRanking = {
+  ...scopedVisitScalar,
+  id: "visit.views_by_site",
+  shape: "ranking",
+  metric: "views",
+  dimension: "site",
+  order: "views-desc-site-id-asc",
+  label: "Views ranked by site",
+  semanticType: "visit-count-by-stable-site",
+  additiveAcrossTime: false,
+  maxSites: SCOPED_VISIT_SITE_RANKING_MAX_SITES,
+  zeroCountRows: false,
+} as const;
 export const SCOPED_EXPLORE_CAPABILITIES = {
   [scopedVisitViews.id]: scopedVisitViews,
   [scopedVisitSessions.id]: scopedVisitSessions,
   [scopedVisitVisitors.id]: scopedVisitVisitors,
   [scopedEventCount.id]: scopedEventCount,
+  [scopedVisitSiteRanking.id]: scopedVisitSiteRanking,
 } as const;
 type ScopedExploreCapability =
   (typeof SCOPED_EXPLORE_CAPABILITIES)[keyof typeof SCOPED_EXPLORE_CAPABILITIES];
 const sharedCapabilityFields = {
-  shape: z.literal(scopedVisitScalar.shape),
   provenance: z.literal(scopedVisitScalar.provenance),
   precision: z.literal(scopedVisitScalar.precision),
   filters: z.literal(scopedVisitScalar.filters),
@@ -87,6 +101,7 @@ function capabilitySchema<const T extends ScopedExploreCapability>(value: T) {
   return z.strictObject({
     ...sharedCapabilityFields,
     id: z.literal(value.id),
+    shape: z.literal(value.shape),
     source: z.literal(value.source),
     grain: z.literal(value.grain),
     metric: z.literal(value.metric),
@@ -99,13 +114,27 @@ function capabilitySchema<const T extends ScopedExploreCapability>(value: T) {
       ),
   });
 }
-export const ScopedExploreCapabilitySchema = z.discriminatedUnion("id", [
+export const ScopedExploreScalarCapabilitySchema = z.discriminatedUnion("id", [
   capabilitySchema(scopedVisitViews),
   capabilitySchema(scopedVisitSessions),
   capabilitySchema(scopedVisitVisitors),
   capabilitySchema(scopedEventCount).extend({
     eventKeyRequired: z.literal(scopedEventCount.eventKeyRequired),
   }),
+]);
+export const ScopedVisitSiteRankingCapabilitySchema = capabilitySchema(
+  scopedVisitSiteRanking,
+).extend({
+  id: z.literal(scopedVisitSiteRanking.id),
+  shape: z.literal(scopedVisitSiteRanking.shape),
+  dimension: z.literal(scopedVisitSiteRanking.dimension),
+  order: z.literal(scopedVisitSiteRanking.order),
+  maxSites: z.literal(scopedVisitSiteRanking.maxSites),
+  zeroCountRows: z.literal(scopedVisitSiteRanking.zeroCountRows),
+});
+export const ScopedExploreCapabilitySchema = z.discriminatedUnion("id", [
+  ScopedExploreScalarCapabilitySchema,
+  ScopedVisitSiteRankingCapabilitySchema,
 ]);
 export const SCOPED_EXPLORE_SUBJECT_TYPES = ["site", "sites", "team"] as const;
 const scopedSiteId = z.string().min(1).max(120);
@@ -137,6 +166,7 @@ const scopedExploreQuery = z.discriminatedUnion("capability", [
       scopedVisitViews.id,
       scopedVisitSessions.id,
       scopedVisitVisitors.id,
+      scopedVisitSiteRanking.id,
     ]),
     timeRange: scopedExploreTimeRange,
   }),

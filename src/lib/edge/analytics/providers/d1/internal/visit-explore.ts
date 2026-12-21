@@ -24,6 +24,7 @@ import {
   visitExploreColumns,
 } from "@/lib/edge/analytics/contract/event-explore-presentation";
 import {
+  canRankScopedVisitSites,
   type ExploreResult,
   type ExploreRow,
   ExploreVisitParamsSchema,
@@ -35,6 +36,10 @@ import type {
   ComparisonMetricKey,
   ComparisonRawMetrics,
 } from "@/lib/edge/analytics/contract/types";
+import {
+  matchesScopedApiExploreSubject,
+  type SemanticSubjectDomain,
+} from "@/lib/edge/analytics/engine/semantic/subject";
 import {
   SITE_PK_FROM_SITE_ID_SQL,
   sitePksFromSiteIdsSql,
@@ -199,7 +204,11 @@ function numeric(v: unknown, integer = false): number | null {
     invalid("measures", "unsafe_measure_value");
   return Object.is(v, -0) ? 0 : v;
 }
-function visitGroupPlan(input: VisitExploreQuery, w: QueryWindow) {
+function visitGroupPlan(
+  input: VisitExploreQuery,
+  w: QueryWindow,
+  canonicalSiteKey = false,
+) {
   const width = w.endExclusiveMs - w.startMs;
   if (
     (input.interval === "minute" && width > MAX_GROUPS * 60_000) ||
@@ -216,7 +225,10 @@ function visitGroupPlan(input: VisitExploreQuery, w: QueryWindow) {
     const value =
       field.field === "visitedAt" && buckets
         ? timeBucketCase(buckets, `q.${ident}`, { compactUniform: true }).sql
-        : `q.${ident}`;
+        : field.field === "site" && canonicalSiteKey
+          ? // The legacy denormalized Visit.site_id is not the site authority.
+            "(SELECT si.site_id FROM site_identities si WHERE si.site_pk = q.site_pk)"
+          : `q.${ident}`;
     return { sql: `${value} AS d${i}`, alias: `d${i}` };
   });
   const dimLimits = dimSql
@@ -559,10 +571,99 @@ export function inspectRawVisitScalar(input: VisitExploreQuery): number {
   return (plan?.shards.length ?? 0) * 2;
 }
 
+/** Use the same exact raw set reducer; this bounded public adapter is
+ * the only consumer that asks it for the canonical opaque site dimension. */
+export function prepareScopedApiVisitSiteRanking(
+  env: Env,
+  snapshot: SemanticSubjectDomain,
+  input: VisitExploreQuery,
+  execution: EventExploreExecution,
+) {
+  const guard = () => guardEventExploreExecution(execution);
+  guard();
+  if (
+    !matchesScopedApiExploreSubject(input.context, snapshot) ||
+    !input.authorizationFingerprint
+  )
+    throw new AnalyticsProviderDomainError({
+      kind: "capability-denied",
+      capability: "explore",
+    });
+  if (!canRankScopedVisitSites(snapshot.siteIds.length)) expensive();
+  const [measure] = input.measures;
+  const [dimension] = input.dimensions ?? [];
+  if (
+    input.source !== "visit" ||
+    input.grain !== "visit" ||
+    input.measures.length !== 1 ||
+    measure?.operation !== "metric" ||
+    measure.metric !== "views" ||
+    input.dimensions?.length !== 1 ||
+    dimension?.field.field !== "site" ||
+    input.sort?.id !== measure.id ||
+    input.sort?.direction !== "desc" ||
+    input.statistics?.length ||
+    input.interval ||
+    input.page ||
+    input.comparison ||
+    input.factBrush ||
+    input.filters?.root ||
+    input.scopePlan ||
+    input.time.fullHistory ||
+    input.time.readRange ||
+    input.time.filterRange ||
+    input.scopePreference !== "auto"
+  )
+    invalid("query", "unsupported_scoped_visit_site_ranking");
+  validateVisitExplore(input);
+  const plan = planTeamVisitAggregates(
+    snapshot.siteIds,
+    input,
+    createTeamExploreFactStatementBudget(),
+    { canonicalSiteKey: true },
+  );
+  guard();
+  const allowed = new Set<string>(snapshot.siteIds);
+  return {
+    plannedFactStatements: (plan?.shards.length ?? 0) * 2,
+    execute: async () => {
+      guard();
+      const result = await readTeamVisitAggregates(env, input, plan, guard);
+      guard();
+      const seen = new Set<string>();
+      const rows = result.map((row) => {
+        const key = row.dimensions[dimension.id];
+        const views = row.measures[measure.id];
+        if (
+          key?.kind !== "value" ||
+          typeof key.value !== "string" ||
+          !allowed.has(key.value) ||
+          seen.has(key.value) ||
+          typeof views !== "number" ||
+          !Number.isSafeInteger(views) ||
+          views < 1
+        )
+          throw new AnalyticsProviderDomainError({
+            kind: "data-unavailable",
+            retryable: false,
+          });
+        seen.add(key.value);
+        return { siteId: key.value, views };
+      });
+      return rows.sort(
+        (a, b) =>
+          b.views - a.views ||
+          (a.siteId < b.siteId ? -1 : a.siteId > b.siteId ? 1 : 0),
+      );
+    },
+  };
+}
+
 function planTeamVisitAggregates(
   siteIds: readonly string[],
   input: VisitExploreQuery,
   budget: TeamExploreFactStatementBudget,
+  options?: { readonly canonicalSiteKey: boolean },
 ) {
   // An explicitly authorized empty team needs no retained-history coverage
   // or fact scan. Input and scope validation still run before this reader.
@@ -582,7 +683,7 @@ function planTeamVisitAggregates(
     invalid("filters", "scoped_dataset_metadata_required");
 
   const w = windowFor(input.time);
-  const dimensions = visitGroupPlan(input, w);
+  const dimensions = visitGroupPlan(input, w, options?.canonicalSiteKey);
   const brush = input.factBrush;
   const atoms = teamVisitAtomsFor(input);
   const reservedBindings =

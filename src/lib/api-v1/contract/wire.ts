@@ -5,6 +5,8 @@ import { TypedBatchItemSchema } from "@/lib/api-v1/contract/dto/batch";
 import {
   SCOPED_EXPLORE_SUBJECT_TYPES,
   ScopedExploreCapabilitySchema,
+  ScopedExploreScalarCapabilitySchema,
+  ScopedVisitSiteRankingCapabilitySchema,
 } from "@/lib/api-v1/contract/dto/explore";
 import {
   SavedFilterDefinitionSchema,
@@ -13,6 +15,7 @@ import {
 import {
   ExploreColumnSchema,
   ExploreRowSchema,
+  SCOPED_VISIT_SITE_RANKING_MAX_SITES,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import {
   ActiveVisitorsSchema,
@@ -90,7 +93,7 @@ const scopedExploreWindow = {
   timeRange: ApiV1AnalyticsResponseMetaSchema.shape.timeRange,
 };
 export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
-  z.discriminatedUnion("mode", [
+  z.union([
     z.strictObject({
       ...scopedExploreSubject,
       mode: z.literal("discover"),
@@ -110,7 +113,25 @@ export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
     z.strictObject({
       ...scopedExploreWindow,
       mode: z.literal("execute"),
+      capability: ScopedExploreScalarCapabilitySchema,
       value: z.number().int().nonnegative().nullable(),
+    }),
+    z.strictObject({
+      ...scopedExploreSubject,
+      timeRange: scopedExploreWindow.timeRange,
+      mode: z.literal("execute"),
+      capability: ScopedVisitSiteRankingCapabilitySchema,
+      rows: z
+        .array(
+          z.strictObject({
+            siteId: z.string().min(1),
+            views: z.number().int().positive(),
+          }),
+        )
+        .max(SCOPED_VISIT_SITE_RANKING_MAX_SITES)
+        .describe(
+          "Complete ranked set of sites with observed views. Missing sites are not zero-filled; no page or cursor.",
+        ),
     }),
   ]),
 );

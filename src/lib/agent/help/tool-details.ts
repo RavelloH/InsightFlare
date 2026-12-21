@@ -93,17 +93,19 @@ export const toolDetails = {
     useCases: [
       "Count views or sum site-local distinct sessions or visitors, without filters or grouping.",
       "Count occurrences of one exact ordinary or registered system event across accessible sites.",
+      "Rank observed views across at most 50 authorized sites, using stable site IDs.",
     ],
     parameters: {
       request:
-        "Shared scoped Explore request with subject, validate/explain/execute mode, and a capability from discovery: visit.views, visit.sessions, visit.site_local_visitors, or event.count with one exact eventKey.",
+        "Shared scoped Explore request with subject, validate/explain/execute mode, and a capability from discovery: visit.views, visit.sessions, visit.site_local_visitors, event.count with one exact eventKey, or visit.views_by_site for a site ranking.",
       teamId:
         "Required for OAuth team selection. API keys derive the team from the credential.",
     },
     result:
-      "data describes the exact Visit- or Event-grain scalar and effective half-open range. Execute returns its value; zero means no contributing facts or eligible identities for that metric. A verified empty API-key team returns null. Explain counts planned fact statements, excluding authorization metadata reads.",
+      "Execute returns an exact scalar value or a complete site ranking for the effective half-open range. For scalar metrics, zero means there were no qualifying observations or identities; a verified empty API-key team returns null. Explain counts planned fact statements, excluding authorization metadata reads.",
     limitations: [
-      "No filters, compare, dimensions, time buckets, Session/Visitor fact queries, public shares or batch mode.",
+      "No filters, compare, arbitrary dimensions, time buckets, Session/Visitor fact queries, public shares or batch mode.",
+      "visit.views_by_site fixes the site dimension and sorts by views descending, then stable site ID ascending for ties. Sites without observed views are omitted. No names, pagination, or partial ranking; narrow the subject if the authorized team has more than 50 sites.",
       "For event.count, use custom:<name> or system:<registered name> (custom:@purchase and system:@purchase are separate). The count uses the Event's own site and occurrence time, whether linked to a Visit or standalone. No all-event rollups or payloads are available here.",
       "Session and visitor IDs are distinct within each site for the full window. Totals are sums of those site-local counts, not cross-site unique people, and do not add across time buckets.",
       "This capability does not override credential restrictions, turn an empty OAuth site grant into team access, or replace existing general single-site query Explore.",

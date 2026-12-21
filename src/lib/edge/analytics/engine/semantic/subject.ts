@@ -86,6 +86,33 @@ export function matchesPrivateScopedExploreSubject(
     policy.audience === "private-dashboard" &&
     subject.kind === "team" &&
     (snapshot.origin === "sites" || snapshot.origin === "team") &&
+    matchesVerifiedTeamSnapshot(subject, snapshot)
+  );
+}
+
+/** A separate bounded transport policy, not a route to private queries. */
+export function matchesScopedApiExploreSubject(
+  context: QueryContext,
+  snapshot: SemanticSubjectDomain,
+): boolean {
+  const { subject, policy } = context;
+  return (
+    subject.kind === "team" &&
+    policy.audience === "api-v1" &&
+    policy.allowedOperations.size === 1 &&
+    policy.allowedOperations.has("explore") &&
+    policy.allowedFilters.size === 0 &&
+    policy.allowedDetails.size === 0 &&
+    policy.allowedDimensions.size === 0 &&
+    matchesVerifiedTeamSnapshot(subject, snapshot)
+  );
+}
+
+function matchesVerifiedTeamSnapshot(
+  subject: Extract<QuerySubject, { kind: "team" }>,
+  snapshot: SemanticSubjectDomain,
+) {
+  return (
     Boolean(snapshot.teamId) &&
     snapshot.teamId === subject.teamId &&
     isCanonicalSemanticSubjectDomain(snapshot) &&

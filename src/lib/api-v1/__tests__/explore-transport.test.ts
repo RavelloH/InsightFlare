@@ -917,18 +917,32 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         eventKeyRequired: true,
       } as const;
       const visitCapabilities = [viewing, sessions, visitors];
-      const capabilities = [...visitCapabilities, namedEvent];
+      const scalars = [...visitCapabilities, namedEvent];
+      const ranking = {
+        ...commonCapability,
+        id: "visit.views_by_site",
+        shape: "ranking",
+        metric: "views",
+        dimension: "site",
+        order: "views-desc-site-id-asc",
+        label: "Views ranked by site",
+        semanticType: "visit-count-by-stable-site",
+        additiveAcrossTime: false,
+        maxSites: 50,
+        zeroCountRows: false,
+      } as const;
+      const capabilities = [...scalars, ranking];
       const noReads = factStatements();
       expect(noReads).toBe(0);
-      for (const [subject, key, planned] of [
-        [site, restricted, 2],
-        [sites, restricted, 2],
-        [team, restricted, 2],
-        [team, whole, 4],
-        [team, empty, 0],
+      for (const [subject, key, planned, canRank] of [
+        [site, restricted, 2, true],
+        [sites, restricted, 2, true],
+        [team, restricted, 2, true],
+        [team, whole, 4, false],
+        [team, empty, 0, false],
       ] as const) {
         expect(await read({ mode: "discover", subject }, key)).toEqual({
-          capabilities,
+          capabilities: canRank ? capabilities : scalars,
           mode: "discover",
           subjectType: subject.type,
         });
@@ -1547,6 +1561,216 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         expect(factStatements() - beforeShards).toBe(4);
       }
 
+      const rankStart = from + 600_000;
+      const rankTime = {
+        ...inputRange,
+        from: new Date(rankStart).toISOString(),
+        to: new Date(rankStart + 60_000).toISOString(),
+      };
+      const rankQuery = {
+        capability: "visit.views_by_site",
+        timeRange: rankTime,
+      };
+      for (const [pk, declaredSiteId, id, ms] of [
+        [1, "s2", "stale-to-other-authorized-site", 0],
+        [1, "foreign-site", "stale-other-tenant-label", 1000],
+        [2, "s2", "b-first", 1000],
+        [2, "s2", "b-last", 59_999],
+        [2, "s2", "before", -1],
+        [2, "s2", "exclusive", 60_000],
+        [3, "s3", "c-first", 1000],
+        [3, "s3", "c-second", 2000],
+        [3, "s3", "c-third", 3000],
+        [50, "s50", "fifty", 1000],
+        [2000, "foreign-site", "foreign", 1000],
+      ] as const)
+        seed.run(
+          pk,
+          declaredSiteId,
+          "rank-" + id,
+          "u",
+          "s",
+          rankStart + ms,
+          rankStart + ms,
+        );
+
+      const set50 = Array.from({ length: 50 }, (_, i) => "s" + (i + 1));
+      const set50Subject = { type: "sites", siteIds: [...set50].reverse() };
+      const exact50 = await keyFor("rank-50", "tenant", set50);
+      const over50 = await keyFor("rank-51", "tenant", [...set50, "s51"]);
+      const expectedPair = [
+        { siteId: "s1", views: 2 },
+        { siteId: "s2", views: 2 },
+      ];
+      const expected50 = [
+        { siteId: "s3", views: 3 },
+        ...expectedPair,
+        { siteId: "s50", views: 1 },
+      ];
+      const rankBefore = factStatements();
+      for (const mode of ["validate", "explain"] as const)
+        for (const [subject, token] of [
+          [site, distinctGrant],
+          [sites, distinctGrant],
+          [team, exact50],
+          [set50Subject, exact50],
+        ] as const) {
+          const request = { mode, subject, query: rankQuery };
+          const rest = await read(request, token);
+          expect(rest).toMatchObject({
+            capability: ranking,
+            ...(mode === "validate"
+              ? { valid: true }
+              : { plannedFactStatements: 2 }),
+          });
+          expect(await mcpRead(request, token)).toEqual(rest);
+        }
+      for (const [key, allowed] of [
+        [exact50, true],
+        [over50, false],
+        [empty, false],
+      ] as const) {
+        expect(
+          await read({ mode: "discover", subject: team }, key),
+        ).toMatchObject({
+          capabilities: allowed ? capabilities : scalars,
+        });
+        const result = await payload(
+          "discover",
+          { type: "capability", scopedExplore: { subject: team } },
+          key,
+        );
+        expect(
+          (result as { items: readonly { id: string }[] }).items.map(
+            ({ id }) => id,
+          ),
+        ).toEqual((allowed ? capabilities : scalars).map(({ id }) => id));
+      }
+      for (const mode of ["validate", "explain", "execute"]) {
+        const selectedRank = { mode, subject: sites, query: rankQuery };
+        const teamRank = { ...selectedRank, subject: team };
+        await denied(teamRank, empty, 400, "validation_failed");
+        await mcpError(
+          "query_scoped_explore",
+          { request: teamRank },
+          empty,
+          "invalid_input",
+        );
+        await denied(teamRank, over50, 422, "query_too_expensive");
+        await mcpError(
+          "query_scoped_explore",
+          { request: teamRank },
+          over50,
+          "query_too_expensive",
+        );
+        await denied(teamRank, noScope, 403, "missing_scope");
+        const foreignRank = {
+          ...selectedRank,
+          subject: { type: "sites", siteIds: ["s1", "foreign-site"] },
+        };
+        await denied(foreignRank, whole, 404, "resource_not_found");
+        await mcpError(
+          "query_scoped_explore",
+          { request: foreignRank },
+          oauth,
+          "unavailable",
+        );
+        for (const extra of [
+          { dimensions: ["site"] },
+          { sort: "asc" },
+          { comparison: true },
+          { page: { limit: 2 } },
+          { filter: 'page.path eq "/"' },
+        ]) {
+          const invalidRank = {
+            ...selectedRank,
+            query: { ...rankQuery, ...extra },
+          };
+          await denied(invalidRank, distinctGrant, 400, "validation_failed");
+          await mcpError(
+            "query_scoped_explore",
+            { request: invalidRank },
+            oauth,
+          );
+        }
+      }
+      expect(factStatements()).toBe(rankBefore);
+      for (const [subject, key, rows] of [
+        [site, distinctGrant, expectedPair.slice(0, 1)],
+        [sites, distinctGrant, expectedPair],
+        [team, distinctGrant, expectedPair],
+        [team, exact50, expected50],
+        [set50Subject, exact50, expected50],
+        [{ type: "site", siteId: "s4" }, whole, []],
+      ] as const) {
+        const request = { mode: "execute", subject, query: rankQuery };
+        const before = factStatements();
+        const result = await read(request, key);
+        expect(result).toEqual({
+          mode: "execute",
+          capability: ranking,
+          subjectType: subject.type,
+          timeRange: {
+            from: rankTime.from,
+            to: rankTime.to,
+            timeZone: rankTime.timeZone,
+          },
+          rows,
+        });
+        expect(await mcpRead(request, key)).toEqual(result);
+        expect(factStatements() - before).toBe(4);
+      }
+      const denseSiteStart = rankStart + 120_000;
+      for (let i = 0; i < set50.length; i++)
+        seed.run(
+          i + 1,
+          set50[i]!,
+          "rank-all-" + i,
+          "s",
+          "u",
+          denseSiteStart,
+          denseSiteStart,
+        );
+      const all50 = {
+        mode: "execute",
+        subject: team,
+        query: {
+          ...rankQuery,
+          timeRange: {
+            ...rankTime,
+            from: new Date(denseSiteStart).toISOString(),
+            to: new Date(denseSiteStart + 1).toISOString(),
+          },
+        },
+      };
+      const all50Before = factStatements();
+      const fullRank = await mcpRead(all50, exact50);
+      expect(fullRank).toMatchObject({
+        capability: ranking,
+        rows: [...set50].sort().map((siteId) => ({ siteId, views: 1 })),
+      });
+      expect(
+        Object.hasOwn(fullRank, "cursor") ||
+          Object.hasOwn(fullRank, "pagination"),
+      ).toBe(false);
+      expect(factStatements() - all50Before).toBe(2);
+
+      // The effective OAuth subject and rename must not affect identity, or
+      // make these analytics-only grants fetch or return display names.
+      const oauthRank = { mode: "execute", subject: sites, query: rankQuery };
+      const rankBeforeRename = await mcpRead(oauthRank, oauth);
+      db.exec(
+        "UPDATE sites SET name='different private display name' WHERE id='s1'",
+      );
+      expect(await mcpRead(oauthRank, oauth)).toEqual(rankBeforeRename);
+      expect(rankBeforeRename).toMatchObject({
+        capability: ranking,
+        rows: expectedPair,
+      });
+      expect(JSON.stringify(rankBeforeRename)).not.toMatch(
+        /display name|Same name|fixture.example.test|foreign-site/,
+      );
+
       const eventFrom = from + 3 * 3600_000;
       const eventTo = eventFrom + 3600_000;
       const eventRange = {
@@ -1888,6 +2112,19 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         ),
       ).toMatchObject({ value: 1 });
       expect(factStatements() - beforeRejected).toBe(2);
+      const beforeRankRecheck = factStatements();
+      await mcpError(
+        "query_scoped_explore",
+        { request: oauthRank },
+        oauth,
+        "unavailable",
+      );
+      expect(factStatements()).toBe(beforeRankRecheck);
+      expect(
+        await mcpRead({ ...oauthRank, subject: team }, oauth, "tenant"),
+      ).toMatchObject({
+        rows: [{ siteId: "s1", views: 2 }],
+      });
       const beforeEventRecheck = factStatements();
       await mcpError(
         "query_scoped_explore",
@@ -2023,6 +2260,21 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         );
         expect(factStatements() - beforeRows).toBe(2);
       }
+      const denseRank = {
+        mode: "execute",
+        subject: sites,
+        query: { ...rankQuery, timeRange: inputRange },
+      };
+      const beforeDenseRank = factStatements();
+      await denied(denseRank, distinctGrant, 422, "query_too_expensive");
+      expect(factStatements() - beforeDenseRank).toBe(1);
+      await mcpError(
+        "query_scoped_explore",
+        { request: denseRank },
+        distinctGrant,
+        "query_too_expensive",
+      );
+      expect(factStatements() - beforeDenseRank).toBe(2);
       expect(
         Math.max(...trace.bindings.map((binding) => binding.length)),
       ).toBeLessThanOrEqual(100);

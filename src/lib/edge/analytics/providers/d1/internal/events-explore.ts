@@ -34,7 +34,7 @@ import {
 } from "@/lib/edge/analytics/contract/operations/events";
 import { exploreStatisticFields } from "@/lib/edge/analytics/contract/operations/explore-statistics";
 import {
-  isCanonicalSemanticSubjectDomain,
+  matchesScopedApiExploreSubject,
   type SemanticSubjectDomain,
 } from "@/lib/edge/analytics/engine/semantic/subject";
 import { readBoundedEventTotal } from "@/lib/edge/events/aggregation/hybrid";
@@ -717,23 +717,9 @@ export function prepareScopedApiEventCount(
 ) {
   const guard = () => guardEventExploreExecution(execution);
   guard();
-  const { subject, policy } = input.context;
   if (
-    subject.kind !== "team" ||
-    policy.audience !== "api-v1" ||
-    policy.allowedOperations.size !== 1 ||
-    !policy.allowedOperations.has("explore") ||
-    policy.allowedFilters.size ||
-    policy.allowedDetails.size ||
-    policy.allowedDimensions.size ||
-    !input.authorizationFingerprint ||
-    !snapshot.teamId ||
-    snapshot.teamId !== subject.teamId ||
-    !isCanonicalSemanticSubjectDomain(snapshot) ||
-    snapshot.siteIds.length !== subject.authorizedSiteIds.length ||
-    snapshot.siteIds.some(
-      (id, index) => id !== subject.authorizedSiteIds[index],
-    )
+    !matchesScopedApiExploreSubject(input.context, snapshot) ||
+    !input.authorizationFingerprint
   )
     throw new AnalyticsProviderDomainError({
       kind: "capability-denied",
