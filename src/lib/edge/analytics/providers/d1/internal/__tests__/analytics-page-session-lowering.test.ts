@@ -809,7 +809,7 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
           );
         },
         reason:
-          /Occurrence-time bindings are outside the current D1 capability set/u,
+          /Source value lineage for page differs from its declared binding/u,
       },
       {
         change: (plan) => {
@@ -5294,7 +5294,7 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
       });
       expect(stageSessionEvidenceWindow(evidenceTime)).toEqual({
         kind: "unsupported",
-        code: "d1_page_occurrence_time_not_lowered",
+        code: "d1_session_evidence_partition_not_lowered",
         report,
         evidence,
         beforeReport: { startMs: e0, endExclusiveMs: r0 },
@@ -5362,8 +5362,8 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         }),
       ).toEqual({ kind: "invalid", code: "evidence_window_too_wide" });
 
-      // The logical slot exists. The exact native D1 capability does not:
-      // do not rebind it to last_activity_at or emulate it with more reads.
+      // With the Page time slot supported, a bounded read-domain Session
+      // reducer is still not supported. Do not fall back to multiple reads.
       const builder = new LogicalPlanBuilder({
         subject,
         time: evidenceTime,
@@ -5374,7 +5374,8 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         relationships: ["page.session"],
         includeOccurrenceTime: true,
       });
-      builder.output("evidence-capability-probe", evidencePage, [
+      const boundedRead = builder.limit(evidencePage, 20_001);
+      builder.output("evidence-capability-probe", boundedRead, [
         { name: "started", slot: "time" },
       ]);
       const logical = validateLogicalPlan(builder.finish());
@@ -5387,7 +5388,7 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         time: logical.context.time,
       });
       expect(() => native.lower(logical.outputs[0]!)).toThrow(
-        "Occurrence-time bindings are outside the current D1 capability set.",
+        "Logical limit is outside the current D1 capability set.",
       );
       await expect(
         readObservedSessionFacts(f.env, context, subject, evidenceTime),
@@ -5400,6 +5401,186 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         },
       });
       expect(factSql(f.trace)).toHaveLength(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("projects only a consumed native Page occurrence as datetime across real report and read windows", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 3);
+      const r0 = Date.parse("2026-11-01T05:30:00Z") as EpochMs;
+      const r1 = Date.parse("2026-11-01T06:30:00Z") as EpochMs;
+      const e0 = Date.parse("2026-11-01T05:00:00Z") as EpochMs;
+      const e1 = Date.parse("2026-11-01T07:00:00Z") as EpochMs;
+      const time = createSemanticTemporalDomains({
+        candidate: { startMs: r0, endExclusiveMs: r1 },
+        read: { kind: "bounded", range: { startMs: e0, endExclusiveMs: e1 } },
+        capturedAtMs: e1,
+        reportingTimeZone: "America/New_York" as ReportingTimeZone,
+      });
+      const { subject } = scope(f.ids.slice(0, 2));
+      for (const [pk, id, started, last] of [
+        [1, "before-read", e0 - 1, r0],
+        [1, "read-start", e0, e1],
+        [1, "report-start", r0, e1 + 60_000],
+        [2, "second-fold-report-end", r1, r1 + 1],
+        [2, "read-last", e1 - 1, e1 + 60_000],
+        [1, "read-end", e1, e1],
+        [3, "not-in-snapshot", r0 + 1, r0 + 100],
+        [9999, "foreign-start", r0 + 2, r0 + 1_000],
+      ] as const)
+        f.insert.run(
+          pk,
+          pk === 9999 ? "foreign-site" : "s" + pk,
+          id,
+          "same-session",
+          started,
+          last,
+        );
+
+      const storage = {
+        observedPageEntityShard: {
+          grain: "session",
+          teamId: "tenant",
+          siteIds: subject.siteIds,
+        },
+        time,
+      } as const;
+      const logicalBuilder = () =>
+        new LogicalPlanBuilder({
+          subject,
+          time,
+          scope: resolveAnalyticsScope("session"),
+        });
+      const compile = (
+        domain: "candidate" | "read",
+        declareTime: boolean,
+        consumeTime: boolean,
+        cutoff?: {
+          readonly operation: "compare" | "in";
+          readonly value: EpochMs;
+        },
+      ) => {
+        const builder = logicalBuilder();
+        const source = builder.source("page", {
+          temporalDomain: domain,
+          relationships: ["page.session"],
+          includeOccurrenceTime: declareTime,
+        });
+        let selected = source;
+        if (cutoff) {
+          const occurrence = builder.slot(source, "time");
+          const isoText = builder.literal(
+            new Date(cutoff.value).toISOString(),
+            {
+              kind: "scalar",
+              scalar: "datetime",
+            },
+          );
+          selected = builder.filter(
+            source,
+            cutoff.operation === "compare"
+              ? builder.compare("lt", occurrence, isoText)
+              : builder.in(occurrence, [isoText]),
+          );
+        }
+        const name = consumeTime ? "started" : "session";
+        builder.output("native-page-clock", selected, [
+          { name, slot: consumeTime ? "time" : "relationship:page.session" },
+        ]);
+        const logical = validateLogicalPlan(builder.finish());
+        const output = logical.outputs[0]!;
+        const field = output.fields[0]!;
+        if (consumeTime) {
+          expect(logical.slots.find((s) => s.id === field.slot)).toMatchObject({
+            type: { kind: "scalar", scalar: "datetime" },
+            nullable: false,
+            lineage: {
+              kind: "derived",
+              operation: "occurrence-time",
+              inputs: [],
+            },
+          });
+        }
+        const lowerer = new AnalyticsLogicalToDbLowerer(logical, storage);
+        const relation = lowerer.projectOutput(lowerer.lower(output), [
+          { name, slot: field.slot, ...(consumeTime ? {} : { component: 1 }) },
+        ]);
+        return compileD1Query(relation);
+      };
+
+      const sql = compile("candidate", true, true);
+      const fullEvidence = compile("read", true, true);
+      expect(sql.bindings).toEqual(["s1", "s2", "tenant", r0, r1]);
+      expect(fullEvidence.bindings).toEqual(["s1", "s2", "tenant", e0, e1]);
+      for (const query of [sql, fullEvidence]) {
+        expect(query.sql.match(/\bFROM\s+"visits"/gi)).toHaveLength(1);
+        expect(query.sql).not.toContain("last_activity_at");
+        expect(
+          explainQueryPlan(db, query).some((detail) =>
+            detail.includes("site_pk=? AND started_at>? AND started_at<?"),
+          ),
+        ).toBe(true);
+      }
+      const client = createD1DatabaseClient(f.env.DB);
+      const starts = async (query: typeof sql) => {
+        const { results } = await client.all(query);
+        const values = results.map(
+          (row) => (row as { started: number }).started,
+        );
+        expect(values.every(Number.isSafeInteger)).toBe(true);
+        return values.sort((a, b) => a - b);
+      };
+      expect(await starts(sql)).toEqual([r0]);
+      const readStarts = await starts(fullEvidence);
+      expect(readStarts).toEqual([e0, r0, r1, e1 - 1]);
+      // Projection does not silently make ISO-text predicates compatible
+      // with an integer carrier in SQLite.
+      const factReads = factSql(f.trace).length;
+      expect(() =>
+        compile("read", true, true, { operation: "compare", value: r0 }),
+      ).toThrow(
+        "Native Page datetime comparison requires two integer-millisecond operands.",
+      );
+      expect(() =>
+        compile("read", true, true, { operation: "in", value: r0 }),
+      ).toThrow(
+        "Native Page datetime set membership is outside the current D1 capability set.",
+      );
+      expect(factSql(f.trace)).toHaveLength(factReads);
+      const local = new Intl.DateTimeFormat("en-GB", {
+        timeZone: time.reportingTimeZone,
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZoneName: "shortOffset",
+      });
+      expect(readStarts.slice(1, 3).map((at) => local.format(at))).toEqual([
+        "01:30 GMT-4",
+        "01:30 GMT-5",
+      ]);
+
+      // Declaration alone does not add a physical column or a bind value.
+      const withoutOccurrence = compile("candidate", false, false);
+      expect(compile("candidate", true, false)).toEqual(withoutOccurrence);
+
+      for (const entity of ["event", "observation"] as const) {
+        const builder = logicalBuilder();
+        const source = builder.source(entity, { includeOccurrenceTime: true });
+        builder.output("unsupported-occurrence", source, [
+          { name: "started", slot: "time" },
+        ]);
+        const logical = validateLogicalPlan(builder.finish());
+        const lowerer = new AnalyticsLogicalToDbLowerer(logical, storage);
+        expect(() => lowerer.lower(logical.outputs[0]!)).toThrow(
+          "Occurrence-time bindings are outside the current D1 capability set.",
+        );
+      }
+      // The compiled carrier still intersects the canonical tenant at read
+      // time; a stored snapshot cannot project a site after it moves.
+      db.prepare("UPDATE sites SET team_id='foreign' WHERE id='s2'").run();
+      expect(await starts(fullEvidence)).toEqual([e0, r0]);
     } finally {
       db.close();
     }

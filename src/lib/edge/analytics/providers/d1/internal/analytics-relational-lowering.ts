@@ -395,6 +395,19 @@ function lowerExpression(
         right.kind === "scalar"
           ? right.type
           : reject(path, "Entity comparison requires matching entity keys.");
+      const leftNativeTime =
+        leftType.kind === "scalar" &&
+        leftType.scalar === "datetime" &&
+        leftExpression.resultType.affinity === "integer";
+      const rightNativeTime =
+        rightType.kind === "scalar" &&
+        rightType.scalar === "datetime" &&
+        rightExpression.resultType.affinity === "integer";
+      if (leftNativeTime !== rightNativeTime)
+        reject(
+          path,
+          "Native Page datetime comparison requires two integer-millisecond operands.",
+        );
       if (expression.stringNormalization === "trim") {
         leftExpression =
           expression.left.kind === "literal" &&
@@ -516,6 +529,15 @@ function lowerExpression(
         input.kind === "scalar"
           ? input.type
           : reject(`${path}.input`, "Membership requires a scalar value.");
+      if (
+        inputType.kind === "scalar" &&
+        inputType.scalar === "datetime" &&
+        inputExpression.resultType.affinity === "integer"
+      )
+        reject(
+          path,
+          "Native Page datetime set membership is outside the current D1 capability set.",
+        );
       let membershipValue = inputExpression;
       if (expression.stringNormalization === "trim")
         membershipValue = applyTrim(
@@ -932,7 +954,15 @@ export class AnalyticsLogicalToDbLowerer {
             logical.lineage.relationship === binding.relationship) ||
           (binding.kind === "attribute" &&
             logical.lineage.kind === "attribute" &&
-            logical.lineage.attribute === binding.attribute);
+            logical.lineage.attribute === binding.attribute) ||
+          (binding.kind === "occurrence-time" &&
+            node.entity === "page" &&
+            logical.lineage.kind === "derived" &&
+            logical.lineage.operation === "occurrence-time" &&
+            logical.lineage.inputs.length === 0 &&
+            logical.type.kind === "scalar" &&
+            logical.type.scalar === "datetime" &&
+            !logical.nullable);
         const bindingName =
           binding.kind === "attribute"
             ? binding.attribute

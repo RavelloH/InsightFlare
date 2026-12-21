@@ -953,7 +953,7 @@ export type StagedSessionEvidenceWindow =
     }
   | {
       readonly kind: "unsupported";
-      readonly code: "d1_page_occurrence_time_not_lowered";
+      readonly code: "d1_session_evidence_partition_not_lowered";
       readonly report: TimeRange;
       readonly evidence: TimeRange;
       readonly beforeReport: TimeRange | null;
@@ -995,7 +995,7 @@ export function stageSessionEvidenceWindow(
     return { kind: "invalid", code: "evidence_window_too_wide" };
   return {
     kind: "unsupported",
-    code: "d1_page_occurrence_time_not_lowered",
+    code: "d1_session_evidence_partition_not_lowered",
     report: { ...report },
     evidence: { ...evidence },
     beforeReport:

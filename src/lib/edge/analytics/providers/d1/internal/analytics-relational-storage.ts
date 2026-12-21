@@ -339,6 +339,22 @@ export class AnalyticsRelationalStorage {
           value: fieldColumn,
           candidateBounded: false,
         });
+      } else if (binding.kind === "occurrence-time" && node.entity === "page") {
+        // This is the same native Visit start that bounds the Page carrier,
+        // not an activity update or a timestamp from a related Event.
+        const occurrence = column(carrier, "started_at");
+        if (
+          occurrence.resultType.affinity !== "integer" ||
+          occurrence.resultType.nullable
+        )
+          throw new Error(
+            `${path}.values: Page occurrence time requires a non-null D1 INTEGER start in epoch milliseconds.`,
+          );
+        values.set(binding.slot, {
+          kind: "scalar",
+          value: occurrence,
+          candidateBounded: false,
+        });
       } else {
         throw new Error(
           `${path}.values: Occurrence-time bindings are outside the current D1 capability set.`,
@@ -492,23 +508,33 @@ export class AnalyticsRelationalStorage {
     const cacheKey = `${String(domain)}:${columns.join(",")}`;
     const existing = this.#pageCarriers.get(cacheKey);
     if (existing) return existing;
-    const pages = scan(schema.visits);
+    const visits = scan(schema.visits);
+    // The new clock is only consumed through the projected Page carrier.
+    // Keep the existing SQL for all plans that do not request this value.
+    const pages: AnalyticsDbRelation = columns.includes("started_at")
+      ? project(
+          visits,
+          Object.fromEntries(
+            columns.map((name) => [name, column(visits, name)]),
+          ),
+        )
+      : visits;
     const scoped = join(
       pages,
       this.#sites(),
-      eq(pages.columns.site_pk, this.#sites().columns.site_pk),
+      eq(column(pages, "site_pk"), this.#sites().columns.site_pk),
     );
     const ranged = this.#inRange(
       scoped,
       domain,
-      scoped.columns.left_started_at,
+      column(scoped, "left_started_at"),
     );
     const carrierColumns: Record<string, AnyExpression> = {};
     for (const name of columns)
       carrierColumns[name] =
         name === "site_pk"
-          ? ranged.columns.left_site_pk
-          : ranged.columns[`left_${name}`]!;
+          ? column(ranged, "left_site_pk")
+          : column(ranged, `left_${name}`);
     const carrier = project(ranged, carrierColumns);
     this.#pageCarriers.set(cacheKey, carrier);
     return carrier;
@@ -532,6 +558,14 @@ export class AnalyticsRelationalStorage {
       )
     )
       columns.add("visit_id");
+    if (
+      node.entity === "page" &&
+      node.values.some(
+        (binding) =>
+          binding.kind === "occurrence-time" && requiredSlots.has(binding.slot),
+      )
+    )
+      columns.add("started_at");
     if (
       node.values.some(
         (binding) =>
