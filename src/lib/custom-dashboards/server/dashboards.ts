@@ -38,6 +38,7 @@ import {
   privateCanvasSourcePreviewQuery,
   privateCanvasVisitProjectState,
   type PrivateScopedDashboardConfig,
+  privateScopedDashboardConfigSchema,
   samePrivateCanvasSource,
   serializeDashboardConfigV2,
   withPrivateCanvasPreviewSource,
@@ -1429,6 +1430,133 @@ async function editPrivateCanvasVisitProject(
   );
 }
 
+const privateScopedCanvasDataDraft =
+  privateScopedCanvasPreviewRequestSchema.extend({
+    expectedRevision:
+      privateCanvasSourceSaveRequestSchema.shape.expectedRevision,
+  });
+
+/** Use the ordinary card-data action and response for this closed draft. A
+ * preview never issues a Dashboard UPDATE or changes the stored read route. */
+async function previewPrivateScopedCanvasData(
+  request: Request,
+  env: Env,
+  session: EdgeSessionClaims,
+  row: DashboardRow,
+  teamId: string,
+  saved: PrivateScopedDashboardConfig,
+  cardId: string,
+): Promise<Response> {
+  const before = saved.cards.find(({ id }) => id === cardId);
+  if (!before) return fail(request, 404, "dashboard_not_found");
+  const body = await readBody(request);
+  if (body instanceof Response) return body;
+  const parsed = privateScopedCanvasDataDraft.safeParse(body);
+  if (!parsed.success) return fail(request, 400, "invalid_dashboard");
+  const { expectedRevision, draftCard, ...selection } = parsed.data;
+  if (expectedRevision !== row.revision)
+    return fail(request, 409, "dashboard_revision_conflict", {
+      currentRevision: row.revision,
+    });
+  if (draftCard.id !== before.id)
+    return fail(request, 400, "invalid_dashboard");
+
+  const candidate = privateScopedDashboardConfigSchema.safeParse({
+    ...saved,
+    cards: saved.cards.map((card) =>
+      card.id === before.id ? draftCard : card,
+    ),
+  });
+  if (!candidate.success) return fail(request, 422, "invalid_dashboard");
+  for (const query of draftCard.queries) {
+    const problem = canvasQueryConfigProblem(query);
+    if (problem) return fail(request, 400, problem);
+  }
+  if (
+    !(await validateSourceAccess(
+      request,
+      env,
+      session,
+      teamId,
+      draftCard.queries.map(({ source }) => source),
+    ))
+  )
+    return fail(request, 400, "dashboard_source_out_of_scope");
+  const input = canvasSelectionReadInput(
+    session,
+    teamId,
+    candidate.data,
+    selection,
+  );
+  if (!input) return fail(request, 400, "invalid_dashboard");
+  if (input.reference || input.factBrush)
+    return fail(request, 422, "invalid_dashboard");
+
+  const [
+    { readPrivateCanvasVisitAlignmentProof },
+    { CanvasRequestWindowError, DASHBOARD_CARD_QUERY_LIMIT },
+  ] = await Promise.all([
+    import("@/lib/custom-dashboards/server/canvas-private"),
+    import("@/lib/custom-dashboards/server/card-data"),
+  ]);
+  try {
+    const result = await readPrivateCanvasVisitAlignmentProof(request, env, {
+      ...input,
+      config: { ...candidate.data, defaults: input.config.defaults },
+      cardId,
+    });
+    if (!result.ok && "issue" in result)
+      return fail(request, 422, "invalid_dashboard");
+
+    // A concurrent edit can finish while the fact reads are in flight. Don't
+    // publish the draft after the row's owner, scope, format or revision moves.
+    const current = await readDashboard(env, row.id);
+    if (
+      !current ||
+      current.ownerUserId !== session.userId ||
+      current.teamId !== teamId ||
+      current.visibility !== "private" ||
+      current.configVersion !== PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION
+    )
+      return fail(request, 404, "dashboard_not_found");
+    if (
+      current.revision !== expectedRevision ||
+      current.configJson !== row.configJson
+    )
+      return fail(request, 409, "dashboard_revision_conflict", {
+        currentRevision: current.revision,
+      });
+
+    const queries: CanvasCardRead["queries"] = draftCard.queries.map(
+      ({ id }) => {
+        if (!result.ok)
+          return { queryId: id, status: "error", code: result.code };
+        const fact = result.datasets.find((dataset) => dataset.id === id);
+        return fact
+          ? { queryId: id, status: "ok", current: fact }
+          : { queryId: id, status: "error", code: "data-unavailable" };
+      },
+    );
+    const available =
+      result.ok && queries.every(({ status }) => status === "ok");
+    const data: CanvasCardRead = {
+      cardId,
+      status: available ? "ok" : "unavailable",
+      queries,
+      datasets: available && result.ok ? result.datasets : [],
+      referenceDatasets: [],
+      transformIssues: [],
+      queriesExecuted: result.ok ? draftCard.queries.length : 0,
+      queryLimit: DASHBOARD_CARD_QUERY_LIMIT,
+    };
+    return jsonResponseFor(request, { data }, 200, privateCanvasNoStore);
+  } catch (error) {
+    if (error instanceof CanvasRequestWindowError)
+      return fail(request, 400, error.code);
+    throw error;
+  }
+}
+
 /** Only the version-aware owner path can read, preview or replace a single
  * source. Never expose this format to V2 clients or persist preview input. */
 async function readPrivateScopedDashboard(
@@ -1453,6 +1581,7 @@ async function readPrivateScopedDashboard(
   const read =
     request.method === "GET" &&
     (view === null || view === "data" || view === "data-batch");
+  const dataPreview = request.method === "POST" && view === "data";
   const sourcePreview = request.method === "POST" && view === "source-preview";
   const observedPreview =
     request.method === "POST" && view === PRIVATE_CANVAS_OBSERVED_PREVIEW_VIEW;
@@ -1467,6 +1596,7 @@ async function readPrivateScopedDashboard(
       view === PRIVATE_CANVAS_VISIT_PROJECT_SAVE_VIEW);
   if (
     (!read &&
+      !dataPreview &&
       !sourcePreview &&
       !sourceSave &&
       !observedPreview &&
@@ -1487,6 +1617,23 @@ async function readPrivateScopedDashboard(
     ]))
   )
     return fail(request, 404, "dashboard_not_found");
+
+  if (dataPreview) {
+    const cardId = privateScopedCanvasCardId(params);
+    const response = cardId
+      ? await previewPrivateScopedCanvasData(
+          request,
+          env,
+          session,
+          row,
+          teamId,
+          saved.config,
+          cardId,
+        )
+      : fail(request, 400, "invalid_dashboard");
+    response.headers.set("cache-control", "no-store");
+    return response;
+  }
 
   if (visitProject) {
     const cardId = privateScopedCanvasCardId(params);

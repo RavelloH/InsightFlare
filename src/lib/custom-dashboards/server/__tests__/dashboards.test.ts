@@ -3505,6 +3505,179 @@ describe("dashboard resource API", () => {
     });
     expect(facts()).toHaveLength(2);
 
+    // The owner may preview a closed draft using the existing V3 card-data
+    // action without replacing the stored card or touching a sibling.
+    const record = database.prepare(
+      "SELECT config_json, config_version, revision FROM dashboards WHERE id=?",
+    );
+    const original = record.get(dashboardId);
+    const path = "https://app.test/api/private/dashboards/" + dashboardId;
+    async function preview(body: unknown, viewer = "member", id = chart.id) {
+      const response = await handleDashboards(
+        new Request(path + "?configVersion=3&view=data&cardId=" + id, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        actual,
+        { session: session(viewer), dashboardId },
+      );
+      return {
+        status: response.status,
+        cacheControl: response.headers.get("cache-control"),
+        json: await response.json(),
+      };
+    }
+    const draftIn = (config: typeof saved) =>
+      config.cards.find(({ id }) => id === chart.id)!;
+    const body = {
+      expectedRevision: 1,
+      draftCard: draftIn(differenceConfig(saved)),
+      timeRange,
+    };
+    const equal = configForSubset({
+      type: "sites",
+      siteIds: ["site-a1", "site-a2", "site-a3"],
+    });
+    for (const [draft, delta] of [
+      [body.draftCard, 4],
+      [draftIn(differenceConfig(saved, "subset-views", "team-views")), -4],
+      [draftIn(differenceConfig(equal)), 0],
+    ] as const) {
+      trace.preparedSql.length = 0;
+      const response = await preview({ ...body, draftCard: draft });
+      expect(response).toMatchObject({
+        status: 200,
+        cacheControl: "no-store",
+        json: {
+          data: {
+            cardId: chart.id,
+            status: "ok",
+            queriesExecuted: 2,
+            referenceDatasets: [],
+            transformIssues: [],
+          },
+        },
+      });
+      const wire = response.json as {
+        data: Awaited<ReturnType<typeof readPrivateCanvasCardData>>;
+      };
+      expect(
+        wire.data.datasets.find(({ id }) => id === "difference"),
+      ).toMatchObject({
+        rows: [
+          { key: [], values: { "views-difference": datasetValue(delta) } },
+        ],
+      });
+      expect(wire.data).not.toHaveProperty("plannedFactStatements");
+      expect(facts()).toHaveLength(4);
+      expect(trace.preparedSql.some((sql) => /^UPDATE\b/i.test(sql))).toBe(
+        false,
+      );
+      expect(record.get(dashboardId)).toEqual(original);
+    }
+    const outside = configForSubset({
+      type: "sites",
+      siteIds: ["site-a1", "site-b1"],
+    });
+    for (const [invalidBody, actor, id, status, code] of [
+      [
+        { ...body, expectedRevision: 2 },
+        "member",
+        chart.id,
+        409,
+        "dashboard_revision_conflict",
+      ],
+      [
+        { ...body, draftCard: { ...body.draftCard, id: "different-card" } },
+        "member",
+        chart.id,
+        400,
+        "invalid_dashboard",
+      ],
+      [
+        { ...body, internalMode: true },
+        "member",
+        chart.id,
+        400,
+        "invalid_dashboard",
+      ],
+      [
+        {
+          ...body,
+          draftCard: draftIn(
+            differenceConfig(saved, "team-views", "subset-views", "a + b"),
+          ),
+        },
+        "member",
+        chart.id,
+        422,
+        "invalid_dashboard",
+      ],
+      [
+        { ...body, draftCard: draftIn(outside) },
+        "member",
+        chart.id,
+        400,
+        "dashboard_source_out_of_scope",
+      ],
+      [
+        { ...body, draftCard: ordinaryCard },
+        "member",
+        ordinaryCard.id,
+        422,
+        "invalid_dashboard",
+      ],
+      [body, "admin", chart.id, 404, "dashboard_not_found"],
+      [body, "member", "absent", 404, "dashboard_not_found"],
+    ] as const) {
+      trace.preparedSql.length = 0;
+      const failed = await preview(invalidBody, actor, id);
+      expect(failed).toMatchObject({ status, json: { error: { code } } });
+      expect(failed.json).not.toHaveProperty("data");
+      expect(facts()).toHaveLength(0);
+      expect(trace.preparedSql.some((sql) => /^UPDATE\b/i.test(sql))).toBe(
+        false,
+      );
+      expect(record.get(dashboardId)).toEqual(original);
+    }
+    // A revision that changes during real fact execution invalidates the
+    // evidence before it is sent, although admitted D1 work may finish.
+    trace.preparedSql.length = 0;
+    const revision = database.prepare(
+      "UPDATE dashboards SET revision=? WHERE id=?",
+    );
+    let edited = false;
+    const routePrepare = actual.DB.prepare.bind(actual.DB);
+    const concurrentEdit = vi
+      .spyOn(actual.DB, "prepare")
+      .mockImplementation((sql) => {
+        if (!edited && factStatement.test(sql)) {
+          edited = true;
+          revision.run(2, dashboardId);
+        }
+        return routePrepare(sql);
+      });
+    try {
+      const stale = await preview(body);
+      expect(stale).toMatchObject({
+        status: 409,
+        cacheControl: "no-store",
+        json: {
+          error: { code: "dashboard_revision_conflict", currentRevision: 2 },
+        },
+      });
+      expect(stale.json).not.toHaveProperty("data");
+      expect(facts()).toHaveLength(4);
+      expect(trace.preparedSql.some((sql) => /^UPDATE\b/i.test(sql))).toBe(
+        false,
+      );
+    } finally {
+      concurrentEdit.mockRestore();
+      revision.run(1, dashboardId);
+    }
+    expect(record.get(dashboardId)).toEqual(original);
+
     // One logical request can spend 24 real statements in total. Trying to
     // spend four with two remaining must neither run nor strand those two.
     trace.preparedSql.length = 0;
