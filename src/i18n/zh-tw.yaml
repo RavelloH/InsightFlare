@@ -4193,6 +4193,8 @@ customDashboards:
       scopedVisitMetricViews: "造訪量"
       saveScopedVisitors: "儲存訪客數卡片"
       scopedVisitorsCardNote: "在所選日期內分別計算各網站的不重複訪客，再將各站結果相加。同一訪客造訪多個網站時，每個網站各計一次。不套用儀表板篩選或比較。"
+      scopedProjectSourceLocked: "為此卡片的造訪量欄位命名。來源、日期規則、圖表類型和尺寸不變。"
+      scopedProjectIncomplete: "請選擇造訪量欄位、為投影欄位命名，並將它繫結至卡片數值。"
       scopedVisitsTitle: "卡片標題（選填）"
       scopedVisitsHelp: "請選擇至少兩個網站，或選擇團隊。團隊只統計你有權存取的網站。此卡片使用儀表板的日期範圍，不套用其篩選或比較。"
       scopedVisitsCardNote: "統計所選日期及授權範圍內已記錄的造訪。不套用儀表板的篩選或比較。"

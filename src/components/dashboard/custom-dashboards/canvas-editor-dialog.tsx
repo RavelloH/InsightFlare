@@ -7,6 +7,9 @@ import {
   type DashboardCardV2,
   type DashboardConfigV2,
   type DashboardQueryV2,
+  type PrivateCanvasPreviewCard,
+  type PrivateCanvasVisitProject,
+  privateCanvasVisitProjectState,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type {
   CardSize,
@@ -17,12 +20,15 @@ import {
   type PresetId,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { canvasCardSizes } from "@/lib/custom-dashboards/editor/canvas-draft";
+import { inferCanvasCardSchema } from "@/lib/custom-dashboards/query/canvas-card-schema";
 import { fetchFunnels } from "@/lib/dashboard/client/data";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
+import { useCanvasCardData } from "./canvas-card";
 import { canvasDefaultTitle, canvasSeriesLabels } from "./canvas-card-heading";
 import { ChartRail } from "./canvas-chart-rail";
+import { relabelCanvasDatasets } from "./canvas-column-labels";
 import { useCanvasEditorChecks } from "./canvas-editor-checks";
 import {
   DiscardChangesDialog,
@@ -63,14 +69,19 @@ import {
   useCanvasEditorSchema,
 } from "./canvas-editor-state";
 import { CanvasQueryEditor } from "./canvas-query-editor";
-import type { CanvasReadHost } from "./canvas-read-host";
-import { CardEditorFrame } from "./card-editor-frame";
+import {
+  type CanvasReadHost,
+  privateScopedCanvasVisitProjectHost,
+} from "./canvas-read-host";
+import { CanvasTransformControls } from "./canvas-transform-controls";
+import { CardEditorFrame, FormSection } from "./card-editor-frame";
 import type { SourceCatalog } from "./source-catalog";
+import { useEditorHistory } from "./use-editor-history";
 
 export { changeCanvasPreset, makeCanvasQuery } from "./canvas-editor-model";
 export { CANVAS_PREVIEW_DELAY_MS } from "./canvas-editor-preview";
 
-export function CanvasEditorDialog({
+function PortableCanvasEditorDialog({
   open,
   onOpenChange,
   initialCard,
@@ -389,6 +400,258 @@ export function CanvasEditorDialog({
             onCancel={() => requestClose(false)}
             onApply={checks.submit}
             labels={dashboardCopy.editor}
+          />
+        }
+      />
+      <DiscardChangesDialog
+        open={confirmClose}
+        onOpenChange={setConfirmClose}
+        onDiscard={() => onOpenChange(false)}
+        copy={copy}
+      />
+    </>
+  );
+}
+
+type ScopedProjectEditorProps = {
+  readonly mode: "scoped-project";
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly initialCard: PrivateCanvasPreviewCard;
+  readonly size: CardSize;
+  readonly viewer: string;
+  readonly teamId: string;
+  readonly dashboardId: string;
+  readonly revision: number;
+  readonly catalog: SourceCatalog;
+  readonly locale: Locale;
+  readonly messages: AppMessages;
+  readonly selection: CanvasCardSelection;
+  readonly saving: boolean;
+  readonly onSubmit: (project: PrivateCanvasVisitProject) => void;
+};
+
+export function CanvasEditorDialog(
+  props:
+    | (Parameters<typeof PortableCanvasEditorDialog>[0] & {
+        readonly mode?: "portable";
+      })
+    | ScopedProjectEditorProps,
+) {
+  return props.mode === "scoped-project" ? (
+    <ScopedProjectEditor {...props} />
+  ) : (
+    <PortableCanvasEditorDialog {...props} />
+  );
+}
+
+/** A restricted configuration of the same editor frame, transformer controls,
+ * field mapping, history and preview. Source and visual family stay locked. */
+function ScopedProjectEditor({
+  open,
+  onOpenChange,
+  initialCard,
+  size,
+  viewer,
+  teamId,
+  dashboardId,
+  revision,
+  catalog,
+  locale,
+  messages,
+  selection,
+  saving,
+  onSubmit,
+}: ScopedProjectEditorProps) {
+  const copy: Copy = (key) => canvasCopy(locale, key);
+  const dashboard = messages.customDashboards;
+  const history = useEditorHistory(() => initialCard);
+  const card = history.value;
+  const visual = card.visualization;
+  const draft = useMemo(() => privateCanvasVisitProjectState(card), [card]);
+  const base = useMemo(
+    () => privateCanvasVisitProjectState(initialCard),
+    [initialCard],
+  );
+  const host = useMemo(
+    () =>
+      privateScopedCanvasVisitProjectHost(
+        viewer,
+        teamId,
+        dashboardId,
+        revision,
+        card.id,
+        draft?.project ?? null,
+      ),
+    [viewer, teamId, dashboardId, revision, card.id, draft],
+  );
+  const read = useCanvasCardData({
+    host,
+    card,
+    selection,
+    enabled: Boolean(open && draft),
+  });
+  const response =
+    draft && read.fetchStatus === "idle" && !read.isError
+      ? read.data
+      : undefined;
+  const datasets = useMemo(
+    () => relabelCanvasDatasets(card, response?.datasets ?? [], locale),
+    [card, response, locale],
+  );
+  const fields = useMemo(
+    () =>
+      [...inferCanvasCardSchema(card).values()].flatMap((entry) =>
+        entry.status === "known"
+          ? entry.columns.map((column) => ({ datasetId: entry.id, column }))
+          : [],
+      ),
+    [card],
+  );
+  const seriesLabels = useMemo(
+    () => canvasSeriesLabels(card, catalog.label, messages, datasets),
+    [card, catalog.label, messages, datasets],
+  );
+  const labelOf = (id: string) =>
+    id === base?.queryId
+      ? copy("scopedVisitMetricViews")
+      : dashboard.canvas.transforms.project;
+  const status = !draft
+    ? "unavailable"
+    : read.isError
+      ? "error"
+      : !response
+        ? "loading"
+        : response.status === "ok"
+          ? "ready"
+          : "unavailable";
+  const dirty = JSON.stringify(card) !== JSON.stringify(initialCard);
+  const changed =
+    JSON.stringify(draft?.project) !== JSON.stringify(base?.project);
+  const canApply = Boolean(
+    draft?.project && dirty && changed && response?.status === "ok" && !saving,
+  );
+  const submit = () => {
+    if (canApply && draft?.project) onSubmit(draft.project);
+  };
+  const [confirmClose, setConfirmClose] = useState(false);
+  const requestClose = (next: boolean) => {
+    if (next) return onOpenChange(true);
+    if (saving) return;
+    if (dirty) setConfirmClose(true);
+    else onOpenChange(false);
+  };
+  useEditorShortcuts(open && !saving, {
+    submit,
+    undo: history.undo,
+    redo: history.redo,
+  });
+
+  return (
+    <>
+      <CardEditorFrame
+        open={open}
+        onOpenChange={requestClose}
+        icon={RiBarChartBoxLine}
+        title={dashboard.editor.editTitle}
+        description={copy("scopedProjectSourceLocked")}
+        labels={{
+          configure: dashboard.editor.configure,
+          preview: dashboard.editor.preview,
+        }}
+        footerStart={
+          <EditorHistoryBar
+            canUndo={history.canUndo && !saving}
+            canRedo={history.canRedo && !saving}
+            onUndo={history.undo}
+            onRedo={history.redo}
+            status={null}
+            copy={copy}
+          />
+        }
+        configure={
+          <fieldset disabled={saving} className="grid gap-4">
+            <FormSection title={copy("pipeline")} section="pipeline">
+              <p className="text-sm text-muted-foreground">
+                {catalog.label(initialCard.queries[0]!.source)}
+              </p>
+              <CanvasTransformControls
+                scope="scoped-project"
+                card={card}
+                fields={fields}
+                locale={locale}
+                datasetLabel={labelOf}
+                onChange={(transforms) =>
+                  history.set({
+                    ...card,
+                    transforms,
+                    visualization:
+                      !transforms.length && base?.queryId
+                        ? {
+                            ...card.visualization,
+                            bindings: {
+                              value: [
+                                { datasetId: base.queryId, fieldId: "views" },
+                              ],
+                            },
+                          }
+                        : card.visualization,
+                  })
+                }
+              />
+            </FormSection>
+            {visual.mode === "preset" ? (
+              <FieldMapping
+                visual={visual}
+                fields={fields}
+                loaded={Boolean(response)}
+                datasetLabel={labelOf}
+                locale={locale}
+                copy={copy}
+                onChange={(visualization) =>
+                  history.set({ ...card, visualization })
+                }
+              />
+            ) : null}
+          </fieldset>
+        }
+        preview={
+          <EditorPreviewPane
+            state={{
+              read,
+              card,
+              status,
+              datasets,
+              reference: [],
+              requested: Boolean(draft),
+              pending: read.isFetching,
+              changed: false,
+              invalid: !draft,
+              note: draft ? copy("scopedVisitsCardNote") : undefined,
+            }}
+            size={size}
+            title={card.title || copy("scopedVisitMetricViews")}
+            locale={locale}
+            messages={messages}
+            seriesLabels={seriesLabels}
+            notes={null}
+            copy={copy}
+          />
+        }
+        notice={
+          !draft && card.transforms.length ? (
+            <p className="text-sm text-muted-foreground">
+              {copy("scopedProjectIncomplete")}
+            </p>
+          ) : null
+        }
+        footer={
+          <EditorActions
+            adding={false}
+            canApply={canApply}
+            onCancel={() => requestClose(false)}
+            onApply={submit}
+            labels={dashboard.editor}
           />
         }
       />

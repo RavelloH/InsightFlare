@@ -11,6 +11,8 @@ import {
   PRIVATE_CANVAS_CONVERSION_VIEW,
   PRIVATE_CANVAS_OBSERVED_PREVIEW_VIEW,
   PRIVATE_CANVAS_SOURCE_SAVE_VIEW,
+  PRIVATE_CANVAS_VISIT_PROJECT_PREVIEW_VIEW,
+  PRIVATE_CANVAS_VISIT_PROJECT_SAVE_VIEW,
 } from "@/lib/custom-dashboards/contract/canvas-http";
 import {
   DASHBOARD_CONFIG_VERSION,
@@ -19,6 +21,7 @@ import {
   type DataSource,
 } from "@/lib/custom-dashboards/contract/config";
 import {
+  applyPrivateCanvasVisitProject,
   buildPrivateCanvasVisitCard,
   CANVAS_CONFIG_LIMITS,
   DASHBOARD_CONFIG_VERSION_V2,
@@ -33,6 +36,7 @@ import {
   privateCanvasConversionCard,
   type PrivateCanvasPreviewCard,
   privateCanvasSourcePreviewQuery,
+  privateCanvasVisitProjectState,
   type PrivateScopedDashboardConfig,
   samePrivateCanvasSource,
   serializeDashboardConfigV2,
@@ -56,6 +60,8 @@ import {
   privateCanvasObservedSelectionBlocked,
   privateCanvasSourcePreviewRequestSchema,
   privateCanvasSourceSaveRequestSchema,
+  privateCanvasVisitProjectPreviewSchema,
+  privateCanvasVisitProjectSaveSchema,
   privateScopedCanvasPreviewRequestSchema,
   updateCanvasDashboardInputSchema,
 } from "@/lib/custom-dashboards/contract/resource-v2";
@@ -1202,7 +1208,8 @@ async function updatePrivateScopedCanvasConfig(
   configJson: string,
   tag:
     | "dashboards.private_scoped_source.update"
-    | "dashboards.private_visit_card.update",
+    | "dashboards.private_visit_card.update"
+    | "dashboards.private_visit_project.update",
 ) {
   const updated = await db(env).run(
     compileD1Mutation(
@@ -1312,6 +1319,115 @@ function privateScopedCanvasCardId(params: URLSearchParams): string | null {
     : null;
 }
 
+/** The caller reaches this only after the stored V3 owner, tenant, and
+ * original full source selection are authenticated. Input cannot swap a source. */
+async function editPrivateCanvasVisitProject(
+  request: Request,
+  env: Env,
+  session: EdgeSessionClaims,
+  row: DashboardRow,
+  teamId: string,
+  saved: PrivateScopedDashboardConfig,
+  cardId: string,
+) {
+  const cardIndex = saved.cards.findIndex((card) => card.id === cardId);
+  const before = saved.cards[cardIndex];
+  if (!before) return fail(request, 404, "dashboard_not_found");
+  const body = await readBody(request);
+  if (body instanceof Response) return body;
+  const preview =
+    request.method === "POST"
+      ? privateCanvasVisitProjectPreviewSchema.safeParse(body)
+      : null;
+  const parsed = preview ?? privateCanvasVisitProjectSaveSchema.safeParse(body);
+  if (!parsed.success) return fail(request, 400, "invalid_dashboard");
+  const { expectedRevision, project } = parsed.data;
+  if (expectedRevision !== row.revision)
+    return fail(request, 409, "dashboard_revision_conflict", {
+      currentRevision: row.revision,
+    });
+  const card = applyPrivateCanvasVisitProject(before, project);
+  if (!card) return fail(request, 422, "invalid_dashboard");
+  if (preview?.success) {
+    const input = canvasSelectionReadInput(
+      session,
+      teamId,
+      saved,
+      preview.data,
+    );
+    if (!input) return fail(request, 400, "invalid_dashboard");
+    return readSinglePrivateCanvasCard(
+      request,
+      env,
+      { ...input, card, allowScopedExplore: true },
+      privateCanvasNoStore,
+    );
+  }
+  if (
+    !project ||
+    JSON.stringify(project) ===
+      JSON.stringify(privateCanvasVisitProjectState(before)?.project)
+  )
+    return fail(request, 400, "invalid_dashboard");
+
+  // Preserve the unnormalized old document byte-for-value outside this
+  // card's transform and its single metric binding.
+  const raw: unknown = JSON.parse(row.configJson);
+  if (
+    !raw ||
+    typeof raw !== "object" ||
+    !("cards" in raw) ||
+    !Array.isArray(raw.cards)
+  )
+    return fail(request, 400, "invalid_dashboard");
+  const target: unknown = raw.cards[cardIndex];
+  if (
+    !target ||
+    typeof target !== "object" ||
+    !("id" in target) ||
+    target.id !== cardId ||
+    !("visualization" in target) ||
+    !target.visualization ||
+    typeof target.visualization !== "object"
+  )
+    return fail(request, 400, "invalid_dashboard");
+  raw.cards[cardIndex] = {
+    ...target,
+    transforms: card.transforms,
+    visualization: {
+      ...target.visualization,
+      bindings: card.visualization.bindings,
+    },
+  };
+  const configJson = JSON.stringify(raw);
+  const valid = normalizePrivateCanvasConfig(
+    configJson,
+    PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  );
+  if (!valid.ok)
+    return valid.reason === "too_large"
+      ? fail(request, 413, "dashboard_too_large")
+      : fail(request, 400, "invalid_dashboard");
+  if (
+    !(await updatePrivateScopedCanvasConfig(
+      env,
+      session,
+      row,
+      teamId,
+      expectedRevision,
+      configJson,
+      "dashboards.private_visit_project.update",
+    ))
+  )
+    return fail(request, 409, "dashboard_revision_conflict");
+  return jsonResponseFor(
+    request,
+    { revision: expectedRevision + 1 },
+    200,
+    privateCanvasNoStore,
+  );
+}
+
 /** Only the version-aware owner path can read, preview or replace a single
  * source. Never expose this format to V2 clients or persist preview input. */
 async function readPrivateScopedDashboard(
@@ -1343,12 +1459,18 @@ async function readPrivateScopedDashboard(
     request.method === "PATCH" && view === PRIVATE_CANVAS_SOURCE_SAVE_VIEW;
   const visitCardAdd =
     request.method === "PATCH" && view === PRIVATE_CANVAS_ADD_VISIT_CARD_VIEW;
+  const visitProject =
+    (request.method === "POST" &&
+      view === PRIVATE_CANVAS_VISIT_PROJECT_PREVIEW_VIEW) ||
+    (request.method === "PATCH" &&
+      view === PRIVATE_CANVAS_VISIT_PROJECT_SAVE_VIEW);
   if (
     (!read &&
       !sourcePreview &&
       !sourceSave &&
       !observedPreview &&
-      !visitCardAdd) ||
+      !visitCardAdd &&
+      !visitProject) ||
     params.getAll("configVersion").length !== 1 ||
     params.get("configVersion") !== version ||
     params.getAll("view").length > 1
@@ -1364,6 +1486,21 @@ async function readPrivateScopedDashboard(
     ]))
   )
     return fail(request, 404, "dashboard_not_found");
+
+  if (visitProject) {
+    const cardId = privateScopedCanvasCardId(params);
+    return cardId
+      ? editPrivateCanvasVisitProject(
+          request,
+          env,
+          session,
+          row,
+          teamId,
+          saved.config,
+          cardId,
+        )
+      : fail(request, 400, "invalid_dashboard");
+  }
 
   if (visitCardAdd) {
     if (params.has("cardId")) return fail(request, 400, "invalid_dashboard");
@@ -1671,8 +1808,15 @@ export async function handleDashboards(
   // A private authoring PATCH must not enter either the normal portable
   // update or a conversion branch, even with another selector appended.
   if (
-    request.method === "PATCH" &&
-    params.getAll("view").includes(PRIVATE_CANVAS_ADD_VISIT_CARD_VIEW)
+    (request.method === "PATCH" || request.method === "POST") &&
+    params
+      .getAll("view")
+      .some(
+        (view) =>
+          view === PRIVATE_CANVAS_ADD_VISIT_CARD_VIEW ||
+          view === PRIVATE_CANVAS_VISIT_PROJECT_PREVIEW_VIEW ||
+          view === PRIVATE_CANVAS_VISIT_PROJECT_SAVE_VIEW,
+      )
   )
     return fail(request, 422, "invalid_dashboard");
   if (params.getAll("view").includes(PRIVATE_CANVAS_CONVERSION_VIEW)) {

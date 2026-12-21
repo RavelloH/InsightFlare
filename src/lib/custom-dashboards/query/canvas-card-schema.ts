@@ -19,6 +19,8 @@ import {
   type DashboardCardV2,
   dashboardCardV2Schema,
   type DashboardQueryV2,
+  type PrivateCanvasPreviewCard,
+  type PrivateCanvasQuery,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { ResolvedVisualField } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
@@ -72,7 +74,7 @@ const STATIC_METADATA: DatasetMetadata = {
   provenance: "derived",
 };
 
-function queryColumns(query: DashboardQueryV2): {
+function queryColumns(query: PrivateCanvasQuery): {
   readonly kind: "table" | "funnel" | "cohort";
   readonly columns: DatasetColumn[];
   readonly grain?: string;
@@ -403,7 +405,7 @@ const errorOf = (
 
 /** Schemas of every query and transform output, in card order. */
 export function inferCanvasCardSchema(
-  card: Pick<DashboardCardV2, "queries" | "transforms">,
+  card: Pick<PrivateCanvasPreviewCard, "queries" | "transforms">,
 ): Map<string, CanvasDatasetSchema> {
   const schemas = new Map<string, CanvasDatasetSchema>();
   const tables = new Map<string, DatasetTable>();

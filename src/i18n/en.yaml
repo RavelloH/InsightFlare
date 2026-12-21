@@ -4315,6 +4315,8 @@ customDashboards:
       scopedVisitMetricViews: "Visits"
       saveScopedVisitors: "Save visitor-count card"
       scopedVisitorsCardNote: "Counts each visitor once per site in the selected dates, then adds the site counts. The same visitor counts at each site they visit. Dashboard filters and comparison do not apply."
+      scopedProjectSourceLocked: "Name a field from Visits on this card. The source, date behavior, chart type, and size stay the same."
+      scopedProjectIncomplete: "Choose the Views field, give the projected field a name and bind it to the card value."
       scopedVisitsTitle: "Card title (optional)"
       scopedVisitsHelp: "Choose at least two sites or the team. The team option includes only sites you can access. This card uses the dashboard date range, but not its filters or comparison."
       scopedVisitsCardNote: "Counts stored visits for the selected dates and accessible scope. Dashboard filters and comparison do not apply."

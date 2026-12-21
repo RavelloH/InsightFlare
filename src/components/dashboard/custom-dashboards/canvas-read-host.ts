@@ -2,13 +2,17 @@ import {
   type CanvasCardSelection,
   DashboardRequestError,
   previewPrivateCanvasCardSource,
+  previewPrivateCanvasVisitProject,
   readCanvasCard,
   readCanvasCardBatch,
   readPrivateScopedCanvasCardBatch,
 } from "@/lib/custom-dashboards/client/api";
 import { createCanvasCardBatcher } from "@/lib/custom-dashboards/client/canvas-card-batcher";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
-import type { DashboardConfigV2 } from "@/lib/custom-dashboards/contract/config-v2";
+import type {
+  DashboardConfigV2,
+  PrivateCanvasVisitProject,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 
@@ -91,6 +95,38 @@ export function privateScopedCanvasSourcePreviewHost(
             dashboardId,
             cardId,
             source,
+            selection,
+            signal,
+          ),
+  };
+}
+
+/** Only this one proven, revision-bound projection may enter the scoped
+ * editor cache. It never populates a saved-card cache or carries a V2 draft. */
+export function privateScopedCanvasVisitProjectHost(
+  viewer: string,
+  teamId: string,
+  dashboardId: string,
+  revision: number,
+  cardId: string,
+  project: PrivateCanvasVisitProject | null,
+): CanvasReadHost {
+  return {
+    privateScoped: true,
+    cacheScope: [
+      JSON.stringify(["private-scoped-visit-project", teamId, cardId, project]),
+      viewer,
+      dashboardId,
+      revision,
+    ],
+    read: (id, selection, { signal, draft }) =>
+      draft || id !== cardId
+        ? Promise.reject(new DashboardRequestError(422, "invalid_dashboard"))
+        : previewPrivateCanvasVisitProject(
+            dashboardId,
+            cardId,
+            revision,
+            project,
             selection,
             signal,
           ),

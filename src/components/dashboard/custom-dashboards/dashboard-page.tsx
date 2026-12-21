@@ -85,6 +85,7 @@ import {
   previewPrivateCanvasObservedActivity,
   privateScopedCanvasDashboardDetailQueryOptions,
   savePrivateCanvasCardSource,
+  savePrivateCanvasVisitProject,
   updateCanvasDashboard,
 } from "@/lib/custom-dashboards/client/api";
 import {
@@ -105,6 +106,8 @@ import {
   privateCanvasConversionCard,
   type PrivateCanvasPreviewCard,
   privateCanvasSourcePreviewQuery,
+  type PrivateCanvasVisitProject,
+  privateCanvasVisitProjectState,
   samePrivateCanvasSource,
   withPrivateCanvasPreviewSource,
 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -2315,6 +2318,54 @@ function PrivateScopedCanvasBody({
       if (terminal === "authority") void refreshSavedSource();
     },
   });
+  const [projectCardId, setProjectCardId] = useState<string | null>(null);
+  const targetProjectCard = projectCardId
+    ? cards.get(projectCardId)
+    : undefined;
+  const targetProjectSize = dashboard.config.layout.items.find(
+    (item) => item.cardId === projectCardId,
+  )?.size;
+  const saveProject = useMutation({
+    retry: false,
+    mutationFn: ({
+      cardId,
+      project,
+    }: {
+      cardId: string;
+      project: PrivateCanvasVisitProject;
+    }) =>
+      savePrivateCanvasVisitProject(
+        dashboard.id,
+        cardId,
+        dashboard.revision,
+        project,
+      ),
+    onSuccess: async () => {
+      setProjectCardId(null);
+      await refreshSavedSource();
+      toast.success(messages.customDashboards.toasts.saved);
+    },
+    onError: (error) => {
+      const terminal = terminalPrivateVisitDraftError(error);
+      if (!terminal) return errorToast(messages, error);
+      setProjectCardId(null);
+      const copy = messages.customDashboards;
+      toast.error(
+        terminal === "authority"
+          ? copy.notFound
+          : terminal === "source"
+            ? copy.toasts.outOfScope
+            : copy.toasts.conflict,
+        {
+          action: {
+            label: copy.toasts.reload,
+            onClick: () => void refreshSavedSource(),
+          },
+        },
+      );
+      if (terminal === "authority") void refreshSavedSource();
+    },
+  });
   const previewCard = preview ? cards.get(preview.card.id) : undefined;
   const savedSource = previewCard
     ? privateCanvasSourcePreviewQuery(previewCard)?.source
@@ -2369,7 +2420,11 @@ function PrivateScopedCanvasBody({
           onOpenChange={(open) => onVisitDraftChange({ ...activeDraft, open })}
         >
           <fieldset
-            disabled={addVisit.isPending || saveSource.isPending}
+            disabled={
+              addVisit.isPending ||
+              saveSource.isPending ||
+              saveProject.isPending
+            }
             className="grid max-w-md gap-3"
           >
             <p className="text-sm text-muted-foreground">
@@ -2418,7 +2473,11 @@ function PrivateScopedCanvasBody({
               locale={locale}
               messages={messages}
               conversion
-              previewDisabled={addVisit.isPending || saveSource.isPending}
+              previewDisabled={
+                addVisit.isPending ||
+                saveSource.isPending ||
+                saveProject.isPending
+              }
               actionLabel={canvasCopy(
                 locale,
                 activeDraft.metric === "visitors"
@@ -2515,7 +2574,11 @@ function PrivateScopedCanvasBody({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={saveSource.isPending || addVisit.isPending}
+                  disabled={
+                    saveSource.isPending ||
+                    addVisit.isPending ||
+                    saveProject.isPending
+                  }
                   onClick={() => saveSource.mutate(preview)}
                 >
                   {saveSource.isPending ? <Spinner /> : null}
@@ -2551,8 +2614,34 @@ function PrivateScopedCanvasBody({
               preview?.card.id === placement.cardId ? preview : null;
             const card = activePreview?.card ?? cards.get(placement.cardId);
             if (!card) return null;
+            const canEditProject =
+              !activePreview &&
+              !catalog.loading &&
+              !catalog.unavailable &&
+              Boolean(privateCanvasVisitProjectState(card));
             return (
-              <CardChromeProvider value={{ icon: canvasHeaderIcon(card) }}>
+              <CardChromeProvider
+                value={{
+                  icon: canvasHeaderIcon(card),
+                  actions: canEditProject ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={editorCopy.editTitle}
+                      data-edit-scoped-visit-project={card.id}
+                      disabled={
+                        addVisit.isPending ||
+                        saveSource.isPending ||
+                        saveProject.isPending
+                      }
+                      onClick={() => setProjectCardId(card.id)}
+                    >
+                      <RiEditLine />
+                    </Button>
+                  ) : undefined,
+                }}
+              >
                 <CanvasCard
                   card={card}
                   size={placement.size}
@@ -2568,6 +2657,38 @@ function PrivateScopedCanvasBody({
           }}
         />
       </DashboardReadTransportProvider>
+      {targetProjectCard &&
+      targetProjectSize &&
+      rangeApplied &&
+      queryReady &&
+      !catalog.loading &&
+      !catalog.unavailable &&
+      privateCanvasVisitProjectState(targetProjectCard) ? (
+        <Suspense fallback={null}>
+          <CanvasEditorDialog
+            key={targetProjectCard.id}
+            mode="scoped-project"
+            open
+            onOpenChange={(open) => {
+              if (!open) setProjectCardId(null);
+            }}
+            initialCard={targetProjectCard}
+            size={targetProjectSize}
+            viewer={userId}
+            teamId={team.id}
+            dashboardId={dashboard.id}
+            revision={dashboard.revision}
+            catalog={catalog}
+            locale={locale}
+            messages={messages}
+            selection={selection}
+            saving={saveProject.isPending}
+            onSubmit={(project) =>
+              saveProject.mutate({ cardId: targetProjectCard.id, project })
+            }
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

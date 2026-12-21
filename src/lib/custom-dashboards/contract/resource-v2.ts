@@ -20,6 +20,7 @@ import {
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
   privateCanvasAuthoredVisitMetrics,
   privateCanvasPreviewCardSchema,
+  privateCanvasVisitProjectSchema,
   privateScopedDashboardConfigSchema,
 } from "./config-v2";
 import {
@@ -243,6 +244,16 @@ export const privateCanvasAddVisitCardRequestSchema = z.strictObject({
 export const privateCanvasAddVisitCardResponseSchema = z.object({
   cardId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
   revision: privateCanvasSourceSaveResponseSchema.shape.revision,
+});
+
+export const privateCanvasVisitProjectSaveSchema = z.strictObject({
+  expectedRevision: privateCanvasSourceSaveRequestSchema.shape.expectedRevision,
+  project: privateCanvasVisitProjectSchema,
+});
+export const privateCanvasVisitProjectPreviewSchema = z.strictObject({
+  ...canvasSelection,
+  ...privateCanvasVisitProjectSaveSchema.shape,
+  project: privateCanvasVisitProjectSchema.nullable(),
 });
 
 export function parseCanvasCardSelection(search: URLSearchParams) {

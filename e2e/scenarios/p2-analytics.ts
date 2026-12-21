@@ -350,6 +350,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await privateCanvasScenario({ baseURL, browser, page }, "author-visits");
   });
 
+  test("DAG A6 private owner edits and saves a named Views Project", async ({
+    baseURL,
+    browser,
+    page,
+  }) => {
+    await privateCanvasScenario({ baseURL, browser, page }, "author-project");
+  });
+
   test("DAG A6 private owner saves the per-site Visitors sum", async ({
     baseURL,
     browser,
@@ -2260,15 +2268,20 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       | "fixed-views"
       | "author-visits"
       | "author-focus"
-      | "author-visitors",
+      | "author-visitors"
+      | "author-project",
   ) {
     test.setTimeout(180_000);
     const paired = scenario === "paired";
     const fixedViews = scenario === "fixed-views";
     const authorFocus = scenario === "author-focus";
     const authorVisitors = scenario === "author-visitors";
+    const authorProject = scenario === "author-project";
     const authorVisits =
-      scenario === "author-visits" || authorFocus || authorVisitors;
+      scenario === "author-visits" ||
+      authorFocus ||
+      authorVisitors ||
+      authorProject;
     const convert =
       scenario !== "existing" && !paired && !fixedViews && !authorVisits;
     const visitors = scenario === "visitors";
@@ -2280,7 +2293,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         ? "a6-author-focus"
         : authorVisitors
           ? "a6-author-visitors"
-          : "a6-author-visits"
+          : authorProject
+            ? "a6-author-project"
+            : "a6-author-visits"
       : fixedViews
         ? "a1-fixed-views"
         : hourlyBars
@@ -2301,7 +2316,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         ? "34567890-1234-4234-8234-123456789ab1"
         : authorVisitors
           ? "34567890-1234-4234-8234-123456789ab2"
-          : "34567890-1234-4234-8234-123456789ab0"
+          : authorProject
+            ? "34567890-1234-4234-8234-123456789ab3"
+            : "34567890-1234-4234-8234-123456789ab0"
       : fixedViews
         ? "34567890-1234-4234-8234-123456789ab4"
         : hourlyBars
@@ -2320,7 +2337,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const dashboardName = authorVisits
       ? authorVisitors
         ? "A6 scoped Visitors creation"
-        : "A6 scoped Visits creation"
+        : authorProject
+          ? "A6 scoped Project edit"
+          : "A6 scoped Visits creation"
       : fixedViews
         ? "A1 saved fixed Views"
         : hourlyBars
@@ -3084,6 +3103,216 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           },
         });
         const original = beforeDashboard.config;
+        if (authorProject) {
+          const title = "Scoped original Visits";
+          const named = "Reviewed visits";
+          const setup = await apiRequest<{ cardId: string }>(
+            page,
+            "PATCH",
+            detailPath + "?configVersion=3&view=add-visit-card",
+            {
+              expectedRevision: 1,
+              title,
+              source: { type: "sites", siteIds: [a.id, b.id].sort() },
+            },
+          );
+          expect(setup.status).toBe(200);
+          const id = setup.payload.cardId;
+          if (!id) throw new Error("Expected the authored test card");
+          const baseline = (await readSaved()).payload.dashboard;
+          if (!baseline)
+            throw new Error("Expected the stored baseline before editing");
+          expect(baseline.revision).toBe(2);
+          expect(baseline.config.cards.slice(0, -1)).toEqual(original.cards);
+          await page.reload({ waitUntil: "domcontentloaded" });
+          const edit = canvas.locator(
+            '[data-edit-scoped-visit-project="' + id + '"]',
+          );
+          await expect(edit).toBeEnabled();
+          const projectResponse = (method: string, view: string) =>
+            page.waitForResponse((response) => {
+              const url = new URL(response.url());
+              return (
+                url.pathname === detailPath &&
+                url.searchParams.get("configVersion") === "3" &&
+                url.searchParams.get("cardId") === id &&
+                url.searchParams.get("view") === view &&
+                response.request().method() === method
+              );
+            });
+          const initial = projectResponse("POST", "visit-project-preview");
+          await edit.click();
+          const dialog = page.getByRole("dialog", {
+            name: "Edit card",
+            exact: true,
+          });
+          const previewMetric = dialog.locator(
+            "[data-card-editor-preview] [data-canvas-scalar-display]",
+          );
+          expect((await initial).status()).toBe(200);
+          await expect(previewMetric).toHaveText("5");
+          await expect(
+            dialog.getByText(
+              /source, date behavior, chart type, and size stay the same/i,
+            ),
+          ).toBeVisible();
+
+          await dialog
+            .getByRole("button", { name: "Add calculation", exact: true })
+            .click();
+          const transformField = dialog.getByRole("combobox", {
+            name: "Field 1",
+            exact: true,
+          });
+          await transformField.click();
+          await page
+            .getByRole("option", { name: "Views", exact: true })
+            .click();
+          await dialog
+            .getByRole("textbox", { name: "Display name", exact: true })
+            .fill(named);
+          await dialog
+            .getByRole("button", { name: "Add", exact: true })
+            .click();
+          const done = dialog.getByRole("button", {
+            name: "Done",
+            exact: true,
+          });
+          await expect(done).toBeDisabled();
+          const output = dialog.getByRole("combobox", {
+            name: "Value",
+            exact: true,
+          });
+          await output.click();
+          const projected = projectResponse("POST", "visit-project-preview");
+          await page
+            .getByRole("option", {
+              name: new RegExp(named + "$"),
+              exact: false,
+            })
+            .click();
+          const real = await projected;
+          expect(real.status()).toBe(200);
+          const savedProject = (
+            real.request().postDataJSON() as {
+              project: { id: string; as: string; label: string };
+            }
+          ).project;
+          expect(savedProject).toEqual({
+            id: expect.stringMatching(/^[A-Za-z0-9_-]+$/),
+            as: "projected-views",
+            label: named,
+          });
+          const previewPayload = await real.json();
+          expect(previewPayload.data).toMatchObject({
+            status: "ok",
+            queriesExecuted: 1,
+            referenceDatasets: [],
+            datasets: expect.arrayContaining([
+              expect.objectContaining({
+                id: savedProject.id,
+                columns: [
+                  expect.objectContaining({
+                    id: savedProject.as,
+                    label: named,
+                  }),
+                ],
+                rows: [
+                  {
+                    key: [],
+                    values: { [savedProject.as]: { kind: "value", value: 5 } },
+                  },
+                ],
+              }),
+            ]),
+          });
+          await expect(previewMetric).toHaveText("5");
+          await expect(done).toBeEnabled();
+          await dialog
+            .getByRole("button", { name: "Undo", exact: true })
+            .click();
+          await expect(done).toBeDisabled();
+          await expect(previewMetric).toHaveCount(0);
+          await dialog
+            .getByRole("button", { name: "Undo", exact: true })
+            .click();
+          await expect(previewMetric).toHaveText("5");
+          await dialog
+            .getByRole("button", { name: "Redo", exact: true })
+            .click();
+          await expect(done).toBeDisabled();
+          await dialog
+            .getByRole("button", { name: "Redo", exact: true })
+            .click();
+          await expect(done).toBeEnabled();
+          await expect(previewMetric).toHaveText("5");
+          expect((await readSaved()).payload.dashboard).toEqual(baseline);
+          expect(
+            scopedRequests.filter(
+              ({ method, view }) =>
+                method === "PATCH" && view === "visit-project",
+            ),
+          ).toEqual([]);
+
+          const writing = projectResponse("PATCH", "visit-project");
+          await done.click();
+          const written = await writing;
+          expect(written.status()).toBe(200);
+          expect(await written.json()).toMatchObject({ revision: 3 });
+          expect(written.request().postDataJSON()).toEqual({
+            expectedRevision: 2,
+            project: savedProject,
+          });
+          await expect(dialog).toBeHidden();
+          const saved = (await readSaved()).payload.dashboard;
+          if (!saved) throw new Error("Expected the revised dashboard");
+          expect(saved.revision).toBe(3);
+          expect(saved.config).toEqual({
+            ...baseline.config,
+            cards: [
+              ...baseline.config.cards.slice(0, -1),
+              {
+                ...(baseline.config.cards.at(-1) as Record<string, unknown>),
+                transforms: [
+                  {
+                    id: savedProject.id,
+                    kind: "project",
+                    inputs: ["visit-views"],
+                    params: {
+                      fields: [
+                        { fieldId: "views", as: savedProject.as, label: named },
+                      ],
+                    },
+                  },
+                ],
+                visualization: {
+                  ...(baseline.config.cards.at(-1) as { visualization: object })
+                    .visualization,
+                  bindings: {
+                    value: [
+                      { datasetId: savedProject.id, fieldId: savedProject.as },
+                    ],
+                  },
+                },
+              },
+            ],
+          });
+          await page.reload({ waitUntil: "domcontentloaded" });
+          const actual = canvas.locator("[data-canvas-preset=metric]").filter({
+            has: page.getByRole("heading", { name: title, exact: true }),
+          });
+          await expect(
+            actual.locator("[data-canvas-scalar-display]"),
+          ).toHaveText("5");
+          await expect(
+            actual.getByRole("button", {
+              name: /Counts stored visits .* Dashboard filters and comparison do not apply/,
+            }),
+          ).toBeVisible();
+          await expect(edit).toBeEnabled();
+          expect((await readSaved()).payload.dashboard).toEqual(saved);
+          return;
+        }
         const add = canvas.getByRole("button", {
           name: "Add a Visits card",
           exact: true,

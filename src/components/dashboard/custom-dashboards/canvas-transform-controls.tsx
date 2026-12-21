@@ -6,7 +6,10 @@ import {
   type CanvasTransform,
   canvasTransformSchema,
 } from "@/lib/analytics/canvas-transforms-schema";
-import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
+import type {
+  DashboardCardV2,
+  PrivateCanvasPreviewCard,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -28,25 +31,30 @@ import {
 } from "./canvas-transform-parts";
 import type { SourceCatalog } from "./source-catalog";
 
-export function CanvasTransformControls({
-  card,
-  fields,
-  locale,
-  datasetLabel = (id) => id,
-  catalog,
-  onChange,
-  onCardChange,
-}: {
-  readonly card: DashboardCardV2;
+type TransformControlsProps = {
   readonly fields: readonly BindableField[];
   readonly locale: Locale;
   /** Names a query or step the way the form does, instead of by its ID. */
   readonly datasetLabel?: (id: string) => string;
-  /** Needed to edit formulas carried over from classic cards. */
-  readonly catalog?: SourceCatalog;
   readonly onChange: (transforms: CanvasTransform[]) => void;
-  readonly onCardChange?: (card: DashboardCardV2) => void;
-}) {
+} & (
+  | {
+      readonly scope?: "portable";
+      readonly card: DashboardCardV2;
+      /** Needed to edit formulas carried over from classic cards. */
+      readonly catalog?: SourceCatalog;
+      readonly onCardChange?: (card: DashboardCardV2) => void;
+    }
+  | {
+      readonly scope: "scoped-project";
+      readonly card: PrivateCanvasPreviewCard;
+    }
+);
+
+export function CanvasTransformControls(props: TransformControlsProps) {
+  const { card, fields, locale, datasetLabel = (id) => id, onChange } = props;
+  const portable = props.scope !== "scoped-project" ? props : null;
+  const kinds: readonly Kind[] = portable ? KINDS : ["project"];
   const messages: AppMessages = getRuntimeMessages(locale);
   const all = messages.customDashboards.canvas.transforms;
   const copy: Copy = (key) => all[key];
@@ -67,7 +75,7 @@ export function CanvasTransformControls({
     setEditing(index);
     set(
       step ??
-        initial("formula", newEditorId("calc"), [
+        initial(portable ? "formula" : "project", newEditorId("calc"), [
           card.transforms.at(-1)?.id ?? card.queries[0]?.id ?? "",
         ]),
     );
@@ -92,16 +100,44 @@ export function CanvasTransformControls({
       setIssues([{ where: copy("input"), what: copy("inputMissing") }]);
       return;
     }
+    let applied = parsed.data;
+    if (!portable) {
+      if (applied.kind !== "project" || applied.params.fields.length !== 1)
+        return;
+      const [field] = applied.params.fields;
+      if (field?.fieldId !== "views" || !field.label?.trim()) {
+        setIssues([
+          {
+            where: copy("displayName"),
+            what: messages.customDashboards.canvas.editor
+              .scopedProjectIncomplete,
+          },
+        ]);
+        return;
+      }
+      applied = {
+        ...applied,
+        params: {
+          fields: [
+            {
+              ...field,
+              as: field.as ?? "projected-views",
+              label: field.label.trim(),
+            },
+          ],
+        },
+      };
+    }
     onChange(
       editing === undefined
-        ? [...card.transforms, parsed.data]
-        : patch(card.transforms, editing, parsed.data),
+        ? [...card.transforms, applied]
+        : patch(card.transforms, editing, applied),
     );
     setIssues([]);
     set(undefined);
   };
   const changeKind = (value: string) => {
-    const kind = KINDS.find((item) => item === value);
+    const kind = kinds.find((item) => item === value);
     if (!draft || !kind) return;
     setIssues([]);
     set(initial(kind, draft.id, draft.inputs));
@@ -157,13 +193,13 @@ export function CanvasTransformControls({
                   <RiDeleteBinLine />
                 </Button>
               </div>
-              {catalog && onCardChange ? (
+              {portable?.catalog && portable.onCardChange ? (
                 <CanvasLegacyFormulaControl
-                  card={card}
+                  card={portable.card}
                   transform={t}
-                  catalog={catalog}
+                  catalog={portable.catalog}
                   messages={messages}
-                  onChange={onCardChange}
+                  onChange={portable.onCardChange}
                 />
               ) : (
                 <p className="text-xs text-muted-foreground">
@@ -221,7 +257,7 @@ export function CanvasTransformControls({
               <Pick
                 label={copy("type")}
                 value={draft.kind}
-                options={KINDS.map((kind) => ({
+                options={kinds.map((kind) => ({
                   value: kind,
                   label: copy(kind),
                 }))}
@@ -291,6 +327,7 @@ export function CanvasTransformControls({
                 copy={copy}
                 options={all.options}
                 datasetLabel={datasetLabel}
+                singleProjectField={!portable}
               />
             </Reveal>
             <Reveal
@@ -323,7 +360,10 @@ export function CanvasTransformControls({
               type="button"
               size="sm"
               variant="outline"
-              disabled={card.transforms.length >= 16 || !card.queries.length}
+              disabled={
+                card.transforms.length >= (portable ? 16 : 1) ||
+                !card.queries.length
+              }
               onClick={() => begin()}
             >
               <RiAddLine data-icon="inline-start" />

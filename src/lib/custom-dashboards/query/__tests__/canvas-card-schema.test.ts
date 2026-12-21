@@ -3,6 +3,13 @@ import { describe, expect, it } from "vitest";
 
 import { showcaseCardCases } from "@/components/dashboard/custom-dashboards/__tests__/canvas-showcase-cases";
 import type { DatasetColumn } from "@/lib/analytics/dataset";
+import {
+  applyPrivateCanvasVisitProject,
+  buildPrivateCanvasVisitCard,
+  privateCanvasIndependentVisitMetric,
+  privateCanvasPreviewCardSchema,
+  privateCanvasVisitProjectState,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import { inferCanvasCardSchema } from "@/lib/custom-dashboards/query/canvas-card-schema";
 import { readDemoCanvasCardData } from "@/lib/demo/runtime/canvas-card-data";
 
@@ -19,6 +26,71 @@ const shape = (column: DatasetColumn) => ({
 });
 
 describe("static card schema", () => {
+  it("infers a transparent named scoped Views Project without widening the Visitors shape", () => {
+    const source = { type: "sites", siteIds: ["a", "b"] } as const;
+    const card = buildPrivateCanvasVisitCard("card", "", {
+      ...source,
+      siteIds: [...source.siteIds],
+    });
+    const visitors = buildPrivateCanvasVisitCard(
+      "visitor",
+      "",
+      { ...source, siteIds: [...source.siteIds] },
+      "visitors",
+    );
+    if (!card || !visitors) throw new Error("Expected authored base cards");
+    const spec = {
+      id: "projection",
+      as: "projected-views",
+      label: "Reviewed visits",
+    };
+    const projected = applyPrivateCanvasVisitProject(card, spec);
+    if (!projected) throw new Error("Expected the closed authoring projection");
+    const plan = inferCanvasCardSchema(projected);
+    expect(plan.get(spec.id)).toMatchObject({
+      status: "known",
+      kind: "table",
+      columns: [
+        { id: spec.as, label: spec.label, type: "integer", role: "measure" },
+      ],
+    });
+    expect(privateCanvasIndependentVisitMetric(projected)).toBe("views");
+    expect(privateCanvasVisitProjectState(projected)).toEqual({
+      queryId: "visit-views",
+      project: spec,
+    });
+    expect(applyPrivateCanvasVisitProject(projected, null)).toEqual(card);
+    expect(applyPrivateCanvasVisitProject(visitors, spec)).toBe(null);
+    expect(privateCanvasIndependentVisitMetric(visitors)).toBe("visitors");
+    expect(
+      privateCanvasPreviewCardSchema.safeParse({
+        ...visitors,
+        transforms: [
+          {
+            id: spec.id,
+            kind: "project",
+            inputs: ["visit-visitors"],
+            params: {
+              fields: [
+                {
+                  fieldId: "visitors",
+                  as: "projected-visitors",
+                  label: "Named visitors",
+                },
+              ],
+            },
+          },
+        ],
+        visualization: {
+          ...visitors.visualization,
+          bindings: {
+            value: [{ datasetId: spec.id, fieldId: "projected-visitors" }],
+          },
+        },
+      }).success,
+    ).toBe(false);
+  });
+
   it("matches the columns every showcase card actually reads", async () => {
     const mismatches: Record<string, unknown> = {};
     let compared = 0;

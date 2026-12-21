@@ -13,6 +13,8 @@ import {
   PRIVATE_CANVAS_CONVERSION_VIEW,
   PRIVATE_CANVAS_OBSERVED_PREVIEW_VIEW,
   PRIVATE_CANVAS_SOURCE_SAVE_VIEW,
+  PRIVATE_CANVAS_VISIT_PROJECT_PREVIEW_VIEW,
+  PRIVATE_CANVAS_VISIT_PROJECT_SAVE_VIEW,
 } from "@/lib/custom-dashboards/contract/canvas-http";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type { DashboardConfigV2 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -20,6 +22,7 @@ import {
   isDashboardConfigV2,
   migrateDashboardConfigV1,
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  type PrivateCanvasVisitProject,
   samePrivateCanvasSource,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type {
@@ -499,6 +502,57 @@ export async function addPrivateCanvasVisitCard(
   );
   const parsed = privateCanvasAddVisitCardResponseSchema.safeParse(response);
   if (!parsed.success || parsed.data.revision !== input.expectedRevision + 1)
+    throw new DashboardRequestError(502, "request_failed");
+  return parsed.data;
+}
+
+export async function previewPrivateCanvasVisitProject(
+  dashboardId: string,
+  cardId: string,
+  expectedRevision: number,
+  project: PrivateCanvasVisitProject | null,
+  selection: CanvasCardSelection,
+  signal?: AbortSignal,
+): Promise<CanvasCardRead> {
+  const { path, params } = canvasSavedCardRequest(
+    dashboardId,
+    cardId,
+    {},
+    privateScopedVersion,
+  );
+  params.view = PRIVATE_CANVAS_VISIT_PROJECT_PREVIEW_VIEW;
+  const response = await request<{ data?: CanvasCardRead } | null>(
+    `${path}?${new URLSearchParams(params)}`,
+    {
+      method: "POST",
+      signal,
+      body: JSON.stringify({ ...selection, expectedRevision, project }),
+    },
+  );
+  if (response?.data?.cardId !== cardId)
+    throw new DashboardRequestError(502, "request_failed");
+  return response.data;
+}
+
+export async function savePrivateCanvasVisitProject(
+  dashboardId: string,
+  cardId: string,
+  expectedRevision: number,
+  project: PrivateCanvasVisitProject,
+): Promise<{ revision: number }> {
+  const { path, params } = canvasSavedCardRequest(
+    dashboardId,
+    cardId,
+    {},
+    privateScopedVersion,
+  );
+  params.view = PRIVATE_CANVAS_VISIT_PROJECT_SAVE_VIEW;
+  const response = await request<unknown>(
+    `${path}?${new URLSearchParams(params)}`,
+    { method: "PATCH", body: JSON.stringify({ expectedRevision, project }) },
+  );
+  const parsed = privateCanvasSourceSaveResponseSchema.safeParse(response);
+  if (!parsed.success || parsed.data.revision !== expectedRevision + 1)
     throw new DashboardRequestError(502, "request_failed");
   return parsed.data;
 }

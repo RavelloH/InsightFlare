@@ -8,6 +8,7 @@ import {
   type DashboardCardV2,
   dashboardCardV2Schema,
   type DashboardConfigV2,
+  type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type {
   CardSize,
@@ -168,7 +169,9 @@ export function EditorPreviewPane({
   notes,
   copy,
 }: {
-  readonly state: CanvasEditorPreviewState;
+  readonly state: Omit<CanvasEditorPreviewState, "card"> & {
+    readonly card: PrivateCanvasPreviewCard;
+  };
   readonly size: CardSize;
   readonly title: string;
   readonly locale: Locale;

@@ -555,13 +555,10 @@ export function buildPrivateCanvasVisitCard(
   return parsed.success ? parsed.data : null;
 }
 
-/** Display the fixed source rules based on the saved graph, not a new tag or
- * a client flag. Source-only edits can still change its authorized scope. */
-export function privateCanvasIndependentVisitMetric(
-  card: PrivateCanvasPreviewCard,
-): PrivateCanvasAuthoredVisitMetric | null {
+function privateCanvasIndependentVisitBasis(card: PrivateCanvasPreviewCard) {
   const [query] = card.queries;
   if (
+    card.queries.length !== 1 ||
     query?.kind !== "explore" ||
     query.definition.source !== "visit" ||
     query.context.filterMode !== "independent" ||
@@ -581,9 +578,117 @@ export function privateCanvasIndependentVisitMetric(
     !dimensions.length &&
     !interval &&
     !sort &&
-    !statistics?.length &&
-    hasDirectScalarBinding(card, query.id, measure.id)
-    ? measure.metric
+    !statistics?.length
+    ? { query, field: measure.id, metric: measure.metric }
+    : null;
+}
+
+/** This edit may name the existing Views field, not define another query,
+ * combine rows, change facts, or mutate an identity-counting card. */
+export const privateCanvasVisitProjectSchema = z.strictObject({
+  id,
+  as: id,
+  label: z.string().trim().min(1).max(80),
+});
+export type PrivateCanvasVisitProject = z.output<
+  typeof privateCanvasVisitProjectSchema
+>;
+
+export function privateCanvasVisitProjectState(card: PrivateCanvasPreviewCard) {
+  const basis = privateCanvasIndependentVisitBasis(card);
+  const visual = card.visualization;
+  if (
+    basis?.metric !== "views" ||
+    basis.query.source.type === "site" ||
+    basis.query.context.operandFilterDsl ||
+    visual.mode !== "preset" ||
+    visual.presetId !== "metric" ||
+    visual.overrides.length ||
+    Object.keys(visual.bindings).length !== 1 ||
+    visual.bindings.value?.length !== 1
+  )
+    return null;
+  const [binding] = visual.bindings.value;
+  const [step] = card.transforms;
+  if (!step && hasDirectScalarBinding(card, basis.query.id, basis.field))
+    return { queryId: basis.query.id, project: null };
+  if (
+    !step ||
+    card.transforms.length !== 1 ||
+    step.kind !== "project" ||
+    step.inputs.length !== 1 ||
+    step.inputs[0] !== basis.query.id ||
+    step.params.fields.length !== 1 ||
+    binding?.datasetId !== step.id
+  )
+    return null;
+  const [field] = step.params.fields;
+  if (
+    field?.fieldId !== "views" ||
+    !field.as ||
+    field.as === field.fieldId ||
+    binding.fieldId !== field.as ||
+    field.label !== field.label?.trim()
+  )
+    return null;
+  const result = privateCanvasVisitProjectSchema.safeParse({
+    id: step.id,
+    as: field.as,
+    label: field.label,
+  });
+  return result.success
+    ? { queryId: basis.query.id, project: result.data }
+    : null;
+}
+
+export function applyPrivateCanvasVisitProject(
+  saved: PrivateCanvasPreviewCard,
+  project: PrivateCanvasVisitProject | null,
+): PrivateCanvasPreviewCard | null {
+  const state = privateCanvasVisitProjectState(saved);
+  if (!state || (project && project.id === state.queryId)) return null;
+  const parsed = privateCanvasPreviewCardSchema.safeParse({
+    ...saved,
+    transforms: project
+      ? [
+          {
+            id: project.id,
+            kind: "project",
+            inputs: [state.queryId],
+            params: {
+              fields: [
+                { fieldId: "views", as: project.as, label: project.label },
+              ],
+            },
+          },
+        ]
+      : [],
+    visualization: {
+      ...saved.visualization,
+      bindings: {
+        value: [
+          project
+            ? { datasetId: project.id, fieldId: project.as }
+            : { datasetId: state.queryId, fieldId: "views" },
+        ],
+      },
+    },
+  });
+  return parsed.success && privateCanvasVisitProjectState(parsed.data)
+    ? parsed.data
+    : null;
+}
+
+/** Preserve the truthful scope note for an exactly transparent Views
+ * projection. Identity metrics still require their original direct binding. */
+export function privateCanvasIndependentVisitMetric(
+  card: PrivateCanvasPreviewCard,
+): PrivateCanvasAuthoredVisitMetric | null {
+  const basis = privateCanvasIndependentVisitBasis(card);
+  if (!basis) return null;
+  return hasDirectScalarBinding(card, basis.query.id, basis.field) ||
+    (basis.metric === "views" && privateCanvasVisitProjectState(card))
+    ? basis.metric
     : null;
 }
 

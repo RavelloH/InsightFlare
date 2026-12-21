@@ -38,6 +38,9 @@ export function canvasDashboardNavigationHref(
 
 export const PRIVATE_CANVAS_SOURCE_SAVE_VIEW = "source";
 export const PRIVATE_CANVAS_ADD_VISIT_CARD_VIEW = "add-visit-card";
+export const PRIVATE_CANVAS_VISIT_PROJECT_PREVIEW_VIEW =
+  "visit-project-preview";
+export const PRIVATE_CANVAS_VISIT_PROJECT_SAVE_VIEW = "visit-project";
 export const PRIVATE_CANVAS_CONVERSION_VIEW = "convert-source";
 
 export const CANVAS_CARD_BATCH_LIMIT = 12;

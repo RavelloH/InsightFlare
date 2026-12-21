@@ -2908,6 +2908,218 @@ describe("dashboard resource API", () => {
     expect(factSql()).toHaveLength(0);
   });
 
+  it("previews and CAS-saves only one named scalar Views Project through the private owner route", async () => {
+    const { database, env } = fixture();
+    const id = "12345678-1234-4123-8123-123456789aef";
+    insertReadOnlyScopedDashboard(database, id, "member", "team-a", {
+      type: "team",
+      teamId: "team-a",
+    });
+    const grant = database.prepare(
+      "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='member'",
+    );
+    grant.run('["site-a1","site-a2"]');
+    database.exec("INSERT INTO site_identities(site_id) SELECT id FROM sites");
+    const source = { type: "sites", siteIds: ["site-a1", "site-a2"] };
+    const add = (metric: "views" | "visitors", expectedRevision: number) =>
+      call(env, "member", "PATCH", {
+        id,
+        query: "?configVersion=3&view=add-visit-card",
+        body: { metric, expectedRevision, source, title: metric },
+      });
+    const views = await add("views", 1);
+    expect(views.status).toBe(200);
+    const cardId = String(views.json.cardId);
+    const visitors = await add("visitors", 2);
+    expect(visitors.status).toBe(200);
+    const visitorCardId = String(visitors.json.cardId);
+    const readRow = database.prepare(
+      "SELECT config_json,revision,config_version FROM dashboards WHERE id=?",
+    );
+    const original = readRow.get(id)!;
+    const originalConfig = JSON.parse(String(original.config_json));
+    const rawCard = originalConfig.cards.find(
+      (card: { id: string }) => card.id === cardId,
+    );
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const traced = { ...env, DB: createSqliteD1Database(database, trace) };
+    const facts = () =>
+      trace.preparedSql.filter((sql) => factStatement.test(sql));
+    const from = Date.UTC(2026, 10, 1);
+    const to = from + 60000;
+    const put = database.prepare(
+      "INSERT INTO visits(site_pk, site_id, visit_id, session_id, visitor_id, pathname, started_at, last_activity_at, status, hostname) SELECT site_pk,site_id,?1,?1,?1,'/count',?2,?2,'complete','fixture.test' FROM site_identities WHERE site_id=?3",
+    );
+    put.run("a", from, "site-a1");
+    put.run("b", from + 1, "site-a2");
+    put.run("c", from + 2, "site-a2");
+    put.run("excluded-site", from + 2, "site-b1");
+    put.run("exclusive", to, "site-a2");
+    const selection = {
+      timeRange: {
+        kind: "absolute",
+        from: new Date(from).toISOString(),
+        to: new Date(to).toISOString(),
+        timeZone: "UTC",
+      },
+      filterDsl: 'page.path eq "/not-a-counted-page"',
+      reference: { mode: "previous" },
+    };
+    const project = {
+      id: "named-project",
+      as: "projected-views",
+      label: "Reviewed visits",
+    };
+    const makePath = (view: string, target = cardId) =>
+      "?configVersion=3&view=" + view + "&cardId=" + target;
+    const preview = (bodyInput: unknown, user = "member", target = cardId) =>
+      call(traced, user, "POST", {
+        id,
+        query: makePath("visit-project-preview", target),
+        body: bodyInput,
+      });
+    const payload = { ...selection, expectedRevision: 3, project };
+
+    for (const invalid of [
+      { body: { ...payload, expectedRevision: 2 }, status: 409 },
+      {
+        body: { ...payload, project: { ...project, as: "views" } },
+        status: 422,
+      },
+      {
+        body: { ...payload, project: { ...project, id: "visit-views" } },
+        status: 422,
+      },
+      { body: { ...payload, project: { ...project, label: "" } }, status: 400 },
+      {
+        body: {
+          ...payload,
+          project: { ...project, fields: ["views", "visitors"] },
+        },
+        status: 400,
+      },
+      { body: { ...payload, source }, status: 400 },
+      { body: payload, status: 422, card: visitorCardId },
+      { body: payload, status: 404, user: "owner" },
+    ] as const) {
+      const result = await preview(
+        invalid.body,
+        "user" in invalid ? invalid.user : undefined,
+        "card" in invalid ? invalid.card : undefined,
+      );
+      expect(result.status, JSON.stringify({ invalid, result })).toBe(
+        invalid.status,
+      );
+      expect(readRow.get(id)).toEqual(original);
+      expect(facts()).toHaveLength(0);
+    }
+    // Two genuine reads are compared at the same snapshot instant so
+    // real capturedAtMs metadata does not differ for unrelated wall time.
+    const atSameInstant = async <T>(run: () => Promise<T>) => {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(to + 1_000);
+      try {
+        return await run();
+      } finally {
+        clock.mockRestore();
+      }
+    };
+    const draft = await atSameInstant(() => preview(payload));
+    expect(draft.status, JSON.stringify(draft.json)).toBe(200);
+    expect(draft.json.data).toMatchObject({
+      status: "ok",
+      queriesExecuted: 1,
+      referenceDatasets: [],
+      datasets: expect.arrayContaining([
+        expect.objectContaining({
+          id: "named-project",
+          columns: [
+            expect.objectContaining({
+              id: "projected-views",
+              label: "Reviewed visits",
+            }),
+          ],
+          rows: [{ key: [], values: { "projected-views": datasetValue(3) } }],
+        }),
+      ]),
+    });
+    expect(facts()).toHaveLength(2);
+    expect(readRow.get(id)).toEqual(original);
+    const direct = await preview({ ...payload, project: null });
+    expect(direct.status).toBe(200);
+    expect(
+      direct.json.data.datasets.map((dataset: { id: string }) => dataset.id),
+    ).toEqual(["visit-views"]);
+    expect(readRow.get(id)).toEqual(original);
+    trace.preparedSql.length = 0;
+    const save = (expectedRevision: number) =>
+      call(traced, "member", "PATCH", {
+        id,
+        query: makePath("visit-project"),
+        body: { expectedRevision, project },
+      });
+    const saved = await save(3);
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    expect(saved.json.revision).toBe(4);
+    expect(facts()).toHaveLength(0);
+    const stored = readRow.get(id)!;
+    expect(stored.revision).toBe(4);
+    expect(stored.config_version).toBe(3);
+    expect(JSON.parse(String(stored.config_json))).toEqual({
+      ...originalConfig,
+      cards: originalConfig.cards.map((card: { id: string }) =>
+        card.id !== cardId
+          ? card
+          : {
+              ...rawCard,
+              transforms: [
+                {
+                  id: project.id,
+                  kind: "project",
+                  inputs: ["visit-views"],
+                  params: {
+                    fields: [
+                      {
+                        fieldId: "views",
+                        as: project.as,
+                        label: project.label,
+                      },
+                    ],
+                  },
+                },
+              ],
+              visualization: {
+                ...rawCard.visualization,
+                bindings: {
+                  value: [{ datasetId: project.id, fieldId: project.as }],
+                },
+              },
+            },
+      ),
+    });
+    await expect(save(3)).resolves.toMatchObject({ status: 409 });
+    await expect(save(4)).resolves.toMatchObject({ status: 400 });
+    expect(readRow.get(id)).toEqual(stored);
+    const refreshed = await atSameInstant(() =>
+      call(traced, "member", "GET", {
+        id,
+        query:
+          makePath("data") +
+          "&timeRange=" +
+          encodeURIComponent(JSON.stringify(selection.timeRange)),
+      }),
+    );
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.json.data.datasets).toEqual(draft.json.data.datasets);
+    grant.run('["site-a1"]');
+    trace.preparedSql.length = 0;
+    expect((await preview({ ...payload, expectedRevision: 4 })).status).toBe(
+      404,
+    );
+    expect((await save(4)).status).toBe(404);
+    expect(facts()).toHaveLength(0);
+    expect(readRow.get(id)).toEqual(stored);
+  });
+
   it("keeps the scoped Visits PATCH selector out of portable V1 and V2 updates", async () => {
     const { database, env } = fixture();
     const config = dashboardConfigSchema.parse(configFor("site-a1"));

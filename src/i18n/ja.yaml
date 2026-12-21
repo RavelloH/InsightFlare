@@ -4206,6 +4206,8 @@ customDashboards:
       scopedVisitMetricViews: "訪問数"
       saveScopedVisitors: "訪問者数カードを保存"
       scopedVisitorsCardNote: "指定期間にサイトごとに訪問者を重複なく数え、その合計を表示します。同じ訪問者が複数のサイトに訪れると、各サイトで1回ずつ数えます。ダッシュボードのフィルターと比較は適用されません。"
+      scopedProjectSourceLocked: "このカードの訪問数フィールドに名前を付けます。ソース、日付の扱い、グラフの種類、サイズは変わりません。"
+      scopedProjectIncomplete: "訪問数フィールドを選択し、投影フィールドに名前を付けてから、カードの値に割り当ててください。"
       scopedVisitsTitle: "カードのタイトル（任意）"
       scopedVisitsHelp: "サイトを2つ以上、またはチームを選択してください。チームを選ぶと、アクセスできるサイトだけが集計されます。このカードはダッシュボードの日付範囲を使い、フィルターと比較は適用しません。"
       scopedVisitsCardNote: "選択した日付とアクセス可能な範囲の記録済み訪問を集計します。ダッシュボードのフィルターと比較は適用されません。"
