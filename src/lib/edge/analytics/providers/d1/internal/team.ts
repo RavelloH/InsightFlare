@@ -1,14 +1,32 @@
 import {
+  createD1DatabaseClient,
   createDatabaseRuntime,
   D1_MAX_BOUND_PARAMETERS,
   D1_MAX_SQL_UTF8_BYTES,
 } from "@/lib/db";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
-import type { TeamDashboardData } from "@/lib/edge/analytics/contract";
+import {
+  EVENT_EXPLORE_DEADLINE_MS,
+  type EventExploreExecution,
+  guardEventExploreExecution,
+} from "@/lib/edge/analytics/application/event-explore-policy";
+import type {
+  QueryContext,
+  SiteId,
+  TeamDashboardData,
+} from "@/lib/edge/analytics/contract";
 import {
   type FilterDocument,
   scopedFilterMetadata,
 } from "@/lib/edge/analytics/contract";
+import {
+  matchesPrivateScopedExploreSubject,
+  type SemanticSubjectDomain,
+} from "@/lib/edge/analytics/engine/semantic/subject";
+import {
+  createSemanticTemporalDomains,
+  type SemanticTemporalDomains,
+} from "@/lib/edge/analytics/engine/semantic/time";
 import {
   fullHourlyRollupBounds,
   queryOverviewAndTrendForSitesFromHourlyRollupsPartial,
@@ -18,6 +36,11 @@ import { canUseHourlyRollupsForFilter } from "@/lib/edge/analytics/providers/d1/
 import { sitePksFromSiteIdsSql } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 
+import {
+  compileObservedSessionShard,
+  isObservedSessionTime,
+  OBSERVED_SESSION_MAX_CANDIDATE_PAGES,
+} from "./analytics-page-session-lowering";
 import type {
   DimensionRow,
   Interval,
@@ -726,6 +749,115 @@ export async function listTeamSites(
   recordD1RowsRead(diagnostics, result);
   return result.results;
 }
+interface ObservedSessionFact {
+  /** Internal grouping identity. Never a UI/API/MCP payload. */
+  readonly identity: readonly [sitePk: number, sessionId: string];
+  readonly viewsInReport: number;
+}
+
+/** First closed Session grain. Receives the already-authorized private team
+ * request and its immutable selection; refreshes the live tenant directory.
+ * Session completeness, timestamps outside the report, and Event-only
+ * membership are deliberately not inferred from these raw Page observations.
+ * No public or dashboard operation registers this internal relation yet. */
+export async function readObservedSessionFacts(
+  env: Env,
+  context: QueryContext,
+  subject: SemanticSubjectDomain,
+  time: SemanticTemporalDomains,
+  execution?: EventExploreExecution,
+) {
+  const { teamId } = subject;
+  if (
+    !teamId ||
+    !matchesPrivateScopedExploreSubject(context, subject) ||
+    !context.policy.allowedOperations.has("explore")
+  )
+    throw new AnalyticsProviderDomainError({
+      kind: "not-found",
+      resource: "site",
+    });
+  if (!isObservedSessionTime(time))
+    throw new AnalyticsProviderDomainError({
+      kind: "invalid-input",
+      issues: [{ path: "time", code: "session_facts_report_equals_evidence" }],
+    });
+  if (
+    time.candidate.endExclusiveMs - time.candidate.startMs >
+    (context.policy.limits.maxRangeMs ?? Infinity)
+  )
+    throw new AnalyticsProviderDomainError({
+      kind: "range-not-supported",
+      reason: "too-wide",
+    });
+
+  // The report clock is not the execution clock.
+  const now = execution?.now ?? Date.now;
+  const bounded = {
+    ...execution,
+    now,
+    deadlineMs: Math.min(
+      execution?.deadlineMs ?? Infinity,
+      now() + EVENT_EXPLORE_DEADLINE_MS,
+    ),
+  };
+  const guard = () => guardEventExploreExecution(bounded);
+  guard();
+  const snapshot = {
+    ...subject,
+    teamId,
+    siteIds: Object.freeze([...subject.siteIds]),
+  };
+  const frozenTime = createSemanticTemporalDomains(time);
+  // One binding for live tenant ownership and one for raw candidate LIMIT
+  // in addition to the two half-open bounds.
+  const chunks = siteIdChunks(snapshot.siteIds, 2);
+  createTeamExploreFactStatementBudget().reserve(chunks.length);
+  const allowed = new Set(
+    (await listTeamSites(env, teamId)).map((site) => site.id),
+  );
+  guard();
+  if (snapshot.siteIds.some((id) => !allowed.has(id)))
+    throw new AnalyticsProviderDomainError({
+      kind: "not-found",
+      resource: "site",
+    });
+
+  let remainingPages = OBSERVED_SESSION_MAX_CANDIDATE_PAGES;
+  const facts: ObservedSessionFact[] = [];
+  const db = createD1DatabaseClient(env.DB);
+  for (const chunk of chunks) {
+    guard();
+    const query = compileObservedSessionShard(
+      snapshot,
+      frozenTime,
+      // These chunks are a partition of the verified branded identities.
+      chunk.map((id) => id as SiteId),
+      remainingPages,
+    );
+    const { results } = await db.all(query);
+    guard();
+    for (const row of results) {
+      remainingPages -= row.candidate_pages;
+      if (remainingPages < 0) teamExploreFactBudgetExceeded();
+      if (row.session_id !== null && row.session_id.trim() !== "") {
+        facts.push({
+          identity: [row.site_pk, row.session_id],
+          viewsInReport: row.candidate_pages,
+        });
+      }
+    }
+  }
+  return {
+    grain: "session" as const,
+    source: "raw" as const,
+    report: frozenTime.candidate,
+    evidence: "report-only" as const,
+    outsideReport: "unknown" as const,
+    facts,
+  };
+}
+
 export interface TeamSiteListPage {
   readonly rows: readonly TeamSiteRow[];
   readonly nextCursor: {

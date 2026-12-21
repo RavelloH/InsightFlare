@@ -59,10 +59,17 @@ export interface LoweredAnalyticsSource {
   readonly values: ReadonlyMap<SlotId, AnalyticsSourceValue>;
 }
 
-export interface AnalyticsRelationalStorageContext {
-  readonly siteId: string;
+export type AnalyticsRelationalStorageContext = {
   readonly time: SemanticTemporalDomains;
-}
+} & (
+  | { readonly siteId: string }
+  | {
+      readonly observedSessionShard: {
+        readonly teamId: string;
+        readonly siteIds: readonly string[];
+      };
+    }
+);
 
 function column(relation: AnalyticsDbRelation, name: string): AnyExpression {
   const expression = relation.columns[name];
@@ -87,7 +94,7 @@ function requireStorageTextColumn(
 
 /** D1-only physical carrier catalog for the currently proven Page/Event subset. */
 export class AnalyticsRelationalStorage {
-  readonly #siteId: string;
+  readonly #context: AnalyticsRelationalStorageContext;
   readonly #time: SemanticTemporalDomains;
   #sitesCache?: AnalyticsDbRelation;
   #pagesCache?: AnalyticsDbRelation;
@@ -102,7 +109,7 @@ export class AnalyticsRelationalStorage {
   >();
 
   constructor(context: AnalyticsRelationalStorageContext) {
-    this.#siteId = context.siteId;
+    this.#context = context;
     this.#time = context.time;
   }
 
@@ -331,14 +338,34 @@ export class AnalyticsRelationalStorage {
   #sites(): AnalyticsDbRelation {
     if (this.#sitesCache) return this.#sitesCache;
     const identities = scan(schema.site_identities);
-    const selected = filter(
-      identities,
-      inList(identities.columns.site_id, [this.#siteId]),
-    );
-    this.#sitesCache = project(selected, {
-      site_pk: selected.columns.site_pk,
-      site_id: selected.columns.site_id,
-    });
+    if ("observedSessionShard" in this.#context) {
+      const { teamId, siteIds } = this.#context.observedSessionShard;
+      const sites = scan(schema.sites);
+      const owned = filter(sites, eq(sites.columns.team_id, param(teamId)));
+      // Enforce live ownership in the same statement as the fact read.
+      const selected = filter(
+        identities,
+        inList(identities.columns.site_id, siteIds),
+      );
+      const scoped = semiJoin(
+        selected,
+        owned,
+        eq(selected.columns.site_id, owned.columns.id),
+      );
+      this.#sitesCache = project(scoped, {
+        site_pk: scoped.columns.site_pk,
+        site_id: scoped.columns.site_id,
+      });
+    } else {
+      const selected = filter(
+        identities,
+        inList(identities.columns.site_id, [this.#context.siteId]),
+      );
+      this.#sitesCache = project(selected, {
+        site_pk: selected.columns.site_pk,
+        site_id: selected.columns.site_id,
+      });
+    }
     return this.#sitesCache;
   }
 
@@ -672,11 +699,17 @@ export class AnalyticsRelationalStorage {
     siteColumn: string,
     domain: SourceNode["temporalDomain"],
   ): AnalyticsSourceValue {
+    const id = column(source, sessionColumn);
     return {
       kind: "entity",
       entity: "session",
-      keys: [column(source, siteColumn), column(source, sessionColumn)],
-      present: this.#sessionPresent(column(source, sessionColumn)),
+      keys: [column(source, siteColumn), id],
+      // The bounded candidate materialization charges absent/blank Pages too;
+      // it removes missing memberships after counting the complete result.
+      present:
+        "observedSessionShard" in this.#context
+          ? isNotNull(id)
+          : this.#sessionPresent(id),
       nullable: true,
       candidateBounded: domain === "candidate",
     };

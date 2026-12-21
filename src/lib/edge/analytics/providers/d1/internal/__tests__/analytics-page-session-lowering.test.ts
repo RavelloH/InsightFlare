@@ -21,6 +21,13 @@ import {
   type SqliteD1Trace,
 } from "@/lib/db/__tests__/sqlite-d1";
 import { schema } from "@/lib/db/schema";
+import { teamQueryContext } from "@/lib/edge/analytics/contract";
+import type {
+  EpochMs,
+  ReportingTimeZone,
+  SiteId,
+  TeamId,
+} from "@/lib/edge/analytics/contract/types";
 import {
   LazyEligibleDataset,
   LogicalPlanBuilder,
@@ -44,6 +51,8 @@ import {
   type NativePrimitiveFieldId,
 } from "@/lib/edge/analytics/providers/d1/internal/analytics-primitive-predicate-lowering";
 import { AnalyticsLogicalToDbLowerer } from "@/lib/edge/analytics/providers/d1/internal/analytics-relational-lowering";
+import { readObservedSessionFacts } from "@/lib/edge/analytics/providers/d1/internal/team";
+import type { Env } from "@/lib/edge/types";
 import {
   evaluateFilterDocument,
   type FilterEvaluationEntity,
@@ -5006,5 +5015,249 @@ describe("Analytics native Page/Event primitive → Session D1 lowering", () => 
       node: "context",
     });
     expect("query" in invalidRange).toBe(false);
+  });
+});
+
+describe("bounded observed Session facts in the real D1 IR", () => {
+  const from = Date.parse("2026-11-01T05:00:00Z") as EpochMs;
+  const to = (from + 26 * 3_600_000) as EpochMs;
+  const report = { startMs: from, endExclusiveMs: to };
+  const time = createSemanticTemporalDomains({
+    candidate: report,
+    read: { kind: "bounded", range: report },
+    capturedAtMs: to,
+    reportingTimeZone: "America/New_York" as ReportingTimeZone,
+  });
+  function scope(ids: readonly string[]) {
+    const subject = createSemanticSubjectDomain({
+      origin: ids.length > 1 ? "sites" : "team",
+      teamId: "tenant" as TeamId,
+      siteIds: ids.map((id) => id as SiteId),
+    });
+    return {
+      subject,
+      context: teamQueryContext("tenant", "private-dashboard", subject.siteIds),
+    };
+  }
+  function fixture(db: DatabaseSync, count: number) {
+    db.exec(`
+      INSERT INTO users(id,email,username,system_role) VALUES ('owner','owner@example.test','owner','user');
+      INSERT INTO teams(id,name,slug,owner_user_id) VALUES
+        ('tenant','Tenant','tenant','owner'),('foreign','Foreign','foreign','owner');
+      INSERT INTO sites(id,team_id,name,domain) VALUES ('foreign-site','foreign','Same name','foreign.example.test');
+      INSERT INTO site_identities(site_pk,site_id) VALUES (9999,'foreign-site');
+      WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<${count})
+      INSERT INTO sites(id,team_id,name,domain) SELECT 's'||n,'tenant','Same name','site'||n||'.example.test' FROM ids;
+      WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<${count})
+      INSERT INTO site_identities(site_pk,site_id) SELECT n,'s'||n FROM ids;
+    `);
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const env = { DB: createSqliteD1Database(db, trace) } as Env;
+    return {
+      env,
+      trace,
+      insert: db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname
+      ) VALUES (?,?,?,?,'same-visitor','/',?,?, 'complete','fixture.example.test')`),
+      ids: Array.from({ length: count }, (_, index) => "s" + (index + 1)),
+      read(siteIds: readonly string[]) {
+        const { context, subject } = scope(siteIds);
+        return readObservedSessionFacts(env, context, subject, time);
+      },
+    };
+  }
+  const factSql = (trace: SqliteD1Trace) =>
+    trace.preparedSql.filter((sql) => /\bFROM\s+"visits"/i.test(sql));
+
+  it("groups 1/2/50/99 sites without merging local IDs or inferring complete sessions", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 99);
+      for (let site = 1; site <= 99; site++) {
+        f.insert.run(site, "s" + site, "start-" + site, "shared", from, from);
+        f.insert.run(
+          site,
+          "s" + site,
+          "repeated-local-hour-" + site,
+          "shared",
+          from + 3_600_000,
+          from + 3_600_000,
+        );
+        f.insert.run(
+          site,
+          "s" + site,
+          "next-local-day-" + site,
+          "shared",
+          from + 25 * 3_600_000,
+          from + 25 * 3_600_000,
+        );
+      }
+      f.insert.run(
+        1,
+        "s1",
+        "before-start",
+        "outside-only",
+        from - 1,
+        from + 200,
+      );
+      f.insert.run(1, "s1", "before-shared", "shared", from - 1, from + 200);
+      f.insert.run(1, "s1", "exclusive-end", "shared", to, to);
+      f.insert.run(1, "s1", "new-session", " shared ", to - 1, to + 40);
+      f.insert.run(1, "s1", "empty", "", from, from);
+      f.insert.run(1, "s1", "whitespace", "  \t\u00a0", from, from);
+      f.insert.run(9999, "foreign-site", "foreign-visit", "shared", from, from);
+      // Event activity in the report on a Page outside it supplies no Page evidence.
+      db.exec(`INSERT INTO event_names(site_pk,name,created_at) VALUES (1,'outside-activity',1);
+        INSERT INTO events(event_id,site_pk,visit_id,event_name_id,occurred_at,received_at,source,properties_json,node_count,payload_bytes)
+        SELECT 'outside-event',1,'before-start',id,${from},${from},'browser','{}',1,2 FROM event_names WHERE site_pk=1;
+      `);
+      for (const count of [1, 2, 50, 99]) {
+        f.trace.preparedSql.length = 0;
+        f.trace.bindings.length = 0;
+        const expected = Array.from({ length: count }, (_, index) => ({
+          identity: [index + 1, "shared"],
+          viewsInReport: 3,
+        }));
+        const result = await f.read(f.ids.slice(0, count));
+        expect(result).toMatchObject({
+          grain: "session",
+          source: "raw",
+          report,
+          evidence: "report-only",
+          outsideReport: "unknown",
+        });
+        expect(result.facts).toHaveLength(count + 1);
+        expect(result.facts).toEqual(
+          expect.arrayContaining([
+            ...expected,
+            { identity: [1, " shared "], viewsInReport: 1 },
+          ]),
+        );
+        const statements = factSql(f.trace);
+        expect(statements).toHaveLength(count === 99 ? 2 : 1);
+        for (const sql of statements) {
+          const bindings = f.trace.bindings[f.trace.preparedSql.indexOf(sql)];
+          expect(
+            explainQueryPlan(db, { sql, bindings }).some(
+              (detail) =>
+                detail.includes("idx_visits_site_pk_started_at") &&
+                detail.includes("site_pk=? AND started_at>? AND started_at<?"),
+            ),
+          ).toBe(true);
+        }
+        expect(
+          f.trace.bindings.every(
+            (bindings) => bindings.length <= D1_MAX_BOUND_PARAMETERS,
+          ),
+        ).toBe(true);
+        expect(
+          factSql(f.trace).every(
+            (sql) => Buffer.byteLength(sql, "utf8") <= D1_MAX_SQL_UTF8_BYTES,
+          ),
+        ).toBe(true);
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects stale/foreign sites, nonprivate audiences, extra evidence and cancellation before querying facts", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 2);
+      const { subject, context } = scope(f.ids);
+      const absent = { domainError: { kind: "not-found", resource: "site" } };
+      await expect(
+        readObservedSessionFacts(
+          f.env,
+          teamQueryContext("tenant", "private-dashboard", ["s1"]),
+          subject,
+          time,
+        ),
+      ).rejects.toMatchObject(absent);
+      const foreign = scope(["s1", "foreign-site"]);
+      await expect(
+        readObservedSessionFacts(f.env, foreign.context, foreign.subject, time),
+      ).rejects.toMatchObject(absent);
+      await expect(
+        readObservedSessionFacts(
+          f.env,
+          teamQueryContext("tenant", "api-v1", f.ids),
+          subject,
+          time,
+        ),
+      ).rejects.toMatchObject(absent);
+      await expect(
+        readObservedSessionFacts(f.env, context, subject, {
+          ...time,
+          read: { kind: "retained-history" },
+        }),
+      ).rejects.toMatchObject({ domainError: { kind: "invalid-input" } });
+      await expect(
+        readObservedSessionFacts(f.env, context, subject, {
+          ...time,
+          read: {
+            kind: "bounded",
+            range: { ...time.candidate, startMs: (from - 1) as EpochMs },
+          },
+        }),
+      ).rejects.toMatchObject({ domainError: { kind: "invalid-input" } });
+      await expect(
+        readObservedSessionFacts(f.env, context, subject, time, {
+          signal: AbortSignal.abort(),
+        }),
+      ).rejects.toMatchObject({ domainError: { kind: "request-cancelled" } });
+      db.prepare("UPDATE sites SET team_id='foreign' WHERE id='s2'").run();
+      await expect(f.read(f.ids)).rejects.toMatchObject(absent);
+      expect(factSql(f.trace)).toHaveLength(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("reserves all statements first and charges blank Pages against the cumulative candidate cap", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 2305);
+      await expect(f.read(f.ids)).rejects.toMatchObject({
+        domainError: { kind: "query-cost-exceeded" },
+      });
+      expect(factSql(f.trace)).toHaveLength(0);
+      const exactStatementLimit = await f.read(f.ids.slice(0, 2304));
+      expect(exactStatementLimit.facts).toEqual([]);
+      expect(factSql(f.trace)).toHaveLength(24);
+      expect(
+        Math.max(...f.trace.bindings.map((bindings) => bindings.length)),
+      ).toBe(D1_MAX_BOUND_PARAMETERS);
+      f.trace.preparedSql.length = 0;
+      f.trace.bindings.length = 0;
+      // Force two real shards (s99 sorts last) with one shared raw budget.
+      db.prepare(
+        `
+        WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<19999)
+        INSERT INTO visits (
+          site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname
+        ) SELECT 1,'s1','dense-'||n,'','same-visitor','/',?1,?1,'complete','fixture.example.test'
+        FROM ids
+      `,
+      ).run(from);
+      f.insert.run(99, "s99", "at-cap", "valid", from, from);
+      const atCap = await f.read(f.ids.slice(0, 99));
+      expect(atCap.facts).toEqual([
+        { identity: [99, "valid"], viewsInReport: 1 },
+      ]);
+      expect(factSql(f.trace)).toHaveLength(2);
+      f.trace.preparedSql.length = 0;
+      f.trace.bindings.length = 0;
+      f.insert.run(99, "s99", "beyond-cap", "", from, from);
+      await expect(f.read(f.ids.slice(0, 99))).rejects.toMatchObject({
+        domainError: { kind: "query-cost-exceeded" },
+      });
+      expect(factSql(f.trace)).toHaveLength(2);
+      const queryIndex = f.trace.preparedSql.indexOf(factSql(f.trace).at(-1)!);
+      expect(f.trace.bindings[queryIndex]).toContain(2); // remaining one + overflow sentinel
+    } finally {
+      db.close();
+    }
   });
 });

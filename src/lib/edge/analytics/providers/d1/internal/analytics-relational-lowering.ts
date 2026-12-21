@@ -14,6 +14,7 @@ import {
   isNotNull,
   isNull,
   join,
+  limit,
   lt,
   lte,
   neq,
@@ -669,6 +670,7 @@ export class AnalyticsLogicalToDbLowerer {
   >();
   readonly #requiredSlots = new Map<RelationId, Set<SlotId>>();
   readonly #storage: AnalyticsRelationalStorage;
+  readonly #observedSession: boolean;
 
   constructor(
     plan: ValidatedLogicalPlan,
@@ -680,6 +682,7 @@ export class AnalyticsLogicalToDbLowerer {
       plan.slots.map((slot) => [slot.id, slot] as const),
     );
     this.#storage = new AnalyticsRelationalStorage(storageContext);
+    this.#observedSession = "observedSessionShard" in storageContext;
   }
 
   lower(output: LogicalOutput): LoweredAnalyticsLogicalOutput {
@@ -858,11 +861,26 @@ export class AnalyticsLogicalToDbLowerer {
         result = this.#lowerJoin(node, path);
         break;
       case "sort":
-      case "limit":
-        reject(
+        return reject(
           path,
-          `Logical ${node.kind} is outside the current D1 capability set.`,
+          "Logical sort is outside the current D1 capability set.",
         );
+      case "limit": {
+        const source = this.#nodes.get(node.input);
+        if (
+          !this.#observedSession ||
+          source?.kind !== "source" ||
+          source.entity !== "page" ||
+          source.temporalDomain !== "candidate"
+        )
+          reject(
+            path,
+            "Logical limit is outside the current D1 capability set.",
+          );
+        const input = this.#lowerNode(node.input);
+        result = { ...input, relation: limit(input.relation, node.count) };
+        break;
+      }
     }
     this.#memo.set(id, result);
     return result;
@@ -1643,6 +1661,8 @@ export class AnalyticsLogicalToDbLowerer {
   }
 
   #lowerAggregate(node: AggregateNode, path: string): LoweredRelation {
+    if (this.#observedSession && node.groups.length)
+      return this.#lowerObservedSessionAggregate(node, path);
     if (
       node.groups.length !== 0 ||
       node.measures.length !== 1 ||
@@ -1674,6 +1694,73 @@ export class AnalyticsLogicalToDbLowerer {
           type: slot.type,
           nullable: false,
           valueColumn,
+          candidateBounded: false,
+        },
+      ],
+    ]);
+    return { relation, slots, candidateActivitySessionRestricted: false };
+  }
+
+  #lowerObservedSessionAggregate(
+    node: AggregateNode,
+    path: string,
+  ): LoweredRelation {
+    const [group] = node.groups;
+    const [measure] = node.measures;
+    const groupSlot =
+      group?.expression.kind === "slot" ? group.expression.slot : undefined;
+    const bounded = this.#nodes.get(node.input);
+    const source =
+      bounded?.kind === "limit" ? this.#nodes.get(bounded.input) : undefined;
+    if (
+      node.groups.length !== 1 ||
+      !group ||
+      groupSlot === undefined ||
+      node.measures.length !== 1 ||
+      measure?.kind !== "count-rows" ||
+      source?.kind !== "source" ||
+      !source.values.some(
+        (value) =>
+          value.kind === "related-entity" &&
+          value.relationship === "page.session" &&
+          value.slot === groupSlot,
+      )
+    )
+      reject(
+        path,
+        "Expected a closed grouped COUNT_ROWS over bounded Page-to-Session evidence.",
+      );
+    const input = this.#lowerNode(node.input);
+    const slot = input.slots.get(groupSlot);
+    if (
+      slot?.kind !== "entity" ||
+      slot.type.entity !== "session" ||
+      slot.keyColumns.length !== 2 ||
+      !slot.candidateBounded
+    )
+      reject(path, "Expected a candidate-bounded compound Session key.");
+    // Keep the missing-member groups in this internal candidate result so the
+    // executor counts *all* scanned Page rows against its raw volume budget.
+    const groupBy = Object.fromEntries(
+      [
+        ...slot.keyColumns,
+        ...(slot.presentColumn ? [slot.presentColumn] : []),
+      ].map((name) => [name, relationColumn(input.relation, name, path)]),
+    );
+    const countColumn = "observed_views";
+    const relation: AnalyticsDbRelation = aggregate(input.relation, {
+      groupBy,
+      aggregates: { [countColumn]: count() },
+    });
+    const slots = new Map<SlotId, SlotLayout>([
+      [group.slot, slot],
+      [
+        measure.output,
+        {
+          kind: "scalar",
+          type: { kind: "scalar", scalar: "number" },
+          nullable: false,
+          valueColumn: countColumn,
           candidateBounded: false,
         },
       ],
@@ -1842,7 +1929,12 @@ export class AnalyticsLogicalToDbLowerer {
           }
           case "aggregate": {
             const source = this.#nodes.get(node.input);
-            if (source) add(node.input, source.output);
+            const group = node.groups[0];
+            if (this.#observedSession && group?.expression.kind === "slot") {
+              add(node.input, [group.expression.slot]);
+            } else if (source) {
+              add(node.input, source.output);
+            }
             break;
           }
           case "join": {
@@ -1867,7 +1959,7 @@ export class AnalyticsLogicalToDbLowerer {
             ]);
             break;
           case "limit":
-            add(node.input, node.output);
+            add(node.input, this.#observedSession ? [...needed] : node.output);
             break;
         }
       }

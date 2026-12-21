@@ -25,8 +25,14 @@ import type {
 } from "@/lib/edge/analytics/engine/logical/plan";
 import { validateLogicalPlan } from "@/lib/edge/analytics/engine/logical/validator";
 import { resolveAnalyticsScope } from "@/lib/edge/analytics/engine/semantic/entities";
-import { createSemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic/subject";
-import { createSemanticTemporalDomains } from "@/lib/edge/analytics/engine/semantic/time";
+import {
+  createSemanticSubjectDomain,
+  type SemanticSubjectDomain,
+} from "@/lib/edge/analytics/engine/semantic/subject";
+import {
+  createSemanticTemporalDomains,
+  type SemanticTemporalDomains,
+} from "@/lib/edge/analytics/engine/semantic/time";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
 import {
   type AnalyzedFilterDocument,
@@ -899,4 +905,68 @@ export function lowerAnalyticsPagePathToSessionQuery(
     { name: "entity", slot: "entity" },
   ]);
   return lowerAnalyticsPagePathSessionPlan(builder.finish());
+}
+
+export const OBSERVED_SESSION_MAX_CANDIDATE_PAGES = 20_000;
+
+interface ObservedSessionCandidateRow {
+  readonly site_pk: number;
+  readonly session_id: string | null;
+  readonly candidate_pages: number;
+}
+
+/** Private bounded candidate materialization, not a wire capability.
+ * A shard contains all observations for each site it covers. Grouping retains
+ * missing memberships only for budget accounting; the provider emits facts
+ * only for nonblank site-local keys, after checking the complete budget. */
+export function compileObservedSessionShard(
+  subject: SemanticSubjectDomain & { readonly teamId: string },
+  time: SemanticTemporalDomains,
+  siteIds: readonly SiteId[],
+  remainingPages: number,
+): CompiledQuery<ObservedSessionCandidateRow> {
+  const builder = new LogicalPlanBuilder({
+    subject,
+    time,
+    scope: resolveAnalyticsScope("session"),
+  });
+  const pages = builder.source("page", {
+    temporalDomain: "candidate",
+    relationships: ["page.session"],
+  });
+  const bounded = builder.limit(pages, remainingPages + 1);
+  const grouped = builder.aggregate(
+    bounded,
+    { session: builder.slot(bounded, "relationship:page.session") },
+    [{ kind: "count-rows", name: "candidatePages" }],
+  );
+  builder.output("session-candidates", grouped, [
+    { name: "session", slot: "session" },
+    { name: "candidatePages", slot: "candidatePages" },
+  ]);
+  const plan = validateLogicalPlan(builder.finish());
+  const output = plan.outputs[0]!;
+  const lowerer = new createAnalyticsLowerer(plan, {
+    observedSessionShard: { teamId: subject.teamId, siteIds },
+    time: plan.context.time,
+  });
+  const relation = lowerer.projectOutput(lowerer.lower(output), [
+    { name: "site_pk", slot: output.fields[0]!.slot, component: 0 },
+    { name: "session_id", slot: output.fields[0]!.slot, component: 1 },
+    { name: "candidate_pages", slot: output.fields[1]!.slot },
+  ]);
+  return compileD1Query(lowerLogicalPlan(relation), {
+    tag: "analytics.session-facts.observed-pages",
+  }) as CompiledQuery<ObservedSessionCandidateRow>;
+}
+
+export function isObservedSessionTime(time: SemanticTemporalDomains): boolean {
+  return (
+    rangeIsSafe(time.candidate) &&
+    Number.isSafeInteger(time.capturedAtMs) &&
+    time.filter === undefined &&
+    time.read.kind === "bounded" &&
+    time.read.range.startMs === time.candidate.startMs &&
+    time.read.range.endExclusiveMs === time.candidate.endExclusiveMs
+  );
 }
