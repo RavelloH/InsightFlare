@@ -278,7 +278,12 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
         );
       };
 
-      async function collect(siteId: string, path: string, route = false) {
+      async function collect(
+        siteId: string,
+        path: string,
+        route = false,
+        afterScript?: () => Promise<void>,
+      ) {
         const context = await browser.newContext({ serviceWorkers: "block" });
         try {
           await context.route("**/*", async (p) => {
@@ -307,6 +312,7 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
           expect(await scriptResult.text()).not.toMatch(
             /ingestPathRules|numericPathRules|e2e-path-alias/,
           );
+          await afterScript?.();
           const [pv, event] = await Promise.all([
             waitForWire(tab, origin, "pageview", path),
             waitForWire(tab, origin, "event", path),
@@ -518,13 +524,33 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
           event: { visitId: legacyNumeric.visitId },
           context: { pathname: numericStart },
         });
-      expect(await readPaths(siteA)).toEqual({
+      const beforePolicyChange = {
         [groupA]: 1,
         [next]: 1,
         [start]: 1,
         [numericA]: 2,
         [numericStart]: 1,
-      });
+      };
+      expect(await readPaths(siteA)).toEqual(beforePolicyChange);
+      // A browser already loaded the official SDK; the new site policy governs
+      // the next ordinary capture without requiring that page to reload.
+      const afterPolicyChange = await collect(
+        siteA,
+        numericPeer,
+        false,
+        async () => {
+          const save = await apiRequest(page, "POST", configEndpoint, {
+            siteId: siteA,
+            config: { pathBlacklist: [rawBlocked, blockedTarget, numericA] },
+          });
+          expect(save.status).toBe(200);
+        },
+      );
+      await x.flushSite(page, siteA);
+      expect(
+        await readEvent(siteA, afterPolicyChange.event.recordId),
+      ).toBeNull();
+      expect(await readPaths(siteA)).toEqual(beforePolicyChange);
     } finally {
       expect((await setClock(priorClock)).status).toBe(200);
     }

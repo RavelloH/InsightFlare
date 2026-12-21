@@ -308,13 +308,35 @@ export function registerTrackerExpansionBatchTwo(x: E2eContext) {
         expect(JSON.stringify(find())).not.toMatch(
           /privateCanary|e2e-batch-two-private/,
         );
+
+        // A new grant accepts a new interaction without replaying denied ones.
+        expect(
+          await tab.evaluate(() => {
+            const sdk = Reflect.get(window, "insightflare");
+            sdk.setAnalyticsConsent("analytics", "granted");
+            return sdk.reportSiteSearch({
+              executionKey: "new-grant",
+              searchKey: "docs",
+              resultCount: 0,
+            });
+          }),
+        ).toBe(true);
+        await expect.poll(hits).toEqual({ ...expected, "#site_search": 2 });
+        await expect.poll(() => submitStatuses.length).toBe(requests.length);
+        expect(submitStatuses.every((status) => status === 204)).toBe(true);
+        expect(find()).toHaveLength(
+          Object.values(expected).reduce((n, value) => n + value, 1),
+        );
         expect(
           find().find((r) => r.name === "#site_search")?.properties,
         ).toMatchObject({ state: "no_results", resultCount: 0 });
       } finally {
         await context.close();
       }
-      for (const [name, count] of Object.entries(expected)) {
+      for (const [name, count] of Object.entries({
+        ...expected,
+        "#site_search": 2,
+      })) {
         const eventTarget =
           (name.startsWith("#") ? "system:" : "custom:") + name;
         await expect

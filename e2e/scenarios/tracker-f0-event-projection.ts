@@ -20,7 +20,13 @@ type WireRecord = {
   identity?: { kind: string; visitId?: string };
 };
 type EventDetail = {
-  event: { eventId: string; eventName: string; visitId: string };
+  event: {
+    eventId: string;
+    eventName: string;
+    visitId: string | null;
+    sessionId: string;
+    visitorId: string;
+  };
   eventData: Record<string, unknown>;
 };
 const settingsPath = "/api/private/admin/site-config";
@@ -133,11 +139,12 @@ export function registerTrackerF0EventProjection(x: E2eContext) {
         return res.payload.data!.id;
       };
       const on = await addSite("ordinary-projection-on"),
-        off = await addSite("ordinary-projection-off");
+        off = await addSite("ordinary-projection-off"),
+        standalone = await addSite("ordinary-projection-standalone");
       await signIn(page, username, password);
       const save = (siteId: string, config: Record<string, unknown>) =>
         apiRequest(page, "POST", settingsPath, { siteId, config });
-      for (const siteId of [on, off]) {
+      for (const siteId of [on, off, standalone]) {
         const result = await save(siteId, {
           trackingStrength: "strong",
           botProtectionEnabled: false,
@@ -149,7 +156,7 @@ export function registerTrackerF0EventProjection(x: E2eContext) {
               }
             : {}),
           trackerFeatures: {
-            visitor: true,
+            visitor: siteId !== standalone,
             hints: false,
             pageview: false,
             spa: false,
@@ -174,7 +181,11 @@ export function registerTrackerF0EventProjection(x: E2eContext) {
       });
       expect(collision.status).toBe(422);
 
-      async function collect(siteId: string, path = capturePath) {
+      async function collect(
+        siteId: string,
+        path = capturePath,
+        linked = true,
+      ) {
         const context = await browser.newContext({ serviceWorkers: "block" });
         try {
           await context.route("**/*", async (route) => {
@@ -189,7 +200,9 @@ export function registerTrackerF0EventProjection(x: E2eContext) {
                 body:
                   '<!doctype html><button>Record fixture</button><script src="/script.js?siteId=' +
                   encodeURIComponent(siteId) +
-                  '"></script><script>document.querySelector("button").onclick=()=>{const h=window.insightflare;h.page();h.track(' +
+                  '"></script><script>document.querySelector("button").onclick=()=>{const h=window.insightflare;' +
+                  (linked ? "h.page();" : "") +
+                  "h.track(" +
                   JSON.stringify(source) +
                   "," +
                   JSON.stringify({ plan: "pro", memo: discarded }) +
@@ -210,6 +223,15 @@ export function registerTrackerF0EventProjection(x: E2eContext) {
           expect(await delivered.text()).not.toMatch(
             /ingestEventRules|ordinary_first_fixture|ordinary_second_fixture/,
           );
+          if (!linked) {
+            const [event] = await Promise.all([
+              waitForRecord(tab, origin, "event"),
+              tab.getByRole("button", { name: "Record fixture" }).click(),
+            ]);
+            expect(event.identity).toEqual({ kind: "standalone" });
+            expect(event.properties).toEqual({ plan: "pro", memo: discarded });
+            return event;
+          }
           const [visit, event] = await Promise.all([
             waitForRecord(tab, origin, "pageview"),
             waitForRecord(tab, origin, "event"),
@@ -307,6 +329,77 @@ export function registerTrackerF0EventProjection(x: E2eContext) {
       expect(await replay(on, accepted)).toEqual({ status: 204, body: "" });
       await x.flushSite(page, on);
       expect(await read(on, accepted)).toMatchObject(expected);
+
+      const oldStandalone = await collect(standalone, capturePath, false);
+      await x.flushSite(page, standalone);
+      const independent = { visitId: null, sessionId: "", visitorId: "" };
+      const originalStandalone = {
+        event: {
+          ...independent,
+          eventId: oldStandalone.recordId,
+          eventName: source,
+        },
+        eventData: { plan: "pro", memo: discarded },
+      };
+      expect(await read(standalone, oldStandalone)).toMatchObject(
+        originalStandalone,
+      );
+
+      // The rule now applies to the same source that already had a fact before opt-in.
+      expect(
+        (await save(standalone, { ingestEventRules: projection(target) }))
+          .status,
+      ).toBe(200);
+      expect(await replay(standalone, oldStandalone)).toEqual({
+        status: 204,
+        body: "",
+      });
+      const projectedStandalone = await collect(standalone, capturePath, false);
+      await x.flushSite(page, standalone);
+      expect(await read(standalone, oldStandalone)).toMatchObject(
+        originalStandalone,
+      );
+      const projected = {
+        event: {
+          ...independent,
+          eventId: projectedStandalone.recordId,
+          eventName: target,
+        },
+        eventData: { tier: "allowed_paid" },
+      };
+      expect(await read(standalone, projectedStandalone)).toMatchObject(
+        projected,
+      );
+
+      expect(
+        (await save(standalone, { ingestEventRules: projection(secondTarget) }))
+          .status,
+      ).toBe(200);
+      expect(await replay(standalone, projectedStandalone)).toEqual({
+        status: 204,
+        body: "",
+      });
+      const freshStandalone = await collect(standalone, capturePath, false);
+      await x.flushSite(page, standalone);
+      expect(await read(standalone, projectedStandalone)).toMatchObject(
+        projected,
+      );
+      expect(await read(standalone, freshStandalone)).toMatchObject({
+        event: { ...independent, eventName: secondTarget },
+        eventData: { tier: "allowed_paid" },
+      });
+
+      expect(
+        (await save(standalone, { ingestEventRules: { rules: [] } })).status,
+      ).toBe(200);
+      expect(await replay(standalone, projectedStandalone)).toEqual({
+        status: 204,
+        body: "",
+      });
+      await x.flushSite(page, standalone);
+      expect(await read(standalone, projectedStandalone)).toMatchObject(
+        projected,
+      );
     } finally {
       expect((await setClock(previous)).status).toBe(200);
     }

@@ -54,6 +54,18 @@ const common = {
   deferred: { max: 100, ttlSeconds: 1800 },
   queue: { batch: 10, waitMs: 100, retries: 2, max: 100 },
 };
+const directCommon = {
+  visitor: false,
+  hints: false,
+  pageview: false,
+  spa: false,
+  lifecycle: false,
+  click: false,
+  form: false,
+  debug: false,
+  deferred: false,
+  queue: false,
+} as const;
 const baseFeatures: TrackerFeature[] = [
   "visitor",
   "hints",
@@ -156,8 +168,11 @@ export function registerServedSizeMatrix(x: E2eContext) {
         label: string,
         active: Extra[],
         alias = false,
+        minimumDirect = false,
       ): Promise<Reading> {
-        const features: TrackerFeature[] = [...baseFeatures, ...active].sort();
+        const features: TrackerFeature[] = minimumDirect
+          ? []
+          : [...baseFeatures, ...active].sort();
         const config = {
           trackingStrength: "strong",
           domainWhitelist: [hostname],
@@ -166,7 +181,7 @@ export function registerServedSizeMatrix(x: E2eContext) {
           trackQueryParams: false,
           trackHash: false,
           performanceSampleRate: 0,
-          ignoreDoNotTrack: true,
+          ignoreDoNotTrack: !minimumDirect,
           pageUrlHookEnabled: false,
           ingestPathRules: {
             pathAliases: alias
@@ -174,7 +189,7 @@ export function registerServedSizeMatrix(x: E2eContext) {
               : [],
           },
           trackerFeatures: {
-            ...common,
+            ...(minimumDirect ? directCommon : common),
             ...Object.fromEntries(
               extras.map((k) => [k, active.includes(k) ? all[k] : false]),
             ),
@@ -213,7 +228,7 @@ export function registerServedSizeMatrix(x: E2eContext) {
           expect(reported, label).toEqual(features);
           const body = await response.body(),
             text = body.toString("utf8");
-          const modules = trackerModules(features, false);
+          const modules = trackerModules(features, minimumDirect);
           // Match the ENTIRE compiled body. This verifies absence as well as presence, even for shared helpers.
           const jsPrefix =
             "(cfg=>{" +
@@ -281,7 +296,10 @@ export function registerServedSizeMatrix(x: E2eContext) {
       expect(policy.modules).toEqual(base.modules);
       expect(policy.bytes.raw).toBe(base.bytes.raw);
       expect(repeat.bytes.raw).toBe(base.bytes.raw);
-      expect(samples).toBe(58);
+      const minDirect = await measure("minimum-manual-direct", [], false, true);
+      expect(minDirect.features).toEqual([]);
+      expect(minDirect.modules).toEqual(["kernel", "dnt", "boot"]);
+      expect(samples).toBe(59);
       const artifact = {
         version: 1,
         gitHead,
@@ -289,7 +307,7 @@ export function registerServedSizeMatrix(x: E2eContext) {
         node: process.version,
         zlib: process.versions.zlib,
         method:
-          "One fresh synthetic private site; 58 normal loopback Worker /script.js responses, identical base choices, fixed Worker clock, same site/IP throughout. SDK bytes never executed or stored.",
+          "One fresh synthetic private site; 58 comparable expansion profiles and one minimum Direct profile from real loopback Worker /script.js. Fixed Worker clock and site/IP; SDK bytes never executed or stored.",
         compression:
           "Decoded response body; Node gzipSync and brotliCompressSync defaults, as in the resource probe. Signed script/policy bytes included; small compressed variation across sites/runs is possible.",
         semantics:
@@ -303,6 +321,10 @@ export function registerServedSizeMatrix(x: E2eContext) {
         recommendedProfile: rec,
         fullCore,
         fullWithSupplemental: full,
+        minimumDirect: {
+          ...minDirect,
+          mode: "manual-only; no optional collection, queue or deferred; respects DNT",
+        },
         samples,
         controls: {
           baseRepeat: repeat.bytes,
