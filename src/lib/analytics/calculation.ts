@@ -55,48 +55,73 @@ export function sessionBounceRatio(
   return sessions > 0 ? calculateArithmetic("div", bounces, sessions) : null;
 }
 
-const bounceRateState: unique symbol = Symbol("bounceRateState");
+const visitSiteMetricState: unique symbol = Symbol("visitSiteMetricState");
 
-/** Internal exact atoms. Domain/partition proof belongs to the consuming query
- * or dataset, not to this numeric state. A finalized ratio is not a state. */
-export type SessionBounceRateState = Readonly<{
-  [bounceRateState]: true;
-  bounces: number;
-  sessions: number;
+export const RAW_VISIT_SITE_METRIC_RECIPES = {
+  bounceRate: {
+    atoms: ["bounces", "sessions"],
+    label: "Bounce rate",
+    unit: "ratio",
+    semanticType: "ratio",
+  },
+  durationSampleMeanMs: {
+    atoms: ["totalDurationMs", "durationViews"],
+    label: "Mean of valid Visit durations",
+    unit: "ms",
+    semanticType: "duration",
+  },
+} as const;
+
+export type RawVisitSiteMetric = keyof typeof RAW_VISIT_SITE_METRIC_RECIPES;
+
+/** Internal exact atoms of one supported metric. Scope/partition proof is
+ * required separately; a finalized ratio or mean is never an atom. */
+export type VisitSiteMetricState = Readonly<{
+  [visitSiteMetricState]: true;
+  metric: RawVisitSiteMetric;
+  numerator: number;
+  denominator: number;
 }>;
 
-export function accumulateSessionBounceRate(
-  bounces: number,
-  sessions: number,
-): SessionBounceRateState | null {
+export function accumulateVisitSiteMetric(
+  metric: RawVisitSiteMetric,
+  numerator: number,
+  denominator: number,
+): VisitSiteMetricState | null {
   if (
-    !Number.isSafeInteger(bounces) ||
-    !Number.isSafeInteger(sessions) ||
-    bounces < 0 ||
-    sessions < bounces
+    !Object.hasOwn(RAW_VISIT_SITE_METRIC_RECIPES, metric) ||
+    !Number.isSafeInteger(numerator) ||
+    !Number.isSafeInteger(denominator) ||
+    numerator < 0 ||
+    denominator < 0 ||
+    (metric === "bounceRate" && numerator > denominator) ||
+    (denominator === 0 && numerator !== 0)
   )
     return null;
   return Object.freeze({
-    [bounceRateState]: true as const,
-    bounces: bounces === 0 ? 0 : bounces,
-    sessions: sessions === 0 ? 0 : sessions,
+    [visitSiteMetricState]: true as const,
+    metric,
+    numerator: numerator === 0 ? 0 : numerator,
+    denominator: denominator === 0 ? 0 : denominator,
   });
 }
 
-export function mergeSessionBounceRates(
-  left: SessionBounceRateState,
-  right: SessionBounceRateState,
-): SessionBounceRateState | null {
-  return accumulateSessionBounceRate(
-    left.bounces + right.bounces,
-    left.sessions + right.sessions,
+export function mergeVisitSiteMetricStates(
+  left: VisitSiteMetricState,
+  right: VisitSiteMetricState,
+): VisitSiteMetricState | null {
+  if (left.metric !== right.metric) return null;
+  return accumulateVisitSiteMetric(
+    left.metric,
+    left.numerator + right.numerator,
+    left.denominator + right.denominator,
   );
 }
 
-export function finalizeSessionBounceRate(
-  state: SessionBounceRateState,
+export function finalizeVisitSiteMetric(
+  state: VisitSiteMetricState,
 ): number | null {
-  return sessionBounceRatio(state.bounces, state.sessions);
+  return calculateArithmetic("div", state.numerator, state.denominator);
 }
 
 export function negateNumber(value: unknown): number | null {

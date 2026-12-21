@@ -49,7 +49,7 @@ import {
   datasetValue,
   MISSING_DATASET_VALUE,
   NULL_DATASET_VALUE,
-  type RawVisitBounceRatePartitions,
+  type RawVisitSiteMetricPartitions,
   type TypedDataset,
 } from "./dataset";
 
@@ -383,10 +383,10 @@ function legacyFormula(
   });
 }
 
-function reaggregateVisitBounceRate(
+function reaggregateRawVisitMetric(
   node: CanvasRuntimeReaggregate,
   input: DatasetTable,
-  proof: RawVisitBounceRatePartitions | undefined,
+  proof: RawVisitSiteMetricPartitions | undefined,
   meter: CanvasTransformMeter,
 ): DatasetTable {
   const { fieldId, as } = node.params;
@@ -404,7 +404,7 @@ function reaggregateVisitBounceRate(
   return deriveCanvasTable(
     node.id,
     input,
-    [{ ...field, id: as, aggregation: "state:bounceRate" }],
+    [{ ...field, id: as, aggregation: "state:" + field.id }],
     [{ key: [], values: { [as]: datasetValue(result.value) } }],
     // The output is a finalized scalar; it never inherits the state proof.
     { metadataGrain: "scalar" },
@@ -449,7 +449,7 @@ function run(
   inputs: readonly TypedDataset[],
   transforms: readonly CanvasRuntimeNode[],
   makeMeter: ReturnType<typeof makeCanvasTransformMeter>,
-  proof?: RawVisitBounceRatePartitions,
+  proof?: RawVisitSiteMetricPartitions,
 ): Extract<CanvasTransformExecution, { ok: true }> {
   if (transforms.length > CANVAS_TRANSFORM_LIMITS.nodes)
     failCanvasTransform("budget", ["transforms"], "Too many transforms");
@@ -520,7 +520,7 @@ function run(
     let table: DatasetTable;
     switch (node.kind) {
       case "reaggregate":
-        table = reaggregateVisitBounceRate(node, first, proof, meter);
+        table = reaggregateRawVisitMetric(node, first, proof, meter);
         break;
       case "align":
         table = alignCanvasTables(node, first, source[1]!, meter);
@@ -596,8 +596,8 @@ export function executeCanvasTransforms(
 
 /** Run through the existing Canvas DAG, with only one trusted current query
  * input. This is not a saved operator or an alternate graph executor. */
-export function executeInternalVisitBounceRateDag(
-  proof: RawVisitBounceRatePartitions,
+export function executeInternalVisitMetricDag(
+  proof: RawVisitSiteMetricPartitions,
   transforms: readonly CanvasRuntimeNode[],
   signal?: AbortSignal,
 ): CanvasTransformExecution {

@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  accumulateSessionBounceRate,
+  accumulateVisitSiteMetric,
   ARITHMETIC_SYMBOLS,
   arithmeticOperatorBySymbol,
   averageNumbers,
   calculateArithmetic,
   countDistinctBy,
-  finalizeSessionBounceRate,
+  finalizeVisitSiteMetric,
   finiteNumber,
-  mergeSessionBounceRates,
+  mergeVisitSiteMetricStates,
   negateNumber,
   scalarExtremum,
   sumNumbers,
@@ -63,30 +63,36 @@ describe("shared analytics calculation", () => {
   });
 
   it("merges raw ratio atoms associatively within exact bounds, then finalizes only once", () => {
-    const a = accumulateSessionBounceRate(1, 1)!;
-    const b = accumulateSessionBounceRate(0, 4)!;
-    const c = accumulateSessionBounceRate(2, 5)!;
-    const empty = accumulateSessionBounceRate(0, 0)!;
+    const a = accumulateVisitSiteMetric("bounceRate", 1, 1)!;
+    const b = accumulateVisitSiteMetric("bounceRate", 0, 4)!;
+    const c = accumulateVisitSiteMetric("bounceRate", 2, 5)!;
+    const empty = accumulateVisitSiteMetric("bounceRate", 0, 0)!;
     for (const [x, y, z] of [
       [a, b, c],
       [c, a, b],
       [b, c, a],
     ] as const) {
-      const firstTwo = mergeSessionBounceRates(x, y)!;
-      const lastTwo = mergeSessionBounceRates(y, z)!;
-      expect(mergeSessionBounceRates(firstTwo, z)).toEqual(
-        mergeSessionBounceRates(x, lastTwo),
+      const firstTwo = mergeVisitSiteMetricStates(x, y)!;
+      const lastTwo = mergeVisitSiteMetricStates(y, z)!;
+      expect(mergeVisitSiteMetricStates(firstTwo, z)).toEqual(
+        mergeVisitSiteMetricStates(x, lastTwo),
       );
       expect(
-        finalizeSessionBounceRate(mergeSessionBounceRates(firstTwo, z)!),
+        finalizeVisitSiteMetric(mergeVisitSiteMetricStates(firstTwo, z)!),
       ).toBe(0.3);
     }
-    expect(finalizeSessionBounceRate(mergeSessionBounceRates(a, b)!)).toBe(0.2);
-    expect(finalizeSessionBounceRate(empty)).toBeNull();
-    expect(finalizeSessionBounceRate(b)).toBe(0);
-    const max = accumulateSessionBounceRate(1, Number.MAX_SAFE_INTEGER)!;
-    expect(finalizeSessionBounceRate(max)).toBe(1 / Number.MAX_SAFE_INTEGER);
-    expect(mergeSessionBounceRates(max, a)).toBeNull();
+    expect(finalizeVisitSiteMetric(mergeVisitSiteMetricStates(a, b)!)).toBe(
+      0.2,
+    );
+    expect(finalizeVisitSiteMetric(empty)).toBeNull();
+    expect(finalizeVisitSiteMetric(b)).toBe(0);
+    const max = accumulateVisitSiteMetric(
+      "bounceRate",
+      1,
+      Number.MAX_SAFE_INTEGER,
+    )!;
+    expect(finalizeVisitSiteMetric(max)).toBe(1 / Number.MAX_SAFE_INTEGER);
+    expect(mergeVisitSiteMetricStates(max, a)).toBeNull();
     for (const [bounces, sessions] of [
       [-1, 1],
       [1, -1],
@@ -97,8 +103,51 @@ describe("shared analytics calculation", () => {
       [0, Infinity],
       [0, Number.MAX_SAFE_INTEGER + 1],
     ] as const) {
-      expect(accumulateSessionBounceRate(bounces, sessions)).toBeNull();
+      expect(
+        accumulateVisitSiteMetric("bounceRate", bounces, sessions),
+      ).toBeNull();
     }
+  });
+
+  it("uses duration samples, not sessions, and rejects non-exact, undefined, or cross-metric atoms", () => {
+    const a = accumulateVisitSiteMetric("durationSampleMeanMs", 100, 1)!;
+    const b = accumulateVisitSiteMetric("durationSampleMeanMs", 60, 3)!;
+    const zero = accumulateVisitSiteMetric("durationSampleMeanMs", 0, 1)!;
+    const empty = accumulateVisitSiteMetric("durationSampleMeanMs", 0, 0)!;
+    expect(finalizeVisitSiteMetric(mergeVisitSiteMetricStates(a, b)!)).toBe(40);
+    expect(mergeVisitSiteMetricStates(a, b)).toEqual(
+      mergeVisitSiteMetricStates(b, a),
+    );
+    expect(finalizeVisitSiteMetric(zero)).toBe(0);
+    expect(finalizeVisitSiteMetric(empty)).toBeNull();
+    expect(
+      mergeVisitSiteMetricStates(
+        a,
+        accumulateVisitSiteMetric("bounceRate", 1, 2)!,
+      ),
+    ).toBeNull();
+    for (const [sum, count] of [
+      [-1, 1],
+      [0, -1],
+      [1, 0],
+      [0.5, 2],
+      [0, 1.5],
+      [NaN, 0],
+      [0, Infinity],
+    ] as const)
+      expect(
+        accumulateVisitSiteMetric("durationSampleMeanMs", sum, count),
+      ).toBeNull();
+    expect(
+      mergeVisitSiteMetricStates(
+        a,
+        accumulateVisitSiteMetric(
+          "durationSampleMeanMs",
+          Number.MAX_SAFE_INTEGER,
+          1,
+        )!,
+      ),
+    ).toBeNull();
   });
 
   it("keeps distinct admissibility and scalar order under adapter control", () => {

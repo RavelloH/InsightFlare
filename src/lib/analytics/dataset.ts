@@ -1,10 +1,12 @@
 import { z } from "zod";
 
 import {
-  accumulateSessionBounceRate,
-  finalizeSessionBounceRate,
-  mergeSessionBounceRates,
-  type SessionBounceRateState,
+  accumulateVisitSiteMetric,
+  finalizeVisitSiteMetric,
+  mergeVisitSiteMetricStates,
+  RAW_VISIT_SITE_METRIC_RECIPES,
+  type RawVisitSiteMetric,
+  type VisitSiteMetricState,
 } from "./calculation";
 
 export const columnRefSchema = z.strictObject({
@@ -208,18 +210,20 @@ export function readDatasetValue(
     : MISSING_DATASET_VALUE;
 }
 
-/** Closed, request-local bounceRate proof. Only the exact original raw table
+/** Closed, request-local raw Visit metric proof. Only the exact original raw table
  * has this capability; arbitrary tables, transforms, decoded cells and
  * reported ratios cannot acquire it. Partition and atom state is not wire data. */
-export class RawVisitBounceRatePartitions {
-  static readonly fieldId = "bounceRate";
+export class RawVisitSiteMetricPartitions {
+  readonly #metric: RawVisitSiteMetric;
   readonly #table: DatasetTable;
-  readonly #states: readonly SessionBounceRateState[];
+  readonly #states: readonly VisitSiteMetricState[];
 
   private constructor(
+    metric: RawVisitSiteMetric,
     table: DatasetTable,
-    states: readonly SessionBounceRateState[],
+    states: readonly VisitSiteMetricState[],
   ) {
+    this.#metric = metric;
     this.#table = table;
     this.#states = states;
   }
@@ -235,17 +239,19 @@ export class RawVisitBounceRatePartitions {
    * partition; no undetected pagination, fallback or partial input is admitted.
    */
   static fromCompleteCurrentRaw(
+    metric: RawVisitSiteMetric,
     id: string,
     window: DatasetWindow,
     authorizedSiteIds: readonly string[],
     partitions: readonly {
       readonly siteId: string;
-      readonly bounces: number;
-      readonly sessions: number;
+      readonly numerator: number;
+      readonly denominator: number;
     }[],
-  ): RawVisitBounceRatePartitions | null {
+  ): RawVisitSiteMetricPartitions | null {
     const authorized = new Set(authorizedSiteIds);
     if (
+      !Object.hasOwn(RAW_VISIT_SITE_METRIC_RECIPES, metric) ||
       authorized.size !== authorizedSiteIds.length ||
       authorized.has("") ||
       !Number.isSafeInteger(window.fromMs) ||
@@ -255,12 +261,13 @@ export class RawVisitBounceRatePartitions {
     )
       return null;
 
+    const recipe = RAW_VISIT_SITE_METRIC_RECIPES[metric];
     const consumed = new Set<string>();
-    const states: SessionBounceRateState[] = [];
+    const states: VisitSiteMetricState[] = [];
     const rows: DatasetRow[] = [];
-    for (const { siteId, bounces, sessions } of partitions) {
+    for (const { siteId, numerator, denominator } of partitions) {
       if (!authorized.has(siteId) || consumed.has(siteId)) return null;
-      const state = accumulateSessionBounceRate(bounces, sessions);
+      const state = accumulateVisitSiteMetric(metric, numerator, denominator);
       if (!state) return null;
       consumed.add(siteId);
       states.push(state);
@@ -270,8 +277,8 @@ export class RawVisitBounceRatePartitions {
           key: Object.freeze([key]),
           values: Object.freeze({
             site: key,
-            [this.fieldId]: Object.freeze(
-              datasetValue(finalizeSessionBounceRate(state)),
+            [metric]: Object.freeze(
+              datasetValue(finalizeVisitSiteMetric(state)),
             ),
           }),
         }),
@@ -291,18 +298,19 @@ export class RawVisitBounceRatePartitions {
         semanticType: "site",
       },
       {
-        id: this.fieldId,
-        label: "Bounce rate",
+        id: metric,
+        label: recipe.label,
         role: "measure",
         type: "number",
-        unit: "ratio",
+        unit: recipe.unit,
         nullable: true,
-        aggregation: "bounceRate",
+        aggregation: metric,
         additivity: "non-additive",
-        semanticType: "ratio",
+        semanticType: recipe.semanticType,
       },
     ];
-    return new RawVisitBounceRatePartitions(
+    return new RawVisitSiteMetricPartitions(
+      metric,
       Object.freeze({
         id,
         kind: "table",
@@ -330,18 +338,15 @@ export class RawVisitBounceRatePartitions {
     | { readonly kind: "unsupported" | "unsafe-integer" } {
     // Object identity is stronger than checking a serialized metadata claim.
     // Even a byte-identical replacement table is not the authorized source.
-    if (
-      source !== this.#table ||
-      fieldId !== RawVisitBounceRatePartitions.fieldId
-    )
+    if (source !== this.#table || fieldId !== this.#metric)
       return { kind: "unsupported" };
-    let state = accumulateSessionBounceRate(0, 0)!;
+    let state = accumulateVisitSiteMetric(this.#metric, 0, 0)!;
     for (const next of this.#states) {
       charge();
-      const merged = mergeSessionBounceRates(state, next);
+      const merged = mergeVisitSiteMetricStates(state, next);
       if (!merged) return { kind: "unsafe-integer" };
       state = merged;
     }
-    return { kind: "exact", value: finalizeSessionBounceRate(state) };
+    return { kind: "exact", value: finalizeVisitSiteMetric(state) };
   }
 }

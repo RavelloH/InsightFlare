@@ -1,8 +1,10 @@
 import {
   AGGREGATE_OPERATORS,
   calculateArithmetic,
+  RAW_VISIT_SITE_METRIC_RECIPES,
+  type RawVisitSiteMetric,
 } from "@/lib/analytics/calculation";
-import { RawVisitBounceRatePartitions } from "@/lib/analytics/dataset";
+import { RawVisitSiteMetricPartitions } from "@/lib/analytics/dataset";
 import { D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
@@ -800,7 +802,7 @@ function denyChangedVisitPartitionScope(): never {
 
 /** Internal exact source for one current-window raw Query→DAG proof. Callers
  * cannot inject selectors, qualification, time evidence, or fallback modes. */
-export async function readVisitBounceRatePartitionsFromD1(
+export async function readRawVisitSiteMetricPartitionsFromD1(
   env: Env,
   snapshot: SemanticSubjectDomain,
   request: Pick<
@@ -808,8 +810,9 @@ export async function readVisitBounceRatePartitionsFromD1(
     "context" | "time" | "authorizationFingerprint"
   >,
   datasetId: string,
+  metric: RawVisitSiteMetric,
   execution: EventExploreExecution = {},
-): Promise<RawVisitBounceRatePartitions> {
+): Promise<RawVisitSiteMetricPartitions> {
   const now = execution.now ?? Date.now;
   const bounded = {
     ...execution,
@@ -838,7 +841,7 @@ export async function readVisitBounceRatePartitionsFromD1(
         key !== "authorizationFingerprint",
     )
   )
-    invalid("query", "unsupported_bounce_rate_partition_shape");
+    invalid("query", "unsupported_visit_site_partition_shape");
   if (
     time.fullHistory ||
     time.readRange ||
@@ -851,7 +854,7 @@ export async function readVisitBounceRatePartitionsFromD1(
     time.range.endExclusiveMs - time.range.startMs >
       (context.policy.limits.maxRangeMs ?? Infinity)
   )
-    invalid("timeRange", "unsupported_bounce_rate_partition_window");
+    invalid("timeRange", "unsupported_visit_site_partition_window");
   if (snapshot.siteIds.length > MAX_GROUPS) expensive();
   // Pin the admitted site/range values before any asynchronous provider call.
   const siteIds = [...snapshot.siteIds];
@@ -864,6 +867,10 @@ export async function readVisitBounceRatePartitionsFromD1(
     capturedAtMs: time.capturedAtMs,
   };
 
+  if (!Object.hasOwn(RAW_VISIT_SITE_METRIC_RECIPES, metric))
+    invalid("query", "unsupported_visit_site_partition_metric");
+  const [numeratorKey, denominatorKey] =
+    RAW_VISIT_SITE_METRIC_RECIPES[metric].atoms;
   const input = {
     context,
     time: current,
@@ -873,8 +880,8 @@ export async function readVisitBounceRatePartitionsFromD1(
     scopePreference: "auto",
     dimensions: [{ id: "site", field: { kind: "visit", field: "site" } }],
     measures: [
-      { id: "bounces", operation: "metric", metric: "bounces" },
-      { id: "sessions", operation: "metric", metric: "sessions" },
+      { id: numeratorKey, operation: "metric", metric: numeratorKey },
+      { id: denominatorKey, operation: "metric", metric: denominatorKey },
     ],
   } satisfies VisitExploreQuery;
   validateVisitExplore(input);
@@ -913,18 +920,20 @@ export async function readVisitBounceRatePartitionsFromD1(
   };
   const partitions = rows.map(({ dimensions, measures }) => {
     const site = dimensions.site;
-    const { bounces, sessions } = measures;
+    const numerator = measures[numeratorKey];
+    const denominator = measures[denominatorKey];
     if (
       site?.kind !== "value" ||
       typeof site.value !== "string" ||
-      typeof bounces !== "number" ||
-      typeof sessions !== "number"
+      typeof numerator !== "number" ||
+      typeof denominator !== "number"
     )
       return unavailable();
-    return { siteId: site.value, bounces, sessions };
+    return { siteId: site.value, numerator, denominator };
   });
   return (
-    RawVisitBounceRatePartitions.fromCompleteCurrentRaw(
+    RawVisitSiteMetricPartitions.fromCompleteCurrentRaw(
+      metric,
       datasetId,
       {
         fromMs: current.range.startMs,
@@ -960,7 +969,7 @@ function planTeamVisitAggregates(
   if (usesScopedDataset && !metadata)
     invalid("filters", "scoped_dataset_metadata_required");
   if (options?.currentRawTeam && usesScopedDataset)
-    invalid("filters", "unsupported_bounce_rate_partition_filters");
+    invalid("filters", "unsupported_visit_site_partition_filters");
 
   const w = windowFor(input.time);
   const dimensions = visitGroupPlan(input, w, options);

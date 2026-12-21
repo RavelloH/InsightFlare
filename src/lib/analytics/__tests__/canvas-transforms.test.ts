@@ -5,14 +5,14 @@ import {
   canvasTransformSchema,
   executeCanvasComparisonTransforms,
   executeCanvasTransforms,
-  executeInternalVisitBounceRateDag,
+  executeInternalVisitMetricDag,
 } from "@/lib/analytics/canvas-transforms";
 import {
   type DatasetColumn,
   type DatasetRow,
   type DatasetTable,
   type DatasetValue,
-  RawVisitBounceRatePartitions,
+  RawVisitSiteMetricPartitions,
 } from "@/lib/analytics/dataset";
 
 const v = (value: string | number | boolean): DatasetValue => ({
@@ -1746,10 +1746,11 @@ describe("conservative composition and window numerical boundaries", () => {
 
 describe("internal trusted Visit reaggregation", () => {
   const report = { fromMs: 1, toMs: 10, timeZone: "UTC" };
-  const a = { siteId: "a", bounces: 1, sessions: 1 };
-  const b = { siteId: "b", bounces: 0, sessions: 4 };
-  const create = RawVisitBounceRatePartitions.fromCompleteCurrentRaw.bind(
-    RawVisitBounceRatePartitions,
+  const a = { siteId: "a", numerator: 1, denominator: 1 };
+  const b = { siteId: "b", numerator: 0, denominator: 4 };
+  const create = RawVisitSiteMetricPartitions.fromCompleteCurrentRaw.bind(
+    RawVisitSiteMetricPartitions,
+    "bounceRate",
     "query",
     report,
   );
@@ -1766,9 +1767,10 @@ describe("internal trusted Visit reaggregation", () => {
     expect(create(["a", "a"], [a])).toBeNull();
     expect(create(["a"], [a, b])).toBeNull();
     expect(create([""], [{ ...a, siteId: "" }])).toBeNull();
-    expect(create(["a"], [{ ...a, sessions: 0 }])).toBeNull();
+    expect(create(["a"], [{ ...a, denominator: 0 }])).toBeNull();
     expect(
-      RawVisitBounceRatePartitions.fromCompleteCurrentRaw(
+      RawVisitSiteMetricPartitions.fromCompleteCurrentRaw(
+        "bounceRate",
         "query",
         { ...report, toMs: report.fromMs },
         ["a"],
@@ -1777,9 +1779,9 @@ describe("internal trusted Visit reaggregation", () => {
     ).toBeNull();
     const tooBig = create(
       ["a", "b"],
-      [{ ...a, sessions: Number.MAX_SAFE_INTEGER }, b],
+      [{ ...a, denominator: Number.MAX_SAFE_INTEGER }, b],
     )!;
-    expect(executeInternalVisitBounceRateDag(tooBig, [node])).toMatchObject({
+    expect(executeInternalVisitMetricDag(tooBig, [node])).toMatchObject({
       ok: false,
       issue: {
         code: "precision",
@@ -1790,7 +1792,8 @@ describe("internal trusted Visit reaggregation", () => {
 
   it("does not accept another window, disclosed rates, or cloned partial/rollup metadata as state", () => {
     const first = create(["a", "b"], [a, b])!;
-    const another = RawVisitBounceRatePartitions.fromCompleteCurrentRaw(
+    const another = RawVisitSiteMetricPartitions.fromCompleteCurrentRaw(
+      "bounceRate",
       "query",
       { ...report, fromMs: 9, toMs: 11 },
       ["a", "b"],
@@ -1813,7 +1816,7 @@ describe("internal trusted Visit reaggregation", () => {
       });
     }
     expect(
-      executeInternalVisitBounceRateDag(first, [
+      executeInternalVisitMetricDag(first, [
         {
           ...node,
           inputs: ["query", "other"],
@@ -1821,7 +1824,7 @@ describe("internal trusted Visit reaggregation", () => {
       ]),
     ).toMatchObject({ ok: false, issue: { code: "invalid_transform" } });
     expect(
-      executeInternalVisitBounceRateDag(first, [
+      executeInternalVisitMetricDag(first, [
         {
           ...node,
           params: { ...node.params, fieldId: "site" },
@@ -1829,7 +1832,7 @@ describe("internal trusted Visit reaggregation", () => {
       ]),
     ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
     expect(
-      executeInternalVisitBounceRateDag(first, [
+      executeInternalVisitMetricDag(first, [
         node,
         {
           ...node,

@@ -7,7 +7,7 @@ import { createMigratedDatabase } from "@/../scripts/schema/database";
 import {
   canvasTransformSchema,
   executeCanvasTransforms,
-  executeInternalVisitBounceRateDag,
+  executeInternalVisitMetricDag,
 } from "@/lib/analytics/canvas-transforms";
 import { datasetValue } from "@/lib/analytics/dataset";
 import {
@@ -52,7 +52,7 @@ import {
 } from "@/lib/edge/analytics/providers/d1/internal/team";
 import {
   queryAuthorizedVisitExploreFromD1,
-  readVisitBounceRatePartitionsFromD1,
+  readRawVisitSiteMetricPartitionsFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 import { readTeamBreakdown } from "@/lib/edge/analytics/providers/d1/operations/team-breakdown";
 import type { Env } from "@/lib/edge/types";
@@ -884,7 +884,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         );
         local.trace.preparedSql.length = 0;
         local.trace.bindings.length = 0;
-        const source = await readVisitBounceRatePartitionsFromD1(
+        const source = await readRawVisitSiteMetricPartitionsFromD1(
           local.env,
           snapshot,
           {
@@ -893,6 +893,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
             authorizationFingerprint: "fixture-owner",
           },
           "sites",
+          "bounceRate",
         );
         const beforeDag = local.trace.preparedSql.length;
         const factSql = local.trace.preparedSql.filter((sql) =>
@@ -923,7 +924,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         });
         expect(JSON.stringify(source)).toBe("{}");
 
-        const merged = executeInternalVisitBounceRateDag(source, [
+        const merged = executeInternalVisitMetricDag(source, [
           { ...reaggregate, inputs: [...reaggregate.inputs] },
         ]);
         expect(merged.ok).toBe(true);
@@ -1003,7 +1004,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
       expect(
         literal.ok && literal.datasets.get("mean")?.rows[0]?.values.avg,
       ).toEqual(datasetValue(0.5));
-      const unproven = executeInternalVisitBounceRateDag(dual, [
+      const unproven = executeInternalVisitMetricDag(dual, [
         {
           id: "copy",
           kind: "project",
@@ -1050,11 +1051,12 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         },
       });
       const read = (params = request) =>
-        readVisitBounceRatePartitionsFromD1(
+        readRawVisitSiteMetricPartitionsFromD1(
           local.env,
           snapshot,
           params,
           "sites",
+          "bounceRate",
         );
       await expect(
         read({
@@ -1068,7 +1070,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
           time: { ...request.time, readRange: time.range },
         }),
       ).rejects.toMatchObject(
-        invalid("timeRange", "unsupported_bounce_rate_partition_window"),
+        invalid("timeRange", "unsupported_visit_site_partition_window"),
       );
       const nonempty = {
         ...request,
@@ -1078,7 +1080,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         ),
       };
       await expect(read(nonempty)).rejects.toMatchObject(
-        invalid("query", "unsupported_bounce_rate_partition_shape"),
+        invalid("query", "unsupported_visit_site_partition_shape"),
       );
       expect(local.trace.preparedSql).toHaveLength(0);
 
@@ -1088,6 +1090,195 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
       await expect(read()).rejects.toMatchObject(denied);
       expect(local.trace.preparedSql).toHaveLength(1);
       expect(local.trace.preparedSql[0]).not.toMatch(/\bFROM visits\b/i);
+    } finally {
+      local.db.close();
+    }
+  });
+
+  it("reaggregates the exact raw Visit duration sample mean, not the session-denominator duration", async () => {
+    const local = crossSiteFixture(100);
+    try {
+      local.db.exec("DELETE FROM visits");
+      const add = local.db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,status,
+        started_at,last_activity_at,pathname,hostname,duration_ms
+      ) VALUES (?,?,?,'same-session','visitor','complete',?,?,'/','example.test',?)`);
+      for (const [name, pk, offset, duration] of [
+        ["a", 1, 0, 100],
+        ["b-zero", 99, 1, 0],
+        ["b-20", 99, 2, 20],
+        ["b-40", 99, 3, 40],
+        ["b-unknown", 99, 4, null],
+        ["b-negative", 99, 5, -10],
+        ["zero-only", 3, 6, 0],
+        ["negative-only", 4, 7, -1],
+        ["missing-only", 4, 8, null],
+        ["not-granted", 2, 9, 2000],
+        ["second-day", 1, day, 500],
+      ] as const) {
+        add.run(pk, `site-${pk}`, name, from + offset, from + offset, duration);
+      }
+      const current = createQueryTime(from, from + day, "UTC", twoDays.nowMs);
+      const field = "durationSampleMeanMs";
+      const node = {
+        id: "merged",
+        kind: "reaggregate" as const,
+        inputs: ["sites"],
+        params: { fieldId: field, as: "mean" },
+      };
+      expect(canvasTransformSchema.safeParse(node).success).toBe(false);
+      const oracle = local.db
+        .prepare(`SELECT COUNT(*) AS n, SUM(duration_ms) AS total, AVG(duration_ms) AS mean
+        FROM visits WHERE site_pk IN (1, 99) AND started_at >= ? AND started_at < ?
+          AND typeof(duration_ms) IN ('integer','real') AND duration_ms >= 0`);
+      expect(oracle.get(from, from + day)).toEqual({
+        n: 4,
+        total: 160,
+        mean: 40,
+      });
+
+      async function read(ids: readonly string[]) {
+        local.trace.preparedSql.length = 0;
+        local.trace.bindings.length = 0;
+        const snapshot = createSemanticSubjectDomain({
+          origin: "team",
+          teamId: "team" as TeamId,
+          siteIds: ids.map((id) => id as SiteId),
+        });
+        return readRawVisitSiteMetricPartitionsFromD1(
+          local.env,
+          snapshot,
+          {
+            context: teamQueryContext(
+              "team",
+              "private-dashboard",
+              snapshot.siteIds,
+            ),
+            time: current,
+            authorizationFingerprint: "fixture-owner",
+          },
+          "sites",
+          field,
+        );
+      }
+      const dual = ["site-1", "site-99"];
+      for (const [ids, expected, reads] of [
+        [["site-1"], 100, 2],
+        [["site-3"], 0, 2],
+        [["site-4"], null, 2],
+        [["site-5"], null, 2],
+        [[], null, 0],
+        [dual, 40, 2],
+        [
+          local.ids
+            .filter((id) => !["site-2", "site-3", "site-4"].includes(id))
+            .reverse(),
+          40,
+          2,
+        ],
+        // Force uneven second shard while keeping observable 0 as a fifth sample.
+        [local.ids.filter((id) => id !== "site-2").reverse(), 32, 4],
+      ] as const) {
+        const proof = await read(ids);
+        const factBinds = local.trace.preparedSql
+          .map((sql, i) =>
+            /\bFROM visits\b/i.test(sql)
+              ? local.trace.bindings[i]!.length
+              : null,
+          )
+          .filter((item) => item !== null);
+        expect(factBinds).toHaveLength(reads);
+        if (reads === 4) expect(factBinds).toEqual([100, 100, 5, 5]);
+        expect(proof.table.columns.map(({ id }) => id)).toEqual([
+          "site",
+          field,
+        ]);
+        expect(JSON.stringify(proof)).toBe("{}");
+        const countBefore = local.trace.preparedSql.length;
+        const result = executeInternalVisitMetricDag(proof, [node]);
+        expect(result.ok && result.datasets.get("merged")).toMatchObject({
+          rows: [{ values: { mean: datasetValue(expected) } }],
+          columns: [
+            {
+              id: "mean",
+              type: "number",
+              unit: "ms",
+              semanticType: "duration",
+              additivity: "non-additive",
+              aggregation: "state:" + field,
+            },
+          ],
+        });
+        expect(local.trace.preparedSql).toHaveLength(countBefore);
+      }
+
+      const direct = await queryAuthorizedVisitExploreFromD1(
+        local.env,
+        teamVisit(dual, {
+          time: current,
+          dimensions: [],
+          sort: undefined,
+          measures: [
+            {
+              id: "mean",
+              operation: "avg",
+              field: { kind: "visit", field: "durationMs" },
+            },
+            { id: "perSession", operation: "metric", metric: "avgDurationMs" },
+          ],
+        }),
+        {},
+      );
+      expect(direct.value.rows[0]?.measures).toEqual({
+        mean: 40,
+        perSession: 80,
+      });
+      const proof = await read(dual);
+      const literal = executeCanvasTransforms(
+        [proof.table],
+        [
+          {
+            id: "ordinary",
+            kind: "group",
+            inputs: ["sites"],
+            params: {
+              keys: [],
+              measures: [{ fieldId: field, as: "average", operator: "avg" }],
+            },
+          },
+        ],
+      );
+      expect(
+        literal.ok && literal.datasets.get("ordinary")?.rows[0]?.values.average,
+      ).toEqual(datasetValue(60));
+      expect(
+        executeInternalVisitMetricDag(proof, [
+          { ...node, params: { fieldId: "bounceRate", as: "wrong" } },
+        ]),
+      ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+
+      const update = local.db.prepare(
+        "UPDATE visits SET duration_ms=? WHERE visit_id=?",
+      );
+      update.run(0.5, "b-zero");
+      update.run(19.5, "b-20"); // Same total; the explicit fraction proof must still reject.
+      await expect(read(dual)).rejects.toMatchObject({
+        domainError: {
+          kind: "invalid-input",
+          issues: [{ path: "measures", code: "unsafe_measure_value" }],
+        },
+      });
+      update.run(0, "b-zero");
+      update.run(20, "b-20");
+      update.run(Number.MAX_SAFE_INTEGER, "a");
+      const overflow = await read(dual); // Each site state is individually safe.
+      expect(executeInternalVisitMetricDag(overflow, [node])).toMatchObject({
+        ok: false,
+        issue: {
+          code: "precision",
+          path: ["transforms", 0, "params", "fieldId"],
+        },
+      });
     } finally {
       local.db.close();
     }
