@@ -76,6 +76,7 @@ import {
   useDashboardQueryControls,
 } from "@/components/dashboard/shell/dashboard-query-provider";
 import {
+  addPrivateCanvasVisitCard,
   canvasDashboardDetailQueryOptions,
   createCanvasDashboard,
   dashboardKeys,
@@ -1723,6 +1724,7 @@ function PrivateCanvasSourceChooser({
   onPreview,
   conversion = false,
   previewDisabled = false,
+  actionLabel,
   onEdit,
   renderAfter,
 }: {
@@ -1734,6 +1736,7 @@ function PrivateCanvasSourceChooser({
   readonly onPreview: (source: DataSource) => void;
   readonly conversion?: boolean;
   readonly previewDisabled?: boolean;
+  readonly actionLabel?: string;
   readonly onEdit?: () => void;
   readonly renderAfter?: (source: DataSource | null) => ReactNode;
 }) {
@@ -1804,7 +1807,8 @@ function PrivateCanvasSourceChooser({
         }
         onClick={() => chosen && onPreview(chosen)}
       >
-        {conversion ? canvasCopy(locale, "reviewSource") : copy.preview}
+        {actionLabel ??
+          (conversion ? canvasCopy(locale, "reviewSource") : copy.preview)}
       </Button>
       {renderAfter?.(chosen)}
     </div>
@@ -2192,6 +2196,37 @@ function PrivateScopedCanvasBody({
       await refreshSavedSource();
     },
   });
+  const [addVisitOpen, setAddVisitOpen] = useState(false);
+  const [visitTitle, setVisitTitle] = useState("");
+  const addVisit = useMutation({
+    mutationFn: (source: Exclude<DataSource, { type: "site" }>) =>
+      addPrivateCanvasVisitCard(dashboard.id, {
+        expectedRevision: dashboard.revision,
+        title: visitTitle.trim(),
+        source,
+      }),
+    onSuccess: async () => {
+      setAddVisitOpen(false);
+      setVisitTitle("");
+      await refreshSavedSource();
+      toast.success(messages.customDashboards.toasts.saved);
+    },
+    onError: (error) => {
+      // The person can keep the typed title and selection until deciding to
+      // reload. Do not retry a stale write against a newer revision.
+      if (
+        error instanceof DashboardRequestError &&
+        error.code === "dashboard_revision_conflict"
+      ) {
+        toast.error(messages.customDashboards.toasts.conflict, {
+          action: {
+            label: messages.customDashboards.toasts.reload,
+            onClick: () => void refreshSavedSource(),
+          },
+        });
+      } else errorToast(messages, error);
+    },
+  });
   const previewCard = preview ? cards.get(preview.card.id) : undefined;
   const savedSource = previewCard
     ? privateCanvasSourcePreviewQuery(previewCard)?.source
@@ -2208,6 +2243,7 @@ function PrivateScopedCanvasBody({
     savedSource &&
     keepsScopedSource &&
     !samePrivateCanvasSource(savedSource, preview.source);
+  const canAddVisit = dashboard.config.cards.length < DASHBOARD_LIMITS.cards;
   const previewHint = canvasCopy(locale, "sourcePreviewHint");
   const sources = catalog.loading
     ? []
@@ -2224,14 +2260,55 @@ function PrivateScopedCanvasBody({
         title={dashboard.name}
         subtitle={[
           dashboard.description,
-          candidates.length
-            ? canvasCopy(locale, "sourceEditingOnly")
-            : messages.siteAnnotations.readOnly,
+          canAddVisit
+            ? canvasCopy(locale, "scopedVisitsEditing")
+            : candidates.length
+              ? canvasCopy(locale, "sourceEditingOnly")
+              : messages.siteAnnotations.readOnly,
           ...sources,
         ]
           .filter(Boolean)
           .join(" · ")}
       />
+
+      {!catalog.loading && canAddVisit ? (
+        <AdvancedOptions
+          label={canvasCopy(locale, "addScopedVisits")}
+          open={addVisitOpen}
+          onOpenChange={setAddVisitOpen}
+        >
+          <fieldset
+            disabled={addVisit.isPending || saveSource.isPending}
+            className="grid max-w-md gap-3"
+          >
+            <p className="text-sm text-muted-foreground">
+              {canvasCopy(locale, "scopedVisitsHelp")}
+            </p>
+            <Label className="grid gap-1.5">
+              {canvasCopy(locale, "scopedVisitsTitle")}
+              <Input
+                value={visitTitle}
+                onChange={(event) => setVisitTitle(event.target.value)}
+                maxLength={DASHBOARD_LIMITS.titleLength}
+              />
+            </Label>
+            <PrivateCanvasSourceChooser
+              source={{ type: "team", teamId: team.id }}
+              catalog={catalog}
+              team={team}
+              locale={locale}
+              messages={messages}
+              conversion
+              previewDisabled={addVisit.isPending || saveSource.isPending}
+              actionLabel={canvasCopy(locale, "saveScopedVisits")}
+              onPreview={(source) => {
+                if (source.type !== "site" && !addVisit.isPending)
+                  addVisit.mutate(source);
+              }}
+            />
+          </fieldset>
+        </AdvancedOptions>
+      ) : null}
 
       {candidate && !catalog.loading ? (
         <div className="space-y-2 border border-border p-3">
@@ -2309,7 +2386,7 @@ function PrivateScopedCanvasBody({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={saveSource.isPending}
+                  disabled={saveSource.isPending || addVisit.isPending}
                   onClick={() => saveSource.mutate(preview)}
                 >
                   {saveSource.isPending ? <Spinner /> : null}

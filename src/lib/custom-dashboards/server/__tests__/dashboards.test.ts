@@ -20,6 +20,7 @@ import {
 } from "@/lib/custom-dashboards/client/api";
 import {
   DASHBOARD_CONFIG_VERSION,
+  DASHBOARD_LIMITS,
   dashboardConfigSchema,
   type DataSource,
 } from "@/lib/custom-dashboards/contract/config";
@@ -2905,6 +2906,319 @@ describe("dashboard resource API", () => {
       code: "capability-denied",
     });
     expect(factSql()).toHaveLength(0);
+  });
+
+  it("authors one exact independent scoped Visits card in a private owner V3 write", async () => {
+    const { database, env } = fixture();
+    const id = "12345678-1234-4123-8123-123456789ade";
+    const oldId = "read-only-card";
+    insertReadOnlyScopedDashboard(database, id, "member", "team-a", {
+      type: "team",
+      teamId: "team-a",
+    });
+    const legacyId = "12345678-1234-4123-8123-123456789adf";
+    database
+      .prepare(
+        `INSERT INTO dashboards(
+      id,owner_user_id,team_id,visibility,name,config_json,config_version,revision
+    ) VALUES(?,'member','team-a','private','Historic V1',?,?,4)`,
+      )
+      .run(
+        legacyId,
+        JSON.stringify(configFor("site-a1")),
+        DASHBOARD_CONFIG_VERSION,
+      );
+    const row = database.prepare(
+      "SELECT config_json,config_version,revision FROM dashboards WHERE id=?",
+    );
+    const legacyRecord = row.get(legacyId);
+    const original = row.get(id)!;
+    const before = JSON.parse(String(original.config_json));
+    const grant = database.prepare(`UPDATE team_members SET site_ids_json=?
+      WHERE team_id='team-a' AND user_id='member'`);
+    grant.run('["site-a1","site-a2"]');
+    database.exec("INSERT INTO site_identities(site_id) SELECT id FROM sites");
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const traced = { ...env, DB: createSqliteD1Database(database, trace) };
+    const facts = () =>
+      trace.preparedSql.filter((sql) => factStatement.test(sql));
+    const query = "?configVersion=3&view=add-visit-card";
+    const body = {
+      expectedRevision: 1,
+      title: "  Combined Visits  ",
+      source: { type: "sites", siteIds: ["site-a2", "site-a1"] },
+    };
+    const add = (
+      bodyInput: unknown = body,
+      user = "member",
+      search = query,
+      target = id,
+    ) =>
+      call(traced, user, "PATCH", {
+        id: target,
+        query: search,
+        body: bodyInput,
+      });
+    for (const [input, user, search, target, status, error] of [
+      [body, "limited", query, id, 404, "dashboard_not_found"],
+      [
+        body,
+        "member",
+        "?configVersion=2&view=add-visit-card",
+        id,
+        422,
+        "invalid_dashboard",
+      ],
+      // The existing portable handler still rejects this unrecognized body.
+      [body, "member", query, legacyId, 400, "invalid_dashboard"],
+      [
+        body,
+        "member",
+        query + "&cardId=" + oldId,
+        id,
+        400,
+        "invalid_dashboard",
+      ],
+      [
+        { ...body, scopePreference: "visitor" },
+        "member",
+        query,
+        id,
+        400,
+        "invalid_dashboard",
+      ],
+      [
+        { ...body, source: { type: "site", siteId: "site-a1" } },
+        "member",
+        query,
+        id,
+        400,
+        "invalid_dashboard",
+      ],
+      [
+        { ...body, source: { type: "sites", siteIds: ["site-a1", "site-a1"] } },
+        "member",
+        query,
+        id,
+        400,
+        "invalid_dashboard",
+      ],
+      [
+        { ...body, source: { type: "sites", siteIds: ["site-a1", "site-b1"] } },
+        "member",
+        query,
+        id,
+        400,
+        "dashboard_source_out_of_scope",
+      ],
+      [
+        { ...body, source: { type: "team", teamId: "team-b" } },
+        "member",
+        query,
+        id,
+        400,
+        "dashboard_source_out_of_scope",
+      ],
+      [
+        { ...body, expectedRevision: 47 },
+        "member",
+        query,
+        id,
+        409,
+        "dashboard_revision_conflict",
+      ],
+    ] as const) {
+      trace.preparedSql.length = 0;
+      const r = await add(input, user, search, target);
+      expect(
+        r.status,
+        JSON.stringify({ search, target, input, payload: r.json }),
+      ).toBe(status);
+      expect(r.json.error?.code).toBe(error);
+      expect(facts()).toHaveLength(0);
+      expect(row.get(id)).toEqual(original);
+      expect(row.get(legacyId)).toEqual(legacyRecord);
+    }
+    trace.preparedSql.length = 0;
+    const saved = await add();
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    expect(saved.json.revision).toBe(2);
+    expect(facts()).toHaveLength(0);
+    const cardId = String(saved.json.cardId);
+    expect(cardId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(cardId).not.toBe(oldId);
+    const { config_json, config_version, revision } = row.get(id)!;
+    expect([config_version, revision]).toEqual([3, 2]);
+    const raw = JSON.parse(String(config_json));
+    const card = raw.cards.at(-1);
+    expect(card).toMatchObject({
+      id: cardId,
+      title: "Combined Visits",
+      transforms: [],
+      queries: [
+        {
+          id: "visit-views",
+          kind: "explore",
+          source: { type: "sites", siteIds: ["site-a1", "site-a2"] },
+          context: {
+            filterMode: "independent",
+            filterDsl: "",
+            scopePreference: "auto",
+            comparison: "never",
+          },
+          definition: {
+            source: "visit",
+            dimensions: [],
+            measures: [{ id: "views", operation: "metric", metric: "views" }],
+          },
+        },
+      ],
+      visualization: {
+        mode: "preset",
+        presetId: "metric",
+        bindings: { value: [{ datasetId: "visit-views", fieldId: "views" }] },
+      },
+    });
+    expect(raw).toEqual({
+      ...before,
+      cards: [...before.cards, card],
+      layout: {
+        ...before.layout,
+        items: [...before.layout.items, { cardId, size: "cube" }],
+      },
+    });
+    expect(row.get(legacyId)).toEqual(legacyRecord);
+    await expect(add()).resolves.toMatchObject({
+      status: 409,
+      json: { error: { code: "dashboard_revision_conflict" } },
+    });
+    expect(row.get(id)?.revision).toBe(2);
+
+    const start = Date.UTC(2026, 10, 1);
+    const end = start + 60_000;
+    const put =
+      database.prepare(`INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,
+      pathname,started_at,last_activity_at,status,hostname)
+      SELECT site_pk,site_id,?1,?1,?1,'/counted',?2,?2,'complete','fixture.test'
+      FROM site_identities WHERE site_id=?3`);
+    for (const [site, n] of [
+      ["site-a1", 2],
+      ["site-a2", 3],
+      ["site-b1", 7],
+    ] as const)
+      for (let i = 0; i < n; i++) put.run(site + "-" + i, start + i, site);
+    put.run("outside", end, "site-a1");
+    const readCard = async () =>
+      call(traced, "member", "GET", {
+        id,
+        query:
+          "?" +
+          new URLSearchParams({
+            configVersion: "3",
+            view: "data",
+            cardId,
+            timeRange: JSON.stringify({
+              kind: "absolute",
+              from: new Date(start).toISOString(),
+              to: new Date(end).toISOString(),
+              timeZone: "UTC",
+            }),
+            filterDsl: 'page.path eq "/would-hide-all"',
+            reference: JSON.stringify({ mode: "previous" }),
+          }),
+      });
+    trace.preparedSql.length = 0;
+    const read = await readCard();
+    expect(read.status, JSON.stringify(read.json)).toBe(200);
+    expect(read.json.data).toMatchObject({
+      status: "ok",
+      queriesExecuted: 1,
+      referenceDatasets: [],
+      datasets: [
+        {
+          id: "visit-views",
+          metadata: {
+            factSource: "visit",
+            provenance: "raw",
+            precision: "exact",
+            completeness: "complete",
+            window: { fromMs: start, toMs: end, timeZone: "UTC" },
+          },
+          rows: [{ values: { views: datasetValue(5) } }],
+        },
+      ],
+    });
+    expect(facts()).toHaveLength(2);
+    expect(
+      (await call(traced, "member", "GET", { id, query: "?configVersion=3" }))
+        .json.dashboard.config,
+    ).toMatchObject({
+      version: 3,
+      cards: [{ id: oldId }, { id: cardId, title: "Combined Visits" }],
+    });
+    grant.run('["site-a1"]');
+    trace.preparedSql.length = 0;
+    expect((await readCard()).status).toBe(404);
+    expect(facts()).toHaveLength(0);
+    expect(row.get(id)?.revision).toBe(2);
+
+    const cappedId = "12345678-1234-4123-8123-123456789ae1";
+    insertReadOnlyScopedDashboard(
+      database,
+      cappedId,
+      "member",
+      "team-a",
+      { type: "team", teamId: "team-a" },
+      Array.from({ length: DASHBOARD_LIMITS.cards }, (_, i) => "already-" + i),
+    );
+    const cappedBefore = row.get(cappedId);
+    trace.preparedSql.length = 0;
+    await expect(
+      add(
+        {
+          expectedRevision: 1,
+          title: "Above cap",
+          source: { type: "team", teamId: "team-a" },
+        },
+        "member",
+        query,
+        cappedId,
+      ),
+    ).resolves.toMatchObject({
+      status: 413,
+      json: { error: { code: "dashboard_too_large" } },
+    });
+    expect(row.get(cappedId)).toEqual(cappedBefore);
+    expect(facts()).toHaveLength(0);
+
+    // A readable team can resolve to an empty restricted grant; that is
+    // no evidence, not a measured zero across sites the reader cannot see.
+    const teamId = "12345678-1234-4123-8123-123456789ae0";
+    insertReadOnlyScopedDashboard(database, teamId, "member", "team-a", {
+      type: "team",
+      teamId: "team-a",
+    });
+    grant.run("[]");
+    const teamSaved = await add(
+      {
+        expectedRevision: 1,
+        title: "",
+        source: { type: "team", teamId: "team-a" },
+      },
+      "member",
+      query,
+      teamId,
+    );
+    expect(teamSaved.status).toBe(200);
+    const teamCard = String(teamSaved.json.cardId);
+    trace.preparedSql.length = 0;
+    const empty = await call(traced, "member", "GET", {
+      id: teamId,
+      query: "?configVersion=3&view=data&cardId=" + teamCard,
+    });
+    expect(empty.status).toBe(200);
+    expect(empty.json.data.datasets).toMatchObject([{ rows: [] }]);
+    expect(facts()).toHaveLength(0);
   });
 
   it("saves only a private V3 source with revision and format CAS, then serves the authoritative data", async () => {

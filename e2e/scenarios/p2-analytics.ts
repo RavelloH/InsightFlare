@@ -342,6 +342,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
   }) => {
     await privateCanvasScenario({ baseURL, browser, page }, "existing");
   });
+  test("DAG A6 private owner authors and reloads a scoped Visits card", async ({
+    baseURL,
+    browser,
+    page,
+  }) => {
+    await privateCanvasScenario({ baseURL, browser, page }, "author-visits");
+  });
+
   test("DAG A1 explicit source conversion: single-site owner, persisted selection and revocation", async ({
     baseURL,
     browser,
@@ -2233,57 +2241,66 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       | "dst"
       | "hourly-bars"
       | "paired"
-      | "fixed-views",
+      | "fixed-views"
+      | "author-visits",
   ) {
     test.setTimeout(180_000);
     const paired = scenario === "paired";
     const fixedViews = scenario === "fixed-views";
-    const convert = scenario !== "existing" && !paired && !fixedViews;
+    const authorVisits = scenario === "author-visits";
+    const convert =
+      scenario !== "existing" && !paired && !fixedViews && !authorVisits;
     const visitors = scenario === "visitors";
     const ranking = scenario === "ranking";
     const dst = scenario === "dst";
     const hourlyBars = scenario === "hourly-bars";
-    const slug = fixedViews
-      ? "a1-fixed-views"
-      : hourlyBars
-        ? "a1-hourly-bars"
-        : dst
-          ? "a1-dst"
+    const slug = authorVisits
+      ? "a6-author-visits"
+      : fixedViews
+        ? "a1-fixed-views"
+        : hourlyBars
+          ? "a1-hourly-bars"
+          : dst
+            ? "a1-dst"
+            : ranking
+              ? "a1-ranking"
+              : visitors
+                ? "a1-visitors"
+                : paired
+                  ? "a1-paired"
+                  : convert
+                    ? "a1-convert"
+                    : "a1-canvas";
+    const dashboardId = authorVisits
+      ? "34567890-1234-4234-8234-123456789ab0"
+      : fixedViews
+        ? "34567890-1234-4234-8234-123456789ab4"
+        : hourlyBars
+          ? "34567890-1234-4234-8234-123456789ab6"
+          : dst
+            ? "34567890-1234-4234-8234-123456789ab7"
+            : ranking
+              ? "34567890-1234-4234-8234-123456789ab8"
+              : visitors
+                ? "34567890-1234-4234-8234-123456789ab9"
+                : paired
+                  ? "34567890-1234-4234-8234-123456789ab5"
+                  : convert
+                    ? "34567890-1234-4234-8234-123456789abf"
+                    : "34567890-1234-4234-8234-123456789abc";
+    const dashboardName = authorVisits
+      ? "A6 scoped Visits creation"
+      : fixedViews
+        ? "A1 saved fixed Views"
+        : hourlyBars
+          ? "A1 bounded hourly bars"
           : ranking
-            ? "a1-ranking"
+            ? "A1 authorized ranking"
             : visitors
-              ? "a1-visitors"
+              ? "A1 identity metric"
               : paired
-                ? "a1-paired"
-                : convert
-                  ? "a1-convert"
-                  : "a1-canvas";
-    const dashboardId = fixedViews
-      ? "34567890-1234-4234-8234-123456789ab4"
-      : hourlyBars
-        ? "34567890-1234-4234-8234-123456789ab6"
-        : dst
-          ? "34567890-1234-4234-8234-123456789ab7"
-          : ranking
-            ? "34567890-1234-4234-8234-123456789ab8"
-            : visitors
-              ? "34567890-1234-4234-8234-123456789ab9"
-              : paired
-                ? "34567890-1234-4234-8234-123456789ab5"
-                : convert
-                  ? "34567890-1234-4234-8234-123456789abf"
-                  : "34567890-1234-4234-8234-123456789abc";
-    const dashboardName = fixedViews
-      ? "A1 saved fixed Views"
-      : hourlyBars
-        ? "A1 bounded hourly bars"
-        : ranking
-          ? "A1 authorized ranking"
-          : visitors
-            ? "A1 identity metric"
-            : paired
-              ? "A1 paired Visit comparison"
-              : "A1 scoped visits";
+                ? "A1 paired Visit comparison"
+                : "A1 scoped visits";
     const cardTitle = fixedViews
       ? "Fixed views across nine sites"
       : hourlyBars
@@ -2378,7 +2395,11 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       version: convert || fixedViews ? 2 : 3,
       defaults: {
         range: { preset: "7d" },
-        ...(paired ? { filterDsl: currentFilter } : {}),
+        ...(paired
+          ? { filterDsl: currentFilter }
+          : authorVisits
+            ? { filterDsl: 'page.path eq "/not-in-the-author-fixture"' }
+            : {}),
       },
       layout: {
         baseColumns: 6,
@@ -2566,6 +2587,13 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         ),
         ...(visitors
           ? [visit(a.id, "a1-repeated-on-a", 3, "same-local-visitor")]
+          : []),
+        ...(authorVisits
+          ? [
+              visit(a.id, "a6-second-a", 1),
+              visit(b.id, "a6-second-b", 2),
+              visit(b.id, "a6-third-b", 3),
+            ]
           : []),
         visit(
           b.id,
@@ -2969,6 +2997,222 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
 
       const link = page.getByRole("link", { name: dashboardName, exact: true });
       const scopeHref = /[?&]configVersion=3(?:&|$)/;
+      if (authorVisits) {
+        await expect(link).toHaveAttribute("href", scopeHref);
+        await link.click();
+        const canvas = page.locator("[data-private-scoped-canvas]");
+        await expect(
+          canvas.getByRole("heading", { name: dashboardName, exact: true }),
+        ).toBeVisible();
+        type SavedVisitDashboard = {
+          id: string;
+          revision: number;
+          configVersion: 3;
+          config: {
+            version: 3;
+            defaults: unknown;
+            cards: readonly unknown[];
+            layout: { items: readonly unknown[] };
+          };
+        };
+        const readSaved = () =>
+          apiRequest<{ dashboard: SavedVisitDashboard }>(
+            page,
+            "GET",
+            detailPath + "?configVersion=3",
+          );
+        const before = await readSaved();
+        expect(before.status).toBe(200);
+        expect(before.payload.dashboard).toMatchObject({
+          revision: 1,
+          configVersion: 3,
+          config: {
+            defaults: {
+              filterDsl: 'page.path eq "/not-in-the-author-fixture"',
+            },
+          },
+        });
+        const original = before.payload.dashboard.config;
+        const add = canvas.getByRole("button", {
+          name: "Add a Visits card",
+          exact: true,
+        });
+        const title = canvas.getByRole("textbox", {
+          name: "Card title (optional)",
+        });
+        await add.click();
+        await title.fill("Uncommitted example");
+        await add.click();
+        await expect(title).toBeHidden();
+        expect(
+          scopedRequests.filter(({ method }) => method === "PATCH"),
+        ).toEqual([]);
+        await add.click();
+        const titleText = "Authorized project Visits";
+        await title.fill(titleText);
+        await expect(
+          canvas.getByText(
+            /uses the dashboard date range, but not its filters or comparison/i,
+          ),
+        ).toBeVisible();
+        await canvas
+          .getByRole("combobox", { name: "Source", exact: true })
+          .click();
+        await page
+          .getByRole("option", { name: "Data sources", exact: true })
+          .click();
+        const save = canvas.getByRole("button", {
+          name: "Save Visits card",
+          exact: true,
+        });
+        await expect(save).toBeDisabled();
+        await canvas
+          .getByRole("checkbox", { name: a.name, exact: true })
+          .check();
+        await expect(save).toBeDisabled();
+        await canvas
+          .getByRole("checkbox", { name: b.name, exact: true })
+          .check();
+        await expect(
+          canvas.getByRole("checkbox", { name: c.name, exact: true }),
+        ).toHaveCount(0);
+        await expect(save).toBeEnabled();
+        const waitForNewBatch = () =>
+          page.waitForResponse((response) => {
+            const url = new URL(response.url());
+            return (
+              response.request().method() === "GET" &&
+              url.pathname === detailPath &&
+              url.searchParams.get("configVersion") === "3" &&
+              url.searchParams.get("view") === "data-batch" &&
+              url.searchParams
+                .getAll("cardId")
+                .some((requestedId) => requestedId !== cardId)
+            );
+          });
+        const adding = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            response.request().method() === "PATCH" &&
+            url.pathname === detailPath &&
+            url.searchParams.get("configVersion") === "3" &&
+            url.searchParams.get("view") === "add-visit-card"
+          );
+        });
+        const firstBatch = waitForNewBatch();
+        await save.click();
+        const saved = await adding;
+        expect(saved.status()).toBe(200);
+        const newId = String((await saved.json()).cardId);
+        expect(newId).not.toBe(cardId);
+        expect(saved.request().postDataJSON()).toEqual({
+          expectedRevision: 1,
+          title: titleText,
+          source: { type: "sites", siteIds: [a.id, b.id].sort() },
+        });
+        const verifyNewBatch = async (
+          response: Awaited<ReturnType<typeof waitForNewBatch>>,
+        ) => {
+          expect(response.status()).toBe(200);
+          expect(response.headers()["cache-control"]).toContain("no-store");
+          const payload = await response.json();
+          expect(payload.cards).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                cardId: newId,
+                data: expect.objectContaining({
+                  status: "ok",
+                  queriesExecuted: 1,
+                  referenceDatasets: [],
+                  datasets: [
+                    expect.objectContaining({
+                      id: "visit-views",
+                      rows: [
+                        {
+                          key: [],
+                          values: { views: { kind: "value", value: 5 } },
+                        },
+                      ],
+                      metadata: expect.objectContaining({
+                        factSource: "visit",
+                        provenance: "raw",
+                        precision: "exact",
+                        completeness: "complete",
+                      }),
+                    }),
+                  ],
+                }),
+              }),
+            ]),
+          );
+        };
+        const verifyVisible = async () => {
+          const card = canvas
+            .locator("[data-canvas-preset=metric][data-canvas-density]")
+            .filter({
+              has: page.getByRole("heading", { name: titleText, exact: true }),
+            });
+          await expect(
+            card.getByRole("heading", { name: titleText, exact: true }),
+          ).toBeVisible();
+          await expect(card.locator("[data-canvas-scalar-display]")).toHaveText(
+            "5",
+          );
+          await expect(
+            card.getByRole("button", {
+              name: /Counts stored visits .* Dashboard filters and comparison do not apply/,
+            }),
+          ).toBeVisible();
+        };
+        await verifyNewBatch(await firstBatch);
+        await verifyVisible();
+        const after = await readSaved();
+        expect(after.status).toBe(200);
+        expect(after.payload.dashboard.revision).toBe(2);
+        expect(after.payload.dashboard.config).toEqual({
+          ...original,
+          cards: [
+            ...original.cards,
+            expect.objectContaining({
+              id: newId,
+              title: titleText,
+              transforms: [],
+              queries: [
+                expect.objectContaining({
+                  source: { type: "sites", siteIds: [a.id, b.id].sort() },
+                  context: expect.objectContaining({
+                    filterMode: "independent",
+                    filterDsl: "",
+                    comparison: "never",
+                    scopePreference: "auto",
+                  }),
+                  definition: expect.objectContaining({
+                    source: "visit",
+                    grain: "visit",
+                    measures: [
+                      { operation: "metric", id: "views", metric: "views" },
+                    ],
+                  }),
+                }),
+              ],
+            }),
+          ],
+          layout: {
+            ...original.layout,
+            items: [...original.layout.items, { cardId: newId, size: "cube" }],
+          },
+        });
+        const reloaded = waitForNewBatch();
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await verifyNewBatch(await reloaded);
+        await verifyVisible();
+        const persisted = await readSaved();
+        expect(persisted.payload.dashboard).toEqual(after.payload.dashboard);
+        expect(
+          scopedRequests.filter(({ method }) => method === "PATCH"),
+        ).toEqual([{ method: "PATCH", version: "3", view: "add-visit-card" }]);
+        return;
+      }
       if (hourlyBars) {
         await expect(link).not.toHaveAttribute("href", scopeHref);
         await link.click();

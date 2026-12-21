@@ -8,7 +8,11 @@ import { ScopedExploreResponseSchema } from "@/lib/api-v1/contract/wire";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
 import { FILTER_DSL_MAX_LENGTH } from "@/lib/filter-contract/filter-dsl";
 
-import { dashboardDefaultsSchema, dataSourceSchema } from "./config";
+import {
+  DASHBOARD_LIMITS,
+  dashboardDefaultsSchema,
+  dataSourceSchema,
+} from "./config";
 import {
   dashboardConfigInputSchema,
   type DashboardConfigV2,
@@ -223,6 +227,20 @@ export const privateCanvasSourceSaveRequestSchema = z.strictObject({
 // jsonResponseFor adds requestId and timestamp to the success envelope.
 export const privateCanvasSourceSaveResponseSchema = z.object({
   revision: z.number().int().min(2),
+});
+
+/** Internal private V3 authoring only, not an arbitrary Canvas draft. */
+export const privateCanvasAddVisitCardRequestSchema = z.strictObject({
+  expectedRevision: privateCanvasSourceSaveRequestSchema.shape.expectedRevision,
+  title: z.string().trim().max(DASHBOARD_LIMITS.titleLength),
+  source: z.discriminatedUnion("type", [
+    dataSourceSchema.options[1],
+    dataSourceSchema.options[2],
+  ]),
+});
+export const privateCanvasAddVisitCardResponseSchema = z.object({
+  cardId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  revision: privateCanvasSourceSaveResponseSchema.shape.revision,
 });
 
 export function parseCanvasCardSelection(search: URLSearchParams) {

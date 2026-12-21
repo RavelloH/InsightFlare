@@ -500,6 +500,79 @@ function hasDirectScalarBinding(
   );
 }
 
+const privateVisitCardQueryId = "visit-views";
+
+/** The existing metric preset, ordinary Visit Explore, and saved V3 schema.
+ * No alternate designer/config or metric definition is introduced. */
+export function buildPrivateCanvasVisitCard(
+  cardId: string,
+  title: string,
+  source: Exclude<DataSource, { type: "site" }>,
+): PrivateCanvasPreviewCard | null {
+  const canonical =
+    source.type === "sites"
+      ? { ...source, siteIds: [...source.siteIds].sort() }
+      : source;
+  const parsed = privateCanvasPreviewCardSchema.safeParse({
+    id: cardId,
+    title,
+    queries: [
+      {
+        id: privateVisitCardQueryId,
+        kind: "explore",
+        source: canonical,
+        context: { filterMode: "independent", comparison: "never" },
+        definition: {
+          source: "visit",
+          measures: [{ id: "views", operation: "metric", metric: "views" }],
+        },
+      },
+    ],
+    transforms: [],
+    visualization: {
+      mode: "preset",
+      presetId: "metric",
+      presetVersion: 1,
+      bindings: {
+        value: [{ datasetId: privateVisitCardQueryId, fieldId: "views" }],
+      },
+    },
+  });
+  return parsed.success ? parsed.data : null;
+}
+
+/** Display the fixed source rules based on the saved graph, not a new tag or
+ * a client flag. Source-only edits can still change its authorized scope. */
+export function usesPrivateCanvasIndependentVisits(
+  card: PrivateCanvasPreviewCard,
+) {
+  const [query] = card.queries;
+  if (
+    query?.kind !== "explore" ||
+    query.id !== privateVisitCardQueryId ||
+    query.definition.source !== "visit" ||
+    query.context.filterMode !== "independent" ||
+    query.context.filterDsl ||
+    query.context.scopePreference !== "auto" ||
+    query.context.range ||
+    query.context.comparison !== "never"
+  )
+    return false;
+  const { dimensions, interval, measures, sort, statistics } = query.definition;
+  const [measure] = measures;
+  return (
+    measures.length === 1 &&
+    measure?.operation === "metric" &&
+    measure.metric === "views" &&
+    measure.id === "views" &&
+    !dimensions.length &&
+    !interval &&
+    !sort &&
+    !statistics?.length &&
+    hasDirectScalarBinding(card, query.id, measure.id)
+  );
+}
+
 /** Internal paired-DAG admission only: one direct scoped Visit.views card,
  * not a new transform, stored capability or way to enable Compare. */
 export function privateCanvasPairedVisitViewsCard(

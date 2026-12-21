@@ -7,6 +7,7 @@ import {
   type CanvasCardBatchStreamLine,
   encodeCanvasCardBatchStreamLine,
   parseCanvasCardBatchIds,
+  PRIVATE_CANVAS_ADD_VISIT_CARD_VIEW,
   PRIVATE_CANVAS_CONVERSION_VIEW,
   PRIVATE_CANVAS_OBSERVED_PREVIEW_VIEW,
   PRIVATE_CANVAS_SOURCE_SAVE_VIEW,
@@ -18,6 +19,7 @@ import {
   type DataSource,
 } from "@/lib/custom-dashboards/contract/config";
 import {
+  buildPrivateCanvasVisitCard,
   CANVAS_CONFIG_LIMITS,
   DASHBOARD_CONFIG_VERSION_V2,
   type DashboardConfigV2,
@@ -49,6 +51,7 @@ import {
   parseCanvasCardReference,
   parseCanvasCardSelection,
   previewCanvasCardSchema,
+  privateCanvasAddVisitCardRequestSchema,
   privateCanvasObservedPreviewRequestSchema,
   privateCanvasObservedSelectionBlocked,
   privateCanvasSourcePreviewRequestSchema,
@@ -1168,6 +1171,39 @@ async function savePrivateCanvasSource(
       ? fail(request, 413, "dashboard_too_large")
       : fail(request, 400, "invalid_dashboard");
 
+  if (
+    !(await updatePrivateScopedCanvasConfig(
+      env,
+      session,
+      row,
+      teamId,
+      expectedRevision,
+      configJson,
+      "dashboards.private_scoped_source.update",
+    ))
+  )
+    return fail(request, 409, "dashboard_revision_conflict");
+  return jsonResponseFor(
+    request,
+    { revision: expectedRevision + 1 },
+    200,
+    privateCanvasNoStore,
+  );
+}
+
+/** Keep both authoring actions on the existing owner, team, private format
+ * and revision comparison. A failed compare never discloses the new row. */
+async function updatePrivateScopedCanvasConfig(
+  env: Env,
+  session: EdgeSessionClaims,
+  row: DashboardRow,
+  teamId: string,
+  expectedRevision: number,
+  configJson: string,
+  tag:
+    | "dashboards.private_scoped_source.update"
+    | "dashboards.private_visit_card.update",
+) {
   const updated = await db(env).run(
     compileD1Mutation(
       update(schema.dashboards, (columns) => ({
@@ -1186,16 +1222,82 @@ async function savePrivateCanvasSource(
           eq(columns.revision, param(expectedRevision)),
         ),
       })),
-      { tag: "dashboards.private_scoped_source.update" },
+      { tag },
     ),
   );
-  // The row may have changed ownership or format since the authorized read.
-  // Do not disclose its current config or revision on that failed comparison.
-  if (Number(updated.meta?.changes ?? 0) !== 1)
+  return Number(updated.meta?.changes ?? 0) === 1;
+}
+
+async function savePrivateCanvasVisitCard(
+  request: Request,
+  env: Env,
+  session: EdgeSessionClaims,
+  row: DashboardRow,
+  teamId: string,
+  saved: PrivateScopedDashboardConfig,
+): Promise<Response> {
+  const body = await readBody(request);
+  if (body instanceof Response) return body;
+  const parsed = privateCanvasAddVisitCardRequestSchema.safeParse(body);
+  if (!parsed.success) return fail(request, 400, "invalid_dashboard");
+  const { expectedRevision, title, source } = parsed.data;
+  if (row.revision !== expectedRevision)
+    return fail(request, 409, "dashboard_revision_conflict", {
+      currentRevision: row.revision,
+    });
+  if (saved.cards.length >= DASHBOARD_LIMITS.cards)
+    return fail(request, 413, "dashboard_too_large");
+  if (!(await validateSourceAccess(request, env, session, teamId, [source])))
+    return fail(request, 400, "dashboard_source_out_of_scope");
+  const cardId = crypto.randomUUID();
+  const card = buildPrivateCanvasVisitCard(cardId, title, source);
+  if (!card) return fail(request, 400, "invalid_dashboard");
+  for (const query of card.queries) {
+    const problem = canvasQueryConfigProblem(query);
+    if (problem) return fail(request, 400, problem);
+  }
+
+  // Append to the raw document so defaults and older card/layout entries are
+  // not rewritten just because the read normalizer supplies optional fields.
+  const raw: unknown = JSON.parse(row.configJson);
+  if (
+    !raw ||
+    typeof raw !== "object" ||
+    !("cards" in raw) ||
+    !Array.isArray(raw.cards) ||
+    !("layout" in raw) ||
+    !raw.layout ||
+    typeof raw.layout !== "object" ||
+    !("items" in raw.layout) ||
+    !Array.isArray(raw.layout.items)
+  )
+    return fail(request, 400, "invalid_dashboard");
+  raw.cards.push(card);
+  raw.layout.items.push({ cardId, size: "cube" });
+  const configJson = JSON.stringify(raw);
+  const valid = normalizePrivateCanvasConfig(
+    configJson,
+    PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  );
+  if (!valid.ok)
+    return valid.reason === "too_large"
+      ? fail(request, 413, "dashboard_too_large")
+      : fail(request, 400, "invalid_dashboard");
+  if (
+    !(await updatePrivateScopedCanvasConfig(
+      env,
+      session,
+      row,
+      teamId,
+      expectedRevision,
+      configJson,
+      "dashboards.private_visit_card.update",
+    ))
+  )
     return fail(request, 409, "dashboard_revision_conflict");
   return jsonResponseFor(
     request,
-    { revision: expectedRevision + 1 },
+    { cardId, revision: expectedRevision + 1 },
     200,
     privateCanvasNoStore,
   );
@@ -1239,8 +1341,14 @@ async function readPrivateScopedDashboard(
     request.method === "POST" && view === PRIVATE_CANVAS_OBSERVED_PREVIEW_VIEW;
   const sourceSave =
     request.method === "PATCH" && view === PRIVATE_CANVAS_SOURCE_SAVE_VIEW;
+  const visitCardAdd =
+    request.method === "PATCH" && view === PRIVATE_CANVAS_ADD_VISIT_CARD_VIEW;
   if (
-    (!read && !sourcePreview && !sourceSave && !observedPreview) ||
+    (!read &&
+      !sourcePreview &&
+      !sourceSave &&
+      !observedPreview &&
+      !visitCardAdd) ||
     params.getAll("configVersion").length !== 1 ||
     params.get("configVersion") !== version ||
     params.getAll("view").length > 1
@@ -1256,6 +1364,18 @@ async function readPrivateScopedDashboard(
     ]))
   )
     return fail(request, 404, "dashboard_not_found");
+
+  if (visitCardAdd) {
+    if (params.has("cardId")) return fail(request, 400, "invalid_dashboard");
+    return savePrivateCanvasVisitCard(
+      request,
+      env,
+      session,
+      row,
+      teamId,
+      saved.config,
+    );
+  }
 
   if (observedPreview) {
     if (params.has("cardId")) return fail(request, 400, "invalid_dashboard");

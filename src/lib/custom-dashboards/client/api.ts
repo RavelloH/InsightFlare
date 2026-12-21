@@ -9,6 +9,7 @@ import {
   canvasSavedCardBatchRequest,
   canvasSavedCardRequest,
   createCanvasCardBatchStreamDecoder,
+  PRIVATE_CANVAS_ADD_VISIT_CARD_VIEW,
   PRIVATE_CANVAS_CONVERSION_VIEW,
   PRIVATE_CANVAS_OBSERVED_PREVIEW_VIEW,
   PRIVATE_CANVAS_SOURCE_SAVE_VIEW,
@@ -32,6 +33,8 @@ import {
   type CanvasDashboardDetail,
   type createCanvasDashboardInputSchema,
   type DashboardTransportDetail,
+  type privateCanvasAddVisitCardRequestSchema,
+  privateCanvasAddVisitCardResponseSchema,
   type PrivateCanvasObservedPreviewRequest,
   privateCanvasObservedPreviewResponseSchema,
   type privateCanvasSourceSaveRequestSchema,
@@ -476,6 +479,25 @@ export async function savePrivateCanvasCardSource(
     { method: "PATCH", body: JSON.stringify(input) },
   );
   const parsed = privateCanvasSourceSaveResponseSchema.safeParse(response);
+  if (!parsed.success || parsed.data.revision !== input.expectedRevision + 1)
+    throw new DashboardRequestError(502, "request_failed");
+  return parsed.data;
+}
+
+/** Add only the fixed scoped Visits metric through the private version gate. */
+export async function addPrivateCanvasVisitCard(
+  dashboardId: string,
+  input: z.input<typeof privateCanvasAddVisitCardRequestSchema>,
+): Promise<{ cardId: string; revision: number }> {
+  const params = new URLSearchParams({
+    configVersion: String(privateScopedVersion),
+    view: PRIVATE_CANVAS_ADD_VISIT_CARD_VIEW,
+  });
+  const response = await request<unknown>(
+    `${BASE}/${encodeURIComponent(dashboardId)}?${params}`,
+    { method: "PATCH", body: JSON.stringify(input) },
+  );
+  const parsed = privateCanvasAddVisitCardResponseSchema.safeParse(response);
   if (!parsed.success || parsed.data.revision !== input.expectedRevision + 1)
     throw new DashboardRequestError(502, "request_failed");
   return parsed.data;

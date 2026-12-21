@@ -12,6 +12,7 @@ import {
   PRIVATE_HOURLY_VISIT_MAX_POINTS,
   privateCanvasHourlyVisit,
   type PrivateCanvasPreviewCard,
+  usesPrivateCanvasIndependentVisits,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
@@ -248,6 +249,10 @@ export function CanvasCard({
             limit: PRIVATE_HOURLY_VISIT_MAX_POINTS,
           })
         : undefined;
+  const scopedVisitNote =
+    host.privateScoped && usesPrivateCanvasIndependentVisits(card)
+      ? canvasCopy(locale, "scopedVisitsCardNote")
+      : undefined;
   const transformIssue = data?.transformIssues[0];
   const referenceBudgetExceeded = data?.queries.some(
     (query) =>
@@ -266,7 +271,7 @@ export function CanvasCard({
       <CardShell
         title={title}
         messages={messages}
-        note={hourlyNote}
+        note={hourlyNote ?? scopedVisitNote}
         status={
           read.isError
             ? "error"
@@ -316,6 +321,7 @@ export function CanvasCard({
           }
           note={
             [
+              scopedVisitNote,
               referenceBudgetExceeded
                 ? canvasCopy(locale, "referenceBudgetNote")
                 : undefined,
