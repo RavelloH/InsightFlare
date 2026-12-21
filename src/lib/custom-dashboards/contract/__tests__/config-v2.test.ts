@@ -766,7 +766,7 @@ describe("Private Canvas Visit preview card", () => {
       }),
     ).toBeNull();
 
-    const singleSiteNonAdditive = privateCanvasPreviewCardSchema.parse({
+    const nestedSiteVisitors = privateCanvasPreviewCardSchema.parse({
       ...card,
       queries: [
         {
@@ -774,6 +774,10 @@ describe("Private Canvas Visit preview card", () => {
           source: { type: "site", siteId: "site-a" },
           definition: {
             ...visit.definition,
+            interval: "day",
+            dimensions: [
+              { id: "day", field: { kind: "visit", field: "visitedAt" } },
+            ],
             measures: [
               { id: "views", operation: "metric", metric: "visitors" },
             ],
@@ -782,9 +786,15 @@ describe("Private Canvas Visit preview card", () => {
       ],
     });
     expect(
-      withPrivateCanvasPreviewSource(singleSiteNonAdditive, {
+      withPrivateCanvasPreviewSource(nestedSiteVisitors, {
         type: "site",
         siteId: "site-b",
+      }),
+    ).toBeNull();
+    expect(
+      withPrivateCanvasPreviewSource(nestedSiteVisitors, {
+        type: "sites",
+        siteIds: ["site-a", "site-b"],
       }),
     ).toBeNull();
     expect(
@@ -828,7 +838,7 @@ describe("Private Canvas Visit preview card", () => {
     ]);
   });
 
-  it("rejects illegal sets, Event sources, non-views measures, and statistics", () => {
+  it("rejects illegal sets, Event sources, unsupported measures, grouped distinct counts and statistics", () => {
     const invalid = [
       { ...visit, source: { type: "sites", siteIds: ["site-a"] } },
       { ...visit, source: { type: "sites", siteIds: ["site-a", "site-a"] } },
@@ -851,7 +861,20 @@ describe("Private Canvas Visit preview card", () => {
         ...visit,
         definition: {
           ...visit.definition,
-          measures: [{ id: "unique", operation: "metric", metric: "visitors" }],
+          measures: [
+            { id: "views", operation: "metric", metric: "avgDurationMs" },
+          ],
+        },
+      },
+      {
+        ...visit,
+        definition: {
+          ...visit.definition,
+          measures: [{ id: "views", operation: "metric", metric: "visitors" }],
+          interval: "day",
+          dimensions: [
+            { id: "day", field: { kind: "visit", field: "visitedAt" } },
+          ],
         },
       },
       {
