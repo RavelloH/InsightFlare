@@ -33,6 +33,7 @@ import type {
 } from "@/lib/custom-dashboards/contract/config";
 import {
   type DashboardCardV2,
+  dashboardCardV2Schema,
   type DashboardConfigV2,
   type DashboardQueryV2,
   PRIVATE_HOURLY_VISIT_MAX_POINTS,
@@ -44,6 +45,7 @@ import {
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
 import {
   type CanvasDemandPlan,
+  compileInternalCanvasDemand,
   isNativeDemandVisitViews,
 } from "@/lib/custom-dashboards/query/canvas-card-schema";
 import {
@@ -1518,6 +1520,8 @@ export interface CanvasCardReadOptions {
   readonly scheduler?: CanvasRequestScheduler;
   /** Trusted host mode; never configurable from a dashboard or API input. */
   readonly privateDashboard?: boolean;
+  /** Set only after the existing validated portable private owner draft path. */
+  readonly ownerDraftNativeReads?: boolean;
   /** Private Web granularity, bounded by the existing binding-window rules. */
   readonly interval?: DashboardInterval;
   /** Private Web header choice, parsed by the host, never from stored query. */
@@ -2365,6 +2369,8 @@ async function readCanvasCardQueries(
     readonly native?: NonNullable<
       ReturnType<typeof prepareDemandNativeScalars>
     >;
+    /** Keep the complete existing query/transform output for the editor. */
+    readonly editorParity?: true;
   },
   requirePair = false,
 ) {
@@ -2466,10 +2472,9 @@ async function readCanvasCardQueries(
             : "data_unavailable";
   if (demand?.native) {
     const native = demand.native;
-    const ready = createInternalReadyCanvasDemand(
-      demand.plan.transforms,
-      options.signal,
-    );
+    const ready = demand.editorParity
+      ? undefined
+      : createInternalReadyCanvasDemand(demand.plan.transforms, options.signal);
     const execute = options.executeExplore;
     type Admitted = {
       readonly item: (typeof native.items)[number];
@@ -2479,7 +2484,7 @@ async function readCanvasCardQueries(
     const settled = new Map<string, CanvasQueryRead>();
     function settle(result: CanvasQueryRead) {
       settled.set(result.queryId, result);
-      ready.accept(result.queryId, demandLeafOutcome(result));
+      ready?.accept(result.queryId, demandLeafOutcome(result));
     }
     // Validate all authorized identities in stored order without touching
     // facts. The next synchronous reservation loop invokes the existing
@@ -2509,6 +2514,7 @@ async function readCanvasCardQueries(
       )
         .then(async (page) => {
           if (
+            !demand.editorParity &&
             page.ok &&
             (page.data.pagination.hasMore ||
               page.data.pagination.nextCursor ||
@@ -2547,7 +2553,7 @@ async function readCanvasCardQueries(
       queries: native.items.map(({ query }) => settled.get(query.id)!),
       readsUsed,
       signal: options.signal,
-      computed: ready.outcomes,
+      computed: ready?.outcomes,
     };
   }
 
@@ -2894,15 +2900,79 @@ export async function readInternalPairedCanvasDemand(
   };
 }
 
+/** One closed existing graphical preview. It must have no dead or unknown
+ * node because the editor still consumes the full materialized graph. The
+ * scalar Visit provider has no dimensions, grouping, statistics or sort:
+ * its raw aggregate has at most one row, so no continuation is lost here. */
+function nativeOwnerMetricDraft(
+  config: CanvasReadableConfig,
+  candidate: PrivateCanvasPreviewCard,
+  options: CanvasCardReadOptions,
+) {
+  if (
+    !options.ownerDraftNativeReads ||
+    !options.privateDashboard ||
+    config.version !== 2 ||
+    options.reference ||
+    options.factBrush
+  )
+    return undefined;
+  const parsed = dashboardCardV2Schema.safeParse(candidate);
+  if (!parsed.success) return undefined;
+  const card = parsed.data;
+  const visual = card.visualization;
+  if (
+    visual.mode !== "preset" ||
+    visual.presetId !== "metric-list" ||
+    visual.overrides.length ||
+    Object.keys(visual.bindings).length !== 1 ||
+    visual.bindings.values?.length !== 2
+  )
+    return undefined;
+  const [root] = visual.bindings.values;
+  if (
+    !root ||
+    visual.bindings.values[1]?.datasetId !== root.datasetId ||
+    visual.bindings.values[1]?.fieldId === root.fieldId ||
+    card.transforms.filter((node) => node.kind === "align").length !== 1 ||
+    !card.transforms.some(
+      (node) => node.id === root.datasetId && node.kind === "align",
+    ) ||
+    card.queries.length > DASHBOARD_CARD_QUERY_LIMIT ||
+    card.queries.some((query) => comparisonMode(config, query) !== "off")
+  )
+    return undefined;
+  const compiled = compileInternalCanvasDemand(card, visual.bindings.values);
+  if (
+    !compiled.ok ||
+    !compiled.plan.nativeScalar ||
+    compiled.plan.queryIds.size !== card.queries.length ||
+    compiled.plan.transforms.length !== card.transforms.length ||
+    compiled.plan.roots.some(({ availability }) => availability !== "known")
+  )
+    return undefined;
+  const native = prepareDemandNativeScalars(
+    config,
+    card,
+    compiled.plan.queryIds,
+    options,
+  );
+  return native
+    ? { plan: compiled.plan, native, editorParity: true as const }
+    : undefined;
+}
+
 export async function readCanvasCardData(
   config: CanvasReadableConfig,
   card: PrivateCanvasPreviewCard,
   options: CanvasCardReadOptions,
 ): Promise<CanvasCardRead> {
+  const demand = nativeOwnerMetricDraft(config, card, options);
   const { queries, readsUsed, signal } = await readCanvasCardQueries(
     config,
     card,
     options,
+    demand,
   );
   const inputs = queries.flatMap((query) =>
     query.status === "error" ? [] : [query.current],

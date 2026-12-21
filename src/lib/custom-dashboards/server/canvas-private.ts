@@ -224,6 +224,8 @@ type PrivateCanvasCardHostInput = {
   readonly card: PrivateCanvasPreviewCard;
   /** Only an authenticated route with validated private sources may opt in. */
   readonly allowScopedExplore?: boolean;
+  /** Private owner preview host only; never derived from a draft field. */
+  readonly ownerDraftNativeReads?: boolean;
   readonly timeRange?: unknown;
   readonly interval?: CanvasCardReadOptions["interval"];
   readonly reference?: CanvasCardReadOptions["reference"];
@@ -793,6 +795,7 @@ function privateCanvasCardHost(
   return {
     nowMs,
     privateDashboard: true,
+    ownerDraftNativeReads: input.ownerDraftNativeReads,
     scheduler: input.scheduler,
     timeRange,
     interval: input.interval,

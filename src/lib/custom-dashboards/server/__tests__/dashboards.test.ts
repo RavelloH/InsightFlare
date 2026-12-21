@@ -1410,6 +1410,252 @@ describe("dashboard resource API", () => {
     expect(refs()).toHaveLength(0);
   });
 
+  it("schedules an authorized existing private metric-list draft without changing full card results or saving", async () => {
+    const { database, env } = fixture();
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const binding = createSqliteD1Database(database, trace);
+    const traced = { ...env, DB: binding };
+    const now = Date.parse("2026-12-17T00:30:00Z");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const membership = database.prepare(
+      "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='limited'",
+    );
+    membership.run('["site-a1","site-a2"]');
+    database.exec(
+      "INSERT INTO sites(id,team_id,name,domain) VALUES('site-a3','team-a','A3','a3.test')",
+    );
+    database.exec(
+      "INSERT INTO site_identities(site_id) VALUES('site-a1'),('site-a2'),('site-b1')",
+    );
+    const insert = database.prepare(
+      "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) SELECT site_pk,site_id,?1,?1,?1,'/',?2,?2,'complete','fixture.test' FROM site_identities WHERE site_id=?3",
+    );
+    for (const [siteId, keys] of [
+      ["site-a1", ["a1", "a2", "a3"]],
+      ["site-a2", ["b1"]],
+      ["site-b1", ["foreign"]],
+    ] as const)
+      for (const key of keys) insert.run(key, now - 60_000, siteId);
+    insert.run("exclusive", now, "site-a2");
+    const scalar = (id: string, siteId: string, measureId = "Views") => ({
+      kind: "explore",
+      id,
+      source: { type: "site", siteId },
+      context: { filterMode: "inherit" },
+      definition: {
+        source: "visit",
+        measures: [{ id: measureId, operation: "metric", metric: "views" }],
+      },
+    });
+    const cardId = "native-metric-draft";
+    const config = dashboardConfigV2Schema.parse({
+      version: 2,
+      defaults: { comparison: { mode: "off" } },
+      layout: { baseColumns: 6, items: [{ cardId, size: "fat" }] },
+      cards: [
+        {
+          id: cardId,
+          queries: [scalar("First", "site-a1"), scalar("Second", "site-a2")],
+          transforms: [
+            {
+              kind: "project",
+              id: "Left",
+              inputs: ["First"],
+              params: {
+                fields: [{ fieldId: "Views", as: "SiteA", label: "Site A" }],
+              },
+            },
+            {
+              kind: "align",
+              id: "Both",
+              inputs: ["Left", "Second"],
+              params: {
+                mode: "inner",
+                matchAbsent: "never",
+                broadcast: "right",
+                keys: [],
+                rightFields: [{ fieldId: "Views", as: "SiteB" }],
+              },
+            },
+          ],
+          visualization: {
+            mode: "preset",
+            presetId: "metric-list",
+            presetVersion: 1,
+            bindings: {
+              values: [
+                { datasetId: "Both", fieldId: "SiteA" },
+                { datasetId: "Both", fieldId: "SiteB" },
+              ],
+            },
+          },
+        },
+      ],
+    });
+    const timeRange = {
+      kind: "absolute",
+      from: new Date(now - 600_000).toISOString(),
+      to: new Date(now).toISOString(),
+      timeZone: "UTC",
+    };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const seen: string[] = [];
+    const prepare = binding.prepare.bind(binding);
+    const intercepted = vi.spyOn(binding, "prepare");
+    try {
+      const created = await call(traced, "limited", "POST", {
+        body: {
+          teamId: "team-a",
+          name: "Private metric draft",
+          visibility: "private",
+          config,
+        },
+      });
+      expect(created.status).toBe(201);
+      const id = created.json.dashboard.id as string;
+      const readRow = database.prepare(
+        "SELECT config_json,config_version,revision FROM dashboards WHERE id=?",
+      );
+      const before = readRow.get(id);
+      const query = "?configVersion=2&view=data&cardId=" + cardId;
+      const snapshotRead =
+        query + "&timeRange=" + encodeURIComponent(JSON.stringify(timeRange));
+      trace.preparedSql.length = 0;
+      const saved = await call(traced, "limited", "GET", {
+        id,
+        query: snapshotRead,
+      });
+      expect(saved.status).toBe(200);
+      expect(
+        trace.preparedSql.filter((sql) => factStatement.test(sql)),
+      ).toHaveLength(4);
+
+      trace.preparedSql.length = 0;
+      intercepted.mockImplementation((sql) => {
+        const statement = prepare(sql);
+        if (!/SELECT count\(\*\) AS n FROM \(SELECT 1 FROM visits/i.test(sql))
+          return statement;
+        const bind = statement.bind.bind(statement);
+        const all = statement.all.bind(statement);
+        let site = "";
+        statement.bind = (...args: unknown[]) => {
+          site = String(args[0]);
+          return bind(...args);
+        };
+        statement.all = async function <T>() {
+          seen.push(site);
+          if (site === "site-a1") await gate;
+          return all<T>();
+        };
+        return statement;
+      });
+      const pending = call(traced, "limited", "POST", {
+        id,
+        query,
+        body: { config, timeRange },
+      });
+      try {
+        await vi.waitFor(() => expect(seen).toEqual(["site-a1", "site-a2"]));
+      } finally {
+        release();
+      }
+      const preview = await pending;
+      intercepted.mockRestore();
+      expect(preview.status).toBe(200);
+      expect(preview.json.data).toEqual(saved.json.data);
+      expect(
+        preview.json.data.datasets.map(({ id }: { id: string }) => id),
+      ).toEqual(["First", "Second", "Left", "Both"]);
+      expect(preview.json.data.datasets[3]?.rows).toEqual([
+        {
+          key: [],
+          values: {
+            SiteA: { kind: "value", value: 3 },
+            SiteB: { kind: "value", value: 1 },
+          },
+        },
+      ]);
+      expect(
+        trace.preparedSql.filter((sql) => factStatement.test(sql)),
+      ).toHaveLength(4);
+      expect(readRow.get(id)).toEqual(before);
+
+      // Pruning would remove an editor-visible dataset in this other,
+      // otherwise legal draft. Keep the existing full-card read instead.
+      const fallback = structuredClone(config);
+      fallback.cards[0]!.queries.push(
+        dashboardConfigV2Schema.parse({
+          ...config,
+          cards: [
+            {
+              ...config.cards[0]!,
+              queries: [
+                ...config.cards[0]!.queries,
+                scalar("Extra", "site-a2", "UnusedViews"),
+              ],
+            },
+          ],
+        }).cards[0]!.queries[2]!,
+      );
+      trace.preparedSql.length = 0;
+      const full = await call(traced, "limited", "POST", {
+        id,
+        query,
+        body: { config: fallback, timeRange },
+      });
+      expect(full.status).toBe(200);
+      expect(
+        full.json.data.datasets.map(({ id }: { id: string }) => id),
+      ).toEqual(["First", "Second", "Extra", "Left", "Both"]);
+      expect(
+        trace.preparedSql.filter((sql) => factStatement.test(sql)),
+      ).toHaveLength(6);
+      expect(readRow.get(id)).toEqual(before);
+
+      trace.preparedSql.length = 0;
+      expect(
+        (
+          await call(traced, "member", "POST", {
+            id,
+            query,
+            body: { config, timeRange },
+          })
+        ).status,
+      ).toBe(404);
+      expect(
+        trace.preparedSql.filter((sql) => factStatement.test(sql)),
+      ).toHaveLength(0);
+      membership.run('["site-a3"]');
+      trace.preparedSql.length = 0;
+      const revoked = await call(traced, "limited", "POST", {
+        id,
+        query,
+        body: { config, timeRange },
+      });
+      expect(revoked.status).toBe(200);
+      expect(revoked.json.data).toMatchObject({
+        status: "unavailable",
+        queriesExecuted: 0,
+        datasets: [],
+        queries: [
+          { queryId: "First", status: "error", code: "capability-denied" },
+          { queryId: "Second", status: "error", code: "capability-denied" },
+        ],
+      });
+      expect(
+        trace.preparedSql.filter((sql) => factStatement.test(sql)),
+      ).toHaveLength(0);
+      expect(readRow.get(id)).toEqual(before);
+    } finally {
+      release();
+      intercepted.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
   it("plans both private scalar Visit header windows in one bounded fact budget", async () => {
     const { database, env } = fixture();
     const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };

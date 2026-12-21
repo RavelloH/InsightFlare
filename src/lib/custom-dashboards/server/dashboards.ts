@@ -1413,6 +1413,7 @@ async function canvasCardData(
   if (!saved.ok) return fail(request, 422, "invalid_dashboard");
   let config = saved.config;
   let scopedDraftCard: PrivateCanvasPreviewCard | undefined;
+  let ownerDraftNativeReads = false;
   let selection = parseCanvasCardSelection(params);
   if (request.method === "POST") {
     if (row.ownerUserId !== session.userId)
@@ -1441,6 +1442,10 @@ async function canvasCardData(
         return fail(request, 400, "dashboard_source_out_of_scope");
       config = draft;
       selection = draftSelection;
+      ownerDraftNativeReads =
+        row.visibility === "private" &&
+        row.teamId !== null &&
+        row.configVersion === DASHBOARD_CONFIG_VERSION_V2;
     } else {
       const scopedPreview =
         privateScopedCanvasPreviewRequestSchema.safeParse(body);
@@ -1507,6 +1512,7 @@ async function canvasCardData(
     ...input,
     card,
     allowScopedExplore: scopedDraftCard !== undefined,
+    ownerDraftNativeReads,
   });
 }
 
