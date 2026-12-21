@@ -361,17 +361,19 @@
     },
     {
       "id": "scoped_visit_scalars",
-      "intent": "Get exact raw views, site-local distinct sessions or visitors, or a named Event count, or report views by authorized site or local reporting hour.",
+      "intent": "Read exact raw Visit or named Event counts, site rankings, hourly views, or observed Session and Visitor histograms across authorized sites.",
       "scope": "team",
       "requiredContext": ["approved subject", "time range"],
       "preparation": ["team.analytics.schema"],
       "operations": ["team.analytics.explore"],
       "decisionBranches": [
-        "Use mode=discover for the chosen subject before calling the operation. Select one discovered capability: visit.views, visit.sessions, visit.site_local_visitors, event.count, event.count_by_site, visit.views_by_site or visit.views_by_hour. Event counts and Event site rankings need one custom:<name> or system:<registered name> key. Ranking requires 1 to 50 authorized sites; hourly series requires an absolute range with explicit IANA zone and at most 100 complete reporting-hour buckets. No filters, arbitrary grouping or comparisons.",
-        "Validate and explain admit the same static plan as execute without reading facts. If the execute fact budget is exceeded, shorten the time range or select fewer sites.",
-        "Use the credential's existing team; an explicit site set needs 2–50 distinct accessible sites. Reject rather than silently omit an explicit inaccessible site."
+        "Use mode=discover for the chosen subject. Select one of the supported capabilities: visit.views, visit.sessions, visit.site_local_visitors, visit.views_by_site, visit.views_by_hour, event.count, event.count_by_site, session.observed_views_histogram, or visitor.observed_sessions_histogram.",
+        "Event counts and rankings need one custom:<name> or system:<registered name> key. Ranking requires 1 to 50 authorized sites; hourly series requires an absolute range with an explicit IANA zone and at most 100 complete reporting-hour buckets.",
+        "Histograms group only observed Pages in the half-open report window, up to 90 days: views per site-local Session in bands 1, 2, 3–5, 6+; distinct nonblank Session keys per site-local Visitor in bands 0, 1, 2, 3+. Outside the report is unknown. Histograms alone support one optional pageObservations condition with field=page.path and operator=eq; compare the trimmed path case-sensitively before grouping. Every report Page counts against the 20,000-Page limit, even if it does not match. No general filter DSL, comparisons, arbitrary grouping, or inference over whole Sessions.",
+        "Validate and explain check the same static plan as execute without reading facts. If execute exceeds the fact budget, shorten the range or select fewer sites.",
+        "Use the credential's existing team. An explicit site set must contain 2–50 distinct accessible sites; reject rather than silently omit an inaccessible requested site."
       ],
-      "result": "Report the exact count and window. Distinct metrics sum per-site distinct counts and must not be added across windows or treated as cross-site unique identities. Null means the authorized team site set is empty; zero means no qualifying facts or identities for that metric. Unlinked Events contribute on their own site and occurrence time; no historical all-event rollups. Rankings return stable site IDs, not names. Hourly rows omit gaps and include UTC start/end and offset, so repeated local hours remain distinct."
+      "result": "Report the exact measure and window. Do not add per-site distinct counts or observed histograms across windows or claim cross-site unique identities. A scalar is null for an empty authorized subject and zero for no qualifying facts or identities. An empty histogram has null buckets and a reason; a Visitor in the zero-session band is an observation. Unlinked Events count on their own site and time. Rankings return stable site IDs, not names, and omit zero rows. Hourly rows omit gaps and include UTC start/end and offset to distinguish repeated local hours."
     },
     {
       "id": "page_referrer_and_filter_exploration",
