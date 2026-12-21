@@ -719,9 +719,7 @@ export function CanvasBarsPlot(props: CanvasPlotProps) {
     <CanvasBarsChart
       scene={scene}
       showAxes={chartShowsAxes(props.size, props.focus)}
-      compactRatio={
-        props.size === "cube" && props.density === "compact" && !props.focus
-      }
+      compactRatio={props.size === "cube" && !props.focus}
       legend={legend}
       more={more}
       onSelect={plotSelect(props)}

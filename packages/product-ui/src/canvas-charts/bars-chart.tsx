@@ -633,7 +633,7 @@ function RatioChart({
           type="number"
           domain={[0, 1]}
           ticks={[0, 1]}
-          height={compact ? 18 : undefined}
+          {...(compact ? { height: 18 } : {})}
           tickFormatter={(value: number) => (value ? scene.end : "0%")}
           tick={CHART_TICK}
           tickLine={false}
