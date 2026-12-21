@@ -400,20 +400,34 @@ export function detailCustomEventSourceBindings(
 ): Array<string | number> {
   return [siteId];
 }
-export function buildVisitSourceCteForSites(siteCount: number): string {
-  return `
+export function buildVisitSourceCteForSites(
+  siteCount: number,
+  authority?: "team",
+): string {
+  const sites = sitePksFromSiteIdsSql(siteCount, authority);
+  const selected =
+    authority === "team"
+      ? `\nauthorized_visit_sites AS MATERIALIZED ${sites},`
+      : "";
+  return `${selected}
 visit_source AS (
   SELECT ${VISIT_SOURCE_COLUMNS}
   FROM visits
-  WHERE site_pk IN ${sitePksFromSiteIdsSql(siteCount)}
+  WHERE site_pk IN ${authority === "team" ? "(SELECT site_pk FROM authorized_visit_sites)" : sites}
     AND started_at >= ? AND started_at < ?
 )`;
 }
 export function visitSourceBindingsForSites(
   siteIds: string[],
   window: QueryWindow,
+  teamId?: string,
 ): Array<string | number> {
-  return [...siteIds, window.startMs, window.endExclusiveMs];
+  return [
+    ...siteIds,
+    ...(teamId === undefined ? [] : [teamId]),
+    window.startMs,
+    window.endExclusiveMs,
+  ];
 }
 export async function queryD1All<T extends object>(
   env: Env,

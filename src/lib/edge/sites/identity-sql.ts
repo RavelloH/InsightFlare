@@ -7,10 +7,17 @@
 export const SITE_PK_FROM_SITE_ID_SQL =
   "(SELECT site_pk FROM site_identities WHERE site_id = ?)";
 
-export function sitePksFromSiteIdsSql(siteCount: number): string {
+export function sitePksFromSiteIdsSql(
+  siteCount: number,
+  authority?: "team",
+): string {
   if (!Number.isSafeInteger(siteCount) || siteCount <= 0) {
     throw new RangeError("siteCount must be a positive integer");
   }
   const placeholders = Array.from({ length: siteCount }, () => "?").join(", ");
-  return `(SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders}))`;
+  const tenant =
+    authority === "team"
+      ? " AND site_id IN (SELECT id FROM sites WHERE team_id = ?)"
+      : "";
+  return `(SELECT site_pk FROM site_identities WHERE site_id IN (${placeholders})${tenant})`;
 }

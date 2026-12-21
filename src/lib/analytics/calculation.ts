@@ -55,6 +55,50 @@ export function sessionBounceRatio(
   return sessions > 0 ? calculateArithmetic("div", bounces, sessions) : null;
 }
 
+const bounceRateState: unique symbol = Symbol("bounceRateState");
+
+/** Internal exact atoms. Domain/partition proof belongs to the consuming query
+ * or dataset, not to this numeric state. A finalized ratio is not a state. */
+export type SessionBounceRateState = Readonly<{
+  [bounceRateState]: true;
+  bounces: number;
+  sessions: number;
+}>;
+
+export function accumulateSessionBounceRate(
+  bounces: number,
+  sessions: number,
+): SessionBounceRateState | null {
+  if (
+    !Number.isSafeInteger(bounces) ||
+    !Number.isSafeInteger(sessions) ||
+    bounces < 0 ||
+    sessions < bounces
+  )
+    return null;
+  return Object.freeze({
+    [bounceRateState]: true as const,
+    bounces: bounces === 0 ? 0 : bounces,
+    sessions: sessions === 0 ? 0 : sessions,
+  });
+}
+
+export function mergeSessionBounceRates(
+  left: SessionBounceRateState,
+  right: SessionBounceRateState,
+): SessionBounceRateState | null {
+  return accumulateSessionBounceRate(
+    left.bounces + right.bounces,
+    left.sessions + right.sessions,
+  );
+}
+
+export function finalizeSessionBounceRate(
+  state: SessionBounceRateState,
+): number | null {
+  return sessionBounceRatio(state.bounces, state.sessions);
+}
+
 export function negateNumber(value: unknown): number | null {
   const number = finiteNumber(value);
   return number === null ? null : -number;

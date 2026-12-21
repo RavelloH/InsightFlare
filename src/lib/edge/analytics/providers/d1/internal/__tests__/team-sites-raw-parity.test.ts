@@ -5,6 +5,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import {
+  canvasTransformSchema,
+  executeCanvasTransforms,
+  executeInternalVisitBounceRateDag,
+} from "@/lib/analytics/canvas-transforms";
+import { datasetValue } from "@/lib/analytics/dataset";
+import {
   createSqliteD1Database,
   type SqliteD1Trace,
 } from "@/lib/db/__tests__/sqlite-d1";
@@ -44,7 +50,10 @@ import {
   queryTeamOverviewFromD1,
   queryTeamSitesPageFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/team";
-import { queryAuthorizedVisitExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
+import {
+  queryAuthorizedVisitExploreFromD1,
+  readVisitBounceRatePartitionsFromD1,
+} from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 import { readTeamBreakdown } from "@/lib/edge/analytics/providers/d1/operations/team-breakdown";
 import type { Env } from "@/lib/edge/types";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
@@ -800,6 +809,272 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
       ]);
     } finally {
       f.db.exec("ROLLBACK TO team_bounce_fixture; RELEASE team_bounce_fixture");
+    }
+  });
+
+  it("reaggregates real current raw site partition states in the Canvas DAG against a direct SQLite oracle", async () => {
+    const local = crossSiteFixture(100);
+    try {
+      local.db.exec("DELETE FROM visits");
+      const add = local.db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,status,started_at,last_activity_at,pathname,hostname
+      ) VALUES (?,?,?,?,'visitor','complete',?,?,?,'example.test')`);
+      for (const [index, [site, session, offset, path]] of (
+        [
+          [1, "shared", 0, "/entry"],
+          // Same local identity in each site and a partly different time domain.
+          [1, "shared", day, "/second-day"],
+          [99, "shared", 1, "/entry"],
+          [99, "shared", 2, "/second"],
+          [99, "session2", 3, "/entry"],
+          [99, "session2", 4, "/second"],
+          [99, "session3", 5, "/entry"],
+          [99, "session3", 6, "/second"],
+          [99, "session4", 7, "/entry"],
+          [99, "session4", 8, "/second"],
+          [99, " ", 9, "/not-a-session"],
+          [2, "not-granted", 10, "/entry"],
+        ] as const
+      ).entries()) {
+        add.run(
+          site,
+          `site-${site}`,
+          `partition-${index}`,
+          session,
+          from + offset,
+          from + offset,
+          path,
+        );
+      }
+      const queryTime = createQueryTime(from, from + day, "UTC", twoDays.nowMs);
+      const reaggregate = {
+        kind: "reaggregate",
+        id: "merged",
+        inputs: ["sites"],
+        params: { fieldId: "bounceRate", as: "ratio" },
+      } as const;
+      expect(canvasTransformSchema.safeParse(reaggregate).success).toBe(false);
+      async function execute(
+        ids: readonly string[],
+        rate: number | null,
+        factReads: number,
+      ) {
+        const snapshot = createSemanticSubjectDomain({
+          origin: "team",
+          teamId: "team" as TeamId,
+          siteIds: ids.map((id) => id as SiteId),
+        });
+        const context = teamQueryContext(
+          "team",
+          "private-dashboard",
+          snapshot.siteIds,
+        );
+        local.trace.preparedSql.length = 0;
+        local.trace.bindings.length = 0;
+        const source = await readVisitBounceRatePartitionsFromD1(
+          local.env,
+          snapshot,
+          {
+            context,
+            time: queryTime,
+            authorizationFingerprint: "fixture-owner",
+          },
+          "sites",
+        );
+        const beforeDag = local.trace.preparedSql.length;
+        const factSql = local.trace.preparedSql.filter((sql) =>
+          /\bFROM visits\b/i.test(sql),
+        );
+        expect(factSql).toHaveLength(factReads);
+        const factBinds = local.trace.preparedSql
+          .map((sql, index) =>
+            /\bFROM visits\b/i.test(sql)
+              ? local.trace.bindings[index]!.length
+              : null,
+          )
+          .filter((n) => n !== null);
+        expect(factBinds.every((n) => n <= 100)).toBe(true);
+        if (factReads === 4) expect(factBinds).toEqual([98, 100, 7, 9]);
+        expect(factSql.every((sql) => sql.includes("WHERE team_id = ?"))).toBe(
+          true,
+        );
+        expect(source.table.columns.map(({ id }) => id)).toEqual([
+          "site",
+          "bounceRate",
+        ]);
+        expect(source.table.metadata).toMatchObject({
+          provenance: "raw",
+          precision: "exact",
+          completeness: "complete",
+          window: { fromMs: from, toMs: from + day, timeZone: "UTC" },
+        });
+        expect(JSON.stringify(source)).toBe("{}");
+
+        const merged = executeInternalVisitBounceRateDag(source, [
+          { ...reaggregate, inputs: [...reaggregate.inputs] },
+        ]);
+        expect(merged.ok).toBe(true);
+        if (!merged.ok) throw new Error(merged.issue.message);
+        expect(merged.datasets.get("merged")).toMatchObject({
+          metadata: { provenance: "derived", grain: "scalar" },
+          rows: [{ key: [], values: { ratio: datasetValue(rate) } }],
+          columns: [
+            { aggregation: "state:bounceRate", additivity: "non-additive" },
+          ],
+        });
+        expect(local.trace.preparedSql).toHaveLength(beforeDag);
+        if (ids.length) {
+          const oracle = local.db
+            .prepare(
+              `WITH sessions AS (
+            SELECT site_pk, session_id, COUNT(*) AS pages
+            FROM visits
+            WHERE site_pk IN (${ids.map(() => "?").join(",")})
+              AND started_at >= ? AND started_at < ?
+              AND trim(COALESCE(session_id, '')) <> ''
+            GROUP BY site_pk, session_id
+          )
+          SELECT (SUM(CASE WHEN pages = 1 THEN 1 ELSE 0 END) * 1.0)
+            / NULLIF(COUNT(*),0) AS rate FROM sessions`,
+            )
+            .get(
+              ...ids.map((id) => Number(id.split("-")[1])),
+              from,
+              from + day,
+            );
+          expect(oracle?.rate).toBe(rate);
+          const direct = await queryAuthorizedVisitExploreFromD1(
+            local.env,
+            teamVisit(snapshot.siteIds, {
+              time: queryTime,
+              dimensions: [],
+              measures: [
+                { id: "ratio", operation: "metric", metric: "bounceRate" },
+              ],
+              sort: undefined,
+            }),
+            {},
+          );
+          expect(direct.value.rows[0]?.measures.ratio).toBe(rate);
+        }
+        return source;
+      }
+
+      await execute(["site-1"], 1, 2);
+      await execute(["site-99"], 0, 2);
+      await execute(["site-3"], null, 2);
+      await execute([], null, 0);
+      const dual = await execute(["site-1", "site-99"], 0.2, 2);
+      await execute(
+        local.ids.filter((id) => id !== "site-2").reverse(),
+        0.2,
+        4,
+      );
+
+      const literal = executeCanvasTransforms(
+        [dual.table],
+        [
+          {
+            id: "mean",
+            kind: "group",
+            inputs: ["sites"],
+            params: {
+              keys: [],
+              measures: [{ fieldId: "bounceRate", as: "avg", operator: "avg" }],
+            },
+          },
+        ],
+      );
+      expect(
+        literal.ok && literal.datasets.get("mean")?.rows[0]?.values.avg,
+      ).toEqual(datasetValue(0.5));
+      const unproven = executeInternalVisitBounceRateDag(dual, [
+        {
+          id: "copy",
+          kind: "project",
+          inputs: ["sites"],
+          params: {
+            fields: [{ fieldId: "site" }, { fieldId: "bounceRate" }],
+          },
+        },
+        { ...reaggregate, inputs: ["copy"] },
+      ]);
+      expect(unproven).toMatchObject({
+        ok: false,
+        issue: {
+          code: "unsupported_shape",
+          path: ["transforms", 1, "params", "fieldId"],
+        },
+      });
+    } finally {
+      local.db.close();
+    }
+  });
+
+  it("refuses stale grants and wider Visit evidence before reading bounceRate partition facts", async () => {
+    const local = crossSiteFixture(2);
+    try {
+      const ids = local.ids.map((id) => id as SiteId);
+      const snapshot = createSemanticSubjectDomain({
+        origin: "sites",
+        teamId: "team" as TeamId,
+        siteIds: ids,
+      });
+      const request = {
+        context: teamQueryContext("team", "private-dashboard", ids),
+        time: createQueryTime(from, from + day, "UTC", twoDays.nowMs),
+        authorizationFingerprint: "fixture-owner",
+      };
+      const denied = {
+        domainError: { kind: "not-found", resource: "site" },
+      };
+      const invalid = (path: string, code: string) => ({
+        domainError: {
+          kind: "invalid-input",
+          issues: [{ path, code }],
+        },
+      });
+      const read = (params = request) =>
+        readVisitBounceRatePartitionsFromD1(
+          local.env,
+          snapshot,
+          params,
+          "sites",
+        );
+      await expect(
+        read({
+          ...request,
+          context: teamQueryContext("team", "api-v1", ids),
+        }),
+      ).rejects.toMatchObject(denied);
+      await expect(
+        read({
+          ...request,
+          time: { ...request.time, readRange: time.range },
+        }),
+      ).rejects.toMatchObject(
+        invalid("timeRange", "unsupported_bounce_rate_partition_window"),
+      );
+      const nonempty = {
+        ...request,
+        filters: parseFilterDsl(
+          'page.path eq "/entry"',
+          analyticsFilterRegistry,
+        ),
+      };
+      await expect(read(nonempty)).rejects.toMatchObject(
+        invalid("query", "unsupported_bounce_rate_partition_shape"),
+      );
+      expect(local.trace.preparedSql).toHaveLength(0);
+
+      local.db.exec(`INSERT INTO teams(id,name,slug,owner_user_id)
+        VALUES ('other','Other','other','owner');
+        UPDATE sites SET team_id = 'other' WHERE id = 'site-2';`);
+      await expect(read()).rejects.toMatchObject(denied);
+      expect(local.trace.preparedSql).toHaveLength(1);
+      expect(local.trace.preparedSql[0]).not.toMatch(/\bFROM visits\b/i);
+    } finally {
+      local.db.close();
     }
   });
 

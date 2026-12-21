@@ -94,6 +94,17 @@ const groupMeasure = z
       : m.fieldId !== undefined,
   );
 
+/** Internal trusted provider path; deliberately absent from the saved/wire union. */
+export const canvasRuntimeReaggregateSchema = transform(
+  "reaggregate",
+  1,
+  z.strictObject({ fieldId: id, as: output }),
+);
+
+export type CanvasRuntimeReaggregate = z.infer<
+  typeof canvasRuntimeReaggregateSchema
+>;
+
 export const canvasTransformSchema = z
   .discriminatedUnion("kind", [
     transform(

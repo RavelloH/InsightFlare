@@ -7,6 +7,8 @@ import {
 import { compileCanvasFormula } from "./canvas-formula";
 import {
   CANVAS_TRANSFORM_LIMITS,
+  type CanvasRuntimeReaggregate,
+  canvasRuntimeReaggregateSchema,
   type CanvasTransform,
   canvasTransformSchema,
 } from "./canvas-transforms-schema";
@@ -44,8 +46,10 @@ import {
   type DatasetRow,
   type DatasetTable,
   type DatasetValue,
+  datasetValue,
   MISSING_DATASET_VALUE,
   NULL_DATASET_VALUE,
+  type RawVisitBounceRatePartitions,
   type TypedDataset,
 } from "./dataset";
 
@@ -61,6 +65,7 @@ export type CanvasTransformExecution =
   | { readonly ok: false; readonly issue: CanvasTransformIssue };
 
 type FormulaNode = Extract<CanvasTransform, { kind: "formula" }>;
+type CanvasRuntimeNode = CanvasTransform | CanvasRuntimeReaggregate;
 
 function formulaIssue(
   issues: CanvasTransformIssue[],
@@ -378,8 +383,36 @@ function legacyFormula(
   });
 }
 
+function reaggregateVisitBounceRate(
+  node: CanvasRuntimeReaggregate,
+  input: DatasetTable,
+  proof: RawVisitBounceRatePartitions | undefined,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  const { fieldId, as } = node.params;
+  const result = proof?.reaggregate(input, fieldId, () => meter.charge(1));
+  if (result?.kind !== "exact")
+    return failCanvasTransform(
+      result?.kind === "unsafe-integer" ? "precision" : "unsupported_shape",
+      [...meter.path, "params", "fieldId"],
+      result?.kind === "unsafe-integer"
+        ? "The merged metric exceeds the exact integer bound"
+        : "The input has no trusted, complete site-partition state for this metric",
+    );
+  const field = getCanvasColumn(input, fieldId, meter);
+  meter.reserve(1, 1);
+  return deriveCanvasTable(
+    node.id,
+    input,
+    [{ ...field, id: as, aggregation: "state:bounceRate" }],
+    [{ key: [], values: { [as]: datasetValue(result.value) } }],
+    // The output is a finalized scalar; it never inherits the state proof.
+    { metadataGrain: "scalar" },
+  );
+}
+
 function resolveNodeInputs(
-  node: CanvasTransform,
+  node: CanvasRuntimeNode,
   available: ReadonlyMap<string, TypedDataset>,
   meter: CanvasTransformMeter,
 ): DatasetTable[] {
@@ -414,8 +447,9 @@ function resolveNodeInputs(
 
 function run(
   inputs: readonly TypedDataset[],
-  transforms: readonly CanvasTransform[],
+  transforms: readonly CanvasRuntimeNode[],
   makeMeter: ReturnType<typeof makeCanvasTransformMeter>,
+  proof?: RawVisitBounceRatePartitions,
 ): Extract<CanvasTransformExecution, { ok: true }> {
   if (transforms.length > CANVAS_TRANSFORM_LIMITS.nodes)
     failCanvasTransform("budget", ["transforms"], "Too many transforms");
@@ -432,7 +466,10 @@ function run(
   for (const [index, raw] of transforms.entries()) {
     const meter = makeMeter(index);
     meter.charge(0);
-    const parsed = canvasTransformSchema.safeParse(raw);
+    const parsed =
+      proof && raw?.kind === "reaggregate"
+        ? canvasRuntimeReaggregateSchema.safeParse(raw)
+        : canvasTransformSchema.safeParse(raw);
     if (!parsed.success) {
       const first = parsed.error.issues[0];
       return failCanvasTransform(
@@ -482,6 +519,9 @@ function run(
       );
     let table: DatasetTable;
     switch (node.kind) {
+      case "reaggregate":
+        table = reaggregateVisitBounceRate(node, first, proof, meter);
+        break;
       case "align":
         table = alignCanvasTables(node, first, source[1]!, meter);
         break;
@@ -547,6 +587,24 @@ export function executeCanvasTransforms(
         "Transform cancelled",
       );
     return run(inputs, transforms, makeCanvasTransformMeter(signal));
+  } catch (error) {
+    if (error instanceof CanvasTransformFailure)
+      return { ok: false, issue: error.issue };
+    throw error;
+  }
+}
+
+/** Run through the existing Canvas DAG, with only one trusted current query
+ * input. This is not a saved operator or an alternate graph executor. */
+export function executeInternalVisitBounceRateDag(
+  proof: RawVisitBounceRatePartitions,
+  transforms: readonly CanvasRuntimeNode[],
+  signal?: AbortSignal,
+): CanvasTransformExecution {
+  try {
+    const meter = makeCanvasTransformMeter(signal);
+    meter(0).charge(0);
+    return run([proof.table], transforms, meter, proof);
   } catch (error) {
     if (error instanceof CanvasTransformFailure)
       return { ok: false, issue: error.issue };

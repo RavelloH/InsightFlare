@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+import {
+  accumulateSessionBounceRate,
+  finalizeSessionBounceRate,
+  mergeSessionBounceRates,
+  type SessionBounceRateState,
+} from "./calculation";
+
 export const columnRefSchema = z.strictObject({
   datasetId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
   fieldId: z.string().min(1).max(64),
@@ -199,4 +206,142 @@ export function readDatasetValue(
   return Object.hasOwn(row.values, fieldId)
     ? (row.values[fieldId] ?? MISSING_DATASET_VALUE)
     : MISSING_DATASET_VALUE;
+}
+
+/** Closed, request-local bounceRate proof. Only the exact original raw table
+ * has this capability; arbitrary tables, transforms, decoded cells and
+ * reported ratios cannot acquire it. Partition and atom state is not wire data. */
+export class RawVisitBounceRatePartitions {
+  static readonly fieldId = "bounceRate";
+  readonly #table: DatasetTable;
+  readonly #states: readonly SessionBounceRateState[];
+
+  private constructor(
+    table: DatasetTable,
+    states: readonly SessionBounceRateState[],
+  ) {
+    this.#table = table;
+    this.#states = states;
+  }
+
+  get table(): DatasetTable {
+    return this.#table;
+  }
+
+  /**
+   * Trusted provider boundary: the authorized list was completely scanned by
+   * one exact raw query (possibly physically sharded), for this current
+   * report window. An absent result row from that scan is not a missing
+   * partition; no undetected pagination, fallback or partial input is admitted.
+   */
+  static fromCompleteCurrentRaw(
+    id: string,
+    window: DatasetWindow,
+    authorizedSiteIds: readonly string[],
+    partitions: readonly {
+      readonly siteId: string;
+      readonly bounces: number;
+      readonly sessions: number;
+    }[],
+  ): RawVisitBounceRatePartitions | null {
+    const authorized = new Set(authorizedSiteIds);
+    if (
+      authorized.size !== authorizedSiteIds.length ||
+      authorized.has("") ||
+      !Number.isSafeInteger(window.fromMs) ||
+      !Number.isSafeInteger(window.toMs) ||
+      window.fromMs >= window.toMs ||
+      !window.timeZone
+    )
+      return null;
+
+    const consumed = new Set<string>();
+    const states: SessionBounceRateState[] = [];
+    const rows: DatasetRow[] = [];
+    for (const { siteId, bounces, sessions } of partitions) {
+      if (!authorized.has(siteId) || consumed.has(siteId)) return null;
+      const state = accumulateSessionBounceRate(bounces, sessions);
+      if (!state) return null;
+      consumed.add(siteId);
+      states.push(state);
+      const key = Object.freeze(datasetValue(siteId));
+      rows.push(
+        Object.freeze({
+          key: Object.freeze([key]),
+          values: Object.freeze({
+            site: key,
+            [this.fieldId]: Object.freeze(
+              datasetValue(finalizeSessionBounceRate(state)),
+            ),
+          }),
+        }),
+      );
+    }
+
+    const columns: DatasetColumn[] = [
+      {
+        id: "site",
+        label: "Site",
+        role: "dimension",
+        type: "string",
+        unit: null,
+        nullable: false,
+        aggregation: null,
+        additivity: "unknown",
+        semanticType: "site",
+      },
+      {
+        id: this.fieldId,
+        label: "Bounce rate",
+        role: "measure",
+        type: "number",
+        unit: "ratio",
+        nullable: true,
+        aggregation: "bounceRate",
+        additivity: "non-additive",
+        semanticType: "ratio",
+      },
+    ];
+    return new RawVisitBounceRatePartitions(
+      Object.freeze({
+        id,
+        kind: "table",
+        columns: Object.freeze(columns.map((column) => Object.freeze(column))),
+        rows: Object.freeze(rows),
+        metadata: Object.freeze({
+          factSource: "visit",
+          precision: "exact",
+          completeness: "complete",
+          provenance: "raw",
+          grain: "site",
+          window: Object.freeze({ ...window }),
+        }),
+      }),
+      Object.freeze(states),
+    );
+  }
+
+  reaggregate(
+    source: DatasetTable,
+    fieldId: string,
+    charge: () => void,
+  ):
+    | { readonly kind: "exact"; readonly value: number | null }
+    | { readonly kind: "unsupported" | "unsafe-integer" } {
+    // Object identity is stronger than checking a serialized metadata claim.
+    // Even a byte-identical replacement table is not the authorized source.
+    if (
+      source !== this.#table ||
+      fieldId !== RawVisitBounceRatePartitions.fieldId
+    )
+      return { kind: "unsupported" };
+    let state = accumulateSessionBounceRate(0, 0)!;
+    for (const next of this.#states) {
+      charge();
+      const merged = mergeSessionBounceRates(state, next);
+      if (!merged) return { kind: "unsafe-integer" };
+      state = merged;
+    }
+    return { kind: "exact", value: finalizeSessionBounceRate(state) };
+  }
 }

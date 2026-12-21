@@ -5,12 +5,14 @@ import {
   canvasTransformSchema,
   executeCanvasComparisonTransforms,
   executeCanvasTransforms,
+  executeInternalVisitBounceRateDag,
 } from "@/lib/analytics/canvas-transforms";
-import type {
-  DatasetColumn,
-  DatasetRow,
-  DatasetTable,
-  DatasetValue,
+import {
+  type DatasetColumn,
+  type DatasetRow,
+  type DatasetTable,
+  type DatasetValue,
+  RawVisitBounceRatePartitions,
 } from "@/lib/analytics/dataset";
 
 const v = (value: string | number | boolean): DatasetValue => ({
@@ -1737,6 +1739,110 @@ describe("conservative composition and window numerical boundaries", () => {
       issue: {
         code: "precision",
         message: "Numeric precision cannot be preserved",
+      },
+    });
+  });
+});
+
+describe("internal trusted Visit reaggregation", () => {
+  const report = { fromMs: 1, toMs: 10, timeZone: "UTC" };
+  const a = { siteId: "a", bounces: 1, sessions: 1 };
+  const b = { siteId: "b", bounces: 0, sessions: 4 };
+  const create = RawVisitBounceRatePartitions.fromCompleteCurrentRaw.bind(
+    RawVisitBounceRatePartitions,
+    "query",
+    report,
+  );
+
+  const node = {
+    id: "merged",
+    kind: "reaggregate" as const,
+    inputs: ["query"],
+    params: { fieldId: "bounceRate", as: "ratio" },
+  };
+
+  it("rejects overlapping, unauthorized, unsafe, or unidentified partitions", () => {
+    expect(create(["a", "b"], [a, a])).toBeNull();
+    expect(create(["a", "a"], [a])).toBeNull();
+    expect(create(["a"], [a, b])).toBeNull();
+    expect(create([""], [{ ...a, siteId: "" }])).toBeNull();
+    expect(create(["a"], [{ ...a, sessions: 0 }])).toBeNull();
+    expect(
+      RawVisitBounceRatePartitions.fromCompleteCurrentRaw(
+        "query",
+        { ...report, toMs: report.fromMs },
+        ["a"],
+        [a],
+      ),
+    ).toBeNull();
+    const tooBig = create(
+      ["a", "b"],
+      [{ ...a, sessions: Number.MAX_SAFE_INTEGER }, b],
+    )!;
+    expect(executeInternalVisitBounceRateDag(tooBig, [node])).toMatchObject({
+      ok: false,
+      issue: {
+        code: "precision",
+        path: ["transforms", 0, "params", "fieldId"],
+      },
+    });
+  });
+
+  it("does not accept another window, disclosed rates, or cloned partial/rollup metadata as state", () => {
+    const first = create(["a", "b"], [a, b])!;
+    const another = RawVisitBounceRatePartitions.fromCompleteCurrentRaw(
+      "query",
+      { ...report, fromMs: 9, toMs: 11 },
+      ["a", "b"],
+      [b, a],
+    )!;
+    expect(first.reaggregate(another.table, "bounceRate", () => {})).toEqual({
+      kind: "unsupported",
+    });
+    for (const metadata of [
+      first.table.metadata,
+      { ...first.table.metadata, completeness: "partial" },
+      { ...first.table.metadata, precision: "approximate" },
+      { ...first.table.metadata, provenance: "rollup" },
+      { ...first.table.metadata, completeness: "unknown" },
+    ] as const) {
+      expect(
+        first.reaggregate({ ...first.table, metadata }, "bounceRate", () => {}),
+      ).toEqual({
+        kind: "unsupported",
+      });
+    }
+    expect(
+      executeInternalVisitBounceRateDag(first, [
+        {
+          ...node,
+          inputs: ["query", "other"],
+        },
+      ]),
+    ).toMatchObject({ ok: false, issue: { code: "invalid_transform" } });
+    expect(
+      executeInternalVisitBounceRateDag(first, [
+        {
+          ...node,
+          params: { ...node.params, fieldId: "site" },
+        },
+      ]),
+    ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+    expect(
+      executeInternalVisitBounceRateDag(first, [
+        node,
+        {
+          ...node,
+          id: "again",
+          inputs: ["merged"],
+          params: { ...node.params, fieldId: "ratio" },
+        },
+      ]),
+    ).toMatchObject({
+      ok: false,
+      issue: {
+        code: "unsupported_shape",
+        path: ["transforms", 1, "params", "fieldId"],
       },
     });
   });

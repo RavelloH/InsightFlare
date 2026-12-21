@@ -2,9 +2,11 @@ import {
   AGGREGATE_OPERATORS,
   calculateArithmetic,
 } from "@/lib/analytics/calculation";
+import { RawVisitBounceRatePartitions } from "@/lib/analytics/dataset";
 import { D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
+  EVENT_EXPLORE_DEADLINE_MS,
   type EventExploreExecution,
   guardEventExploreExecution,
   visitExploreProjectionDenied,
@@ -39,8 +41,10 @@ import {
 import type {
   ComparisonMetricKey,
   ComparisonRawMetrics,
+  TeamId,
 } from "@/lib/edge/analytics/contract/types";
 import {
+  matchesPrivateScopedExploreSubject,
   matchesScopedApiExploreSubject,
   type SemanticSubjectDomain,
 } from "@/lib/edge/analytics/engine/semantic/subject";
@@ -211,6 +215,7 @@ function numeric(v: unknown, integer = false): number | null {
 }
 interface VisitGroupPlanOptions {
   readonly canonicalSiteKey?: boolean;
+  readonly currentRawTeam?: TeamId;
   readonly timeBuckets?: TimeBucket[];
 }
 
@@ -786,6 +791,153 @@ export function prepareScopedApiVisitHourly(
   };
 }
 
+function denyChangedVisitPartitionScope(): never {
+  throw new AnalyticsProviderDomainError({
+    kind: "not-found",
+    resource: "site",
+  });
+}
+
+/** Internal exact source for one current-window raw Query→DAG proof. Callers
+ * cannot inject selectors, qualification, time evidence, or fallback modes. */
+export async function readVisitBounceRatePartitionsFromD1(
+  env: Env,
+  snapshot: SemanticSubjectDomain,
+  request: Pick<
+    VisitExploreQuery,
+    "context" | "time" | "authorizationFingerprint"
+  >,
+  datasetId: string,
+  execution: EventExploreExecution = {},
+): Promise<RawVisitBounceRatePartitions> {
+  const now = execution.now ?? Date.now;
+  const bounded = {
+    ...execution,
+    now,
+    deadlineMs: Math.min(
+      execution.deadlineMs ?? Infinity,
+      now() + EVENT_EXPLORE_DEADLINE_MS,
+    ),
+  };
+  const guard = () => guardEventExploreExecution(bounded);
+  guard();
+  const { context, time, authorizationFingerprint } = request;
+  const { teamId } = snapshot;
+  if (
+    !teamId ||
+    !matchesPrivateScopedExploreSubject(context, snapshot) ||
+    !context.policy.allowedOperations.has("explore") ||
+    !authorizationFingerprint
+  )
+    denyChangedVisitPartitionScope();
+  if (
+    Object.keys(request).some(
+      (key) =>
+        key !== "context" &&
+        key !== "time" &&
+        key !== "authorizationFingerprint",
+    )
+  )
+    invalid("query", "unsupported_bounce_rate_partition_shape");
+  if (
+    time.fullHistory ||
+    time.readRange ||
+    time.filterRange ||
+    time.filterRangeEmpty ||
+    time.paginationBinding ||
+    !Number.isSafeInteger(time.range.startMs) ||
+    !Number.isSafeInteger(time.range.endExclusiveMs) ||
+    !Number.isSafeInteger(time.capturedAtMs) ||
+    time.range.endExclusiveMs - time.range.startMs >
+      (context.policy.limits.maxRangeMs ?? Infinity)
+  )
+    invalid("timeRange", "unsupported_bounce_rate_partition_window");
+  if (snapshot.siteIds.length > MAX_GROUPS) expensive();
+  // Pin the admitted site/range values before any asynchronous provider call.
+  const siteIds = [...snapshot.siteIds];
+  const current = {
+    range: {
+      startMs: time.range.startMs,
+      endExclusiveMs: time.range.endExclusiveMs,
+    },
+    reportingTimeZone: time.reportingTimeZone,
+    capturedAtMs: time.capturedAtMs,
+  };
+
+  const input = {
+    context,
+    time: current,
+    authorizationFingerprint,
+    source: "visit",
+    grain: "visit",
+    scopePreference: "auto",
+    dimensions: [{ id: "site", field: { kind: "visit", field: "site" } }],
+    measures: [
+      { id: "bounces", operation: "metric", metric: "bounces" },
+      { id: "sessions", operation: "metric", metric: "sessions" },
+    ],
+  } satisfies VisitExploreQuery;
+  validateVisitExplore(input);
+  boundedReadRange(input);
+  const plan = planTeamVisitAggregates(
+    siteIds,
+    input,
+    createTeamExploreFactStatementBudget(),
+    { canonicalSiteKey: true, currentRawTeam: teamId },
+  );
+
+  const verifyLiveSites = async () => {
+    guard();
+    for (const { siteIds: shard } of plan?.shards ?? []) {
+      guard();
+      // Read only this bounded snapshot's live canonical membership, not the
+      // whole team's site directory. Both native fact SQL paths carry the
+      // same tenant predicate in case membership changes after this probe.
+      const [grant] = await queryD1All<{ n: number }>(
+        env,
+        `SELECT count(*) AS n FROM site_identities
+          WHERE site_pk IN ${sitePksFromSiteIdsSql(shard.length, "team")}`,
+        [...shard, teamId],
+      );
+      guard();
+      if (grant?.n !== shard.length) denyChangedVisitPartitionScope();
+    }
+  };
+  await verifyLiveSites();
+  const rows = await readTeamVisitAggregates(env, input, plan, guard);
+  await verifyLiveSites();
+  const unavailable = () => {
+    throw new AnalyticsProviderDomainError({
+      kind: "data-unavailable",
+      retryable: false,
+    });
+  };
+  const partitions = rows.map(({ dimensions, measures }) => {
+    const site = dimensions.site;
+    const { bounces, sessions } = measures;
+    if (
+      site?.kind !== "value" ||
+      typeof site.value !== "string" ||
+      typeof bounces !== "number" ||
+      typeof sessions !== "number"
+    )
+      return unavailable();
+    return { siteId: site.value, bounces, sessions };
+  });
+  return (
+    RawVisitBounceRatePartitions.fromCompleteCurrentRaw(
+      datasetId,
+      {
+        fromMs: current.range.startMs,
+        toMs: current.range.endExclusiveMs,
+        timeZone: current.reportingTimeZone,
+      },
+      siteIds,
+      partitions,
+    ) ?? unavailable()
+  );
+}
+
 function planTeamVisitAggregates(
   siteIds: readonly string[],
   input: VisitExploreQuery,
@@ -808,13 +960,17 @@ function planTeamVisitAggregates(
   );
   if (usesScopedDataset && !metadata)
     invalid("filters", "scoped_dataset_metadata_required");
+  if (options?.currentRawTeam && usesScopedDataset)
+    invalid("filters", "unsupported_bounce_rate_partition_filters");
 
   const w = windowFor(input.time);
   const dimensions = visitGroupPlan(input, w, options);
   const brush = input.factBrush;
   const atoms = teamVisitAtomsFor(input);
   const reservedBindings =
-    (brush ? 2 : 0) + (atoms.includes("bounces") ? 2 : 0);
+    (brush ? 2 : 0) +
+    (atoms.includes("bounces") ? 2 : 0) +
+    (options?.currentRawTeam ? 1 : 0);
   let shards;
   try {
     shards = usesScopedDataset
@@ -849,6 +1005,7 @@ function planTeamVisitAggregates(
     brush,
     shards,
     atoms,
+    currentRawTeam: options?.currentRawTeam,
   };
 }
 
@@ -859,7 +1016,8 @@ async function readTeamVisitAggregates(
   guard: () => void,
 ): Promise<ExploreRow[]> {
   if (!plan) return [];
-  const { range, w, dimensions, brush, shards, atoms } = plan;
+  const { range, w, dimensions, brush, shards, atoms, currentRawTeam } = plan;
+  const authority = currentRawTeam ? "team" : undefined;
   const { dims, dimSql, dimLimits, decode } = dimensions;
   const names = dimSql.map((d) => d.alias);
   const usesBounces = atoms.includes("bounces");
@@ -875,7 +1033,7 @@ async function readTeamVisitAggregates(
       ? [VALID_VISIT_DURATION + " AS explore_duration"]
       : []),
   ];
-  const select = [
+  const projections = [
     ...names,
     ...dimLimits,
     ...atoms.map((atom) => `${TEAM_VISIT_ATOM_SQL[atom]} AS ${atom}`),
@@ -887,7 +1045,8 @@ async function readTeamVisitAggregates(
           "max(CASE WHEN f.explore_duration <> CAST(f.explore_duration AS INTEGER) THEN 1 ELSE 0 END) AS unsafeDuration",
         ]
       : []),
-  ].join(",");
+  ];
+  const select = projections.join(",");
   // Qualification (including factBrush) determines the contributing sessions,
   // never their bounce status. Probe at most two raw visits in the report
   // window per distinct candidate, sharing the single-site eligibility test.
@@ -914,18 +1073,33 @@ async function readTeamVisitAggregates(
   >();
   for (const { siteIds: chunk, dataset } of shards) {
     guard();
-    const bindingRange = [...chunk, range.startMs, range.endExclusiveMs];
-    const set = sitePksFromSiteIdsSql(chunk.length);
-    const [visitBudget] = await queryD1All<{ n: number }>(
-      env,
-      `
+    const bindingRange = [
+      ...chunk,
+      ...(currentRawTeam ? [currentRawTeam] : []),
+      range.startMs,
+      range.endExclusiveMs,
+    ];
+    const set = sitePksFromSiteIdsSql(chunk.length, authority);
+    const visitBudgetSql = currentRawTeam
+      ? `WITH authorized_visit_sites AS MATERIALIZED ${set}
+        SELECT count(*) AS n, (SELECT count(*) FROM authorized_visit_sites) AS authorized
+        FROM (SELECT 1 FROM visits
+          WHERE site_pk IN (SELECT site_pk FROM authorized_visit_sites)
+            AND started_at >= ? AND started_at < ?
+          LIMIT ${MAX_VISITS + 1})`
+      : `
       SELECT count(*) AS n FROM (SELECT 1 FROM visits
         WHERE site_pk IN ${set} AND started_at >= ? AND started_at < ?
         LIMIT ${MAX_VISITS + 1})
-    `,
+    `;
+    const [visitBudget] = await queryD1All<{ n: number; authorized?: number }>(
+      env,
+      visitBudgetSql,
       bindingRange,
     );
     guard();
+    if (currentRawTeam && visitBudget?.authorized !== chunk.length)
+      denyChangedVisitPartitionScope();
     if (!visitBudget || (visits += visitBudget.n) > MAX_VISITS) expensive();
     if (dataset?.visitReadsEventFacts) {
       const [eventBudget] = await queryD1All<{
@@ -954,20 +1128,28 @@ async function readTeamVisitAggregates(
         expensive();
     }
 
+    const aggregate = `SELECT ${select}, (SELECT count(*) FROM qualified) AS candidate_count
+      FROM qualified f ${bounceJoin} ${groupBy} LIMIT ${MAX_GROUPS + 1}`;
+    // The sentinel couples full site coverage to the same statement that
+    // produced the atoms. A move away and back cannot look like an empty site.
+    const sealedAggregate = currentRawTeam
+      ? `SELECT * FROM (${aggregate})
+        UNION ALL SELECT ${projections.map(() => "NULL").join(",")}, -1
+        WHERE (SELECT count(*) FROM authorized_visit_sites) <> ${chunk.length}`
+      : aggregate;
     const sql = `
-      WITH ${dataset?.ctes ?? buildVisitSourceCteForSites(chunk.length)},
+      WITH ${dataset?.ctes ?? buildVisitSourceCteForSites(chunk.length, authority)},
       qualified AS MATERIALIZED (
         SELECT ${qualifiedColumns.length ? qualifiedColumns.join(", ") : "1"}
         FROM ${dataset?.visitRelation ?? "visit_source"} q
         ${brush ? "WHERE q.started_at >= ? AND q.started_at < ?" : ""}
         LIMIT ${MAX_VISITS + 1}
       )${bounceCte}
-      SELECT ${select}, (SELECT count(*) FROM qualified) AS candidate_count
-      FROM qualified f ${bounceJoin} ${groupBy} LIMIT ${MAX_GROUPS + 1}`;
+      ${sealedAggregate}`;
     const bindings = [
       ...(dataset
         ? dataset.bindings.map((b) => b.value)
-        : visitSourceBindingsForSites(chunk, w)),
+        : visitSourceBindingsForSites(chunk, w, currentRawTeam)),
       ...(brush ? [brush.fromMs, brush.toMs] : []),
       ...(usesBounces ? [w.startMs, w.endExclusiveMs] : []),
     ];
@@ -975,6 +1157,8 @@ async function readTeamVisitAggregates(
       expensive();
     const raw = await queryD1All<Record<string, unknown>>(env, sql, bindings);
     guard();
+    if (currentRawTeam && raw.some((row) => row.candidate_count === -1))
+      denyChangedVisitPartitionScope();
     candidates += Number(raw[0]?.candidate_count ?? 0);
     if (
       candidates > MAX_VISITS ||

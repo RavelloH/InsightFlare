@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  accumulateSessionBounceRate,
   ARITHMETIC_SYMBOLS,
   arithmeticOperatorBySymbol,
   averageNumbers,
   calculateArithmetic,
   countDistinctBy,
+  finalizeSessionBounceRate,
   finiteNumber,
+  mergeSessionBounceRates,
   negateNumber,
   scalarExtremum,
   sumNumbers,
@@ -57,6 +60,45 @@ describe("shared analytics calculation", () => {
     expect(averageNumbers([...empty, 0, 1, 4])).toBeCloseTo(5 / 3);
     expect(sumNumbers([1e308, 1e308], "zero")).toBeNull();
     expect(averageNumbers([1e308, 1e308])).toBeNull();
+  });
+
+  it("merges raw ratio atoms associatively within exact bounds, then finalizes only once", () => {
+    const a = accumulateSessionBounceRate(1, 1)!;
+    const b = accumulateSessionBounceRate(0, 4)!;
+    const c = accumulateSessionBounceRate(2, 5)!;
+    const empty = accumulateSessionBounceRate(0, 0)!;
+    for (const [x, y, z] of [
+      [a, b, c],
+      [c, a, b],
+      [b, c, a],
+    ] as const) {
+      const firstTwo = mergeSessionBounceRates(x, y)!;
+      const lastTwo = mergeSessionBounceRates(y, z)!;
+      expect(mergeSessionBounceRates(firstTwo, z)).toEqual(
+        mergeSessionBounceRates(x, lastTwo),
+      );
+      expect(
+        finalizeSessionBounceRate(mergeSessionBounceRates(firstTwo, z)!),
+      ).toBe(0.3);
+    }
+    expect(finalizeSessionBounceRate(mergeSessionBounceRates(a, b)!)).toBe(0.2);
+    expect(finalizeSessionBounceRate(empty)).toBeNull();
+    expect(finalizeSessionBounceRate(b)).toBe(0);
+    const max = accumulateSessionBounceRate(1, Number.MAX_SAFE_INTEGER)!;
+    expect(finalizeSessionBounceRate(max)).toBe(1 / Number.MAX_SAFE_INTEGER);
+    expect(mergeSessionBounceRates(max, a)).toBeNull();
+    for (const [bounces, sessions] of [
+      [-1, 1],
+      [1, -1],
+      [1, 0],
+      [0.5, 1],
+      [0, 1.5],
+      [NaN, 0],
+      [0, Infinity],
+      [0, Number.MAX_SAFE_INTEGER + 1],
+    ] as const) {
+      expect(accumulateSessionBounceRate(bounces, sessions)).toBeNull();
+    }
   });
 
   it("keeps distinct admissibility and scalar order under adapter control", () => {
