@@ -91,6 +91,7 @@ export function CanvasChartFrame({
   yName,
   legend = [],
   more = 0,
+  singleRowLegend = false,
   shown,
   flush = false,
   children,
@@ -100,6 +101,7 @@ export function CanvasChartFrame({
   readonly legend?: readonly ChartLegendItem[];
   /** Legend items left out, shown as "+N". */
   readonly more?: number;
+  readonly singleRowLegend?: boolean;
   readonly shown?: readonly [number, number];
   /**
    * A plot without axes: it runs to the card's left, right and bottom edges,
@@ -136,7 +138,7 @@ export function CanvasChartFrame({
           {xName}
         </p>
       ) : null}
-      <ChartLegend items={legend} more={more} />
+      <ChartLegend items={legend} more={more} singleRow={singleRowLegend} />
       {shown && counted ? (
         <p
           className={`text-right text-xs text-muted-foreground ${

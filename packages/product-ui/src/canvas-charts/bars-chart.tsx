@@ -147,6 +147,7 @@ export interface CanvasBarsChartProps {
   readonly scene: CanvasBarsScene;
   /** Value axis and grid (large cards and focus). */
   readonly showAxes: boolean;
+  readonly compactRatio?: boolean;
   readonly legend: readonly ChartLegendItem[];
   readonly more: number;
   readonly onSelect?: CanvasChartSelect;
@@ -589,9 +590,11 @@ function ratioShape(segment: CanvasBarsSegment) {
 
 function RatioChart({
   scene,
+  compact,
   onSelect,
 }: {
   readonly scene: RatioScene;
+  readonly compact: boolean;
   readonly onSelect?: CanvasChartSelect;
 }) {
   const animation = useChartAnimation();
@@ -621,7 +624,7 @@ function RatioChart({
         layout="vertical"
         data={data}
         // Only the two end labels: the bar keeps the title's 16px sides.
-        margin={{ top: 8, right: 8, bottom: 0, left: 8 }}
+        margin={{ top: compact ? 4 : 8, right: 8, bottom: 0, left: 8 }}
         // One band: a 25% gap on each side leaves the bar half the height.
         barCategoryGap="25%"
         onMouseLeave={() => setHover(null)}
@@ -630,6 +633,7 @@ function RatioChart({
           type="number"
           domain={[0, 1]}
           ticks={[0, 1]}
+          height={compact ? 18 : undefined}
           tickFormatter={(value: number) => (value ? scene.end : "0%")}
           tick={CHART_TICK}
           tickLine={false}
@@ -678,6 +682,7 @@ function RatioChart({
 export function CanvasBarsChart({
   scene,
   showAxes,
+  compactRatio = false,
   legend,
   more,
   onSelect,
@@ -685,8 +690,12 @@ export function CanvasBarsChart({
   if (scene.kind === "ratio")
     return (
       // The bar has no labels of its own, so the legend names each colour.
-      <CanvasChartFrame legend={legend} more={more}>
-        <RatioChart scene={scene} onSelect={onSelect} />
+      <CanvasChartFrame
+        legend={legend}
+        more={more}
+        singleRowLegend={compactRatio}
+      >
+        <RatioChart scene={scene} compact={compactRatio} onSelect={onSelect} />
       </CanvasChartFrame>
     );
   if (scene.kind === "columns")

@@ -337,15 +337,24 @@ export function ChartLegend({
   items,
   more = 0,
   onToggle,
+  singleRow = false,
 }: {
   readonly items: readonly ChartLegendItem[];
   /** Count of items left out, shown as "+N". */
   readonly more?: number;
   readonly onToggle?: (key: string) => void;
+  /** Reserve plot height; labels are still available by horizontal scrolling. */
+  readonly singleRow?: boolean;
 }) {
   if (!items.length) return null;
   return (
-    <ul className="flex shrink-0 flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-2 text-xs text-muted-foreground">
+    <ul
+      className={`flex shrink-0 gap-x-4 px-2 pt-2 text-xs text-muted-foreground ${
+        singleRow
+          ? "flex-nowrap overflow-x-auto whitespace-nowrap [&>li]:shrink-0"
+          : "flex-wrap justify-center gap-y-1"
+      }`}
+    >
       {items.map((item) => {
         const content = (
           <>

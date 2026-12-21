@@ -598,6 +598,13 @@ export function CanvasShareRingChart({
         "min-w-0 text-xs",
         compact ? "max-h-[4.5rem] shrink-0" : "max-h-full min-h-0",
       )}
+      // Keep enough room for the ring even when the full legend wants
+      // three rows. Its remaining rows are still available by scrolling.
+      style={
+        compact
+          ? { maxHeight: "min(4.5rem, max(1.5rem, calc(100cqh - 4rem)))" }
+          : undefined
+      }
       maskClassName="from-card via-card/80 to-transparent"
       syncKey={slices.length}
     >
@@ -637,9 +644,13 @@ export function CanvasShareRingChart({
     const centered = pie
       ? undefined
       : (slices.find(({ key }) => key === highlight) ?? slices[0]);
-    // No room beside the ring: the full list sits under it.
+    // No room beside the ring: the full list scrolls under it, using only
+    // the height left by the plot and the card's bottom inset.
     return (
-      <div className="flex h-full min-h-0 w-full flex-1 flex-col px-2 pb-3">
+      <div
+        className="flex h-full min-h-0 w-full flex-1 flex-col px-2 pb-3"
+        style={{ containerType: "size" }}
+      >
         <div
           className="flex min-h-0 flex-1 items-center justify-center px-2"
           style={{ containerType: "size" }}
