@@ -1496,7 +1496,8 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
       }
       const factSql = () =>
         local.trace.preparedSql.filter((sql) => /\bFROM visits\b/i.test(sql));
-      expect(canvasTransformSchema.safeParse(fill).success).toBe(false);
+      const wireFill: unknown = JSON.parse(JSON.stringify(fill));
+      expect(canvasTransformSchema.safeParse(wireFill).success).toBe(false);
       for (const [zone, start, boundaries, offsets] of [
         [
           "America/New_York",
@@ -1569,9 +1570,9 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         expect(output.metadata.additivePartitionFields).toBeUndefined();
         expect(output.totals).toBeUndefined();
         expect(factSql()).toHaveLength(2);
-        expect(executeCanvasTransforms([output], [fill])).toMatchObject({
-          ok: false,
-        });
+        // @ts-expect-error the private operator must be rejected by both the public type and evaluator.
+        const publicExecution = executeCanvasTransforms([output], [fill]);
+        expect(publicExecution).toMatchObject({ ok: false });
         expect(
           executeInternalScopedMetricDag(proof, [
             {
