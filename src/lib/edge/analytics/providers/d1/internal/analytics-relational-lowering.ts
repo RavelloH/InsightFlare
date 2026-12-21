@@ -1716,7 +1716,7 @@ export class AnalyticsLogicalToDbLowerer {
     path: string,
     grain: ObservedPageEntityGrain,
   ): LoweredRelation {
-    const [group] = node.groups;
+    const [group, qualification] = node.groups;
     const [views, sessions] = node.measures;
     const groupSlot =
       group?.expression.kind === "slot" ? group.expression.slot : undefined;
@@ -1735,11 +1735,14 @@ export class AnalyticsLogicalToDbLowerer {
           value.slot === slot,
       );
     if (
-      node.groups.length !== 1 ||
+      (node.groups.length !== 1 && node.groups.length !== 2) ||
       !group ||
       groupSlot === undefined ||
       views?.kind !== "count-rows" ||
       node.measures.length !== (grain === "session" ? 1 : 2) ||
+      source?.kind !== "source" ||
+      source.entity !== "page" ||
+      source.temporalDomain !== "candidate" ||
       !samePageBinding(groupSlot, `page.${grain}`)
     )
       reject(
@@ -1776,6 +1779,49 @@ export class AnalyticsLogicalToDbLowerer {
       [group.slot, keys],
       [views.output, countSlot("observed_views")],
     ]);
+    if (qualification) {
+      const predicate = qualification.expression;
+      if (
+        predicate.kind !== "comparison" ||
+        predicate.operator !== "eq" ||
+        predicate.stringNormalization !== "trim" ||
+        predicate.left.kind !== "slot" ||
+        predicate.right.kind !== "literal" ||
+        typeof predicate.right.value !== "string"
+      )
+        reject(path, "Expected a registered native Page path equality.");
+      const { slot } = predicate.left;
+      if (
+        !source.values.some(
+          (binding) =>
+            binding.kind === "attribute" &&
+            binding.attribute === "page.path" &&
+            binding.slot === slot,
+        )
+      )
+        reject(
+          path,
+          "Page qualification must use a field on the same bounded Page.",
+        );
+      const match = lowerExpression(
+        predicate,
+        input.relation,
+        this.#logicalSlots,
+        input.slots,
+        `${path}.pageQualification`,
+      );
+      if (match.kind !== "scalar")
+        reject(path, "Expected a scalar Page qualification.");
+      const valueColumn = "eligible_page_partition";
+      groupBy[valueColumn] = match.expression;
+      slots.set(qualification.slot, {
+        kind: "scalar",
+        type: match.type,
+        nullable: match.nullable,
+        valueColumn,
+        candidateBounded: false,
+      });
+    }
     if (grain === "visitor") {
       if (
         sessions?.kind !== "count-distinct" ||
@@ -1986,7 +2032,9 @@ export class AnalyticsLogicalToDbLowerer {
             if (this.#observedPageEntity && group?.expression.kind === "slot") {
               const measure = node.measures[1];
               add(node.input, [
-                group.expression.slot,
+                ...node.groups.flatMap(({ expression }) =>
+                  this.#expressionSlots(expression),
+                ),
                 ...(measure?.kind === "count-distinct" &&
                 measure.input.kind === "slot"
                   ? [measure.input.slot]

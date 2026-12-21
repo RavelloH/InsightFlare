@@ -18,6 +18,7 @@ import {
   sum,
 } from "@/lib/db";
 import { D1StatementBudgetError } from "@/lib/db/d1-budget";
+import type { Predicate } from "@/lib/db/query/expression";
 import {
   OBSERVED_SESSION_VIEW_BANDS,
   OBSERVED_VISITOR_SESSION_BANDS,
@@ -60,7 +61,10 @@ import {
   type AnalyzedFilterDocument,
   analyzeFilterDocument,
 } from "@/lib/filter-contract/filter-semantics";
-import { normalizeFilterDocument } from "@/lib/filter-contract/filters";
+import {
+  DEFAULT_FILTER_LIMITS,
+  normalizeFilterDocument,
+} from "@/lib/filter-contract/filters";
 
 import { nativePrimitiveFieldContract } from "./analytics-primitive-predicate-lowering";
 import type {
@@ -932,6 +936,30 @@ export function lowerAnalyticsPagePathToSessionQuery(
 
 export const OBSERVED_PAGE_ENTITY_MAX_CANDIDATES = 20_000;
 
+/** Explicit Page observation qualification, not a dashboard filter and
+ * not a condition on the containing Session/Visitor. Only this one registered
+ * native field/operator is admitted to the internal histogram experiment. */
+export interface ObservedPagePathEquality {
+  readonly field: "page.path";
+  readonly operator: "eq";
+  readonly value: string;
+}
+
+export function resolveObservedPagePathEquality(
+  input: ObservedPagePathEquality | undefined,
+): ObservedPagePathEquality | null {
+  if (
+    input?.field !== "page.path" ||
+    Object.keys(input).length !== 3 ||
+    input.operator !== "eq" ||
+    typeof input.value !== "string" ||
+    input.value.length > DEFAULT_FILTER_LIMITS.maxValueLength ||
+    nativePrimitiveFieldContract("page.path")?.activity !== "page"
+  )
+    return null;
+  return { field: "page.path", operator: "eq", value: input.value.trim() };
+}
+
 export interface ObservedPageEntityCandidateRow {
   readonly site_pk: number;
   readonly entity_id: string | null;
@@ -948,6 +976,7 @@ function lowerObservedPageEntityShard(
   time: SemanticTemporalDomains,
   siteIds: readonly SiteId[],
   remainingPages: number,
+  pagePredicate?: ObservedPagePathEquality,
 ) {
   const builder = new LogicalPlanBuilder({
     subject,
@@ -958,12 +987,30 @@ function lowerObservedPageEntityShard(
     temporalDomain: "candidate",
     relationships:
       grain === "session" ? ["page.session"] : ["page.visitor", "page.session"],
+    ...(pagePredicate ? { attributes: ["page.path"] } : {}),
   });
   const bounded = builder.limit(pages, remainingPages + 1);
+  // Qualify on individual bounded Pages, before their rows are combined.
+  // A second grouping key keeps rejected evidence in a separate partition:
+  // all partitions are charged, but only the true partition feeds any band.
+  const eligible = pagePredicate
+    ? builder.compare(
+        "eq",
+        builder.slot(bounded, "attribute:page.path"),
+        builder.literal(pagePredicate.value, {
+          kind: "scalar",
+          scalar: "string",
+        }),
+        "trim",
+      )
+    : undefined;
   const visitor = grain === "visitor";
   const grouped = builder.aggregate(
     bounded,
-    { key: builder.slot(bounded, `relationship:page.${grain}`) },
+    {
+      key: builder.slot(bounded, `relationship:page.${grain}`),
+      ...(eligible ? { eligible } : {}),
+    },
     [
       { kind: "count-rows", name: "candidatePages" },
       ...(visitor
@@ -983,6 +1030,7 @@ function lowerObservedPageEntityShard(
     ...(visitor
       ? [{ name: "distinctSessions", slot: "distinctSessions" }]
       : []),
+    ...(eligible ? [{ name: "eligible", slot: "eligible" }] : []),
   ]);
   const plan = validateLogicalPlan(builder.finish());
   const output = plan.outputs[0]!;
@@ -997,16 +1045,29 @@ function lowerObservedPageEntityShard(
     ...(visitor
       ? [{ name: "distinct_sessions", slot: output.fields[2]!.slot }]
       : []),
+    ...(eligible
+      ? [{ name: "eligible", slot: output.fields.at(-1)!.slot }]
+      : []),
   ]);
 }
 export function compileObservedPageEntityShard(
-  ...args: Parameters<typeof lowerObservedPageEntityShard>
+  grain: ObservedPageEntityGrain,
+  subject: SemanticSubjectDomain & { readonly teamId: string },
+  time: SemanticTemporalDomains,
+  siteIds: readonly SiteId[],
+  remainingPages: number,
 ): CompiledQuery<ObservedPageEntityCandidateRow> {
   return compileD1Query(
-    lowerLogicalPlan(lowerObservedPageEntityShard(...args)),
-    {
-      tag: `analytics.${args[0]}-facts.observed-pages`,
-    },
+    lowerLogicalPlan(
+      lowerObservedPageEntityShard(
+        grain,
+        subject,
+        time,
+        siteIds,
+        remainingPages,
+      ),
+    ),
+    { tag: `analytics.${grain}-facts.observed-pages` },
   ) as CompiledQuery<ObservedPageEntityCandidateRow>;
 }
 
@@ -1031,6 +1092,7 @@ export function compileObservedPageEntityHistogramShard<
   time: SemanticTemporalDomains,
   siteIds: readonly SiteId[],
   remainingPages: number,
+  pagePredicate?: ObservedPagePathEquality,
 ): CompiledQuery<ObservedPageEntityHistogramShard<Grain>> {
   const candidates = lowerObservedPageEntityShard(
     grain,
@@ -1038,6 +1100,7 @@ export function compileObservedPageEntityHistogramShard<
     time,
     siteIds,
     remainingPages,
+    pagePredicate,
   );
   // The validated lowerer produces both values from COUNT, whose affinity
   // is non-null integer. Keep that affinity through the projected columns.
@@ -1054,6 +1117,9 @@ export function compileObservedPageEntityHistogramShard<
     { readonly affinity: "text"; readonly nullable: true }
   >;
   const present = neq(callFunction("trim", localId), param(""));
+  const eligible = pagePredicate
+    ? and(present, candidates.columns.eligible as Predicate)
+    : present;
   const bands: Readonly<
     Record<string, { readonly min: number; readonly max: number | null }>
   > = OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS[grain];
@@ -1067,7 +1133,7 @@ export function compileObservedPageEntityHistogramShard<
             : and(gte(observed, param(min)), lte(observed, param(max)));
       return [
         band,
-        count(caseWhen([{ when: and(present, within), then: param(1) }])),
+        count(caseWhen([{ when: and(eligible, within), then: param(1) }])),
       ];
     }),
   );

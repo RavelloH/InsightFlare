@@ -47,6 +47,8 @@ import {
   OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
   type ObservedPageEntityBuckets,
   type ObservedPageEntityCandidateRow,
+  type ObservedPagePathEquality,
+  resolveObservedPagePathEquality,
 } from "./analytics-page-session-lowering";
 import type { ObservedPageEntityGrain } from "./analytics-relational-storage";
 import type {
@@ -983,6 +985,32 @@ export function preparePrivateCanvasObservedHistogram<
   );
 }
 
+/** Staged internal capacity only. The caller must carry the same verified
+ * private tenant authority as unfiltered observed activity. No transport
+ * passes a dashboard filter, entity predicate, or absent qualification here. */
+export function prepareInternalObservedPagePathHistogram<
+  Grain extends ObservedPageEntityGrain,
+>(
+  grain: Grain,
+  env: Env,
+  subject: SemanticSubjectDomain,
+  context: QueryContext,
+  time: SemanticTemporalDomains,
+  execution: EventExploreExecution,
+  equality: ObservedPagePathEquality,
+) {
+  return prepareObservedHistogram(
+    grain,
+    env,
+    subject,
+    context,
+    time,
+    execution,
+    matchesPrivateObservedHistogramSubject(context, subject),
+    { equality },
+  );
+}
+
 function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
   grain: Grain,
   env: Env,
@@ -991,6 +1019,7 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
   time: SemanticTemporalDomains,
   execution: EventExploreExecution,
   authorized: boolean,
+  qualification?: { readonly equality: ObservedPagePathEquality },
 ) {
   const { teamId } = subject;
   if (!teamId || !authorized)
@@ -1000,6 +1029,19 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
     });
   const guard = () => guardEventExploreExecution(execution);
   guard();
+  const pagePredicate = qualification
+    ? resolveObservedPagePathEquality(qualification.equality)
+    : null;
+  if (qualification && !pagePredicate)
+    throw new AnalyticsProviderDomainError({
+      kind: "invalid-input",
+      issues: [
+        {
+          path: "pageObservationPredicate",
+          code: "unsupported_page_observation_predicate",
+        },
+      ],
+    });
   if (!isObservedPageEntityTime(time))
     throw new AnalyticsProviderDomainError({
       kind: "invalid-input",
@@ -1033,6 +1075,7 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
         frozenTime,
         ids,
         remainingPages,
+        pagePredicate ?? undefined,
       );
     } catch (error) {
       if (error instanceof D1StatementBudgetError)

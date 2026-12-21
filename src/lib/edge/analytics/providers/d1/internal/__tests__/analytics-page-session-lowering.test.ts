@@ -40,11 +40,14 @@ import { createSemanticSubjectDomain } from "@/lib/edge/analytics/engine/semanti
 import { createSemanticTemporalDomains } from "@/lib/edge/analytics/engine/semantic/time";
 import {
   type AnalyticsPageSessionLoweringInput,
+  compileObservedPageEntityHistogramShard,
   lowerAnalyticsFilteredSessionCountPlan,
   lowerAnalyticsFilteredSessionOverviewPairPlan,
   lowerAnalyticsFilteredSessionViewsPlan,
   lowerAnalyticsPagePathSessionPlan,
   lowerAnalyticsPagePathToSessionQuery,
+  OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
+  type ObservedPagePathEquality,
 } from "@/lib/edge/analytics/providers/d1/internal/analytics-page-session-lowering";
 import {
   lowerNativePrimitivePredicate,
@@ -52,6 +55,8 @@ import {
 } from "@/lib/edge/analytics/providers/d1/internal/analytics-primitive-predicate-lowering";
 import { AnalyticsLogicalToDbLowerer } from "@/lib/edge/analytics/providers/d1/internal/analytics-relational-lowering";
 import {
+  prepareInternalObservedPagePathHistogram,
+  preparePrivateCanvasObservedHistogram,
   readObservedSessionFacts,
   readObservedVisitorFacts,
 } from "@/lib/edge/analytics/providers/d1/internal/team";
@@ -5263,6 +5268,399 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
       expect(factSql(f.trace)).toHaveLength(2);
       const queryIndex = f.trace.preparedSql.indexOf(factSql(f.trace).at(-1)!);
       expect(f.trace.bindings[queryIndex]).toContain(2); // remaining one + overflow sentinel
+    } finally {
+      db.close();
+    }
+  });
+
+  const pagePath = {
+    field: "page.path",
+    operator: "eq",
+    value: " /target ",
+  } as const;
+
+  function observedHistogramScope(ids: readonly string[]) {
+    const { context, subject } = scope(ids);
+    return {
+      subject,
+      context: {
+        ...context,
+        policy: {
+          ...context.policy,
+          allowedOperations: new Set(["explore"] as const),
+          allowedDimensions: new Set<never>(),
+          allowedFilters: new Set<never>(),
+          allowedDetails: new Set<never>(),
+          cursorPagination: false,
+        },
+      },
+    };
+  }
+
+  it("qualifies registered path on each bounded Page, not entire Session/Visitor, with 1/2/50/99 exact scopes", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 99);
+      const seed = db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname
+      ) SELECT site_pk,site_id,?1,?2,?3,?4,?5,?5,'complete','fixture.example.test'
+        FROM site_identities WHERE site_id=?6`);
+      for (const [id, session, visitor, path, at, site] of [
+        ["kept-first", "same-session", "same-visitor", "/target", from, "s1"],
+        [
+          "kept-second",
+          "same-session",
+          "same-visitor",
+          " /target ",
+          from + 1,
+          "s1",
+        ],
+        [
+          "unqualified-page-of-qualifying-session",
+          "same-session",
+          "same-visitor",
+          "/Target",
+          from + 2,
+          "s1",
+        ],
+        [
+          "unqualified-session-of-qualifying-visitor",
+          "other",
+          "same-visitor",
+          "/elsewhere",
+          from,
+          "s1",
+        ],
+        [
+          "unqualified-visitor",
+          "elsewhere-only",
+          "elsewhere-only",
+          "/target-suffix",
+          from,
+          "s1",
+        ],
+        ["without-session", " ", "no-session-visitor", "/target", from, "s1"],
+        ["without-either", "", "", "/target", from, "s1"],
+        ["before-start", "before", "before", "/target", from - 1, "s1"],
+        ["exclusive-end", "exclusive", "exclusive", "/target", to, "s1"],
+        ["local-twin", "same-session", "same-visitor", "/target", from, "s2"],
+        [
+          "later-shard",
+          "same-session",
+          "same-visitor",
+          "/target",
+          to - 1,
+          "s99",
+        ],
+        [
+          "foreign",
+          "same-session",
+          "same-visitor",
+          "/target",
+          from,
+          "foreign-site",
+        ],
+      ] as const)
+        seed.run(id, session, visitor, path, at, site);
+
+      for (const count of [1, 2, 50, 99]) {
+        const { subject, context } = observedHistogramScope(
+          f.ids.slice(0, count),
+        );
+        const additionalSites = count === 99 ? 2 : count >= 2 ? 1 : 0;
+        f.trace.preparedSql.length = 0;
+        f.trace.bindings.length = 0;
+        const session = prepareInternalObservedPagePathHistogram(
+          "session",
+          f.env,
+          subject,
+          context,
+          time,
+          {},
+          pagePath,
+        );
+        const visitor = prepareInternalObservedPagePathHistogram(
+          "visitor",
+          f.env,
+          subject,
+          context,
+          time,
+          {},
+          pagePath,
+        );
+        for (const plan of [session, visitor])
+          expect(plan.plannedFactStatements).toBe(count === 99 ? 2 : 1);
+        expect(factSql(f.trace)).toHaveLength(0);
+        await expect(session.execute()).resolves.toEqual({
+          status: "observed",
+          observedCount: 1 + additionalSites,
+          buckets: { one: additionalSites, two: 1, threeToFive: 0, sixPlus: 0 },
+        });
+        await expect(visitor.execute()).resolves.toEqual({
+          status: "observed",
+          observedCount: 2 + additionalSites,
+          buckets: { zero: 1, one: 1 + additionalSites, two: 0, threePlus: 0 },
+        });
+        const statements = factSql(f.trace);
+        expect(statements).toHaveLength(count === 99 ? 4 : 2);
+        for (const query of statements) {
+          expect(query.match(/\bFROM\s+"visits"/gi)).toHaveLength(1);
+          expect(query).not.toContain("events");
+          expect(Buffer.byteLength(query, "utf8")).toBeLessThanOrEqual(
+            D1_MAX_SQL_UTF8_BYTES,
+          );
+          const bindings =
+            f.trace.bindings[f.trace.preparedSql.indexOf(query)]!;
+          expect(bindings.length).toBeLessThanOrEqual(D1_MAX_BOUND_PARAMETERS);
+          expect(bindings).toContain("/target");
+        }
+      }
+
+      const { subject, context } = observedHistogramScope(f.ids.slice(0, 2));
+      const compileSubject = { ...subject, teamId: "tenant" as TeamId };
+      const projection = compileObservedPageEntityHistogramShard(
+        "visitor",
+        compileSubject,
+        time,
+        subject.siteIds,
+        OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
+        { ...pagePath, value: "/target" },
+      );
+      const numericRow = await createD1DatabaseClient(f.env.DB).first(
+        projection,
+      );
+      expect(numericRow).toEqual({
+        candidate_pages: 8,
+        zero: 1,
+        one: 2,
+        two: 0,
+        threePlus: 0,
+      });
+      const accessPlan = explainQueryPlan(db, projection);
+      expect(
+        accessPlan.some((detail) =>
+          detail.includes("site_pk=? AND started_at>? AND started_at<?"),
+        ),
+      ).toBe(true);
+
+      await expect(
+        prepareInternalObservedPagePathHistogram(
+          "session",
+          f.env,
+          subject,
+          context,
+          time,
+          {},
+          { ...pagePath, value: "/Target" },
+        ).execute(),
+      ).resolves.toEqual({
+        status: "observed",
+        observedCount: 1,
+        buckets: { one: 1, two: 0, threeToFive: 0, sixPlus: 0 },
+      });
+      await expect(
+        prepareInternalObservedPagePathHistogram(
+          "visitor",
+          f.env,
+          subject,
+          context,
+          time,
+          {},
+          { ...pagePath, value: "/not-observed" },
+        ).execute(),
+      ).resolves.toEqual({
+        status: "empty",
+        reason: "no_observed_visitors",
+        observedCount: 0,
+        buckets: null,
+      });
+      // The unfiltered projection remains the old intent: the other Page
+      // contributes Views and the other Session contributes to its Visitor.
+      await expect(
+        preparePrivateCanvasObservedHistogram(
+          "session",
+          f.env,
+          subject,
+          context,
+          time,
+          {},
+        ).execute(),
+      ).resolves.toEqual({
+        status: "observed",
+        observedCount: 4,
+        buckets: { one: 3, two: 0, threeToFive: 1, sixPlus: 0 },
+      });
+      await expect(
+        preparePrivateCanvasObservedHistogram(
+          "visitor",
+          f.env,
+          subject,
+          context,
+          time,
+          {},
+        ).execute(),
+      ).resolves.toEqual({
+        status: "observed",
+        observedCount: 4,
+        buckets: { zero: 1, one: 2, two: 1, threePlus: 0 },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("reserves filtered histogram statements up front and charges 20,001 nonmatching Pages across shards", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 2001);
+      const plan = (
+        ids: readonly string[],
+        at = time,
+        equality = pagePath as ObservedPagePathEquality,
+      ) => {
+        const { subject, context } = observedHistogramScope(ids);
+        return prepareInternalObservedPagePathHistogram(
+          "visitor",
+          f.env,
+          subject,
+          context,
+          at,
+          {},
+          equality,
+        );
+      };
+      const auth = observedHistogramScope(f.ids.slice(0, 2));
+      const lookalike = observedHistogramScope(f.ids.slice(0, 1));
+      expect(() =>
+        prepareInternalObservedPagePathHistogram(
+          "visitor",
+          f.env,
+          auth.subject,
+          lookalike.context,
+          time,
+          {},
+          pagePath,
+        ),
+      ).toThrow(
+        expect.objectContaining({
+          domainError: { kind: "not-found", resource: "site" },
+        }),
+      );
+      for (const malformed of [
+        { ...pagePath, field: "page.title" },
+        { ...pagePath, operator: "neq" },
+        { ...pagePath, value: 27 },
+        { ...pagePath, value: "/" + "x".repeat(12_000) },
+        { ...pagePath, nested: { operator: "neq" } },
+      ]) {
+        expect(() =>
+          plan(f.ids.slice(0, 2), time, malformed as ObservedPagePathEquality),
+        ).toThrow(
+          expect.objectContaining({
+            domainError: {
+              kind: "invalid-input",
+              issues: [
+                {
+                  path: "pageObservationPredicate",
+                  code: "unsupported_page_observation_predicate",
+                },
+              ],
+            },
+          }),
+        );
+      }
+      expect(() =>
+        plan(f.ids.slice(0, 2), {
+          ...time,
+          read: {
+            kind: "bounded",
+            range: { ...time.candidate, endExclusiveMs: (to - 1) as EpochMs },
+          },
+        }),
+      ).toThrow(
+        expect.objectContaining({
+          domainError: {
+            kind: "invalid-input",
+            issues: [
+              {
+                path: "query.timeRange",
+                code: "visitor_facts_report_equals_evidence",
+              },
+            ],
+          },
+        }),
+      );
+      const prepared = plan(f.ids.slice(0, 2));
+      db.prepare("UPDATE sites SET team_id='foreign' WHERE id='s2'").run();
+      await expect(prepared.execute()).rejects.toMatchObject({
+        domainError: { kind: "not-found", resource: "site" },
+      });
+      db.prepare("UPDATE sites SET team_id='tenant' WHERE id='s2'").run();
+
+      const sample = compileObservedPageEntityHistogramShard(
+        "visitor",
+        { ...auth.subject, teamId: "tenant" as TeamId },
+        time,
+        auth.subject.siteIds.slice(0, 1),
+        OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
+        { ...pagePath, value: "/target" },
+      );
+      const shardWidth =
+        D1_MAX_BOUND_PARAMETERS - (sample.bindings!.length - 1);
+      const statementsAtCap = 24;
+      expect(() =>
+        plan(f.ids.slice(0, shardWidth * statementsAtCap + 1)),
+      ).toThrow(
+        expect.objectContaining({
+          domainError: expect.objectContaining({ kind: "query-cost-exceeded" }),
+        }),
+      );
+      expect(factSql(f.trace)).toHaveLength(0);
+      const exact = plan(f.ids.slice(0, shardWidth * statementsAtCap));
+      expect(exact.plannedFactStatements).toBe(statementsAtCap);
+      await expect(exact.execute()).resolves.toEqual({
+        status: "empty",
+        reason: "no_observed_visitors",
+        observedCount: 0,
+        buckets: null,
+      });
+      expect(factSql(f.trace)).toHaveLength(statementsAtCap);
+      expect(
+        Math.max(...f.trace.bindings.map((bindings) => bindings.length)),
+      ).toBe(D1_MAX_BOUND_PARAMETERS);
+      // This is a scan budget, not a match budget. Charge nonmatching Pages
+      // on every shard even if there are no eligible entities to return.
+      db.prepare(
+        `
+        WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<19999)
+        INSERT INTO visits (
+          site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname
+        ) SELECT 1,'s1','unmatched-'||n,'','same-visitor','/',?1,?1,'complete','fixture.example.test' FROM ids
+      `,
+      ).run(from);
+      const last = 99;
+      f.insert.run(last, "s99", "nonmatch-at-cap", "shared", from, from);
+      f.trace.preparedSql.length = 0;
+      f.trace.bindings.length = 0;
+      await expect(plan(f.ids.slice(0, last)).execute()).resolves.toEqual({
+        status: "empty",
+        reason: "no_observed_visitors",
+        observedCount: 0,
+        buckets: null,
+      });
+      expect(factSql(f.trace)).toHaveLength(2);
+      f.insert.run(last, "s99", "nonmatch-over-cap", "shared", from, from);
+      f.trace.preparedSql.length = 0;
+      f.trace.bindings.length = 0;
+      await expect(plan(f.ids.slice(0, last)).execute()).rejects.toMatchObject({
+        domainError: { kind: "query-cost-exceeded" },
+      });
+      const queries = factSql(f.trace);
+      expect(queries).toHaveLength(2);
+      const bindings =
+        f.trace.bindings[f.trace.preparedSql.indexOf(queries[1]!)]!;
+      // The second statement must receive the actual remaining cap + 1.
+      expect(bindings).toContain(2);
     } finally {
       db.close();
     }
