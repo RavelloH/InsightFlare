@@ -130,6 +130,61 @@ export function hasFilters(
 ): boolean {
   return Boolean(filters?.root);
 }
+function subDayBucketClock(widthMs: number, zone: ReportingTimeZone) {
+  // Use the offset at a real instant, not the inverse of a wall-clock time.
+  // The inverse is ambiguous in a fold and may not exist in a gap.
+  const formatter =
+    zone === UTC
+      ? null
+      : new Intl.DateTimeFormat("en-US", {
+          timeZone: zone,
+          timeZoneName: "longOffset",
+        });
+  const offsetAt = (ms: number) => {
+    if (!formatter) return 0;
+    const name = formatter
+      .formatToParts(ms)
+      .find(({ type }) => type === "timeZoneName")?.value;
+    if (name === "GMT") return 0;
+    // ICU includes seconds for historical offsets when they are not whole
+    // minutes. Rounding them would move sub-day boundaries on the UTC axis.
+    const match = /^GMT([+-])(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(name ?? "");
+    if (!match) throw new RangeError("Unable to read calendar bucket offset");
+    const [, sign, hours, minutes, seconds] = match;
+    return (
+      (sign === "-" ? -1 : 1) *
+      (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds ?? 0)) *
+      1000
+    );
+  };
+  const floorAtOffset = (ms: number, offset: number) =>
+    Math.floor((ms + offset) / widthMs) * widthMs - offset;
+
+  // Each bracket is at most an hour, shorter than the separation between
+  // IANA offset transitions. Find the real boundary even for non-hour shifts.
+  const firstChange = (lo: number, hi: number, previousOffset: number) => {
+    while (hi - lo > 1) {
+      const mid = lo + Math.floor((hi - lo) / 2);
+      if (offsetAt(mid) === previousOffset) lo = mid;
+      else hi = mid;
+    }
+    return hi;
+  };
+  return {
+    start(ms: number) {
+      const offset = offsetAt(ms);
+      const floor = floorAtOffset(ms, offset);
+      const prior = offsetAt(floor);
+      return prior === offset ? floor : firstChange(floor, ms, prior);
+    },
+    next(ms: number) {
+      const offset = offsetAt(ms);
+      const next = floorAtOffset(ms, offset) + widthMs;
+      return offsetAt(next) === offset ? next : firstChange(ms, next, offset);
+    },
+  };
+}
+
 export function buildCalendarBucketPlan(input: {
   readonly range: TimeRange;
   readonly granularity: CalendarGranularity;
@@ -141,22 +196,29 @@ export function buildCalendarBucketPlan(input: {
     throw new RangeError("maxBuckets must be a positive integer");
   }
   const buckets: CalendarBucket[] = [];
-  let cursor = startOfZonedInterval(
-    input.range.startMs,
-    input.granularity,
-    input.reportingTimeZone,
-  );
+  const subDay =
+    input.granularity === "minute" || input.granularity === "hour"
+      ? subDayBucketClock(
+          input.granularity === "minute" ? 60_000 : 3_600_000,
+          input.reportingTimeZone,
+        )
+      : null;
+  let cursor = subDay
+    ? subDay.start(input.range.startMs)
+    : startOfZonedInterval(
+        input.range.startMs,
+        input.granularity,
+        input.reportingTimeZone,
+      );
   let truncated = false;
   while (cursor < input.range.endExclusiveMs) {
     if (buckets.length >= maxBuckets) {
       truncated = true;
       break;
     }
-    const next = addZonedInterval(
-      cursor,
-      input.granularity,
-      input.reportingTimeZone,
-    );
+    const next = subDay
+      ? subDay.next(cursor)
+      : addZonedInterval(cursor, input.granularity, input.reportingTimeZone);
     if (!Number.isFinite(next) || next <= cursor) {
       throw new RangeError("Unable to advance calendar bucket");
     }

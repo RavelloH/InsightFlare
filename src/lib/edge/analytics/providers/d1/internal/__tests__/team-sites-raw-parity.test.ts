@@ -202,6 +202,100 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
     f?.db.close();
   });
 
+  it("keeps both New York fall-back hours distinct with the same single and dual-window SQL budget", async () => {
+    const folded = crossSiteFixture(100);
+    try {
+      const start = Date.parse("2026-11-01T05:00:00Z");
+      const transition = Date.parse("2026-11-01T06:00:00Z");
+      const end = Date.parse("2026-11-01T07:00:00Z");
+      const halfHour = 30 * 60_000;
+      const insert = folded.db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,status,started_at,last_activity_at,pathname,hostname
+      ) VALUES (?, ?, ?, 'same-session', 'same-visitor', 'complete', ?, ?, '/', ?)`);
+      for (const [id, site, at] of [
+        ["first", 1, start + halfHour], // 01:30 UTC-04
+        ["second", 99, transition + halfHour], // 01:30 UTC-05
+        ["exclusive-end", 1, end],
+        ["before", 99, start - 1],
+        ["not-authorized", 2, transition],
+        ["reference-1", 1, start - day + halfHour],
+        ["reference-2", 99, transition - day + halfHour],
+      ] as const) {
+        const siteId = `site-${site}`;
+        insert.run(site, siteId, `dst-${id}`, at, at, `${siteId}.example.test`);
+      }
+      // Independent oracle with explicit instant boundaries, not the shared planner.
+      const oracle = (s: number, t: number, e: number) =>
+        folded.db
+          .prepare(
+            `SELECT CASE WHEN started_at < ? THEN ? ELSE ? END AS bucket,
+                    count(*) AS views FROM visits
+                    WHERE site_pk IN (1,99) AND started_at >= ? AND started_at < ?
+                    GROUP BY bucket ORDER BY bucket`,
+          )
+          .all(t, s, t, s, e);
+      const expected = oracle(start, transition, end);
+      expect(expected).toEqual([
+        { bucket: start, views: 1 },
+        { bucket: transition, views: 1 },
+      ]);
+      const resolved = (s: number, e: number) =>
+        createQueryTime(s, e, "America/New_York", end + 2 * day);
+      const ids = folded.ids.filter((id) => id !== "site-2");
+      expect(ids).toHaveLength(99);
+      const runtime = createD1TeamQueryRuntime({ env: folded.env });
+      const input = {
+        source: "visit",
+        grain: "visit",
+        context: teamQueryContext("team", "private-dashboard", ids),
+        time: resolved(start, end),
+        dimensions: [
+          { id: "at", field: { kind: "visit", field: "visitedAt" } },
+        ],
+        interval: "hour",
+        measures: [{ id: "views", operation: "metric", metric: "views" }],
+        sort: { id: "at", direction: "asc" },
+        page: { limit: 100 },
+      } satisfies VisitExploreQuery;
+      const rows = (items: readonly ExploreRow[]) =>
+        items.map(({ dimensions, key, measures }) => {
+          const at = dimensions.at;
+          expect(at?.kind).toBe("value");
+          expect(key).toBe(JSON.stringify([at]));
+          return {
+            bucket: at?.kind === "value" ? at.value : null,
+            views: measures.views,
+          };
+        });
+      for (const compare of [false, true]) {
+        folded.trace.preparedSql.length = 0;
+        folded.trace.bindings.length = 0;
+        const result = await runtime.execute("explore", {
+          ...input,
+          ...(compare
+            ? {
+                comparison: { referenceTime: resolved(start - day, end - day) },
+              }
+            : {}),
+        });
+        expect(result.ok).toBe(true);
+        if (!result.ok) throw new Error("DST Visit Explore failed");
+        expect(rows(result.data.rows)).toEqual(expected);
+        if (compare)
+          expect(rows(result.data.comparison!.rows)).toEqual(
+            oracle(start - day, transition - day, end - day),
+          );
+        else expect(result.data.comparison).toBeUndefined();
+        expect(folded.trace.preparedSql).toHaveLength(compare ? 8 : 4);
+        expect(
+          Math.max(...folded.trace.bindings.map((args) => args.length)),
+        ).toBe(100);
+      }
+    } finally {
+      folded.db.close();
+    }
+  });
+
   it("returns the global winner even when it loses on both individual sites", async () => {
     const options = {
       env: f.env,
