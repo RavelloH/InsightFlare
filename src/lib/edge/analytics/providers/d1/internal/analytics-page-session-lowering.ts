@@ -1039,10 +1039,16 @@ export function compileObservedPageEntityHistogramShard<
     siteIds,
     remainingPages,
   );
-  const pages = candidates.columns.candidate_pages as SqlExpression<number>;
+  // The validated lowerer produces both values from COUNT, whose affinity
+  // is non-null integer. Keep that affinity through the projected columns.
+  type CountExpression = SqlExpression<
+    number,
+    { readonly affinity: "integer"; readonly nullable: false }
+  >;
+  const pages = candidates.columns.candidate_pages as CountExpression;
   const observed = (
     grain === "session" ? pages : candidates.columns.distinct_sessions
-  ) as SqlExpression<number>;
+  ) as CountExpression;
   const localId = candidates.columns.entity_id as SqlExpression<
     string | null,
     { readonly affinity: "text"; readonly nullable: true }
