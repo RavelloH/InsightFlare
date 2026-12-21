@@ -634,11 +634,9 @@ const OPTION_PAGES = [
       ["bullet_threshold", "fat"],
       ["bullet--cube", "cube"],
       ["bullet--fat", "fat"],
-      ["progress--tall", "tall"],
-      ["progress--bigCube", "bigCube"],
       ["progress--cube", "cube"],
-      ["progress_threshold", "bigCube"],
       ["progress--fat", "fat"],
+      ["progress_threshold", "fat"],
     ],
   ],
   [

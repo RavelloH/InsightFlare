@@ -177,7 +177,7 @@ export const P3_PRESETS = [
     category: "metric",
     group: "target-indicator",
     family: "metric",
-    allowedSizes: ["cube", "fat", "tall", "bigCube"],
+    allowedSizes: ["cube", "fat"],
     defaultSize: "cube",
     options: { range: true, target: true, threshold: true },
     roles: {
