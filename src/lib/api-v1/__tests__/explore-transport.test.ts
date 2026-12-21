@@ -758,7 +758,7 @@ describe("Unified Explore HTTP and MCP to real D1-compatible SQLite", () => {
   });
 });
 
-describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQLite", () => {
+describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
   it("shares exact raw capability and static admission across discover, validate, explain and execute", async () => {
     const db = new DatabaseSync(":memory:");
     const from = Date.parse("2026-12-13T12:00:00Z");
@@ -864,7 +864,7 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
       };
       const factStatements = () =>
         trace.preparedSql.filter((sql) =>
-          /\b(?:FROM|JOIN)\s+"?(?:visits|events|visit_hourly_rollups)\b/i.test(
+          /\b(?:FROM|JOIN)\s+"?(?:visits|events|(?:visit|event)_hourly_rollups)\b/i.test(
             sql,
           ),
         ).length;
@@ -905,7 +905,19 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
         semanticType: "site-local-distinct-visitor-count-sum",
         additiveAcrossTime: false,
       } as const;
-      const capabilities = [viewing, sessions, visitors];
+      const namedEvent = {
+        ...commonCapability,
+        source: "event",
+        grain: "event",
+        id: "event.count",
+        metric: "events",
+        label: "Occurrences of one named event",
+        semanticType: "named-event-observation-count",
+        additiveAcrossTime: true,
+        eventKeyRequired: true,
+      } as const;
+      const visitCapabilities = [viewing, sessions, visitors];
+      const capabilities = [...visitCapabilities, namedEvent];
       const noReads = factStatements();
       expect(noReads).toBe(0);
       for (const [subject, key, planned] of [
@@ -1313,29 +1325,26 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
         "plannedFactStatements",
       ])
         expect(capJson).not.toContain(prohibited);
-      expect(
-        await payload(
-          "get_help",
-          { topic: "query_scoped_explore", detail: "schema" },
-          oauth,
-        ),
-      ).toMatchObject({
+      const scopedHelp = await payload(
+        "get_help",
+        { topic: "query_scoped_explore", detail: "schema" },
+        oauth,
+      );
+      expect(scopedHelp).toMatchObject({
         schema: {
           properties: {
             request: {
               properties: {
                 mode: { enum: ["validate", "explain", "execute"] },
-                query: {
-                  properties: {
-                    capability: { enum: capabilities.map(({ id }) => id) },
-                  },
-                },
+                query: expect.any(Object),
               },
             },
             teamId: expect.any(Object),
           },
         },
       });
+      expect(JSON.stringify(scopedHelp)).toContain('"const":"event.count"');
+      expect(JSON.stringify(scopedHelp)).toContain('"eventKey"');
       expect(
         await payload(
           "get_help",
@@ -1538,6 +1547,226 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
         expect(factStatements() - beforeShards).toBe(4);
       }
 
+      const eventFrom = from + 3 * 3600_000;
+      const eventTo = eventFrom + 3600_000;
+      const eventRange = {
+        ...inputRange,
+        from: new Date(eventFrom).toISOString(),
+        to: new Date(eventTo).toISOString(),
+      };
+      const eventQuery = {
+        capability: "event.count",
+        eventKey: "custom:@purchase",
+        timeRange: eventRange,
+      };
+      db.exec(`INSERT OR IGNORE INTO event_names(id,site_pk,name) VALUES(-1,NULL,'@purchase');
+        INSERT INTO event_names(id,site_pk,name) VALUES
+          (1,1,'@purchase'),(2,2,'@purchase'),(3,3,'@purchase'),(4,2000,'@purchase'),(5,1,'custom:literal');`);
+      seed.run(
+        1,
+        "s1",
+        "linked-old",
+        "old-s",
+        "old-u",
+        eventFrom - 1,
+        eventFrom - 1,
+      );
+      const eventSeed = db.prepare(`INSERT INTO events(
+        site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,
+        properties_json,node_count,payload_bytes
+      ) VALUES (?,?,?,?,?,?,?,?,?,?)`);
+      for (const [eventSite, eventId, target, dt, source, link] of [
+        [1, "linked-start", 1, 0, "browser", "linked-old"],
+        [1, "same-local", 1, 100, "server", null],
+        [2, "same-local", 2, 150, "server", null],
+        [2, "b-last", 2, 3600_000 - 1, "internal", null],
+        [1, "before", 1, -1, "server", null],
+        [1, "exclusive", 1, 3600_000, "server", null],
+        [1, "literal-colon", 5, 150, "server", null],
+        [1, "a-system", -1, 300, "internal", null],
+        [2, "b-system-one", -1, 500, "server", null],
+        [2, "b-system-two", -1, 510, "internal", null],
+        [3, "same-tenant-ungranted", 3, 300, "server", null],
+        [2000, "foreign-with-own-grant", 4, 600, "server", null],
+      ] as const) {
+        const properties =
+          target < 0
+            ? JSON.stringify({
+                orderId: eventId,
+                amountMinor: 100,
+                currency: "USD",
+              })
+            : JSON.stringify({ secretFixture: "NOT_IN_COUNT_CONTENT" });
+        eventSeed.run(
+          eventSite,
+          eventId,
+          target,
+          eventFrom + dt,
+          eventFrom + dt,
+          source,
+          link,
+          properties,
+          target < 0 ? 4 : 2,
+          Buffer.byteLength(properties),
+        );
+      }
+      const hour = eventFrom / 3600_000;
+      db.prepare(
+        "INSERT INTO event_hourly_aggregation_state(site_pk,aggregated_until_hour) VALUES (1,?)",
+      ).run(hour);
+      db.prepare(
+        `INSERT INTO event_hourly_rollups(
+        site_pk,event_name_id,hour_bucket,event_count,count_complete,input_cutoff_ms
+      ) VALUES(1,1,?,41,1,?)`,
+      ).run(hour, eventTo);
+
+      const eventBefore = factStatements();
+      for (const mode of ["validate", "explain"] as const) {
+        const request = { mode, subject: sites, query: eventQuery };
+        const result = await read(request, distinctGrant);
+        expect(result).toMatchObject({
+          capability: namedEvent,
+          eventKey: eventQuery.eventKey,
+          ...(mode === "explain"
+            ? { plannedFactStatements: 2 }
+            : { valid: true }),
+        });
+        expect(await mcpRead(request, oauth)).toEqual(result);
+      }
+      for (const [siteCount, statements] of [
+        [47, 2],
+        [48, 4],
+        [50, 4],
+      ] as const) {
+        const subject = {
+          type: "sites",
+          siteIds: Array.from({ length: siteCount }, (_, i) => "s" + (i + 1)),
+        };
+        expect(
+          await read({ mode: "explain", subject, query: eventQuery }, whole),
+        ).toMatchObject({
+          plannedFactStatements: statements,
+        });
+      }
+      expect(
+        await mcpRead(
+          { mode: "explain", subject: team, query: eventQuery },
+          whole,
+        ),
+      ).toMatchObject({
+        plannedFactStatements: 6,
+      });
+      const badEventKey = {
+        mode: "validate",
+        subject: sites,
+        query: { ...eventQuery, eventKey: "system:@not-registered" },
+      };
+      const badKeyResponse = await call(badEventKey, distinctGrant);
+      expect(badKeyResponse.status).toBe(400);
+      expect(await badKeyResponse.json()).toMatchObject({
+        error: {
+          code: "validation_failed",
+          issues: [
+            expect.objectContaining({
+              path: "/query/eventKey",
+              message: "Use one custom:<name> or system:<registered name> key.",
+            }),
+          ],
+        },
+      });
+      const badMcpKey = await protocol(
+        "query_scoped_explore",
+        { request: badEventKey },
+        oauth,
+      );
+      expect(Boolean(badMcpKey.error || badMcpKey.result?.isError)).toBe(true);
+      expect(JSON.stringify(badMcpKey)).toContain("eventKey");
+      expect(badMcpKey.result?.structuredContent).toBeUndefined();
+      for (const mode of ["validate", "explain", "execute"]) {
+        for (const invalidQuery of [
+          { ...eventQuery, eventKey: "@purchase" },
+          { ...eventQuery, eventKey: "system:@not-registered" },
+          { ...eventQuery, eventKey: "custom:" },
+          { ...eventQuery, eventKey: ["custom:@purchase", "system:@purchase"] },
+          { ...eventQuery, eventKey: undefined },
+          { ...eventQuery, comparison: { mode: "previous" } },
+          { ...eventQuery, filter: 'event.key eq "custom:@purchase"' },
+          { ...eventQuery, dimensions: ["event.payload"] },
+        ]) {
+          const request = { mode, subject: sites, query: invalidQuery };
+          await denied(request, distinctGrant, 400, "validation_failed");
+          await mcpError("query_scoped_explore", { request }, oauth);
+        }
+        const request = {
+          mode,
+          subject: { type: "sites", siteIds: ["s1", "foreign-site"] },
+          query: eventQuery,
+        };
+        await denied(request, whole, 404, "resource_not_found");
+        await mcpError(
+          "query_scoped_explore",
+          { request },
+          oauth,
+          "unavailable",
+        );
+        await denied(
+          { mode, subject: team, query: eventQuery },
+          noScope,
+          403,
+          "missing_scope",
+        );
+      }
+      expect(factStatements()).toBe(eventBefore);
+      for (const [eventKey, siteCount, setCount] of [
+        ["custom:@purchase", 2, 4],
+        ["system:@purchase", 1, 3],
+        ["custom:custom:literal", 1, 1],
+        ["custom:unknown-ordinary", 0, 0],
+      ] as const) {
+        const spec = {
+          mode: "execute",
+          subject: sites,
+          query: { ...eventQuery, eventKey },
+        };
+        const before = factStatements();
+        const actual = await read(spec, distinctGrant);
+        expect(actual).toMatchObject({
+          capability: namedEvent,
+          eventKey,
+          value: setCount,
+        });
+        expect(JSON.stringify(actual)).not.toContain("NOT_IN_COUNT_CONTENT");
+        expect(await mcpRead(spec, oauth)).toEqual(actual);
+        expect(factStatements() - before).toBe(4);
+        expect(
+          await read({ ...spec, subject: site }, distinctGrant),
+        ).toMatchObject({ value: siteCount });
+        expect(
+          await mcpRead({ ...spec, subject: team }, oauth, "tenant"),
+        ).toMatchObject({ value: setCount });
+        expect(await read({ ...spec, subject: team }, empty)).toMatchObject({
+          value: null,
+        });
+      }
+      const s1All = await call(
+        {
+          timeRange: eventRange,
+          source: "event",
+          grain: "event",
+          measures: [{ id: "n", operation: "count", entity: "event" }],
+          dimensions: [],
+        },
+        whole,
+        "https://app.test/api/v1/sites/s1/analytics/explore",
+      );
+      expect(s1All.status).toBe(200);
+      expect(
+        AnalyticsExploreResponseSchema.parse(await s1All.json()),
+      ).toMatchObject({
+        data: { rows: [{ measures: { n: 41 } }] },
+        meta: { source: "rollup" },
+      });
+
       const beforeRejected = factStatements();
       for (const mode of ["validate", "explain", "execute"]) {
         await mcpError(
@@ -1659,10 +1888,85 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
         ),
       ).toMatchObject({ value: 1 });
       expect(factStatements() - beforeRejected).toBe(2);
+      const beforeEventRecheck = factStatements();
+      await mcpError(
+        "query_scoped_explore",
+        { request: { mode: "execute", subject: sites, query: eventQuery } },
+        oauth,
+        "unavailable",
+      );
+      expect(factStatements()).toBe(beforeEventRecheck);
+      expect(
+        await mcpRead(
+          { mode: "execute", subject: team, query: eventQuery },
+          oauth,
+          "tenant",
+        ),
+      ).toMatchObject({ value: 2 });
 
-      // More than the existing statement cap must reject before any facts in
-      // every compute mode. Test the actual live directory, not a mock count.
-      db.exec(`WITH RECURSIVE sites_to_add(n) AS (VALUES (100) UNION ALL SELECT n+1 FROM sites_to_add WHERE n<1176)
+      // Exact named-event cap: 47 sites per shard, at most 12 shards.
+      db.exec(`WITH RECURSIVE sites_to_add(n) AS (VALUES (100) UNION ALL SELECT n+1 FROM sites_to_add WHERE n<564)
+        INSERT INTO sites(id,team_id,name,domain) SELECT 's'||n,'tenant','Same name','n'||n||'.example.test' FROM sites_to_add;`);
+      const namedLimit = factStatements();
+      expect(
+        await read(
+          { mode: "explain", subject: team, query: eventQuery },
+          whole,
+        ),
+      ).toMatchObject({
+        plannedFactStatements: 24,
+      });
+      expect(factStatements()).toBe(namedLimit);
+      expect(
+        await mcpRead(
+          { mode: "execute", subject: team, query: eventQuery },
+          whole,
+        ),
+      ).toMatchObject({
+        value: 5,
+      });
+      expect(factStatements() - namedLimit).toBe(24);
+      db.exec(
+        "INSERT INTO sites(id,team_id,name,domain) VALUES ('s565','tenant','Same name','n565.example.test')",
+      );
+      const namedOver = factStatements();
+      for (const mode of ["validate", "explain", "execute"]) {
+        const request = { mode, subject: team, query: eventQuery };
+        await denied(request, whole, 422, "query_too_expensive");
+        await mcpError(
+          "query_scoped_explore",
+          { request },
+          whole,
+          "query_too_expensive",
+        );
+      }
+      expect(factStatements()).toBe(namedOver);
+      db.prepare(
+        `WITH RECURSIVE bulk(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM bulk WHERE n<20000)
+        INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,node_count,payload_bytes)
+        SELECT 2,'event-volume-'||n,2,?1,?1,'server',1,2 FROM bulk`,
+      ).run(eventFrom);
+      const namedRows = factStatements();
+      expect(
+        await mcpRead(
+          { mode: "validate", subject: sites, query: eventQuery },
+          distinctGrant,
+        ),
+      ).toMatchObject({ valid: true });
+      expect(factStatements()).toBe(namedRows);
+      const namedBulk = { mode: "execute", subject: sites, query: eventQuery };
+      await denied(namedBulk, distinctGrant, 422, "query_too_expensive");
+      expect(factStatements() - namedRows).toBe(1);
+      await mcpError(
+        "query_scoped_explore",
+        { request: namedBulk },
+        distinctGrant,
+        "query_too_expensive",
+      );
+      expect(factStatements() - namedRows).toBe(2);
+
+      // More than the existing Visit statement cap must reject before any facts.
+      db.exec(`WITH RECURSIVE sites_to_add(n) AS (VALUES (566) UNION ALL SELECT n+1 FROM sites_to_add WHERE n<1176)
         INSERT INTO sites(id,team_id,name,domain) SELECT 's'||n,'tenant','Same name','n'||n||'.example.test' FROM sites_to_add;`);
       const beforeLimit = factStatements();
       expect(
@@ -1677,7 +1981,7 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
         "INSERT INTO sites(id,team_id,name,domain) VALUES ('s1177','tenant','Same name','n1177.example.test')",
       );
       const beforeOver = factStatements();
-      for (const { id } of capabilities)
+      for (const { id } of visitCapabilities)
         for (const mode of ["validate", "explain", "execute"]) {
           const request = {
             mode,
@@ -1698,7 +2002,7 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
         INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname)
         SELECT 2,'s2','extra-'||n,'s','u','/',?1,?1,'complete','fixture.example.test' FROM bulk`,
       ).run(from);
-      for (const { id } of capabilities) {
+      for (const { id } of visitCapabilities) {
         const beforeRows = factStatements();
         const bounded = { ...query, capability: id };
         expect(

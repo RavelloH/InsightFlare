@@ -33,6 +33,10 @@ import {
   type EventFieldRef,
 } from "@/lib/edge/analytics/contract/operations/events";
 import { exploreStatisticFields } from "@/lib/edge/analytics/contract/operations/explore-statistics";
+import {
+  isCanonicalSemanticSubjectDomain,
+  type SemanticSubjectDomain,
+} from "@/lib/edge/analytics/engine/semantic/subject";
 import { readBoundedEventTotal } from "@/lib/edge/events/aggregation/hybrid";
 import { sitePksFromSiteIdsSql } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
@@ -702,6 +706,98 @@ export async function queryAuthorizedEventExploreFromD1(
   );
 }
 
+/** Additive provider entry for the authenticated API contract only. This
+ * does not grant team Event Explore in the generic runtime, and the caller
+ * cannot select the private projection or alter the verified site snapshot. */
+export function prepareScopedApiEventCount(
+  env: Env,
+  snapshot: SemanticSubjectDomain,
+  input: EventExploreQuery & { readonly source: "event" },
+  execution: EventExploreExecution,
+) {
+  const guard = () => guardEventExploreExecution(execution);
+  guard();
+  const { subject, policy } = input.context;
+  if (
+    subject.kind !== "team" ||
+    policy.audience !== "api-v1" ||
+    policy.allowedOperations.size !== 1 ||
+    !policy.allowedOperations.has("explore") ||
+    policy.allowedFilters.size ||
+    policy.allowedDetails.size ||
+    policy.allowedDimensions.size ||
+    !input.authorizationFingerprint ||
+    !snapshot.teamId ||
+    snapshot.teamId !== subject.teamId ||
+    !isCanonicalSemanticSubjectDomain(snapshot) ||
+    snapshot.siteIds.length !== subject.authorizedSiteIds.length ||
+    snapshot.siteIds.some(
+      (id, index) => id !== subject.authorizedSiteIds[index],
+    )
+  )
+    throw new AnalyticsProviderDomainError({
+      kind: "capability-denied",
+      capability: "explore",
+    });
+  const [measure] = input.measures;
+  if (
+    input.source !== "event" ||
+    input.grain !== "event" ||
+    input.eventTargets?.length !== 1 ||
+    input.measures.length !== 1 ||
+    measure?.operation !== "count" ||
+    measure.entity !== "event" ||
+    input.dimensions?.length ||
+    input.statistics?.length ||
+    input.statisticRollup ||
+    input.interval ||
+    input.sort ||
+    input.page ||
+    input.comparison ||
+    input.factBrush ||
+    input.filters?.root ||
+    input.scopePlan ||
+    input.time.fullHistory ||
+    input.time.readRange ||
+    input.time.filterRange ||
+    input.scopePreference !== "event"
+  )
+    invalid("query", "unsupported_scoped_event_count");
+  const checked = prepareScopedQuery("explore", input);
+  validateEventExploreInput(checked);
+  checkRangeBudget(checked);
+  guardEventExplorePresentationCost(checked, undefined, 0, 50, false);
+  const plan = planAuthorizedEventCounts(
+    snapshot.siteIds,
+    checked,
+    createTeamExploreFactStatementBudget(),
+  );
+  guard();
+  return {
+    plannedFactStatements: (plan?.shards.length ?? 0) * 2,
+    execute: async () => {
+      guard();
+      if (!plan) return null;
+      const rows = await readAuthorizedEventCounts(env, checked, plan, guard);
+      guard();
+      const [row] = rows;
+      const value = row?.measures[measure.id];
+      if (
+        rows.length !== 1 ||
+        row?.key !== "[]" ||
+        typeof value !== "number" ||
+        !Number.isSafeInteger(value) ||
+        value < 0
+      )
+        throw new AnalyticsProviderDomainError({
+          kind: "data-unavailable",
+          retryable: false,
+        });
+      return value;
+    },
+  };
+}
+
 function planAuthorizedEventCounts(
   siteIds: readonly string[],
   input: EventExploreQuery,
@@ -968,6 +1064,51 @@ type EventExploreReader = (
   side: EventExploreQuery,
 ) => Promise<{ rows: EventExploreRow[]; source: "raw" | "rollup" | "mixed" }>;
 
+function guardEventExplorePresentationCost(
+  input: EventExploreQuery,
+  ref: EventExploreQuery | undefined,
+  dimensions: number,
+  limit: number,
+  usesHybrid: boolean,
+) {
+  const range = checkRangeBudget(input);
+  const refRange = ref ? checkRangeBudget(ref) : undefined;
+  const bucketCount = input.interval
+    ? buildTimeBuckets(queryWindow(input.time), input.interval).length
+    : 1;
+  const refBucketCount =
+    ref && ref.interval
+      ? buildTimeBuckets(queryWindow(ref.time), ref.interval).length
+      : 1;
+  if (
+    bucketCount > MAX_BUCKETS ||
+    refBucketCount > MAX_BUCKETS ||
+    exceedsQueryCost({
+      rangeMs: Math.max(
+        input.time.range.endExclusiveMs - input.time.range.startMs,
+        ref ? ref.time.range.endExclusiveMs - ref.time.range.startMs : 0,
+      ),
+      readRangeMs: Math.max(
+        range.endExclusiveMs - range.startMs,
+        refRange ? refRange.endExclusiveMs - refRange.startMs : 0,
+      ),
+      metricCount: input.measures.length + (input.statistics?.length ?? 0),
+      projectionFields:
+        input.measures.length +
+        dimensions +
+        exploreStatisticFields(input.statistics).length,
+      dimensionCardinality: Math.max(1, dimensions * 10),
+      eventPayloadComplexity: Math.max(1, projectedPropertyCount(input)),
+      pageLimit: limit,
+      bucketCount: Math.max(bucketCount, refBucketCount),
+      sideCount: ref ? 2 : 1,
+      provider: usesHybrid ? "mixed" : "d1",
+      requiresRawSource: !usesHybrid,
+    })
+  )
+    tooExpensive();
+}
+
 async function presentEventExplore(
   env: Env,
   identity: readonly string[],
@@ -996,44 +1137,14 @@ async function presentEventExplore(
     throw new InvalidCursorError("event-explore");
   const ref = await referenceInput(env, siteIds, input, guard);
   guard();
-  if (siteIds.length) {
-    const range = checkRangeBudget(input);
-    const refRange = ref ? checkRangeBudget(ref) : undefined;
-    const bucketCount = input.interval
-      ? buildTimeBuckets(queryWindow(input.time), input.interval).length
-      : 1;
-    const refBucketCount =
-      ref && ref.interval
-        ? buildTimeBuckets(queryWindow(ref.time), ref.interval).length
-        : 1;
-    if (
-      bucketCount > MAX_BUCKETS ||
-      refBucketCount > MAX_BUCKETS ||
-      exceedsQueryCost({
-        rangeMs: Math.max(
-          input.time.range.endExclusiveMs - input.time.range.startMs,
-          ref ? ref.time.range.endExclusiveMs - ref.time.range.startMs : 0,
-        ),
-        readRangeMs: Math.max(
-          range.endExclusiveMs - range.startMs,
-          refRange ? refRange.endExclusiveMs - refRange.startMs : 0,
-        ),
-        metricCount: input.measures.length + (input.statistics?.length ?? 0),
-        projectionFields:
-          input.measures.length +
-          dimensions +
-          exploreStatisticFields(input.statistics).length,
-        dimensionCardinality: Math.max(1, dimensions * 10),
-        eventPayloadComplexity: Math.max(1, projectedPropertyCount(input)),
-        pageLimit: limit,
-        bucketCount: Math.max(bucketCount, refBucketCount),
-        sideCount: ref ? 2 : 1,
-        provider: usesHybrid ? "mixed" : "d1",
-        requiresRawSource: !usesHybrid,
-      })
-    )
-      tooExpensive();
-  }
+  if (siteIds.length)
+    guardEventExplorePresentationCost(
+      input,
+      ref,
+      dimensions,
+      limit,
+      usesHybrid,
+    );
   const binding = await paginationBinding([
     ...identity,
     input.context.subject,

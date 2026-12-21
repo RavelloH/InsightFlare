@@ -150,33 +150,52 @@
                         "$ref": "#/components/schemas/TeamAnalyticsExploreSubject"
                       },
                       "query": {
-                        "type": "object",
-                        "properties": {
-                          "capability": {
-                            "type": "string",
-                            "enum": [
-                              "visit.views",
-                              "visit.sessions",
-                              "visit.site_local_visitors"
-                            ]
-                          },
-                          "timeRange": {
-                            "oneOf": [
-                              {
-                                "$ref": "#/components/schemas/AnalyticsTimeRange"
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "capability": {
+                                "type": "string",
+                                "enum": [
+                                  "visit.views",
+                                  "visit.sessions",
+                                  "visit.site_local_visitors"
+                                ]
                               },
-                              {
-                                "$ref": "#/components/schemas/AnalyticsTimeRange3"
+                              "timeRange": {
+                                "$ref": "#/components/schemas/TeamAnalyticsExploreTimeRange"
                               }
+                            },
+                            "required": [
+                              "capability",
+                              "timeRange"
                             ],
-                            "description": "Half-open raw Visit report window, up to 90 days. Execution also checks the actual volume of Visit facts."
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "capability": {
+                                "type": "string",
+                                "const": "event.count"
+                              },
+                              "eventKey": {
+                                "type": "string",
+                                "maxLength": 262,
+                                "description": "One exact namespaced key: custom:<name> or system:<registered name>."
+                              },
+                              "timeRange": {
+                                "$ref": "#/components/schemas/TeamAnalyticsExploreTimeRange"
+                              }
+                            },
+                            "required": [
+                              "capability",
+                              "eventKey",
+                              "timeRange"
+                            ],
+                            "additionalProperties": false
                           }
-                        },
-                        "required": [
-                          "capability",
-                          "timeRange"
-                        ],
-                        "additionalProperties": false
+                        ]
                       }
                     },
                     "required": [
@@ -246,14 +265,6 @@
                                   {
                                     "type": "object",
                                     "properties": {
-                                      "source": {
-                                        "type": "string",
-                                        "const": "visit"
-                                      },
-                                      "grain": {
-                                        "type": "string",
-                                        "const": "visit"
-                                      },
                                       "shape": {
                                         "type": "string",
                                         "const": "scalar"
@@ -278,6 +289,14 @@
                                         "type": "string",
                                         "const": "visit.views"
                                       },
+                                      "source": {
+                                        "type": "string",
+                                        "const": "visit"
+                                      },
+                                      "grain": {
+                                        "type": "string",
+                                        "const": "visit"
+                                      },
                                       "metric": {
                                         "type": "string",
                                         "const": "views"
@@ -297,14 +316,14 @@
                                       }
                                     },
                                     "required": [
-                                      "source",
-                                      "grain",
                                       "shape",
                                       "provenance",
                                       "precision",
                                       "filters",
                                       "comparison",
                                       "id",
+                                      "source",
+                                      "grain",
                                       "metric",
                                       "label",
                                       "semanticType",
@@ -315,14 +334,6 @@
                                   {
                                     "type": "object",
                                     "properties": {
-                                      "source": {
-                                        "type": "string",
-                                        "const": "visit"
-                                      },
-                                      "grain": {
-                                        "type": "string",
-                                        "const": "visit"
-                                      },
                                       "shape": {
                                         "type": "string",
                                         "const": "scalar"
@@ -347,6 +358,14 @@
                                         "type": "string",
                                         "const": "visit.sessions"
                                       },
+                                      "source": {
+                                        "type": "string",
+                                        "const": "visit"
+                                      },
+                                      "grain": {
+                                        "type": "string",
+                                        "const": "visit"
+                                      },
                                       "metric": {
                                         "type": "string",
                                         "const": "sessions"
@@ -366,14 +385,14 @@
                                       }
                                     },
                                     "required": [
-                                      "source",
-                                      "grain",
                                       "shape",
                                       "provenance",
                                       "precision",
                                       "filters",
                                       "comparison",
                                       "id",
+                                      "source",
+                                      "grain",
                                       "metric",
                                       "label",
                                       "semanticType",
@@ -384,14 +403,6 @@
                                   {
                                     "type": "object",
                                     "properties": {
-                                      "source": {
-                                        "type": "string",
-                                        "const": "visit"
-                                      },
-                                      "grain": {
-                                        "type": "string",
-                                        "const": "visit"
-                                      },
                                       "shape": {
                                         "type": "string",
                                         "const": "scalar"
@@ -416,6 +427,14 @@
                                         "type": "string",
                                         "const": "visit.site_local_visitors"
                                       },
+                                      "source": {
+                                        "type": "string",
+                                        "const": "visit"
+                                      },
+                                      "grain": {
+                                        "type": "string",
+                                        "const": "visit"
+                                      },
                                       "metric": {
                                         "type": "string",
                                         "const": "visitors"
@@ -435,18 +454,92 @@
                                       }
                                     },
                                     "required": [
-                                      "source",
-                                      "grain",
                                       "shape",
                                       "provenance",
                                       "precision",
                                       "filters",
                                       "comparison",
                                       "id",
+                                      "source",
+                                      "grain",
                                       "metric",
                                       "label",
                                       "semanticType",
                                       "additiveAcrossTime"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "shape": {
+                                        "type": "string",
+                                        "const": "scalar"
+                                      },
+                                      "provenance": {
+                                        "type": "string",
+                                        "const": "raw"
+                                      },
+                                      "precision": {
+                                        "type": "string",
+                                        "const": "exact"
+                                      },
+                                      "filters": {
+                                        "type": "boolean",
+                                        "const": false
+                                      },
+                                      "comparison": {
+                                        "type": "boolean",
+                                        "const": false
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "const": "event.count"
+                                      },
+                                      "source": {
+                                        "type": "string",
+                                        "const": "event"
+                                      },
+                                      "grain": {
+                                        "type": "string",
+                                        "const": "event"
+                                      },
+                                      "metric": {
+                                        "type": "string",
+                                        "const": "events"
+                                      },
+                                      "label": {
+                                        "type": "string",
+                                        "const": "Occurrences of one named event"
+                                      },
+                                      "semanticType": {
+                                        "type": "string",
+                                        "const": "named-event-observation-count"
+                                      },
+                                      "additiveAcrossTime": {
+                                        "type": "boolean",
+                                        "const": true,
+                                        "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+                                      },
+                                      "eventKeyRequired": {
+                                        "type": "boolean",
+                                        "const": true
+                                      }
+                                    },
+                                    "required": [
+                                      "shape",
+                                      "provenance",
+                                      "precision",
+                                      "filters",
+                                      "comparison",
+                                      "id",
+                                      "source",
+                                      "grain",
+                                      "metric",
+                                      "label",
+                                      "semanticType",
+                                      "additiveAcrossTime",
+                                      "eventKeyRequired"
                                     ],
                                     "additionalProperties": false
                                   }
@@ -473,7 +566,11 @@
                               ]
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability4"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability5"
+                            },
+                            "eventKey": {
+                              "description": "Exact requested key for event.count only.",
+                              "type": "string"
                             },
                             "timeRange": {
                               "$ref": "#/components/schemas/AnalyticsValue2"
@@ -508,7 +605,11 @@
                               ]
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability4"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability5"
+                            },
+                            "eventKey": {
+                              "description": "Exact requested key for event.count only.",
+                              "type": "string"
                             },
                             "timeRange": {
                               "$ref": "#/components/schemas/AnalyticsValue2"
@@ -549,7 +650,11 @@
                               ]
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability4"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability5"
+                            },
+                            "eventKey": {
+                              "description": "Exact requested key for event.count only.",
+                              "type": "string"
                             },
                             "timeRange": {
                               "$ref": "#/components/schemas/AnalyticsValue2"
@@ -608,42 +713,42 @@
                     "mode": "discover",
                     "capabilities": [
                       {
-                        "source": "visit",
-                        "grain": "visit",
                         "shape": "scalar",
                         "provenance": "raw",
                         "precision": "exact",
                         "filters": false,
                         "comparison": false,
                         "id": "visit.views",
+                        "source": "visit",
+                        "grain": "visit",
                         "metric": "views",
                         "label": "Views",
                         "semanticType": "visit-count",
                         "additiveAcrossTime": true
                       },
                       {
-                        "source": "visit",
-                        "grain": "visit",
                         "shape": "scalar",
                         "provenance": "raw",
                         "precision": "exact",
                         "filters": false,
                         "comparison": false,
                         "id": "visit.views",
+                        "source": "visit",
+                        "grain": "visit",
                         "metric": "views",
                         "label": "Views",
                         "semanticType": "visit-count",
                         "additiveAcrossTime": true
                       },
                       {
-                        "source": "visit",
-                        "grain": "visit",
                         "shape": "scalar",
                         "provenance": "raw",
                         "precision": "exact",
                         "filters": false,
                         "comparison": false,
                         "id": "visit.views",
+                        "source": "visit",
+                        "grain": "visit",
                         "metric": "views",
                         "label": "Views",
                         "semanticType": "visit-count",
@@ -74932,14 +75037,6 @@
       "TeamAnalyticsExploreCapability": {
         "type": "object",
         "properties": {
-          "source": {
-            "type": "string",
-            "const": "visit"
-          },
-          "grain": {
-            "type": "string",
-            "const": "visit"
-          },
           "shape": {
             "type": "string",
             "const": "scalar"
@@ -74964,6 +75061,14 @@
             "type": "string",
             "const": "visit.sessions"
           },
+          "source": {
+            "type": "string",
+            "const": "visit"
+          },
+          "grain": {
+            "type": "string",
+            "const": "visit"
+          },
           "metric": {
             "type": "string",
             "const": "sessions"
@@ -74983,14 +75088,14 @@
           }
         },
         "required": [
-          "source",
-          "grain",
           "shape",
           "provenance",
           "precision",
           "filters",
           "comparison",
           "id",
+          "source",
+          "grain",
           "metric",
           "label",
           "semanticType",
@@ -75001,14 +75106,6 @@
       "TeamAnalyticsExploreCapability2": {
         "type": "object",
         "properties": {
-          "source": {
-            "type": "string",
-            "const": "visit"
-          },
-          "grain": {
-            "type": "string",
-            "const": "visit"
-          },
           "shape": {
             "type": "string",
             "const": "scalar"
@@ -75033,6 +75130,14 @@
             "type": "string",
             "const": "visit.site_local_visitors"
           },
+          "source": {
+            "type": "string",
+            "const": "visit"
+          },
+          "grain": {
+            "type": "string",
+            "const": "visit"
+          },
           "metric": {
             "type": "string",
             "const": "visitors"
@@ -75052,14 +75157,14 @@
           }
         },
         "required": [
-          "source",
-          "grain",
           "shape",
           "provenance",
           "precision",
           "filters",
           "comparison",
           "id",
+          "source",
+          "grain",
           "metric",
           "label",
           "semanticType",
@@ -75070,14 +75175,80 @@
       "TeamAnalyticsExploreCapability3": {
         "type": "object",
         "properties": {
+          "shape": {
+            "type": "string",
+            "const": "scalar"
+          },
+          "provenance": {
+            "type": "string",
+            "const": "raw"
+          },
+          "precision": {
+            "type": "string",
+            "const": "exact"
+          },
+          "filters": {
+            "type": "boolean",
+            "const": false
+          },
+          "comparison": {
+            "type": "boolean",
+            "const": false
+          },
+          "id": {
+            "type": "string",
+            "const": "event.count"
+          },
           "source": {
             "type": "string",
-            "const": "visit"
+            "const": "event"
           },
           "grain": {
             "type": "string",
-            "const": "visit"
+            "const": "event"
           },
+          "metric": {
+            "type": "string",
+            "const": "events"
+          },
+          "label": {
+            "type": "string",
+            "const": "Occurrences of one named event"
+          },
+          "semanticType": {
+            "type": "string",
+            "const": "named-event-observation-count"
+          },
+          "additiveAcrossTime": {
+            "type": "boolean",
+            "const": true,
+            "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+          },
+          "eventKeyRequired": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "shape",
+          "provenance",
+          "precision",
+          "filters",
+          "comparison",
+          "id",
+          "source",
+          "grain",
+          "metric",
+          "label",
+          "semanticType",
+          "additiveAcrossTime",
+          "eventKeyRequired"
+        ],
+        "additionalProperties": false
+      },
+      "TeamAnalyticsExploreCapability4": {
+        "type": "object",
+        "properties": {
           "shape": {
             "type": "string",
             "const": "scalar"
@@ -75102,6 +75273,14 @@
             "type": "string",
             "const": "visit.views"
           },
+          "source": {
+            "type": "string",
+            "const": "visit"
+          },
+          "grain": {
+            "type": "string",
+            "const": "visit"
+          },
           "metric": {
             "type": "string",
             "const": "views"
@@ -75121,14 +75300,14 @@
           }
         },
         "required": [
-          "source",
-          "grain",
           "shape",
           "provenance",
           "precision",
           "filters",
           "comparison",
           "id",
+          "source",
+          "grain",
           "metric",
           "label",
           "semanticType",
@@ -77888,6 +78067,17 @@
           ],
           "additionalProperties": false
         }
+      },
+      "TeamAnalyticsExploreTimeRange": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AnalyticsTimeRange"
+          },
+          {
+            "$ref": "#/components/schemas/AnalyticsTimeRange3"
+          }
+        ],
+        "description": "Half-open raw report window, up to 90 days. Execution also checks actual fact volume."
       },
       "AnalyticsOverviewMetrics": {
         "minItems": 1,
@@ -80850,16 +81040,19 @@
           "additionalProperties": false
         }
       },
-      "TeamAnalyticsExploreCapability4": {
+      "TeamAnalyticsExploreCapability5": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability3"
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability4"
           },
           {
             "$ref": "#/components/schemas/TeamAnalyticsExploreCapability"
           },
           {
             "$ref": "#/components/schemas/TeamAnalyticsExploreCapability2"
+          },
+          {
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability3"
           }
         ]
       },

@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity";
+import { EventTargetInputSchema } from "@/lib/edge/analytics/contract/operations/events";
 import {
   ExploreEventParamsSchema,
   ExploreVisitParamsSchema,
@@ -19,14 +21,17 @@ export const SiteExploreQueryDtoSchema = z.discriminatedUnion("source", [
 export type SiteExploreQueryDto = z.infer<typeof SiteExploreQueryDtoSchema>;
 
 /** Only canonical unfiltered raw Visit scalars; not Session or Visitor facts. */
-const scopedVisitScalar = {
-  source: "visit",
-  grain: "visit",
+const scopedRawScalar = {
   shape: "scalar",
   provenance: "raw",
   precision: "exact",
   filters: false,
   comparison: false,
+} as const;
+const scopedVisitScalar = {
+  ...scopedRawScalar,
+  source: "visit",
+  grain: "visit",
 } as const;
 const scopedVisitViews = {
   ...scopedVisitScalar,
@@ -52,16 +57,26 @@ const scopedVisitVisitors = {
   semanticType: SCOPED_VISIT_DISTINCT_METRICS.visitors,
   additiveAcrossTime: false,
 } as const;
+const scopedEventCount = {
+  ...scopedRawScalar,
+  id: "event.count",
+  source: "event",
+  grain: "event",
+  metric: "events",
+  label: "Occurrences of one named event",
+  semanticType: "named-event-observation-count",
+  additiveAcrossTime: true,
+  eventKeyRequired: true,
+} as const;
 export const SCOPED_EXPLORE_CAPABILITIES = {
   [scopedVisitViews.id]: scopedVisitViews,
   [scopedVisitSessions.id]: scopedVisitSessions,
   [scopedVisitVisitors.id]: scopedVisitVisitors,
+  [scopedEventCount.id]: scopedEventCount,
 } as const;
 type ScopedExploreCapability =
   (typeof SCOPED_EXPLORE_CAPABILITIES)[keyof typeof SCOPED_EXPLORE_CAPABILITIES];
 const sharedCapabilityFields = {
-  source: z.literal(scopedVisitScalar.source),
-  grain: z.literal(scopedVisitScalar.grain),
   shape: z.literal(scopedVisitScalar.shape),
   provenance: z.literal(scopedVisitScalar.provenance),
   precision: z.literal(scopedVisitScalar.precision),
@@ -72,6 +87,8 @@ function capabilitySchema<const T extends ScopedExploreCapability>(value: T) {
   return z.strictObject({
     ...sharedCapabilityFields,
     id: z.literal(value.id),
+    source: z.literal(value.source),
+    grain: z.literal(value.grain),
     metric: z.literal(value.metric),
     label: z.literal(value.label),
     semanticType: z.literal(value.semanticType),
@@ -86,6 +103,9 @@ export const ScopedExploreCapabilitySchema = z.discriminatedUnion("id", [
   capabilitySchema(scopedVisitViews),
   capabilitySchema(scopedVisitSessions),
   capabilitySchema(scopedVisitVisitors),
+  capabilitySchema(scopedEventCount).extend({
+    eventKeyRequired: z.literal(scopedEventCount.eventKeyRequired),
+  }),
 ]);
 export const SCOPED_EXPLORE_SUBJECT_TYPES = ["site", "sites", "team"] as const;
 const scopedSiteId = z.string().min(1).max(120);
@@ -103,16 +123,37 @@ export const ScopedExploreSubjectSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({ type: z.literal("team") }),
 ]);
-const scopedExploreQuery = z.strictObject({
-  capability: z.enum([
-    scopedVisitViews.id,
-    scopedVisitSessions.id,
-    scopedVisitVisitors.id,
-  ]),
-  timeRange: AnalyticsTimeRangeInputDtoSchema.describe(
-    "Half-open raw Visit report window, up to 90 days. Execution also checks the actual volume of Visit facts.",
-  ),
-});
+export function scopedExploreEventTarget(key: string) {
+  const parsed = EventTargetInputSchema.safeParse(eventTargetFromKey(key));
+  return parsed.success ? parsed.data : null;
+}
+
+const scopedExploreTimeRange = AnalyticsTimeRangeInputDtoSchema.describe(
+  "Half-open raw report window, up to 90 days. Execution also checks actual fact volume.",
+);
+const scopedExploreQuery = z.discriminatedUnion("capability", [
+  z.strictObject({
+    capability: z.enum([
+      scopedVisitViews.id,
+      scopedVisitSessions.id,
+      scopedVisitVisitors.id,
+    ]),
+    timeRange: scopedExploreTimeRange,
+  }),
+  z.strictObject({
+    capability: z.literal(scopedEventCount.id),
+    eventKey: z
+      .string()
+      .max(262)
+      .refine((key) => scopedExploreEventTarget(key) !== null, {
+        message: "Use one custom:<name> or system:<registered name> key.",
+      })
+      .describe(
+        "One exact namespaced key: custom:<name> or system:<registered name>.",
+      ),
+    timeRange: scopedExploreTimeRange,
+  }),
+]);
 export const ScopedExploreExecutionRequestSchema = z.strictObject({
   mode: z.enum(["validate", "explain", "execute"]),
   subject: ScopedExploreSubjectSchema,

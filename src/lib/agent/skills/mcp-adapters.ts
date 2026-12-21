@@ -65,11 +65,11 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
     tools: ["discover", "get_help", "query_scoped_explore"],
     steps: [
       "Discover accessible sites or teams, then request capability discovery with scopedExplore.subject.",
-      "Use query_scoped_explore to validate or explain one discovered raw Visit scalar. Supply a discovered teamId for OAuth team selection.",
+      "Use query_scoped_explore to validate or explain one discovered raw Visit or named Event scalar. Supply a discovered teamId for OAuth team selection.",
       "Execute when an actual count is needed. Report the chosen subject and effective half-open window. Do not present null or a denied grant as zero.",
     ],
     limitations: [
-      "Unfiltered exact raw Visit scalars only. Site-local distinct sessions and visitors are not additive across time or deduplicated across sites. No comparisons, grouping or batching.",
+      "Unfiltered exact raw scalars only. Site-local distinct sessions and visitors are not additive across time or deduplicated across sites. Named Event counts need exactly one custom:<name> or system:<registered name> key. No comparisons, grouping, historical all-event rollups, or batching.",
     ],
   },
   page_referrer_and_filter_exploration: {

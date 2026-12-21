@@ -3,6 +3,7 @@ import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { readBoundedJson } from "@/lib/api-v1/application/request-budget";
 import {
   SCOPED_EXPLORE_CAPABILITIES,
+  scopedExploreEventTarget,
   type ScopedExploreRequest,
   ScopedExploreRequestSchema,
   type SiteExploreQueryDto,
@@ -36,6 +37,7 @@ import {
   createEdgeSiteAnalyticsRuntime,
   createEdgeTeamAnalyticsRuntime,
   inspectRawVisitScalar,
+  prepareScopedApiEventCount,
 } from "@/lib/edge/analytics/composition/edge-runtime";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
 import {
@@ -68,6 +70,7 @@ import {
 import {
   createSemanticSubjectDomain,
   matchesPrivateScopedExploreSubject as matchesPrivateVisitExploreSubject,
+  semanticSubjectAuthorizationKey,
   type SemanticSubjectDomain,
 } from "@/lib/edge/analytics/engine/semantic/subject";
 import { type AnalyticsPrincipal, siteAccess } from "@/lib/edge/auth/principal";
@@ -388,6 +391,34 @@ type ScopedExploreExecution = {
   readonly deadlineMs: number;
 };
 
+type ScopedExploreScalar = Pick<
+  Extract<ScopedExploreResponse, { mode: "execute" }>,
+  "capability" | "eventKey" | "subjectType" | "timeRange"
+>;
+
+async function completeScopedExplore(
+  mode: Exclude<ScopedExploreRequest["mode"], "discover">,
+  prepared: ScopedExploreScalar,
+  plannedFactStatements: number,
+  read: () => Promise<number | null | ScopedExploreFailure>,
+): Promise<ScopedExploreResult> {
+  if (mode === "validate")
+    return { ok: true, data: { ...prepared, mode, valid: true } };
+  if (mode === "explain")
+    return {
+      ok: true,
+      data: {
+        ...prepared,
+        mode,
+        plannedFactStatements,
+        checksFactVolumeAtExecution: true,
+      },
+    };
+  const value = await read();
+  if (value !== null && typeof value === "object") return value;
+  return { ok: true, data: { ...prepared, mode, value } };
+}
+
 function scopedExploreFailure(
   error: AnalyticsDomainError,
 ): ScopedExploreFailure {
@@ -490,95 +521,127 @@ export async function runScopedExplore(
           },
         ]),
       };
-    const context =
-      subject.type === "site"
+    const time = createQueryTime(
+      Date.parse(resolved.from),
+      Date.parse(resolved.to),
+      resolved.timeZone,
+      execution.capturedAtMs,
+    );
+    const initialContext =
+      subject.type === "site" && input.query.capability !== "event.count"
         ? siteQueryContext(subject.siteId, "api-v1")
         : teamQueryContext(principal.teamId, "api-v1", snapshot.siteIds);
-    const query: VisitExploreQuery = {
-      source: "visit",
-      grain: "visit",
-      measures: [
-        {
-          id: capability.metric,
-          operation: "metric",
-          metric: capability.metric,
-        },
-      ],
-      dimensions: [],
-      filters: EMPTY_FILTER_DOCUMENT,
-      scopePreference: "auto",
-      context: {
-        ...context,
-        policy: {
-          ...context.policy,
-          revision: context.policy.revision + ":subject-explore-scalar-v1",
-          allowedOperations: new Set(["explore"]),
-          allowedFilters: new Set(),
-          allowedDetails: new Set(),
-        },
+    const context: QueryContext = {
+      ...initialContext,
+      policy: {
+        ...initialContext.policy,
+        revision: initialContext.policy.revision + ":subject-explore-scalar-v1",
+        allowedOperations: new Set(["explore"]),
+        allowedDimensions: new Set(),
+        allowedFilters: new Set(),
+        allowedDetails: new Set(),
       },
-      time: createQueryTime(
-        Date.parse(resolved.from),
-        Date.parse(resolved.to),
-        resolved.timeZone,
-        execution.capturedAtMs,
-      ),
     };
-    const plannedFactStatements = inspectRawVisitScalar(query);
-    guardEventExploreExecution(execution);
     const prepared = {
       capability,
       subjectType: snapshot.origin,
       timeRange: resolved,
     };
-    if (mode === "validate")
-      return { ok: true, data: { ...prepared, mode, valid: true } };
-    if (mode === "explain")
-      return {
-        ok: true,
-        data: {
-          ...prepared,
-          mode,
-          plannedFactStatements,
-          checksFactVolumeAtExecution: true,
+    if (input.query.capability === "event.count") {
+      const eventKey = input.query.eventKey;
+      const target = scopedExploreEventTarget(eventKey);
+      if (target === null)
+        return {
+          ok: false,
+          code: "validation_failed",
+          issues: fromInputIssues([
+            {
+              path: "query.eventKey",
+              code: "invalid_event_key",
+              message: "Use one custom:<name> or system:<registered name> key.",
+            },
+          ]),
+        };
+      const authorizationFingerprint = await paginationBinding(
+        semanticSubjectAuthorizationKey(
+          snapshot,
+          context.policy,
+          explorePrincipalIdentity(principal),
+        ),
+      );
+      const planned = prepareScopedApiEventCount(
+        env,
+        snapshot,
+        {
+          source: "event",
+          grain: "event",
+          eventTargets: [target],
+          measures: [{ id: "events", operation: "count", entity: "event" }],
+          dimensions: [],
+          filters: EMPTY_FILTER_DOCUMENT,
+          scopePreference: "event",
+          authorizationFingerprint,
+          context,
+          time,
         },
-      };
-
-    const runtime =
-      subject.type === "site"
-        ? createEdgeSiteAnalyticsRuntime({ env, siteId: subject.siteId })
-        : createEdgeTeamAnalyticsRuntime({
-            env,
-            teamId: principal.teamId,
-            allowedSiteIds: snapshot.siteIds,
-          });
-    const result = await runtime.execute("explore", query, execution);
-    guardEventExploreExecution(execution);
-    if (!result.ok) return scopedExploreFailure(result.error);
-    const { rows, pagination } = result.data;
-    const value = rows[0]?.measures[capability.metric];
-    if (
-      result.data.source !== "visit" ||
-      result.meta.source !== "raw" ||
-      pagination.hasMore ||
-      pagination.nextCursor ||
-      result.data.comparison ||
-      (snapshot.siteIds.length === 0
-        ? rows.length !== 0
-        : rows.length !== 1 ||
-          typeof value !== "number" ||
-          !Number.isSafeInteger(value) ||
-          value < 0)
-    )
-      return { ok: false, code: "data_unavailable" };
-    return {
-      ok: true,
-      data: {
-        ...prepared,
+        execution,
+      );
+      return await completeScopedExplore(
         mode,
-        value: typeof value === "number" ? value : null,
-      },
+        { ...prepared, eventKey },
+        planned.plannedFactStatements,
+        planned.execute,
+      );
+    }
+
+    const metric = SCOPED_EXPLORE_CAPABILITIES[input.query.capability].metric;
+    const query: VisitExploreQuery = {
+      source: "visit",
+      grain: "visit",
+      measures: [{ id: metric, operation: "metric", metric }],
+      dimensions: [],
+      filters: EMPTY_FILTER_DOCUMENT,
+      scopePreference: "auto",
+      context,
+      time,
     };
+    const plannedFactStatements = inspectRawVisitScalar(query);
+    guardEventExploreExecution(execution);
+    return await completeScopedExplore(
+      mode,
+      prepared,
+      plannedFactStatements,
+      async () => {
+        const runtime =
+          subject.type === "site"
+            ? createEdgeSiteAnalyticsRuntime({ env, siteId: subject.siteId })
+            : createEdgeTeamAnalyticsRuntime({
+                env,
+                teamId: principal.teamId,
+                allowedSiteIds: snapshot.siteIds,
+              });
+        const result = await runtime.execute("explore", query, execution);
+        guardEventExploreExecution(execution);
+        if (!result.ok) return scopedExploreFailure(result.error);
+        const { rows, pagination } = result.data;
+        const value = rows[0]?.measures[metric];
+        if (
+          result.data.source !== "visit" ||
+          result.meta.source !== "raw" ||
+          pagination.hasMore ||
+          pagination.nextCursor ||
+          result.data.comparison ||
+          (snapshot.siteIds.length === 0
+            ? rows.length !== 0
+            : rows.length !== 1 ||
+              typeof value !== "number" ||
+              !Number.isSafeInteger(value) ||
+              value < 0)
+        )
+          return { ok: false, code: "data_unavailable" };
+        return typeof value === "number" ? value : null;
+      },
+    );
   } catch (error) {
     if (execution.signal?.aborted)
       return { ok: false, code: "request_cancelled" };

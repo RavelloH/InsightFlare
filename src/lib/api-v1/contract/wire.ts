@@ -83,6 +83,10 @@ const scopedExploreSubject = {
 const scopedExploreWindow = {
   ...scopedExploreSubject,
   capability: ScopedExploreCapabilitySchema,
+  eventKey: z
+    .string()
+    .optional()
+    .describe("Exact requested key for event.count only."),
   timeRange: ApiV1AnalyticsResponseMetaSchema.shape.timeRange,
 };
 export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
