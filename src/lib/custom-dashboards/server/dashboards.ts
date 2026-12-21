@@ -1668,6 +1668,13 @@ export async function handleDashboards(
       url.searchParams,
     );
   const params = url.searchParams;
+  // A private authoring PATCH must not enter either the normal portable
+  // update or a conversion branch, even with another selector appended.
+  if (
+    request.method === "PATCH" &&
+    params.getAll("view").includes(PRIVATE_CANVAS_ADD_VISIT_CARD_VIEW)
+  )
+    return fail(request, 422, "invalid_dashboard");
   if (params.getAll("view").includes(PRIVATE_CANVAS_CONVERSION_VIEW)) {
     if (
       row.configVersion !== DASHBOARD_CONFIG_VERSION_V2 ||

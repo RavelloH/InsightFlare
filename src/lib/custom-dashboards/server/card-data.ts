@@ -110,6 +110,7 @@ import {
 import {
   type ExploreResult,
   scopedVisitDistinctSemanticType,
+  type VisitExploreMeasure,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import type { ExploreFactBrush } from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
 import type { FilterDocument } from "@/lib/filter-contract";
@@ -2979,7 +2980,16 @@ export async function readInternalFusedVisitMetricDemand(
   const filter = parseBindingFilter(config.defaults.filterDsl);
   if (!filter) return unsupported;
 
-  const prepared = [];
+  const prepared: {
+    readonly card: PrivateCanvasPreviewCard;
+    readonly page: Extract<
+      ReturnType<typeof prepareCanvasExplorePage>,
+      { status: "ready" }
+    >;
+    readonly measure: Extract<VisitExploreMeasure, { operation: "metric" }>;
+    readonly source: CanvasScopedExploreSource;
+    readonly key: string;
+  }[] = [];
   for (const card of cards) {
     const [query] = card.queries;
     if (

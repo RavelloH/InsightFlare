@@ -2908,6 +2908,49 @@ describe("dashboard resource API", () => {
     expect(factSql()).toHaveLength(0);
   });
 
+  it("keeps the scoped Visits PATCH selector out of portable V1 and V2 updates", async () => {
+    const { database, env } = fixture();
+    const config = dashboardConfigSchema.parse(configFor("site-a1"));
+    const insert = database.prepare(
+      "INSERT INTO dashboards(id,owner_user_id,name,config_json,config_version) VALUES (?,'owner','Original',?,?)",
+    );
+    const record = database.prepare(
+      "SELECT name, config_json, config_version, revision FROM dashboards WHERE id=?",
+    );
+    for (const version of [1, 2] as const) {
+      const id = "00000000-0000-4000-8000-00000000012" + version;
+      insert.run(
+        id,
+        JSON.stringify(
+          version === 1 ? config : migrateDashboardConfigV1(config),
+        ),
+        version,
+      );
+      const before = record.get(id)!;
+      const body = { name: "Renamed normally", expectedRevision: 1 };
+      for (const view of [
+        "?configVersion=3&view=add-visit-card",
+        "?configVersion=3&view=convert-source&view=add-visit-card",
+      ]) {
+        const denied = await call(env, "owner", "PATCH", {
+          id,
+          query: view,
+          body,
+        });
+        expect(denied.status, JSON.stringify(denied.json)).toBe(422);
+        expect(denied.json.error?.code).toBe("invalid_dashboard");
+        expect(record.get(id)).toEqual(before);
+      }
+      const ordinary = await call(env, "owner", "PATCH", { id, body });
+      expect(ordinary.status, JSON.stringify(ordinary.json)).toBe(200);
+      expect(record.get(id)).toEqual({
+        ...before,
+        name: body.name,
+        revision: 2,
+      });
+    }
+  });
+
   it("authors one exact independent scoped Visits card in a private owner V3 write", async () => {
     const { database, env } = fixture();
     const id = "12345678-1234-4123-8123-123456789ade";
@@ -2969,8 +3012,7 @@ describe("dashboard resource API", () => {
         422,
         "invalid_dashboard",
       ],
-      // The existing portable handler still rejects this unrecognized body.
-      [body, "member", query, legacyId, 400, "invalid_dashboard"],
+      [body, "member", query, legacyId, 422, "invalid_dashboard"],
       [
         body,
         "member",

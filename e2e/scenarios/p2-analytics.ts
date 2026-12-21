@@ -3023,7 +3023,12 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           );
         const before = await readSaved();
         expect(before.status).toBe(200);
-        expect(before.payload.dashboard).toMatchObject({
+        const beforeDashboard = before.payload.dashboard;
+        if (!beforeDashboard)
+          throw new Error(
+            "Expected the original private dashboard before authoring",
+          );
+        expect(beforeDashboard).toMatchObject({
           revision: 1,
           configVersion: 3,
           config: {
@@ -3032,7 +3037,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             },
           },
         });
-        const original = before.payload.dashboard.config;
+        const original = beforeDashboard.config;
         const add = canvas.getByRole("button", {
           name: "Add a Visits card",
           exact: true,
@@ -3168,8 +3173,13 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         await verifyVisible();
         const after = await readSaved();
         expect(after.status).toBe(200);
-        expect(after.payload.dashboard.revision).toBe(2);
-        expect(after.payload.dashboard.config).toEqual({
+        const afterDashboard = after.payload.dashboard;
+        if (!afterDashboard)
+          throw new Error(
+            "Expected the saved private dashboard after authoring",
+          );
+        expect(afterDashboard.revision).toBe(2);
+        expect(afterDashboard.config).toEqual({
           ...original,
           cards: [
             ...original.cards,
@@ -3207,7 +3217,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         await verifyNewBatch(await reloaded);
         await verifyVisible();
         const persisted = await readSaved();
-        expect(persisted.payload.dashboard).toEqual(after.payload.dashboard);
+        expect(persisted.status).toBe(200);
+        expect(persisted.payload.dashboard).toEqual(afterDashboard);
         expect(
           scopedRequests.filter(({ method }) => method === "PATCH"),
         ).toEqual([{ method: "PATCH", version: "3", view: "add-visit-card" }]);
