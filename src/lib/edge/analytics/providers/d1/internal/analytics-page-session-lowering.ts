@@ -1048,21 +1048,22 @@ export function compileObservedPageEntityHistogramShard<
     { readonly affinity: "text"; readonly nullable: true }
   >;
   const present = neq(callFunction("trim", localId), param(""));
+  const bands: Readonly<
+    Record<string, { readonly min: number; readonly max: number | null }>
+  > = OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS[grain];
   const counts = Object.fromEntries(
-    Object.entries(OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS[grain]).map(
-      ([band, { min, max }]) => {
-        const within =
-          max === min
-            ? eq(observed, param(min))
-            : max === null
-              ? gte(observed, param(min))
-              : and(gte(observed, param(min)), lte(observed, param(max)));
-        return [
-          band,
-          count(caseWhen([{ when: and(present, within), then: param(1) }])),
-        ];
-      },
-    ),
+    Object.entries(bands).map(([band, { min, max }]) => {
+      const within =
+        max === min
+          ? eq(observed, param(min))
+          : max === null
+            ? gte(observed, param(min))
+            : and(gte(observed, param(min)), lte(observed, param(max)));
+      return [
+        band,
+        count(caseWhen([{ when: and(present, within), then: param(1) }])),
+      ];
+    }),
   );
   const histogram = aggregate(candidates, {
     groupBy: {},
