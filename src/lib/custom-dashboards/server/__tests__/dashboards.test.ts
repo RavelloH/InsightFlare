@@ -3120,6 +3120,161 @@ describe("dashboard resource API", () => {
     expect(readRow.get(id)).toEqual(stored);
   });
 
+  it("commits only the winning scoped owner edit when two editor tabs reach the same revision", async () => {
+    const { database, env } = fixture();
+    const id = "12345678-1234-4123-8123-123456789ae1";
+    const other = "12345678-1234-4123-8123-123456789ae2";
+    const team = { type: "team", teamId: "team-a" } as const;
+    const source = { type: "sites", siteIds: ["site-a1", "site-a2"] } as const;
+    const initial = insertReadOnlyScopedDashboard(
+      database,
+      id,
+      "member",
+      "team-a",
+      team,
+      ["source-card", "untouched-card"],
+    );
+    insertReadOnlyScopedDashboard(database, other, "member", "team-a", team);
+    database
+      .prepare(
+        "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='member'",
+      )
+      .run(JSON.stringify(source.siteIds));
+    const row = database.prepare("SELECT * FROM dashboards WHERE id=?");
+    const before = row.get(id);
+    const unrelated = row.get(other);
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const db = createSqliteD1Database(database, trace);
+    const writeSql = /^UPDATE "dashboards" AS /;
+    const sourceOptions = {
+      id,
+      query: "?configVersion=3&view=source&cardId=source-card",
+      body: { expectedRevision: 1, source },
+    };
+
+    await expect(
+      call({ ...env, DB: db }, "admin", "PATCH", sourceOptions),
+    ).resolves.toMatchObject({
+      status: 404,
+      json: { error: { code: "dashboard_not_found" } },
+    });
+    expect(trace.preparedSql.filter((sql) => writeSql.test(sql))).toEqual([]);
+    expect(row.get(id)).toEqual(before);
+
+    // Real handlers and SQLite writes: suspend only execution of each already
+    // bound UPDATE so both ordinary edits reach the database CAS on revision 1.
+    function deferredWrite() {
+      let signalReady!: () => void;
+      let resume!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        signalReady = resolve;
+      });
+      const resumeWrite = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      const changes: number[] = [];
+      const databaseAccess = createSqliteD1Database(database, trace);
+      const prepare = databaseAccess.prepare.bind(databaseAccess);
+      databaseAccess.prepare = (sql) => {
+        const statement = prepare(sql);
+        if (!writeSql.test(sql)) return statement;
+        const execute = statement.run;
+        statement.run = async <T>() => {
+          signalReady();
+          await resumeWrite;
+          const result = await execute<T>();
+          changes.push(Number(result.meta.changes));
+          return result;
+        };
+        return statement;
+      };
+      return { env: { ...env, DB: databaseAccess }, ready, resume, changes };
+    }
+
+    const firstTab = deferredWrite();
+    const secondTab = deferredWrite();
+    const first = call(firstTab.env, "member", "PATCH", sourceOptions);
+    const second = call(secondTab.env, "member", "PATCH", {
+      id,
+      query: "?configVersion=3&view=add-visit-card",
+      body: {
+        expectedRevision: 1,
+        source,
+        metric: "views",
+        title: "Second tab card",
+      },
+    });
+    try {
+      expect(
+        await Promise.race([
+          Promise.all([firstTab.ready, secondTab.ready]).then(
+            () => "both at CAS",
+          ),
+          first.then(({ status, json }) => ({ early: "source", status, json })),
+          second.then(({ status, json }) => ({ early: "add", status, json })),
+        ]),
+      ).toBe("both at CAS");
+      expect(row.get(id)).toEqual(before);
+      expect(firstTab.changes).toEqual([]);
+      expect(secondTab.changes).toEqual([]);
+
+      firstTab.resume();
+      await expect(first).resolves.toEqual({
+        status: 200,
+        json: {
+          revision: 2,
+          requestId: expect.any(String),
+          timestamp: expect.any(String),
+        },
+      });
+      const winner = row.get(id);
+      expect(winner).toEqual({
+        ...before,
+        revision: 2,
+        updated_at: winner?.updated_at,
+        config_json: JSON.stringify({
+          ...initial,
+          cards: initial.cards.map((card) =>
+            card.id === "source-card"
+              ? {
+                  ...card,
+                  queries: card.queries.map((query) => ({ ...query, source })),
+                }
+              : card,
+          ),
+        }),
+      });
+
+      secondTab.resume();
+      await expect(second).resolves.toEqual({
+        status: 409,
+        json: {
+          ok: false,
+          error: {
+            code: "dashboard_revision_conflict",
+            message: "dashboard_revision_conflict",
+          },
+          requestId: expect.any(String),
+          timestamp: expect.any(String),
+        },
+      });
+      expect(firstTab.changes).toEqual([1]);
+      expect(secondTab.changes).toEqual([0]);
+      expect(
+        trace.preparedSql.filter((sql) => writeSql.test(sql)),
+      ).toHaveLength(2);
+      expect(
+        trace.preparedSql.filter((sql) => factStatement.test(sql)),
+      ).toEqual([]);
+      expect(row.get(id)).toEqual(winner);
+      expect(row.get(other)).toEqual(unrelated);
+    } finally {
+      firstTab.resume();
+      secondTab.resume();
+      await Promise.allSettled([first, second]);
+    }
+  });
+
   it("keeps the scoped Visits PATCH selector out of portable V1 and V2 updates", async () => {
     const { database, env } = fixture();
     const config = dashboardConfigSchema.parse(configFor("site-a1"));

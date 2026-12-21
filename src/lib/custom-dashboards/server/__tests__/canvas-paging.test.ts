@@ -9,7 +9,11 @@ import {
   type CanvasCardReadOptions,
   readCanvasCardData,
 } from "@/lib/custom-dashboards/server/card-data";
-import { createQueryTime } from "@/lib/edge/analytics/contract";
+import {
+  type AnalyticsResult,
+  createQueryTime,
+} from "@/lib/edge/analytics/contract";
+import type { ExploreResult } from "@/lib/edge/analytics/contract/operations/explore";
 
 const end = Date.parse("2026-12-16T16:00:00Z");
 const from = end - 86_400_000;
@@ -64,13 +68,24 @@ function config(): DashboardConfigV2 {
   });
 }
 
-function run(count: number, denyContinuation = false) {
+type Page = AnalyticsResult<ExploreResult>;
+type SuccessfulPage = Extract<Page, { ok: true }>;
+
+function run(
+  count: number,
+  options: {
+    denyContinuation?: boolean;
+    signal?: AbortSignal;
+    firstPage?: (page: SuccessfulPage) => SuccessfulPage;
+    continuation?: (page: SuccessfulPage, signal: AbortSignal) => Page;
+  } = {},
+) {
   const fixture = config();
   let authorized = 0;
   const cursors: (string | null | undefined)[] = [];
   const executeExplore: NonNullable<
     CanvasCardReadOptions["executeExplore"]
-  > = async (id, request) => {
+  > = async (id, request, _filters, signal) => {
     expect(id).toBe(siteId);
     expect(request.timeRange).toMatchObject(timeRange);
     expect(request.page?.limit).toBe(100);
@@ -79,7 +94,7 @@ function run(count: number, denyContinuation = false) {
     const start = cursor ? Number(cursor.slice("signed:".length)) : 0;
     const size = Math.min(100, count - start);
     const next = start + size;
-    return {
+    const page: SuccessfulPage = {
       ok: true,
       data: {
         source: "visit",
@@ -117,17 +132,19 @@ function run(count: number, denyContinuation = false) {
       },
       meta: { source: "raw", time, approximateVisitors: false },
     };
+    return cursor
+      ? (options.continuation?.(page, signal) ?? page)
+      : (options.firstPage?.(page) ?? page);
   };
-  return {
-    cursors,
-    authorized: () => authorized,
-    read: readCanvasCardData(fixture, fixture.cards[0]!, {
+  const read = () =>
+    readCanvasCardData(fixture, fixture.cards[0]!, {
       nowMs: end,
       timeRange,
+      signal: options.signal,
       authorize: async (intent) => {
         authorized++;
         if (
-          denyContinuation &&
+          options.denyContinuation &&
           intent.kind === "explore" &&
           intent.input.page?.cursor
         )
@@ -138,8 +155,47 @@ function run(count: number, denyContinuation = false) {
       executeFixed: async () => {
         throw new Error("unexpected fixed execution");
       },
-    }),
+    });
+  return {
+    cursors,
+    authorized: () => authorized,
+    read: read(),
+    refresh: read,
   };
+}
+
+function expectPrefix(
+  result: Awaited<ReturnType<typeof readCanvasCardData>>,
+  continuationReason: string,
+  cursor: string | null,
+  queriesExecuted: number,
+) {
+  expect(result).toMatchObject({
+    status: "partial",
+    queriesExecuted,
+    referenceDatasets: [],
+    queries: [{ queryId: "report", status: "partial", continuationReason }],
+    datasets: [
+      {
+        metadata: {
+          completeness: "partial",
+          truncated: true,
+          cursor,
+          window: { fromMs: from, toMs: end, timeZone: "UTC" },
+        },
+      },
+    ],
+  });
+  const dataset = result.datasets[0];
+  expect(dataset?.rows).toHaveLength(100);
+  expect(dataset?.rows[0]?.values.path).toEqual({ kind: "value", value: "/0" });
+  expect(dataset?.rows.at(-1)?.values).toMatchObject({
+    path: { kind: "value", value: "/99" },
+    views: { kind: "value", value: 2 },
+  });
+  expect(dataset?.totals).toBeUndefined();
+  expect(dataset?.metadata.totalBasis).toBeUndefined();
+  expect(dataset?.metadata.additivePartitionFields).toBeUndefined();
 }
 
 describe("Canvas signed Explore continuation", () => {
@@ -185,7 +241,7 @@ describe("Canvas signed Explore continuation", () => {
   });
 
   it("never reuses a cached permission if the recertified continuation is denied", async () => {
-    const state = run(101, true);
+    const state = run(101, { denyContinuation: true });
     const result = await state.read;
     expect(state.authorized()).toBe(2);
     expect(state.cursors).toEqual([undefined]);
@@ -196,5 +252,133 @@ describe("Canvas signed Explore continuation", () => {
         { queryId: "report", status: "error", code: "capability-denied" },
       ],
     });
+  });
+
+  it("retains only a resumable prefix when the provider is temporarily unavailable and re-reads on refresh", async () => {
+    let attempts = 0;
+    const state = run(101, {
+      continuation(page) {
+        attempts++;
+        if (attempts === 1)
+          return {
+            ok: false,
+            error: { kind: "data-unavailable", retryable: true },
+          };
+        return page;
+      },
+    });
+    expectPrefix(await state.read, "data-unavailable", "signed:100", 2);
+    expect(state.cursors).toEqual([undefined, "signed:100"]);
+    expect(state.authorized()).toBe(2);
+    const refreshed = await state.refresh();
+    expect(state.cursors).toEqual([
+      undefined,
+      "signed:100",
+      undefined,
+      "signed:100",
+    ]);
+    expect(state.authorized()).toBe(4);
+    expect(refreshed).toMatchObject({
+      status: "ok",
+      queriesExecuted: 2,
+      datasets: [
+        {
+          totals: { views: { kind: "value", value: 202 } },
+          metadata: { completeness: "complete", cursor: null },
+        },
+      ],
+    });
+    expect(refreshed.datasets[0]?.rows).toHaveLength(101);
+  });
+
+  it.each(["columns", "window"] as const)(
+    "does not append continuation rows or make totals if the provider changes %s",
+    async (changed) => {
+      const state = run(101, {
+        continuation(page) {
+          return changed === "columns"
+            ? {
+                ...page,
+                data: {
+                  ...page.data,
+                  columns: page.data.columns.map((column) =>
+                    column.id === "path"
+                      ? { ...column, nullable: true }
+                      : column,
+                  ),
+                },
+              }
+            : {
+                ...page,
+                meta: {
+                  ...page.meta,
+                  time: createQueryTime(from + 1, end, "UTC", end),
+                },
+              };
+        },
+      });
+      expectPrefix(await state.read, "invalid-explore-result", "signed:100", 2);
+      expect(state.cursors).toEqual([undefined, "signed:100"]);
+      expect(state.authorized()).toBe(2);
+    },
+  );
+
+  it("keeps a prefix explicitly non-resumable when hasMore lacks a continuation cursor", async () => {
+    const state = run(101, {
+      firstPage: (page) => ({
+        ...page,
+        data: {
+          ...page.data,
+          pagination: { ...page.data.pagination, nextCursor: null },
+        },
+      }),
+    });
+    expectPrefix(await state.read, "invalid-cursor", null, 1);
+    expect(state.cursors).toEqual([undefined]);
+    expect(state.authorized()).toBe(1);
+  });
+
+  it.each([
+    { kind: "not-found", resource: "site" },
+    { kind: "request-cancelled" },
+  ] as const)(
+    "returns no prefix when the provider ends the continued read with $kind",
+    async (error) => {
+      const state = run(101, { continuation: () => ({ ok: false, error }) });
+      expect(await state.read).toMatchObject({
+        status: "unavailable",
+        queriesExecuted: 2,
+        datasets: [],
+        referenceDatasets: [],
+        queries: [{ queryId: "report", status: "error", code: error.kind }],
+      });
+      expect(state.cursors).toEqual([undefined, "signed:100"]);
+      expect(state.authorized()).toBe(2);
+    },
+  );
+
+  it("drops the prefix if a continuation is cancelled rather than returning a partial report", async () => {
+    const controller = new AbortController();
+    let providerSignal: AbortSignal | undefined;
+    const state = run(101, {
+      signal: controller.signal,
+      continuation(page, signal) {
+        providerSignal = signal;
+        controller.abort();
+        return page;
+      },
+    });
+    expect(await state.read).toMatchObject({
+      status: "unavailable",
+      queriesExecuted: 2,
+      datasets: [],
+      referenceDatasets: [],
+      queries: [
+        { queryId: "report", status: "error", code: "request-cancelled" },
+      ],
+    });
+    expect(providerSignal?.aborted).toBe(true);
+    expect(state.cursors).toEqual([undefined, "signed:100"]);
+    expect(state.authorized()).toBe(2);
   });
 });
