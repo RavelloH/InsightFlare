@@ -479,62 +479,45 @@ export function readPrivateCanvasMeteredVisitViewsProof(
   env: Env,
   input: MeteredCardProofInput,
 ) {
-  return readMeteredCardProof(request, env, input, "exact-views");
+  return readMeteredCardProof(request, env, input, true);
 }
 
-export function readPrivateCanvasMeteredEventCountProof(
+export function readPrivateCanvasMeteredScopedCard(
   request: Request,
   env: Env,
   input: MeteredCardProofInput,
 ) {
-  return readMeteredCardProof(request, env, input, "exact-event");
-}
-
-export function readPrivateCanvasMeteredScopedVisitProof(
-  request: Request,
-  env: Env,
-  input: MeteredCardProofInput,
-) {
-  return readMeteredCardProof(request, env, input, "scoped-visit");
+  return readMeteredCardProof(request, env, input);
 }
 
 async function readMeteredCardProof(
   request: Request,
   env: Env,
   input: MeteredCardProofInput,
-  kind: Exclude<MeteredCanvasProof["kind"], "paired-visit">,
+  exactViewsOnly = false,
 ) {
   const parsed = privateScopedDashboardConfigSchema.safeParse(input.config);
   if (!parsed.success || !input.dashboardTeamId) return null;
   const config = parsed.data;
   const card = config.cards.find(({ id }) => id === input.cardId);
   if (!card) return null;
-  const [query] = card.queries;
-  if (!query || query.source.type === "site") return null;
-  if (kind === "scoped-visit") {
-    if (
-      card.queries.some(
-        (leaf) =>
-          leaf.source.type === "site" ||
-          leaf.kind !== "explore" ||
-          leaf.definition.source !== "visit",
-      )
-    )
-      return null;
-    // The already-proven exact path can share its physical permit with a
-    // DAG leaf. Other queries keep every canonical filter/cursor decision.
-    if (
-      !input.factBrush &&
-      privateCanvasIndependentVisitMetric(card) === "views"
-    )
-      kind = "exact-views";
-  } else if (
-    input.factBrush ||
-    (kind === "exact-views"
-      ? privateCanvasIndependentVisitMetric(card) !== "views"
-      : card.queries.length !== 1 ||
-        query.kind !== "explore" ||
-        query.definition.source !== "event")
+  const scoped = card.queries.find(
+    (leaf) => leaf.kind === "explore" && leaf.source.type !== "site",
+  );
+  if (scoped?.kind !== "explore") return null;
+
+  // The stored schema admits a scoped Event only as a single direct count.
+  // Scoped Visits can share a card with site/fixed leaves; the latter keep
+  // their original executors, independent of query order.
+  const kind =
+    !input.factBrush && privateCanvasIndependentVisitMetric(card) === "views"
+      ? "exact-views"
+      : scoped.definition.source === "event"
+        ? "exact-event"
+        : "scoped-visit";
+  if (
+    (exactViewsOnly && kind !== "exact-views") ||
+    (kind === "exact-event" && input.factBrush)
   )
     return null;
   const state = getScopedViewsRequest(request, env, input);

@@ -38,7 +38,7 @@ import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filt
 import {
   readPrivateCanvasCardData,
   readPrivateCanvasFusedVisitMetricDemandProof,
-  readPrivateCanvasMeteredScopedVisitProof,
+  readPrivateCanvasMeteredScopedCard,
   readPrivateCanvasMeteredVisitViewsProof,
   readPrivateCanvasPairedDemandProof,
   readPrivateCanvasVisitAlignmentProof,
@@ -5805,7 +5805,7 @@ describe("dashboard resource API", () => {
       timeRange = rankRange,
       candidate = portfolio,
     ) =>
-      readPrivateCanvasMeteredScopedVisitProof(req, instrumented, {
+      readPrivateCanvasMeteredScopedCard(req, instrumented, {
         ...base,
         config: candidate,
         cardId: card,

@@ -23,7 +23,7 @@ import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canv
 import type { CanvasScopedExploreSource } from "@/lib/custom-dashboards/server/canvas-host";
 import {
   readPrivateCanvasCardData,
-  readPrivateCanvasMeteredEventCountProof,
+  readPrivateCanvasMeteredScopedCard,
   readPrivateCanvasMeteredVisitViewsProof,
   readPrivateCanvasPairedDemandProof,
 } from "@/lib/custom-dashboards/server/canvas-private";
@@ -402,7 +402,33 @@ describe("private targeted Event scalar (schema-backed SQLite)", () => {
           },
         })),
       };
+      const fixed = sourceCardConfig({ type: "site", siteId: "a" }).cards[0]!
+        .queries[0]!;
+      // A scoped Event is a standalone scalar card. This separate, legitimate
+      // Visit + fixed card exercises both leaf orders on the same dashboard.
+      const hybrid = {
+        ...ordinary,
+        id: "fixed-and-scoped",
+        queries: [fixed, ...ordinary.queries],
+        visualization: {
+          mode: "preset",
+          presetId: "metric-list",
+          presetVersion: 1,
+          bindings: {
+            values: [
+              { datasetId: fixed.id, fieldId: "value" },
+              { datasetId: ordinary.queries[0]!.id, fieldId: "views" },
+            ],
+          },
+        },
+      };
       const portfolioCards = [
+        hybrid,
+        {
+          ...hybrid,
+          id: "scoped-and-fixed",
+          queries: [...hybrid.queries].reverse(),
+        },
         eventCard(0, "custom-event"),
         eventCard(1, "system-event"),
         eventCard(2, "missing-event"),
@@ -437,7 +463,7 @@ describe("private targeted Event scalar (schema-backed SQLite)", () => {
         nowMs: now,
       };
       const stagedEvent = (req: Request, cardId: string, range = timeRange) =>
-        readPrivateCanvasMeteredEventCountProof(req, env, {
+        readPrivateCanvasMeteredScopedCard(req, env, {
           ...baseInput,
           cardId,
           timeRange: range,
@@ -479,6 +505,38 @@ describe("private targeted Event scalar (schema-backed SQLite)", () => {
         );
         expect(physical() - measured).toBe(8);
 
+        const siblings = request();
+        for (const id of [hybrid.id, "scoped-and-fixed"]) {
+          const card = portfolio.cards.find((entry) => entry.id === id)!;
+          const canonical = await readPrivateCanvasCardData(request(), env, {
+            ...baseInput,
+            card,
+            allowScopedExplore: true,
+          });
+          const result = await readPrivateCanvasMeteredScopedCard(
+            siblings,
+            env,
+            {
+              ...baseInput,
+              cardId: card.id,
+            },
+          );
+          expect(result).toEqual(canonical);
+          expect(result).toMatchObject({ status: "ok", queriesExecuted: 2 });
+          expect(result?.queries.map((q) => q.queryId)).toEqual(
+            card.queries.map((q) => q.id),
+          );
+          const totals = Object.fromEntries(
+            result!.datasets.map((data) => [data.id, data.totals]),
+          );
+          expect(totals[fixed.id]).toMatchObject({
+            value: { kind: "value", value: 2 },
+          });
+          expect(totals[ordinary.queries[0]!.id]).toMatchObject({
+            views: { kind: "value", value: 3 },
+          });
+        }
+        expect(await stagedEvent(siblings, "custom-event")).toEqual(baseline);
         const mixed = request();
         measured = physical();
         for (let i = 0; i < 11; i++) {
@@ -525,7 +583,7 @@ describe("private targeted Event scalar (schema-backed SQLite)", () => {
           });
         }
         expect(
-          await readPrivateCanvasMeteredEventCountProof(mixed, env, {
+          await readPrivateCanvasMeteredScopedCard(mixed, env, {
             ...baseInput,
             config: {
               ...portfolio,
@@ -541,6 +599,37 @@ describe("private targeted Event scalar (schema-backed SQLite)", () => {
           datasets: [],
         });
         expect(physical() - measured).toBe(24);
+        // The first warm-up already populated this exact window, so reuse
+        // needs no new scoped fact allowance even after it is exhausted.
+        expect(
+          await readPrivateCanvasMeteredScopedCard(mixed, env, {
+            ...baseInput,
+            cardId: hybrid.id,
+          }),
+        ).toMatchObject({ status: "ok" });
+        // A cold window cannot hide an independently authorized site-fixed
+        // sibling, or synthesize a scoped zero when the quota is spent.
+        expect(
+          await readPrivateCanvasMeteredScopedCard(mixed, env, {
+            ...baseInput,
+            cardId: hybrid.id,
+            timeRange: {
+              ...timeRange,
+              from: new Date(now - 60_345).toISOString(),
+            },
+          }),
+        ).toMatchObject({
+          status: "partial",
+          queries: [
+            { queryId: fixed.id, status: "ok" },
+            {
+              queryId: ordinary.queries[0]!.id,
+              status: "error",
+              code: "query-cost-exceeded",
+            },
+          ],
+          datasets: [expect.objectContaining({ id: fixed.id })],
+        });
       } finally {
         storeFixture.run(String(afterConvert[0]!.config_json), custom);
       }
