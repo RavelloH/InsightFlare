@@ -76,6 +76,7 @@ import {
 } from "@/lib/custom-dashboards/contract/visualizations";
 import {
   canvasSchemaResolvers,
+  compileScopedVisitAlignmentGraph,
   inferCanvasCardSchema,
 } from "@/lib/custom-dashboards/query/canvas-card-schema";
 import { parseCanvasFactBrushSelection } from "@/lib/custom-dashboards/query/canvas-fact-brush";
@@ -1767,31 +1768,41 @@ async function readPrivateScopedDashboard(
     parseCanvasCardSelection(params),
   );
   if (!input) return fail(request, 400, "invalid_dashboard");
-  if (view === "data-batch") {
-    const cardIds = parseCanvasCardBatchIds(params, "3");
-    if (!cardIds) return fail(request, 400, "invalid_dashboard");
+  const cardId =
+    view === "data-batch" ? null : privateScopedCanvasCardId(params);
+  const cardIds =
+    view === "data-batch"
+      ? parseCanvasCardBatchIds(params, "3")
+      : cardId
+        ? [cardId]
+        : null;
+  if (!cardIds) return fail(request, 400, "invalid_dashboard");
+  // Only this owner's selected, stored graph activates joint accounting.
+  // Preserve the existing card executor and the whole response contract.
+  const shareScopedBudget = saved.config.cards.some(
+    (card) =>
+      cardIds.includes(card.id) &&
+      card.queries.length === 2 &&
+      card.transforms.some((node) => node.kind === "align") &&
+      compileScopedVisitAlignmentGraph(card).ok,
+  );
+  const selected = { ...input, allowScopedExplore: true, shareScopedBudget };
+  if (view === "data-batch")
     return readPrivateCanvasBatch(
       request,
       env,
       saved.config,
       cardIds,
-      { ...input, allowScopedExplore: true },
+      selected,
       "private-scoped",
     );
-  }
 
-  const cardId = privateScopedCanvasCardId(params);
-  if (!cardId) return fail(request, 400, "invalid_dashboard");
   const card = saved.config.cards.find((entry) => entry.id === cardId);
   if (!card) return fail(request, 404, "dashboard_not_found");
   return readSinglePrivateCanvasCard(
     request,
     env,
-    {
-      ...input,
-      card,
-      allowScopedExplore: true,
-    },
+    { ...selected, card },
     privateCanvasNoStore,
   );
 }

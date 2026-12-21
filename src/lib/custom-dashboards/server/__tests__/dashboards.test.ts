@@ -3636,6 +3636,216 @@ describe("dashboard resource API", () => {
         json: await response.json(),
       };
     }
+    const getSavedCards = async (
+      ids: string[],
+      selection: Record<string, string> = {},
+      actor = "member",
+    ) => {
+      const params = new URLSearchParams({
+        configVersion: "3",
+        view: ids.length === 1 ? "data" : "data-batch",
+        timeRange: JSON.stringify(timeRange),
+        ...selection,
+      });
+      for (const id of ids) params.append("cardId", id);
+      trace.preparedSql.length = 0;
+      const clock = vi.spyOn(Date, "now").mockReturnValue(to + 1);
+      const response = await handleDashboards(
+        new Request(path + "?" + params),
+        actual,
+        { session: session(actor), dashboardId },
+      ).finally(() => clock.mockRestore());
+      const json = (await response.json()) as {
+        data?: Awaited<ReturnType<typeof readPrivateCanvasCardData>>;
+        cards?: {
+          cardId: string;
+          data?: Awaited<ReturnType<typeof readPrivateCanvasCardData>>;
+        }[];
+      };
+      return {
+        status: response.status,
+        json,
+        facts: facts().length,
+        writes: trace.preparedSql.filter((s) =>
+          /^\s*(?:UPDATE|INSERT|DELETE)\b/i.test(s),
+        ),
+        cache: response.headers.get("cache-control"),
+      };
+    };
+    const deltaValue = (
+      read: Awaited<ReturnType<typeof readPrivateCanvasCardData>> | undefined,
+    ) =>
+      read?.datasets.find((d) => d.id === "difference")?.rows[0]?.values[
+        "views-difference"
+      ];
+    const originalDual = await readPrivateCanvasCardData(
+      new Request(path),
+      actual,
+      {
+        ...normalInput,
+        card: mixed.cards.find((c) => c.id === "difference-card")!,
+        allowScopedExplore: true,
+      },
+    );
+    const storedSingle = await getSavedCards(["difference-card"]);
+    expect(storedSingle.json.data).toEqual(originalDual);
+    expect(storedSingle).toMatchObject({
+      status: 200,
+      cache: "no-store",
+      facts: 4,
+      writes: [],
+    });
+    expect(deltaValue(storedSingle.json.data)).toEqual(datasetValue(4));
+    for (const selection of [
+      {},
+      { reference: JSON.stringify({ mode: "previous" }) },
+      {
+        filterDsl: `time(PAGE) gte "${timeRange.from}" AND time(PAGE) lt "${new Date(from + 600_000).toISOString()}"`,
+      },
+    ] as Record<string, string>[]) {
+      const served = await getSavedCards(
+        ["difference-card", ordinaryCard.id],
+        selection,
+      );
+      expect(served).toMatchObject({
+        status: 200,
+        cache: "no-store",
+        facts: 4,
+        writes: [],
+      });
+      expect(served.json.cards?.map((c) => c.cardId)).toEqual([
+        "difference-card",
+        ordinaryCard.id,
+      ]);
+      expect(served.json.cards?.[0]?.data).toEqual(originalDual);
+      expect(served.json.cards?.[1]?.data).toEqual(baseline);
+    }
+    expect(
+      await getSavedCards(["difference-card"], {}, "outsider"),
+    ).toMatchObject({ status: 404, facts: 0, writes: [] });
+    expect(record.get(dashboardId)).toEqual(original);
+
+    // Exercise the real saved route on more disjoint fact requests than its
+    // one shared permit can admit. The fixture insert is not a product save.
+    const chosenSets: string[][] = [];
+    for (let mask = 1; mask < 1 << allowed.length; mask++) {
+      const set = allowed.filter((_, i) => mask & (1 << i));
+      if (
+        set.length >= 2 &&
+        set.length < allowed.length &&
+        set.some((s) => ["site-a1", "site-a2", "site-a3"].includes(s))
+      )
+        chosenSets.push(set);
+    }
+    const graph = mixed.cards.find((c) => c.id === "difference-card")!;
+    const varied = Array.from({ length: 8 }, (_, i) => ({
+      ...graph,
+      id: "variant-" + i,
+      queries: graph.queries.map((q, j) => ({
+        ...q,
+        source: { type: "sites", siteIds: chosenSets[i * 2 + j] },
+      })),
+    }));
+    const fixed = {
+      id: "legacy-site-views",
+      queries: [
+        {
+          id: "q",
+          kind: "fixed",
+          source: { type: "site", siteId: "site-a1" },
+          context: { filterMode: "inherit" },
+          definitionId: "traffic.views",
+          shape: "scalar",
+        },
+      ],
+      transforms: [],
+      visualization: {
+        mode: "preset",
+        presetId: "metric",
+        presetVersion: 1,
+        bindings: { value: [{ datasetId: "q", fieldId: "value" }] },
+      },
+    };
+    const event = {
+      id: "target-event",
+      queries: [
+        {
+          id: "q",
+          kind: "explore",
+          source: team,
+          context: { filterMode: "inherit", comparison: "never" },
+          definition: {
+            source: "event",
+            grain: "event",
+            eventTargets: ["custom:unobserved"],
+            measures: [{ id: "events", operation: "count", entity: "event" }],
+          },
+        },
+      ],
+      transforms: [],
+      visualization: {
+        mode: "preset",
+        presetId: "metric",
+        presetVersion: 1,
+        bindings: { value: [{ datasetId: "q", fieldId: "events" }] },
+      },
+    };
+    const many = [fixed, event, ...varied];
+    const storedPortfolio = privateScopedDashboardConfigSchema.parse({
+      ...mixed,
+      layout: {
+        ...mixed.layout,
+        items: many.map((c) => ({ cardId: c.id, size: "fat" })),
+      },
+      cards: many,
+    });
+    try {
+      saveFixture.run(JSON.stringify(storedPortfolio), dashboardId);
+      const storedBeforeRead = record.get(dashboardId);
+      const ordinaryRows = await getSavedCards([fixed.id, event.id]);
+      expect(ordinaryRows.json.cards?.map((c) => c.data?.status)).toEqual([
+        "ok",
+        "ok",
+      ]);
+      const ordinaryCount = ordinaryRows.facts;
+      const together = await getSavedCards([fixed.id, event.id, varied[0]!.id]);
+      expect(together.json.cards?.slice(0, 2)).toEqual(ordinaryRows.json.cards);
+      expect(
+        together.json.cards?.[0]?.data?.datasets[0]?.totals?.value,
+      ).toEqual(datasetValue(2));
+      expect(
+        together.json.cards?.[1]?.data?.datasets[0]?.totals?.events,
+      ).toEqual(datasetValue(0));
+      expect(together).toMatchObject({
+        status: 200,
+        writes: [],
+        facts: ordinaryCount + 4,
+      });
+      const fixedAlone = await getSavedCards([fixed.id]);
+      const ids = [...varied.map((c) => c.id), fixed.id];
+      const limit = await getSavedCards(ids);
+      expect(limit).toMatchObject({
+        status: 200,
+        writes: [],
+        facts: fixedAlone.facts + 24,
+      });
+      expect(limit.json.cards?.map((c) => c.cardId)).toEqual(ids);
+      expect(
+        limit.json.cards?.at(-1)?.data?.datasets[0]?.totals?.value,
+      ).toEqual(datasetValue(2));
+      const failed = limit.json.cards?.filter((c) =>
+        c.data?.queries.some(
+          (q) => q.status === "error" && q.code === "query-cost-exceeded",
+        ),
+      );
+      expect(failed?.length).toBeGreaterThan(0);
+      for (const entry of failed ?? [])
+        expect(deltaValue(entry.data)).toBeUndefined();
+      expect(record.get(dashboardId)).toEqual(storedBeforeRead);
+    } finally {
+      saveFixture.run(JSON.stringify(mixed), dashboardId);
+    }
+    expect(record.get(dashboardId)).toEqual(original);
     const draftIn = (config: typeof saved) =>
       config.cards.find(({ id }) => id === chart.id)!;
     const body = {

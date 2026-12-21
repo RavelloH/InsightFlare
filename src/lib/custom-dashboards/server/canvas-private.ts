@@ -246,6 +246,8 @@ type PrivateCanvasCardHostInput = {
   readonly card: PrivateCanvasPreviewCard;
   /** Only an authenticated route with validated private sources may opt in. */
   readonly allowScopedExplore?: boolean;
+  /** Set only by the authorized saved V3 read after graph admission. */
+  readonly shareScopedBudget?: boolean;
   /** Private owner preview host only; never derived from a draft field. */
   readonly ownerDraftNativeReads?: boolean;
   readonly timeRange?: unknown;
@@ -272,11 +274,32 @@ export function readPrivateCanvasCardData(
   env: Env,
   input: PrivateCanvasCardHostInput,
 ) {
+  const scoped = input.shareScopedBudget && scopedExploreFamily(input.card);
+  const state = scoped ? getScopedViewsRequest(request, env, input) : null;
+  if (scoped && !state) throw new Error("inconsistent_scoped_read_context");
   return readCanvasCardData(
     input.config,
     input.card,
-    privateCanvasCardHost(request, env, input),
+    scoped && state
+      ? privateCanvasCardHost(
+          request,
+          env,
+          {
+            ...input,
+            scheduler: state.scheduler,
+            nowMs: state.execution.capturedAtMs,
+          },
+          { kind: scoped === "event" ? "exact-event" : "scoped-visit", state },
+        )
+      : privateCanvasCardHost(request, env, input),
   );
+}
+
+function scopedExploreFamily(card: PrivateCanvasPreviewCard) {
+  const leaf = card.queries.find(
+    (q) => q.kind === "explore" && q.source.type !== "site",
+  );
+  return leaf?.kind === "explore" ? leaf.definition.source : undefined;
 }
 
 /** Internal proof entry only, with the same authenticated private host
@@ -473,7 +496,7 @@ type MeteredCardProofInput = Omit<
 };
 
 /** Internal proof of the ordinary saved-card reader on the shared raw
- * meter. No production transport can select these executors. */
+ * meter. No request field selects these execution modes. */
 export function readPrivateCanvasMeteredVisitViewsProof(
   request: Request,
   env: Env,
@@ -501,10 +524,8 @@ async function readMeteredCardProof(
   const config = parsed.data;
   const card = config.cards.find(({ id }) => id === input.cardId);
   if (!card) return null;
-  const scoped = card.queries.find(
-    (leaf) => leaf.kind === "explore" && leaf.source.type !== "site",
-  );
-  if (scoped?.kind !== "explore") return null;
+  const scoped = scopedExploreFamily(card);
+  if (!scoped) return null;
 
   // The stored schema admits a scoped Event only as a single direct count.
   // Scoped Visits can share a card with site/fixed leaves; the latter keep
@@ -512,7 +533,7 @@ async function readMeteredCardProof(
   const kind =
     !input.factBrush && privateCanvasIndependentVisitMetric(card) === "views"
       ? "exact-views"
-      : scoped.definition.source === "event"
+      : scoped === "event"
         ? "exact-event"
         : "scoped-visit";
   if (

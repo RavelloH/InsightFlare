@@ -149,20 +149,35 @@ export function compileScopedVisitAlignment(
 ):
   | { ok: true; plan: ScopedVisitAlignmentPlan }
   | { ok: false; issue: CanvasTransformIssue } {
+  if (
+    !Number.isSafeInteger(window.fromMs) ||
+    !Number.isSafeInteger(window.toMs) ||
+    new Date(window.fromMs).getTime() !== window.fromMs ||
+    new Date(window.toMs).getTime() !== window.toMs ||
+    window.fromMs >= window.toMs ||
+    !isReportingTimeZone(window.timeZone)
+  )
+    return {
+      ok: false,
+      issue: {
+        code: "unsupported_shape",
+        path: ["timeRange"],
+        message: "Expected one valid report window",
+      },
+    };
+  const shape = compileScopedVisitAlignmentGraph(candidate);
+  return shape.ok
+    ? { ok: true, plan: { ...shape.plan, window: { ...window } } }
+    : shape;
+}
+
+/** Structural admission only: no time resolution, authorization or fact reads. */
+export function compileScopedVisitAlignmentGraph(
+  candidate: PrivateCanvasPreviewCard,
+):
+  | { ok: true; plan: Omit<ScopedVisitAlignmentPlan, "window"> }
+  | { ok: false; issue: CanvasTransformIssue } {
   try {
-    if (
-      !Number.isSafeInteger(window.fromMs) ||
-      !Number.isSafeInteger(window.toMs) ||
-      new Date(window.fromMs).getTime() !== window.fromMs ||
-      new Date(window.toMs).getTime() !== window.toMs ||
-      window.fromMs >= window.toMs ||
-      !isReportingTimeZone(window.timeZone)
-    )
-      failCanvasTransform(
-        "unsupported_shape",
-        ["timeRange"],
-        "Expected one valid report window",
-      );
     const parsed = privateCanvasPreviewCardSchema.safeParse(candidate);
     if (!parsed.success)
       failCanvasTransform(
@@ -380,7 +395,7 @@ export function compileScopedVisitAlignment(
       columns.set(formula.id, [...output, field]);
       return {
         ok: true,
-        plan: { card, window: { ...window }, columns, roots: [root] },
+        plan: { card, columns, roots: [root] },
       };
     }
     const roots = visual.mode === "preset" ? visual.bindings.values : undefined;
@@ -413,7 +428,7 @@ export function compileScopedVisitAlignment(
     }
     return {
       ok: true,
-      plan: { card, window: { ...window }, columns, roots: [first, second] },
+      plan: { card, columns, roots: [first, second] },
     };
   } catch (error) {
     if (error instanceof CanvasTransformFailure)
