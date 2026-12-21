@@ -7,12 +7,22 @@ import {
   AnalyticsProviderRegistry,
   typedQueryProviderFor,
 } from "@/lib/edge/analytics/application/provider-registry";
+import type { QueryExecutionContext } from "@/lib/edge/analytics/application/service";
 import { createAnalyticsQueryRuntime } from "@/lib/edge/analytics/composition/query-runtime";
 import {
+  type AnalyticsResult,
   EMPTY_FILTER_DOCUMENT,
   type QueryTime,
 } from "@/lib/edge/analytics/contract";
-import type { ExploreQuery } from "@/lib/edge/analytics/contract/operations/explore";
+import type { EventExploreQuery } from "@/lib/edge/analytics/contract/operations/events";
+import type {
+  ExploreQuery,
+  ExploreResult,
+} from "@/lib/edge/analytics/contract/operations/explore";
+import {
+  matchesPrivateScopedExploreSubject,
+  type SemanticSubjectDomain,
+} from "@/lib/edge/analytics/engine/semantic/subject";
 import { queryAuthorizedEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
 import { d1FilterSqlHistoryMiddleware } from "@/lib/edge/analytics/providers/d1/internal/filter-sql-history";
 import { queryAuthorizedVisitExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
@@ -33,6 +43,13 @@ function timeWindow(time: QueryTime) {
   };
 }
 export function createD1TeamProviderRegistry(options: D1TeamRuntimeBindings) {
+  return buildD1TeamProviderRegistry(options);
+}
+
+function buildD1TeamProviderRegistry(
+  options: D1TeamRuntimeBindings,
+  privateEventProjection?: "site-ranking",
+) {
   const registry = new AnalyticsProviderRegistry()
     .register(
       "overview",
@@ -118,6 +135,7 @@ export function createD1TeamProviderRegistry(options: D1TeamRuntimeBindings) {
           options.env,
           request,
           bounded,
+          privateEventProjection,
         );
         guardEventExploreExecution(bounded);
         return { ...result, value: { ...result.value, source: "event" } };
@@ -171,4 +189,59 @@ export function createD1TeamProviderRegistry(options: D1TeamRuntimeBindings) {
 
 export function createD1TeamQueryRuntime(options: D1TeamRuntimeBindings) {
   return createAnalyticsQueryRuntime(createD1TeamProviderRegistry(options));
+}
+
+type PrivateEventSiteRankingQuery = Pick<
+  EventExploreQuery,
+  "context" | "time" | "eventTargets" | "page"
+> & {
+  readonly snapshot: SemanticSubjectDomain;
+  readonly authorizationFingerprint: string;
+};
+
+/** Staged private-only adapter. A trusted host must supply current authority;
+ * no route, saved Canvas definition, or generic Explore selector calls this. */
+export function createD1PrivateEventSiteRankingAdapter(
+  options: D1TeamRuntimeBindings,
+) {
+  const runtime = createAnalyticsQueryRuntime(
+    buildD1TeamProviderRegistry(options, "site-ranking"),
+  );
+  return async (
+    input: PrivateEventSiteRankingQuery,
+    {
+      signal,
+      deadlineMs,
+      now,
+    }: Pick<QueryExecutionContext, "signal" | "deadlineMs" | "now"> = {},
+  ): Promise<AnalyticsResult<ExploreResult>> => {
+    if (
+      !input.authorizationFingerprint ||
+      !matchesPrivateScopedExploreSubject(input.context, input.snapshot) ||
+      !input.context.policy.allowedOperations.has("explore")
+    )
+      return {
+        ok: false,
+        error: { kind: "capability-denied", capability: "explore" },
+      };
+    // Build the one supported shape explicitly. No DTO, arbitrary filters,
+    // selector dimensions, compute graph, or reference period can enter here.
+    return runtime.execute(
+      "explore",
+      {
+        source: "event",
+        grain: "event",
+        scopePreference: "event",
+        measures: [{ id: "events", operation: "count", entity: "event" }],
+        dimensions: [],
+        sort: { id: "events", direction: "desc" },
+        context: input.context,
+        time: input.time,
+        authorizationFingerprint: input.authorizationFingerprint,
+        eventTargets: input.eventTargets,
+        page: input.page,
+      },
+      { signal, deadlineMs, now },
+    );
+  };
 }

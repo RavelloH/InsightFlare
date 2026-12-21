@@ -32,7 +32,7 @@ import {
   validExploreFactBrush,
 } from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
 import {
-  isCanonicalSemanticSubjectDomain,
+  matchesPrivateScopedExploreSubject as matchesPrivateVisitExploreSubject,
   type SemanticSubjectDomain,
 } from "@/lib/edge/analytics/engine/semantic/subject";
 import type { AnalyticsPrincipal } from "@/lib/edge/auth/principal";
@@ -120,26 +120,7 @@ export function executeAuthorizedExplore(
   return executeExplore(options);
 }
 
-/** The scope is produced by the authenticated private host, not by the DTO.
- * An empty resolved team is legitimate; an unresolved or mismatched one is not. */
-export function matchesPrivateVisitExploreSubject(
-  context: QueryContext,
-  snapshot: SemanticSubjectDomain,
-): boolean {
-  const { subject, policy } = context;
-  return (
-    policy.audience === "private-dashboard" &&
-    subject.kind === "team" &&
-    (snapshot.origin === "sites" || snapshot.origin === "team") &&
-    Boolean(snapshot.teamId) &&
-    snapshot.teamId === subject.teamId &&
-    isCanonicalSemanticSubjectDomain(snapshot) &&
-    snapshot.siteIds.length === subject.authorizedSiteIds.length &&
-    snapshot.siteIds.every(
-      (id, index) => id === subject.authorizedSiteIds[index],
-    )
-  );
-}
+export { matchesPrivateVisitExploreSubject };
 
 /** Private Canvas may dispatch a bounded Visit query over the exact verified
  * membership. This is a separate entry point; the transport adapter above

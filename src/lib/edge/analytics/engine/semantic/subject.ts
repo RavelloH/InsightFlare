@@ -1,4 +1,5 @@
 import type {
+  QueryContext,
   QueryPolicy,
   QuerySubject,
   SiteId,
@@ -71,6 +72,27 @@ export function isCanonicalSemanticSubjectDomain(
   return (
     canonical.length === subject.siteIds.length &&
     canonical.every((siteId, index) => siteId === subject.siteIds[index])
+  );
+}
+
+/** A resolved private Explore subject must agree exactly with the authority.
+ * An empty resolved team is legitimate; a mismatched or unresolved one is not. */
+export function matchesPrivateScopedExploreSubject(
+  context: QueryContext,
+  snapshot: SemanticSubjectDomain,
+): boolean {
+  const { subject, policy } = context;
+  return (
+    policy.audience === "private-dashboard" &&
+    subject.kind === "team" &&
+    (snapshot.origin === "sites" || snapshot.origin === "team") &&
+    Boolean(snapshot.teamId) &&
+    snapshot.teamId === subject.teamId &&
+    isCanonicalSemanticSubjectDomain(snapshot) &&
+    snapshot.siteIds.length === subject.authorizedSiteIds.length &&
+    snapshot.siteIds.every(
+      (id, index) => id === subject.authorizedSiteIds[index],
+    )
   );
 }
 

@@ -9,11 +9,16 @@ import {
   type SqliteD1Trace,
 } from "@/lib/db/__tests__/sqlite-d1";
 import { createD1SiteQueryRuntime } from "@/lib/edge/analytics/composition/d1/create-site-runtime";
-import { createD1TeamQueryRuntime } from "@/lib/edge/analytics/composition/d1/create-team-runtime";
+import {
+  createD1PrivateEventSiteRankingAdapter,
+  createD1TeamQueryRuntime,
+} from "@/lib/edge/analytics/composition/d1/create-team-runtime";
 import {
   createQueryTime,
   prepareScopedQuery,
+  type SiteId,
   siteQueryContext,
+  type TeamId,
   teamQueryContext,
 } from "@/lib/edge/analytics/contract";
 import {
@@ -24,6 +29,7 @@ import type {
   ExploreRow,
   VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
+import { createSemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic/subject";
 import { VISIT_SOURCE_COLUMNS } from "@/lib/edge/analytics/providers/d1/internal/core-sources";
 import { queryAuthorizedEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
 import {
@@ -1114,6 +1120,113 @@ describe("authorized cross-site Event Explore (migrated SQLite)", () => {
       data: { source: "event", rows: [] },
     });
     expect(f.trace.preparedSql).toHaveLength(0);
+  });
+
+  it("runs the staged private Event site ranking through the canonical application pipeline", async () => {
+    const rank = createD1PrivateEventSiteRankingAdapter({ env: f.env });
+    const snapshot = createSemanticSubjectDomain({
+      origin: "sites",
+      siteIds: selected(f.ids, 50) as SiteId[],
+      teamId: "team" as TeamId,
+    });
+    const input = {
+      snapshot,
+      context: teamQueryContext("team", "private-dashboard", snapshot.siteIds),
+      time: createQueryTime(from, twoDays.endExclusiveMs, "UTC", twoDays.nowMs),
+      authorizationFingerprint: "private-event-site-rank-fixture",
+      eventTargets: ["context"],
+      page: { limit: 1 },
+    };
+    f.trace.preparedSql.length = 0;
+    f.trace.bindings.length = 0;
+    const first = await rank(input);
+    expect(first).toMatchObject({
+      ok: true,
+      data: {
+        source: "event",
+        columns: [
+          { id: "site", role: "dimension", nullable: false },
+          { id: "events", role: "measure" },
+        ],
+        rows: [
+          {
+            key: '[{"kind":"value","value":"site-99"}]',
+            dimensions: { site: { kind: "value", value: "site-99" } },
+            measures: { events: 2 },
+          },
+        ],
+        pagination: { returned: 1, hasMore: true },
+      },
+      meta: {
+        source: "raw",
+        approximateVisitors: false,
+        filterScope: { requested: "event", resolved: "event" },
+      },
+    });
+    expect(f.trace.preparedSql).toHaveLength(4);
+    expect(
+      Math.max(...f.trace.bindings.map((args) => args.length)),
+    ).toBeLessThanOrEqual(100);
+    if (!first.ok) throw new Error("private Event ranking did not execute");
+    expect(first.data).not.toHaveProperty("comparison");
+    const second = await rank({
+      ...input,
+      page: { ...input.page, cursor: first.data.pagination.nextCursor },
+    });
+    expect(second).toMatchObject({
+      ok: true,
+      data: {
+        rows: [
+          {
+            key: '[{"kind":"value","value":"site-1"}]',
+            dimensions: { site: { kind: "value", value: "site-1" } },
+            measures: { events: 1 },
+          },
+        ],
+        pagination: { returned: 1, hasMore: false },
+      },
+    });
+    f.trace.preparedSql.length = 0;
+    for (const invalid of [
+      { ...input, authorizationFingerprint: "" },
+      {
+        ...input,
+        snapshot: { ...snapshot, teamId: "another-team" as TeamId },
+      },
+      {
+        ...input,
+        context: teamQueryContext("team", "api-v1", snapshot.siteIds),
+      },
+      {
+        ...input,
+        context: teamQueryContext("team", "private-dashboard", ["site-1"]),
+      },
+    ]) {
+      expect(await rank(invalid)).toEqual({
+        ok: false,
+        error: { kind: "capability-denied", capability: "explore" },
+      });
+    }
+    expect(await rank(input, { signal: AbortSignal.abort() })).toEqual({
+      ok: false,
+      error: { kind: "request-cancelled" },
+    });
+    expect(f.trace.preparedSql).toHaveLength(0);
+    const ordinary = createD1TeamQueryRuntime({ env: f.env });
+    const scalar = await ordinary.execute(
+      "explore",
+      teamEvent(snapshot.siteIds, {
+        eventTargets: input.eventTargets,
+        dimensions: [],
+      }),
+    );
+    expect(scalar).toMatchObject({
+      ok: true,
+      data: {
+        columns: [{ id: "n", role: "measure" }],
+        rows: [{ dimensions: {}, measures: { n: 3 } }],
+      },
+    });
   });
 
   it("ranks after merge and follows the actual D1 bind boundary without one read per site", async () => {
