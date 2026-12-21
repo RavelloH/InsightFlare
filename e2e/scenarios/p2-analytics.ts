@@ -340,14 +340,22 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     browser,
     page,
   }) => {
-    await privateCanvasScenario({ baseURL, browser, page }, false);
+    await privateCanvasScenario({ baseURL, browser, page }, "existing");
   });
   test("DAG A1 explicit source conversion: single-site owner, persisted selection and revocation", async ({
     baseURL,
     browser,
     page,
   }) => {
-    await privateCanvasScenario({ baseURL, browser, page }, true);
+    await privateCanvasScenario({ baseURL, browser, page }, "views");
+  });
+
+  test("DAG A1k scoped visitors: explicit owner conversion and visible site-local count", async ({
+    baseURL,
+    browser,
+    page,
+  }) => {
+    await privateCanvasScenario({ baseURL, browser, page }, "visitors");
   });
 
   async function privateCanvasScenario(
@@ -356,14 +364,24 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       browser,
       page,
     }: { baseURL: string | undefined; browser: Browser; page: Page },
-    convert: boolean,
+    scenario: "existing" | "views" | "visitors",
   ) {
     test.setTimeout(180_000);
-    const slug = convert ? "a1-convert" : "a1-canvas";
-    const dashboardId = convert
-      ? "34567890-1234-4234-8234-123456789abf"
-      : "34567890-1234-4234-8234-123456789abc";
-    const dashboardName = "A1 scoped visits";
+    const convert = scenario !== "existing";
+    const visitors = scenario === "visitors";
+    const slug = visitors
+      ? "a1-visitors"
+      : convert
+        ? "a1-convert"
+        : "a1-canvas";
+    const dashboardId = visitors
+      ? "34567890-1234-4234-8234-123456789ab9"
+      : convert
+        ? "34567890-1234-4234-8234-123456789abf"
+        : "34567890-1234-4234-8234-123456789abc";
+    const dashboardName = visitors ? "A1 identity metric" : "A1 scoped visits";
+    const cardTitle = visitors ? "Visitor summary" : "A1 real visit count";
+    const metricId = visitors ? "visitors" : "views";
     const cardId = "scoped-visit-count";
     const teamPath = "/en/app/" + slug + "-team";
     const dashboardPath = teamPath + "/dashboards/" + dashboardId;
@@ -428,7 +446,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       cards: [
         {
           id: cardId,
-          title: "A1 real visit count",
+          title: cardTitle,
           queries: [
             {
               kind: "explore",
@@ -440,7 +458,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
               definition: {
                 source: "visit",
                 measures: [
-                  { id: "views", operation: "metric", metric: "views" },
+                  { id: metricId, operation: "metric", metric: metricId },
                 ],
               },
             },
@@ -451,7 +469,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             presetId: "metric",
             presetVersion: 1,
             bindings: {
-              value: [{ datasetId: "visit-count", fieldId: "views" }],
+              value: [{ datasetId: "visit-count", fieldId: metricId }],
             },
           },
         },
@@ -459,7 +477,12 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     };
     const now = Date.now();
     const day = 86400000;
-    const visit = (siteId: string, id: string, daysAgo: number) => {
+    const visit = (
+      siteId: string,
+      id: string,
+      daysAgo: number,
+      visitorId = id,
+    ) => {
       const time = now - daysAgo * day;
       const identity = sqlText(id);
       return (
@@ -468,7 +491,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         [
           identity,
           identity,
-          identity,
+          sqlText(visitorId),
           "'/a1-fixture'",
           time,
           time,
@@ -485,8 +508,21 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         "INSERT OR IGNORE INTO site_identities(site_id) VALUES " +
           [a.id, b.id, c.id].map((id) => "(" + sqlText(id) + ")").join(",") +
           ";",
-        visit(a.id, "a1-current-a", 1),
-        visit(b.id, "a1-current-b", 2),
+        visit(
+          a.id,
+          "a1-current-a",
+          1,
+          visitors ? "same-local-visitor" : undefined,
+        ),
+        visit(
+          b.id,
+          "a1-current-b",
+          2,
+          visitors ? "same-local-visitor" : undefined,
+        ),
+        ...(visitors
+          ? [visit(a.id, "a1-repeated-on-a", 3, "same-local-visitor")]
+          : []),
         visit(b.id, "a1-reference-b", 10),
         visit(c.id, "a1-excluded-c", 1),
         "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(" +
@@ -605,6 +641,133 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
 
       const link = page.getByRole("link", { name: dashboardName, exact: true });
       const scopeHref = /[?&]configVersion=3(?:&|$)/;
+      if (visitors) {
+        await expect(link).not.toHaveAttribute("href", scopeHref);
+        await link.click();
+        await expect(page.locator("[data-canvas-scalar-display]")).toHaveText(
+          "1",
+        );
+        await expect(
+          page.getByRole("heading", { name: cardTitle, exact: true }),
+        ).toBeVisible();
+        const scopeLabel = "Sum of unique visitors per site";
+        await expect(
+          page.getByRole("heading", { name: new RegExp(scopeLabel) }),
+        ).toHaveCount(0);
+
+        await page
+          .getByRole("button", { name: "Switch to multi-site sources" })
+          .click();
+        const dialog = page.getByRole("dialog", {
+          name: "Switch to multi-site sources",
+        });
+        // A is already selected from the single-site dashboard. Add B, but
+        // leave C unselected. Both A and B observed the same ID string; it
+        // counts once per site (A's repeated visit must not add another).
+        const optionA = dialog.getByRole("checkbox", {
+          name: a.name,
+          exact: true,
+        });
+        const optionB = dialog.getByRole("checkbox", {
+          name: b.name,
+          exact: true,
+        });
+        const optionC = dialog.getByRole("checkbox", {
+          name: c.name,
+          exact: true,
+        });
+        await expect(optionA).toBeChecked();
+        await expect(optionB).not.toBeChecked();
+        await expect(optionC).not.toBeChecked();
+        await optionB.click();
+        await dialog
+          .getByRole("button", { name: "Review source", exact: true })
+          .click();
+        expect(
+          scopedRequests.filter(({ method }) => method === "PATCH"),
+        ).toHaveLength(0);
+        const saved = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            response.request().method() === "PATCH" &&
+            url.pathname === detailPath &&
+            url.searchParams.get("view") === "convert-source"
+          );
+        });
+        const firstBatch = waitForScoped("data-batch");
+        await dialog
+          .getByRole("button", { name: "Confirm conversion", exact: true })
+          .click();
+        const converted = await saved;
+        expect(converted.status()).toBe(200);
+        expect(converted.request().postDataJSON()).toMatchObject({
+          expectedRevision: 1,
+          source: { type: "sites", siteIds: [a.id, b.id].sort() },
+        });
+        expect(await converted.json()).toMatchObject({ revision: 2 });
+
+        const canvas = page.locator("[data-private-scoped-canvas]");
+        const heading = canvas.getByRole("heading", {
+          name: new RegExp("^" + scopeLabel + ".*" + cardTitle + "$"),
+        });
+        const scalar = canvas.locator("[data-canvas-scalar-display]");
+        const verifyVisitors = async (
+          response: Awaited<ReturnType<typeof waitForScoped>>,
+        ) => {
+          expect(response.status()).toBe(200);
+          const { cards } = await response.json();
+          expect(cards).toMatchObject([
+            {
+              cardId,
+              data: {
+                status: "ok",
+                datasets: [
+                  {
+                    columns: [
+                      {
+                        id: "visitors",
+                        semanticType: "site-local-distinct-visitor-count-sum",
+                        additivity: "non-additive",
+                      },
+                    ],
+                    metadata: {
+                      precision: "exact",
+                      totalBasis: "scalar",
+                      grain: "visit",
+                    },
+                    rows: [
+                      {
+                        key: [],
+                        values: { visitors: { kind: "value", value: 2 } },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ]);
+          expect(cards[0].data.datasets[0].metadata).not.toHaveProperty(
+            "additivePartitionFields",
+          );
+        };
+        await verifyVisitors(await firstBatch);
+        await expect(page).toHaveURL(
+          (url) =>
+            url.pathname === dashboardPath &&
+            url.searchParams.get("configVersion") === "3",
+        );
+        await expect(heading).toBeVisible();
+        await expect(scalar).toHaveText("2");
+        const reloadedBatch = waitForScoped("data-batch");
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await verifyVisitors(await reloadedBatch);
+        await expect(heading).toBeVisible();
+        await expect(scalar).toHaveText("2");
+        expect(
+          scopedRequests.filter(({ method }) => method === "PATCH"),
+        ).toEqual([{ method: "PATCH", view: "convert-source", version: "3" }]);
+        return;
+      }
       if (convert) {
         // A portable team dashboard can also be addressed from the personal
         // route, which does not mount the private scoped reader. It must not
