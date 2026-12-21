@@ -350,6 +350,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await privateCanvasScenario({ baseURL, browser, page }, "author-visits");
   });
 
+  test("DAG A6 private owner saves the per-site Visitors sum", async ({
+    baseURL,
+    browser,
+    page,
+  }) => {
+    await privateCanvasScenario({ baseURL, browser, page }, "author-visitors");
+  });
+
   test("DAG A6 private owner reconciles an unsaved Visits draft on focus", async ({
     baseURL,
     browser,
@@ -2251,13 +2259,16 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       | "paired"
       | "fixed-views"
       | "author-visits"
-      | "author-focus",
+      | "author-focus"
+      | "author-visitors",
   ) {
     test.setTimeout(180_000);
     const paired = scenario === "paired";
     const fixedViews = scenario === "fixed-views";
     const authorFocus = scenario === "author-focus";
-    const authorVisits = scenario === "author-visits" || authorFocus;
+    const authorVisitors = scenario === "author-visitors";
+    const authorVisits =
+      scenario === "author-visits" || authorFocus || authorVisitors;
     const convert =
       scenario !== "existing" && !paired && !fixedViews && !authorVisits;
     const visitors = scenario === "visitors";
@@ -2267,7 +2278,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const slug = authorVisits
       ? authorFocus
         ? "a6-author-focus"
-        : "a6-author-visits"
+        : authorVisitors
+          ? "a6-author-visitors"
+          : "a6-author-visits"
       : fixedViews
         ? "a1-fixed-views"
         : hourlyBars
@@ -2286,7 +2299,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const dashboardId = authorVisits
       ? authorFocus
         ? "34567890-1234-4234-8234-123456789ab1"
-        : "34567890-1234-4234-8234-123456789ab0"
+        : authorVisitors
+          ? "34567890-1234-4234-8234-123456789ab2"
+          : "34567890-1234-4234-8234-123456789ab0"
       : fixedViews
         ? "34567890-1234-4234-8234-123456789ab4"
         : hourlyBars
@@ -2303,7 +2318,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
                     ? "34567890-1234-4234-8234-123456789abf"
                     : "34567890-1234-4234-8234-123456789abc";
     const dashboardName = authorVisits
-      ? "A6 scoped Visits creation"
+      ? authorVisitors
+        ? "A6 scoped Visitors creation"
+        : "A6 scoped Visits creation"
       : fixedViews
         ? "A1 saved fixed Views"
         : hourlyBars
@@ -2589,14 +2606,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           a.id,
           "a1-current-a",
           1,
-          visitors ? "same-local-visitor" : undefined,
+          visitors || authorVisitors ? "same-local-visitor" : undefined,
           paired ? currentPath : undefined,
         ),
         visit(
           b.id,
           "a1-current-b",
           2,
-          visitors ? "same-local-visitor" : undefined,
+          visitors || authorVisitors ? "same-local-visitor" : undefined,
           paired ? currentPath : undefined,
         ),
         ...(visitors
@@ -2604,9 +2621,24 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           : []),
         ...(authorVisits
           ? [
-              visit(a.id, "a6-second-a", 1),
-              visit(b.id, "a6-second-b", 2),
-              visit(b.id, "a6-third-b", 3),
+              visit(
+                a.id,
+                "a6-second-a",
+                1,
+                authorVisitors ? "same-local-visitor" : undefined,
+              ),
+              visit(
+                b.id,
+                "a6-second-b",
+                2,
+                authorVisitors ? "same-local-visitor" : undefined,
+              ),
+              visit(
+                b.id,
+                "a6-third-b",
+                3,
+                authorVisitors ? "other-local-visitor" : undefined,
+              ),
             ]
           : []),
         visit(
@@ -3067,8 +3099,34 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           scopedRequests.filter(({ method }) => method === "PATCH"),
         ).toEqual([]);
         await add.click();
-        const titleText = "Authorized project Visits";
+        const titleText = authorVisitors
+          ? "Authorized site visitors"
+          : "Authorized project Visits";
+        const metric = authorVisitors ? "visitors" : "views";
+        const datasetId = "visit-" + metric;
+        const value = authorVisitors ? 3 : 5;
+        const heading = authorVisitors
+          ? "Sum of unique visitors per site ? " + titleText
+          : titleText;
+        const note = authorVisitors
+          ? /The same visitor counts at each site they visit\. Dashboard filters and comparison do not apply/
+          : /Counts stored visits .* Dashboard filters and comparison do not apply/;
         await title.fill(titleText);
+        if (authorVisitors) {
+          const choice = canvas.getByRole("combobox", {
+            name: "Metric",
+            exact: true,
+          });
+          await expect(choice).toHaveText("Visits");
+          await choice.click();
+          await page
+            .getByRole("option", {
+              name: "Sum of unique visitors per site",
+              exact: true,
+            })
+            .click();
+          await expect(canvas.getByText(note)).toBeVisible();
+        }
         await expect(
           canvas.getByText(
             /uses the dashboard date range, but not its filters or comparison/i,
@@ -3081,7 +3139,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           .getByRole("option", { name: "Data sources", exact: true })
           .click();
         const save = canvas.getByRole("button", {
-          name: "Save Visits card",
+          name: authorVisitors ? "Save visitor-count card" : "Save Visits card",
           exact: true,
         });
         await expect(save).toBeDisabled();
@@ -3238,6 +3296,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         expect(saved.request().postDataJSON()).toEqual({
           expectedRevision: 1,
           title: titleText,
+          ...(authorVisitors ? { metric: "visitors" } : {}),
           source: { type: "sites", siteIds: [a.id, b.id].sort() },
         });
         const verifyNewBatch = async (
@@ -3256,13 +3315,25 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
                   referenceDatasets: [],
                   datasets: [
                     expect.objectContaining({
-                      id: "visit-views",
+                      id: datasetId,
                       rows: [
                         {
                           key: [],
-                          values: { views: { kind: "value", value: 5 } },
+                          values: { [metric]: { kind: "value", value } },
                         },
                       ],
+                      ...(authorVisitors
+                        ? {
+                            columns: [
+                              expect.objectContaining({
+                                id: "visitors",
+                                semanticType:
+                                  "site-local-distinct-visitor-count-sum",
+                                additivity: "non-additive",
+                              }),
+                            ],
+                          }
+                        : {}),
                       metadata: expect.objectContaining({
                         factSource: "visit",
                         provenance: "raw",
@@ -3278,10 +3349,10 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         };
         const verifyVisible = async () => {
           const card = canvas.locator("[data-canvas-preset=metric]").filter({
-            has: page.getByRole("heading", { name: titleText, exact: true }),
+            has: page.getByRole("heading", { name: heading, exact: true }),
           });
           await expect(
-            card.getByRole("heading", { name: titleText, exact: true }),
+            card.getByRole("heading", { name: heading, exact: true }),
           ).toBeVisible();
           const chart = card.locator(
             "[data-canvas-preset=metric][data-canvas-density]",
@@ -3289,10 +3360,10 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           await expect(chart).toBeVisible();
           await expect(
             chart.locator("[data-canvas-scalar-display]"),
-          ).toHaveText("5");
+          ).toHaveText(String(value));
           await expect(
             card.getByRole("button", {
-              name: /Counts stored visits .* Dashboard filters and comparison do not apply/,
+              name: note,
             }),
           ).toBeVisible();
         };
@@ -3326,9 +3397,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
                   definition: expect.objectContaining({
                     source: "visit",
                     grain: "visit",
-                    measures: [
-                      { operation: "metric", id: "views", metric: "views" },
-                    ],
+                    measures: [{ operation: "metric", id: metric, metric }],
                   }),
                 }),
               ],

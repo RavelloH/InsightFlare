@@ -18,6 +18,7 @@ import {
   type DashboardConfigV2,
   dashboardConfigV2Schema,
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  privateCanvasAuthoredVisitMetrics,
   privateCanvasPreviewCardSchema,
   privateScopedDashboardConfigSchema,
 } from "./config-v2";
@@ -231,6 +232,7 @@ export const privateCanvasSourceSaveResponseSchema = z.object({
 
 /** Internal private V3 authoring only, not an arbitrary Canvas draft. */
 export const privateCanvasAddVisitCardRequestSchema = z.strictObject({
+  metric: z.enum(privateCanvasAuthoredVisitMetrics).default("views"),
   expectedRevision: privateCanvasSourceSaveRequestSchema.shape.expectedRevision,
   title: z.string().trim().max(DASHBOARD_LIMITS.titleLength),
   source: z.discriminatedUnion("type", [

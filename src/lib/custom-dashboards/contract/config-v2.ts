@@ -500,7 +500,19 @@ function hasDirectScalarBinding(
   );
 }
 
-const privateVisitCardQueryId = "visit-views";
+export const privateCanvasAuthoredVisitMetrics = ["views", "visitors"] as const;
+export type PrivateCanvasAuthoredVisitMetric =
+  (typeof privateCanvasAuthoredVisitMetrics)[number];
+
+export function isPrivateCanvasAuthoredVisitMetric(
+  metric: string,
+): metric is PrivateCanvasAuthoredVisitMetric {
+  return metric === "views" || metric === "visitors";
+}
+
+function privateVisitCardQueryId(metric: PrivateCanvasAuthoredVisitMetric) {
+  return "visit-" + metric;
+}
 
 /** The existing metric preset, ordinary Visit Explore, and saved V3 schema.
  * No alternate designer/config or metric definition is introduced. */
@@ -508,7 +520,9 @@ export function buildPrivateCanvasVisitCard(
   cardId: string,
   title: string,
   source: Exclude<DataSource, { type: "site" }>,
+  metric: PrivateCanvasAuthoredVisitMetric = "views",
 ): PrivateCanvasPreviewCard | null {
+  const queryId = privateVisitCardQueryId(metric);
   const canonical =
     source.type === "sites"
       ? { ...source, siteIds: [...source.siteIds].sort() }
@@ -518,13 +532,13 @@ export function buildPrivateCanvasVisitCard(
     title,
     queries: [
       {
-        id: privateVisitCardQueryId,
+        id: queryId,
         kind: "explore",
         source: canonical,
         context: { filterMode: "independent", comparison: "never" },
         definition: {
           source: "visit",
-          measures: [{ id: "views", operation: "metric", metric: "views" }],
+          measures: [{ id: metric, operation: "metric", metric }],
         },
       },
     ],
@@ -534,7 +548,7 @@ export function buildPrivateCanvasVisitCard(
       presetId: "metric",
       presetVersion: 1,
       bindings: {
-        value: [{ datasetId: privateVisitCardQueryId, fieldId: "views" }],
+        value: [{ datasetId: queryId, fieldId: metric }],
       },
     },
   });
@@ -543,13 +557,12 @@ export function buildPrivateCanvasVisitCard(
 
 /** Display the fixed source rules based on the saved graph, not a new tag or
  * a client flag. Source-only edits can still change its authorized scope. */
-export function usesPrivateCanvasIndependentVisits(
+export function privateCanvasIndependentVisitMetric(
   card: PrivateCanvasPreviewCard,
-) {
+): PrivateCanvasAuthoredVisitMetric | null {
   const [query] = card.queries;
   if (
     query?.kind !== "explore" ||
-    query.id !== privateVisitCardQueryId ||
     query.definition.source !== "visit" ||
     query.context.filterMode !== "independent" ||
     query.context.filterDsl ||
@@ -557,20 +570,21 @@ export function usesPrivateCanvasIndependentVisits(
     query.context.range ||
     query.context.comparison !== "never"
   )
-    return false;
+    return null;
   const { dimensions, interval, measures, sort, statistics } = query.definition;
   const [measure] = measures;
-  return (
-    measures.length === 1 &&
+  return measures.length === 1 &&
     measure?.operation === "metric" &&
-    measure.metric === "views" &&
-    measure.id === "views" &&
+    isPrivateCanvasAuthoredVisitMetric(measure.metric) &&
+    measure.id === measure.metric &&
+    query.id === privateVisitCardQueryId(measure.metric) &&
     !dimensions.length &&
     !interval &&
     !sort &&
     !statistics?.length &&
     hasDirectScalarBinding(card, query.id, measure.id)
-  );
+    ? measure.metric
+    : null;
 }
 
 /** Internal paired-DAG admission only: one direct scoped Visit.views card,

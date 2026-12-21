@@ -2951,6 +2951,145 @@ describe("dashboard resource API", () => {
     }
   });
 
+  it("authors a site-local Visitors sum without treating visits or cross-site IDs as the answer", async () => {
+    const { database, env } = fixture();
+    const id = "12345678-1234-4123-8123-123456789aee";
+    insertReadOnlyScopedDashboard(database, id, "member", "team-a", {
+      type: "team",
+      teamId: "team-a",
+    });
+    const grant = database.prepare(
+      "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='member'",
+    );
+    grant.run('["site-a1","site-a2"]');
+    database.exec("INSERT INTO site_identities(site_id) SELECT id FROM sites");
+    const from = Date.UTC(2026, 10, 1);
+    const to = from + 60_000;
+    const put = database.prepare(
+      "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) SELECT site_pk,site_id,?1,?1,?2,'/counted',?3,?3,'complete','fixture.test' FROM site_identities WHERE site_id=?4",
+    );
+    for (const [visit, visitor, time, site] of [
+      ["one", "shared", from, "site-a1"],
+      ["two", "shared", from + 2, "site-a1"],
+      ["three", "shared", from + 3, "site-a2"],
+      ["four", "shared", from + 4, "site-a2"],
+      ["five", "other", from + 5, "site-a2"],
+      ["foreign", "blocked", from + 2, "site-b1"],
+      ["outside", "too-late", to, "site-a2"],
+    ] as const)
+      put.run(visit, visitor, time, site);
+    const oracle = database
+      .prepare(
+        `WITH eligible AS (
+         SELECT site_id, visitor_id FROM visits
+         WHERE site_id IN ('site-a1', 'site-a2')
+           AND started_at >= ? AND started_at < ?
+       ), per_site AS (
+         SELECT site_id, COUNT(DISTINCT visitor_id) AS local_uv
+         FROM eligible GROUP BY site_id
+       )
+       SELECT COUNT(*) AS views, COUNT(DISTINCT visitor_id) AS union_uv,
+              (SELECT SUM(local_uv) FROM per_site) AS scoped_uv
+       FROM eligible`,
+      )
+      .get(from, to);
+    expect(oracle).toEqual({ views: 5, union_uv: 2, scoped_uv: 3 });
+
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const traced = { ...env, DB: createSqliteD1Database(database, trace) };
+    const facts = () =>
+      trace.preparedSql.filter((sql) => factStatement.test(sql));
+    const source = { type: "sites", siteIds: ["site-a1", "site-a2"] };
+    const add = (metric: string) =>
+      call(traced, "member", "PATCH", {
+        id,
+        query: "?configVersion=3&view=add-visit-card",
+        body: { expectedRevision: 1, title: "Visitor tally", source, metric },
+      });
+    expect(await add("sessions")).toMatchObject({
+      status: 400,
+      json: { error: { code: "invalid_dashboard" } },
+    });
+    const inserted = await add("visitors");
+    expect(inserted.status, JSON.stringify(inserted.json)).toBe(200);
+    const cardId = String(inserted.json.cardId);
+    expect(inserted.json.revision).toBe(2);
+    expect(facts()).toHaveLength(0);
+    const detail = await call(traced, "member", "GET", {
+      id,
+      query: "?configVersion=3",
+    });
+    expect(detail.status).toBe(200);
+    expect(detail.json.dashboard.config.cards.at(-1)).toMatchObject({
+      id: cardId,
+      title: "Visitor tally",
+      queries: [
+        {
+          id: "visit-visitors",
+          source,
+          context: { filterMode: "independent", comparison: "never" },
+          definition: {
+            source: "visit",
+            measures: [
+              { operation: "metric", id: "visitors", metric: "visitors" },
+            ],
+          },
+        },
+      ],
+      visualization: {
+        bindings: {
+          value: [{ datasetId: "visit-visitors", fieldId: "visitors" }],
+        },
+      },
+    });
+    const query =
+      "?" +
+      new URLSearchParams({
+        configVersion: "3",
+        view: "data",
+        cardId,
+        timeRange: JSON.stringify({
+          kind: "absolute",
+          from: new Date(from).toISOString(),
+          to: new Date(to).toISOString(),
+          timeZone: "UTC",
+        }),
+        filterDsl: 'page.path eq "/would-hide-all"',
+        reference: JSON.stringify({ mode: "previous" }),
+      });
+    const getCard = () => call(traced, "member", "GET", { id, query });
+    const out = await getCard();
+    expect(out.status, JSON.stringify(out.json)).toBe(200);
+    expect(out.json.data).toMatchObject({
+      status: "ok",
+      queriesExecuted: 1,
+      referenceDatasets: [],
+      datasets: [
+        {
+          id: "visit-visitors",
+          columns: [
+            {
+              id: "visitors",
+              additivity: "non-additive",
+              semanticType: "site-local-distinct-visitor-count-sum",
+            },
+          ],
+          metadata: {
+            factSource: "visit",
+            precision: "exact",
+            provenance: "raw",
+          },
+          rows: [{ key: [], values: { visitors: datasetValue(3) } }],
+        },
+      ],
+    });
+    expect(facts()).toHaveLength(2);
+    grant.run('["site-a1"]');
+    trace.preparedSql.length = 0;
+    expect((await getCard()).status).toBe(404);
+    expect(facts()).toHaveLength(0);
+  });
+
   it("authors one exact independent scoped Visits card in a private owner V3 write", async () => {
     const { database, env } = fixture();
     const id = "12345678-1234-4123-8123-123456789ade";

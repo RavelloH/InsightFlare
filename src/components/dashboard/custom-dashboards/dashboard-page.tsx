@@ -98,8 +98,10 @@ import {
 import {
   type DashboardCardV2,
   type DashboardConfigV2,
+  isPrivateCanvasAuthoredVisitMetric,
   keepsPrivateScopedCanvasSource,
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  type PrivateCanvasAuthoredVisitMetric,
   privateCanvasConversionCard,
   type PrivateCanvasPreviewCard,
   privateCanvasSourcePreviewQuery,
@@ -1724,6 +1726,7 @@ type PrivateVisitCardDraft = {
   readonly revision: number;
   readonly open: boolean;
   readonly title: string;
+  readonly metric: PrivateCanvasAuthoredVisitMetric;
   readonly choice: ScopedSourceChoice;
 };
 const defaultScopedSourceChoice: ScopedSourceChoice = {
@@ -2265,10 +2268,11 @@ function PrivateScopedCanvasBody({
       await refreshSavedSource();
     },
   });
-  const activeDraft = visitDraft ?? {
+  const activeDraft: PrivateVisitCardDraft = visitDraft ?? {
     revision: dashboard.revision,
     open: false,
     title: "",
+    metric: "views",
     choice: defaultScopedSourceChoice,
   };
   const addVisit = useMutation({
@@ -2277,6 +2281,7 @@ function PrivateScopedCanvasBody({
       addPrivateCanvasVisitCard(dashboard.id, {
         expectedRevision: dashboard.revision,
         title: activeDraft.title.trim(),
+        ...(activeDraft.metric === "visitors" ? { metric: "visitors" } : {}),
         source,
       }),
     onSuccess: async () => {
@@ -2370,6 +2375,29 @@ function PrivateScopedCanvasBody({
             <p className="text-sm text-muted-foreground">
               {canvasCopy(locale, "scopedVisitsHelp")}
             </p>
+            <Choice
+              label={canvasCopy(locale, "scopedVisitMetric")}
+              value={activeDraft.metric}
+              options={[
+                {
+                  id: "views",
+                  label: canvasCopy(locale, "scopedVisitMetricViews"),
+                },
+                {
+                  id: "visitors",
+                  label: canvasCopy(locale, "siteLocalDistinctVisitors"),
+                },
+              ]}
+              onChange={(metric) => {
+                if (isPrivateCanvasAuthoredVisitMetric(metric))
+                  onVisitDraftChange({ ...activeDraft, metric });
+              }}
+            />
+            {activeDraft.metric === "visitors" ? (
+              <p className="text-sm text-muted-foreground">
+                {canvasCopy(locale, "scopedVisitorsCardNote")}
+              </p>
+            ) : null}
             <Label className="grid gap-1.5">
               {canvasCopy(locale, "scopedVisitsTitle")}
               <Input
@@ -2391,7 +2419,12 @@ function PrivateScopedCanvasBody({
               messages={messages}
               conversion
               previewDisabled={addVisit.isPending || saveSource.isPending}
-              actionLabel={canvasCopy(locale, "saveScopedVisits")}
+              actionLabel={canvasCopy(
+                locale,
+                activeDraft.metric === "visitors"
+                  ? "saveScopedVisitors"
+                  : "saveScopedVisits",
+              )}
               controlledChoice={{
                 value: activeDraft.choice,
                 onChange: (choice) =>

@@ -1240,7 +1240,7 @@ async function savePrivateCanvasVisitCard(
   if (body instanceof Response) return body;
   const parsed = privateCanvasAddVisitCardRequestSchema.safeParse(body);
   if (!parsed.success) return fail(request, 400, "invalid_dashboard");
-  const { expectedRevision, title, source } = parsed.data;
+  const { expectedRevision, title, source, metric } = parsed.data;
   if (row.revision !== expectedRevision)
     return fail(request, 409, "dashboard_revision_conflict", {
       currentRevision: row.revision,
@@ -1250,7 +1250,7 @@ async function savePrivateCanvasVisitCard(
   if (!(await validateSourceAccess(request, env, session, teamId, [source])))
     return fail(request, 400, "dashboard_source_out_of_scope");
   const cardId = crypto.randomUUID();
-  const card = buildPrivateCanvasVisitCard(cardId, title, source);
+  const card = buildPrivateCanvasVisitCard(cardId, title, source, metric);
   if (!card) return fail(request, 400, "invalid_dashboard");
   for (const query of card.queries) {
     const problem = canvasQueryConfigProblem(query);

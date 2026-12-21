@@ -135,6 +135,7 @@ describe("private Visits form draft reauthorization", () => {
       revision: 3,
       open: true,
       title: "Unsaved",
+      metric: "visitors" as const,
       choice: { wholeTeam: false, siteIds: ["site", "other"] },
     };
     const ready = { status: "ready", revision: 3, catalog } as const;
@@ -170,6 +171,7 @@ describe("private Visits form draft reauthorization", () => {
     }
     expect(draft).toMatchObject({
       title: "Unsaved",
+      metric: "visitors",
       choice: { siteIds: ["site", "other"] },
     });
   });
