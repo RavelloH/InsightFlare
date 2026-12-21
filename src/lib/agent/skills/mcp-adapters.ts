@@ -61,6 +61,17 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
     steps: ["Discover supported team dimensions; run breakdown."],
     queries: ["breakdown"],
   },
+  scoped_visit_views: {
+    tools: ["discover", "get_help", "query_scoped_explore"],
+    steps: [
+      "Discover accessible sites or teams, then request capability discovery with scopedExplore.subject.",
+      "Use query_scoped_explore to validate or explain the selected raw visit.views scalar. Supply a discovered teamId for OAuth team selection.",
+      "Execute when an actual count is needed. Report the chosen subject and effective half-open window. Do not present null or a denied grant as zero.",
+    ],
+    limitations: [
+      "Unfiltered exact raw Visit counts only; no comparisons, grouping, other metrics, or batching.",
+    ],
+  },
   page_referrer_and_filter_exploration: {
     tools: ["discover", "query", "process_filter"],
     steps: [

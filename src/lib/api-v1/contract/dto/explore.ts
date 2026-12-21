@@ -23,7 +23,7 @@ export type SiteExploreQueryDto = z.infer<typeof SiteExploreQueryDtoSchema>;
 export const SCOPED_VISIT_VIEWS = "visit.views";
 export const SCOPED_EXPLORE_SUBJECT_TYPES = ["site", "sites", "team"] as const;
 const scopedSiteId = z.string().min(1).max(120);
-const scopedExploreSubject = z.discriminatedUnion("type", [
+export const ScopedExploreSubjectSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("site"), siteId: scopedSiteId }),
   z.strictObject({
     type: z.literal("sites"),
@@ -43,15 +43,16 @@ const scopedExploreQuery = z.strictObject({
     "Half-open raw Visit report window, up to 90 days. Execution also checks the actual volume of Visit facts.",
   ),
 });
+export const ScopedExploreExecutionRequestSchema = z.strictObject({
+  mode: z.enum(["validate", "explain", "execute"]),
+  subject: ScopedExploreSubjectSchema,
+  query: scopedExploreQuery,
+});
 export const ScopedExploreRequestSchema = z.discriminatedUnion("mode", [
   z.strictObject({
     mode: z.literal("discover"),
-    subject: scopedExploreSubject,
+    subject: ScopedExploreSubjectSchema,
   }),
-  z.strictObject({
-    mode: z.enum(["validate", "explain", "execute"]),
-    subject: scopedExploreSubject,
-    query: scopedExploreQuery,
-  }),
+  ScopedExploreExecutionRequestSchema,
 ]);
 export type ScopedExploreRequest = z.output<typeof ScopedExploreRequestSchema>;

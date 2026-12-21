@@ -32,6 +32,8 @@ export const toolDetails = {
         "Required for type=resource. goal/funnel/saved_filter/annotation use site subject; dashboard uses personal/team subject.",
       queryType:
         "For metric, dimension or capability, restrict to a supported query. An explicit explore capability includes target-resolved detailed limits.",
+      scopedExplore:
+        "Only with type=capability. Supplies the subject and optional teamId for query_scoped_explore capability discovery, instead of legacy subject/queryType selectors.",
       source:
         "For Explore metric/dimension only: visit or event. Discover returns predefined Visit metrics and numeric field identifiers, or Event aggregate operations, count entities and permitted payload types. Dimension uses specify supported grains.",
       search: "Search returned catalog entries or names.",
@@ -85,6 +87,23 @@ export const toolDetails = {
       "data contains operation-specific results. meta includes queryType, operation, subject, requestedScope, plannedScope, filterApplied, resolvedRange, provider metadata and referenceRange if applicable. plannedScope is the logical plan, not a guarantee about physical execution. Realtime omits resolvedRange. resultFields is echoed if supplied. Non-execution modes return validated params and logical plan information; selection keys are checked only on execution.",
     limitations: [
       "Do not infer causation from a breakdown or sum distinct counts across buckets.",
+    ],
+  },
+  query_scoped_explore: {
+    useCases: [
+      "Count raw visits across one or more authorized sites, without filters or grouping.",
+    ],
+    parameters: {
+      request:
+        "Shared scoped Explore request with subject, validate/explain/execute mode, and query capability visit.views.",
+      teamId:
+        "Required for OAuth team selection. API keys derive the team from the credential.",
+    },
+    result:
+      "data describes the exact raw scalar and effective half-open range. Execute returns its value; zero means authorized sites with no matching visits. A verified empty API-key team returns null. Explain counts planned fact statements, excluding authorization metadata reads.",
+    limitations: [
+      "No filters, compare, dimensions, time buckets, other metrics, public shares or batch mode.",
+      "This capability does not override credential restrictions, turn an empty OAuth site grant into team access, or replace existing general single-site query Explore.",
     ],
   },
   query_batch: {

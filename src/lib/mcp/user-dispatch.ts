@@ -9,6 +9,7 @@ import {
   describeMcpDiscovery,
   describeMcpTool,
   executeMcpQueryBatch,
+  executeScopedMcpExplore,
   mcpAuthorizationHints,
   queryScopes,
   schemas,
@@ -16,6 +17,7 @@ import {
   toolsFor,
   visible,
 } from "./analytics";
+import { readScopedMcpExplore } from "./contract";
 import {
   type DashboardAccess,
   runDashboardResource,
@@ -163,6 +165,33 @@ export function toolsForUser(
   };
   return async function execute(name: Tool, args: unknown) {
     if (!visible(name, ceiling)) throw Error("denied");
+    const scoped = readScopedMcpExplore(name, args);
+    if (scoped) {
+      const { subject } = scoped.request;
+      // Resolve a real grant before selecting a tenant. Explicit sets use
+      // one known site only to locate the tenant; the shared operation must
+      // still authorize all requested sites, with no cross-tenant combining.
+      const scopes = requiredScopes(baseScope);
+      const principal =
+        subject.type === "team"
+          ? scoped.teamId
+            ? await resolver.resolveTeam(scoped.teamId, scopes)
+            : null
+          : await resolver.resolveSite(
+              subject.type === "site" ? subject.siteId : subject.siteIds[0]!,
+              scopes,
+            );
+      if (signal.aborted) throw Error("request_cancelled");
+      if (!principal || (scoped.teamId && scoped.teamId !== principal.teamId))
+        throw Error("denied");
+      return executeScopedMcpExplore(
+        env,
+        principal,
+        scoped.request,
+        signal,
+        now,
+      );
+    }
     if (name === "get_context") {
       schemas.get_context.parse(args);
       return {

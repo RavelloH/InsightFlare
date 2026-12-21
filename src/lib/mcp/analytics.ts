@@ -1,16 +1,21 @@
 import type { z } from "zod";
 
+import { AgentValidationError } from "@/lib/agent/validation/issues";
 import { createAnalysisDefinitionReader } from "@/lib/api-v1/analytics/analysis-definition-reader";
 import {
   executeAuthorizedExplore,
   explorePrincipalContext,
   explorePrincipalIdentity,
+  runScopedExplore,
 } from "@/lib/api-v1/analytics/explore";
 import { resolveApiV1Filter } from "@/lib/api-v1/analytics/overview";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { serializedUtf8ByteLength } from "@/lib/api-v1/application/request-budget";
 import { executeBoundedBatch } from "@/lib/api-v1/batch/scheduler";
-import { SiteExploreQueryDtoSchema } from "@/lib/api-v1/contract/dto/explore";
+import {
+  type ScopedExploreRequest,
+  SiteExploreQueryDtoSchema,
+} from "@/lib/api-v1/contract/dto/explore";
 import { createResourceApplicationService } from "@/lib/api-v1/resources/application-service";
 import { principalCanvasExploreExecutor } from "@/lib/custom-dashboards/server/canvas-principal";
 import { createDatabaseRuntime } from "@/lib/db";
@@ -57,6 +62,7 @@ import {
   parseQueryParams,
   type Principal,
   query,
+  readScopedMcpExplore,
   registry,
   schemas,
   type Tool,
@@ -122,6 +128,48 @@ export function canvasAnalyticsActor(
         >["scopes"],
       }
     : null;
+}
+/** Shared execution and capability truth for live MCP keys and OAuth grants. */
+export async function executeScopedMcpExplore(
+  env: Env,
+  actor: AnalyticsPrincipal,
+  request: ScopedExploreRequest,
+  signal: AbortSignal,
+  capturedAtMs: number,
+) {
+  const result = await runScopedExplore(env, actor, request, {
+    signal,
+    capturedAtMs,
+    deadlineMs: Date.now() + EVENT_EXPLORE_DEADLINE_MS,
+  });
+  if (!result.ok) {
+    if (result.code === "validation_failed" && result.issues?.length)
+      throw new AgentValidationError(
+        result.issues.map(({ path, code, message }) => ({
+          path: ["request", ...path.split("/").slice(1)],
+          reason: code,
+          suggestion: message,
+        })),
+        { topic: "query_scoped_explore" },
+      );
+    throw Error(result.code);
+  }
+  const { data } = result;
+  return data.mode === "discover"
+    ? {
+        items: [
+          {
+            id: data.capability,
+            ...data,
+            operation: "query_scoped_explore",
+            requiredScopes: ["analytics:read"],
+            help: { topic: "query_scoped_explore", detail: "schema" },
+          },
+        ],
+        hasMore: false,
+        cursor: null,
+      }
+    : { data };
 }
 type BatchQuery = z.infer<typeof schemas.query_batch>["queries"][number];
 export async function executeMcpQueryBatch<T>(
@@ -922,6 +970,19 @@ export function toolsFor(
   };
   return async (name: Tool, args: unknown) => {
     if (!visible(name, principal)) throw Error("denied");
+    const scopedExplore = readScopedMcpExplore(name, args);
+    if (scopedExplore) {
+      const actor = canvasAnalyticsActor(principal);
+      if (!actor || (scopedExplore.teamId && scopedExplore.teamId !== teamId))
+        throw Error("denied");
+      return executeScopedMcpExplore(
+        env,
+        actor,
+        scopedExplore.request,
+        signal,
+        now,
+      );
+    }
     if (
       Object.hasOwn(extra, name) &&
       !requiredScopes(resourceOperationScope(name as Extra, args)).every((s) =>
@@ -1207,6 +1268,8 @@ export function toolsFor(
             input.action === "convert" ? formatFilterDsl(document) : undefined,
         };
       }
+      case "query_scoped_explore":
+        throw Error("invalid_input");
       case "query":
         return run(query.parse(args), signal);
       case "query_batch":

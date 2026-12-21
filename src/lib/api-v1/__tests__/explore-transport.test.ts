@@ -28,6 +28,8 @@ import { v1Routes } from "@/lib/hono/routes/v1";
 import type { AppEnv } from "@/lib/hono/types";
 import { toolsFor } from "@/lib/mcp/analytics";
 import { mcp as executeMcpProtocol } from "@/lib/mcp/server";
+import { digest, opaque } from "@/lib/oauth/core";
+import { connectionScope } from "@/lib/oauth/scopes";
 import { UserOAuthStore } from "@/lib/oauth/user-store";
 
 describe("Unified Explore HTTP and MCP to real D1-compatible SQLite", () => {
@@ -1096,6 +1098,402 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
         },
       });
 
+      // Existing MCP protocol transport: actual bearer credentials, resolver,
+      // SQLite and provider. No mocked OAuth or widened tenant principal.
+      const issuer = "https://app.test";
+      const store = new UserOAuthStore(
+        createDatabaseRuntime(env.DB),
+        "scoped-explore-fixture",
+      );
+      db.prepare(
+        "INSERT INTO configs(config_key,value_json) VALUES ('instance',?)",
+      ).run(
+        JSON.stringify({
+          publicOrigin: issuer,
+          epoch: "scoped-explore-fixture",
+        }),
+      );
+      db.exec(`INSERT OR IGNORE INTO team_members(team_id,user_id,role) VALUES
+          ('tenant','owner','owner'),('foreign','owner','owner'),('empty','owner','owner');
+        INSERT INTO oauth_clients(id,name,redirects,registration,expires_at)
+          VALUES('scoped-client','Fixture','["https://client.example.test/cb"]','manual',unixepoch()+3600);`);
+      const grant = db.prepare(`INSERT INTO oauth_grants(
+        id,client_id,user_id,resource,redirect_uri,scope,access_mode,expires_at,authorization_model
+      ) VALUES(?,'scoped-client','owner',?,'https://client.example.test/cb','analytics:read',?,unixepoch()+3600,'dynamic')`);
+      const grantSite = db.prepare(
+        "INSERT INTO oauth_grant_sites(grant_id,site_id,team_id) VALUES (?,?,?)",
+      );
+      const tokenFor = (
+        id: string,
+        allowed: readonly (readonly [string, string])[],
+        authorizedTeam?: string,
+      ) => {
+        grant.run(id, issuer + "/mcp", authorizedTeam ? "teams" : "sites");
+        if (authorizedTeam)
+          db.prepare(
+            "INSERT INTO oauth_grant_teams(grant_id,team_id) VALUES (?,?)",
+          ).run(id, authorizedTeam);
+        for (const [site, tenant] of allowed) grantSite.run(id, site, tenant);
+        const bearer = opaque();
+        db.prepare(
+          `INSERT INTO oauth_credentials(hash,grant_id,version,kind,issued_scope,permission_ceiling,expires_at,purge_at)
+          VALUES (?, ?, 1, 'access', ?, 'analytics:read', unixepoch()+900, unixepoch()+900)`,
+        ).run(digest(bearer), id, connectionScope);
+        return bearer;
+      };
+      const oauth = tokenFor("selected", [
+        ["s1", "tenant"],
+        ["s2", "tenant"],
+        ["foreign-site", "foreign"],
+      ]);
+      const emptyOAuth = tokenFor("empty-sites", []);
+      const emptyTeamOAuth = tokenFor("empty-team", [], "empty");
+      expect(await store.authenticate(oauth, issuer + "/mcp")).toMatchObject({
+        kind: "oauth-user",
+        accessMode: "sites",
+        scopes: ["analytics:read"],
+      });
+      // A live connected token can have no site grants. This is not an API
+      // key wildcard and must never cause the same tenant's totals to appear.
+      expect(
+        await store.authenticate(emptyOAuth, issuer + "/mcp"),
+      ).toMatchObject({ accessMode: "sites" });
+
+      const resolvedEmpty = await store.authenticate(
+        emptyTeamOAuth,
+        issuer + "/mcp",
+      );
+      expect(resolvedEmpty).not.toBeNull();
+      expect(
+        await store.resolver(resolvedEmpty!).resolveTeam("empty"),
+      ).toMatchObject({
+        kind: "oauth",
+        teamId: "empty",
+        siteIds: [],
+      });
+      const protocol = async (name: string, args: unknown, secret = whole) => {
+        const response = await executeMcpProtocol(
+          new Request(issuer + "/mcp", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              accept: "application/json, text/event-stream",
+              authorization: "Bearer " + secret,
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 3,
+              method: "tools/call",
+              params: { name, arguments: args },
+            }),
+          }),
+          env,
+          store,
+          issuer,
+          () => {},
+        );
+        expect(response.status).toBe(200);
+        const text = await response.text();
+        const record = text.startsWith("{")
+          ? text
+          : text
+              .split("\n")
+              .find((line) => line.startsWith("data: "))
+              ?.slice(6);
+        expect(record).toBeTruthy();
+        return JSON.parse(record!) as {
+          error?: { code: number };
+          result?: {
+            isError?: boolean;
+            content?: readonly { text?: string }[];
+            structuredContent?: unknown;
+          };
+        };
+      };
+      const payload = async (name: string, args: object, secret?: string) => {
+        const reply = await protocol(name, args, secret);
+        expect(reply.error).toBeUndefined();
+        expect(
+          reply.result?.isError,
+          reply.result?.content?.[0]?.text,
+        ).not.toBe(true);
+        expect(reply.result?.structuredContent).toBeDefined();
+        return reply.result!.structuredContent;
+      };
+      const mcpRead = async (
+        request: object,
+        secret: string,
+        teamId?: string,
+      ) =>
+        ScopedExploreResponseSchema.shape.data.parse(
+          (
+            (await payload(
+              "query_scoped_explore",
+              {
+                request,
+                ...(teamId === undefined ? {} : { teamId }),
+              },
+              secret,
+            )) as { data: unknown }
+          ).data,
+        );
+      const mcpError = async (
+        name: string,
+        args: object,
+        secret: string,
+        code?: string,
+      ) => {
+        const reply = await protocol(name, args, secret);
+        if (code) {
+          expect(reply.result?.isError).toBe(true);
+          expect(
+            JSON.parse(reply.result?.content?.[0]?.text ?? "{}"),
+          ).toMatchObject({ code });
+        } else {
+          expect(Boolean(reply.error || reply.result?.isError)).toBe(true);
+        }
+        expect(JSON.stringify(reply)).not.toContain("foreign-site");
+        expect(reply.result?.structuredContent).toBeUndefined();
+      };
+      const beforeDiscovery = factStatements();
+      const cap = await payload(
+        "discover",
+        {
+          type: "capability",
+          scopedExplore: { subject: sites },
+        },
+        oauth,
+      );
+      const { mode: _discoverMode, ...restCap } = await read(
+        { mode: "discover", subject: sites },
+        whole,
+      );
+      expect(cap).toMatchObject({
+        items: [
+          {
+            id: "visit.views",
+            ...restCap,
+            mode: "discover",
+            operation: "query_scoped_explore",
+            requiredScopes: ["analytics:read"],
+          },
+        ],
+        cursor: null,
+        hasMore: false,
+      });
+      const capJson = JSON.stringify(cap);
+      for (const prohibited of [
+        "s1",
+        "s2",
+        "foreign-site",
+        "SELECT ",
+        "siteIds",
+        "plannedFactStatements",
+      ])
+        expect(capJson).not.toContain(prohibited);
+      expect(
+        await payload(
+          "get_help",
+          { topic: "query_scoped_explore", detail: "schema" },
+          oauth,
+        ),
+      ).toMatchObject({
+        schema: {
+          properties: {
+            request: {
+              properties: {
+                mode: { enum: ["validate", "explain", "execute"] },
+              },
+            },
+            teamId: expect.any(Object),
+          },
+        },
+      });
+      expect(
+        await payload(
+          "get_help",
+          { topic: "query", item: "explore", detail: "full" },
+          oauth,
+        ),
+      ).toMatchObject({
+        subject: "site",
+      });
+      const oldCatalog = await payload(
+        "discover",
+        {
+          type: "capability",
+          queryType: "explore",
+          subject: { type: "team", id: "tenant" },
+        },
+        oauth,
+      );
+      expect(oldCatalog).toMatchObject({ items: [] });
+      for (const mode of ["validate", "explain"] as const) {
+        const prepared = await mcpRead({ mode, subject: sites, query }, oauth);
+        expect(prepared).toEqual(
+          await read({ mode, subject: sites, query }, whole),
+        );
+        const text = JSON.stringify(prepared);
+        for (const prohibited of [
+          "s1",
+          "s2",
+          "foreign-site",
+          "SELECT ",
+          "siteIds",
+        ])
+          expect(text).not.toContain(prohibited);
+      }
+      expect(factStatements()).toBe(beforeDiscovery);
+      expect(
+        await mcpRead({ mode: "execute", subject: sites, query }, oauth),
+      ).toMatchObject({ value: 3 });
+      expect(factStatements() - beforeDiscovery).toBe(2);
+      expect(
+        await mcpRead(
+          { mode: "execute", subject: team, query },
+          oauth,
+          "tenant",
+        ),
+      ).toMatchObject({ value: 3 });
+      expect(
+        await mcpRead({ mode: "execute", subject: team, query }, whole),
+      ).toMatchObject({ value: 100 });
+      expect(
+        await mcpRead({ mode: "execute", subject: team, query }, empty),
+      ).toMatchObject({ value: null });
+      expect(
+        await mcpRead(
+          {
+            mode: "execute",
+            subject: { type: "site", siteId: "foreign-site" },
+            query,
+          },
+          oauth,
+        ),
+      ).toMatchObject({ value: 1 });
+
+      const beforeRejected = factStatements();
+      for (const mode of ["validate", "explain", "execute"]) {
+        await mcpError(
+          "query_scoped_explore",
+          {
+            request: {
+              mode,
+              subject: { type: "sites", siteIds: ["s1", "foreign-site"] },
+              query,
+            },
+          },
+          oauth,
+          "unavailable",
+        );
+        await mcpError(
+          "query_scoped_explore",
+          {
+            request: {
+              mode,
+              subject: { type: "sites", siteIds: ["s1", "s3"] },
+              query,
+            },
+          },
+          oauth,
+          "unavailable",
+        );
+        await mcpError(
+          "query_scoped_explore",
+          {
+            request: { mode, subject: team, query },
+            teamId: "tenant",
+          },
+          emptyOAuth,
+          "unavailable",
+        );
+        await mcpError(
+          "query_scoped_explore",
+          {
+            request: { mode, subject: sites, query },
+            teamId: "foreign",
+          },
+          whole,
+          "unavailable",
+        );
+        await mcpError(
+          "query_scoped_explore",
+          {
+            request: {
+              mode,
+              subject: sites,
+              query: { ...query, filter: 'event.key eq "noise"' },
+            },
+          },
+          oauth,
+        );
+      }
+      await mcpError(
+        "query_scoped_explore",
+        { request: { mode: "execute", subject: team, query } },
+        oauth,
+        "unavailable",
+      );
+      await mcpError(
+        "discover",
+        {
+          type: "capability",
+          scopedExplore: { subject: team, teamId: "tenant" },
+        },
+        emptyOAuth,
+        "unavailable",
+      );
+      await mcpError(
+        "discover",
+        {
+          type: "resource",
+          scopedExplore: { subject: team, teamId: "tenant" },
+        },
+        whole,
+        "invalid_input",
+      );
+      await mcpError(
+        "query_scoped_explore",
+        { request: { mode: "execute", subject: team, query }, teamId: "empty" },
+        emptyTeamOAuth,
+        "unavailable",
+      );
+      await mcpError(
+        "query_batch",
+        {
+          queries: [{ id: "x", type: "scoped_explore", subject: sites, query }],
+        },
+        oauth,
+      );
+      expect(factStatements()).toBe(beforeRejected);
+
+      // Keep the same bearer and change the live grant, then prove both new
+      // discovery and compute use its current set instead of a previous plan.
+      db.exec(
+        "DELETE FROM oauth_grant_sites WHERE grant_id='selected' AND site_id='s2'",
+      );
+      await mcpError(
+        "discover",
+        { type: "capability", scopedExplore: { subject: sites } },
+        oauth,
+        "unavailable",
+      );
+      await mcpError(
+        "query_scoped_explore",
+        { request: { mode: "execute", subject: sites, query } },
+        oauth,
+        "unavailable",
+      );
+      expect(factStatements()).toBe(beforeRejected);
+      expect(
+        await mcpRead(
+          { mode: "execute", subject: team, query },
+          oauth,
+          "tenant",
+        ),
+      ).toMatchObject({ value: 1 });
+      expect(factStatements() - beforeRejected).toBe(2);
+
       // More than the existing statement cap must reject before any facts in
       // every compute mode. Test the actual live directory, not a mock count.
       db.exec(`WITH RECURSIVE sites_to_add(n) AS (VALUES (100) UNION ALL SELECT n+1 FROM sites_to_add WHERE n<1176)
@@ -1118,6 +1516,13 @@ describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQL
           { mode, subject: team, query },
           whole,
           422,
+          "query_too_expensive",
+        );
+      for (const mode of ["validate", "explain", "execute"])
+        await mcpError(
+          "query_scoped_explore",
+          { request: { mode, subject: team, query } },
+          whole,
           "query_too_expensive",
         );
       expect(factStatements()).toBe(beforeOver);

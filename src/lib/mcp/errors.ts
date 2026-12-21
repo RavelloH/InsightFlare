@@ -135,16 +135,21 @@ export function describeMcpError(error: unknown, tool: string, args?: unknown) {
   return {
     code,
     ...(issues ? { issues } : {}),
-    ...(code === "invalid_filter" &&
-    queryType.success &&
-    queryType.data === "explore"
+    ...(code === "query_too_expensive" && tool === "query_scoped_explore"
       ? {
           recovery:
-            "Use query(type=explore, mode=validate) with the intended source, grain and filter; process_filter validates overview, not Explore.",
+            "Use a shorter time window or select fewer accessible sites.",
         }
-      : recovery[code]
-        ? { recovery: recovery[code] }
-        : {}),
+      : code === "invalid_filter" &&
+          queryType.success &&
+          queryType.data === "explore"
+        ? {
+            recovery:
+              "Use query(type=explore, mode=validate) with the intended source, grain and filter; process_filter validates overview, not Explore.",
+          }
+        : recovery[code]
+          ? { recovery: recovery[code] }
+          : {}),
     help:
       error instanceof AgentValidationError && error.help
         ? { ...error.help, detail: "full" }

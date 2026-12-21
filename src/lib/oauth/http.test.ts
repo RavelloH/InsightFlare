@@ -779,7 +779,19 @@ for (const method of ["none", "client_secret_post"]) {
           "tools/list",
           key.apiKey,
         );
-        expect(JSON.parse(await keyList.text()).result.tools.length).toBe(6);
+        expect(
+          JSON.parse(await keyList.text())
+            .result.tools.map(({ name }: { name: string }) => name)
+            .sort(),
+        ).toEqual([
+          "discover",
+          "get_context",
+          "get_help",
+          "process_filter",
+          "query",
+          "query_batch",
+          "query_scoped_explore",
+        ]);
         db.exec(
           "UPDATE configs SET config_key='instance' WHERE config_key='offline'",
         );
@@ -806,7 +818,15 @@ for (const method of ["none", "client_secret_post"]) {
         const list = await rpc("tools/list", {});
         const names = await list.text();
         expect(names).toContain("query_batch");
-        expect(JSON.parse(names).result.tools.length).toBe(elevated ? 18 : 6);
+        const listed = JSON.parse(names).result.tools.map(
+          ({ name }: { name: string }) => name,
+        ) as string[];
+        expect(
+          listed.filter((name) => name === "query_scoped_explore"),
+        ).toEqual(["query_scoped_explore"]);
+        expect(
+          listed.filter((name) => name !== "query_scoped_explore"),
+        ).toHaveLength(elevated ? 18 : 6);
         expect(
           await (
             await rpc(
