@@ -2,16 +2,24 @@ import { z } from "zod";
 
 import {
   accumulateObservedFixedBands,
+  accumulateVisitDurationSamples,
   accumulateVisitSiteMetric,
   finalizeObservedFixedBands,
+  finalizeVisitDurationStatistic,
   finalizeVisitSiteMetric,
+  isVisitDurationStatisticField,
   mergeObservedFixedBands,
+  mergeVisitDurationSamples,
   mergeVisitSiteMetricStates,
   OBSERVED_FIXED_BAND_RECIPES,
   type ObservedFixedBandGrain,
   type ObservedFixedBandState,
   RAW_VISIT_SITE_METRIC_RECIPES,
-  type RawVisitSiteMetric,
+  type RawVisitPartitionMetric,
+  VISIT_DURATION_STATISTIC_FIELDS,
+  type VisitDurationSampleAtoms,
+  type VisitDurationSampleState,
+  type VisitDurationStatisticField,
   type VisitSiteMetricState,
 } from "./calculation";
 
@@ -220,15 +228,17 @@ export function readDatasetValue(
  * has this capability; arbitrary tables, transforms, decoded cells and
  * reported ratios cannot acquire it. Partition and atom state is not wire data. */
 export class RawVisitSiteMetricPartitions {
-  readonly #metric: RawVisitSiteMetric;
+  readonly #metric: RawVisitPartitionMetric;
   readonly #table: DatasetTable;
   readonly #hasAuthorizedSites: boolean;
-  readonly #states: readonly VisitSiteMetricState[];
+  readonly #states: readonly (
+    VisitSiteMetricState | VisitDurationSampleState
+  )[];
 
   private constructor(
-    metric: RawVisitSiteMetric,
+    metric: RawVisitPartitionMetric,
     table: DatasetTable,
-    states: readonly VisitSiteMetricState[],
+    states: readonly (VisitSiteMetricState | VisitDurationSampleState)[],
     hasAuthorizedSites: boolean,
   ) {
     this.#metric = metric;
@@ -248,12 +258,16 @@ export class RawVisitSiteMetricPartitions {
    * partition; no undetected pagination, fallback or partial input is admitted.
    */
   static fromCompleteCurrentRaw(
-    metric: RawVisitSiteMetric,
+    metric: RawVisitPartitionMetric,
     id: string,
     window: DatasetWindow,
     authorizedSiteIds: readonly string[],
     partitions: readonly (
       | { readonly siteId: string; readonly count: number }
+      | {
+          readonly siteId: string;
+          readonly durations: VisitDurationSampleAtoms;
+        }
       | {
           readonly siteId: string;
           readonly numerator: number;
@@ -263,7 +277,8 @@ export class RawVisitSiteMetricPartitions {
   ): RawVisitSiteMetricPartitions | null {
     const authorized = new Set(authorizedSiteIds);
     if (
-      !Object.hasOwn(RAW_VISIT_SITE_METRIC_RECIPES, metric) ||
+      (metric !== "durationSampleStatistics" &&
+        !Object.hasOwn(RAW_VISIT_SITE_METRIC_RECIPES, metric)) ||
       authorized.size !== authorizedSiteIds.length ||
       authorized.has("") ||
       !Number.isSafeInteger(window.fromMs) ||
@@ -273,18 +288,26 @@ export class RawVisitSiteMetricPartitions {
     )
       return null;
 
-    const recipe = RAW_VISIT_SITE_METRIC_RECIPES[metric];
     const consumed = new Set<string>();
-    const states: VisitSiteMetricState[] = [];
+    const states: (VisitSiteMetricState | VisitDurationSampleState)[] = [];
     const rows: DatasetRow[] = [];
     for (const atom of partitions) {
       const { siteId } = atom;
       if (!authorized.has(siteId) || consumed.has(siteId)) return null;
-      const state =
-        "count" in atom
-          ? accumulateVisitSiteMetric(metric, atom.count)
-          : accumulateVisitSiteMetric(metric, atom.numerator, atom.denominator);
-      if (!state) return null;
+      let state: VisitSiteMetricState | VisitDurationSampleState | null;
+      if ("durations" in atom)
+        state = accumulateVisitDurationSamples(atom.durations);
+      else if (metric === "durationSampleStatistics") return null;
+      else if ("count" in atom)
+        state = accumulateVisitSiteMetric(metric, atom.count);
+      else
+        state = accumulateVisitSiteMetric(
+          metric,
+          atom.numerator,
+          atom.denominator,
+        );
+      if (state?.metric !== metric) return null;
+      const ready = state;
       consumed.add(siteId);
       states.push(state);
       const key = Object.freeze(datasetValue(siteId));
@@ -293,9 +316,20 @@ export class RawVisitSiteMetricPartitions {
           key: Object.freeze([key]),
           values: Object.freeze({
             site: key,
-            [metric]: Object.freeze(
-              datasetValue(finalizeVisitSiteMetric(state)),
-            ),
+            ...(ready.metric === "durationSampleStatistics"
+              ? Object.fromEntries(
+                  VISIT_DURATION_STATISTIC_FIELDS.map((id) => [
+                    id,
+                    Object.freeze(
+                      datasetValue(finalizeVisitDurationStatistic(ready, id)),
+                    ),
+                  ]),
+                )
+              : {
+                  [metric]: Object.freeze(
+                    datasetValue(finalizeVisitSiteMetric(ready)),
+                  ),
+                }),
           }),
         }),
       );
@@ -313,17 +347,37 @@ export class RawVisitSiteMetricPartitions {
         additivity: "unknown",
         semanticType: "site",
       },
-      {
-        id: metric,
-        label: recipe.label,
-        role: "measure",
-        type: metric === "views" ? "integer" : "number",
-        unit: recipe.unit,
-        nullable: true,
-        aggregation: metric,
-        additivity: "non-additive",
-        semanticType: recipe.semanticType,
-      },
+      ...(metric === "durationSampleStatistics"
+        ? VISIT_DURATION_STATISTIC_FIELDS.map((id): DatasetColumn => ({
+            id,
+            label:
+              id === "durationSampleSumMs"
+                ? "Total valid Visit duration"
+                : id === "durationSampleMinMs"
+                  ? "Minimum valid Visit duration"
+                  : "Maximum valid Visit duration",
+            role: "measure",
+            type: "integer",
+            unit: "ms",
+            nullable: true,
+            aggregation: id,
+            additivity: "non-additive",
+            semanticType: "duration",
+          }))
+        : [
+            {
+              id: metric,
+              label: RAW_VISIT_SITE_METRIC_RECIPES[metric].label,
+              role: "measure" as const,
+              type:
+                metric === "views" ? ("integer" as const) : ("number" as const),
+              unit: RAW_VISIT_SITE_METRIC_RECIPES[metric].unit,
+              nullable: true,
+              aggregation: metric,
+              additivity: "non-additive" as const,
+              semanticType: RAW_VISIT_SITE_METRIC_RECIPES[metric].semanticType,
+            },
+          ]),
     ];
     return new RawVisitSiteMetricPartitions(
       metric,
@@ -359,8 +413,12 @@ export class RawVisitSiteMetricPartitions {
     | { readonly kind: "unsupported" | "unsafe-integer" } {
     // Object identity is stronger than checking a serialized metadata claim.
     // Even a byte-identical replacement table is not the authorized source.
-    if (source !== this.#table || fieldId !== this.#metric)
-      return { kind: "unsupported" };
+    if (source !== this.#table) return { kind: "unsupported" };
+    if (this.#metric === "durationSampleStatistics")
+      return isVisitDurationStatisticField(fieldId)
+        ? this.#reaggregateDuration(fieldId, charge)
+        : { kind: "unsupported" };
+    if (fieldId !== this.#metric) return { kind: "unsupported" };
     // An empty grant has no measured count. A fully admitted, nonempty site
     // domain with no Pages is an exact zero, including uninitialized sites.
     if (!this.#hasAuthorizedSites)
@@ -372,6 +430,8 @@ export class RawVisitSiteMetricPartitions {
     )!;
     for (const next of this.#states) {
       charge();
+      if (next.metric === "durationSampleStatistics")
+        return { kind: "unsupported" };
       const merged = mergeVisitSiteMetricStates(state, next);
       if (!merged) return { kind: "unsafe-integer" };
       state = merged;
@@ -380,6 +440,37 @@ export class RawVisitSiteMetricPartitions {
       kind: "exact",
       shape: "scalar",
       value: finalizeVisitSiteMetric(state),
+    };
+  }
+
+  #reaggregateDuration(
+    field: VisitDurationStatisticField,
+    charge: () => void,
+  ):
+    | {
+        readonly kind: "exact";
+        readonly shape: "scalar";
+        readonly value: number | null;
+      }
+    | { readonly kind: "unsupported" | "unsafe-integer" } {
+    let state = accumulateVisitDurationSamples({
+      sumMs: 0,
+      validCount: 0,
+      minMs: null,
+      maxMs: null,
+    })!;
+    for (const next of this.#states) {
+      charge();
+      if (next.metric !== "durationSampleStatistics")
+        return { kind: "unsupported" };
+      const merged = mergeVisitDurationSamples(state, next);
+      if (!merged) return { kind: "unsafe-integer" };
+      state = merged;
+    }
+    return {
+      kind: "exact",
+      shape: "scalar",
+      value: finalizeVisitDurationStatistic(state, field),
     };
   }
 }

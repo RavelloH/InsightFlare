@@ -159,6 +159,113 @@ export function finalizeVisitSiteMetric(
     : calculateArithmetic("div", state.numerator, state.denominator);
 }
 
+export const VISIT_DURATION_STATISTIC_FIELDS = [
+  "durationSampleSumMs",
+  "durationSampleMinMs",
+  "durationSampleMaxMs",
+] as const;
+export type VisitDurationStatisticField =
+  (typeof VISIT_DURATION_STATISTIC_FIELDS)[number];
+export type RawVisitPartitionMetric =
+  RawVisitSiteMetric | "durationSampleStatistics";
+export interface VisitDurationSampleAtoms {
+  readonly sumMs: number;
+  readonly validCount: number;
+  readonly minMs: number | null;
+  readonly maxMs: number | null;
+}
+const visitDurationSamples: unique symbol = Symbol("visitDurationSamples");
+export type VisitDurationSampleState = Readonly<
+  VisitDurationSampleAtoms & {
+    metric: "durationSampleStatistics";
+    [visitDurationSamples]: true;
+  }
+>;
+
+export function accumulateVisitDurationSamples(
+  atoms: VisitDurationSampleAtoms,
+): VisitDurationSampleState | null {
+  const { sumMs, validCount, minMs, maxMs } = atoms;
+  if (
+    !Number.isSafeInteger(sumMs) ||
+    !Number.isSafeInteger(validCount) ||
+    sumMs < 0 ||
+    validCount < 0
+  )
+    return null;
+  if (validCount === 0) {
+    if (sumMs !== 0 || minMs !== null || maxMs !== null) return null;
+  } else {
+    if (
+      minMs === null ||
+      maxMs === null ||
+      !Number.isSafeInteger(minMs) ||
+      !Number.isSafeInteger(maxMs) ||
+      minMs < 0 ||
+      maxMs < minMs ||
+      (validCount === 1 && minMs !== maxMs)
+    )
+      return null;
+    // Prove the total is consistent with actually observing both extrema.
+    // Internal exact comparison only; no BigInt is returned to a dataset.
+    const rest = BigInt(validCount - 1);
+    const min = BigInt(minMs);
+    const max = BigInt(maxMs);
+    const sum = BigInt(sumMs);
+    if (sum < rest * min + max || sum > rest * max + min) return null;
+  }
+  return Object.freeze({
+    [visitDurationSamples]: true as const,
+    metric: "durationSampleStatistics",
+    sumMs,
+    validCount,
+    minMs,
+    maxMs,
+  });
+}
+
+export function mergeVisitDurationSamples(
+  left: VisitDurationSampleState,
+  right: VisitDurationSampleState,
+): VisitDurationSampleState | null {
+  return accumulateVisitDurationSamples({
+    sumMs: left.sumMs + right.sumMs,
+    validCount: left.validCount + right.validCount,
+    minMs:
+      left.minMs === null
+        ? right.minMs
+        : right.minMs === null
+          ? left.minMs
+          : Math.min(left.minMs, right.minMs),
+    maxMs:
+      left.maxMs === null
+        ? right.maxMs
+        : right.maxMs === null
+          ? left.maxMs
+          : Math.max(left.maxMs, right.maxMs),
+  });
+}
+
+export function finalizeVisitDurationStatistic(
+  state: VisitDurationSampleState,
+  field: VisitDurationStatisticField,
+): number | null {
+  switch (field) {
+    case "durationSampleSumMs":
+      return state.validCount === 0 ? null : state.sumMs;
+    case "durationSampleMinMs":
+      return state.minMs;
+    case "durationSampleMaxMs":
+      return state.maxMs;
+  }
+}
+
+export function isVisitDurationStatisticField(
+  field: string,
+): field is VisitDurationStatisticField {
+  return VISIT_DURATION_STATISTIC_FIELDS.some((allowed) => allowed === field);
+}
+
 /** Closed inclusive ranges over observed views within one Session report. */
 export const OBSERVED_SESSION_VIEW_BANDS = Object.freeze({
   one: Object.freeze({ min: 1, max: 1 } as const),

@@ -2,7 +2,7 @@ import {
   AGGREGATE_OPERATORS,
   calculateArithmetic,
   RAW_VISIT_SITE_METRIC_RECIPES,
-  type RawVisitSiteMetric,
+  type RawVisitPartitionMetric,
 } from "@/lib/analytics/calculation";
 import { RawVisitSiteMetricPartitions } from "@/lib/analytics/dataset";
 import { D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
@@ -810,7 +810,7 @@ export async function readRawVisitSiteMetricPartitionsFromD1(
     "context" | "time" | "authorizationFingerprint"
   >,
   datasetId: string,
-  metric: RawVisitSiteMetric,
+  metric: RawVisitPartitionMetric,
   execution: EventExploreExecution = {},
 ): Promise<RawVisitSiteMetricPartitions> {
   const now = execution.now ?? Date.now;
@@ -867,9 +867,15 @@ export async function readRawVisitSiteMetricPartitionsFromD1(
     capturedAtMs: time.capturedAtMs,
   };
 
-  if (!Object.hasOwn(RAW_VISIT_SITE_METRIC_RECIPES, metric))
+  if (
+    metric !== "durationSampleStatistics" &&
+    !Object.hasOwn(RAW_VISIT_SITE_METRIC_RECIPES, metric)
+  )
     invalid("query", "unsupported_visit_site_partition_metric");
-  const atoms = RAW_VISIT_SITE_METRIC_RECIPES[metric].atoms;
+  const durationStatistics = metric === "durationSampleStatistics";
+  const atoms = durationStatistics
+    ? (["totalDurationMs", "durationViews"] as const)
+    : RAW_VISIT_SITE_METRIC_RECIPES[metric].atoms;
   const [primaryKey, denominatorKey] = atoms;
   const input = {
     context,
@@ -911,7 +917,18 @@ export async function readRawVisitSiteMetricPartitionsFromD1(
     }
   };
   await verifyLiveSites();
-  const rows = await readTeamVisitAggregates(env, input, plan, guard);
+  const extrema = new Map<string, RawDurationExtrema>();
+  const rows = await readTeamVisitAggregates(
+    env,
+    input,
+    plan,
+    guard,
+    durationStatistics
+      ? (siteId, range) => {
+          extrema.set(siteId, range);
+        }
+      : undefined,
+  );
   await verifyLiveSites();
   const unavailable = () => {
     throw new AnalyticsProviderDomainError({
@@ -932,6 +949,18 @@ export async function readRawVisitSiteMetricPartitionsFromD1(
       return { siteId: site.value, count: primary };
     const denominator = measures[denominatorKey];
     if (typeof denominator !== "number") return unavailable();
+    if (durationStatistics) {
+      const range = extrema.get(site.value);
+      if (!range) return unavailable();
+      return {
+        siteId: site.value,
+        durations: {
+          sumMs: primary,
+          validCount: denominator,
+          ...range,
+        },
+      };
+    }
     return { siteId: site.value, numerator: primary, denominator };
   });
   return (
@@ -1020,11 +1049,20 @@ function planTeamVisitAggregates(
   };
 }
 
+type RawDurationExtrema = {
+  readonly minMs: number | null;
+  readonly maxMs: number | null;
+};
+
 async function readTeamVisitAggregates(
   env: Env,
   input: VisitExploreQuery,
   plan: ReturnType<typeof planTeamVisitAggregates>,
   guard: () => void,
+  captureDurationExtrema?: (
+    siteId: string,
+    extrema: RawDurationExtrema,
+  ) => void,
 ): Promise<ExploreRow[]> {
   if (!plan) return [];
   const { range, w, dimensions, brush, shards, atoms, currentRawTeam } = plan;
@@ -1035,6 +1073,15 @@ async function readTeamVisitAggregates(
   const usesSessions = usesBounces || atoms.includes("sessions");
   const usesVisitors = atoms.includes("visitors");
   const usesDurationSum = atoms.includes("totalDurationMs");
+  if (
+    captureDurationExtrema &&
+    (!currentRawTeam ||
+      !usesDurationSum ||
+      !atoms.includes("durationViews") ||
+      dims.length !== 1 ||
+      dims[0]?.field.field !== "site")
+  )
+    invalid("measures", "unsupported_raw_duration_sample_shape");
   const qualifiedColumns = [
     ...dimSql.map((d) => d.sql),
     ...(usesSessions || usesVisitors ? ["q.site_pk"] : []),
@@ -1054,6 +1101,12 @@ async function readTeamVisitAggregates(
     ...(usesDurationSum
       ? [
           "max(CASE WHEN f.explore_duration <> CAST(f.explore_duration AS INTEGER) THEN 1 ELSE 0 END) AS unsafeDuration",
+        ]
+      : []),
+    ...(captureDurationExtrema
+      ? [
+          "MIN(f.explore_duration) AS sampleMinMs",
+          "MAX(f.explore_duration) AS sampleMaxMs",
         ]
       : []),
   ];
@@ -1080,7 +1133,11 @@ async function readTeamVisitAggregates(
     bytes = 0;
   const groups = new Map<
     string,
-    { dimensions: ExploreRow["dimensions"]; atoms: TeamVisitAtoms }
+    {
+      dimensions: ExploreRow["dimensions"];
+      atoms: TeamVisitAtoms;
+      extrema?: RawDurationExtrema;
+    }
   >();
   for (const { siteIds: chunk, dataset } of shards) {
     guard();
@@ -1191,6 +1248,8 @@ async function readTeamVisitAggregates(
       const tokens = dims.map((_, i) => decode(row["d" + i], i));
       const key = JSON.stringify(tokens);
       let group = groups.get(key);
+      if (captureDurationExtrema && group)
+        invalid("measures", "overlapping_raw_duration_sample_site");
       if (!group) {
         const dimensions = Object.create(null) as Record<
           string,
@@ -1213,6 +1272,17 @@ async function readTeamVisitAggregates(
         groups.set(key, group);
         if (groups.size > MAX_GROUPS) expensive();
       }
+      if (captureDurationExtrema) {
+        if (
+          !Object.hasOwn(row, "sampleMinMs") ||
+          !Object.hasOwn(row, "sampleMaxMs")
+        )
+          invalid("measures", "unavailable_raw_duration_sample_extrema");
+        group.extrema = {
+          minMs: numeric(row.sampleMinMs, true),
+          maxMs: numeric(row.sampleMaxMs, true),
+        };
+      }
       for (const atom of atoms) {
         const subtotal = numeric(row[atom], true);
         if (subtotal === null || subtotal < 0)
@@ -1224,7 +1294,13 @@ async function readTeamVisitAggregates(
     }
   }
 
-  return [...groups].map(([key, { dimensions, atoms }]) => {
+  return [...groups].map(([key, { dimensions, atoms, extrema }]) => {
+    if (captureDurationExtrema) {
+      const site = dimensions.site;
+      if (site?.kind !== "value" || typeof site.value !== "string" || !extrema)
+        invalid("measures", "unavailable_raw_duration_sample_extrema");
+      captureDurationExtrema(site.value, extrema);
+    }
     const measures: Record<string, number | null> = Object.create(null);
     const metrics: ComparisonRawMetrics = { ...atoms, events: 0 };
     for (const m of input.measures) {

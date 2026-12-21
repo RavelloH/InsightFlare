@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
+import { VISIT_DURATION_STATISTIC_FIELDS } from "@/lib/analytics/calculation";
 import {
   canvasTransformSchema,
   executeCanvasTransforms,
@@ -1441,6 +1442,181 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
       expect(
         local.trace.preparedSql.filter((sql) => /\bFROM visits\b/i.test(sql)),
       ).toHaveLength(1);
+    } finally {
+      local.db.close();
+    }
+  });
+
+  it("shares one sealed raw Visit query for exact duration sum, min, and max through the Canvas DAG", async () => {
+    const local = crossSiteFixture(100);
+    try {
+      local.db.exec("DELETE FROM visits");
+      const add = local.db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,status,
+        started_at,last_activity_at,pathname,hostname,duration_ms
+      ) VALUES (?,?,?,'same','visitor','complete',?,?,'/','example.test',?)`);
+      for (const [site, durations] of [
+        [1, [0, 12, 12, null, -1]],
+        [99, [100, 180, 180]],
+        [2, [9999]],
+        [3, [0, 0]],
+        [4, [null, -1]],
+        [5, [11, 11]],
+      ] as const) {
+        for (const [i, duration] of durations.entries())
+          add.run(
+            site,
+            `site-${site}`,
+            `duration-${site}-${i}`,
+            from + i,
+            from + i,
+            duration,
+          );
+      }
+      add.run(1, "site-1", "before", from - 1, from, 900);
+      add.run(99, "site-99", "end", from + day, from + day, 950);
+      const current = createQueryTime(from, from + day, "UTC", twoDays.nowMs);
+      const nodes = VISIT_DURATION_STATISTIC_FIELDS.map((metric) => ({
+        id: `aggregate_${metric}`,
+        kind: "reaggregate" as const,
+        inputs: ["sites"],
+        params: { fieldId: metric, as: "ms" },
+      }));
+      expect(canvasTransformSchema.safeParse(nodes[0]).success).toBe(false);
+      async function read(ids: readonly string[]) {
+        local.trace.preparedSql.length = 0;
+        local.trace.bindings.length = 0;
+        const snapshot = createSemanticSubjectDomain({
+          origin: "team",
+          teamId: "team" as TeamId,
+          siteIds: ids.map((id) => id as SiteId),
+        });
+        return readRawVisitSiteMetricPartitionsFromD1(
+          local.env,
+          snapshot,
+          {
+            context: teamQueryContext(
+              "team",
+              "private-dashboard",
+              snapshot.siteIds,
+            ),
+            time: current,
+            authorizationFingerprint: "fixture-owner",
+          },
+          "sites",
+          "durationSampleStatistics",
+        );
+      }
+
+      for (const [ids, expected, reads] of [
+        [[], [null, null, null], 0],
+        [["site-4"], [null, null, null], 2],
+        [["site-3"], [0, 0, 0], 2],
+        [["site-5"], [22, 11, 11], 2],
+        [["site-1"], [24, 0, 12], 2],
+        [["site-1", "site-99"], [484, 0, 180], 2],
+        [local.ids.filter((id) => id !== "site-2").reverse(), [506, 0, 180], 4],
+      ] as const) {
+        const proof = await read(ids);
+        const factSQL = local.trace.preparedSql.filter((sql) =>
+          /\bFROM visits\b/i.test(sql),
+        );
+        expect(factSQL).toHaveLength(reads);
+        const aggregateSQL = factSQL.filter((sql) =>
+          sql.includes("sampleMinMs"),
+        );
+        expect(aggregateSQL).toHaveLength(reads / 2);
+        for (const sql of aggregateSQL) {
+          expect(sql).toContain("MIN(f.explore_duration) AS sampleMinMs");
+          expect(sql).toContain("MAX(f.explore_duration) AS sampleMaxMs");
+          expect(sql).toContain("TOTAL(f.explore_duration) AS totalDurationMs");
+          expect(sql).toContain("count(f.explore_duration) AS durationViews");
+        }
+        if (reads === 4)
+          expect(
+            factSQL.map(
+              (sql) =>
+                local.trace.bindings[local.trace.preparedSql.indexOf(sql)]!
+                  .length,
+            ),
+          ).toEqual([100, 100, 5, 5]);
+        expect(JSON.stringify(proof)).toBe("{}");
+        if (ids.length) {
+          const oracle = local.db
+            .prepare(
+              `SELECT SUM(duration_ms) s, MIN(duration_ms) lo, MAX(duration_ms) hi
+            FROM visits WHERE site_pk IN (${ids.map(() => "?").join(",")})
+              AND started_at >= ? AND started_at < ?
+              AND typeof(duration_ms) IN ('integer','real') AND duration_ms >= 0`,
+            )
+            .get(
+              ...ids.map((id) => Number(id.split("-")[1])),
+              from,
+              from + day,
+            )!;
+          expect(Object.values(oracle)).toEqual(expected);
+        }
+        const before = local.trace.preparedSql.length;
+        const merged = executeInternalScopedMetricDag(proof, nodes);
+        expect(merged.ok).toBe(true);
+        if (!merged.ok) throw new Error(merged.issue.message);
+        for (const [index, node] of nodes.entries())
+          expect(merged.datasets.get(node.id)).toMatchObject({
+            columns: [
+              {
+                type: "integer",
+                unit: "ms",
+                semanticType: "duration",
+                additivity: "non-additive",
+              },
+            ],
+            rows: [{ values: { ms: datasetValue(expected[index]) } }],
+          });
+        expect(local.trace.preparedSql).toHaveLength(before);
+      }
+
+      const legacy = await queryAuthorizedVisitExploreFromD1(
+        local.env,
+        teamVisit(["site-1", "site-99"], {
+          time: current,
+          dimensions: [],
+          sort: undefined,
+          measures: [
+            { id: "legacyMean", operation: "metric", metric: "avgDurationMs" },
+            {
+              id: "durationMean",
+              operation: "avg",
+              field: { kind: "visit", field: "durationMs" },
+            },
+          ],
+        }),
+        {},
+      );
+      expect(legacy.value.rows[0]?.measures).toEqual({
+        legacyMean: 242,
+        durationMean: 484 / 6,
+      });
+      const update = local.db.prepare(
+        "UPDATE visits SET duration_ms=? WHERE visit_id=?",
+      );
+      update.run(100.5, "duration-99-0");
+      update.run(179.5, "duration-99-1"); // Integral total still contains inexact samples.
+      await expect(read(["site-1", "site-99"])).rejects.toMatchObject({
+        domainError: {
+          kind: "invalid-input",
+          issues: [{ path: "measures", code: "unsafe_measure_value" }],
+        },
+      });
+      update.run(100, "duration-99-0");
+      update.run(180, "duration-99-1");
+      update.run(Number.MAX_SAFE_INTEGER - 24, "duration-1-0");
+      const notSafelyMergeable = await read(["site-1", "site-99"]);
+      expect(
+        executeInternalScopedMetricDag(notSafelyMergeable, nodes),
+      ).toMatchObject({
+        ok: false,
+        issue: { code: "precision" },
+      });
     } finally {
       local.db.close();
     }

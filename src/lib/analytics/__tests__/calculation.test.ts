@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   accumulateObservedFixedBands,
+  accumulateVisitDurationSamples,
   accumulateVisitSiteMetric,
   ARITHMETIC_SYMBOLS,
   arithmeticOperatorBySymbol,
@@ -9,13 +10,16 @@ import {
   calculateArithmetic,
   countDistinctBy,
   finalizeObservedFixedBands,
+  finalizeVisitDurationStatistic,
   finalizeVisitSiteMetric,
   finiteNumber,
   mergeObservedFixedBands,
+  mergeVisitDurationSamples,
   mergeVisitSiteMetricStates,
   negateNumber,
   scalarExtremum,
   sumNumbers,
+  VISIT_DURATION_STATISTIC_FIELDS,
 } from "@/lib/analytics/calculation";
 
 import { arithmeticFixtures } from "./arithmetic-fixtures";
@@ -174,6 +178,73 @@ describe("shared analytics calculation", () => {
     expect(mergeVisitSiteMetricStates(a, max)).toBeNull();
     for (const invalid of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])
       expect(accumulateVisitSiteMetric("views", invalid)).toBeNull();
+  });
+
+  it("merges exact duration atom families, preserves measured zero extrema, and refuses contradictory or unsafe state", () => {
+    const empty = accumulateVisitDurationSamples({
+      validCount: 0,
+      sumMs: 0,
+      minMs: null,
+      maxMs: null,
+    })!;
+    const zero = accumulateVisitDurationSamples({
+      validCount: 2,
+      sumMs: 0,
+      minMs: 0,
+      maxMs: 0,
+    })!;
+    const a = accumulateVisitDurationSamples({
+      validCount: 3,
+      sumMs: 24,
+      minMs: 0,
+      maxMs: 12,
+    })!;
+    const b = accumulateVisitDurationSamples({
+      validCount: 3,
+      sumMs: 460,
+      minMs: 100,
+      maxMs: 180,
+    })!;
+    const finish = (value: typeof empty) =>
+      VISIT_DURATION_STATISTIC_FIELDS.map((id) =>
+        finalizeVisitDurationStatistic(value, id),
+      );
+    expect(finish(empty)).toEqual([null, null, null]);
+    expect(finish(zero)).toEqual([0, 0, 0]);
+    expect(mergeVisitDurationSamples(empty, a)).toEqual(a);
+    expect(mergeVisitDurationSamples(b, a)).toEqual(
+      mergeVisitDurationSamples(a, b),
+    );
+    expect(finish(mergeVisitDurationSamples(a, b)!)).toEqual([484, 0, 180]);
+    expect(
+      finish(
+        accumulateVisitDurationSamples({
+          validCount: 2,
+          sumMs: 22,
+          minMs: 11,
+          maxMs: 11,
+        })!,
+      ),
+    ).toEqual([22, 11, 11]);
+    for (const duration of [
+      { validCount: 0, sumMs: 0, minMs: 0, maxMs: 0 },
+      { validCount: 1, sumMs: 1, minMs: null, maxMs: 1 },
+      { validCount: 1, sumMs: 1, minMs: 0, maxMs: 1 },
+      { validCount: 3, sumMs: 4, minMs: 1, maxMs: 3 },
+      { validCount: 3, sumMs: 140, minMs: 50, maxMs: 40 },
+      { validCount: 2, sumMs: 1, minMs: 0.5, maxMs: 0.5 },
+      { validCount: 1, sumMs: -1, minMs: -1, maxMs: -1 },
+      { validCount: 1, sumMs: Infinity, minMs: Infinity, maxMs: Infinity },
+      { validCount: 1, sumMs: Number.MAX_SAFE_INTEGER + 1, minMs: 1, maxMs: 1 },
+    ])
+      expect(accumulateVisitDurationSamples(duration)).toBeNull();
+    const max = accumulateVisitDurationSamples({
+      validCount: 1,
+      sumMs: Number.MAX_SAFE_INTEGER,
+      minMs: Number.MAX_SAFE_INTEGER,
+      maxMs: Number.MAX_SAFE_INTEGER,
+    })!;
+    expect(mergeVisitDurationSamples(a, max)).toBeNull();
   });
 
   it("merges only exact fixed Session bands without mistaking an empty population for measured zero bins", () => {

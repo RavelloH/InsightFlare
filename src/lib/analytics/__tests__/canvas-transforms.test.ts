@@ -2029,3 +2029,39 @@ it("keeps raw View counts bounded and tied to an exactly admitted domain", () =>
     ),
   ).toEqual({ kind: "unsupported" });
 });
+
+it("keeps a sealed duration statistic family separate from means, duplicated scope, and partial datasets", () => {
+  const make = RawVisitSiteMetricPartitions.fromCompleteCurrentRaw;
+  const window = { fromMs: 1, toMs: 10, timeZone: "UTC" };
+  const a = {
+    siteId: "a",
+    durations: { validCount: 1, sumMs: 5, minMs: 5, maxMs: 5 },
+  };
+  expect(
+    make("durationSampleStatistics", "raw", window, ["a"], [a, a]),
+  ).toBeNull();
+  expect(make("durationSampleMeanMs", "raw", window, ["a"], [a])).toBeNull();
+  expect(
+    make(
+      "durationSampleStatistics",
+      "raw",
+      window,
+      ["a"],
+      [{ siteId: "a", numerator: 5, denominator: 1 }],
+    ),
+  ).toBeNull();
+  const family = make("durationSampleStatistics", "raw", window, ["a"], [a])!;
+  expect(
+    family.reaggregate(
+      {
+        ...family.table,
+        metadata: { ...family.table.metadata, completeness: "partial" },
+      },
+      "durationSampleMinMs",
+      () => {},
+    ),
+  ).toEqual({ kind: "unsupported" });
+  expect(
+    family.reaggregate(family.table, "durationSampleMeanMs", () => {}),
+  ).toEqual({ kind: "unsupported" });
+});
