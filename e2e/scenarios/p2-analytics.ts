@@ -366,6 +366,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await privateCanvasScenario({ baseURL, browser, page }, "ranking");
   });
 
+  test("DAG A1 paired Compare: distinct saved scalar Visit periods and filters", async ({
+    baseURL,
+    browser,
+    page,
+  }) => {
+    await privateCanvasScenario({ baseURL, browser, page }, "paired");
+  });
+
   test("DAG DST private Visit hourly preview: repeated local hour and exclusive bound", async ({
     baseURL,
     browser,
@@ -395,10 +403,17 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       page,
     }: { baseURL: string | undefined; browser: Browser; page: Page },
     scenario:
-      "existing" | "views" | "visitors" | "ranking" | "dst" | "hourly-bars",
+      | "existing"
+      | "views"
+      | "visitors"
+      | "ranking"
+      | "dst"
+      | "hourly-bars"
+      | "paired",
   ) {
     test.setTimeout(180_000);
-    const convert = scenario !== "existing";
+    const paired = scenario === "paired";
+    const convert = scenario !== "existing" && !paired;
     const visitors = scenario === "visitors";
     const ranking = scenario === "ranking";
     const dst = scenario === "dst";
@@ -411,9 +426,11 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           ? "a1-ranking"
           : visitors
             ? "a1-visitors"
-            : convert
-              ? "a1-convert"
-              : "a1-canvas";
+            : paired
+              ? "a1-paired"
+              : convert
+                ? "a1-convert"
+                : "a1-canvas";
     const dashboardId = hourlyBars
       ? "34567890-1234-4234-8234-123456789ab6"
       : dst
@@ -422,16 +439,20 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           ? "34567890-1234-4234-8234-123456789ab8"
           : visitors
             ? "34567890-1234-4234-8234-123456789ab9"
-            : convert
-              ? "34567890-1234-4234-8234-123456789abf"
-              : "34567890-1234-4234-8234-123456789abc";
+            : paired
+              ? "34567890-1234-4234-8234-123456789ab5"
+              : convert
+                ? "34567890-1234-4234-8234-123456789abf"
+                : "34567890-1234-4234-8234-123456789abc";
     const dashboardName = hourlyBars
       ? "A1 bounded hourly bars"
       : ranking
         ? "A1 authorized ranking"
         : visitors
           ? "A1 identity metric"
-          : "A1 scoped visits";
+          : paired
+            ? "A1 paired Visit comparison"
+            : "A1 scoped visits";
     const cardTitle = hourlyBars
       ? "Visits by local hour"
       : ranking
@@ -505,11 +526,19 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const hourlyEnd = Date.parse("2026-11-01T09:00:00Z");
     const halfHour = 30 * 60_000;
 
+    const currentPath = "/a1-paired-current";
+    const referencePath = "/a1-paired-reference";
+    const currentFilter = 'page.path eq "' + currentPath + '"';
+    const referenceFilter = 'page.path eq "' + referencePath + '"';
+
     // Seed only the initial dashboard and facts in this isolated Worker. All
     // conversions, subsequent edits, sign-ins and membership changes use product paths.
     const config = {
       version: convert ? 2 : 3,
-      defaults: { range: { preset: "7d" } },
+      defaults: {
+        range: { preset: "7d" },
+        ...(paired ? { filterDsl: currentFilter } : {}),
+      },
       layout: {
         baseColumns: 6,
         items: [{ cardId, size: hourlyBars ? "fat" : "cube" }],
@@ -524,7 +553,10 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
               id: "visit-count",
               source: convert
                 ? { type: "site", siteId: a.id }
-                : { type: "sites", siteIds: [a.id, b.id] },
+                : {
+                    type: "sites",
+                    siteIds: paired ? [a.id, b.id].sort() : [a.id, b.id],
+                  },
               context: {
                 filterMode: "inherit",
                 ...(ranking || hourlyBars ? { comparison: "never" } : {}),
@@ -609,6 +641,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       id: string,
       time: number,
       visitorId = id,
+      pathname = "/a1-fixture",
     ) => {
       // Existing cases share the setup but may also run in the same suite.
       const identity = sqlText(slug + "-" + id);
@@ -619,7 +652,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           identity,
           identity,
           sqlText(visitorId),
-          "'/a1-fixture'",
+          sqlText(pathname),
           time,
           time,
           "'complete'",
@@ -635,7 +668,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       id: string,
       daysAgo: number,
       visitorId?: string,
-    ) => visitAt(siteId, id, now - daysAgo * day, visitorId);
+      pathname?: string,
+    ) => visitAt(siteId, id, now - daysAgo * day, visitorId, pathname);
     const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
       sql: [
         "INSERT OR IGNORE INTO site_identities(site_id) VALUES " +
@@ -646,18 +680,46 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           "a1-current-a",
           1,
           visitors ? "same-local-visitor" : undefined,
+          paired ? currentPath : undefined,
         ),
         visit(
           b.id,
           "a1-current-b",
           2,
           visitors ? "same-local-visitor" : undefined,
+          paired ? currentPath : undefined,
         ),
         ...(visitors
           ? [visit(a.id, "a1-repeated-on-a", 3, "same-local-visitor")]
           : []),
-        visit(b.id, "a1-reference-b", 10),
-        visit(c.id, "a1-excluded-c", 1),
+        visit(
+          b.id,
+          "a1-reference-b",
+          10,
+          undefined,
+          paired ? referencePath : undefined,
+        ),
+        visit(
+          c.id,
+          "a1-excluded-c",
+          1,
+          undefined,
+          paired ? currentPath : undefined,
+        ),
+        ...(paired
+          ? [
+              visit(a.id, "current-wrong-path", 1, undefined, referencePath),
+              visit(a.id, "reference-current-path", 9, undefined, currentPath),
+              visit(
+                b.id,
+                "reference-current-path-too",
+                11,
+                undefined,
+                currentPath,
+              ),
+              visit(c.id, "reference-ungranted", 10, undefined, referencePath),
+            ]
+          : []),
         ...(ranking
           ? [
               visit(a.id, "rank-a-repeat", 1),
@@ -892,9 +954,13 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             JSON.parse(request.searchParams.get("reference")!),
           ).toMatchObject({
             mode: "previous",
+            ...(paired ? { filterDsl: referenceFilter } : {}),
           });
         }
-        expect(await response.json()).toMatchObject({
+        if (paired)
+          expect(request.searchParams.get("filterDsl")).toBe(currentFilter);
+        const payload = await response.json();
+        expect(payload).toMatchObject({
           cards: [
             {
               cardId,
@@ -912,6 +978,37 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             },
           ],
         });
+        if (paired && compare) {
+          const range = JSON.parse(request.searchParams.get("timeRange")!);
+          expect(payload.cards[0].data).toMatchObject({
+            queriesExecuted: 2,
+            datasets: [
+              {
+                ...values(2),
+                metadata: {
+                  grain: "visit",
+                  completeness: "complete",
+                  precision: "exact",
+                  window: {
+                    fromMs: Date.parse(range.from),
+                    toMs: Date.parse(range.to),
+                  },
+                },
+              },
+            ],
+            referenceDatasets: [
+              {
+                ...values(1),
+                metadata: {
+                  grain: "visit",
+                  completeness: "complete",
+                  precision: "exact",
+                  window: { toMs: Date.parse(range.from) - 1 },
+                },
+              },
+            ],
+          });
+        }
       };
 
       const link = page.getByRole("link", { name: dashboardName, exact: true });
@@ -1411,6 +1508,24 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       );
       const authorized = await detail;
       expect(authorized.status()).toBe(200);
+      const savedBefore = paired ? (await authorized.json()).dashboard : null;
+      if (paired)
+        expect(savedBefore).toMatchObject({
+          configVersion: 3,
+          storedConfigVersion: 3,
+          revision: 1,
+          config: {
+            defaults: { filterDsl: currentFilter },
+            cards: [
+              {
+                id: cardId,
+                queries: [
+                  { source: { type: "sites", siteIds: [a.id, b.id].sort() } },
+                ],
+              },
+            ],
+          },
+        });
       expect(
         authorized
           .headers()
@@ -1436,17 +1551,73 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
 
       await page.getByRole("button", { name: "Compare", exact: true }).click();
       await page.getByText("Previous period", { exact: true }).click();
+      if (paired) {
+        await page.getByText("Custom filter", { exact: true }).click();
+        await page
+          .getByRole("button", { name: "Custom filter", exact: true })
+          .click();
+        const custom = page.getByRole("dialog", {
+          name: "Custom filter",
+          exact: true,
+        });
+        await custom
+          .getByRole("textbox", { name: "Filter expression", exact: true })
+          .click();
+        const dsl = page.getByRole("dialog", {
+          name: "DSL editor",
+          exact: true,
+        });
+        await dsl
+          .getByRole("textbox", { name: "Filter expression", exact: true })
+          .fill(referenceFilter);
+        await dsl
+          .getByRole("button", { name: "Confirm changes", exact: true })
+          .click();
+        await expect(dsl).toBeHidden();
+        await custom
+          .getByRole("button", { name: "Apply Filters", exact: true })
+          .click();
+        await expect(custom).toBeHidden();
+      }
       const comparedBatch = waitForScoped("data-batch", true);
       await page
         .getByRole("button", { name: "Apply comparison", exact: true })
         .click();
       await verifyBatch(await comparedBatch, true);
       await expect(metric).toHaveText("2");
+      const verifyVisiblePair = async () => {
+        await expect(canvas.locator("[data-canvas-change]")).toHaveText(
+          "+100.0%",
+        );
+        const bars = canvas.locator('[data-canvas-mark="reference-bar"]');
+        await expect(bars).toHaveCount(2);
+        for (const [index, label, count] of [
+          [0, "This period", "2"],
+          [1, "Previous period", "1"],
+        ] as const) {
+          await expect(bars.nth(index)).toBeVisible();
+          const row = bars.nth(index).locator("xpath=../..");
+          await expect(row.getByText(label, { exact: true })).toBeVisible();
+          await expect(row.getByText(count, { exact: true })).toBeVisible();
+        }
+      };
+      if (paired) await verifyVisiblePair();
 
       const reloaded = waitForScoped("data-batch", true);
+      const reloadedDetail = paired ? waitForScoped(null) : undefined;
       await page.reload({ waitUntil: "domcontentloaded" });
       await verifyBatch(await reloaded, true);
       await expect(metric).toHaveText("2");
+      if (reloadedDetail) {
+        await verifyVisiblePair();
+        const after = await reloadedDetail;
+        expect(after.status()).toBe(200);
+        expect((await after.json()).dashboard).toEqual(savedBefore);
+        expect(scopedRequests.every(({ method }) => method === "GET")).toBe(
+          true,
+        );
+        return;
+      }
 
       await setMemberSites([a.id]);
       const denied = waitForScoped(null);
