@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import {
   type CanvasTransformIssue,
+  createInternalReadyCanvasDemand,
   executeCanvasComparisonTransforms,
   executeCanvasTransforms,
   executeInternalDemandedTransforms,
@@ -2335,7 +2336,12 @@ async function readCanvasCardQueries(
   config: CanvasReadableConfig,
   card: PrivateCanvasPreviewCard,
   options: CanvasCardReadOptions,
-  demand?: CanvasDemandPlan["queryIds"],
+  demand?: {
+    readonly plan: CanvasDemandPlan;
+    readonly native?: NonNullable<
+      ReturnType<typeof prepareDemandNativeScalars>
+    >;
+  },
 ) {
   const timeLimit = AbortSignal.timeout(EVENT_EXPLORE_DEADLINE_MS);
   options = {
@@ -2344,8 +2350,9 @@ async function readCanvasCardQueries(
       ? AbortSignal.any([options.signal, timeLimit])
       : timeLimit,
   };
-  const global = canvasGlobalWindow(config, options);
+  const global = demand?.native?.global ?? canvasGlobalWindow(config, options);
   const scheduler = options.scheduler ?? createCanvasRequestScheduler();
+
   const cache = new Map<string, Promise<unknown>>();
   let readsUsed = 0;
   const runResolved: ResolvedCanvasRead = async <T>(
@@ -2371,9 +2378,8 @@ async function readCanvasCardQueries(
     cache.set(key, pending);
     return pending;
   };
-  const run: CanvasExecute = async <T>(
+  const authorizedIntent = async (
     intent: CanvasQueryIntent,
-    execute: (signal: AbortSignal) => Promise<T>,
     sourceAuthority?: readonly unknown[],
   ) => {
     options.signal?.throwIfAborted();
@@ -2394,6 +2400,17 @@ async function readCanvasCardQueries(
             options.nowMs,
             ...(intent.factBrush ? [intent.factBrush] : []),
           ];
+    return { authority, operation };
+  };
+  const run: CanvasExecute = async <T>(
+    intent: CanvasQueryIntent,
+    execute: (signal: AbortSignal) => Promise<T>,
+    sourceAuthority?: readonly unknown[],
+  ) => {
+    const { authority, operation } = await authorizedIntent(
+      intent,
+      sourceAuthority,
+    );
     return runResolved(authority, operation, execute);
   };
   const queries: CanvasQueryRead[] = [];
@@ -2422,10 +2439,97 @@ async function readCanvasCardQueries(
           : error instanceof Error && error.message === "capability-denied"
             ? "capability-denied"
             : "data_unavailable";
+  if (demand?.native) {
+    const native = demand.native;
+    const ready = createInternalReadyCanvasDemand(
+      demand.plan.transforms,
+      options.signal,
+    );
+    const execute = options.executeExplore;
+    type Admitted = {
+      readonly item: (typeof native.items)[number];
+      readonly key: Awaited<ReturnType<typeof authorizedIntent>>;
+    };
+    const admitted: Admitted[] = [];
+    const settled = new Map<string, CanvasQueryRead>();
+    function settle(result: CanvasQueryRead) {
+      settled.set(result.queryId, result);
+      ready.accept(result.queryId, demandLeafOutcome(result));
+    }
+    // Validate all authorized identities in stored order without touching
+    // facts. The next synchronous reservation loop invokes the existing
+    // scheduler; its providers first run in a subsequent microtask.
+    for (const item of native.items) {
+      try {
+        if (execute)
+          admitted.push({ item, key: await authorizedIntent(item.intent) });
+        else
+          settle({
+            queryId: item.query.id,
+            status: "error",
+            code: "explore_not_available",
+          });
+      } catch (error) {
+        settle({
+          queryId: item.query.id,
+          status: "error",
+          code: errorCode(error),
+        });
+      }
+    }
+    const pending = admitted.map(({ item, key }) => {
+      const { query, intent } = item;
+      return runResolved(key.authority, key.operation, (signal) =>
+        execute!(intent.siteId, intent.input, intent.filters, signal),
+      )
+        .then(async (page) => {
+          if (
+            page.ok &&
+            (page.data.pagination.hasMore ||
+              page.data.pagination.nextCursor ||
+              page.data.comparison ||
+              page.data.rows.length !== 1 ||
+              page.meta.source !== "raw")
+          )
+            return {
+              queryId: query.id,
+              status: "error" as const,
+              code: "demand_scalar_incomplete",
+            };
+          return exploreCanvasQuery(
+            config,
+            query,
+            global,
+            options,
+            run,
+            runResolved,
+            () => false,
+            undefined,
+            false,
+            page,
+          );
+        })
+        .catch((error: unknown): CanvasQueryRead => ({
+          queryId: query.id,
+          status: "error",
+          code: errorCode(error),
+          ...(error instanceof CanvasDatasetError ? { path: error.path } : {}),
+        }))
+        .then(settle);
+    });
+    await Promise.all(pending);
+    return {
+      queries: native.items.map(({ query }) => settled.get(query.id)!),
+      readsUsed,
+      signal: options.signal,
+      computed: ready.outcomes,
+    };
+  }
+
   // Stable ordering makes the <=8-unique budget deterministic. Cross-card
   // scheduling still permits four genuine simultaneous provider reads.
   const requested = demand
-    ? card.queries.filter(({ id }) => demand.has(id))
+    ? card.queries.filter(({ id }) => demand.plan.queryIds.has(id))
     : card.queries;
   for (const [queryIndex, query] of requested.entries()) {
     try {
@@ -2529,13 +2633,12 @@ function prepareDemandNativeScalars(
   const filter = parseBindingFilter(config.defaults.filterDsl);
   if (!filter) return null;
   type Item = {
-    readonly index: number;
     readonly query: Extract<DashboardQueryV2, { kind: "explore" }>;
     readonly intent: Extract<CanvasQueryIntent, { kind: "explore" }>;
   };
   const items: Item[] = [];
   let window: string | undefined;
-  for (const [index, query] of card.queries.entries()) {
+  for (const query of card.queries) {
     if (!queryIds.has(query.id)) continue;
     if (
       query.kind !== "explore" ||
@@ -2563,7 +2666,6 @@ function prepareDemandNativeScalars(
     if (window !== undefined && candidate !== window) return null;
     window = candidate;
     items.push({
-      index,
       query,
       intent: {
         kind: "explore",
@@ -2576,12 +2678,23 @@ function prepareDemandNativeScalars(
   return { global, items };
 }
 
+function demandLeafOutcome(query: CanvasQueryRead): InternalCanvasNodeOutcome {
+  return query.status === "error"
+    ? { status: "failed", code: query.code }
+    : {
+        status: query.status === "ok" ? "success" : "partial",
+        dataset: query.current,
+      };
+}
+
 export type InternalCanvasDemandRead =
   | { readonly ok: false; readonly issue: CanvasTransformIssue }
   | {
       readonly ok: true;
       readonly queriesExecuted: number;
       readonly nodes: ReadonlyMap<string, InternalCanvasNodeOutcome>;
+      /** Internal proof diagnostic only. Public results keep authored order. */
+      readonly settlementOrder?: readonly string[];
       readonly roots: readonly {
         readonly ref: ColumnRef;
         readonly availability: CanvasDemandPlan["roots"][number]["availability"];
@@ -2617,10 +2730,10 @@ export async function readInternalDemandedCanvasCard(
       },
     };
   const { card } = plan;
-  if (
-    plan.nativeScalar &&
-    !prepareDemandNativeScalars(config, card, plan.queryIds, options)
-  )
+  const native = plan.nativeScalar
+    ? prepareDemandNativeScalars(config, card, plan.queryIds, options)
+    : undefined;
+  if (plan.nativeScalar && !native)
     return {
       ok: false,
       issue: {
@@ -2630,29 +2743,24 @@ export async function readInternalDemandedCanvasCard(
           "Demanded Align needs the same unfiltered current reporting window on all inputs",
       },
     };
-  const { queries, readsUsed, signal } = await readCanvasCardQueries(
-    config,
-    card,
-    options,
-    plan.queryIds,
-  );
-  const inputs = new Map<string, InternalCanvasNodeOutcome>();
-  for (const query of queries) {
-    inputs.set(
-      query.queryId,
-      query.status === "error"
-        ? { status: "failed", code: query.code }
-        : {
-            status: query.status === "ok" ? "success" : "partial",
-            dataset: query.current,
-          },
-    );
-  }
-  const computed = executeInternalDemandedTransforms(
-    inputs,
-    plan.transforms,
+  const {
+    queries,
+    readsUsed,
     signal,
-  );
+    computed: scheduled,
+  } = await readCanvasCardQueries(config, card, options, {
+    plan,
+    ...(native ? { native } : {}),
+  });
+  const computed =
+    scheduled ??
+    executeInternalDemandedTransforms(
+      new Map(
+        queries.map((query) => [query.queryId, demandLeafOutcome(query)]),
+      ),
+      plan.transforms,
+      signal,
+    );
   const nodes = new Map<string, InternalCanvasNodeOutcome>();
   for (const { id } of [...card.queries, ...card.transforms])
     nodes.set(id, computed.get(id) ?? { status: "skipped" });
@@ -2660,6 +2768,7 @@ export async function readInternalDemandedCanvasCard(
     ok: true,
     queriesExecuted: readsUsed,
     nodes,
+    ...(scheduled ? { settlementOrder: [...scheduled.keys()] } : {}),
     roots: plan.roots.map(({ ref, availability }) => {
       const result = nodes.get(ref.datasetId);
       const base = { ref, availability };

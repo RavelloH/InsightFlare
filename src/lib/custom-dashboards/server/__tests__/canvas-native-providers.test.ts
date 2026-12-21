@@ -860,6 +860,254 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
     }
   });
 
+  function seedMoreSites(db: DatabaseSync, ids: readonly string[]) {
+    const site = db.prepare(
+      "INSERT INTO sites(id,team_id,name,domain,created_at) VALUES (?,'t',?, ?,0)",
+    );
+    const identity = db.prepare(
+      "INSERT INTO site_identities(site_pk,site_id) VALUES (?,?)",
+    );
+    const visit = db.prepare(
+      "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,started_at,last_activity_at,duration_ms,status,pathname,hostname) VALUES (?1,?2,?3,?3,?3,?4,?4,0,'complete','/','fixture.test')",
+    );
+    for (const [index, id] of ids.entries()) {
+      site.run(id, id, id + ".test");
+      identity.run(100 + index, id);
+      visit.run(100 + index, id, "seed-" + id, startMs + 1);
+    }
+  }
+
+  function holdNativeGuard(env: Env) {
+    const original = env.DB;
+    const gate = new Map<
+      string,
+      ReturnType<typeof Promise.withResolvers<undefined>>
+    >();
+    const seen: string[] = [];
+    let active = 0;
+    let max = 0;
+    env.DB = {
+      ...original,
+      prepare(sql: string) {
+        const statement = original.prepare(sql);
+        if (!/SELECT count\(\*\) AS n FROM \(SELECT 1 FROM visits/i.test(sql))
+          return statement;
+        let site = "";
+        const bind = statement.bind.bind(statement);
+        const all = statement.all.bind(statement);
+        statement.bind = (...values: unknown[]) => {
+          site = String(values[0]);
+          return bind(...values);
+        };
+        statement.all = async function <T>() {
+          const waiting = gate.get(site) ?? Promise.withResolvers<undefined>();
+          gate.set(site, waiting);
+          seen.push(site);
+          active++;
+          max = Math.max(max, active);
+          try {
+            await waiting.promise;
+            return await all<T>();
+          } finally {
+            active--;
+          }
+        };
+        return statement;
+      },
+    };
+    return {
+      seen,
+      active: () => active,
+      max: () => max,
+      release(site: string) {
+        const waiting = gate.get(site) ?? Promise.withResolvers<undefined>();
+        gate.set(site, waiting);
+        waiting.resolve(undefined);
+      },
+    };
+  }
+
+  it("dispatches at most four real guards, commits ready Align before an unrelated held leaf and preserves authored cap/order", async () => {
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const { db, env } = createFixture(trace);
+    const otherSites = ["d", "e", "f", "g", "h", "i", "j"];
+    const guards = holdNativeGuard(env);
+    try {
+      seedMoreSites(db, otherSites);
+      const chosen = config(
+        [
+          scalar("a"),
+          scalar("twin"),
+          scalar("b", "b"),
+          ...otherSites.map((id) => scalar(id, id)),
+        ],
+        "",
+        [align("paired", "a", "b")],
+      );
+      const execute = vi.fn();
+      const pending = readPrivateCanvasDemandProof(
+        ownRequest(),
+        env,
+        {
+          ...principal,
+          session: claims("owner"),
+          config: chosen,
+          card: chosen.cards[0]!,
+          scheduler: createCanvasRequestScheduler({
+            onExecute: execute,
+            retainSettled: true,
+          }),
+        },
+        [
+          { datasetId: "paired", fieldId: "RightViews" },
+          { datasetId: "twin", fieldId: "Views" },
+          ...otherSites.map((datasetId) => ({ datasetId, fieldId: "Views" })),
+        ],
+      );
+      await vi.waitFor(() => expect(guards.seen).toEqual(["a", "b", "d", "e"]));
+      expect(guards.max()).toBe(4);
+      // Finish the right-hand input first and leave unrelated d held.
+      guards.release("b");
+      await vi.waitFor(() => expect(guards.seen).toContain("f"));
+      guards.release("a");
+      await vi.waitFor(() => expect(guards.seen).toContain("g"));
+      for (const id of ["e", "f", "g", "h", "i"]) guards.release(id);
+      await vi.waitFor(() => expect(guards.active()).toBe(1));
+      guards.release("d");
+      const result = await pending;
+      if (!result.ok) throw new Error(JSON.stringify(result.issue));
+      expect(result.queriesExecuted).toBe(8);
+      expect(guards.max()).toBe(4);
+      expect(guards.seen).toEqual(["a", "b", "d", "e", "f", "g", "h", "i"]);
+      expect(execute).toHaveBeenCalledTimes(8);
+      expect(factReads(trace)).toHaveLength(16);
+      const order = result.settlementOrder!;
+      expect(order.indexOf("paired")).toBeGreaterThan(order.indexOf("a"));
+      expect(order.indexOf("paired")).toBeGreaterThan(order.indexOf("b"));
+      expect(order.indexOf("paired")).toBeLessThan(order.indexOf("d"));
+      expect(result.nodes.get("paired")?.status).toBe("success");
+      expect(result.nodes.get("j")).toEqual({
+        status: "failed",
+        code: "query_budget_exceeded",
+      });
+      expect([...result.nodes.keys()]).toEqual([
+        "a",
+        "twin",
+        "b",
+        ...otherSites,
+        "paired",
+      ]);
+    } finally {
+      for (const id of ["a", "b", ...otherSites]) guards.release(id);
+      db.close();
+    }
+  });
+
+  it("shares both pending and settled authorized scalar reads for the same request", async () => {
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const { db, env } = createFixture(trace);
+    const guards = holdNativeGuard(env);
+    try {
+      const chosen = config([scalar("a"), scalar("b", "b")], "", [
+        align("paired", "a", "b"),
+      ]);
+      const ownerRequest = ownRequest();
+      const execute = vi.fn();
+      const scheduler = createCanvasRequestScheduler({
+        onExecute: execute,
+        retainSettled: true,
+      });
+      const subscribed = vi.spyOn(scheduler, "request");
+      const read = () =>
+        readPrivateCanvasDemandProof(
+          ownerRequest,
+          env,
+          {
+            ...principal,
+            session: claims("owner"),
+            config: chosen,
+            card: chosen.cards[0]!,
+            scheduler,
+          },
+          [{ datasetId: "paired", fieldId: "RightViews" }],
+        );
+      const first = read();
+      await vi.waitFor(() => expect(guards.seen).toEqual(["a", "b"]));
+      const twin = read();
+      await vi.waitFor(() => expect(subscribed).toHaveBeenCalledTimes(4));
+      expect(execute).toHaveBeenCalledTimes(2);
+      guards.release("a");
+      guards.release("b");
+      const results = [...(await Promise.all([first, twin])), await read()];
+      for (const result of results) {
+        expect(result).toMatchObject({
+          ok: true,
+          roots: [{ status: "success" }],
+        });
+      }
+      expect(subscribed).toHaveBeenCalledTimes(6);
+      expect(execute).toHaveBeenCalledTimes(2);
+      expect(factReads(trace)).toHaveLength(4);
+    } finally {
+      guards.release("a");
+      guards.release("b");
+      db.close();
+    }
+  });
+
+  it("does not begin queued provider reads after the internal owning request cancels", async () => {
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const { db, env } = createFixture(trace);
+    const guards = holdNativeGuard(env);
+    const controller = new AbortController();
+    const sites = ["a", "b", "d", "e", "f", "g"];
+    try {
+      seedMoreSites(db, sites.slice(2));
+      const chosen = config(
+        sites.map((id) => scalar(id, id)),
+        "",
+        [align("paired", "a", "b")],
+      );
+      const execute = vi.fn();
+      const pending = readPrivateCanvasDemandProof(
+        new Request(request, { signal: controller.signal }),
+        env,
+        {
+          ...principal,
+          session: claims("owner"),
+          config: chosen,
+          card: chosen.cards[0]!,
+          scheduler: createCanvasRequestScheduler({ onExecute: execute }),
+        },
+        [
+          { datasetId: "paired", fieldId: "RightViews" },
+          ...sites
+            .slice(2)
+            .map((datasetId) => ({ datasetId, fieldId: "Views" })),
+        ],
+      );
+      await vi.waitFor(() => expect(guards.seen).toEqual(["a", "b", "d", "e"]));
+      controller.abort();
+      const result = await pending;
+      if (!result.ok) throw new Error(JSON.stringify(result.issue));
+      for (const id of ["f", "g"])
+        expect(result.nodes.get(id)).toEqual({
+          status: "failed",
+          code: "request-cancelled",
+        });
+      expect(result.nodes.get("paired")?.status).toBe("blocked");
+      for (const id of sites) guards.release(id);
+      await vi.waitFor(() => expect(guards.active()).toBe(0));
+      expect(guards.seen).toEqual(["a", "b", "d", "e"]);
+      expect(execute).toHaveBeenCalledTimes(4);
+      expect(factReads(trace)).toHaveLength(4);
+    } finally {
+      controller.abort();
+      for (const id of sites) guards.release(id);
+      db.close();
+    }
+  });
+
   it("aligns exact native current scalars with two real authorized dependencies", async () => {
     const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
     const { db, env } = createFixture(trace);

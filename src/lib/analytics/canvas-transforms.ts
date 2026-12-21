@@ -724,6 +724,46 @@ export function executeInternalDemandedTransforms(
   return outcomes;
 }
 
+/** Request-local ready graph for the closed native scalar lane. The compiler
+ * proves one row and bounded width for successful nodes, so independent
+ * completion order cannot change which transforms exhaust the shared meter. */
+export function createInternalReadyCanvasDemand(
+  live: readonly CanvasDemandStep[],
+  signal?: AbortSignal,
+) {
+  const outcomes = new Map<string, InternalCanvasNodeOutcome>();
+  const evaluate = makeDemandTransformEvaluation(signal);
+  const downstream = new Map<string, CanvasDemandStep[]>();
+  const remaining = new Map<string, number>();
+  for (const step of live) {
+    const inputs = new Set(step.node.inputs);
+    remaining.set(step.node.id, inputs.size);
+    for (const id of inputs) {
+      const waiting = downstream.get(id) ?? [];
+      waiting.push(step);
+      downstream.set(id, waiting);
+    }
+  }
+  return {
+    outcomes: outcomes as ReadonlyMap<string, InternalCanvasNodeOutcome>,
+    accept(id: string, outcome: InternalCanvasNodeOutcome) {
+      if (outcomes.has(id)) return;
+      outcomes.set(id, outcome);
+      const completed = [id];
+      for (let i = 0; i < completed.length; i++) {
+        for (const step of downstream.get(completed[i]!) ?? []) {
+          const id = step.node.id;
+          const pending = remaining.get(id)! - 1;
+          remaining.set(id, pending);
+          if (pending !== 0) continue;
+          outcomes.set(id, evaluate(step, outcomes));
+          completed.push(id);
+        }
+      }
+    },
+  };
+}
+
 export function executeCanvasTransforms(
   inputs: readonly TypedDataset[],
   transforms: readonly CanvasTransform[],
