@@ -1507,6 +1507,351 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     }
   });
 
+  test("DAG A2 private Canvas observed activity: owner preview without saving", async ({
+    baseURL,
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    if (
+      !baseURL ||
+      !["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseURL).hostname)
+    )
+      throw new Error("This observation fixture needs a local Worker.");
+
+    const slug = "dag-observed-canvas";
+    const username = slug + "-owner";
+    const password = slug + "-local-password";
+    const dashboardId = "34567890-1234-4234-8234-123456789ac2";
+    const cardId = "observed-fixture-views";
+    await signIn(page, "admin", context.adminPassword);
+    const owner = await apiRequest<User & { team: Team }>(
+      page,
+      "POST",
+      "/api/private/admin/users",
+      {
+        username,
+        email: username + "@example.test",
+        name: "Observed Canvas owner",
+        password,
+        systemRole: "user",
+        teamName: "Observed Canvas",
+        teamSlug: slug,
+      },
+    );
+    expect(owner.status, JSON.stringify(owner.payload)).toBe(200);
+    const { id: ownerId, team } = owner.payload.data!;
+    const site = async (label: "A" | "B") => {
+      const name = "Observed Canvas " + label;
+      const response = await apiRequest<{ id: string }>(
+        page,
+        "POST",
+        "/api/private/admin/sites",
+        {
+          teamId: team.id,
+          name,
+          domain: slug + "-" + label.toLowerCase() + ".example.test",
+          publicEnabled: false,
+        },
+      );
+      expect(response.status, JSON.stringify(response.payload)).toBe(200);
+      return { id: response.payload.data!.id, name };
+    };
+    const a = await site("A");
+    const b = await site("B");
+    const siteIds = [a.id, b.id].sort();
+    const source = { type: "sites", siteIds };
+    const config = {
+      version: 3,
+      defaults: { range: { preset: "7d" } },
+      layout: { baseColumns: 6, items: [{ cardId, size: "cube" }] },
+      cards: [
+        {
+          id: cardId,
+          title: "Observed fixture views",
+          queries: [
+            {
+              kind: "explore",
+              id: "views",
+              source,
+              context: { filterMode: "inherit", comparison: "never" },
+              definition: {
+                source: "visit",
+                measures: [
+                  { id: "views", operation: "metric", metric: "views" },
+                ],
+              },
+            },
+          ],
+          transforms: [],
+          visualization: {
+            mode: "preset",
+            presetId: "metric",
+            presetVersion: 1,
+            bindings: { value: [{ datasetId: "views", fieldId: "views" }] },
+          },
+        },
+      ],
+    };
+    const visibleTimestamp = Date.now() - 86_400_000;
+    const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
+      sql: [
+        "INSERT OR IGNORE INTO site_identities(site_id) VALUES " +
+          siteIds.map((id) => "(" + sqlText(id) + ")").join(",") +
+          ";",
+        ...(
+          [
+            [a.id, "one-1", "local-session-one"],
+            [a.id, "one-2", "local-session-one"],
+            [a.id, "two-1", "local-session-two"],
+            [b.id, "visitor-only", " "],
+          ] as const
+        ).map(
+          ([siteId, visitId, session], index) =>
+            "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) " +
+            "SELECT site_pk,site_id," +
+            [
+              sqlText(slug + "-" + visitId),
+              sqlText(session),
+              "'site-local-visitor'",
+              "'/observed-fixture'",
+              visibleTimestamp + index,
+              visibleTimestamp + index,
+              "'complete'",
+              "'fixture.example.test'",
+            ].join(",") +
+            " FROM site_identities WHERE site_id=" +
+            sqlText(siteId) +
+            ";",
+        ),
+        "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(" +
+          [
+            sqlText(dashboardId),
+            sqlText(ownerId),
+            sqlText(team.id),
+            "'private'",
+            "'Observed Canvas preview'",
+            sqlText(JSON.stringify(config)),
+            3,
+            1,
+          ].join(",") +
+          ");",
+      ].join("\n"),
+    });
+    expect(seed.status, JSON.stringify(seed.payload)).toBe(200);
+
+    await signIn(page, username, password);
+    const dashboardPath = "/en/app/" + team.slug + "/dashboards/" + dashboardId;
+    const detailPath = "/api/private/dashboards/" + dashboardId;
+    const v3 = () =>
+      apiRequest<{ dashboard: unknown }>(
+        page,
+        "GET",
+        detailPath + "?configVersion=3",
+      );
+    const v1 = () =>
+      apiRequest<{ error?: { code?: string } }>(page, "GET", detailPath);
+    const before = await v3();
+    const beforeLegacy = await v1();
+    expect(before.status).toBe(200);
+    expect(before.payload.dashboard).toMatchObject({
+      configVersion: 3,
+      storedConfigVersion: 3,
+      revision: 1,
+      config,
+    });
+    expect(beforeLegacy.status).toBe(404);
+    const observation = (url: URL, method: string) =>
+      method === "POST" &&
+      url.pathname === detailPath &&
+      url.searchParams.get("configVersion") === "3" &&
+      url.searchParams.get("view") === "entity-observation-preview";
+    const operations: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname !== detailPath || request.method() === "GET") return;
+      operations.push(
+        observation(url, request.method()) ? "preview" : request.method(),
+      );
+    });
+    await page.goto(dashboardPath + "?configVersion=3", {
+      waitUntil: "domcontentloaded",
+    });
+    const canvas = page.locator("[data-private-scoped-canvas]");
+    await expect(
+      canvas.getByRole("heading", {
+        name: "Observed Canvas preview",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(canvas.locator("[data-canvas-scalar-display]")).toHaveText(
+      "4",
+    );
+    const disclosure = canvas.getByRole("button", {
+      name: "Observed activity",
+      exact: true,
+    });
+    const panel = canvas.locator("[data-private-canvas-observed-preview]");
+    const preview = panel.getByRole("button", { name: "Preview", exact: true });
+    const report = panel.getByRole("combobox", { name: "Report", exact: true });
+    const choose = async (name: string) => {
+      await report.click();
+      await page.getByRole("option", { name, exact: true }).click();
+    };
+    const readPreview = async (capability: string, chosen: unknown) => {
+      const received = page.waitForResponse((response) =>
+        observation(new URL(response.url()), response.request().method()),
+      );
+      await preview.click();
+      const response = await received;
+      const payload = await response.json();
+      expect(response.status(), JSON.stringify(payload)).toBe(200);
+      expect(response.headers()["cache-control"]).toContain("no-store");
+      const body = response.request().postDataJSON() as {
+        capability: string;
+        source: unknown;
+        timeRange: { from: string; to: string; timeZone: string };
+      };
+      expect(body).toMatchObject({ capability, source: chosen });
+      expect(Date.parse(body.timeRange.from)).toBeLessThanOrEqual(
+        visibleTimestamp,
+      );
+      expect(Date.parse(body.timeRange.to)).toBeGreaterThan(
+        visibleTimestamp + 3,
+      );
+      expect(payload.data).toMatchObject({
+        source: chosen,
+        result: {
+          timeRange: {
+            from: body.timeRange.from,
+            to: body.timeRange.to,
+            timeZone: body.timeRange.timeZone,
+          },
+          capability: {
+            id: capability,
+            evidence: "report-only",
+            provenance: "raw",
+            outsideReport: "unknown",
+          },
+        },
+      });
+      await expect(panel).toContainText(body.timeRange.from);
+      await expect(panel).toContainText("end excluded");
+      return payload.data.result as unknown;
+    };
+    const expectBands = async (wanted: string[][]) => {
+      const rows = panel.getByRole("table").locator("tbody tr");
+      await expect(rows).toHaveCount(wanted.length);
+      for (const [index, [label, count]] of wanted.entries()) {
+        const row = rows.nth(index);
+        await expect(
+          row.getByRole("rowheader", { name: label, exact: true }),
+        ).toBeVisible();
+        await expect(
+          row.getByRole("cell", { name: count, exact: true }),
+        ).toBeVisible();
+      }
+    };
+    const sessionReport = "Session · Views per session";
+    const visitorReport = "Visitor · Distinct session keys per visitor";
+    await disclosure.click();
+    await expect(report).toContainText("Choose a report");
+    await expect(preview).toBeDisabled();
+    await choose(sessionReport);
+    expect(
+      await readPreview("session.observed_views_histogram", source),
+    ).toMatchObject({
+      status: "observed",
+      observedSessionCount: 2,
+      buckets: { one: 1, two: 1, threeToFive: 0, sixPlus: 0 },
+    });
+    await expectBands([
+      ["1", "1"],
+      ["2", "1"],
+      ["3–5", "0"],
+      ["6+", "0"],
+    ]);
+    await choose(visitorReport);
+    expect(
+      await readPreview("visitor.observed_sessions_histogram", source),
+    ).toMatchObject({
+      status: "observed",
+      observedVisitorCount: 2,
+      buckets: { zero: 1, one: 0, two: 1, threePlus: 0 },
+    });
+    await expectBands([
+      ["0", "1"],
+      ["1", "0"],
+      ["2", "1"],
+      ["3+", "0"],
+    ]);
+    await expect(panel).toContainText("0 means no session key was observed");
+
+    await panel.getByRole("checkbox", { name: a.name, exact: true }).click();
+    await choose(sessionReport);
+    expect(
+      await readPreview("session.observed_views_histogram", {
+        type: "site",
+        siteId: b.id,
+      }),
+    ).toMatchObject({
+      status: "empty",
+      reason: "no_observed_sessions",
+      observedSessionCount: 0,
+      buckets: null,
+    });
+    await expect(panel).toContainText(
+      "No sessions were observed in this window.",
+    );
+    await expect(panel.getByRole("table")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
+    const filter = page.getByRole("dialog", { name: "Filters", exact: true });
+    await filter
+      .getByRole("textbox", { name: "Filter expression", exact: true })
+      .click();
+    const dsl = page.getByRole("dialog", { name: "DSL editor", exact: true });
+    const expression = 'page.path eq "/observed-fixture"';
+    await dsl
+      .getByRole("textbox", { name: "Filter expression", exact: true })
+      .fill(expression);
+    await dsl
+      .getByRole("button", { name: "Confirm changes", exact: true })
+      .click();
+    await filter
+      .getByRole("button", { name: "Apply Filters", exact: true })
+      .click();
+    await expect(filter).toBeHidden();
+    await expect(page).toHaveURL((url) =>
+      [...url.searchParams.values()].includes("/observed-fixture"),
+    );
+    if ((await disclosure.getAttribute("aria-expanded")) !== "true")
+      await disclosure.click();
+    await choose(sessionReport);
+    await expect(panel).toContainText(
+      "Use an unfiltered dashboard with automatic scope and comparison off.",
+    );
+    await expect(preview).toBeDisabled();
+    await expect(panel.getByRole("table")).toHaveCount(0);
+    expect(operations).toEqual(["preview", "preview", "preview"]);
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(
+      canvas.getByRole("heading", {
+        name: "Observed Canvas preview",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(canvas.locator("[data-canvas-scalar-display]")).toHaveText(
+      "4",
+    );
+    await expect(canvas.getByRole("table")).toHaveCount(0);
+    expect((await v3()).payload.dashboard).toEqual(before.payload.dashboard);
+    const legacy = await v1();
+    expect(legacy.status).toBe(beforeLegacy.status);
+    expect(legacy.payload.error?.code).toBe(beforeLegacy.payload.error?.code);
+    expect(operations).toEqual(["preview", "preview", "preview"]);
+  });
+
   test("DAG DST private Visit hourly preview: repeated local hour and exclusive bound", async ({
     baseURL,
     browser,
