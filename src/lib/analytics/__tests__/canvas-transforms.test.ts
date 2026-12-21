@@ -1976,3 +1976,56 @@ it("does not combine replayed Visitor shards or reinterpret Visitor bands as Ses
     kind: "unsupported",
   });
 });
+
+it("keeps raw View counts bounded and tied to an exactly admitted domain", () => {
+  const window = { fromMs: 1, toMs: 10, timeZone: "UTC" };
+  const make = RawVisitSiteMetricPartitions.fromCompleteCurrentRaw;
+  const view = { siteId: "a", count: 2 };
+  const max = { siteId: "b", count: Number.MAX_SAFE_INTEGER };
+  const execute = (input: RawVisitSiteMetricPartitions) =>
+    executeInternalScopedMetricDag(input, [
+      {
+        id: "result",
+        kind: "reaggregate",
+        inputs: ["raw"],
+        params: { fieldId: "views", as: "count" },
+      },
+    ]);
+  expect(make("views", "raw", window, ["a", "b"], [view, view])).toBeNull();
+  expect(
+    make(
+      "views",
+      "raw",
+      window,
+      ["a"],
+      [{ siteId: "a", numerator: 1, denominator: 1 }],
+    ),
+  ).toBeNull();
+  expect(make("bounceRate", "raw", window, ["a"], [view])).toBeNull();
+  expect(
+    execute(make("views", "raw", window, ["a", "b"], [view, max])!),
+  ).toMatchObject({
+    ok: false,
+    issue: { code: "precision" },
+  });
+  for (const [ids, expected] of [
+    [[], null],
+    [["a"], 0],
+  ] as const) {
+    const proof = make("views", "raw", window, ids, [])!;
+    expect(read(execute(proof), "result").rows[0]?.values.count).toEqual(
+      expected === null ? nul : v(expected),
+    );
+  }
+  const proof = make("views", "raw", window, ["a"], [view])!;
+  expect(
+    proof.reaggregate(
+      {
+        ...proof.table,
+        metadata: { ...proof.table.metadata, completeness: "unknown" },
+      },
+      "views",
+      () => {},
+    ),
+  ).toEqual({ kind: "unsupported" });
+});

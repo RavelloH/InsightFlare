@@ -222,16 +222,19 @@ export function readDatasetValue(
 export class RawVisitSiteMetricPartitions {
   readonly #metric: RawVisitSiteMetric;
   readonly #table: DatasetTable;
+  readonly #hasAuthorizedSites: boolean;
   readonly #states: readonly VisitSiteMetricState[];
 
   private constructor(
     metric: RawVisitSiteMetric,
     table: DatasetTable,
     states: readonly VisitSiteMetricState[],
+    hasAuthorizedSites: boolean,
   ) {
     this.#metric = metric;
     this.#table = table;
     this.#states = states;
+    this.#hasAuthorizedSites = hasAuthorizedSites;
   }
 
   get table(): DatasetTable {
@@ -249,11 +252,14 @@ export class RawVisitSiteMetricPartitions {
     id: string,
     window: DatasetWindow,
     authorizedSiteIds: readonly string[],
-    partitions: readonly {
-      readonly siteId: string;
-      readonly numerator: number;
-      readonly denominator: number;
-    }[],
+    partitions: readonly (
+      | { readonly siteId: string; readonly count: number }
+      | {
+          readonly siteId: string;
+          readonly numerator: number;
+          readonly denominator: number;
+        }
+    )[],
   ): RawVisitSiteMetricPartitions | null {
     const authorized = new Set(authorizedSiteIds);
     if (
@@ -271,9 +277,13 @@ export class RawVisitSiteMetricPartitions {
     const consumed = new Set<string>();
     const states: VisitSiteMetricState[] = [];
     const rows: DatasetRow[] = [];
-    for (const { siteId, numerator, denominator } of partitions) {
+    for (const atom of partitions) {
+      const { siteId } = atom;
       if (!authorized.has(siteId) || consumed.has(siteId)) return null;
-      const state = accumulateVisitSiteMetric(metric, numerator, denominator);
+      const state =
+        "count" in atom
+          ? accumulateVisitSiteMetric(metric, atom.count)
+          : accumulateVisitSiteMetric(metric, atom.numerator, atom.denominator);
       if (!state) return null;
       consumed.add(siteId);
       states.push(state);
@@ -307,7 +317,7 @@ export class RawVisitSiteMetricPartitions {
         id: metric,
         label: recipe.label,
         role: "measure",
-        type: "number",
+        type: metric === "views" ? "integer" : "number",
         unit: recipe.unit,
         nullable: true,
         aggregation: metric,
@@ -332,6 +342,7 @@ export class RawVisitSiteMetricPartitions {
         }),
       }),
       Object.freeze(states),
+      authorized.size > 0,
     );
   }
 
@@ -350,7 +361,15 @@ export class RawVisitSiteMetricPartitions {
     // Even a byte-identical replacement table is not the authorized source.
     if (source !== this.#table || fieldId !== this.#metric)
       return { kind: "unsupported" };
-    let state = accumulateVisitSiteMetric(this.#metric, 0, 0)!;
+    // An empty grant has no measured count. A fully admitted, nonempty site
+    // domain with no Pages is an exact zero, including uninitialized sites.
+    if (!this.#hasAuthorizedSites)
+      return { kind: "exact", shape: "scalar", value: null };
+    let state = accumulateVisitSiteMetric(
+      this.#metric,
+      0,
+      this.#metric === "views" ? undefined : 0,
+    )!;
     for (const next of this.#states) {
       charge();
       const merged = mergeVisitSiteMetricStates(state, next);

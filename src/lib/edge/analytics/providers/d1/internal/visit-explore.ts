@@ -869,8 +869,8 @@ export async function readRawVisitSiteMetricPartitionsFromD1(
 
   if (!Object.hasOwn(RAW_VISIT_SITE_METRIC_RECIPES, metric))
     invalid("query", "unsupported_visit_site_partition_metric");
-  const [numeratorKey, denominatorKey] =
-    RAW_VISIT_SITE_METRIC_RECIPES[metric].atoms;
+  const atoms = RAW_VISIT_SITE_METRIC_RECIPES[metric].atoms;
+  const [primaryKey, denominatorKey] = atoms;
   const input = {
     context,
     time: current,
@@ -879,10 +879,11 @@ export async function readRawVisitSiteMetricPartitionsFromD1(
     grain: "visit",
     scopePreference: "auto",
     dimensions: [{ id: "site", field: { kind: "visit", field: "site" } }],
-    measures: [
-      { id: numeratorKey, operation: "metric", metric: numeratorKey },
-      { id: denominatorKey, operation: "metric", metric: denominatorKey },
-    ],
+    measures: atoms.map((atom) => ({
+      id: atom,
+      operation: "metric" as const,
+      metric: atom,
+    })),
   } satisfies VisitExploreQuery;
   validateVisitExplore(input);
   boundedReadRange(input);
@@ -920,16 +921,18 @@ export async function readRawVisitSiteMetricPartitionsFromD1(
   };
   const partitions = rows.map(({ dimensions, measures }) => {
     const site = dimensions.site;
-    const numerator = measures[numeratorKey];
-    const denominator = measures[denominatorKey];
+    const primary = measures[primaryKey];
     if (
       site?.kind !== "value" ||
       typeof site.value !== "string" ||
-      typeof numerator !== "number" ||
-      typeof denominator !== "number"
+      typeof primary !== "number"
     )
       return unavailable();
-    return { siteId: site.value, numerator, denominator };
+    if (denominatorKey === undefined)
+      return { siteId: site.value, count: primary };
+    const denominator = measures[denominatorKey];
+    if (typeof denominator !== "number") return unavailable();
+    return { siteId: site.value, numerator: primary, denominator };
   });
   return (
     RawVisitSiteMetricPartitions.fromCompleteCurrentRaw(

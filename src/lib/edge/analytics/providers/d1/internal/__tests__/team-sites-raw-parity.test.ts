@@ -1284,6 +1284,168 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
     }
   });
 
+  it("reaggregates a true scalar Visit.views count under the sealed raw site proof", async () => {
+    const local = crossSiteFixture(100);
+    try {
+      local.db.exec(`DELETE FROM visits;
+        INSERT INTO sites(id,team_id,name,domain)
+          VALUES ('site-101','team','Uninitialized','uninitialized.example.test');`);
+      const add = local.db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,status,
+        started_at,last_activity_at,pathname,hostname
+      ) VALUES (?,?,?,' ','','complete',?,?,'/','example.test')`);
+      for (const [pk, visits] of [
+        [1, 2],
+        [2, 8],
+        [99, 5],
+      ] as const) {
+        for (let i = 0; i < visits; i++)
+          add.run(pk, `site-${pk}`, `page-${pk}-${i}`, from + i, from + i);
+      }
+      add.run(1, "site-1", "before", from - 1, from);
+      add.run(99, "site-99", "end", from + day, from + day + 1);
+
+      const time = createQueryTime(from, from + day, "UTC", twoDays.nowMs);
+      const node = {
+        id: "merged",
+        kind: "reaggregate" as const,
+        inputs: ["sites"],
+        params: { fieldId: "views", as: "count" },
+      };
+      expect(canvasTransformSchema.safeParse(node).success).toBe(false);
+      async function read(
+        ids: readonly string[],
+        audience: "private-dashboard" | "api-v1" = "private-dashboard",
+      ) {
+        const scope = createSemanticSubjectDomain({
+          origin: "team",
+          teamId: "team" as TeamId,
+          siteIds: ids.map((id) => id as SiteId),
+        });
+        local.trace.preparedSql.length = 0;
+        local.trace.bindings.length = 0;
+        return readRawVisitSiteMetricPartitionsFromD1(
+          local.env,
+          scope,
+          {
+            context: teamQueryContext("team", audience, scope.siteIds),
+            time,
+            authorizationFingerprint: "fixture-owner",
+          },
+          "sites",
+          "views",
+        );
+      }
+
+      for (const [ids, expected, reads] of [
+        [[], null, 0],
+        [["site-101"], 0, 2],
+        [["site-1"], 2, 2],
+        [["site-1", "site-99"], 7, 2],
+        [local.ids.filter((id) => id !== "site-2").reverse(), 7, 4],
+      ] as const) {
+        const proof = await read(ids);
+        const queries = local.trace.preparedSql.filter((sql) =>
+          /\bFROM visits\b/i.test(sql),
+        );
+        expect(queries).toHaveLength(reads);
+        expect(
+          queries.every(
+            (sql) =>
+              !sql.includes("bounce_sessions") &&
+              !sql.includes("count(DISTINCT"),
+          ),
+        ).toBe(true);
+        if (reads === 4)
+          expect(
+            queries.map(
+              (sql) =>
+                local.trace.bindings[local.trace.preparedSql.indexOf(sql)]!
+                  .length,
+            ),
+          ).toEqual([100, 100, 5, 5]);
+        if (ids.length) {
+          const oracle = local.db
+            .prepare(
+              `SELECT count(*) AS pages FROM visits
+            WHERE site_pk IN (${ids.map(() => "?").join(",")})
+              AND started_at >= ? AND started_at < ?`,
+            )
+            .get(
+              ...ids.map((id) => Number(id.split("-")[1])),
+              from,
+              from + day,
+            )!;
+          expect(oracle.pages).toBe(expected);
+        }
+        expect(JSON.stringify(proof)).toBe("{}");
+        const before = local.trace.preparedSql.length;
+        const merged = executeInternalScopedMetricDag(proof, [node]);
+        expect(merged.ok && merged.datasets.get("merged")).toMatchObject({
+          columns: [
+            { type: "integer", unit: "count", semanticType: "page-views" },
+          ],
+          rows: [{ key: [], values: { count: datasetValue(expected) } }],
+        });
+        expect(local.trace.preparedSql).toHaveLength(before);
+      }
+
+      const proof = await read(["site-1", "site-99"]);
+      const literal = executeCanvasTransforms(
+        [proof.table],
+        [
+          {
+            id: "literal",
+            kind: "group",
+            inputs: ["sites"],
+            params: {
+              keys: [],
+              measures: [{ as: "rows", operator: "countRows" }],
+            },
+          },
+        ],
+      );
+      expect(
+        literal.ok && literal.datasets.get("literal")?.rows[0]?.values.rows,
+      ).toEqual(datasetValue(2));
+      await expect(read(["site-1"], "api-v1")).rejects.toMatchObject({
+        domainError: { kind: "not-found", resource: "site" },
+      });
+      expect(local.trace.preparedSql).toHaveLength(0);
+      await expect(
+        read(Array.from({ length: 1001 }, (_, i) => `site-${i + 1}`)),
+      ).rejects.toMatchObject({
+        domainError: { kind: "query-cost-exceeded" },
+      });
+      expect(local.trace.preparedSql).toHaveLength(0);
+      local.db.exec(`INSERT INTO teams(id,name,slug,owner_user_id)
+        VALUES ('other','Other','other','owner');
+        UPDATE sites SET team_id = 'other' WHERE id = 'site-99';`);
+      await expect(read(["site-1", "site-99"])).rejects.toMatchObject({
+        domainError: { kind: "not-found", resource: "site" },
+      });
+      expect(
+        local.trace.preparedSql.some((sql) => /\bFROM visits\b/i.test(sql)),
+      ).toBe(false);
+
+      local.db
+        .prepare(
+          `WITH RECURSIVE n(v) AS (VALUES(1) UNION ALL SELECT v+1 FROM n WHERE v<20001)
+        INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,status,started_at,last_activity_at,pathname,hostname)
+        SELECT 1,'site-1','budget-'||v,' ','','complete',?,?,'/','example.test' FROM n`,
+        )
+        .run(from, from);
+      await expect(read(["site-1"])).rejects.toMatchObject({
+        domainError: { kind: "query-cost-exceeded" },
+      });
+      expect(
+        local.trace.preparedSql.filter((sql) => /\bFROM visits\b/i.test(sql)),
+      ).toHaveLength(1);
+    } finally {
+      local.db.close();
+    }
+  });
+
   it("keeps timed counts but refuses unproven fractional or overflowing duration totals", async () => {
     const update = f.db.prepare(
       "UPDATE visits SET duration_ms=? WHERE visit_id=?",

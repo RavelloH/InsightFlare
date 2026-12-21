@@ -153,6 +153,29 @@ describe("shared analytics calculation", () => {
     ).toBeNull();
   });
 
+  it("uses a bounded true raw View count, not a disguised ratio state", () => {
+    const a = accumulateVisitSiteMetric("views", 2)!;
+    const b = accumulateVisitSiteMetric("views", 5)!;
+    expect(a).toMatchObject({ metric: "views", count: 2 });
+    expect(a).not.toHaveProperty("denominator");
+    expect(accumulateVisitSiteMetric("views", 2, 1)).toBeNull();
+    expect(finalizeVisitSiteMetric(mergeVisitSiteMetricStates(a, b)!)).toBe(7);
+    expect(
+      finalizeVisitSiteMetric(accumulateVisitSiteMetric("views", 0)!),
+    ).toBe(0);
+    expect(
+      mergeVisitSiteMetricStates(
+        a,
+        accumulateVisitSiteMetric("bounceRate", 1, 2)!,
+      ),
+    ).toBeNull();
+    const max = accumulateVisitSiteMetric("views", Number.MAX_SAFE_INTEGER)!;
+    expect(finalizeVisitSiteMetric(max)).toBe(Number.MAX_SAFE_INTEGER);
+    expect(mergeVisitSiteMetricStates(a, max)).toBeNull();
+    for (const invalid of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])
+      expect(accumulateVisitSiteMetric("views", invalid)).toBeNull();
+  });
+
   it("merges only exact fixed Session bands without mistaking an empty population for measured zero bins", () => {
     const part = { one: 1, two: 0, threeToFive: 2, sixPlus: 0 };
     const a = accumulateObservedFixedBands("session", part)!;

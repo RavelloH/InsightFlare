@@ -58,6 +58,12 @@ export function sessionBounceRatio(
 const visitSiteMetricState: unique symbol = Symbol("visitSiteMetricState");
 
 export const RAW_VISIT_SITE_METRIC_RECIPES = {
+  views: {
+    atoms: ["views"],
+    label: "Views",
+    unit: "count",
+    semanticType: "page-views",
+  },
   bounceRate: {
     atoms: ["bounces", "sessions"],
     label: "Bounce rate",
@@ -76,32 +82,52 @@ export type RawVisitSiteMetric = keyof typeof RAW_VISIT_SITE_METRIC_RECIPES;
 
 /** Internal exact atoms of one supported metric. Scope/partition proof is
  * required separately; a finalized ratio or mean is never an atom. */
-export type VisitSiteMetricState = Readonly<{
-  [visitSiteMetricState]: true;
-  metric: RawVisitSiteMetric;
-  numerator: number;
-  denominator: number;
-}>;
+export type VisitSiteMetricState = Readonly<
+  | {
+      [visitSiteMetricState]: true;
+      metric: "views";
+      count: number;
+    }
+  | {
+      [visitSiteMetricState]: true;
+      metric: Exclude<RawVisitSiteMetric, "views">;
+      numerator: number;
+      denominator: number;
+    }
+>;
 
 export function accumulateVisitSiteMetric(
   metric: RawVisitSiteMetric,
-  numerator: number,
-  denominator: number,
+  first: number,
+  denominator?: number,
 ): VisitSiteMetricState | null {
   if (
     !Object.hasOwn(RAW_VISIT_SITE_METRIC_RECIPES, metric) ||
-    !Number.isSafeInteger(numerator) ||
+    !Number.isSafeInteger(first) ||
+    first < 0
+  )
+    return null;
+  const normalized = first === 0 ? 0 : first;
+  if (metric === "views")
+    return denominator === undefined
+      ? Object.freeze({
+          [visitSiteMetricState]: true as const,
+          metric,
+          count: normalized,
+        })
+      : null;
+  if (
+    denominator === undefined ||
     !Number.isSafeInteger(denominator) ||
-    numerator < 0 ||
     denominator < 0 ||
-    (metric === "bounceRate" && numerator > denominator) ||
-    (denominator === 0 && numerator !== 0)
+    (metric === "bounceRate" && first > denominator) ||
+    (denominator === 0 && first !== 0)
   )
     return null;
   return Object.freeze({
     [visitSiteMetricState]: true as const,
     metric,
-    numerator: numerator === 0 ? 0 : numerator,
+    numerator: normalized,
     denominator: denominator === 0 ? 0 : denominator,
   });
 }
@@ -110,7 +136,14 @@ export function mergeVisitSiteMetricStates(
   left: VisitSiteMetricState,
   right: VisitSiteMetricState,
 ): VisitSiteMetricState | null {
-  if (left.metric !== right.metric) return null;
+  if (left.metric === "views" && right.metric === "views")
+    return accumulateVisitSiteMetric("views", left.count + right.count);
+  if (
+    left.metric === "views" ||
+    right.metric === "views" ||
+    left.metric !== right.metric
+  )
+    return null;
   return accumulateVisitSiteMetric(
     left.metric,
     left.numerator + right.numerator,
@@ -121,7 +154,9 @@ export function mergeVisitSiteMetricStates(
 export function finalizeVisitSiteMetric(
   state: VisitSiteMetricState,
 ): number | null {
-  return calculateArithmetic("div", state.numerator, state.denominator);
+  return state.metric === "views"
+    ? state.count
+    : calculateArithmetic("div", state.numerator, state.denominator);
 }
 
 /** Closed inclusive ranges over observed views within one Session report. */
