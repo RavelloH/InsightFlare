@@ -3,9 +3,11 @@ import { z } from "zod";
 import type { ColumnRef } from "@/lib/analytics/dataset";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { SCOPED_EXPLORE_CAPABILITIES } from "@/lib/api-v1/contract/dto/explore";
-import type {
-  DashboardCardV2,
-  PrivateCanvasPreviewCard,
+import {
+  type DashboardCardV2,
+  type PrivateCanvasPreviewCard,
+  type PrivateScopedDashboardConfig,
+  privateScopedDashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type {
   PrivateCanvasObservedPreviewRequest,
@@ -62,8 +64,10 @@ import {
   type CanvasReadableConfig,
   type DashboardQueryInput,
   type InternalCanvasDemandRead,
+  type InternalCanvasPairedDemandRead,
   readCanvasCardData,
   readInternalDemandedCanvasCard,
+  readInternalPairedCanvasDemand,
 } from "./card-data";
 
 const interval = z.enum(["minute", "hour", "day", "week", "month"]);
@@ -272,6 +276,46 @@ export async function readPrivateCanvasDemandProof(
       ...input,
       card: compiled.plan.card,
       allowScopedExplore: false,
+    }),
+  );
+}
+
+// A second independent provider pair would allocate another 24 statements.
+// Reserve this internal lane once per real authenticated request, even if a
+// cancelled/invalid pair had unspent work. Identical sides still dedupe.
+const requestedCanvasPairs = new WeakSet<Request>();
+
+/** Internal proof only. Same precondition as the ordinary private reader:
+ * the host has already authenticated the dashboard and its stored configuration.
+ * Only its single selected original card can be read, not an authored pair. */
+export async function readPrivateCanvasPairedDemandProof(
+  request: Request,
+  env: Env,
+  input: Omit<
+    PrivateCanvasCardHostInput,
+    "card" | "config" | "allowScopedExplore"
+  > & {
+    readonly config: PrivateScopedDashboardConfig;
+    readonly cardId: string;
+  },
+): Promise<InternalCanvasPairedDemandRead> {
+  const parsed = privateScopedDashboardConfigSchema.safeParse(input.config);
+  if (!parsed.success || input.dashboardTeamId === null)
+    return { ok: false, code: "demand_pair_unavailable" };
+  const config = parsed.data;
+  const card = config.cards.find(({ id }) => id === input.cardId);
+  if (!card) return { ok: false, code: "demand_pair_unavailable" };
+  if (requestedCanvasPairs.has(request))
+    return { ok: false, code: "demand_pair_request_limit" };
+  requestedCanvasPairs.add(request);
+  return readInternalPairedCanvasDemand(
+    config,
+    card,
+    privateCanvasCardHost(request, env, {
+      ...input,
+      config,
+      card,
+      allowScopedExplore: true,
     }),
   );
 }

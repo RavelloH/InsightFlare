@@ -38,6 +38,7 @@ import {
   PRIVATE_HOURLY_VISIT_MAX_POINTS,
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
   privateCanvasHourlyVisit,
+  privateCanvasPairedVisitViewsCard,
   type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
@@ -1832,7 +1833,22 @@ async function exploreCanvasQuery(
   resolvedScope?: ResolvedCanvasScopedExplore,
   boundedHourlyVisit = false,
   admittedFirstPage?: AnalyticsResult<ExploreResult>,
+  requirePair = false,
 ): Promise<CanvasQueryRead> {
+  const pairUnavailable = (code: string): CanvasQueryRead => ({
+    queryId: query.id,
+    status: "error",
+    code,
+  });
+  if (
+    requirePair &&
+    (config.version !== PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION ||
+      !headerReference(query, options) ||
+      query.source.type === "site" ||
+      options.factBrush ||
+      !privatePairedVisitScalar(query))
+  )
+    return pairUnavailable("demand_pair_unsupported");
   const source = query.source;
   const siteId = source.type === "site" ? source.siteId : undefined;
   const siteExecute = options.executeExplore;
@@ -1866,6 +1882,12 @@ async function exploreCanvasQuery(
       options.nowMs,
     );
     const refWindow = requestedReferenceWindow(header, currentWindow);
+    if (
+      requirePair &&
+      (!refWindow ||
+        refWindow.to - refWindow.from !== currentWindow.to - currentWindow.from)
+    )
+      return pairUnavailable("invalid_reference_range");
     const noHeader = { ...options, reference: undefined };
     const queryWithoutReference = {
       ...query,
@@ -1907,6 +1929,8 @@ async function exploreCanvasQuery(
           refFilter,
           false,
         );
+      if (requirePair && (!referencePlan || referencePlan.status !== "ready"))
+        return referencePlan || pairUnavailable("invalid_filter");
       if (referencePlan && referencePlan.status === "ready") {
         const { executePair } = scoped;
         // Identical sides remain one first-page read via the existing cache.
@@ -2342,6 +2366,7 @@ async function readCanvasCardQueries(
       ReturnType<typeof prepareDemandNativeScalars>
     >;
   },
+  requirePair = false,
 ) {
   const timeLimit = AbortSignal.timeout(EVENT_EXPLORE_DEADLINE_MS);
   options = {
@@ -2548,6 +2573,8 @@ async function readCanvasCardQueries(
               DASHBOARD_CARD_QUERY_LIMIT,
             undefined,
             boundedHourlyVisit,
+            undefined,
+            requirePair,
           ),
         );
         continue;
@@ -2783,6 +2810,87 @@ export async function readInternalDemandedCanvasCard(
         return { ...base, status: "failed", code: "unknown_field" };
       return { ...base, status: result.status };
     }),
+  };
+}
+
+type CanvasPairedDemandRoot = {
+  readonly side: "current" | "reference";
+  readonly ref: ColumnRef;
+  readonly outcome: InternalCanvasNodeOutcome;
+};
+
+export type InternalCanvasPairedDemandRead =
+  | { readonly ok: false; readonly code: string }
+  | {
+      readonly ok: true;
+      readonly queriesExecuted: number;
+      readonly roots: readonly [CanvasPairedDemandRoot, CanvasPairedDemandRoot];
+    };
+
+/** Only one verified private V3 scalar pair per proof. The existing paired
+ * Explore path owns both logical reads and one provider admission budget;
+ * no side is released into another provider or a second pair. */
+export async function readInternalPairedCanvasDemand(
+  config: CanvasReadableConfig,
+  card: PrivateCanvasPreviewCard,
+  options: CanvasCardReadOptions,
+): Promise<InternalCanvasPairedDemandRead> {
+  const target = privateCanvasPairedVisitViewsCard(card);
+  if (
+    !target ||
+    config.version !== PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION ||
+    !options.privateDashboard ||
+    !options.reference ||
+    options.factBrush ||
+    !options.resolveScopedExplore
+  )
+    return { ok: false, code: "demand_pair_unsupported" };
+  const { queries, readsUsed } = await readCanvasCardQueries(
+    config,
+    card,
+    options,
+    undefined,
+    true,
+  );
+  const result = queries[0]!;
+  const ref = { datasetId: target.queryId, fieldId: target.fieldId };
+  function makeOutcome(dataset: TypedDataset): InternalCanvasNodeOutcome {
+    if (
+      dataset.kind !== "table" ||
+      dataset.rows.length > 1 ||
+      (dataset.rows.length === 1 && dataset.rows[0]?.key.length !== 0) ||
+      dataset.metadata.factSource !== "visit" ||
+      dataset.metadata.precision !== "exact" ||
+      dataset.metadata.provenance !== "raw" ||
+      !dataset.columns.some(({ id }) => id === ref.fieldId)
+    )
+      return { status: "failed", code: "demand_scalar_incomplete" };
+    return {
+      status:
+        dataset.metadata.completeness === "complete" ? "success" : "partial",
+      dataset,
+    };
+  }
+  const current =
+    result.status === "error"
+      ? demandLeafOutcome(result)
+      : makeOutcome(result.current);
+  const reference: InternalCanvasNodeOutcome =
+    result.status === "error" || current.status === "failed"
+      ? { status: "blocked", dependencyId: "current" }
+      : result.reference
+        ? makeOutcome(result.reference)
+        : {
+            status: "failed",
+            code: result.referenceReason ?? "demand_reference_unavailable",
+          };
+  return {
+    ok: true,
+    queriesExecuted: readsUsed,
+    roots: [
+      { side: "current", ref, outcome: current },
+      { side: "reference", ref, outcome: reference },
+    ],
   };
 }
 

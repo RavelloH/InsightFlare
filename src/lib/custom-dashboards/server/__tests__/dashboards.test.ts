@@ -25,6 +25,8 @@ import {
   privateScopedDashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { demoOverviewConfig } from "@/lib/custom-dashboards/demo/store";
+import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
+import { readPrivateCanvasPairedDemandProof } from "@/lib/custom-dashboards/server/canvas-private";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
 import {
   dashboardReferences,
@@ -1429,10 +1431,16 @@ describe("dashboard resource API", () => {
 
     const id = "12345678-1234-4123-8123-123456789ad0";
     const cardId = "read-only-card";
-    insertReadOnlyScopedDashboard(database, id, "member", "team-a", {
-      type: "team",
-      teamId: "team-a",
-    });
+    const config = insertReadOnlyScopedDashboard(
+      database,
+      id,
+      "member",
+      "team-a",
+      {
+        type: "team",
+        teamId: "team-a",
+      },
+    );
     const membership = database.prepare(
       "UPDATE team_members SET site_ids_json=? WHERE team_id='team-a' AND user_id='member'",
     );
@@ -1481,6 +1489,59 @@ describe("dashboard resource API", () => {
       rows: [{ values: { views: { kind: "value", value } } }],
     });
 
+    const absolute = {
+      kind: "absolute",
+      from: new Date(now - 10_000).toISOString(),
+      to: new Date(now).toISOString(),
+      timeZone: "UTC",
+    };
+    async function demanded(
+      mode: "same" | "previous",
+      currentDsl: string,
+      referenceDsl: string,
+      target = traced,
+      signal?: AbortSignal,
+      range = absolute,
+      ownedRequest?: Request,
+    ) {
+      trace.preparedSql.length = 0;
+      trace.bindings.length = 0;
+      return readPrivateCanvasPairedDemandProof(
+        ownedRequest ??
+          new Request("https://app.test/api/private/dashboards/" + id, {
+            signal,
+          }),
+        target,
+        {
+          config: {
+            ...config,
+            defaults: { ...config.defaults, filterDsl: currentDsl },
+          },
+          cardId,
+          session: session("member"),
+          dashboardTeamId: "team-a",
+          timeRange: range,
+          nowMs: now,
+          reference: { mode, filters: parseBindingFilter(referenceDsl)! },
+        },
+      );
+    }
+
+    function pairedRoots(current: number, reference: number) {
+      return [
+        {
+          side: "current",
+          ref: { datasetId: "visit-count", fieldId: "views" },
+          outcome: { status: "success", dataset: scalar(current) },
+        },
+        {
+          side: "reference",
+          ref: { datasetId: "visit-count", fieldId: "views" },
+          outcome: { status: "success", dataset: scalar(reference) },
+        },
+      ];
+    }
+
     authorize(99);
     const independent = await read({
       filterDsl: 'page.path eq "/current"',
@@ -1497,6 +1558,24 @@ describe("dashboard resource API", () => {
     });
     expect(factReads()).toHaveLength(8);
     expect(trace.bindings.every((binding) => binding.length <= 100)).toBe(true);
+    await expect(
+      demanded(
+        "previous",
+        'page.path eq "/current"',
+        'page.path eq "/reference"',
+      ),
+    ).resolves.toMatchObject({
+      ok: true,
+      queriesExecuted: 2,
+      roots: pairedRoots(2, 1),
+    });
+    expect(factReads()).toHaveLength(8);
+    expect(trace.bindings.every((binding) => binding.length <= 100)).toBe(true);
+
+    // The normal previous window retains the existing 1ms header gap.
+    expect(trace.bindings.some((args) => args.includes(now - 20_001))).toBe(
+      true,
+    );
 
     const same = await read({
       filterDsl: 'page.path eq "/current"',
@@ -1511,6 +1590,26 @@ describe("dashboard resource API", () => {
       queries: [{ current: scalar(2), reference: scalar(2) }],
     });
     expect(factReads()).toHaveLength(4);
+    await expect(
+      demanded("same", 'page.path eq "/current"', 'page.path eq "/current"'),
+    ).resolves.toMatchObject({
+      ok: true,
+      queriesExecuted: 1,
+      roots: pairedRoots(2, 2),
+    });
+    expect(factReads()).toHaveLength(4);
+
+    const ownedRequest = new Request(
+      "https://app.test/api/private/dashboards/" + id,
+    );
+    await expect(
+      demanded("previous", "", "", traced, undefined, absolute, ownedRequest),
+    ).resolves.toMatchObject({ ok: true, queriesExecuted: 2 });
+    expect(factReads()).toHaveLength(8);
+    await expect(
+      demanded("same", "", "", traced, undefined, absolute, ownedRequest),
+    ).resolves.toEqual({ ok: false, code: "demand_pair_request_limit" });
+    expect(factReads()).toHaveLength(0);
 
     const invalidScopeFilter = "sequence([EVENT,EVENT]) exists";
     const badReference = await read({
@@ -1533,6 +1632,21 @@ describe("dashboard resource API", () => {
       referenceDatasets: [],
     });
     expect(factReads()).toHaveLength(4);
+    await expect(
+      demanded("previous", 'page.path eq "/current"', invalidScopeFilter),
+    ).resolves.toMatchObject({
+      roots: [
+        { side: "current", outcome: { status: "success", dataset: scalar(2) } },
+        {
+          side: "reference",
+          outcome: {
+            status: "failed",
+            code: "Relation expressions require visitor or session scope.",
+          },
+        },
+      ],
+    });
+    expect(factReads()).toHaveLength(4);
     const badCurrent = await read({
       filterDsl: invalidScopeFilter,
       reference: JSON.stringify({
@@ -1553,11 +1667,109 @@ describe("dashboard resource API", () => {
     });
     expect(factReads()).toHaveLength(0);
 
+    await expect(
+      demanded("previous", invalidScopeFilter, 'page.path eq "/reference"'),
+    ).resolves.toMatchObject({
+      roots: [
+        { side: "current", outcome: { status: "failed" } },
+        {
+          side: "reference",
+          outcome: { status: "blocked", dependencyId: "current" },
+        },
+      ],
+    });
+    expect(factReads()).toHaveLength(0);
+    await expect(
+      demanded("previous", "", "", traced, undefined, {
+        ...absolute,
+        from: "1970-01-01T00:00:01.000Z",
+        to: "1970-01-01T00:00:11.000Z",
+      }),
+    ).resolves.toMatchObject({
+      roots: [
+        {
+          side: "current",
+          outcome: { status: "failed", code: "invalid_reference_range" },
+        },
+        { side: "reference", outcome: { status: "blocked" } },
+      ],
+    });
+    expect(factReads()).toHaveLength(0);
+
+    // The first physical candidate scan is held while both side reservations
+    // exist. Cancel the owning Request; never admit a reference fact scan.
+    const held = createSqliteD1Database(database, trace);
+    const prepare = held.prepare.bind(held);
+    let opened = false;
+    let reached!: () => void;
+    let release!: () => void;
+    let finished!: () => void;
+    const first = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const drained = new Promise<void>((resolve) => {
+      finished = resolve;
+    });
+    vi.spyOn(held, "prepare").mockImplementation((sql) => {
+      const statement = prepare(sql);
+      if (!opened && factStatement.test(sql)) {
+        opened = true;
+        const all = statement.all.bind(statement);
+        statement.all = async function <T>() {
+          reached();
+          await gate;
+          try {
+            return await all<T>();
+          } finally {
+            finished();
+          }
+        };
+      }
+      return statement;
+    });
+    const controller = new AbortController();
+    const cancelled = demanded(
+      "previous",
+      "",
+      "",
+      { ...traced, DB: held },
+      controller.signal,
+    );
+    try {
+      await first;
+      controller.abort();
+      await expect(cancelled).resolves.toMatchObject({
+        roots: [
+          {
+            side: "current",
+            outcome: { status: "failed", code: "request-cancelled" },
+          },
+          { side: "reference", outcome: { status: "blocked" } },
+        ],
+      });
+    } finally {
+      release();
+    }
+    await drained;
+    expect(factReads()).toHaveLength(1);
+    expect(trace.bindings.some((args) => args.includes(now - 20_001))).toBe(
+      false,
+    );
+
     authorize(588);
     const boundary = await read();
     expect(boundary.json.data).toMatchObject({
       status: "ok",
       queries: [{ current: scalar(4), reference: scalar(2) }],
+    });
+    expect(factReads()).toHaveLength(24);
+    await expect(demanded("previous", "", "")).resolves.toMatchObject({
+      ok: true,
+      queriesExecuted: 2,
+      roots: pairedRoots(4, 2),
     });
     expect(factReads()).toHaveLength(24);
 
@@ -1572,11 +1784,35 @@ describe("dashboard resource API", () => {
     });
     expect(factReads()).toHaveLength(0);
 
+    await expect(demanded("previous", "", "")).resolves.toMatchObject({
+      roots: [
+        {
+          side: "current",
+          outcome: { status: "failed", code: "query-cost-exceeded" },
+        },
+        { side: "reference", outcome: { status: "blocked" } },
+      ],
+    });
+    expect(factReads()).toHaveLength(0);
+
     authorize(0);
     const empty = await read();
     expect(empty.json.data).toMatchObject({
       status: "ok",
       queries: [{ current: { rows: [] }, reference: { rows: [] } }],
+    });
+    expect(factReads()).toHaveLength(0);
+    await expect(demanded("previous", "", "")).resolves.toMatchObject({
+      roots: [
+        {
+          side: "current",
+          outcome: { status: "success", dataset: { rows: [] } },
+        },
+        {
+          side: "reference",
+          outcome: { status: "success", dataset: { rows: [] } },
+        },
+      ],
     });
     expect(factReads()).toHaveLength(0);
     database
@@ -1585,6 +1821,17 @@ describe("dashboard resource API", () => {
       )
       .run();
     expect((await read()).status).toBe(404);
+    expect(factReads()).toHaveLength(0);
+    await expect(demanded("previous", "", "")).resolves.toMatchObject({
+      queriesExecuted: 0,
+      roots: [
+        {
+          side: "current",
+          outcome: { status: "failed", code: "capability-denied" },
+        },
+        { side: "reference", outcome: { status: "blocked" } },
+      ],
+    });
     expect(factReads()).toHaveLength(0);
   });
 

@@ -500,6 +500,37 @@ function hasDirectScalarBinding(
   );
 }
 
+/** Internal paired-DAG admission only: one direct scoped Visit.views card,
+ * not a new transform, stored capability or way to enable Compare. */
+export function privateCanvasPairedVisitViewsCard(
+  card: PrivateCanvasPreviewCard,
+) {
+  const [query] = card.queries;
+  if (
+    query?.kind !== "explore" ||
+    query.source.type === "site" ||
+    query.definition.source !== "visit" ||
+    query.context.filterMode !== "inherit" ||
+    query.context.comparison === "never" ||
+    query.context.comparison === "previous"
+  )
+    return null;
+  const { dimensions, measures, interval, sort, statistics } = query.definition;
+  const [field] = measures;
+  if (
+    dimensions.length ||
+    measures.length !== 1 ||
+    field?.operation !== "metric" ||
+    field.metric !== "views" ||
+    interval ||
+    sort ||
+    statistics?.length ||
+    !hasDirectScalarBinding(card, query.id, field.id)
+  )
+    return null;
+  return { queryId: query.id, fieldId: field.id };
+}
+
 function privateCanvasTargetedEventCount(card: PrivateCanvasPreviewCard) {
   const [query] = card.queries;
   if (
