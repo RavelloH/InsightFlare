@@ -110,8 +110,8 @@ export function demoOverviewConfig(): DashboardConfig {
 
 function seed(): void {
   if (seeded) return;
-  seeded = true;
   const createdAt = now() - 3_600;
+  const fixtures = new Map<string, StoredDashboard>();
   const base = {
     ownerUserId: DEMO_USER_ID,
     ownerName: DEMO_USER_NAME,
@@ -140,7 +140,7 @@ function seed(): void {
           }
         : {}),
     };
-    store.set(detail.id, { detail });
+    fixtures.set(detail.id, { detail });
   }
   for (const dashboard of demoCanvasShowcases()) {
     const detail: DashboardTransportDetail = {
@@ -151,8 +151,10 @@ function seed(): void {
       configVersion: 2,
       storedConfigVersion: 2,
     };
-    store.set(detail.id, { detail });
+    fixtures.set(detail.id, { detail });
   }
+  for (const [id, fixture] of fixtures) store.set(id, fixture);
+  seeded = true;
 }
 
 function summary(detail: DashboardTransportDetail): DashboardSummary {

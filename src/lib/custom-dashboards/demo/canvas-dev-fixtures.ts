@@ -1294,7 +1294,7 @@ export function canvasUiTestFixtures(
           addUnique(withComparison(card, "previous"), `上期 · ${title}`);
       }
       // Keep each overflow page homogeneous so swapping options is easy to compare.
-      const pageSize = 42;
+      const pageSize = DASHBOARD_LIMITS.cards;
       const remainingDefaults =
         (chart.allowedSizes.length - sizeIndex - 1) *
         (1 + states.length + Number(base.queries.length > 0));
@@ -1304,9 +1304,8 @@ export function canvasUiTestFixtures(
         for (let start = 0; start < validCases.length; start += pageSize)
           layouts.push(validCases.slice(start, start + pageSize));
     }
-    return layouts.map((layout, part) => {
+    const makePage = (layout: UiLayout, part: number, pageCount: number) => {
       const pageIndex = part + Number(hasHandwrittenPage);
-      const pageCount = layouts.length + Number(hasHandwrittenPage);
       const ordered = [...layout].sort(
         ([, a], [, b]) =>
           CARD_SIZE_SPANS[b].columns - CARD_SIZE_SPANS[a].columns ||
@@ -1329,10 +1328,6 @@ export function canvasUiTestFixtures(
           chartIndex.toString(16).padStart(2, "0") +
           pageIndex.toString(16).padStart(2, "0"),
       );
-      if (!serializeDashboardConfigV2(dashboard.config))
-        throw Error(
-          "Canvas UI matrix page exceeds the config budget: " + dashboard.name,
-        );
       return {
         ...dashboard,
         description:
@@ -1341,7 +1336,39 @@ export function canvasUiTestFixtures(
             ? ` 同名仪表盘共 ${pageCount} 页，续页展示其他组合。`
             : ""),
       };
-    });
+    };
+
+    let pageLayouts = layouts;
+    while (true) {
+      const pageCount = pageLayouts.length + Number(hasHandwrittenPage);
+      let oversizedIndex = pageLayouts.findIndex(
+        (layout) => layout.length > DASHBOARD_LIMITS.cards,
+      );
+      let pages: DevFixture[] | null = null;
+      if (oversizedIndex < 0) {
+        pages = pageLayouts.map((layout, part) =>
+          makePage(layout, part, pageCount),
+        );
+        oversizedIndex = pages.findIndex(
+          ({ config }) => serializeDashboardConfigV2(config) === null,
+        );
+        if (oversizedIndex < 0) return pages;
+      }
+
+      const oversized = pageLayouts[oversizedIndex]!;
+      if (oversized.length < 2)
+        throw Error(
+          "Canvas UI matrix page exceeds the config budget: " +
+            (pages?.[oversizedIndex]?.name ?? UI_CHART_NAMES[chart.id]),
+        );
+      const midpoint = Math.ceil(oversized.length / 2);
+      pageLayouts = [
+        ...pageLayouts.slice(0, oversizedIndex),
+        oversized.slice(0, midpoint),
+        oversized.slice(midpoint),
+        ...pageLayouts.slice(oversizedIndex + 1),
+      ];
+    }
   });
   return [
     ...completed,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { DASHBOARD_LIMITS } from "@/lib/custom-dashboards/contract/config";
 import {
   compileCanvasVisualization,
   getCanvasPreset,
@@ -66,7 +67,7 @@ describe("registry-backed Canvas showcase", () => {
           : null,
       );
       expect(new Set(presetIds).size).toBe(1);
-      expect(config.cards.length).toBeLessThanOrEqual(48);
+      expect(config.cards.length).toBeLessThanOrEqual(DASHBOARD_LIMITS.cards);
     }
     for (const { id, allowedSizes } of P3_PRESETS) {
       const pages = dashboards.filter(({ config }) =>
@@ -150,7 +151,7 @@ describe("registry-backed Canvas showcase", () => {
     for (const id of optionIds.filter((id) => !id.includes("--")))
       expect(getCanvasPreset(id.split("_")[0]!)).toBeDefined();
     for (const { config } of visible) {
-      expect(config.cards.length).toBeLessThanOrEqual(48);
+      expect(config.cards.length).toBeLessThanOrEqual(DASHBOARD_LIMITS.cards);
       expect(emptyCells(config.layout.items)).toBe(0);
     }
     for (const { config } of showcase)

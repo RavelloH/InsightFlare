@@ -52,7 +52,7 @@ import { cn } from "../utils/cn";
 
 export interface CanvasMeterThreshold {
   readonly value: number;
-  /** CSS colour of the threshold mark. */
+  /** CSS colour for values at and above this threshold. */
   readonly color: string;
 }
 
@@ -441,17 +441,21 @@ export function CanvasMeterChart({
     );
   }
   const meterThickness = 24;
-  const bulletBandStarts = new Map([[0, color]]);
+  const thresholdBandStarts = new Map([[0, color]]);
   for (const threshold of [...thresholds].sort((a, b) => a.value - b.value)) {
     const ratio = (threshold.value - min) / (max - min);
-    if (ratio < 1) bulletBandStarts.set(Math.max(0, ratio), threshold.color);
+    if (ratio < 1) thresholdBandStarts.set(Math.max(0, ratio), threshold.color);
   }
-  const bulletBands = [...bulletBandStarts];
-  const bulletSegments = bulletBands.flatMap(([start, fill], index) => {
-    const end = bulletBands[index + 1]?.[0] ?? 1;
+  const thresholdBands = [...thresholdBandStarts];
+  const meterSegments = thresholdBands.flatMap(([start, fill], index) => {
+    const end = thresholdBands[index + 1]?.[0] ?? 1;
     const filledEnd = Math.min(end, Math.max(start, clamped));
     return [
-      { key: `filled-${index}`, length: (filledEnd - start) * 100, fill },
+      {
+        key: `filled-${index}`,
+        length: (filledEnd - start) * 100,
+        fill,
+      },
       {
         key: `track-${index}`,
         length: (end - filledEnd) * 100,
@@ -461,11 +465,6 @@ export function CanvasMeterChart({
       },
     ].filter(({ length }) => length > 0);
   });
-  const progressSegments = [
-    { key: "filled", length: clamped * 100, fill: color },
-    { key: "track", length: (1 - clamped) * 100, fill: "var(--muted)" },
-  ].filter(({ length }) => length > 0);
-  const meterSegments = kind === "bullet" ? bulletSegments : progressSegments;
   return (
     // The figure stays at the top like every tile; the bar rests on the
     // bottom edge.
@@ -564,23 +563,6 @@ export function CanvasMeterChart({
                   isAnimationActive={false}
                 />
               ))}
-              {kind === "progress"
-                ? thresholds.flatMap(({ value, color: markColor }, i) => {
-                    const x = ((value - min) / (max - min)) * 100;
-                    return x < 0 || x > 100
-                      ? []
-                      : [
-                          <ReferenceLine
-                            key={`threshold-${i}`}
-                            data-canvas-threshold
-                            x={x}
-                            stroke={markColor}
-                            strokeWidth={2}
-                            isFront
-                          />,
-                        ];
-                  })
-                : null}
               {kind !== "progress" &&
               targetRatio != null &&
               targetRatio >= 0 &&

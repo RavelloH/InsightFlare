@@ -472,7 +472,7 @@ export function isCanvasSizeProofDashboard(id: string): boolean {
 
 /**
  * Visible pages that show every card type in every allowed size, plus each
- * option a renderer draws differently. The 48-card limit keeps them to one
+ * option a renderer draws differently. The 256-card limit keeps them to one
  * page per kind of card. "type--size" is the default card at that size and
  * "type_variant" is the same card type with one option changed. Each order
  * fills the six-column grid with no empty cell.

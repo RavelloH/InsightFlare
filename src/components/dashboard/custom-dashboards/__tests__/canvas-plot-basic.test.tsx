@@ -337,7 +337,7 @@ describe("Canvas presets in the V1 anatomy", () => {
     expect(fat).not.toMatch(/>\+\d/);
   });
 
-  it("colors the gauge value by its threshold and keeps bar thresholds above the fill", () => {
+  it("colors the gauge value and stacks threshold bands in bullet and progress meters", () => {
     const scalar: DatasetTable = {
       ...share,
       columns: [measure],
@@ -381,10 +381,10 @@ describe("Canvas presets in the V1 anatomy", () => {
     expect(markup("gauge")).toContain("color:var(--color-warning-indicator)");
     for (const presetId of ["bullet", "progress"]) {
       const bar = markup(presetId);
-      expect(bar.match(/data-canvas-threshold/g)).toHaveLength(2);
-      const fill = bar.search(/<rect[^>]*width="40/);
-      expect(fill).toBeGreaterThan(0);
-      expect(bar.indexOf("data-canvas-threshold")).toBeGreaterThan(fill);
+      expect(bar).not.toContain("data-canvas-threshold");
+      expect(bar).toContain(
+        "color-mix(in srgb, var(--color-warning-indicator) 24%, var(--muted))",
+      );
     }
   });
 

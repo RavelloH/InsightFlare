@@ -28,6 +28,73 @@ import Link from "@/lib/router";
 /** Dashboards shown before the rest collapse behind a toggle. */
 const VISIBLE_DASHBOARDS = 3;
 
+function dashboardPageFamily(name: string) {
+  const match = /^(.*?)(?:\s*·\s*|\s+)(\d+)\s*[/／]\s*(\d+)\s*$/u.exec(
+    name.trim(),
+  );
+  const baseName = match?.[1]?.trim() || name.trim();
+  return {
+    key: baseName.toLowerCase(),
+    page: match ? Number(match[2]) : 1,
+    total: match ? Number(match[3]) : 1,
+    numbered: Boolean(match),
+  };
+}
+
+/** Keep dashboard pages with a `2/4` suffix adjacent and in page order. */
+function orderDashboardPages<
+  T extends { readonly name: string; readonly updatedAt: number },
+>(items: readonly T[]) {
+  const decorated = items.map((item, index) => ({
+    item,
+    index,
+    family: dashboardPageFamily(item.name),
+  }));
+  const groups = new Map<string, { updatedAt: number; firstIndex: number }>();
+  for (const entry of decorated) {
+    const group = groups.get(entry.family.key);
+    if (group) {
+      group.updatedAt = Math.max(group.updatedAt, entry.item.updatedAt);
+    } else {
+      groups.set(entry.family.key, {
+        updatedAt: entry.item.updatedAt,
+        firstIndex: entry.index,
+      });
+    }
+  }
+
+  return decorated
+    .sort((left, right) => {
+      const leftGroup = groups.get(left.family.key)!;
+      const rightGroup = groups.get(right.family.key)!;
+      if (leftGroup.updatedAt !== rightGroup.updatedAt)
+        return rightGroup.updatedAt - leftGroup.updatedAt;
+      if (leftGroup.firstIndex !== rightGroup.firstIndex)
+        return leftGroup.firstIndex - rightGroup.firstIndex;
+      if (left.family.page !== right.family.page)
+        return left.family.page - right.family.page;
+      if (left.family.numbered !== right.family.numbered)
+        return left.family.numbered ? 1 : -1;
+      if (left.family.total !== right.family.total)
+        return left.family.total - right.family.total;
+      return left.index - right.index;
+    })
+    .map(({ item }) => item);
+}
+
+function visibleDashboardCount(items: readonly { readonly name: string }[]) {
+  if (items.length <= VISIBLE_DASHBOARDS) return items.length;
+  let count = VISIBLE_DASHBOARDS;
+  const boundaryGroup = dashboardPageFamily(items[count - 1]!.name).key;
+  while (
+    count < items.length &&
+    dashboardPageFamily(items[count]!.name).key === boundaryGroup
+  ) {
+    count += 1;
+  }
+  return count;
+}
+
 export function CustomDashboardsSidebarGroup({
   label,
   createLabel,
@@ -49,12 +116,13 @@ export function CustomDashboardsSidebarGroup({
   const copy = messages.customDashboards;
   const query = useQuery(dashboardListQueryOptions(userId, teamId));
   const [expanded, setExpanded] = useState(false);
-  const items = query.data?.items ?? [];
+  const items = orderDashboardPages(query.data?.items ?? []);
   const activeIndex = items.findIndex((item) => item.id === activeDashboardId);
+  const visibleCount = visibleDashboardCount(items);
   // Keep the open dashboard visible even when it sits in the collapsed part.
-  const showAll = expanded || activeIndex >= VISIBLE_DASHBOARDS;
-  const visible = showAll ? items : items.slice(0, VISIBLE_DASHBOARDS);
-  const hidden = items.length - VISIBLE_DASHBOARDS;
+  const showAll = expanded || activeIndex >= visibleCount;
+  const visible = showAll ? items : items.slice(0, visibleCount);
+  const hidden = items.length - visibleCount;
 
   return (
     <SidebarGroup>
@@ -98,7 +166,7 @@ export function CustomDashboardsSidebarGroup({
                 </SidebarMenuButton>
               </SidebarMenuItem>
             ) : null}
-            {hidden > 0 && activeIndex < VISIBLE_DASHBOARDS ? (
+            {hidden > 0 && activeIndex < visibleCount ? (
               <SidebarMenuItem>
                 <SidebarMenuButton
                   type="button"
