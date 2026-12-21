@@ -6,7 +6,10 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 
 import { SiteExploreQueryDtoSchema } from "@/lib/api-v1/contract/dto/explore";
-import { AnalyticsExploreResponseSchema } from "@/lib/api-v1/contract/wire";
+import {
+  AnalyticsExploreResponseSchema,
+  ScopedExploreResponseSchema,
+} from "@/lib/api-v1/contract/wire";
 import { createApiV1GeneratedClient } from "@/lib/api-v1/generated-client";
 import { SESSION_COOKIE } from "@/lib/constants";
 import { createDatabaseRuntime } from "@/lib/db";
@@ -748,6 +751,397 @@ describe("Unified Explore HTTP and MCP to real D1-compatible SQLite", () => {
       ).toBe(404);
     } finally {
       clock.mockRestore();
+      db.close();
+    }
+  });
+});
+
+describe("Subject-aware Visit Explore REST using real Hono, API key ACL, and SQLite", () => {
+  it("shares exact raw capability and static admission across discover, validate, explain and execute", async () => {
+    const db = new DatabaseSync(":memory:");
+    const from = Date.parse("2026-12-13T12:00:00Z");
+    const to = from + 60_000;
+    try {
+      db.exec(readFileSync("docs/schema.sql", "utf8"));
+      db.exec(`INSERT INTO users(id,email,username,system_role) VALUES ('owner','owner@example.test','owner','user');
+        INSERT INTO teams(id,name,slug,owner_user_id) VALUES
+        ('tenant','Tenant','tenant','owner'),('foreign','Foreign','foreign','owner'),('empty','Empty','empty','owner');
+        INSERT INTO sites(id,team_id,name,domain) VALUES ('foreign-site','foreign','Foreign','foreign.example.test');
+        INSERT INTO site_identities(site_pk,site_id) VALUES (2000,'foreign-site');
+        WITH RECURSIVE sites_to_add(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM sites_to_add WHERE n<99)
+        INSERT INTO sites(id,team_id,name,domain) SELECT 's'||n,'tenant','Same name','n'||n||'.example.test' FROM sites_to_add;
+        WITH RECURSIVE ids_to_add(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM ids_to_add WHERE n<99)
+        INSERT INTO site_identities(site_pk,site_id) SELECT n,'s'||n FROM ids_to_add;`);
+      const seed = db.prepare(`INSERT INTO visits(
+        site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname
+      ) VALUES (?,?,?,?,?,'/',?,?,'complete','fixture.example.test')`);
+      // Independent expected sums: one in-window visit per site. Local
+      // session/visitor IDs repeat, while Visit IDs must be unique.
+      for (let i = 1; i <= 99; i++)
+        seed.run(i, "s" + i, "fixture-visit-" + i, "s", "u", from, from);
+      seed.run(
+        2000,
+        "foreign-site",
+        "same-local",
+        "s",
+        "u",
+        from + 1,
+        from + 1,
+      );
+      seed.run(1, "s1", "before", "s", "u", from - 1, from - 1);
+      seed.run(1, "s1", "exclusive", "s", "u", to, to);
+      seed.run(2, "s2", "a-second-b", "s", "u", to - 1, to - 1);
+
+      const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+      const env = {
+        DB: createSqliteD1Database(db, trace),
+        MAIN_SECRET: "test-local-bounded-explore",
+      } as Env;
+      const insertKey = db.prepare(`INSERT INTO api_keys(
+        id,team_id,name,key_prefix,key_hash,scopes_json,site_ids_json
+      ) VALUES(?,?,'Fixture',?,?,?,?)`);
+      const keyFor = async (
+        id: string,
+        team: string,
+        sites: string[],
+        scopes = ["analytics:read"],
+      ) => {
+        const key = generateApiKeySecret();
+        insertKey.run(
+          id,
+          team,
+          key.prefix,
+          await hashApiKeySecret(env, key.apiKey),
+          JSON.stringify(scopes),
+          JSON.stringify(sites),
+        );
+        return key.apiKey;
+      };
+      const restricted = await keyFor("restricted", "tenant", ["s1", "s2"]);
+      const whole = await keyFor("whole", "tenant", []);
+      const other = await keyFor("other", "foreign", []);
+      const empty = await keyFor("empty", "empty", []);
+      const noScope = await keyFor("no-scope", "tenant", [], ["site:read"]);
+      const app = new Hono<AppEnv>();
+      app.route("/api/v1", v1Routes);
+      const ctx = {
+        waitUntil: () => {},
+        passThroughOnException: () => {},
+        props: {},
+      } as unknown as ExecutionContext;
+      const endpoint = "https://app.test/api/v1/team/analytics/explore";
+      const inputRange = {
+        kind: "absolute",
+        from: new Date(from).toISOString(),
+        to: new Date(to).toISOString(),
+        timeZone: "UTC",
+      };
+      const call = (
+        body: object,
+        token: string | null = restricted,
+        url = endpoint,
+        method = "POST",
+      ) =>
+        app.fetch(
+          new Request(url, {
+            method,
+            headers: {
+              "content-type": "application/json",
+              ...(token ? { authorization: "Bearer " + token } : {}),
+            },
+            ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
+          }),
+          env,
+          ctx,
+        );
+      const read = async (body: object, token?: string) => {
+        const response = await call(body, token);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
+        return ScopedExploreResponseSchema.parse(await response.json()).data;
+      };
+      const factStatements = () =>
+        trace.preparedSql.filter((sql) =>
+          /\b(?:FROM|JOIN)\s+"?(?:visits|events|visit_hourly_rollups)\b/i.test(
+            sql,
+          ),
+        ).length;
+      const query = { capability: "visit.views", timeRange: inputRange };
+      const site = { type: "site", siteId: "s1" } as const;
+      const sites = { type: "sites", siteIds: ["s2", "s1"] } as const;
+      const team = { type: "team" } as const;
+      const capability = {
+        capability: "visit.views",
+        source: "visit",
+        grain: "visit",
+        metric: "views",
+        shape: "scalar",
+        provenance: "raw",
+        precision: "exact",
+      };
+      const noReads = factStatements();
+      expect(noReads).toBe(0);
+      for (const [subject, key, planned] of [
+        [site, restricted, 2],
+        [sites, restricted, 2],
+        [team, restricted, 2],
+        [team, whole, 4],
+        [team, empty, 0],
+      ] as const) {
+        expect(await read({ mode: "discover", subject }, key)).toEqual({
+          ...capability,
+          mode: "discover",
+          subjectType: subject.type,
+          filters: false,
+          comparison: false,
+        });
+        const { kind: _kind, ...returnedRange } = inputRange;
+        expect(await read({ mode: "validate", subject, query }, key)).toEqual({
+          ...capability,
+          mode: "validate",
+          subjectType: subject.type,
+          timeRange: returnedRange,
+          valid: true,
+        });
+        expect(await read({ mode: "explain", subject, query }, key)).toEqual({
+          ...capability,
+          mode: "explain",
+          subjectType: subject.type,
+          timeRange: returnedRange,
+          plannedFactStatements: planned,
+          checksFactVolumeAtExecution: true,
+        });
+      }
+      expect(factStatements()).toBe(noReads);
+
+      for (const [subject, token, value, reads] of [
+        [site, restricted, 1, 2],
+        [sites, restricted, 3, 2],
+        [team, restricted, 3, 2],
+        [
+          {
+            type: "sites",
+            siteIds: Array.from({ length: 50 }, (_, i) => "s" + (i + 1)),
+          },
+          whole,
+          51,
+          2,
+        ],
+        [team, whole, 100, 4],
+        [team, empty, null, 0],
+      ] as const) {
+        const before = factStatements();
+        expect(
+          await read({ mode: "execute", subject, query }, token),
+        ).toMatchObject({
+          ...capability,
+          mode: "execute",
+          subjectType: subject.type,
+          value,
+        });
+        expect(factStatements() - before).toBe(reads);
+      }
+      const emptyWindow = {
+        ...inputRange,
+        from: new Date(to + 1).toISOString(),
+        to: new Date(to + 1001).toISOString(),
+      };
+      expect(
+        await read({
+          mode: "execute",
+          subject: sites,
+          query: { ...query, timeRange: emptyWindow },
+        }),
+      ).toMatchObject({ value: 0 });
+      const observed = factStatements();
+      const denied = async (
+        body: object,
+        key: string,
+        code: number,
+        reason: string,
+      ) => {
+        const response = await call(body, key);
+        expect(response.status).toBe(code);
+        const value = await response.json();
+        expect(value).toMatchObject({ error: { code: reason } });
+        expect(JSON.stringify(value)).not.toContain("foreign-site");
+      };
+      expect(
+        (await call({ mode: "discover", subject: team }, null)).status,
+      ).toBe(401);
+      expect((await call({}, whole, endpoint, "GET")).status).toBe(405);
+      await denied(
+        { mode: "discover", subject: team },
+        noScope,
+        403,
+        "missing_scope",
+      );
+      for (const mode of ["discover", "validate", "explain", "execute"]) {
+        for (const [subject, key] of [
+          [{ type: "site", siteId: "foreign-site" }, whole],
+          [{ type: "sites", siteIds: ["s1", "foreign-site"] }, whole],
+          [{ type: "sites", siteIds: ["s1", "s3"] }, restricted],
+          [site, other],
+        ] as const) {
+          await denied(
+            { mode, subject, ...(mode === "discover" ? {} : { query }) },
+            key,
+            404,
+            "resource_not_found",
+          );
+        }
+      }
+      for (const mode of ["validate", "explain", "execute"]) {
+        for (const request of [
+          {
+            mode,
+            subject: sites,
+            query: { ...query, filter: 'page.path eq "/"' },
+          },
+          {
+            mode,
+            subject: sites,
+            query: { ...query, capability: "event.count" },
+          },
+          { mode, subject: { type: "sites", siteIds: ["s1", "s1"] }, query },
+          {
+            mode,
+            subject: {
+              type: "sites",
+              siteIds: Array.from({ length: 51 }, (_, i) => "s" + i),
+            },
+            query,
+          },
+          { mode, subject: { type: "team", teamId: "foreign" }, query },
+          {
+            mode,
+            subject: team,
+            query: {
+              ...query,
+              timeRange: { ...inputRange, timeZone: "Not/A_Zone" },
+            },
+          },
+        ])
+          await denied(request, whole, 400, "validation_failed");
+        await denied(
+          {
+            mode,
+            subject: team,
+            query: {
+              ...query,
+              timeRange: { ...inputRange, from: "2025-01-01T00:00:00Z" },
+            },
+          },
+          whole,
+          422,
+          "query_too_expensive",
+        );
+      }
+      expect(factStatements()).toBe(observed);
+
+      // Changing the stored credential grant affects its next request, not just
+      // the next token. A failed explicit grant must do no fact reads.
+      db.prepare(
+        "UPDATE api_keys SET site_ids_json=? WHERE id='restricted'",
+      ).run('["s2"]');
+      await denied(
+        { mode: "execute", subject: sites, query },
+        restricted,
+        404,
+        "resource_not_found",
+      );
+      expect(factStatements()).toBe(observed);
+      expect(
+        await read({ mode: "execute", subject: team, query }, restricted),
+      ).toMatchObject({ value: 2 });
+
+      const legacy = await call(
+        {
+          timeRange: inputRange,
+          source: "visit",
+          measures: [{ id: "views", operation: "metric", metric: "views" }],
+          dimensions: [
+            { id: "path", field: { kind: "visit", field: "pathname" } },
+          ],
+        },
+        whole,
+        "https://app.test/api/v1/sites/s1/analytics/explore",
+      );
+      expect(legacy.status).toBe(200);
+      expect(
+        AnalyticsExploreResponseSchema.parse(await legacy.json()).data.rows,
+      ).toMatchObject([
+        {
+          dimensions: { path: { kind: "value", value: "/" } },
+          measures: { views: 1 },
+        },
+      ]);
+
+      const catalog = await call(
+        {},
+        whole,
+        "https://app.test/api/v1/team/analytics/schema",
+        "GET",
+      );
+      expect(catalog.status).toBe(200);
+      expect(await catalog.json()).toMatchObject({
+        data: {
+          operations: expect.arrayContaining([
+            {
+              id: "team.analytics.explore",
+              method: "POST",
+              path: "/api/v1/team/analytics/explore",
+            },
+          ]),
+        },
+      });
+
+      // More than the existing statement cap must reject before any facts in
+      // every compute mode. Test the actual live directory, not a mock count.
+      db.exec(`WITH RECURSIVE sites_to_add(n) AS (VALUES (100) UNION ALL SELECT n+1 FROM sites_to_add WHERE n<1176)
+        INSERT INTO sites(id,team_id,name,domain) SELECT 's'||n,'tenant','Same name','n'||n||'.example.test' FROM sites_to_add;`);
+      const beforeLimit = factStatements();
+      expect(
+        await read({ mode: "explain", subject: team, query }, whole),
+      ).toMatchObject({ plannedFactStatements: 24 });
+      expect(factStatements()).toBe(beforeLimit);
+      expect(
+        await read({ mode: "execute", subject: team, query }, whole),
+      ).toMatchObject({ value: 100 });
+      expect(factStatements() - beforeLimit).toBe(24);
+      db.exec(
+        "INSERT INTO sites(id,team_id,name,domain) VALUES ('s1177','tenant','Same name','n1177.example.test')",
+      );
+      const beforeOver = factStatements();
+      for (const mode of ["validate", "explain", "execute"])
+        await denied(
+          { mode, subject: team, query },
+          whole,
+          422,
+          "query_too_expensive",
+        );
+      expect(factStatements()).toBe(beforeOver);
+      db.prepare(
+        `WITH RECURSIVE bulk(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM bulk WHERE n<20000)
+        INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname)
+        SELECT 2,'s2','extra-'||n,'s','u','/',?1,?1,'complete','fixture.example.test' FROM bulk`,
+      ).run(from);
+      const beforeRows = factStatements();
+      expect(
+        await read({ mode: "validate", subject: team, query }, restricted),
+      ).toMatchObject({ valid: true });
+      expect(factStatements()).toBe(beforeRows);
+      await denied(
+        { mode: "execute", subject: team, query },
+        restricted,
+        422,
+        "query_too_expensive",
+      );
+      expect(factStatements() - beforeRows).toBe(1);
+      expect(
+        Math.max(...trace.bindings.map((binding) => binding.length)),
+      ).toBeLessThanOrEqual(100);
+    } finally {
       db.close();
     }
   });

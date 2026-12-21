@@ -525,6 +525,40 @@ export async function queryAuthorizedVisitExploreFromD1(
   );
 }
 
+/** Static admission for the narrow raw views scalar; it borrows the exact
+ * provider plan and does not read candidates or expose any SQL. Runtime
+ * still checks actual fact volume. Other request shapes remain unadvertised. */
+export function inspectRawVisitViews(input: VisitExploreQuery): number {
+  const [measure] = input.measures;
+  if (
+    input.grain !== "visit" ||
+    input.measures.length !== 1 ||
+    measure?.operation !== "metric" ||
+    measure.metric !== "views" ||
+    input.dimensions?.length ||
+    input.statistics?.length ||
+    input.filters?.root ||
+    input.interval ||
+    input.sort ||
+    input.page ||
+    input.comparison ||
+    input.factBrush ||
+    (input.scopePreference !== undefined && input.scopePreference !== "auto")
+  )
+    invalid("query", "unsupported_scoped_explore");
+  validateVisitExplore(input);
+  // Reject unsupported time equally for a populated and an empty grant.
+  boundedReadRange(input);
+  const { subject } = input.context;
+  if (subject.kind === "site") return 2;
+  const plan = planTeamVisitAggregates(
+    subject.authorizedSiteIds,
+    input,
+    createTeamExploreFactStatementBudget(),
+  );
+  return (plan?.shards.length ?? 0) * 2;
+}
+
 function planTeamVisitAggregates(
   siteIds: readonly string[],
   input: VisitExploreQuery,

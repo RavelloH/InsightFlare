@@ -629,6 +629,17 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
     },
   },
 
+  "team.analytics.explore": {
+    summary: "Explore exact Visit views for an authorized site, set, or team",
+    description:
+      "Counts raw Visit rows in a half-open report window. The authenticated key determines the tenant and actual authorized sites; an explicit set is all-or-nothing and may contain 2–50 distinct sites. Use discover for the supported capability; validate and explain check the same static limits without reading facts. Explain counts planned fact statements, not authorization metadata reads. The actual fact-volume limit is checked only on execute. A valid empty site set returns null, whereas an authorized site with no matching visits returns zero. No filters, comparison, grouping, or other metrics are accepted by this operation. Existing general single-site Explore remains available.",
+    requestExample: {
+      mode: "execute",
+      subject: { type: "team" },
+      query: { capability: "visit.views", timeRange: last7Days },
+    },
+  },
+
   /* Events */
   "site.analytics.explore": {
     summary: "Explore visits or events",

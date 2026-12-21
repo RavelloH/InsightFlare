@@ -68,6 +68,568 @@ tags:
     description: The public endpoints used by the tracking script. They are not
       meant for API clients.
 paths:
+  /api/v1/team/analytics/explore:
+    post:
+      operationId: team.analytics.explore
+      summary: Explore exact Visit views for an authorized site, set, or team
+      description: Counts raw Visit rows in a half-open report window. The
+        authenticated key determines the tenant and actual authorized sites; an
+        explicit set is all-or-nothing and may contain 2–50 distinct sites. Use
+        discover for the supported capability; validate and explain check the
+        same static limits without reading facts. Explain counts planned fact
+        statements, not authorization metadata reads. The actual fact-volume
+        limit is checked only on execute. A valid empty site set returns null,
+        whereas an authorized site with no matching visits returns zero. No
+        filters, comparison, grouping, or other metrics are accepted by this
+        operation. Existing general single-site Explore remains available.
+      tags:
+        - Analytics
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  properties:
+                    mode:
+                      type: string
+                      const: discover
+                    subject:
+                      $ref: "#/components/schemas/TeamAnalyticsExploreSubject"
+                  required:
+                    - mode
+                    - subject
+                  additionalProperties: false
+                - type: object
+                  properties:
+                    mode:
+                      type: string
+                      enum:
+                        - validate
+                        - explain
+                        - execute
+                    subject:
+                      $ref: "#/components/schemas/TeamAnalyticsExploreSubject"
+                    query:
+                      type: object
+                      properties:
+                        capability:
+                          type: string
+                          const: visit.views
+                        timeRange:
+                          oneOf:
+                            - $ref: "#/components/schemas/AnalyticsTimeRange"
+                            - $ref: "#/components/schemas/AnalyticsTimeRange3"
+                          description: Half-open raw Visit report window, up to 90 days. Execution also
+                            checks the actual volume of Visit facts.
+                      required:
+                        - capability
+                        - timeRange
+                      additionalProperties: false
+                  required:
+                    - mode
+                    - subject
+                    - query
+                  additionalProperties: false
+            example:
+              mode: execute
+              subject:
+                type: team
+              query:
+                capability: visit.views
+                timeRange:
+                  kind: preset
+                  preset: last_7_days
+                  timeZone: UTC
+      responses:
+        "200":
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    oneOf:
+                      - type: object
+                        properties:
+                          subjectType:
+                            type: string
+                            enum:
+                              - site
+                              - sites
+                              - team
+                          capability:
+                            type: string
+                            const: visit.views
+                          source:
+                            type: string
+                            const: visit
+                          grain:
+                            type: string
+                            const: visit
+                          metric:
+                            type: string
+                            const: views
+                          shape:
+                            type: string
+                            const: scalar
+                          provenance:
+                            type: string
+                            const: raw
+                          precision:
+                            type: string
+                            const: exact
+                          mode:
+                            type: string
+                            const: discover
+                          filters:
+                            type: boolean
+                            const: false
+                          comparison:
+                            type: boolean
+                            const: false
+                        required:
+                          - subjectType
+                          - capability
+                          - source
+                          - grain
+                          - metric
+                          - shape
+                          - provenance
+                          - precision
+                          - mode
+                          - filters
+                          - comparison
+                        additionalProperties: false
+                      - type: object
+                        properties:
+                          subjectType:
+                            type: string
+                            enum:
+                              - site
+                              - sites
+                              - team
+                          capability:
+                            type: string
+                            const: visit.views
+                          source:
+                            type: string
+                            const: visit
+                          grain:
+                            type: string
+                            const: visit
+                          metric:
+                            type: string
+                            const: views
+                          shape:
+                            type: string
+                            const: scalar
+                          provenance:
+                            type: string
+                            const: raw
+                          precision:
+                            type: string
+                            const: exact
+                          timeRange:
+                            $ref: "#/components/schemas/AnalyticsValue2"
+                          mode:
+                            type: string
+                            const: validate
+                          valid:
+                            type: boolean
+                            const: true
+                        required:
+                          - subjectType
+                          - capability
+                          - source
+                          - grain
+                          - metric
+                          - shape
+                          - provenance
+                          - precision
+                          - timeRange
+                          - mode
+                          - valid
+                        additionalProperties: false
+                      - type: object
+                        properties:
+                          subjectType:
+                            type: string
+                            enum:
+                              - site
+                              - sites
+                              - team
+                          capability:
+                            type: string
+                            const: visit.views
+                          source:
+                            type: string
+                            const: visit
+                          grain:
+                            type: string
+                            const: visit
+                          metric:
+                            type: string
+                            const: views
+                          shape:
+                            type: string
+                            const: scalar
+                          provenance:
+                            type: string
+                            const: raw
+                          precision:
+                            type: string
+                            const: exact
+                          timeRange:
+                            $ref: "#/components/schemas/AnalyticsValue2"
+                          mode:
+                            type: string
+                            const: explain
+                          plannedFactStatements:
+                            type: integer
+                            minimum: 0
+                            maximum: 9007199254740991
+                          checksFactVolumeAtExecution:
+                            type: boolean
+                            const: true
+                        required:
+                          - subjectType
+                          - capability
+                          - source
+                          - grain
+                          - metric
+                          - shape
+                          - provenance
+                          - precision
+                          - timeRange
+                          - mode
+                          - plannedFactStatements
+                          - checksFactVolumeAtExecution
+                        additionalProperties: false
+                      - type: object
+                        properties:
+                          subjectType:
+                            type: string
+                            enum:
+                              - site
+                              - sites
+                              - team
+                          capability:
+                            type: string
+                            const: visit.views
+                          source:
+                            type: string
+                            const: visit
+                          grain:
+                            type: string
+                            const: visit
+                          metric:
+                            type: string
+                            const: views
+                          shape:
+                            type: string
+                            const: scalar
+                          provenance:
+                            type: string
+                            const: raw
+                          precision:
+                            type: string
+                            const: exact
+                          timeRange:
+                            $ref: "#/components/schemas/AnalyticsValue2"
+                          mode:
+                            type: string
+                            const: execute
+                          value:
+                            anyOf:
+                              - type: integer
+                                minimum: 0
+                                maximum: 9007199254740991
+                              - type: "null"
+                        required:
+                          - subjectType
+                          - capability
+                          - source
+                          - grain
+                          - metric
+                          - shape
+                          - provenance
+                          - precision
+                          - timeRange
+                          - mode
+                          - value
+                        additionalProperties: false
+                  meta:
+                    type: object
+                    properties:
+                      requestId:
+                        type: string
+                        minLength: 1
+                    required:
+                      - requestId
+                    additionalProperties: false
+                required:
+                  - data
+                  - meta
+                additionalProperties: false
+              example:
+                data:
+                  subjectType: site
+                  capability: visit.views
+                  source: visit
+                  grain: visit
+                  metric: views
+                  shape: scalar
+                  provenance: raw
+                  precision: exact
+                  mode: discover
+                  filters: false
+                  comparison: false
+                meta:
+                  requestId: req_a7a49420ff98
+        "400":
+          description: "API v1 error: validation_failed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: validation_failed
+                  message: Request validation failed.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "403":
+          description: "API v1 error: missing_scope."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: missing_scope
+                  message: The API key lacks the required scope.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "404":
+          description: "API v1 error: resource_not_found."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: resource_not_found
+                  message: Resource not found.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "405":
+          description: "API v1 error: method_not_allowed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: The HTTP method is not allowed for this route.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "406":
+          description: "API v1 error: not_acceptable."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: not_acceptable
+                  message: The requested response media type is not acceptable.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "413":
+          description: "API v1 error: payload_too_large."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: payload_too_large
+                  message: The request payload exceeds the configured size limit.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "415":
+          description: "API v1 error: unsupported_media_type."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: unsupported_media_type
+                  message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "422":
+          description: "API v1 error: query_too_expensive."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: query_too_expensive
+                  message: The requested analytics query is too expensive.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "499":
+          description: "API v1 error: request_cancelled."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: request_cancelled
+                  message: The request was cancelled by the client.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "500":
+          description: "API v1 error: internal_error."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: internal_error
+                  message: An internal error occurred.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "503":
+          description: "API v1 error: data_unavailable."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: data_unavailable
+                  message: Analytics data is temporarily unavailable.
+                  retryable: true
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "504":
+          description: "API v1 error: deadline_exceeded."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: deadline_exceeded
+                  message: The analytics query exceeded its deadline.
+                  retryable: true
+                meta:
+                  requestId: req_01J7EXAMPLE
+      x-api-v1-lifecycle: exposed
+      x-api-v1-scopes: &a1
+        - analytics:read
+      x-required-scopes: *a1
+      x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/analytics/overview:
     post:
       operationId: site.analytics.overview
@@ -768,9 +1330,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a1
+      x-api-v1-scopes: &a2
         - analytics:read
-      x-required-scopes: *a1
+      x-required-scopes: *a2
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -1487,9 +2049,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a2
+      x-api-v1-scopes: &a3
         - analytics:read
-      x-required-scopes: *a2
+      x-required-scopes: *a3
       x-api-v1-batch-eligible: true
   /api/v1:
     get:
@@ -1620,8 +2182,8 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a3 []
-      x-required-scopes: *a3
+      x-api-v1-scopes: &a4 []
+      x-required-scopes: *a4
       x-api-v1-batch-eligible: false
   /api/v1/token:
     get:
@@ -1804,8 +2366,8 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a4 []
-      x-required-scopes: *a4
+      x-api-v1-scopes: &a5 []
+      x-required-scopes: *a5
       x-api-v1-batch-eligible: false
   /api/v1/token/check:
     post:
@@ -1981,8 +2543,8 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a5 []
-      x-required-scopes: *a5
+      x-api-v1-scopes: &a6 []
+      x-required-scopes: *a6
       x-api-v1-batch-eligible: false
   /api/v1/capabilities:
     get:
@@ -2109,8 +2671,8 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a6 []
-      x-required-scopes: *a6
+      x-api-v1-scopes: &a7 []
+      x-required-scopes: *a7
       x-api-v1-batch-eligible: false
   /api/v1/team:
     get:
@@ -2221,8 +2783,8 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a7 []
-      x-required-scopes: *a7
+      x-api-v1-scopes: &a8 []
+      x-required-scopes: *a8
       x-api-v1-batch-eligible: false
   /api/v1/team/usage:
     get:
@@ -2314,8 +2876,8 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a8 []
-      x-required-scopes: *a8
+      x-api-v1-scopes: &a9 []
+      x-required-scopes: *a9
       x-api-v1-batch-eligible: false
   /api/v1/team/dashboards:
     get:
@@ -2617,9 +3179,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a9
+      x-api-v1-scopes: &a10
         - analysis:read
-      x-required-scopes: *a9
+      x-required-scopes: *a10
       x-api-v1-batch-eligible: false
   /api/v1/team/dashboards/{dashboardId}:
     get:
@@ -9128,9 +9690,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a10
+      x-api-v1-scopes: &a11
         - analysis:read
-      x-required-scopes: *a10
+      x-required-scopes: *a11
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/analytics/comparison:
     post:
@@ -10187,9 +10749,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a11
+      x-api-v1-scopes: &a12
         - analytics:read
-      x-required-scopes: *a11
+      x-required-scopes: *a12
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: current.filter.type=saved|reference.filter.type=saved
@@ -11250,9 +11812,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a12
+      x-api-v1-scopes: &a13
         - analytics:read
-      x-required-scopes: *a12
+      x-required-scopes: *a13
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: current.filter.type=saved|reference.filter.type=saved
@@ -12249,9 +12811,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a13
+      x-api-v1-scopes: &a14
         - analytics:read
-      x-required-scopes: *a13
+      x-required-scopes: *a14
       x-api-v1-batch-eligible: true
   /api/v1/team/analytics/comparison/breakdowns/{dimension}:
     post:
@@ -13255,9 +13817,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a14
+      x-api-v1-scopes: &a15
         - analytics:read
-      x-required-scopes: *a14
+      x-required-scopes: *a15
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/schema:
     get:
@@ -13591,9 +14153,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a15
+      x-api-v1-scopes: &a16
         - analytics:read
-      x-required-scopes: *a15
+      x-required-scopes: *a16
       x-api-v1-batch-eligible: true
   /api/v1/team/analytics/schema:
     get:
@@ -13918,9 +14480,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a16
+      x-api-v1-scopes: &a17
         - analytics:read
-      x-required-scopes: *a16
+      x-required-scopes: *a17
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/timeseries:
     post:
@@ -14684,9 +15246,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a17
+      x-api-v1-scopes: &a18
         - analytics:read
-      x-required-scopes: *a17
+      x-required-scopes: *a18
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -15411,9 +15973,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a18
+      x-api-v1-scopes: &a19
         - analytics:read
-      x-required-scopes: *a18
+      x-required-scopes: *a19
       x-api-v1-batch-eligible: true
   /api/v1/team/analytics/sites:
     post:
@@ -16358,9 +16920,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a19
+      x-api-v1-scopes: &a20
         - analytics:read
-      x-required-scopes: *a19
+      x-required-scopes: *a20
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/breakdowns/{dimension}:
     post:
@@ -17124,9 +17686,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a20
+      x-api-v1-scopes: &a21
         - analytics:read
-      x-required-scopes: *a20
+      x-required-scopes: *a21
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -17875,9 +18437,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a21
+      x-api-v1-scopes: &a22
         - analytics:read
-      x-required-scopes: *a21
+      x-required-scopes: *a22
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/cross-breakdowns:
     post:
@@ -18779,9 +19341,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a22
+      x-api-v1-scopes: &a23
         - analytics:read
-      x-required-scopes: *a22
+      x-required-scopes: *a23
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -19558,9 +20120,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a23
+      x-api-v1-scopes: &a24
         - analytics:read
-      x-required-scopes: *a23
+      x-required-scopes: *a24
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -20357,9 +20919,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a24
+      x-api-v1-scopes: &a25
         - analytics:read
-      x-required-scopes: *a24
+      x-required-scopes: *a25
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -21133,9 +21695,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a25
+      x-api-v1-scopes: &a26
         - analytics:read
-      x-required-scopes: *a25
+      x-required-scopes: *a26
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -21954,9 +22516,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a26
+      x-api-v1-scopes: &a27
         - analytics:read
-      x-required-scopes: *a26
+      x-required-scopes: *a27
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -22782,9 +23344,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a27
+      x-api-v1-scopes: &a28
         - analytics:read
-      x-required-scopes: *a27
+      x-required-scopes: *a28
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -23748,9 +24310,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a28
+      x-api-v1-scopes: &a29
         - analytics:read
-      x-required-scopes: *a28
+      x-required-scopes: *a29
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -24530,9 +25092,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a29
+      x-api-v1-scopes: &a30
         - analytics:read
-      x-required-scopes: *a29
+      x-required-scopes: *a30
       x-api-v1-batch-eligible: false
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -25394,9 +25956,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a30
+      x-api-v1-scopes: &a31
         - analytics:read
-      x-required-scopes: *a30
+      x-required-scopes: *a31
       x-api-v1-batch-eligible: false
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -26188,9 +26750,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a31
+      x-api-v1-scopes: &a32
         - analytics:read
-      x-required-scopes: *a31
+      x-required-scopes: *a32
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -27069,9 +27631,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a32
+      x-api-v1-scopes: &a33
         - analytics:read
-      x-required-scopes: *a32
+      x-required-scopes: *a33
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -27933,9 +28495,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a33
+      x-api-v1-scopes: &a34
         - analytics:read
-      x-required-scopes: *a33
+      x-required-scopes: *a34
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -30091,9 +30653,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a34
+      x-api-v1-scopes: &a35
         - analytics:read
-      x-required-scopes: *a34
+      x-required-scopes: *a35
       x-api-v1-batch-eligible: false
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -30969,9 +31531,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a35
+      x-api-v1-scopes: &a36
         - analytics:read
-      x-required-scopes: *a35
+      x-required-scopes: *a36
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -31858,9 +32420,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a36
+      x-api-v1-scopes: &a37
         - analytics:read
-      x-required-scopes: *a36
+      x-required-scopes: *a37
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -32233,9 +32795,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a37
+      x-api-v1-scopes: &a38
         - analytics:read
-      x-required-scopes: *a37
+      x-required-scopes: *a38
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/analytics/events/search:
     post:
@@ -33196,9 +33758,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a38
+      x-api-v1-scopes: &a39
         - analytics:read
-      x-required-scopes: *a38
+      x-required-scopes: *a39
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -33625,9 +34187,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a39
+      x-api-v1-scopes: &a40
         - analytics:read
-      x-required-scopes: *a39
+      x-required-scopes: *a40
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/event-types:
     post:
@@ -34432,9 +34994,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a40
+      x-api-v1-scopes: &a41
         - analytics:read
-      x-required-scopes: *a40
+      x-required-scopes: *a41
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -35801,9 +36363,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a41
+      x-api-v1-scopes: &a42
         - analytics:read
-      x-required-scopes: *a41
+      x-required-scopes: *a42
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -36647,9 +37209,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a42
+      x-api-v1-scopes: &a43
         - analytics:read
-      x-required-scopes: *a42
+      x-required-scopes: *a43
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -37513,9 +38075,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a43
+      x-api-v1-scopes: &a44
         - analytics:read
-      x-required-scopes: *a43
+      x-required-scopes: *a44
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -38007,9 +38569,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a44
+      x-api-v1-scopes: &a45
         - analytics:read
-      x-required-scopes: *a44
+      x-required-scopes: *a45
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/sessions/detail:
     post:
@@ -38514,9 +39076,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a45
+      x-api-v1-scopes: &a46
         - analytics:read
-      x-required-scopes: *a45
+      x-required-scopes: *a46
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/journey-events/detail:
     post:
@@ -38943,9 +39505,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a46
+      x-api-v1-scopes: &a47
         - analytics:read
-      x-required-scopes: *a46
+      x-required-scopes: *a47
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/visitors/search:
     post:
@@ -39870,9 +40432,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a47
+      x-api-v1-scopes: &a48
         - analytics:read
-      x-required-scopes: *a47
+      x-required-scopes: *a48
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -40743,9 +41305,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a48
+      x-api-v1-scopes: &a49
         - analytics:read
-      x-required-scopes: *a48
+      x-required-scopes: *a49
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -41581,9 +42143,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a49
+      x-api-v1-scopes: &a50
         - analytics:read
-      x-required-scopes: *a49
+      x-required-scopes: *a50
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -42430,9 +42992,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a50
+      x-api-v1-scopes: &a51
         - analytics:read
-      x-required-scopes: *a50
+      x-required-scopes: *a51
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -43267,9 +43829,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a51
+      x-api-v1-scopes: &a52
         - analytics:read
-      x-required-scopes: *a51
+      x-required-scopes: *a52
       x-api-v1-batch-eligible: true
       x-api-v1-conditional-scopes:
         - when: filter.type=saved
@@ -43912,9 +44474,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a52
+      x-api-v1-scopes: &a53
         - analytics:read
-      x-required-scopes: *a52
+      x-required-scopes: *a53
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/realtime/active-visitors:
     post:
@@ -44149,9 +44711,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a53
+      x-api-v1-scopes: &a54
         - analytics:read
-      x-required-scopes: *a53
+      x-required-scopes: *a54
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/realtime/events:
     post:
@@ -44594,9 +45156,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a54
+      x-api-v1-scopes: &a55
         - analytics:read
-      x-required-scopes: *a54
+      x-required-scopes: *a55
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/analytics/realtime/sessions:
     post:
@@ -44991,9 +45553,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a55
+      x-api-v1-scopes: &a56
         - analytics:read
-      x-required-scopes: *a55
+      x-required-scopes: *a56
       x-api-v1-batch-eligible: true
   /api/v1/sites:
     get:
@@ -45248,9 +45810,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a56
+      x-api-v1-scopes: &a57
         - site:read
-      x-required-scopes: *a56
+      x-required-scopes: *a57
       x-api-v1-batch-eligible: false
     post:
       operationId: sites.create
@@ -45485,9 +46047,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a57
+      x-api-v1-scopes: &a58
         - site:write
-      x-required-scopes: *a57
+      x-required-scopes: *a58
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}:
     get:
@@ -45617,9 +46179,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a58
+      x-api-v1-scopes: &a59
         - site:read
-      x-required-scopes: *a58
+      x-required-scopes: *a59
       x-api-v1-batch-eligible: false
     patch:
       operationId: sites.update
@@ -45867,9 +46429,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a59
+      x-api-v1-scopes: &a60
         - site:write
-      x-required-scopes: *a59
+      x-required-scopes: *a60
       x-api-v1-batch-eligible: false
     delete:
       operationId: sites.delete
@@ -45968,9 +46530,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a60
+      x-api-v1-scopes: &a61
         - site:write
-      x-required-scopes: *a60
+      x-required-scopes: *a61
       x-api-v1-batch-eligible: false
   /api/v1/projects:
     get:
@@ -46241,9 +46803,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a61
+      x-api-v1-scopes: &a62
         - site:read
-      x-required-scopes: *a61
+      x-required-scopes: *a62
       x-api-v1-batch-eligible: false
     post:
       operationId: projects.create
@@ -46474,9 +47036,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a62
+      x-api-v1-scopes: &a63
         - site:write
-      x-required-scopes: *a62
+      x-required-scopes: *a63
       x-api-v1-batch-eligible: false
   /api/v1/projects/{projectId}:
     get:
@@ -46607,9 +47169,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a63
+      x-api-v1-scopes: &a64
         - site:read
-      x-required-scopes: *a63
+      x-required-scopes: *a64
       x-api-v1-batch-eligible: false
     patch:
       operationId: projects.update
@@ -46890,9 +47452,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a64
+      x-api-v1-scopes: &a65
         - site:write
-      x-required-scopes: *a64
+      x-required-scopes: *a65
       x-api-v1-batch-eligible: false
     delete:
       operationId: projects.delete
@@ -46991,9 +47553,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a65
+      x-api-v1-scopes: &a66
         - site:write
-      x-required-scopes: *a65
+      x-required-scopes: *a66
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/tracking:
     get:
@@ -47125,9 +47687,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a66
+      x-api-v1-scopes: &a67
         - site_config:read
-      x-required-scopes: *a66
+      x-required-scopes: *a67
       x-api-v1-batch-eligible: false
     patch:
       operationId: settings.tracking.update
@@ -47372,9 +47934,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a67
+      x-api-v1-scopes: &a68
         - site_config:write
-      x-required-scopes: *a67
+      x-required-scopes: *a68
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/privacy:
     get:
@@ -47495,9 +48057,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a68
+      x-api-v1-scopes: &a69
         - site_config:read
-      x-required-scopes: *a68
+      x-required-scopes: *a69
       x-api-v1-batch-eligible: false
     patch:
       operationId: settings.privacy.update
@@ -47706,9 +48268,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a69
+      x-api-v1-scopes: &a70
         - site_config:write
-      x-required-scopes: *a69
+      x-required-scopes: *a70
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/sharing:
     get:
@@ -47824,9 +48386,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a70
+      x-api-v1-scopes: &a71
         - site_config:read
-      x-required-scopes: *a70
+      x-required-scopes: *a71
       x-api-v1-batch-eligible: false
     patch:
       operationId: settings.sharing.update
@@ -48054,9 +48616,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a71
+      x-api-v1-scopes: &a72
         - site_config:write
-      x-required-scopes: *a71
+      x-required-scopes: *a72
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/settings/tracking-script:
     get:
@@ -48206,9 +48768,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a72
+      x-api-v1-scopes: &a73
         - site_config:read
-      x-required-scopes: *a72
+      x-required-scopes: *a73
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/funnels:
     get:
@@ -48525,9 +49087,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a73
+      x-api-v1-scopes: &a74
         - analysis:read
-      x-required-scopes: *a73
+      x-required-scopes: *a74
       x-api-v1-batch-eligible: false
     post:
       operationId: funnels.create
@@ -48831,9 +49393,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a74
+      x-api-v1-scopes: &a75
         - analysis:write
-      x-required-scopes: *a74
+      x-required-scopes: *a75
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/funnels/{funnelId}:
     get:
@@ -48981,9 +49543,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a75
+      x-api-v1-scopes: &a76
         - analysis:read
-      x-required-scopes: *a75
+      x-required-scopes: *a76
       x-api-v1-batch-eligible: false
     patch:
       operationId: funnels.update
@@ -49283,9 +49845,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a76
+      x-api-v1-scopes: &a77
         - analysis:write
-      x-required-scopes: *a76
+      x-required-scopes: *a77
       x-api-v1-batch-eligible: false
     delete:
       operationId: funnels.delete
@@ -49437,9 +49999,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a77
+      x-api-v1-scopes: &a78
         - analysis:write
-      x-required-scopes: *a77
+      x-required-scopes: *a78
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/annotations:
     get:
@@ -49698,9 +50260,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a78
+      x-api-v1-scopes: &a79
         - analysis:read
-      x-required-scopes: *a78
+      x-required-scopes: *a79
       x-api-v1-batch-eligible: false
     post:
       operationId: annotations.create
@@ -49921,9 +50483,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a79
+      x-api-v1-scopes: &a80
         - analysis:write
-      x-required-scopes: *a79
+      x-required-scopes: *a80
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/annotations/{annotationId}:
     get:
@@ -50052,9 +50614,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a80
+      x-api-v1-scopes: &a81
         - analysis:read
-      x-required-scopes: *a80
+      x-required-scopes: *a81
       x-api-v1-batch-eligible: false
     patch:
       operationId: annotations.update
@@ -50279,9 +50841,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a81
+      x-api-v1-scopes: &a82
         - analysis:write
-      x-required-scopes: *a81
+      x-required-scopes: *a82
       x-api-v1-batch-eligible: false
     delete:
       operationId: annotations.delete
@@ -50388,9 +50950,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a82
+      x-api-v1-scopes: &a83
         - analysis:write
-      x-required-scopes: *a82
+      x-required-scopes: *a83
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/goals:
     get:
@@ -50659,9 +51221,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a83
+      x-api-v1-scopes: &a84
         - analysis:read
-      x-required-scopes: *a83
+      x-required-scopes: *a84
       x-api-v1-batch-eligible: false
     post:
       operationId: goals.create
@@ -50908,9 +51470,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a84
+      x-api-v1-scopes: &a85
         - analysis:write
-      x-required-scopes: *a84
+      x-required-scopes: *a85
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/goals/{goalId}:
     get:
@@ -51048,9 +51610,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a85
+      x-api-v1-scopes: &a86
         - analysis:read
-      x-required-scopes: *a85
+      x-required-scopes: *a86
       x-api-v1-batch-eligible: false
     patch:
       operationId: goals.update
@@ -51311,9 +51873,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a86
+      x-api-v1-scopes: &a87
         - analysis:write
-      x-required-scopes: *a86
+      x-required-scopes: *a87
       x-api-v1-batch-eligible: false
     delete:
       operationId: goals.delete
@@ -51465,9 +52027,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a87
+      x-api-v1-scopes: &a88
         - analysis:write
-      x-required-scopes: *a87
+      x-required-scopes: *a88
       x-api-v1-batch-eligible: false
   /api/v1/sites/{siteId}/saved-filters:
     get:
@@ -51813,9 +52375,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a88
+      x-api-v1-scopes: &a89
         - analysis:read
-      x-required-scopes: *a88
+      x-required-scopes: *a89
       x-api-v1-batch-eligible: true
   /api/v1/sites/{siteId}/saved-filters/{savedFilterId}:
     get:
@@ -52074,9 +52636,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a89
+      x-api-v1-scopes: &a90
         - analysis:read
-      x-required-scopes: *a89
+      x-required-scopes: *a90
       x-api-v1-batch-eligible: true
   /api/v1/batch:
     post:
@@ -52374,9 +52936,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a90
+      x-api-v1-scopes: &a91
         - analytics:read
-      x-required-scopes: *a90
+      x-required-scopes: *a91
       x-api-v1-batch-eligible: false
   /collect:
     post:
@@ -52386,7 +52948,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: &a91 []
+      security: &a92 []
       requestBody:
         description: Tracker event payload. The tracker SDK is the authoritative
           producer for this ingestion protocol.
@@ -52397,7 +52959,7 @@ paths:
               additionalProperties: true
             example: {}
       responses:
-        "200": &a92
+        "200": &a93
           description: JSON response. The response shape is owned by the dashboard
             protocol and is not part of the public API v1 contract.
           content:
@@ -52405,7 +52967,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
-        "400": &a93
+        "400": &a94
           description: Error response.
           content:
             application/json:
@@ -52419,7 +52981,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: *a91
+      security: *a92
       parameters:
         - name: siteId
           in: query
@@ -52467,10 +53029,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a91
+      security: *a92
       responses:
-        "200": *a92
-        "400": *a93
+        "200": *a93
+        "400": *a94
   /.well-known/skills.json:
     get:
       operationId: wellKnown.skills
@@ -52479,10 +53041,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a91
+      security: *a92
       responses:
-        "200": *a92
-        "400": *a93
+        "200": *a93
+        "400": *a94
   /.well-known/health:
     get:
       operationId: wellKnown.health
@@ -52491,10 +53053,10 @@ paths:
       tags:
         - Health
       x-required-scopes: []
-      security: *a91
+      security: *a92
       responses:
-        "200": *a92
-        "400": *a93
+        "200": *a93
+        "400": *a94
 components:
   schemas:
     Meta:
@@ -56895,6 +57457,46 @@ components:
       oneOf:
         - $ref: "#/components/schemas/AnalyticsTimeRange2"
         - $ref: "#/components/schemas/AnalyticsTimeRange4"
+    TeamAnalyticsExploreSubject:
+      oneOf:
+        - type: object
+          properties:
+            type:
+              type: string
+              const: site
+            siteId:
+              type: string
+              minLength: 1
+              maxLength: 120
+          required:
+            - type
+            - siteId
+          additionalProperties: false
+        - type: object
+          properties:
+            type:
+              type: string
+              const: sites
+            siteIds:
+              minItems: 2
+              maxItems: 50
+              type: array
+              items:
+                type: string
+                minLength: 1
+                maxLength: 120
+          required:
+            - type
+            - siteIds
+          additionalProperties: false
+        - type: object
+          properties:
+            type:
+              type: string
+              const: team
+          required:
+            - type
+          additionalProperties: false
   securitySchemes:
     BearerAuth:
       type: http

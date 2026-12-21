@@ -3,6 +3,10 @@ import { z } from "zod";
 import { TRAFFIC_CHANNEL_IDS } from "@/lib/analytics/traffic-channel-rules";
 import { TypedBatchItemSchema } from "@/lib/api-v1/contract/dto/batch";
 import {
+  SCOPED_EXPLORE_SUBJECT_TYPES,
+  SCOPED_VISIT_VIEWS,
+} from "@/lib/api-v1/contract/dto/explore";
+import {
   SavedFilterDefinitionSchema,
   SavedFilterPageSchema,
 } from "@/lib/api-v1/contract/resources";
@@ -73,6 +77,50 @@ export function apiV1SuccessEnvelopeSchema<
     })
     .strict();
 }
+const scopedExploreCapability = {
+  subjectType: z.enum(SCOPED_EXPLORE_SUBJECT_TYPES),
+  capability: z.literal(SCOPED_VISIT_VIEWS),
+  source: z.literal("visit"),
+  grain: z.literal("visit"),
+  metric: z.literal("views"),
+  shape: z.literal("scalar"),
+  provenance: z.literal("raw"),
+  precision: z.literal("exact"),
+};
+const scopedExploreWindow = {
+  ...scopedExploreCapability,
+  timeRange: ApiV1AnalyticsResponseMetaSchema.shape.timeRange,
+};
+export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
+  z.discriminatedUnion("mode", [
+    z.strictObject({
+      ...scopedExploreCapability,
+      mode: z.literal("discover"),
+      filters: z.literal(false),
+      comparison: z.literal(false),
+    }),
+    z.strictObject({
+      ...scopedExploreWindow,
+      mode: z.literal("validate"),
+      valid: z.literal(true),
+    }),
+    z.strictObject({
+      ...scopedExploreWindow,
+      mode: z.literal("explain"),
+      plannedFactStatements: z.number().int().nonnegative(),
+      checksFactVolumeAtExecution: z.literal(true),
+    }),
+    z.strictObject({
+      ...scopedExploreWindow,
+      mode: z.literal("execute"),
+      value: z.number().int().nonnegative().nullable(),
+    }),
+  ]),
+);
+export type ScopedExploreResponse = z.output<
+  typeof ScopedExploreResponseSchema
+>["data"];
+
 /** Cursor pagination metadata shared by all newly paginated collections. */
 export const AnalyticsPaginationSchema = z
   .object({

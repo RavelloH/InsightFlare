@@ -1,6 +1,27 @@
 import { createApiV1SiteQueryContext } from "@/lib/api-v1/analytics/query-context";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
-import type { SiteExploreQueryDto } from "@/lib/api-v1/contract/dto/explore";
+import { readBoundedJson } from "@/lib/api-v1/application/request-budget";
+import {
+  SCOPED_VISIT_VIEWS,
+  type ScopedExploreRequest,
+  ScopedExploreRequestSchema,
+  type SiteExploreQueryDto,
+} from "@/lib/api-v1/contract/dto/explore";
+import {
+  type ApiV1ErrorCode,
+  type ApiV1ErrorIssue,
+  apiV1ErrorRegistry,
+  fromAnalyticsDomainError,
+  fromInputIssues,
+  fromRequestBodyError,
+  fromZodIssues,
+} from "@/lib/api-v1/contract/errors";
+import type { ScopedExploreResponse } from "@/lib/api-v1/contract/wire";
+import {
+  jsonError,
+  jsonSuccess,
+  methodNotAllowed,
+} from "@/lib/api-v1/contract/wire-helpers";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
   EVENT_EXPLORE_DEADLINE_MS,
@@ -11,15 +32,26 @@ import {
   analyticsPageSnapshot,
   wrapAnalyticsPage,
 } from "@/lib/edge/analytics/application/page-snapshot";
+import {
+  createEdgeSiteAnalyticsRuntime,
+  createEdgeTeamAnalyticsRuntime,
+  inspectRawVisitViews,
+} from "@/lib/edge/analytics/composition/edge-runtime";
 import type { AnalyticsQueryExecutor } from "@/lib/edge/analytics/composition/query-runtime";
 import {
+  type AnalyticsDomainError,
   analyticsFilterRegistry,
   type AnalyticsResult,
   createQueryTime,
+  EMPTY_FILTER_DOCUMENT,
   type FilterDocument,
   filterFingerprint,
   type QueryContext,
   reconcileFilterScopePreferences,
+  type SiteId,
+  siteQueryContext,
+  type TeamId,
+  teamQueryContext,
 } from "@/lib/edge/analytics/contract";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
 import {
@@ -27,16 +59,19 @@ import {
   type ExploreResult,
   isTargetedEventCount,
   normalizeExploreEventTarget,
+  type VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import {
   type ExploreFactBrush,
   validExploreFactBrush,
 } from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
 import {
+  createSemanticSubjectDomain,
   matchesPrivateScopedExploreSubject as matchesPrivateVisitExploreSubject,
   type SemanticSubjectDomain,
 } from "@/lib/edge/analytics/engine/semantic/subject";
-import type { AnalyticsPrincipal } from "@/lib/edge/auth/principal";
+import { type AnalyticsPrincipal, siteAccess } from "@/lib/edge/auth/principal";
+import type { Env } from "@/lib/edge/types";
 import { savedFilterScopePreferenceFromDocument } from "@/lib/filter-contract/scope-preference";
 import { InvalidCursorError, paginationBinding } from "@/lib/pagination";
 import type { SecretSource } from "@/lib/secrets";
@@ -337,4 +372,279 @@ async function executeExplore(
       };
     throw error;
   }
+}
+
+type ScopedExploreFailure = {
+  readonly ok: false;
+  readonly code: ApiV1ErrorCode;
+  readonly issues?: readonly ApiV1ErrorIssue[];
+};
+type ScopedExploreResult =
+  | ScopedExploreFailure
+  | { readonly ok: true; readonly data: ScopedExploreResponse };
+type ScopedExploreExecution = {
+  readonly signal?: AbortSignal;
+  readonly capturedAtMs: number;
+  readonly deadlineMs: number;
+};
+
+function scopedExploreFailure(
+  error: AnalyticsDomainError,
+): ScopedExploreFailure {
+  switch (error.kind) {
+    case "request-cancelled":
+      return { ok: false, code: "request_cancelled" };
+    case "deadline-exceeded":
+      return { ok: false, code: "deadline_exceeded" };
+    case "query-cost-exceeded":
+      return {
+        ok: false,
+        code: "query_too_expensive",
+        issues: fromInputIssues([
+          {
+            path: "query.timeRange",
+            code: "query_too_expensive",
+            message: "Try a shorter window or fewer sites.",
+          },
+        ]),
+      };
+    default: {
+      const wire = fromAnalyticsDomainError(error);
+      return { ok: false, code: wire.code, issues: wire.issues };
+    }
+  }
+}
+
+function scopedExploreAccess(principal: AnalyticsPrincipal) {
+  if (
+    !principal.scopes.includes("analytics:read") ||
+    (!("kind" in principal) && (principal.status ?? "active") !== "active")
+  )
+    return { kind: "missing-scope" } as const;
+  return siteAccess(principal);
+}
+
+/** Resolve the live tenant directory through the existing authorized-team
+ * resolver. Explicit selections are all-or-nothing; a key wildcard is
+ * interpreted only by siteAccess, never from an empty resolved array. */
+export async function runScopedExplore(
+  env: Env,
+  principal: AnalyticsPrincipal,
+  input: ScopedExploreRequest,
+  execution: ScopedExploreExecution,
+): Promise<ScopedExploreResult> {
+  const access = scopedExploreAccess(principal);
+  if (access.kind === "missing-scope")
+    return { ok: false, code: "missing_scope" };
+  if (access.kind === "none") return { ok: false, code: "resource_not_found" };
+
+  const { subject, mode } = input;
+  const allowed = access.kind === "restricted" ? access.ids : undefined;
+  const directory = createEdgeTeamAnalyticsRuntime({
+    env,
+    teamId: principal.teamId,
+    allowedSiteIds: allowed,
+  });
+  try {
+    guardEventExploreExecution(execution);
+    const authorized = new Set(await directory.readAuthorizedSiteIds());
+    guardEventExploreExecution(execution);
+    const requested =
+      subject.type === "team"
+        ? [...authorized]
+        : subject.type === "site"
+          ? [subject.siteId]
+          : subject.siteIds;
+    if (requested.some((id) => !authorized.has(id)))
+      return { ok: false, code: "resource_not_found" };
+    const snapshot = createSemanticSubjectDomain({
+      origin: subject.type,
+      teamId: principal.teamId as TeamId,
+      siteIds: requested as readonly SiteId[],
+    });
+    const capability = {
+      subjectType: snapshot.origin,
+      capability: SCOPED_VISIT_VIEWS,
+      source: "visit",
+      grain: "visit",
+      metric: "views",
+      shape: "scalar",
+      provenance: "raw",
+      precision: "exact",
+    } as const;
+    if (mode === "discover")
+      return {
+        ok: true,
+        data: { ...capability, mode, filters: false, comparison: false },
+      };
+
+    const resolved = resolveApiV1TimeRange(
+      input.query.timeRange,
+      execution.capturedAtMs,
+    );
+    if (!resolved)
+      return {
+        ok: false,
+        code: "validation_failed",
+        issues: fromInputIssues([
+          {
+            path: "query.timeRange",
+            code: "invalid_time_range",
+            message:
+              "Use a valid time zone and a range whose end is after its start.",
+          },
+        ]),
+      };
+    const context =
+      subject.type === "site"
+        ? siteQueryContext(subject.siteId, "api-v1")
+        : teamQueryContext(principal.teamId, "api-v1", snapshot.siteIds);
+    const query: VisitExploreQuery = {
+      source: "visit",
+      grain: "visit",
+      measures: [{ id: "views", operation: "metric", metric: "views" }],
+      dimensions: [],
+      filters: EMPTY_FILTER_DOCUMENT,
+      scopePreference: "auto",
+      context: {
+        ...context,
+        policy: {
+          ...context.policy,
+          revision: context.policy.revision + ":subject-explore-views-v1",
+          allowedOperations: new Set(["explore"]),
+          allowedFilters: new Set(),
+          allowedDetails: new Set(),
+        },
+      },
+      time: createQueryTime(
+        Date.parse(resolved.from),
+        Date.parse(resolved.to),
+        resolved.timeZone,
+        execution.capturedAtMs,
+      ),
+    };
+    const plannedFactStatements = inspectRawVisitViews(query);
+    guardEventExploreExecution(execution);
+    const prepared = { ...capability, timeRange: resolved };
+    if (mode === "validate")
+      return { ok: true, data: { ...prepared, mode, valid: true } };
+    if (mode === "explain")
+      return {
+        ok: true,
+        data: {
+          ...prepared,
+          mode,
+          plannedFactStatements,
+          checksFactVolumeAtExecution: true,
+        },
+      };
+
+    const runtime =
+      subject.type === "site"
+        ? createEdgeSiteAnalyticsRuntime({ env, siteId: subject.siteId })
+        : createEdgeTeamAnalyticsRuntime({
+            env,
+            teamId: principal.teamId,
+            allowedSiteIds: snapshot.siteIds,
+          });
+    const result = await runtime.execute("explore", query, execution);
+    guardEventExploreExecution(execution);
+    if (!result.ok) return scopedExploreFailure(result.error);
+    const { rows, pagination } = result.data;
+    const value = rows[0]?.measures.views;
+    if (
+      result.data.source !== "visit" ||
+      result.meta.source !== "raw" ||
+      pagination.hasMore ||
+      pagination.nextCursor ||
+      result.data.comparison ||
+      (snapshot.siteIds.length === 0
+        ? rows.length !== 0
+        : rows.length !== 1 ||
+          typeof value !== "number" ||
+          !Number.isSafeInteger(value) ||
+          value < 0)
+    )
+      return { ok: false, code: "data_unavailable" };
+    return {
+      ok: true,
+      data: {
+        ...prepared,
+        mode,
+        value: typeof value === "number" ? value : null,
+      },
+    };
+  } catch (error) {
+    if (execution.signal?.aborted)
+      return { ok: false, code: "request_cancelled" };
+    if (error instanceof AnalyticsProviderDomainError)
+      return scopedExploreFailure(error.domainError);
+    return { ok: false, code: "internal_error" };
+  }
+}
+
+export async function handleScopedExplore(
+  request: Request,
+  env: Env,
+  principal: AnalyticsPrincipal,
+  capturedAtMs: number,
+): Promise<Response> {
+  const fail = (code: ApiV1ErrorCode, issues?: readonly ApiV1ErrorIssue[]) =>
+    jsonError(
+      code,
+      apiV1ErrorRegistry[code].message,
+      apiV1ErrorRegistry[code].status,
+      undefined,
+      request,
+      issues,
+    );
+  if (request.method !== "POST") return methodNotAllowed(request, "POST");
+  if (scopedExploreAccess(principal).kind === "missing-scope")
+    return fail("missing_scope");
+  if (
+    request.headers.has("content-encoding") ||
+    request.headers
+      .get("content-type")
+      ?.split(";", 1)[0]
+      ?.trim()
+      .toLowerCase() !== "application/json"
+  )
+    return fail("unsupported_media_type");
+  const accept = request.headers.get("accept");
+  if (
+    accept &&
+    !accept
+      .split(",")
+      .some((part) =>
+        ["application/json", "application/*", "*/*"].includes(
+          part.split(";", 1)[0]?.trim().toLowerCase() ?? "",
+        ),
+      )
+  )
+    return fail("not_acceptable");
+  const execution = {
+    signal: request.signal,
+    capturedAtMs,
+    deadlineMs: Date.now() + EVENT_EXPLORE_DEADLINE_MS,
+  };
+  let body: unknown;
+  try {
+    body = await readBoundedJson(request);
+  } catch (error) {
+    if (request.signal.aborted) return fail("request_cancelled");
+    const issues = fromRequestBodyError(error);
+    return fail(
+      issues[0]?.code === "body_too_large"
+        ? "payload_too_large"
+        : "validation_failed",
+      issues,
+    );
+  }
+  const parsed = ScopedExploreRequestSchema.safeParse(body);
+  if (!parsed.success)
+    return fail("validation_failed", fromZodIssues(parsed.error.issues));
+  const result = await runScopedExplore(env, principal, parsed.data, execution);
+  return result.ok
+    ? jsonSuccess(result.data, { request, includeGeneratedAt: false })
+    : fail(result.code, result.issues);
 }

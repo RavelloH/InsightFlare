@@ -360,6 +360,20 @@
       "result": "Report ranked segments, selected metrics, filters, and the portion of traffic represented."
     },
     {
+      "id": "scoped_visit_views",
+      "intent": "Count raw visits exactly across an explicit site set or accessible team using the bounded Explore capability.",
+      "scope": "team",
+      "requiredContext": ["approved subject", "time range"],
+      "preparation": ["team.analytics.schema"],
+      "operations": ["team.analytics.explore"],
+      "decisionBranches": [
+        "Use mode=discover for the chosen subject before calling the operation. The only capability is visit.views, an unfiltered exact raw scalar; do not substitute it for a grouped, filtered or comparing query.",
+        "Validate and explain admit the same static plan as execute without reading facts. If the execute fact budget is exceeded, shorten the time range or select fewer sites.",
+        "Use the credential's existing team; an explicit site set needs 2–50 distinct accessible sites. Reject rather than silently omit an explicit inaccessible site."
+      ],
+      "result": "Report the exact count and window. Null means the authorized team site set is empty; zero means an authorized non-empty set has no matching visits."
+    },
+    {
       "id": "page_referrer_and_filter_exploration",
       "intent": "Find high-performing pages, acquisition channels, referrers, or allowed candidate filter values.",
       "scope": "site",
