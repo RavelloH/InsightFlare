@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   canvasCategoryAppearance,
   canvasContinuousColor,
+  canvasSeriesComparisonColor,
   canvasSlotColor,
   resolveCanvasColor,
 } from "@/components/dashboard/custom-dashboards/canvas-palette";
@@ -185,10 +186,19 @@ describe("Canvas token palette", () => {
     expect(canvasSlotColor(1, 3)).toBe("var(--color-chart-1)");
     expect(canvasSlotColor(1, 7)).not.toMatch(green);
     expect(canvasSlotColor(6, 7)).not.toBe(canvasSlotColor(1, 7));
-    // Comparison lines pair with green steps up to five series, then all
-    // take gold step 3.
+    // Comparison lines pair with gold steps up to five series. Larger
+    // gradients reuse each current series colour.
     expect(comparisonColorAt(0, 3)).toBe("var(--color-chart-secondary-4)");
     expect(comparisonColorAt(0, 7)).toBe("var(--color-chart-secondary-3)");
     expect(comparisonColorAt(6, 7)).toBe("var(--color-chart-secondary-3)");
+    expect(canvasSeriesComparisonColor(0, 3, "green-series-0")).toBe(
+      "var(--color-chart-secondary-4)",
+    );
+    expect(canvasSeriesComparisonColor(0, 7, "gradient-series-0")).toBe(
+      "gradient-series-0",
+    );
+    expect(canvasSeriesComparisonColor(6, 7, "gradient-series-6")).toBe(
+      "gradient-series-6",
+    );
   });
 });

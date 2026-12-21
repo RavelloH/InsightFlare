@@ -581,7 +581,14 @@ export function CanvasLayerChart({
     .filter((layer) => !comparisonLayerKeys.has(layer))
     .flatMap((layer) => {
       const comparison = comparisonLayers.get(layer.key);
-      return comparison ? [layer, comparison] : [layer];
+      if (!comparison) return [{ layer, dashed: Boolean(layer.dash) }];
+      return [
+        { layer, dashed: Boolean(layer.dash) },
+        {
+          layer: comparison,
+          dashed: comparison.color !== layer.color && Boolean(comparison.dash),
+        },
+      ];
     });
   const colorOf = new Map(
     plane.layers.map((layer) => [layer.key, layer.color]),
@@ -603,11 +610,11 @@ export function CanvasLayerChart({
             },
           ]
         : []),
-      ...legendLayers.map((layer) => ({
+      ...legendLayers.map(({ layer, dashed }) => ({
         key: layer.key,
         label: layer.label,
         color: layer.color,
-        dashed: Boolean(layer.dash),
+        dashed,
         pressed: !hidden.has(layer.key),
       })),
     ],

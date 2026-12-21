@@ -22,6 +22,7 @@ import {
   canvasCategoryPalette,
   canvasComparisonColor,
   canvasContinuousColor,
+  canvasSeriesComparisonColor,
   canvasSlotColor,
   resolveCanvasColor,
 } from "./canvas-palette";
@@ -350,8 +351,10 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
   if (model.visual.mode !== "preset") return null;
   const { options } = model.visual;
   const previousLabel = chartReferenceLabels(props.messages).previous;
-  const comparisonLayerLabel = (label: string) =>
-    previousLabel ? `${label} · ${previousLabel}` : `${label} · −`;
+  const comparisonLayerLabel = (label: string, includePeriod = true) => {
+    if (!includePeriod) return label;
+    return previousLabel ? `${label} · ${previousLabel}` : `${label} · −`;
+  };
   const preset = model.presetId;
   const isTime = preset !== "category-bar";
   const x = dataRole(props, isTime ? "time" : "category");
@@ -572,7 +575,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
           overlay: true,
           referenceOf: base.key,
           color,
-          label: comparisonLayerLabel(base.label),
+          label: comparisonLayerLabel(base.label, values.length <= 1),
         });
       }
       const ref = model.referenceRoles.value?.[idx];
@@ -635,6 +638,15 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
             const seriesIndex = currentLayers.findIndex(
               ({ key }) => key === layer.key,
             );
+            const comparisonColor = series
+              ? canvasSeriesComparisonColor(
+                  seriesIndex,
+                  currentLayers.length,
+                  layer.color,
+                )
+              : values.length > 1
+                ? canvasSeriesComparisonColor(idx, values.length, layer.color)
+                : COMPARISON;
             layers.push({
               ...layer,
               key,
@@ -642,12 +654,11 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
               overlay: true,
               comparisonOf: layer.key,
               dash: CHART_COMPARISON_DASH,
-              color: series
-                ? canvasComparisonColor(seriesIndex, currentLayers.length)
-                : values.length > 1
-                  ? canvasComparisonColor(idx, values.length)
-                  : COMPARISON,
-              label: comparisonLayerLabel(layer.label),
+              color: comparisonColor,
+              label: comparisonLayerLabel(
+                layer.label,
+                currentLayers.length <= 1 && values.length <= 1,
+              ),
             });
           }
         }

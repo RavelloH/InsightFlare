@@ -151,6 +151,17 @@ export function canvasComparisonColor(index: number, count: number): string {
     : comparisonColorAt(index, count);
 }
 
+/** Larger gradients reuse each series colour for its comparison line. */
+export function canvasSeriesComparisonColor(
+  index: number,
+  count: number,
+  seriesColor: string,
+): string {
+  return count > FEW_CATEGORY_LIMIT
+    ? seriesColor
+    : canvasComparisonColor(index, count);
+}
+
 /** Colour-by-value marks share the heatmap's single green ramp. */
 export function canvasContinuousColor(fraction: number): string {
   return continuousColor(fraction);
