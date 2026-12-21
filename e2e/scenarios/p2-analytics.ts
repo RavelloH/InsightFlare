@@ -1,3 +1,7 @@
+import { readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
 import { type Browser, expect, type Page, test } from "@playwright/test";
 
 import { buildGoalSeed } from "../../scripts/e2e/seed-goal";
@@ -332,6 +336,422 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       await expect(metric).toHaveText("66.7%", { timeout: 20_000 });
     } finally {
       expect((await setClock(previousNow)).status).toBe(200);
+    }
+  });
+
+  test("DAG A6 stored V1 survives a real Canvas edit and lossless reload", async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    // Edit at the base layout width while checking the saved 4-column override.
+    await page.setViewportSize({ width: 1660, height: 1040 });
+    const clock = await context.e2eControlRequest<{ nowMs: number }>(
+      page,
+      "GET",
+      "clock",
+    );
+    const originalNow = clock.payload?.data?.nowMs;
+    if (clock.status !== 200 || originalNow === undefined)
+      throw new Error("The isolated Worker clock is unavailable");
+    const setClock = (nowMs: number) =>
+      context.e2eControlRequest(page, "POST", "clock/set", { nowMs });
+    const now = Date.now();
+    try {
+      expect((await setClock(now)).status).toBe(200);
+      await signIn(page, "admin", context.adminPassword);
+      const username = "dag-v1-migration-owner";
+      const password = "dag-v1-migration-password";
+      const created = await apiRequest<{
+        id: string;
+        team: { id: string; slug: string };
+      }>(page, "POST", "/api/private/admin/users", {
+        email: username + "@example.test",
+        name: "V1 Migration Owner",
+        password,
+        systemRole: "user",
+        teamName: "V1 Migration Team",
+        teamSlug: "dag-v1-migration",
+        username,
+      });
+      expect(created.status, JSON.stringify(created.payload)).toBe(200);
+      const owner = created.payload.data;
+      if (!owner?.id || !owner.team) throw new Error("No isolated V1 owner");
+      const site = await apiRequest<{ id: string }>(
+        page,
+        "POST",
+        "/api/private/admin/sites",
+        {
+          teamId: owner.team.id,
+          name: "Historical source",
+          domain: "dag-v1-migration.example.test",
+          publicEnabled: false,
+        },
+      );
+      expect(site.status, JSON.stringify(site.payload)).toBe(200);
+      const siteId = site.payload.data?.id;
+      if (!siteId) throw new Error("No D1 V1 site");
+
+      const dashboardId = "4096b013-2a7b-4fb1-9aaa-7ab6168a0001";
+      const viewsId = "historical-views";
+      const ratioId = "historical-ratio";
+      const layout = {
+        baseColumns: 6,
+        items: [
+          { cardId: viewsId, size: "fat" },
+          { cardId: ratioId, size: "cube" },
+        ],
+        overrides: {
+          "4": { order: [ratioId, viewsId], sizes: { [ratioId]: "fat" } },
+        },
+      };
+      const defaults = {
+        range: { preset: "30d" },
+        filterDsl: 'page.path eq "/unmatched-dashboard-default"',
+        scopePreference: "auto",
+        comparison: { mode: "off" },
+      };
+      const legacy = {
+        defaults,
+        cards: [
+          {
+            id: viewsId,
+            title: "Historical views",
+            description: "Original commentary",
+            visualization: { type: "metric", options: { trend: "off" } },
+            slots: {
+              value: {
+                type: {
+                  definitionId: "traffic.views",
+                  shape: "scalar",
+                  semanticParams: {},
+                },
+                bindings: [
+                  {
+                    id: "historical-views-binding",
+                    label: "Older visits",
+                    source: { type: "site", siteId },
+                    context: {
+                      filterMode: "independent",
+                      filterDsl: "",
+                      scopePreference: "auto",
+                    },
+                  },
+                ],
+              },
+            },
+          },
+          {
+            id: ratioId,
+            title: "Historical share",
+            description: "Kept note \u00b7 formula",
+            visualization: { type: "metric", options: { trend: "off" } },
+            slots: {
+              value: {
+                type: {
+                  definitionId: "calculated",
+                  shape: "scalar",
+                  semanticParams: {
+                    formula: "A / B",
+                    operands: {
+                      A: {
+                        definitionId: "traffic.views",
+                        filterDsl: 'page.path eq "/historical-selected"',
+                      },
+                      B: { definitionId: "traffic.views" },
+                    },
+                    format: { kind: "percent", decimals: 1 },
+                    polarity: "neutral",
+                  },
+                },
+                bindings: [
+                  {
+                    id: "historical-ratio-binding",
+                    label: "Older share",
+                    source: { type: "site", siteId },
+                    context: {
+                      filterMode: "independent",
+                      filterDsl: "",
+                      scopePreference: "auto",
+                      range: { preset: "7d" },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        ],
+        layout,
+      };
+      // Keep meaningful historical whitespace and Multibyte UTF-8. Inserting a V1
+      // request through the app would normalize it before reaching storage.
+      const legacyBytes = Buffer.from(
+        JSON.stringify(legacy, null, 2) + "\n",
+        "utf8",
+      )
+        .toString("hex")
+        .toUpperCase();
+      const anchor = now - 3600000;
+      const insertVisit = (id: string, path: string, timestamp: number) =>
+        "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) SELECT site_pk,site_id," +
+        [
+          sqlText(id),
+          sqlText(id),
+          sqlText(id),
+          sqlText(path),
+          timestamp,
+          timestamp,
+          "'complete'",
+          "'dag-v1-migration.example.test'",
+        ].join(",") +
+        " FROM site_identities WHERE site_id=" +
+        sqlText(siteId) +
+        ";";
+      const seeded = await context.e2eControlRequest(
+        page,
+        "POST",
+        "d1/execute",
+        {
+          sql: [
+            "INSERT OR IGNORE INTO site_identities(site_id) VALUES (" +
+              sqlText(siteId) +
+              ");",
+            "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES (" +
+              [
+                sqlText(dashboardId),
+                sqlText(owner.id),
+                sqlText(owner.team.id),
+                "'private'",
+                "'Untouched dashboard name'",
+                "CAST(X'" + legacyBytes + "' AS TEXT)",
+                1,
+                1,
+              ].join(",") +
+              ");",
+            insertVisit("legacy-1", "/historical-selected", anchor),
+            insertVisit("legacy-2", "/historical-other", anchor + 1000),
+            insertVisit("legacy-3", "/historical-other", anchor + 2000),
+            insertVisit(
+              "legacy-outside",
+              "/historical-selected",
+              anchor - 40 * 86400000,
+            ),
+          ].join("\n"),
+        },
+      );
+      expect(seeded.status, JSON.stringify(seeded.payload)).toBe(200);
+
+      // Read only the test harness's own D1 file, alongside the running Worker.
+      // Neither browser APIs nor a normalized GET can prove raw stored bytes.
+      const isolatedState = resolve(".tmp", "e2e", context.runId, "state");
+      const configuredState = process.env.INSIGHTFLARE_E2E_PERSISTENCE_PATH;
+      if (!configuredState || resolve(configuredState) !== isolatedState)
+        throw new Error("Expected the isolated E2E persistence directory");
+      const d1 = join(isolatedState, "v3", "d1", "miniflare-D1DatabaseObject");
+      const candidates = readdirSync(d1).filter((file) =>
+        /^[0-9a-f]{64}\.sqlite$/.test(file),
+      );
+      expect(candidates).toHaveLength(1);
+      const readStored = () => {
+        const db = new DatabaseSync(join(d1, candidates[0]!), {
+          readOnly: true,
+        });
+        try {
+          const row = db
+            .prepare(
+              "SELECT name,config_version,revision,config_json,hex(CAST(config_json AS BLOB)) AS bytes FROM dashboards WHERE id=?",
+            )
+            .get(dashboardId);
+          if (!row || typeof row.config_json !== "string")
+            throw new Error("Missing stored V1 fixture");
+          return { ...row, json: row.config_json };
+        } finally {
+          db.close();
+        }
+      };
+      const originalRow = readStored();
+      expect(originalRow).toMatchObject({
+        bytes: legacyBytes,
+        config_version: 1,
+        revision: 1,
+        name: "Untouched dashboard name",
+      });
+
+      await signIn(page, username, password);
+      const detailPath = "/api/private/dashboards/" + dashboardId;
+      type Dashboard = {
+        revision: number;
+        configVersion: number;
+        storedConfigVersion: number;
+        config: {
+          version: number;
+          cards: { id: string; title: string }[];
+          layout: unknown;
+          defaults: unknown;
+        };
+      };
+      const detail = () =>
+        apiRequest<{ dashboard: Dashboard }>(
+          page,
+          "GET",
+          detailPath + "?configVersion=2",
+        );
+      const writes: string[] = [];
+      page.on("request", (request) => {
+        if (
+          request.method() === "PATCH" &&
+          new URL(request.url()).pathname === detailPath
+        )
+          writes.push(request.method());
+      });
+      await page.goto(
+        "/en/app/" + owner.team.slug + "/dashboards/" + dashboardId,
+        {
+          waitUntil: "domcontentloaded",
+        },
+      );
+      const before = await detail();
+      expect(before.status).toBe(200);
+      const baseline = before.payload.dashboard;
+      if (!baseline) throw new Error("Expected normalized V1 dashboard detail");
+      expect(baseline).toMatchObject({
+        configVersion: 2,
+        storedConfigVersion: 1,
+        revision: 1,
+        config: {
+          version: 2,
+          defaults,
+          layout,
+          cards: [
+            {
+              id: viewsId,
+              title: legacy.cards[0]!.title,
+              description: legacy.cards[0]!.description,
+            },
+            {
+              id: ratioId,
+              title: legacy.cards[1]!.title,
+              description: legacy.cards[1]!.description,
+              visualization: {
+                mode: "preset",
+                presetId: "metric",
+                options: { trend: "off" },
+              },
+              transforms: [expect.objectContaining({ kind: "formula" })],
+            },
+          ],
+        },
+      });
+      const views = page.locator('[data-card-id="' + viewsId + '"]');
+      const ratio = page.locator('[data-card-id="' + ratioId + '"]');
+      const values = async () => {
+        await expect(views.locator("[data-canvas-scalar-display]")).toHaveText(
+          "3",
+        );
+        await expect(ratio.locator("[data-canvas-scalar-display]")).toHaveText(
+          "33.3%",
+        );
+      };
+      await values();
+      expect(readStored()).toEqual(originalRow);
+
+      await page
+        .getByRole("button", { name: "Edit", exact: true })
+        .click({ timeout: 10_000 });
+      const preview = page.waitForResponse(
+        (response) => {
+          const url = new URL(response.url());
+          return (
+            response.request().method() === "POST" &&
+            url.pathname === detailPath &&
+            url.searchParams.get("view") === "data" &&
+            url.searchParams.get("cardId") === viewsId
+          );
+        },
+        { timeout: 15_000 },
+      );
+      await views
+        .locator('section[data-slot="card"]')
+        .dblclick({ timeout: 10_000 });
+      const cardEditor = page.getByRole("dialog", {
+        name: "Edit card",
+        exact: true,
+      });
+      expect((await preview).status()).toBe(200);
+      await expect(
+        cardEditor.locator(
+          "[data-card-editor-preview] [data-canvas-scalar-display]",
+        ),
+      ).toHaveText("3");
+      const title = cardEditor.getByRole("textbox", {
+        name: "Title",
+        exact: true,
+      });
+      await expect(title).toHaveValue("Historical views");
+      const editedTitle = "Historical views, renamed";
+      await title.fill(editedTitle);
+      await cardEditor
+        .getByRole("button", { name: "Done", exact: true })
+        .click({ timeout: 10_000 });
+      await expect(cardEditor).toBeHidden();
+      await expect(
+        views.getByRole("heading", { name: editedTitle, exact: true }),
+      ).toBeVisible();
+      expect(writes).toEqual([]);
+      expect(readStored()).toEqual(originalRow);
+      expect((await detail()).payload.dashboard).toEqual(baseline);
+
+      const expectedConfig = {
+        ...baseline.config,
+        cards: baseline.config.cards.map((card) =>
+          card.id === viewsId ? { ...card, title: editedTitle } : card,
+        ),
+      };
+      const commit = page.waitForResponse(
+        (response) =>
+          response.request().method() === "PATCH" &&
+          new URL(response.url()).pathname === detailPath,
+        { timeout: 15_000 },
+      );
+      await page
+        .getByRole("button", { name: "Save", exact: true })
+        .click({ timeout: 10_000 });
+      const saved = await commit;
+      expect(saved.status()).toBe(200);
+      expect(saved.request().postDataJSON()).toEqual({
+        expectedRevision: 1,
+        config: expectedConfig,
+      });
+      expect(writes).toEqual(["PATCH"]);
+      const after = await detail();
+      expect(after.status).toBe(200);
+      expect(after.payload.dashboard).toMatchObject({
+        configVersion: 2,
+        storedConfigVersion: 2,
+        revision: 2,
+        config: expectedConfig,
+      });
+      const finalRow = readStored();
+      expect(finalRow).toMatchObject({
+        config_version: 2,
+        revision: 2,
+        name: "Untouched dashboard name",
+      });
+      expect(JSON.parse(finalRow.json)).toEqual(expectedConfig);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(
+        views.getByRole("heading", { name: editedTitle, exact: true }),
+      ).toBeVisible();
+      await expect(
+        ratio.getByRole("heading", { name: "Historical share", exact: true }),
+      ).toBeVisible();
+      await values();
+      expect((await detail()).payload.dashboard).toEqual(
+        after.payload.dashboard,
+      );
+      expect(readStored()).toEqual(finalRow);
+      expect(writes).toEqual(["PATCH"]);
+    } finally {
+      expect((await setClock(originalNow)).status).toBe(200);
     }
   });
 
