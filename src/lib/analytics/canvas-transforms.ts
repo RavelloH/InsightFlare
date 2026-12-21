@@ -49,6 +49,9 @@ import {
   datasetValue,
   MISSING_DATASET_VALUE,
   NULL_DATASET_VALUE,
+  observedSessionBandColumns,
+  observedSessionBandRows,
+  type RawObservedSessionHistogramPartitions,
   type RawVisitSiteMetricPartitions,
   type TypedDataset,
 } from "./dataset";
@@ -66,6 +69,8 @@ export type CanvasTransformExecution =
 
 type FormulaNode = Extract<CanvasTransform, { kind: "formula" }>;
 type CanvasRuntimeNode = CanvasTransform | CanvasRuntimeReaggregate;
+type InternalMetricProof =
+  RawVisitSiteMetricPartitions | RawObservedSessionHistogramPartitions;
 
 function formulaIssue(
   issues: CanvasTransformIssue[],
@@ -383,10 +388,10 @@ function legacyFormula(
   });
 }
 
-function reaggregateRawVisitMetric(
+function reaggregateScopedMetric(
   node: CanvasRuntimeReaggregate,
   input: DatasetTable,
-  proof: RawVisitSiteMetricPartitions | undefined,
+  proof: InternalMetricProof | undefined,
   meter: CanvasTransformMeter,
 ): DatasetTable {
   const { fieldId, as } = node.params;
@@ -400,6 +405,15 @@ function reaggregateRawVisitMetric(
         : "The input has no trusted, complete site-partition state for this metric",
     );
   const field = getCanvasColumn(input, fieldId, meter);
+  if (result.shape === "session-fixed-bands") {
+    const columns = observedSessionBandColumns(as);
+    uniqueCanvasColumns(columns, meter);
+    const rows = observedSessionBandRows(result.buckets, as);
+    meter.reserve(rows.length, columns.length);
+    return deriveCanvasTable(node.id, input, columns, rows, {
+      metadataGrain: "fixed-session-band",
+    });
+  }
   meter.reserve(1, 1);
   return deriveCanvasTable(
     node.id,
@@ -449,7 +463,7 @@ function run(
   inputs: readonly TypedDataset[],
   transforms: readonly CanvasRuntimeNode[],
   makeMeter: ReturnType<typeof makeCanvasTransformMeter>,
-  proof?: RawVisitSiteMetricPartitions,
+  proof?: InternalMetricProof,
 ): Extract<CanvasTransformExecution, { ok: true }> {
   if (transforms.length > CANVAS_TRANSFORM_LIMITS.nodes)
     failCanvasTransform("budget", ["transforms"], "Too many transforms");
@@ -520,7 +534,7 @@ function run(
     let table: DatasetTable;
     switch (node.kind) {
       case "reaggregate":
-        table = reaggregateRawVisitMetric(node, first, proof, meter);
+        table = reaggregateScopedMetric(node, first, proof, meter);
         break;
       case "align":
         table = alignCanvasTables(node, first, source[1]!, meter);
@@ -596,8 +610,8 @@ export function executeCanvasTransforms(
 
 /** Run through the existing Canvas DAG, with only one trusted current query
  * input. This is not a saved operator or an alternate graph executor. */
-export function executeInternalVisitMetricDag(
-  proof: RawVisitSiteMetricPartitions,
+export function executeInternalScopedMetricDag(
+  proof: InternalMetricProof,
   transforms: readonly CanvasRuntimeNode[],
   signal?: AbortSignal,
 ): CanvasTransformExecution {

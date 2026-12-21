@@ -124,6 +124,67 @@ export function finalizeVisitSiteMetric(
   return calculateArithmetic("div", state.numerator, state.denominator);
 }
 
+/** Closed inclusive ranges over observed views within one Session report. */
+export const OBSERVED_SESSION_VIEW_BANDS = {
+  one: { min: 1, max: 1 },
+  two: { min: 2, max: 2 },
+  threeToFive: { min: 3, max: 5 },
+  sixPlus: { min: 6, max: null },
+} as const;
+
+export type ObservedSessionViewBand = keyof typeof OBSERVED_SESSION_VIEW_BANDS;
+export const OBSERVED_SESSION_VIEW_BAND_IDS = Object.freeze(
+  Object.keys(OBSERVED_SESSION_VIEW_BANDS) as ObservedSessionViewBand[],
+);
+export type ObservedSessionBandCounts = Readonly<
+  Record<ObservedSessionViewBand, number>
+>;
+const exactSessionBands: unique symbol = Symbol("exactSessionBands");
+export type ObservedSessionBandState = Readonly<{
+  [exactSessionBands]: true;
+  counts: ObservedSessionBandCounts;
+  population: number;
+}>;
+
+export function accumulateObservedSessionBands(
+  counts: ObservedSessionBandCounts,
+): ObservedSessionBandState | null {
+  if (
+    Object.keys(counts).length !== OBSERVED_SESSION_VIEW_BAND_IDS.length ||
+    OBSERVED_SESSION_VIEW_BAND_IDS.some((band) => !Object.hasOwn(counts, band))
+  )
+    return null;
+  const { one, two, threeToFive, sixPlus } = counts;
+  const values = [one, two, threeToFive, sixPlus];
+  if (values.some((n) => !Number.isSafeInteger(n) || n < 0)) return null;
+  const population = values.reduce((sum, n) => sum + n, 0);
+  if (!Number.isSafeInteger(population)) return null;
+  return Object.freeze({
+    [exactSessionBands]: true as const,
+    counts: Object.freeze({ one, two, threeToFive, sixPlus }),
+    population,
+  });
+}
+
+export function mergeObservedSessionBands(
+  left: ObservedSessionBandState,
+  right: ObservedSessionBandState,
+): ObservedSessionBandState | null {
+  return accumulateObservedSessionBands({
+    one: left.counts.one + right.counts.one,
+    two: left.counts.two + right.counts.two,
+    threeToFive: left.counts.threeToFive + right.counts.threeToFive,
+    sixPlus: left.counts.sixPlus + right.counts.sixPlus,
+  });
+}
+
+export function finalizeObservedSessionBands(state: ObservedSessionBandState) {
+  return {
+    observedCount: state.population,
+    buckets: state.population === 0 ? null : state.counts,
+  };
+}
+
 export function negateNumber(value: unknown): number | null {
   const number = finiteNumber(value);
   return number === null ? null : -number;

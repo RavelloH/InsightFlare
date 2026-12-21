@@ -8,12 +8,17 @@ import {
   type CompiledQuery,
   count,
   eq,
+  filter,
   gte,
+  inList,
   lowerLogicalPlan,
   lte,
   neq,
   param,
   project,
+  scalar,
+  scan,
+  schema,
   type SqlExpression,
   sum,
 } from "@/lib/db";
@@ -1153,8 +1158,12 @@ export const OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS = {
 export type ObservedPageEntityBuckets<Grain extends ObservedPageEntityGrain> = {
   [Band in keyof (typeof OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS)[Grain]]: number;
 };
-type ObservedPageEntityHistogramShard<Grain extends ObservedPageEntityGrain> =
-  ObservedPageEntityBuckets<Grain> & { readonly candidate_pages: number };
+export type ObservedPageEntityHistogramShard<
+  Grain extends ObservedPageEntityGrain,
+> = ObservedPageEntityBuckets<Grain> & {
+  readonly candidate_pages: number;
+  readonly sealed_sites?: number | null;
+};
 
 /** Exact closed histogram over the same bounded observed fact candidates.
  * Keep the raw Page budget sentinel even for invalid memberships. The
@@ -1168,7 +1177,13 @@ export function compileObservedPageEntityHistogramShard<
   siteIds: readonly SiteId[],
   remainingPages: number,
   pagePredicate?: ObservedPagePathEquality,
+  sealedSessionScope?: true,
 ): CompiledQuery<ObservedPageEntityHistogramShard<Grain>> {
+  if (sealedSessionScope && (grain !== "session" || pagePredicate))
+    throw new AnalyticsRelationalLoweringError(
+      "histogram.scope",
+      "Only the unfiltered Session observation may carry this scope seal.",
+    );
   const candidates = lowerObservedPageEntityShard(
     grain,
     subject,
@@ -1216,9 +1231,27 @@ export function compileObservedPageEntityHistogramShard<
     groupBy: {},
     aggregates: { candidate_pages: sum(pages), ...counts },
   });
+  const seal = sealedSessionScope
+    ? (() => {
+        // Count owned site records, not compact identities. A fresh owned site
+        // still belongs to the requested domain but has no matching Page key.
+        const sites = scan(schema.sites);
+        const owned = filter(
+          sites,
+          and(
+            eq(sites.columns.team_id, param(subject.teamId)),
+            inList(sites.columns.id, siteIds),
+          ),
+        );
+        return scalar(
+          aggregate(owned, { groupBy: {}, aggregates: { n: count() } }),
+        );
+      })()
+    : undefined;
   const projected = project(histogram, {
     ...histogram.columns,
     candidate_pages: coalesce(histogram.columns.candidate_pages, param(0)),
+    ...(seal ? { sealed_sites: seal } : {}),
   });
   return compileD1Query(lowerLogicalPlan(projected), {
     tag: `analytics.${grain}-facts.observed-histogram`,

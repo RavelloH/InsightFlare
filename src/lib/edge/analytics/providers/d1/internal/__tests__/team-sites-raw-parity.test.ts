@@ -7,7 +7,7 @@ import { createMigratedDatabase } from "@/../scripts/schema/database";
 import {
   canvasTransformSchema,
   executeCanvasTransforms,
-  executeInternalVisitMetricDag,
+  executeInternalScopedMetricDag,
 } from "@/lib/analytics/canvas-transforms";
 import { datasetValue } from "@/lib/analytics/dataset";
 import {
@@ -924,7 +924,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         });
         expect(JSON.stringify(source)).toBe("{}");
 
-        const merged = executeInternalVisitMetricDag(source, [
+        const merged = executeInternalScopedMetricDag(source, [
           { ...reaggregate, inputs: [...reaggregate.inputs] },
         ]);
         expect(merged.ok).toBe(true);
@@ -1004,7 +1004,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
       expect(
         literal.ok && literal.datasets.get("mean")?.rows[0]?.values.avg,
       ).toEqual(datasetValue(0.5));
-      const unproven = executeInternalVisitMetricDag(dual, [
+      const unproven = executeInternalScopedMetricDag(dual, [
         {
           id: "copy",
           kind: "project",
@@ -1195,7 +1195,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         ]);
         expect(JSON.stringify(proof)).toBe("{}");
         const countBefore = local.trace.preparedSql.length;
-        const result = executeInternalVisitMetricDag(proof, [node]);
+        const result = executeInternalScopedMetricDag(proof, [node]);
         expect(result.ok && result.datasets.get("merged")).toMatchObject({
           rows: [{ values: { mean: datasetValue(expected) } }],
           columns: [
@@ -1252,7 +1252,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         literal.ok && literal.datasets.get("ordinary")?.rows[0]?.values.average,
       ).toEqual(datasetValue(60));
       expect(
-        executeInternalVisitMetricDag(proof, [
+        executeInternalScopedMetricDag(proof, [
           { ...node, params: { fieldId: "bounceRate", as: "wrong" } },
         ]),
       ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
@@ -1272,7 +1272,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
       update.run(20, "b-20");
       update.run(Number.MAX_SAFE_INTEGER, "a");
       const overflow = await read(dual); // Each site state is individually safe.
-      expect(executeInternalVisitMetricDag(overflow, [node])).toMatchObject({
+      expect(executeInternalScopedMetricDag(overflow, [node])).toMatchObject({
         ok: false,
         issue: {
           code: "precision",

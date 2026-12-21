@@ -50,13 +50,7 @@ export function scopedVisitDistinctSemanticType(metric: string) {
     : null;
 }
 
-/** Closed inclusive ranges over observed views within one Session report. */
-export const OBSERVED_SESSION_VIEW_BANDS = {
-  one: { min: 1, max: 1 },
-  two: { min: 2, max: 2 },
-  threeToFive: { min: 3, max: 5 },
-  sixPlus: { min: 6, max: null },
-} as const;
+export { OBSERVED_SESSION_VIEW_BANDS } from "@/lib/analytics/calculation";
 
 /** Closed inclusive ranges over distinct observed Session keys for a Visitor. */
 export const OBSERVED_VISITOR_SESSION_BANDS = {

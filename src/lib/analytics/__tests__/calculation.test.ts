@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  accumulateObservedSessionBands,
   accumulateVisitSiteMetric,
   ARITHMETIC_SYMBOLS,
   arithmeticOperatorBySymbol,
   averageNumbers,
   calculateArithmetic,
   countDistinctBy,
+  finalizeObservedSessionBands,
   finalizeVisitSiteMetric,
   finiteNumber,
+  mergeObservedSessionBands,
   mergeVisitSiteMetricStates,
   negateNumber,
   scalarExtremum,
@@ -148,6 +151,47 @@ describe("shared analytics calculation", () => {
         )!,
       ),
     ).toBeNull();
+  });
+
+  it("merges only exact fixed Session bands without mistaking an empty population for measured zero bins", () => {
+    const part = { one: 1, two: 0, threeToFive: 2, sixPlus: 0 };
+    const a = accumulateObservedSessionBands(part)!;
+    const b = accumulateObservedSessionBands({
+      ...part,
+      one: 3,
+      threeToFive: 0,
+    })!;
+    const empty = accumulateObservedSessionBands({
+      one: 0,
+      two: 0,
+      threeToFive: 0,
+      sixPlus: 0,
+    })!;
+    expect(mergeObservedSessionBands(a, b)).toEqual(
+      mergeObservedSessionBands(b, a),
+    );
+    expect(mergeObservedSessionBands(empty, a)).toEqual(a);
+    expect(
+      finalizeObservedSessionBands(mergeObservedSessionBands(a, b)!),
+    ).toEqual({
+      observedCount: 6,
+      buckets: { one: 4, two: 0, threeToFive: 2, sixPlus: 0 },
+    });
+    expect(finalizeObservedSessionBands(empty)).toEqual({
+      observedCount: 0,
+      buckets: null,
+    });
+    for (const invalid of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER])
+      expect(
+        accumulateObservedSessionBands({ ...part, one: invalid }),
+      ).toBeNull();
+    const max = accumulateObservedSessionBands({
+      one: Number.MAX_SAFE_INTEGER,
+      two: 0,
+      threeToFive: 0,
+      sixPlus: 0,
+    })!;
+    expect(mergeObservedSessionBands(a, max)).toBeNull();
   });
 
   it("keeps distinct admissibility and scalar order under adapter control", () => {

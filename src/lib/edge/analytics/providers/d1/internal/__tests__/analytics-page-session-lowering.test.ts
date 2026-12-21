@@ -4,6 +4,11 @@ import { describe, expect, it } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import {
+  canvasTransformSchema,
+  executeInternalScopedMetricDag,
+} from "@/lib/analytics/canvas-transforms";
+import { datasetValue } from "@/lib/analytics/dataset";
+import {
   caseWhen,
   compileD1Query,
   createD1DatabaseClient,
@@ -62,6 +67,7 @@ import {
   readObservedSessionEvidenceFacts,
   readObservedSessionFacts,
   readObservedVisitorFacts,
+  readScopedSessionHistogramPartitionsFromD1,
   resolveObservedSessionEvidenceWindow,
 } from "@/lib/edge/analytics/providers/d1/internal/team";
 import type { Env } from "@/lib/edge/types";
@@ -6277,6 +6283,281 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
         observedCount: 4,
         buckets: { zero: 1, one: 2, two: 1, threePlus: 0 },
       });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("reaggregates sealed observed Session fixed bands from real SQLite into a truthful internal DAG table", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 99);
+      db.exec(`INSERT INTO sites(id,team_id,name,domain)
+        VALUES ('fresh','tenant','Fresh','fresh.example.test');`);
+      for (const [site, name, observed] of [
+        [1, "same-session", 2],
+        [1, "one-page", 1],
+        [2, "same-session", 3],
+        [99, "same-session", 6],
+      ] as const) {
+        for (let i = 0; i < observed; i++) {
+          // 05:30Z and 06:30Z are distinct traversals of 01:30 local.
+          const at = from + (name === "one-page" ? 0 : 30 + 60 * i) * 60_000;
+          f.insert.run(
+            site,
+            `s${site}`,
+            `p-${site}-${name}-${i}`,
+            name,
+            at,
+            at,
+          );
+        }
+      }
+      f.insert.run(1, "s1", "before", "same-session", from - 1, from);
+      f.insert.run(1, "s1", "exclusive", "same-session", to, to);
+      f.insert.run(4, "s4", "blank", " ", from, from);
+      f.insert.run(9999, "foreign-site", "foreign", "same-session", from, from);
+      expect(
+        db
+          .prepare("SELECT site_pk FROM site_identities WHERE site_id='fresh'")
+          .get(),
+      ).toBeUndefined();
+      const node = {
+        id: "merged",
+        kind: "reaggregate" as const,
+        inputs: ["histogram"],
+        params: { fieldId: "observedSessions", as: "sessions" },
+      };
+      expect(canvasTransformSchema.safeParse(node).success).toBe(false);
+
+      for (const [ids, expected, statements] of [
+        [[], [0, 0, 0, 0], 0],
+        [["s4"], [0, 0, 0, 0], 1],
+        [["fresh"], [0, 0, 0, 0], 1],
+        [["s1"], [1, 1, 0, 0], 1],
+        [["s1", "s2", "fresh"], [1, 1, 1, 0], 1],
+        [f.ids.slice(0, 50), [1, 1, 1, 0], 2],
+        [[...f.ids].reverse(), [1, 1, 1, 1], 3],
+      ] as const) {
+        const { subject, context } = observedHistogramScope(ids);
+        f.trace.preparedSql.length = 0;
+        f.trace.bindings.length = 0;
+        const source = await readScopedSessionHistogramPartitionsFromD1(
+          f.env,
+          context,
+          subject,
+          time,
+          "histogram",
+        );
+        const queries = factSql(f.trace);
+        expect(queries).toHaveLength(statements);
+        if (ids.length === 99)
+          expect(
+            queries.map(
+              (sql) =>
+                f.trace.bindings[f.trace.preparedSql.indexOf(sql)]!.length,
+            ),
+          ).toEqual([99, 99, 57]);
+        for (const sql of queries) {
+          expect(sql.match(/\bFROM\s+"visits"/gi)).toHaveLength(1);
+          expect(sql).toContain("sealed_sites");
+          expect(sql).not.toMatch(/\bFROM\s+"events"/i);
+          const bindings = f.trace.bindings[f.trace.preparedSql.indexOf(sql)]!;
+          expect(bindings.length).toBeLessThanOrEqual(D1_MAX_BOUND_PARAMETERS);
+          expect(Buffer.byteLength(sql, "utf8")).toBeLessThanOrEqual(
+            D1_MAX_SQL_UTF8_BYTES,
+          );
+          expect(
+            explainQueryPlan(db, { sql, bindings }).some((item) =>
+              item.includes("site_pk=? AND started_at>? AND started_at<?"),
+            ),
+          ).toBe(true);
+        }
+        expect(JSON.stringify(source)).toBe("{}");
+        expect(JSON.stringify(source.table)).not.toContain("same-session");
+        const queryCount = f.trace.preparedSql.length;
+        const result = executeInternalScopedMetricDag(source, [node]);
+        expect(result.ok).toBe(true);
+        if (!result.ok) throw new Error(result.issue.message);
+        const table = result.datasets.get("merged")!;
+        expect(table.metadata).toMatchObject({
+          completeness: "complete",
+          precision: "exact",
+          provenance: "derived",
+          grain: "fixed-session-band",
+          window: { fromMs: from, toMs: to, timeZone: "America/New_York" },
+        });
+        expect(table.columns.map(({ id }) => id)).toEqual([
+          "band",
+          "minimum",
+          "maximumInclusive",
+          "sessions",
+        ]);
+        expect(table.columns[3]).toMatchObject({
+          type: "integer",
+          unit: "count",
+          additivity: "non-additive",
+        });
+        expect(f.trace.preparedSql).toHaveLength(queryCount);
+
+        if (ids.length) {
+          const oracle = db
+            .prepare(
+              `WITH page_sessions AS (
+            SELECT site_pk, session_id, COUNT(*) AS n FROM visits
+            WHERE site_pk IN (
+              SELECT site_pk FROM site_identities WHERE site_id IN (${ids.map(() => "?").join(",")})
+            ) AND started_at >= ? AND started_at < ? AND trim(COALESCE(session_id,'')) <> ''
+            GROUP BY site_pk, session_id
+          )
+          SELECT count(*) FILTER (WHERE n = 1) AS a,
+                 count(*) FILTER (WHERE n = 2) AS b,
+                 count(*) FILTER (WHERE n BETWEEN 3 AND 5) AS c,
+                 count(*) FILTER (WHERE n >= 6) AS d FROM page_sessions`,
+            )
+            .get(...ids, from, to)!;
+          expect(Object.values(oracle)).toEqual(expected);
+        }
+        if (!expected.some(Boolean)) expect(table.rows).toEqual([]);
+        else {
+          expect(table.rows.map((row) => row.values.sessions)).toEqual(
+            expected.map(datasetValue),
+          );
+          expect(table.rows.map((row) => row.values.maximumInclusive)).toEqual(
+            [1, 2, 5, null].map(datasetValue),
+          );
+        }
+      }
+
+      // The existing private result remains unchanged and does not return state.
+      const selected = observedHistogramScope(["s1", "s2", "fresh"]);
+      await expect(
+        preparePrivateCanvasObservedHistogram(
+          "session",
+          f.env,
+          selected.subject,
+          selected.context,
+          time,
+          {},
+        ).execute(),
+      ).resolves.toEqual({
+        status: "observed",
+        observedCount: 3,
+        buckets: { one: 1, two: 1, threeToFive: 1, sixPlus: 0 },
+      });
+      const compiled = compileObservedPageEntityHistogramShard(
+        "session",
+        { ...selected.subject, teamId: "tenant" },
+        time,
+        selected.subject.siteIds,
+        OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
+        undefined,
+        true,
+      );
+      expect(
+        await createD1DatabaseClient(f.env.DB).first(compiled),
+      ).toMatchObject({
+        sealed_sites: 3,
+        one: 1,
+        two: 1,
+        threeToFive: 1,
+        sixPlus: 0,
+      });
+      db.prepare("UPDATE sites SET team_id='foreign' WHERE id='s2'").run();
+      expect(
+        await createD1DatabaseClient(f.env.DB).first(compiled),
+      ).toMatchObject({
+        sealed_sites: 2,
+        two: 1,
+        threeToFive: 0,
+      });
+      f.trace.preparedSql.length = 0;
+      await expect(
+        readScopedSessionHistogramPartitionsFromD1(
+          f.env,
+          selected.context,
+          selected.subject,
+          time,
+          "histogram",
+        ),
+      ).rejects.toMatchObject({
+        domainError: { kind: "not-found", resource: "site" },
+      });
+      expect(factSql(f.trace)).toHaveLength(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects incomplete fixed-band sources, extra evidence, and exhausted true raw budgets", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 960);
+      const { subject, context } = observedHistogramScope(["s1"]);
+      const extended = createSemanticTemporalDomains({
+        ...time,
+        read: {
+          kind: "bounded",
+          range: { startMs: (from - 1) as EpochMs, endExclusiveMs: to },
+        },
+      });
+      await expect(
+        readScopedSessionHistogramPartitionsFromD1(
+          f.env,
+          context,
+          subject,
+          extended,
+          "histogram",
+        ),
+      ).rejects.toMatchObject({
+        domainError: {
+          kind: "invalid-input",
+          issues: [{ code: "session_facts_report_equals_evidence" }],
+        },
+      });
+      const tooMany = observedHistogramScope([...f.ids, "s961"]);
+      await expect(
+        readScopedSessionHistogramPartitionsFromD1(
+          f.env,
+          tooMany.context,
+          tooMany.subject,
+          time,
+          "histogram",
+        ),
+      ).rejects.toMatchObject({ domainError: { kind: "query-cost-exceeded" } });
+      expect(factSql(f.trace)).toHaveLength(0);
+
+      const boundary = observedHistogramScope(f.ids);
+      const empty = await readScopedSessionHistogramPartitionsFromD1(
+        f.env,
+        boundary.context,
+        boundary.subject,
+        time,
+        "histogram",
+      );
+      expect(empty.table.rows).toHaveLength(0);
+      expect(factSql(f.trace)).toHaveLength(24);
+      expect(
+        factSql(f.trace).every(
+          (sql) =>
+            f.trace.bindings[f.trace.preparedSql.indexOf(sql)]!.length === 99,
+        ),
+      ).toBe(true);
+      f.trace.preparedSql.length = 0;
+      f.trace.bindings.length = 0;
+
+      for (let i = 0; i <= OBSERVED_PAGE_ENTITY_MAX_CANDIDATES; i++)
+        f.insert.run(1, "s1", `blank-${i}`, " ", from, from);
+      await expect(
+        readScopedSessionHistogramPartitionsFromD1(
+          f.env,
+          context,
+          subject,
+          time,
+          "histogram",
+        ),
+      ).rejects.toMatchObject({ domainError: { kind: "query-cost-exceeded" } });
+      expect(factSql(f.trace)).toHaveLength(1);
     } finally {
       db.close();
     }

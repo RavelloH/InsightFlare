@@ -5,13 +5,14 @@ import {
   canvasTransformSchema,
   executeCanvasComparisonTransforms,
   executeCanvasTransforms,
-  executeInternalVisitMetricDag,
+  executeInternalScopedMetricDag,
 } from "@/lib/analytics/canvas-transforms";
 import {
   type DatasetColumn,
   type DatasetRow,
   type DatasetTable,
   type DatasetValue,
+  RawObservedSessionHistogramPartitions,
   RawVisitSiteMetricPartitions,
 } from "@/lib/analytics/dataset";
 
@@ -1781,7 +1782,7 @@ describe("internal trusted Visit reaggregation", () => {
       ["a", "b"],
       [{ ...a, denominator: Number.MAX_SAFE_INTEGER }, b],
     )!;
-    expect(executeInternalVisitMetricDag(tooBig, [node])).toMatchObject({
+    expect(executeInternalScopedMetricDag(tooBig, [node])).toMatchObject({
       ok: false,
       issue: {
         code: "precision",
@@ -1816,7 +1817,7 @@ describe("internal trusted Visit reaggregation", () => {
       });
     }
     expect(
-      executeInternalVisitMetricDag(first, [
+      executeInternalScopedMetricDag(first, [
         {
           ...node,
           inputs: ["query", "other"],
@@ -1824,7 +1825,7 @@ describe("internal trusted Visit reaggregation", () => {
       ]),
     ).toMatchObject({ ok: false, issue: { code: "invalid_transform" } });
     expect(
-      executeInternalVisitMetricDag(first, [
+      executeInternalScopedMetricDag(first, [
         {
           ...node,
           params: { ...node.params, fieldId: "site" },
@@ -1832,7 +1833,7 @@ describe("internal trusted Visit reaggregation", () => {
       ]),
     ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
     expect(
-      executeInternalVisitMetricDag(first, [
+      executeInternalScopedMetricDag(first, [
         node,
         {
           ...node,
@@ -1848,5 +1849,96 @@ describe("internal trusted Visit reaggregation", () => {
         path: ["transforms", 1, "params", "fieldId"],
       },
     });
+  });
+});
+
+describe("internal sealed Session observed fixed bands", () => {
+  const report = { fromMs: 1, toMs: 10, timeZone: "UTC" };
+  const counts = { one: 1, two: 0, threeToFive: 0, sixPlus: 0 };
+  const a = { siteIds: ["a"], scannedPages: 1, counts };
+  const b = {
+    siteIds: ["b"],
+    scannedPages: 5,
+    counts: { ...counts, one: 0, threeToFive: 1 },
+  };
+  const source = () =>
+    RawObservedSessionHistogramPartitions.fromSealedReport(
+      "bands",
+      report,
+      ["a", "b"],
+      [b, a],
+    )!;
+  const node = {
+    id: "merged",
+    kind: "reaggregate" as const,
+    inputs: ["bands"],
+    params: { fieldId: "observedSessions", as: "count" },
+  };
+
+  it("requires unique, complete partitions and refuses contradictory atom evidence", () => {
+    const make = RawObservedSessionHistogramPartitions.fromSealedReport;
+    expect(make("bands", report, ["a", "b"], [a])).toBeNull();
+    expect(make("bands", report, ["a", "b"], [a, a])).toBeNull();
+    expect(make("bands", report, ["a"], [a, b])).toBeNull();
+    expect(make("bands", report, ["a", "a"], [a])).toBeNull();
+    expect(
+      make("bands", report, ["a"], [{ ...a, scannedPages: 0 }]),
+    ).toBeNull();
+    expect(
+      make(
+        "bands",
+        report,
+        ["a"],
+        [{ ...a, counts: { ...a.counts, one: 0.5 } }],
+      ),
+    ).toBeNull();
+    const foreignBand = { ...a.counts, threePlus: 1 };
+    expect(
+      make("bands", report, ["a"], [{ ...a, counts: foreignBand }]),
+    ).toBeNull();
+    const proof = source();
+    const same = make("bands", report, ["a", "b"], [a, b])!;
+    const left = executeInternalScopedMetricDag(proof, [node]);
+    const right = executeInternalScopedMetricDag(same, [node]);
+    expect(read(left, "merged")).toEqual(read(right, "merged"));
+  });
+
+  it("refuses a finalized or copied table, other time windows, and colliding output fields", () => {
+    const proof = source();
+    const another = RawObservedSessionHistogramPartitions.fromSealedReport(
+      "bands",
+      { ...report, fromMs: 5 },
+      ["a", "b"],
+      [a, b],
+    )!;
+    expect(
+      proof.reaggregate(another.table, "observedSessions", () => {}),
+    ).toEqual({ kind: "unsupported" });
+    expect(
+      proof.reaggregate(
+        {
+          ...proof.table,
+          metadata: { ...proof.table.metadata, completeness: "partial" },
+        },
+        "observedSessions",
+        () => {},
+      ),
+    ).toEqual({ kind: "unsupported" });
+    expect(
+      executeInternalScopedMetricDag(proof, [
+        node,
+        {
+          ...node,
+          id: "second",
+          inputs: ["merged"],
+          params: { ...node.params, fieldId: "count" },
+        },
+      ]),
+    ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+    expect(
+      executeInternalScopedMetricDag(proof, [
+        { ...node, params: { ...node.params, as: "band" } },
+      ]),
+    ).toMatchObject({ ok: false, issue: { code: "duplicate_field" } });
   });
 });

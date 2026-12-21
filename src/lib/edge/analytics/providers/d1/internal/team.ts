@@ -1,3 +1,4 @@
+import { RawObservedSessionHistogramPartitions } from "@/lib/analytics/dataset";
 import {
   createD1DatabaseClient,
   createDatabaseRuntime,
@@ -49,6 +50,7 @@ import {
   OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
   type ObservedPageEntityBuckets,
   type ObservedPageEntityCandidateRow,
+  type ObservedPageEntityHistogramShard,
   type ObservedPagePathEquality,
   resolveObservedPagePathEquality,
 } from "./analytics-page-session-lowering";
@@ -1264,6 +1266,68 @@ export function prepareInternalObservedPagePathHistogram<
   );
 }
 
+/** Internal Query→DAG state from the same fixed-bin compiler. The captured
+ * native shard rows are not routed through any product or serialized result. */
+export async function readScopedSessionHistogramPartitionsFromD1(
+  env: Env,
+  context: QueryContext,
+  subject: SemanticSubjectDomain,
+  time: SemanticTemporalDomains,
+  datasetId: string,
+  execution: EventExploreExecution = {},
+): Promise<RawObservedSessionHistogramPartitions> {
+  const now = execution.now ?? Date.now;
+  const bounded = {
+    ...execution,
+    now,
+    deadlineMs: Math.min(
+      execution.deadlineMs ?? Infinity,
+      now() + EVENT_EXPLORE_DEADLINE_MS,
+    ),
+  };
+  const expected = [...subject.siteIds];
+  const window = {
+    fromMs: time.candidate.startMs,
+    toMs: time.candidate.endExclusiveMs,
+    timeZone: time.reportingTimeZone,
+  };
+  const partitions: Array<
+    Parameters<
+      typeof RawObservedSessionHistogramPartitions.fromSealedReport
+    >[3][number]
+  > = [];
+  const plan = prepareObservedHistogram(
+    "session",
+    env,
+    subject,
+    context,
+    time,
+    bounded,
+    matchesPrivateObservedHistogramSubject(context, subject),
+    undefined,
+    (siteIds, { candidate_pages, one, two, threeToFive, sixPlus }) => {
+      partitions.push({
+        siteIds,
+        scannedPages: candidate_pages,
+        counts: { one, two, threeToFive, sixPlus },
+      });
+    },
+  );
+  await plan.execute();
+  const result = RawObservedSessionHistogramPartitions.fromSealedReport(
+    datasetId,
+    window,
+    expected,
+    partitions,
+  );
+  if (!result)
+    throw new AnalyticsProviderDomainError({
+      kind: "data-unavailable",
+      retryable: false,
+    });
+  return result;
+}
+
 function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
   grain: Grain,
   env: Env,
@@ -1273,6 +1337,10 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
   execution: EventExploreExecution,
   authorized: boolean,
   qualification?: { readonly equality: ObservedPagePathEquality },
+  captureSealedPartition?: (
+    ids: readonly SiteId[],
+    row: ObservedPageEntityHistogramShard<Grain>,
+  ) => void,
 ) {
   const { teamId } = subject;
   if (!teamId || !authorized)
@@ -1329,6 +1397,7 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
         ids,
         remainingPages,
         pagePredicate ?? undefined,
+        captureSealedPartition ? true : undefined,
       );
     } catch (error) {
       if (error instanceof D1StatementBudgetError)
@@ -1343,7 +1412,18 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
   // Measure the fixed cost from the actual compiled statement before
   // establishing the shard width; subtract the sample site + two bounds.
   // Each site's native binding appears once in the canonical Page carrier.
-  const reserved = sample ? Math.max(0, sample.bindings!.length - 3) : 0;
+  let reserved = sample ? Math.max(0, sample.bindings!.length - 3) : 0;
+  if (captureSealedPartition && sample && snapshot.siteIds.length > 1) {
+    // The seal has its own bounded live ownership projection. Measure the
+    // incremental bind cost rather than assuming the old one bind/site.
+    const double = compile(snapshot.siteIds.slice(0, 2), limit);
+    const perSite = double.bindings!.length - sample.bindings!.length;
+    const fixed = sample.bindings!.length - perSite;
+    if (perSite < 1 || fixed < 0) teamExploreFactBudgetExceeded();
+    const width = Math.floor((D1_MAX_BOUND_PARAMETERS - fixed) / perSite);
+    if (width < 2) teamExploreFactBudgetExceeded();
+    reserved = Math.max(0, MAX_SITE_IDS_PER_D1_QUERY - width);
+  }
   const chunks = siteIdChunks(snapshot.siteIds, reserved).map((ids) =>
     ids.map((id) => id as SiteId),
   );
@@ -1395,8 +1475,14 @@ function prepareObservedHistogram<Grain extends ObservedPageEntityGrain>(
             kind: "internal",
             operation: "explore",
           });
+        if (captureSealedPartition && row.sealed_sites !== ids.length)
+          throw new AnalyticsProviderDomainError({
+            kind: "not-found",
+            resource: "site",
+          });
         remaining -= row.candidate_pages;
         if (remaining < 0) teamExploreFactBudgetExceeded();
+        captureSealedPartition?.(ids, row);
         for (const key of keys) {
           const count = row[key];
           buckets[key] += count;

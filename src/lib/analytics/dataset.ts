@@ -1,9 +1,16 @@
 import { z } from "zod";
 
 import {
+  accumulateObservedSessionBands,
   accumulateVisitSiteMetric,
+  finalizeObservedSessionBands,
   finalizeVisitSiteMetric,
+  mergeObservedSessionBands,
   mergeVisitSiteMetricStates,
+  OBSERVED_SESSION_VIEW_BAND_IDS,
+  OBSERVED_SESSION_VIEW_BANDS,
+  type ObservedSessionBandCounts,
+  type ObservedSessionBandState,
   RAW_VISIT_SITE_METRIC_RECIPES,
   type RawVisitSiteMetric,
   type VisitSiteMetricState,
@@ -334,7 +341,11 @@ export class RawVisitSiteMetricPartitions {
     fieldId: string,
     charge: () => void,
   ):
-    | { readonly kind: "exact"; readonly value: number | null }
+    | {
+        readonly kind: "exact";
+        readonly shape: "scalar";
+        readonly value: number | null;
+      }
     | { readonly kind: "unsupported" | "unsafe-integer" } {
     // Object identity is stronger than checking a serialized metadata claim.
     // Even a byte-identical replacement table is not the authorized source.
@@ -347,6 +358,228 @@ export class RawVisitSiteMetricPartitions {
       if (!merged) return { kind: "unsafe-integer" };
       state = merged;
     }
-    return { kind: "exact", value: finalizeVisitSiteMetric(state) };
+    return {
+      kind: "exact",
+      shape: "scalar",
+      value: finalizeVisitSiteMetric(state),
+    };
+  }
+}
+
+export function observedSessionBandRows(
+  buckets: ObservedSessionBandCounts | null,
+  countField: string,
+): readonly DatasetRow[] {
+  if (!buckets) return [];
+  return OBSERVED_SESSION_VIEW_BAND_IDS.map((band) => {
+    const { min, max } = OBSERVED_SESSION_VIEW_BANDS[band];
+    const key = datasetValue(band);
+    return {
+      key: [key],
+      values: {
+        band: key,
+        minimum: datasetValue(min),
+        maximumInclusive: datasetValue(max),
+        [countField]: datasetValue(buckets[band]),
+      },
+    };
+  });
+}
+
+export function observedSessionBandColumns(
+  countField: string,
+): readonly DatasetColumn[] {
+  return [
+    {
+      id: "band",
+      label: "Band",
+      role: "dimension",
+      type: "string",
+      unit: null,
+      nullable: false,
+      aggregation: null,
+      additivity: "unknown",
+      semanticType: "observed-session-view-band",
+    },
+    ...(["minimum", "maximumInclusive"] as const).map((id): DatasetColumn => ({
+      id,
+      label: id,
+      role: "dimension",
+      type: "integer",
+      unit: "count",
+      nullable: id === "maximumInclusive",
+      aggregation: null,
+      additivity: "unknown",
+      semanticType: "observed-session-view-band-bound",
+    })),
+    {
+      id: countField,
+      label: "Observed sessions",
+      role: "measure",
+      type: "integer",
+      unit: "count",
+      nullable: false,
+      aggregation: "state:observed-session-view-bands",
+      // A finalized count is not proof of disjoint site-local populations.
+      additivity: "non-additive",
+      semanticType: "observed-site-local-sessions",
+    },
+  ];
+}
+
+/** Request-local proof minted only from successful, fully sealed raw D1
+ * shards of one unfiltered report-only Session observation. The source table
+ * has synthetic partition ordinals and finished bands, never site/entity IDs. */
+export class RawObservedSessionHistogramPartitions {
+  static readonly fieldId = "observedSessions";
+  readonly #table: DatasetTable;
+  readonly #states: readonly ObservedSessionBandState[];
+
+  private constructor(
+    table: DatasetTable,
+    states: readonly ObservedSessionBandState[],
+  ) {
+    this.#table = table;
+    this.#states = states;
+  }
+
+  get table(): DatasetTable {
+    return this.#table;
+  }
+
+  static fromSealedReport(
+    id: string,
+    window: DatasetWindow,
+    authorizedSiteIds: readonly string[],
+    partitions: readonly {
+      readonly siteIds: readonly string[];
+      readonly scannedPages: number;
+      readonly counts: ObservedSessionBandCounts;
+    }[],
+  ): RawObservedSessionHistogramPartitions | null {
+    const expected = new Set(authorizedSiteIds);
+    const consumed = new Set<string>();
+    const states: ObservedSessionBandState[] = [];
+    const rows: DatasetRow[] = [];
+    const field = RawObservedSessionHistogramPartitions.fieldId;
+    if (
+      expected.size !== authorizedSiteIds.length ||
+      expected.has("") ||
+      !Number.isSafeInteger(window.fromMs) ||
+      !Number.isSafeInteger(window.toMs) ||
+      window.fromMs >= window.toMs ||
+      !window.timeZone
+    )
+      return null;
+
+    for (const [
+      index,
+      { siteIds, counts, scannedPages },
+    ] of partitions.entries()) {
+      if (!siteIds.length) return null;
+      for (const siteId of siteIds) {
+        if (!expected.has(siteId) || consumed.has(siteId)) return null;
+        consumed.add(siteId);
+      }
+      const state = accumulateObservedSessionBands(counts);
+      if (
+        !state ||
+        !Number.isSafeInteger(scannedPages) ||
+        state.population > scannedPages
+      )
+        return null;
+      states.push(state);
+      const partition = Object.freeze(datasetValue(index + 1));
+      for (const row of observedSessionBandRows(
+        finalizeObservedSessionBands(state).buckets,
+        field,
+      )) {
+        rows.push(
+          Object.freeze({
+            key: Object.freeze([
+              partition,
+              ...row.key.map((key) => Object.freeze(key)),
+            ]),
+            values: Object.freeze({
+              partition,
+              ...Object.fromEntries(
+                Object.entries(row.values).map(([key, value]) => [
+                  key,
+                  Object.freeze(value),
+                ]),
+              ),
+            }),
+          }),
+        );
+      }
+    }
+    if (consumed.size !== expected.size) return null;
+
+    const columns: DatasetColumn[] = [
+      {
+        id: "partition",
+        label: "Partition",
+        role: "dimension",
+        type: "integer",
+        unit: null,
+        nullable: false,
+        aggregation: null,
+        additivity: "unknown",
+        semanticType: null,
+      },
+      ...observedSessionBandColumns(field),
+    ];
+    return new RawObservedSessionHistogramPartitions(
+      Object.freeze({
+        id,
+        kind: "table",
+        columns: Object.freeze(columns.map((column) => Object.freeze(column))),
+        rows: Object.freeze(rows),
+        metadata: Object.freeze({
+          factSource: "visit",
+          precision: "exact",
+          completeness: "complete",
+          provenance: "raw",
+          grain: "session-site-partitioned-bands",
+          window: Object.freeze({ ...window }),
+        }),
+      }),
+      Object.freeze(states),
+    );
+  }
+
+  reaggregate(
+    source: DatasetTable,
+    fieldId: string,
+    charge: () => void,
+  ):
+    | {
+        readonly kind: "exact";
+        readonly shape: "session-fixed-bands";
+        readonly buckets: ObservedSessionBandCounts | null;
+      }
+    | { readonly kind: "unsupported" | "unsafe-integer" } {
+    if (
+      source !== this.#table ||
+      fieldId !== RawObservedSessionHistogramPartitions.fieldId
+    )
+      return { kind: "unsupported" };
+    let state = accumulateObservedSessionBands({
+      one: 0,
+      two: 0,
+      threeToFive: 0,
+      sixPlus: 0,
+    })!;
+    for (const next of this.#states) {
+      charge();
+      const merged = mergeObservedSessionBands(state, next);
+      if (!merged) return { kind: "unsafe-integer" };
+      state = merged;
+    }
+    return {
+      kind: "exact",
+      shape: "session-fixed-bands",
+      buckets: finalizeObservedSessionBands(state).buckets,
+    };
   }
 }
