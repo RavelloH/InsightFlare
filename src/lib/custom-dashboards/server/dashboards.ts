@@ -1544,6 +1544,15 @@ async function editPrivateScopedCanvasData(
   const body = await readBody(request);
   if (body instanceof Response) return body;
   const saving = request.method === "PATCH";
+  // Whole-dashboard replacement is not supported by the private card
+  // selector. Keep that distinct from a malformed single-card draft.
+  if (
+    typeof body === "object" &&
+    body !== null &&
+    "config" in body &&
+    !("draftCard" in body)
+  )
+    return fail(request, 422, "invalid_dashboard");
   const parsed = (
     saving ? privateScopedCanvasDataSave : privateScopedCanvasDataDraft
   ).safeParse(body);

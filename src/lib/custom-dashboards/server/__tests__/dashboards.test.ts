@@ -772,6 +772,8 @@ describe("dashboard resource API", () => {
           })
         ).status,
       ).toBe(422);
+    expect(countFacts()).toBe(readsBeforeInvalid);
+    expect(saved()).toEqual(before);
     const foreign = await get(query, "owner");
     expect(foreign.status).toBe(404);
     expect(JSON.stringify(await foreign.json())).not.toContain("site-a2");
@@ -7987,11 +7989,12 @@ describe("shared dashboard application service", () => {
       },
     });
   }
-  it("authorizes what a converted card reads and never returns V1 bindings it does not draw", async () => {
+  it("authorizes the persisted graph before projecting a V1 definition and only returns drawn bindings in Canvas", async () => {
     const { database, env } = fixture();
     const config = metricConfig(["team-a"]);
     const slot = config.cards[0]!.slots.value;
     slot.bindings[0]!.source = { type: "site", siteId: "site-a1" };
+    const visible = structuredClone(config);
     // A metric tile drew only its first binding; the second is not carried.
     slot.bindings.push({
       ...slot.bindings[0]!,
@@ -8012,7 +8015,8 @@ describe("shared dashboard application service", () => {
       "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,'owner','team-a','team',?,?,?,1)",
     );
     const rows = [
-      ["a-hidden", config, 1, true],
+      ["a-hidden", config, 1, false],
+      ["a-visible", visible, 1, true],
       ["b-denied-v1", denied, 1, false],
       ["c-denied-v2", migrateDashboardConfigV1(denied), 2, false],
     ] as const;
@@ -8022,39 +8026,64 @@ describe("shared dashboard application service", () => {
       resolveTeam: async (id) =>
         id === "team-a" ? { siteIds: ["site-a1"], scopes } : null,
     };
-    const read = (who: DashboardAccess, id: string) =>
+    const read = (who: DashboardAccess, id: string, configVersion?: 2) =>
       runDashboardResource(env, who, "get_resource", {
         subject: team,
         id,
         view: "definition",
         includeConfig: true,
+        ...(configVersion === undefined ? {} : { configVersion }),
       });
-    for (const [id, body, configVersion, readable] of rows) {
-      insert.run(id, id, JSON.stringify(body), configVersion);
-      if (readable) {
-        const result = await read(limitedAccess, id);
-        expect(result).toMatchObject({ version: "1", data: { id } });
-        expect(JSON.stringify(result)).not.toContain("site-a2");
-      } else
-        await expect(read(limitedAccess, id)).rejects.toThrow("unavailable");
-      await expect(read(access, id)).resolves.toMatchObject({
-        version: "1",
-        data: { id },
-      });
+    for (const [id, body, storedVersion, readable] of rows) {
+      insert.run(id, id, JSON.stringify(body), storedVersion);
+      for (const requested of [undefined, 2] as const) {
+        if (readable) {
+          const result = await read(limitedAccess, id, requested);
+          expect(result).toMatchObject({
+            version: "1",
+            data: { id, configVersion: requested ?? storedVersion },
+          });
+          expect(JSON.stringify(result)).not.toContain("site-a2");
+        } else {
+          await expect(read(limitedAccess, id, requested)).rejects.toThrow(
+            "unavailable",
+          );
+        }
+        await expect(read(access, id, requested)).resolves.toMatchObject({
+          version: "1",
+          data: { id, configVersion: requested ?? storedVersion },
+        });
+      }
     }
+    await expect(read(access, "a-hidden")).resolves.toMatchObject({
+      data: { configVersion: 1, config },
+    });
+    const projected = await read(access, "a-hidden", 2);
+    expect(projected).toMatchObject({
+      data: {
+        configVersion: 2,
+        storedConfigVersion: 1,
+        config: migrateDashboardConfigV1(config),
+      },
+    });
+    expect(JSON.stringify(projected)).not.toContain("site-a2");
     const list = await runDashboardResource(env, limitedAccess, "discover", {
       subject: team,
     });
-    expect(list).toMatchObject({ items: [{ id: "a-hidden" }] });
+    expect(list).toMatchObject({ items: [{ id: "a-visible" }] });
     expect(
       database
-        .prepare("SELECT config_version,revision FROM dashboards ORDER BY id")
+        .prepare(
+          "SELECT config_version,revision,config_json FROM dashboards ORDER BY id",
+        )
         .all(),
-    ).toEqual([
-      { config_version: 1, revision: 1 },
-      { config_version: 1, revision: 1 },
-      { config_version: 2, revision: 1 },
-    ]);
+    ).toEqual(
+      rows.map(([, body, version]) => ({
+        config_version: version,
+        revision: 1,
+        config_json: JSON.stringify(body),
+      })),
+    );
   });
 
   it("reports goal references of a converted card by the queries that read them", () => {
