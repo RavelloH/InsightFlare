@@ -11,6 +11,7 @@ import {
 } from "@/lib/edge/collector/submit";
 import type * as SiteSettingsStoreModule from "@/lib/edge/sites/settings-store";
 import { readSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
+import type { Env } from "@/lib/edge/types";
 import { COLLECT_BATCH_LIMITS } from "@/lib/events/collect-batch-v1";
 import type { SiteTrackingConfig } from "@/lib/site-settings";
 import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@/lib/tracker-settings";
@@ -143,9 +144,16 @@ function req(
     body: init.raw ?? (typeof body === "string" ? body : JSON.stringify(body)),
   });
 }
-async function submit(request: Request) {
-  return handleSubmitRequest(request, env as never, new URL(request.url));
+/** Submit, then wait for the delivery left running behind the response. */
+async function submitAndSettle(request: Request, env: Env) {
+  const work: Promise<unknown>[] = [];
+  const response = await handleSubmitRequest(request, env, {
+    waitUntil: (promise: Promise<unknown>) => void work.push(promise),
+  } as unknown as ExecutionContext);
+  await Promise.all(work);
+  return response;
 }
+const submit = (request: Request) => submitAndSettle(request, env as never);
 type Sent = { url: string; body: Record<string, any> };
 function sent(): Sent[] {
   return fetchMock.mock.calls.map(([url, init]) => ({
@@ -295,7 +303,7 @@ describe("/submit version-independent contract", () => {
         },
       ]);
       const modern = req(payload, { origin: "https://example.com" });
-      const submitted = await handleSubmitRequest(modern, configured);
+      const submitted = await submitAndSettle(modern, configured);
       expect(submitted.status).toBe(204);
       expect(sent()).toHaveLength(3);
       expect(sent()[0]).toMatchObject({
@@ -712,7 +720,7 @@ describe("/submit version-independent contract", () => {
         config,
       );
       expect(preflight.status).toBe(204);
-      const response = await handleSubmitRequest(req(await batch()), config);
+      const response = await submitAndSettle(req(await batch()), config);
       expect(response.status).toBe(204);
       expect(fetchMock).toHaveBeenCalledTimes(6);
     },
@@ -720,6 +728,42 @@ describe("/submit version-independent contract", () => {
 });
 
 describe("POST /submit success and mapping", () => {
+  it("answers before delivery and keeps the remaining records going in order", async () => {
+    const release: (() => void)[] = [];
+    fetchMock.mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          release.push(() => resolve(new Response("ok", { status: 202 }))),
+        ),
+    );
+    const waitUntil = vi.fn<(work: Promise<unknown>) => void>();
+    const response = await handleSubmitRequest(
+      req(await batch()),
+      env as never,
+      { waitUntil } as unknown as ExecutionContext,
+    );
+    expect(response.status).toBe(204);
+    expect(waitUntil).toHaveBeenCalledTimes(1);
+    const total = records().length;
+    for (let index = 0; index < total; index++) {
+      await vi.waitFor(() => expect(release).toHaveLength(index + 1));
+      release[index]();
+    }
+    await waitUntil.mock.calls[0][0];
+    const kinds = sent().map(({ body }) => body.client.kind);
+    expect(kinds).toHaveLength(total);
+    expect(kinds[0]).toBe("pageview");
+    expect(kinds.at(-1)).toBe("leave");
+  });
+
+  it("never rejects the background work when the site policy cannot be read", async () => {
+    readSettings.mockRejectedValue(new Error("settings unavailable"));
+    await expect(submit(req(await batch()))).resolves.toMatchObject({
+      status: 204,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("accepts only opted-in Engagement projection on an existing Visit", async () => {
     const visit = records()[0],
       row = {

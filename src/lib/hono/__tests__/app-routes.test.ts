@@ -346,6 +346,7 @@ describe("Hono API app routing", () => {
     expect(handleSubmitRequest).toHaveBeenCalledWith(
       expect.any(Request),
       env,
+      executionCtx,
       new URL("https://app.test/submit"),
       expect.anything(),
     );

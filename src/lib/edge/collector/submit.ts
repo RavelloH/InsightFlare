@@ -49,7 +49,8 @@ import { visitorDailySaltSecret } from "@/lib/secrets";
  * (private) applies site settings, blocking rules, bot protection and the
  * tracking-strength policy per record through the same code as /collect and
  * delivers the surviving records to the site's Ingest Durable Object.
- * After public validation, private policy and delivery are best effort.
+ * After public validation, private policy and delivery are best effort and
+ * run in the background, so a visitor leaving the page cannot cancel them.
  * The empty 204 is not a WAL receipt: private filters and downstream failures
  * have the same public response.
  */
@@ -351,6 +352,7 @@ async function readBatch(
 export async function handleSubmitRequest(
   request: Request,
   env: Env,
+  ctx: ExecutionContext,
   url = new URL(request.url),
   logger?: InvocationLogger,
 ): Promise<Response> {
@@ -396,13 +398,29 @@ export async function handleSubmitRequest(
   }
 
   // Stage 2: private policy and delivery. Nothing below changes the status.
+  const work = processBatch(request, env, batch, siteId, url, logger).catch(
+    () => logger?.warn("submit.private_processing_failed"),
+  );
+  ctx.waitUntil(logger ? logger.track(work) : work);
+  return collectNoContent(origin);
+}
+
+/** Deliver records one by one: a pageview reaches the site before its events. */
+async function processBatch(
+  request: Request,
+  env: Env,
+  batch: CollectBatchV1,
+  siteId: string,
+  url: URL,
+  logger?: InvocationLogger,
+): Promise<void> {
   const receivedAt = Date.now();
   const trace: IngestTracePayload = {
     id: crypto.randomUUID(),
     source: "submit",
     acceptedAt: receivedAt,
   };
-  const originHostname = hostnameOf(origin);
+  const originHostname = hostnameOf(originOf(request));
   const ordered = batch.records
     .map((record, index) => ({ record, index }))
     .sort(
@@ -548,5 +566,4 @@ export async function handleSubmitRequest(
       logger?.warn("submit.private_processing_failed");
     }
   }
-  return collectNoContent(origin);
 }

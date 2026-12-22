@@ -28,6 +28,15 @@ import { D1Harness, DurableSqlHarness } from "./v2-harness";
  * /submit adapter produces.
  */
 const now = 1_800_000_000_000;
+/** Submit, then wait for the delivery left running behind the response. */
+async function submitAndSettle(request: Request, env: Env) {
+  const work: Promise<unknown>[] = [];
+  const response = await handleSubmitRequest(request, env, {
+    waitUntil: (promise: Promise<unknown>) => void work.push(promise),
+  } as unknown as ExecutionContext);
+  await Promise.all(work);
+  return response;
+}
 function request(client: Record<string, unknown>, at = now, source = "submit") {
   return new Request("https://internal/ingest", {
     method: "POST",
@@ -192,7 +201,7 @@ describe("submit records in the LogDO engine", () => {
           ip,
         });
         const send = (records: Record<string, unknown>[]) =>
-          handleSubmitRequest(
+          submitAndSettle(
             new Request("https://collector.example/submit", {
               method: "POST",
               headers: {
@@ -378,7 +387,7 @@ describe("submit records in the LogDO engine", () => {
               records,
             }),
           });
-          const response = await handleSubmitRequest(request, env);
+          const response = await submitAndSettle(request, env);
           expect(response.status).toBe(204);
         };
         const pv = (
@@ -561,7 +570,7 @@ describe("submit records in the LogDO engine", () => {
               records,
             }),
           });
-          const response = await handleSubmitRequest(request, env);
+          const response = await submitAndSettle(request, env);
           expect(response.status).toBe(204);
           expect(await response.text()).toBe("");
         };
@@ -917,7 +926,7 @@ describe("submit records in the LogDO engine", () => {
             ],
           });
         const submit = async (id = eventId, at = now) => {
-          const response = await handleSubmitRequest(
+          const response = await submitAndSettle(
             new Request("https://collector.example/submit", {
               method: "POST",
               headers: {
@@ -1364,7 +1373,7 @@ describe("submit records in the LogDO engine", () => {
         };
         const send = async (id: string, records: (typeof record)[]) => {
           const collectToken = await issueCollectToken({ env, siteId: id, ip });
-          return handleSubmitRequest(
+          return submitAndSettle(
             new Request("https://collector.example/submit", {
               method: "POST",
               headers: {
