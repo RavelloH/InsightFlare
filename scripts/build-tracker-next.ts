@@ -40,6 +40,34 @@ const asFeature = (name: Fragment) =>
     ? (name as TrackerFeature)
     : undefined;
 
+// A slice is named after everything it refers to: dependencies come first.
+const COMMON: readonly Fragment[] = [
+  "kernel",
+  "dnt",
+  "hide",
+  "delegate",
+  "listen",
+  "visitor",
+  "hints",
+  "pageview",
+  "spa",
+  "lifecycle",
+  "vitals",
+  "click",
+  "form",
+  "outbound",
+  "debug",
+  "deferred",
+  "queue",
+];
+const NAMING_ORDER = [
+  ...COMMON,
+  ...TRACKER_MODULES.filter(
+    (name) => name !== "urlParameters" && !COMMON.includes(name),
+  ),
+  "urlParameters" as const,
+];
+
 function checkImports(meta: esbuild.Metafile) {
   const entries = new Map(
     Object.entries(meta.inputs).map(([file, value]) => [
@@ -272,12 +300,15 @@ async function build() {
     cache = nameCache,
     allowOutbound = false,
     allowUrlParameters = false,
+    observation = true,
+    cmp = false,
   ) {
     const result = await minify(raw[TRACKER_MODULES.indexOf(name)], {
       ecma: 2020,
       module: false,
       compress: {
         passes: 3,
+        keep_fargs: false,
         toplevel: false,
         unsafe_arrows: true,
         global_defs: {
@@ -285,6 +316,8 @@ async function build() {
           IF_TARGET_URL_HOOK: allowTarget,
           IF_OUTBOUND_URL_HOOK: allowOutbound,
           IF_URL_PARAMETER_POLICY: allowUrlParameters,
+          IF_OBSERVATION: observation,
+          IF_CMP: cmp,
         },
       },
       mangle: { toplevel: true, reserved: ["cfg"] },
@@ -293,19 +326,41 @@ async function build() {
     });
     if (!result.code) throw Error(`terser failed: ${name}`);
     if (
-      /IF_(?:(?:PAGE|TARGET|OUTBOUND)_URL_HOOK|URL_PARAMETER_POLICY)/.test(
+      /IF_(?:(?:PAGE|TARGET|OUTBOUND)_URL_HOOK|URL_PARAMETER_POLICY|OBSERVATION|CMP)/.test(
         result.code,
       )
     )
       throw Error(`unresolved URL build constant in ${name}`);
     return result.code;
   }
-  // Preserve the normal slices' shared-name order. The extra leaf is
-  // evaluated before its consumer but compiled after normal declarations.
-  for (const name of TRACKER_MODULES)
-    if (name !== "urlParameters") fragments[name] = await compile(name);
-  fragments.urlParameters = await compile("urlParameters");
+  // Names are handed out first come, first served, so the shortest go to the
+  // slices ordinary sites receive. Only this order changes, not evaluation.
+  for (const name of NAMING_ORDER) fragments[name] = await compile(name);
   checkFragments(fragments);
+
+  // Sites without an observation plugin get a kernel with the projection
+  // gate compiled out. The assembler pairs it only with such closures.
+  const kernelPlain = await compile(
+    "kernel",
+    false,
+    false,
+    structuredClone(nameCache),
+    false,
+    false,
+    false,
+  );
+  checkFragments({ ...fragments, kernel: kernelPlain });
+  const vitalsCmp = await compile(
+    "vitals",
+    false,
+    false,
+    structuredClone(nameCache),
+    false,
+    false,
+    true,
+    true,
+  );
+  checkFragments({ ...fragments, vitals: vitalsCmp });
 
   // Reuse the base scope's exported short names. A page-only build pays no
   // target hook glue, and only selected target consumers get their variant.
@@ -328,6 +383,8 @@ async function build() {
   const targets = {} as Record<(typeof URL_TARGET_CONSUMERS)[number], string>;
   const variants: Record<string, string> = {
     ...fragments,
+    kernelPlain,
+    vitalsCmp,
     kernelUrlHook,
     kernelUrlTargets,
     kernelOutboundUrlHook,
@@ -382,7 +439,7 @@ async function build() {
     );
   }
 
-  const wrapper = assembleTracker(fragments, [], {
+  const wrapper = assembleTracker(variants, [], {
     site: "",
     token: "",
     query: false,

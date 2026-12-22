@@ -1,7 +1,7 @@
 // Delivered only when site policy respects the browser's Do Not Track flag.
 import { S, type Mode } from "../kernel";
 
-const dntPolicy = (mode: Mode): Mode => {
+S.modePolicy_ = (mode): Mode => {
   try {
     if (!/^(1|yes)$/i.test(String(navigator.doNotTrack).trim())) return mode;
   } catch {
@@ -9,9 +9,5 @@ const dntPolicy = (mode: Mode): Mode => {
   }
   return "disabled";
 };
-
-if (dntPolicy("active") === "disabled") {
-  // Preserve the existing initial opt-out for this document.
-  S.mode_ = "disabled";
-  S.locked_ = true;
-} else S.modePolicy_ = dntPolicy;
+// An initial opt-out holds for this whole document.
+S.locked_ = (S.mode_ = S.modePolicy_("active")) == "disabled";

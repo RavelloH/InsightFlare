@@ -1,10 +1,11 @@
-import { approvedTargetPath, hasUrlHook, S, settle } from "../kernel";
+import { S, settle } from "../kernel";
 import { listen } from "./listen";
 import "./observation";
 import type { RuntimeConfig } from "../config";
 import {
   onActivation,
   emitLink,
+  hasUrlHook,
   linkAllowed,
   markedKey,
 } from "./linkActivation";
@@ -105,7 +106,7 @@ onActivation(listen, 4, "internalLinks", (el, e) => {
     ).includes(path.split(".").pop()!.toLowerCase());
   if (downloadPath(a.pathname)) return;
   const path = IF_TARGET_URL_HOOK
-    ? approvedTargetPath!(a.origin, a.pathname, "internal")
+    ? S.approvedTargetPath_!(a.origin, a.pathname, "internal")
     : hasUrlHook()
       ? undefined
       : a.pathname;

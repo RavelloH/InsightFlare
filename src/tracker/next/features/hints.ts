@@ -23,27 +23,27 @@ const pick = (source: Hints, epoch: number) => {
 };
 S.hints_ = () => (off("hints") ? undefined : hints);
 S.modes_.push((mode) => {
-  if (mode != "active") {
-    hints = S.ready_ = undefined;
-    return;
-  }
-  if (hints || off("hints")) return;
-  const epoch = S.epoch_;
-  const ua = (
-    navigator as Navigator & {
-      userAgentData?: Hints & {
-        getHighEntropyValues(keys: readonly string[]): Promise<Hints>;
-      };
+  if (mode != "active") hints = S.ready_ = undefined;
+  else if (!hints && !off("hints")) {
+    const epoch = S.epoch_;
+    const ua = (
+      navigator as Navigator & {
+        userAgentData?: Hints & {
+          getHighEntropyValues(keys: string[]): Promise<Hints>;
+        };
+      }
+    ).userAgentData;
+    if (ua) {
+      pick(ua, epoch);
+      // Reading page-owned values may have changed consent.
+      if (live(epoch))
+        S.ready_ = new Promise((done) => {
+          setTimeout(done, 200);
+          // A promise-returning Web IDL method rejects instead of throwing.
+          ua.getHighEntropyValues(keys.slice(3))
+            .then((high) => pick(high, epoch), done)
+            .then(done);
+        });
     }
-  ).userAgentData;
-  if (!ua || !live(epoch)) return;
-  pick(ua, epoch);
-  if (!live(epoch)) return;
-  S.ready_ = new Promise((done) => {
-    setTimeout(done, 200);
-    // A promise-returning Web IDL method rejects instead of throwing.
-    ua.getHighEntropyValues(keys.slice(3))
-      .then((high) => live(epoch) && pick(high, epoch), done)
-      .then(done);
-  });
+  }
 });

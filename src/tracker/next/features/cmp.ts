@@ -1,6 +1,6 @@
 // Optional explicit local adapter. No CMP discovery, storage, events or network.
 import type { RuntimeConfig } from "../config";
-import { api, refreshMode, S, syncMode } from "../kernel";
+import { api, S, syncMode } from "../kernel";
 declare const cfg: RuntimeConfig;
 let state: "unknown" | "granted" | "denied" = "unknown";
 let since = Date.now();
@@ -8,7 +8,7 @@ let generation = 0;
 let reading = false;
 // Install before boot runs the first mode hook. Unknown is never Deferred pending.
 S.mode_ = "disabled";
-const dnt = S.modePolicy_;
+// Checks Do Not Track itself, so it can replace the dnt fragment's policy.
 S.modePolicy_ = (mode) => {
   if (state !== "granted" || mode === "disabled" || reading) return "disabled";
   const signal = generation;
@@ -17,9 +17,7 @@ S.modePolicy_ = (mode) => {
     if (
       !(navigator as Navigator & { globalPrivacyControl?: boolean })
         .globalPrivacyControl &&
-      (dnt
-        ? dnt(mode) === mode
-        : !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim())) &&
+      !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
       signal === generation
     )
       return mode;
@@ -37,12 +35,20 @@ api.setAnalyticsConsent = (category, value) => {
   if (value !== "granted") {
     if (state !== "unknown") since = Date.now();
     state = value === "denied" ? "denied" : "unknown";
-    refreshMode();
+    if (value === "denied")
+      try {
+        // Kept from an earlier page: this one never loaded it, so the visitor
+        // fragment has nothing to forget. Same key as there.
+        localStorage.removeItem("__insightflare_visitor_" + cfg.site + "__");
+      } catch {
+        // Storage unavailable.
+      }
+    syncMode();
   }
   syncMode();
   if (signal === generation && value === "granted") {
     state = value;
-    refreshMode();
+    syncMode();
   }
 };
 api.getAnalyticsConsent = () => ({

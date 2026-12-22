@@ -8,6 +8,8 @@ import { off, S, syncMode, type Visit, visitRecord } from "../kernel";
 import { hideHooks } from "./hide";
 
 declare const cfg: RuntimeConfig;
+/** Compiled in only for sites with an explicit consent adapter. */
+declare const IF_CMP: boolean;
 type Entry = PerformanceEntry & {
   responseStart: number;
   hadRecentInput: boolean;
@@ -34,7 +36,8 @@ const set = (metric: keyof CollectPerformanceV1, value?: number) => {
 };
 const LCP = "largest-contentful-paint";
 const apply = (entry: Entry) => {
-  if (earliest !== undefined && !(entry.startTime >= earliest)) return;
+  if (IF_CMP && earliest !== undefined && !(entry.startTime >= earliest))
+    return;
   const type = entry.entryType;
   if (entry.name == "first-contentful-paint") set("fcp", entry.startTime);
   else if (type == LCP) set("lcp", entry.startTime);
@@ -53,7 +56,7 @@ const begin = (started?: Visit | null) => {
   visit = started;
   try {
     // Explicit consent must not import measurements from before it was granted.
-    if (cfg.cmp) earliest = performance.now();
+    if (IF_CMP) earliest = performance.now();
     else
       set(
         "ttfb",
@@ -70,7 +73,7 @@ const begin = (started?: Visit | null) => {
     for (const type of ["paint", LCP, "layout-shift", "event"])
       observer.observe({
         type,
-        buffered: !cfg.cmp,
+        buffered: !IF_CMP,
         durationThreshold: 40,
       } as PerformanceObserverInit);
   } catch {

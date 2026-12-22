@@ -41,7 +41,7 @@ function emitSearch(properties: Record<string, number | string>) {
 
 api.reportSiteSearch = (result) => {
   settle();
-  if (!permitted()) return false;
+  if (!result || !permitted()) return false;
   const { executionKey, searchKey, resultCount, method = "app" } = result;
   if (
     (method !== "app" && method !== "form") ||

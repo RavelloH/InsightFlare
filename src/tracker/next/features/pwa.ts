@@ -59,7 +59,6 @@ listen("appinstalled", "pwa", (e) => {
 S.modes_.push(() => {
   if (!permit()) {
     prompts = new WeakMap();
-    checkedLaunch = true;
     return;
   }
   if (checkedLaunch) return;

@@ -108,20 +108,24 @@ export function assembleTracker(
   const query = config.query ? configuredPolicy?.query : undefined;
   const hash = config.hash ? configuredPolicy?.hash : undefined;
   const urlParameterPolicy = query || hash ? { query, hash } : undefined;
+  const modules = trackerModules(
+    features,
+    !config.ignoreDnt,
+    strictOutbound,
+    !!urlParameterPolicy,
+  );
+  // Only the unparameterized kernel has a plain variant without the gate.
   const kernel =
     config.allowPageUrlHook !== true
-      ? "kernel"
+      ? urlParameterPolicy || modules.includes("observation")
+        ? "kernel"
+        : "kernelPlain"
       : strictOutbound
         ? "kernelOutboundUrlHook"
         : useTargetHook
           ? "kernelUrlTargets"
           : "kernelUrlHook";
-  const body = trackerModules(
-    features,
-    !config.ignoreDnt,
-    strictOutbound,
-    !!urlParameterPolicy,
-  ).map((name) => {
+  const body = modules.map((name) => {
     const key =
       name === "kernel"
         ? kernel + (urlParameterPolicy ? "Parameters" : "")
@@ -129,7 +133,9 @@ export function assembleTracker(
             urlTargetConsumer(name) &&
             (name !== "outbound" || strictOutbound)
           ? name + "UrlHook"
-          : name;
+          : name === "vitals" && features.includes("cmp")
+            ? "vitalsCmp"
+            : name;
     const fragment = fragments[key];
     if (!fragment) throw new TrackerAssemblyFailure("missing_fragment");
     return fragment;
@@ -160,6 +166,9 @@ export function assembleTracker(
       : undefined,
     formField: features.includes("formField") ? config.formField : undefined,
     clipboard: features.includes("clipboard") ? config.clipboard : undefined,
+    // Absent and false mean the same to the browser.
+    query: config.query || undefined,
+    hash: config.hash || undefined,
     ignoreDnt: undefined,
     allowPageUrlHook: undefined,
     anchorNavigation: features.includes("anchorNavigation")

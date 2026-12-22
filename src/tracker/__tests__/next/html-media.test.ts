@@ -130,7 +130,50 @@ describe("explicit HTML media capture", () => {
       t.win.close();
     }
   });
-  it("clears generations on a hidden document and actual detach/reinsert", async () => {
+  it("keeps one playback across tab switches without inferring offscreen progress", async () => {
+    const { t, media, playback, signal } = fixture();
+    try {
+      media.setAttribute("data-insightflare-media-key", "intro_video");
+      signal("playing", 100, 0);
+      signal("timeupdate", 1200, 1.1);
+      t.hide();
+      signal("timeupdate", 2200, 2.1);
+      playback.paused = true;
+      signal("pause", 2300, 2.2);
+      playback.paused = false;
+      signal("playing", 2400, 2.2);
+      t.show();
+      signal("timeupdate", 3000, 2.8);
+      signal("timeupdate", 3300, 3.1);
+      t.hide();
+      playback.paused = playback.ended = true;
+      signal("ended", 4200, 4);
+      expect(
+        (await t.records()).map((r) => [r.name, r.properties.milestone]),
+      ).toEqual([
+        ["#media_start", undefined],
+        ["#media_progress", 25],
+        ["#media_pause", undefined],
+        ["#media_progress", 75],
+        ["#media_end", undefined],
+      ]);
+    } finally {
+      t.win.close();
+    }
+  });
+  it("does not start a playback that begins out of view", async () => {
+    const { t, media, signal } = fixture();
+    try {
+      media.setAttribute("data-insightflare-media-key", "intro_video");
+      t.hide();
+      signal("playing", 100, 0);
+      signal("timeupdate", 1200, 1.1);
+      expect(await t.records()).toEqual([]);
+    } finally {
+      t.win.close();
+    }
+  });
+  it("clears generations on actual detach/reinsert, not on a hidden document", async () => {
     const { t, media, playback, signal } = fixture();
     try {
       media.setAttribute("data-insightflare-media-key", "intro_video");
@@ -146,6 +189,7 @@ describe("explicit HTML media capture", () => {
       expect((await t.records()).map((r) => r.name)).toEqual([
         "#media_start",
         "#media_start",
+        "#media_end",
       ]);
     } finally {
       t.win.close();

@@ -70,7 +70,9 @@ describe("assembly", () => {
     for (const features of combinations()) {
       const config = defaultConfig(features);
       const expected = [
-        TRACKER_FRAGMENTS.kernel,
+        features.includes("notFound")
+          ? TRACKER_FRAGMENTS.kernel
+          : TRACKER_FRAGMENTS.kernelPlain,
         ...(features.some((f) => ["lifecycle", "vitals", "queue"].includes(f))
           ? [TRACKER_FRAGMENTS.hide]
           : []),

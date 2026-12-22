@@ -232,7 +232,16 @@ export function registerServedSizeMatrix(x: E2eContext) {
           // Match the ENTIRE compiled body. This verifies absence as well as presence, even for shared helpers.
           const jsPrefix =
             "(cfg=>{" +
-            modules.map((m) => TRACKER_FRAGMENTS[m]).join("") +
+            modules
+              .map(
+                (m) =>
+                  TRACKER_FRAGMENTS[
+                    m === "kernel" && !modules.includes("observation")
+                      ? "kernelPlain"
+                      : m
+                  ],
+              )
+              .join("") +
             "})(";
           expect(
             text.startsWith(jsPrefix) && text.endsWith(");\n"),

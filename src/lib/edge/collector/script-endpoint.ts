@@ -95,9 +95,8 @@ function scriptCacheKeyRequest(
   fingerprint: string,
 ): Request {
   const encodedSiteId = encodeURIComponent(siteId);
-  const encodedFingerprint = encodeURIComponent(fingerprint);
   return new Request(
-    `https://insightflare.internal/__script/${encodedSiteId}?eu=${euMode ? "1" : "0"}&fp=${encodedFingerprint}`,
+    `https://insightflare.internal/__script/${encodedSiteId}?eu=${euMode ? "1" : "0"}&fp=${fingerprint}`,
   );
 }
 function resolveScriptCacheTtlSeconds(env: Env): number {
@@ -190,7 +189,8 @@ export async function handleTrackerScriptRequest(
   const cacheKey = scriptCacheKeyRequest(
     siteId,
     euMode,
-    fingerprint + "|" + clientIp,
+    // A long rule list must not outgrow the URL length of a cache key.
+    await sha256Hex(fingerprint + "|" + clientIp),
   );
   const scriptCache = refresh
     ? null
@@ -279,7 +279,7 @@ export async function handleTrackerScriptRequest(
   try {
     policy = (
       await sha256Hex(JSON.stringify([siteId, euMode, fingerprint]))
-    ).slice(0, 32);
+    ).slice(0, 16);
     script = assembleTracker(TRACKER_FRAGMENTS, plan.features, {
       ...plan.config,
       policy,

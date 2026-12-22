@@ -47,6 +47,9 @@ declare const IF_PAGE_URL_HOOK: boolean;
 declare const IF_TARGET_URL_HOOK: boolean;
 declare const IF_OUTBOUND_URL_HOOK: boolean;
 declare const IF_URL_PARAMETER_POLICY: boolean;
+// Off only in the plain kernel, which the assembler never pairs with the
+// observation gate or a plugin that depends on it.
+declare const IF_OBSERVATION: boolean;
 
 type UrlHookType = "page" | "internal" | "download" | "outbound";
 
@@ -95,9 +98,12 @@ export const S: {
   /** mode hooks, run in assembly order on every change and at boot */
   modes_: Array<(mode: Mode) => void>;
   locked_?: boolean;
-  modePolicy_?: (requested: Mode) => Mode;
+  /** may tighten the requested mode (DNT, explicit consent) */
+  modePolicy_: (requested: Mode) => Mode;
   /** set while page-hide hooks run: requests must outlive the page */
   hiding_?: boolean;
+  /** page-hide queue drain: after all capture hooks, in any fragment order */
+  drain_?: (unload: boolean) => void;
   defer_?: (record: CaptureRecord) => void;
   hints_?: () => CollectUaClientHints | undefined;
   ready_?: Promise<unknown>;
@@ -108,6 +114,26 @@ export const S: {
     filter_: (records: CaptureRecord[]) => CaptureRecord[];
     referrer_: (records: CaptureRecord[]) => "no-referrer" | undefined;
   };
+  /** URL hook variants only; absent code costs ordinary sites nothing. */
+  pageUrlHook_?: {
+    rewritten_: WeakSet<CaptureRecord>;
+    prepare_: (
+      visit: Visit | null | undefined,
+      epoch: number,
+      opening: boolean,
+    ) => URL | undefined;
+    target_?: (
+      input: URL,
+      hook: TransformUrlHook,
+      epoch: number,
+      type: UrlHookType,
+    ) => URL;
+  };
+  approvedTargetPath_?: (
+    origin: string,
+    pathname: string,
+    type: Exclude<UrlHookType, "page">,
+  ) => string | undefined;
   urlProject?: ReturnType<typeof compileUrlParameterProjection>;
   pre_?: () => void;
   /** auto-pageview installed: it opens the first Visit */
@@ -121,6 +147,7 @@ export const S: {
   props_: {},
   deliver_: (record) => post([record]),
   modes_: [],
+  modePolicy_: (mode) => mode,
   ...(IF_URL_PARAMETER_POLICY
     ? { urlProject: compileUrlParameterProjection(cfg.urlParameterPolicy!) }
     : {}),
@@ -179,20 +206,24 @@ export async function post(records: CaptureRecord[]) {
     // Never send the page's cookies or HTTP credentials, even same-origin.
     credentials: "omit",
     // Keep the stricter policy for renewals and filtered resends of this batch.
-    referrerPolicy:
-      IF_URL_PARAMETER_POLICY ||
-      (IF_PAGE_URL_HOOK &&
-        records.some((record) => pageUrlHook!.rewritten_.has(record)))
-        ? "no-referrer"
-        : S.observation_?.referrer_(records),
+    ...(IF_OBSERVATION
+      ? {
+          referrerPolicy:
+            IF_URL_PARAMETER_POLICY ||
+            (IF_PAGE_URL_HOOK &&
+              records.some((record) => S.pageUrlHook_!.rewritten_.has(record)))
+              ? ("no-referrer" as const)
+              : S.observation_?.referrer_(records),
+        }
+      : {}),
   } as const;
-  const canSend = () => {
-    if (!live(epoch)) return false;
-    if (!S.observation_) return true;
-    records = S.observation_.filter_(records);
-    // Reading browser-owned signals could itself change live consent.
-    return !!records[0] && live(epoch);
-  };
+  // Reading browser-owned signals could itself change live consent.
+  const canSend = IF_OBSERVATION
+    ? () =>
+        live(epoch) &&
+        (!S.observation_ ||
+          (!!(records = S.observation_.filter_(records))[0] && live(epoch)))
+    : () => live(epoch);
   const send = () =>
     fetch(endpoint, {
       ...request,
@@ -255,82 +286,81 @@ function cleanPath(value: unknown) {
 
 /** Validate again after a page-owned hook. Only page paths within the
  * original origin can change; query and hash may only be removed. */
-const pageUrlHook = IF_PAGE_URL_HOOK
-  ? (() => {
-      const rewritten_ = new WeakSet<CaptureRecord>();
-      function rewrittenUrl(
-        input: URL,
-        hook: TransformUrlHook,
-        epoch: number,
-        type: UrlHookType,
-      ) {
-        const { origin, search, hash } = input;
-        if (
-          !/^https?:$/.test(input.protocol) ||
-          !live(epoch) ||
-          input.pathname.length > 2048 ||
-          search.length > 2048 ||
-          hash.length > 1024
-        )
-          throw 0;
-        const result = hook(input, Object.freeze({ type }));
-        if (!admits(epoch)) throw 0;
-        const href = result instanceof URL ? result.href : result;
-        if (
-          typeof href !== "string" ||
-          href.length > 5500 ||
-          /[\s\\]/.test(href) ||
-          (IF_OUTBOUND_URL_HOOK && type === "outbound" && /[?#]/.test(href)) ||
-          !/^(?:\/(?!\/)|https?:\/\/)/i.test(href)
-        )
-          throw 0;
-        const parsed = new URL(href, origin);
-        if (
-          parsed.origin !== origin ||
-          parsed.username ||
-          parsed.password ||
-          parsed.pathname.startsWith("//") ||
-          parsed.pathname.length > 2048
-        )
-          throw 0;
-        cleanUrl(parsed);
-        if (
-          (parsed.search && parsed.search !== search) ||
-          (parsed.hash && parsed.hash !== hash)
-        )
-          throw 0;
-        return parsed;
-      }
+if (IF_PAGE_URL_HOOK)
+  S.pageUrlHook_ = (() => {
+    const rewritten_ = new WeakSet<CaptureRecord>();
+    function rewrittenUrl(
+      input: URL,
+      hook: TransformUrlHook,
+      epoch: number,
+      type: UrlHookType,
+    ) {
+      const { origin, search, hash } = input;
+      if (
+        !/^https?:$/.test(input.protocol) ||
+        !live(epoch) ||
+        input.pathname.length > 2048 ||
+        search.length > 2048 ||
+        hash.length > 1024
+      )
+        throw 0;
+      const result = hook(input, Object.freeze({ type }));
+      if (!admits(epoch)) throw 0;
+      const href = result instanceof URL ? result.href : result;
+      if (
+        typeof href !== "string" ||
+        href.length > 5500 ||
+        /[\s\\]/.test(href) ||
+        (IF_OUTBOUND_URL_HOOK && type === "outbound" && /[?#]/.test(href)) ||
+        !/^(?:\/(?!\/)|https?:\/\/)/i.test(href)
+      )
+        throw 0;
+      const parsed = new URL(href, origin);
+      if (
+        parsed.origin !== origin ||
+        parsed.username ||
+        parsed.password ||
+        parsed.pathname.startsWith("//") ||
+        parsed.pathname.length > 2048
+      )
+        throw 0;
+      cleanUrl(parsed);
+      if (
+        (parsed.search && parsed.search !== search) ||
+        (parsed.hash && parsed.hash !== hash)
+      )
+        throw 0;
+      return parsed;
+    }
 
-      /** Frozen display URL for Visit-bound snapshots. Standalone records still
-       * require their own current page hook decision. */
-      function prepare_(
-        visit: Visit | null | undefined,
-        epoch: number,
-        opening: boolean,
-      ) {
-        if (visit?.displayHref_) return new URL(visit.displayHref_);
-        const hook = options().transformUrl;
-        if (hook === undefined) return;
-        if (visit && opening) visit.excludedUrl_ = true;
-        const url = new URL(visit?.href_ ?? location.href);
-        cleanUrl(url);
-        if (IF_URL_PARAMETER_POLICY) {
-          const fields = S.urlProject!({ query: url.search, hash: url.hash });
-          url.search = fields.query ?? "";
-          url.hash = fields.hash ?? "";
-        }
-        const display = rewrittenUrl(url, hook, epoch, "page");
-        if (visit && opening) visit.excludedUrl_ = false;
-        return display;
+    /** Frozen display URL for Visit-bound snapshots. Standalone records still
+     * require their own current page hook decision. */
+    function prepare_(
+      visit: Visit | null | undefined,
+      epoch: number,
+      opening: boolean,
+    ) {
+      if (visit?.displayHref_) return new URL(visit.displayHref_);
+      const hook = options().transformUrl;
+      if (hook === undefined) return;
+      if (visit && opening) visit.excludedUrl_ = true;
+      const url = new URL(visit?.href_ ?? location.href);
+      cleanUrl(url);
+      if (IF_URL_PARAMETER_POLICY) {
+        const fields = S.urlProject!({ query: url.search, hash: url.hash });
+        url.search = fields.query ?? "";
+        url.hash = fields.hash ?? "";
       }
-      return {
-        rewritten_,
-        prepare_,
-        ...(IF_TARGET_URL_HOOK ? { target_: rewrittenUrl } : {}),
-      };
-    })()
-  : undefined;
+      const display = rewrittenUrl(url, hook, epoch, "page");
+      if (visit && opening) visit.excludedUrl_ = false;
+      return display;
+    }
+    return {
+      rewritten_,
+      prepare_,
+      ...(IF_TARGET_URL_HOOK ? { target_: rewrittenUrl } : {}),
+    };
+  })();
 
 /** Page context of `visit`, or of the current page outside a visit. */
 function context(visit?: Visit | null, display?: URL): CollectContextV1 {
@@ -340,7 +370,8 @@ function context(visit?: Visit | null, display?: URL): CollectContextV1 {
   const runtime = options();
   // A site that requested a rewrite but has not enabled the capability
   // must not silently transmit the raw URL. The validator is not shipped.
-  if (!IF_PAGE_URL_HOOK && hasUrlHook(runtime)) throw 0;
+  // An unreadable option throws here too, and capture drops the record.
+  if (!IF_PAGE_URL_HOOK && runtime.transformUrl !== undefined) throw 0;
   const transform =
     IF_PAGE_URL_HOOK && display ? undefined : runtime.transformPathname;
   cleanUrl(url);
@@ -391,35 +422,25 @@ type RevisionFacts<T = Facts> = T extends { revision: number }
 // Developer hooks must not re-enter capture.
 let hooking = false;
 
-/** Capability absence must not silently transmit an unrewritten URL. */
-export function hasUrlHook(runtime?: RuntimeOptions) {
-  try {
-    return (runtime ?? options()).transformUrl !== undefined;
-  } catch {
-    return true;
-  }
-}
-
 /** Called only after the feature checked its authoritative received target
  * allowlists. Only the approved origin/path is passed to page-owned code. */
-export const approvedTargetPath = IF_TARGET_URL_HOOK
-  ? (origin: string, pathname: string, type: Exclude<UrlHookType, "page">) => {
-      const epoch = S.epoch_;
-      if (hooking || !live(epoch)) return;
-      hooking = true;
-      try {
-        const hook = options().transformUrl;
-        if (!live(epoch)) return;
-        if (hook === undefined) return pathname;
-        const projected = new URL(origin + pathname);
-        return pageUrlHook!.target_!(projected, hook, epoch, type).pathname;
-      } catch {
-        syncMode();
-      } finally {
-        hooking = false;
-      }
+if (IF_TARGET_URL_HOOK)
+  S.approvedTargetPath_ = (origin, pathname, type) => {
+    const epoch = S.epoch_;
+    if (hooking || !live(epoch)) return;
+    hooking = true;
+    try {
+      const hook = options().transformUrl;
+      if (!live(epoch)) return;
+      if (hook === undefined) return pathname;
+      const projected = new URL(origin + pathname);
+      return S.pageUrlHook_!.target_!(projected, hook, epoch, type).pathname;
+    } catch {
+      syncMode();
+    } finally {
+      hooking = false;
     }
-  : undefined;
+  };
 
 /** Build one immutable record, apply hooks once, then route it. The deep
  * copy also takes page data (and runs its getters) inside this generation.
@@ -429,7 +450,7 @@ export function capture(
   fields: Facts,
   visit = S.visit_,
   at = Date.now(),
-  projection?: {
+  observation?: {
     context: CollectContextV1;
     /** Validate the source observation before and after page-owned hooks. */
     permitted: () => boolean;
@@ -438,6 +459,7 @@ export function capture(
     deliveryPermitted_?: () => boolean;
   },
 ) {
+  const projection = IF_OBSERVATION ? observation : undefined;
   // Live consent is reread before any page data or developer hook is touched.
   syncMode();
   if (hooking || !allowed()) return;
@@ -449,13 +471,15 @@ export function capture(
     if (projection && (!S.observation_ || !projection.permitted())) return;
     const display =
       IF_PAGE_URL_HOOK && !projection
-        ? pageUrlHook!.prepare_(visit, epoch, fields.kind === "pageview")
+        ? S.pageUrlHook_!.prepare_(visit, epoch, fields.kind === "pageview")
         : undefined;
     const record = clone({
       ...fields,
       recordId: uuid(),
       occurredAt: at,
-      context: projection?.context ?? context(visit, display),
+      context:
+        projection?.context ??
+        (IF_PAGE_URL_HOOK ? context(visit, display) : context(visit)),
     } as CaptureRecord);
     if (IF_PAGE_URL_HOOK && display && !admits(epoch)) return;
     const hook = options().beforeSend;
@@ -485,7 +509,7 @@ export function capture(
       record.context.pathname = display.pathname;
       if (visit && record.kind === "pageview")
         visit.displayHref_ = display.href;
-      pageUrlHook!.rewritten_.add(record);
+      S.pageUrlHook_!.rewritten_.add(record);
     }
     S.log_?.(record.kind);
     (S.mode_ == "active" ? S.deliver_ : S.defer_!)(record);
@@ -553,11 +577,11 @@ let observed: Mode | undefined;
 let requested: Mode = "active";
 
 /** Unknown modes fail closed: nothing is collected or sent until a known
- * mode is set again. */
-export function refreshMode() {
+ * mode is set again. An installed privacy policy may tighten the request. */
+export function setMode(next: Mode) {
+  requested = next;
   if (S.locked_) return;
-  const next = requested;
-  const mode = S.modePolicy_ ? S.modePolicy_(next) : next;
+  const mode = S.modePolicy_(next);
   // A page-owned getter can request a different mode during a policy read.
   if (next != requested || S.mode_ == mode) return;
   // Leaving "active" or disabling forgets everything collected so far.
@@ -573,18 +597,13 @@ export function refreshMode() {
   for (const hook of S.modes_) if (S.mode_ == mode) hook(mode);
 }
 
-export function setMode(mode: Mode) {
-  requested = mode;
-  refreshMode();
-}
-
 /** A live option replaces the requested mode only when it changes. Installed
- * privacy policies are still rechecked at every existing consent checkpoint. */
+ * privacy policies are still rechecked at every existing consent checkpoint;
+ * without one this repeats the current mode, which does nothing. */
 export function syncMode() {
   try {
     const mode = options().mode;
-    if (mode != observed && (observed = mode)) setMode(mode);
-    else if (S.modePolicy_) refreshMode();
+    setMode((mode != observed && (observed = mode)) || requested);
   } catch {
     setMode("disabled");
   }

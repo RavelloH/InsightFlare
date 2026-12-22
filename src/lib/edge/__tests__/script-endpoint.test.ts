@@ -193,7 +193,7 @@ describe("edge script endpoint", () => {
     expect(response.headers.get("access-control-allow-origin")).toBe("*");
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(script).toContain('"site":"site-1"');
-    expect(script).toContain('"query":false');
+    expect(script).not.toContain('"query":');
     expect(script).toContain('"hash":true');
     expect(script).toContain('"window":1800000');
     expect(script).toContain('"vitals":100');
@@ -524,7 +524,7 @@ describe("edge script endpoint", () => {
     it("renews only through the existing script route, without stale caches", async () => {
       const initial = await serve({}, { ip: "203.0.113.10" });
       const config = configOf(initial.script);
-      expect(config.policy).toMatch(/^[0-9a-f]{32}$/);
+      expect(config.policy).toMatch(/^[0-9a-f]{16}$/);
       expect(initial.response.headers.has("x-insightflare-collect-token")).toBe(
         false,
       );
@@ -609,7 +609,8 @@ describe("edge script endpoint", () => {
       const [first, second] = cache.match.mock.calls.map(
         ([request]) => (request as Request).url,
       );
-      expect(first).toContain(encodeURIComponent("sdk-v7-"));
+      // Hashed, so that long rule lists cannot outgrow a cache key.
+      expect(first).toMatch(/&fp=[0-9a-f]{64}$/);
       expect(first).not.toBe(second);
     });
   });

@@ -140,7 +140,12 @@ function sample(
   ending: boolean,
 ) {
   // No inferred progress while seeking, waiting, or offscreen.
-  if (!state.running || media.seeking || (!ending && media.paused)) {
+  if (
+    document.hidden ||
+    !state.running ||
+    media.seeking ||
+    (!ending && media.paused)
+  ) {
     resetSample(state);
     return;
   }
@@ -197,7 +202,7 @@ function handle(event: Event) {
       : target?.tagName === "AUDIO"
         ? "audio"
         : undefined;
-  if (!target || !type || document.hidden) return;
+  if (!target || !type) return;
   const watcher = watched.get(target);
   if (watcher?.removed(watcher.observer.takeRecords()) || !target.isConnected)
     forget(target);
@@ -232,6 +237,9 @@ function handle(event: Event) {
     )
       return;
     if (!state.started) {
+      // Playback must begin in view; once it has, background playback
+      // still reports its own pause and end.
+      if (document.hidden) return;
       if (!watch(target)) {
         forget(target);
         return;
@@ -314,7 +322,11 @@ S.modes_.push((mode) => {
     document.addEventListener(
       "visibilitychange",
       () => {
-        if (document.hidden) clearPlayback();
+        // Same playback, but nothing across the gap proves progress.
+        for (const media of watched.keys()) {
+          const state = instances.get(media);
+          if (state) resetSample(state);
+        }
       },
       true,
     );

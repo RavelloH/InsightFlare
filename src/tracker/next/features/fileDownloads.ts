@@ -1,14 +1,6 @@
-import {
-  api,
-  approvedTargetPath,
-  capture,
-  hasUrlHook,
-  live,
-  S,
-  settle,
-} from "../kernel";
+import { api, capture, live, S, settle } from "../kernel";
 import type { RuntimeConfig } from "../config";
-import { linkAllowed, onActivation } from "./linkActivation";
+import { hasUrlHook, linkAllowed, onActivation } from "./linkActivation";
 import { listen } from "./listen";
 import "./observation";
 
@@ -103,7 +95,7 @@ onActivation(listen, 1, "fileDownloads", (el, event) => {
     )
       return true;
     const path = IF_TARGET_URL_HOOK
-      ? approvedTargetPath!(anchor.origin, pathname, "download")
+      ? S.approvedTargetPath_!(anchor.origin, pathname, "download")
       : hasUrlHook()
         ? undefined
         : pathname;

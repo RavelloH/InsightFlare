@@ -1,4 +1,4 @@
-import { capture, live, off, S, settle } from "../kernel";
+import { capture, live, off, options, S, settle } from "../kernel";
 import type { listen } from "./listen";
 
 type Feature =
@@ -13,6 +13,15 @@ type Feature =
 type LinkHandler = (el: Element, e: MouseEvent) => true | void;
 const routes: Array<[Feature, LinkHandler] | undefined> = [];
 let listening = false;
+
+/** Capability absence must not silently transmit an unrewritten URL. */
+export function hasUrlHook() {
+  try {
+    return options().transformUrl !== undefined;
+  } catch {
+    return true;
+  }
+}
 
 export const linkAllowed = (f: Feature) =>
   S.mode_ === "active" &&

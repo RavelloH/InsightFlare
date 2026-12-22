@@ -2,7 +2,7 @@
 // records. A 204 or an accepted Beacon means "handed off", not "counted".
 import type { RuntimeConfig } from "../config";
 import { api, body, type CaptureRecord, live, post, S } from "../kernel";
-import { setHideDrain } from "./hide";
+import "./hide";
 
 declare const cfg: RuntimeConfig;
 
@@ -106,7 +106,7 @@ S.modes_.push((mode) => {
 // quota stays queued while the page lives (hidden) and is skipped at unload,
 // where a later, smaller record may still fit.
 let inflight = 0;
-setHideDrain((unload) => {
+S.drain_ = (unload) => {
   if (S.mode_ != "active") return;
   const base = bytes(body([])) - 1; // see fit()
   let chunk: CaptureRecord[] = [];
@@ -132,4 +132,4 @@ setHideDrain((unload) => {
   }
   flush();
   if (buffer[0]) arm(pump, wait);
-});
+};

@@ -25,7 +25,7 @@ const hostname = (v: unknown): v is string => {
     typeof v !== "string" ||
     !v.length ||
     v.length > 253 ||
-    !/^[a-z0-9.:[\]-]+$/.test(v)
+    !/^[a-z0-9_.:[\]-]+$/.test(v)
   )
     return false;
   try {

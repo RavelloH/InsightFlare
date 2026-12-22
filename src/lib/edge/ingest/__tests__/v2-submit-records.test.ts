@@ -725,7 +725,7 @@ describe("submit records in the LogDO engine", () => {
     try {
       const migrations = loadMigrations();
       const last = migrations.at(-1);
-      expect(last?.file).toBe("0069_ordinary_event_replay_proof_research.sql");
+      expect(last?.file).toBe("0069_ordinary_event_replay_proof.sql");
       for (const migration of migrations.slice(0, -1))
         db.db.exec(migration.sql);
       db.db.exec(

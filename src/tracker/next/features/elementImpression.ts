@@ -36,8 +36,9 @@ function disconnect() {
   for (const state of watching.values()) clearTimeout(state.timer);
   watching.clear();
 }
+/** A Visit is one view, whatever its URL does without opening another. */
 function viewKey() {
-  return (S.visit_?.id_ ?? "") + "\n" + location.href;
+  return S.visit_?.id_ ?? location.origin + location.pathname;
 }
 function refresh() {
   disconnect();

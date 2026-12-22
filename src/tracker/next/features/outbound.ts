@@ -1,4 +1,4 @@
-import { api, approvedTargetPath, cleanUrl, S } from "../kernel";
+import { api, cleanUrl, S } from "../kernel";
 import type { RuntimeConfig } from "../config";
 import { emitLink, onActivation } from "./linkActivation";
 import { listen } from "./listen";
@@ -25,7 +25,7 @@ if (IF_OUTBOUND_URL_HOOK) {
         return;
       const href = location.href,
         visit = S.visit_;
-      const path = approvedTargetPath!(origin, pathname, "outbound");
+      const path = S.approvedTargetPath_!(origin, pathname, "outbound");
       if (
         !path ||
         !approved.includes(origin + path) ||
