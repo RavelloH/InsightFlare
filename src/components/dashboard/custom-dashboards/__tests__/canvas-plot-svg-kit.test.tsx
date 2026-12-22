@@ -273,7 +273,7 @@ describe("SVG scenes in the V1 chart language", () => {
     expect(html).not.toContain("<details");
   });
 
-  it("keeps axis titles for an ordinary heatmap", () => {
+  it("names a category heatmap by its ticks alone", () => {
     const data = source(
       "plain",
       [
@@ -291,8 +291,9 @@ describe("SVG scenes in the V1 chart language", () => {
       y: ["day"],
       value: ["n"],
     });
-    expect(html).toContain(">site</text>");
-    expect(html).toContain(">day</text>");
+    expect(html).toContain(">a</text>");
+    expect(html).not.toContain(">site</text>");
+    expect(html).not.toContain(">day</text>");
   });
 
   it("lays out a calendar with weekday rows and a ramp legend", () => {

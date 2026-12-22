@@ -313,8 +313,12 @@ function matrixPlot(
   props: CanvasSpatialProps,
   name: string,
   box: CanvasSpatialBox,
-  /** Another period's shades, so two panels read on one scale. */
-  shared: readonly number[] = [],
+  /** The other panel's shades and categories, so two panels read alike. */
+  shared?: {
+    readonly shades: readonly number[];
+    readonly x: readonly DatasetRow[];
+    readonly y: readonly DatasetRow[];
+  },
 ): SpatialScene | null {
   const { model, size, focus, locale } = props;
   const visual = model.visual;
@@ -385,6 +389,10 @@ function matrixPlot(
   const samples = new Map<CanvasBoundField, Map<string, DatasetRow>>();
   const sortKeys = (field: CanvasBoundField) => {
     const found = new Map<string, DatasetRow>();
+    for (const row of (field === x ? shared?.x : shared?.y) ?? []) {
+      const key = fieldKey(field, row);
+      if (!found.has(key)) found.set(key, row);
+    }
     for (const { row } of visible) {
       const key = fieldKey(field, row);
       if (!found.has(key)) found.set(key, row);
@@ -421,7 +429,13 @@ function matrixPlot(
     return bin ? [bin.lower, bin.upper] : [];
   });
   const values = all.flatMap(({ value }) => (value == null ? [] : [value]));
-  const maxSize = Math.max(0, ...values);
+  const priorValue = (row: DatasetRow) =>
+    model.presetId === "bubble-matrix" ? previous?.get(row)?.value : undefined;
+  const maxSize = Math.max(
+    0,
+    ...values,
+    ...visible.flatMap(({ row }) => priorValue(row) ?? []),
+  );
   const maps = visible
     .map(({ row }) => mapping?.(row))
     .filter((appearance) => appearance !== undefined);
@@ -431,8 +445,6 @@ function matrixPlot(
     ).values(),
   ];
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
-  const min = Math.min(...values);
-  const max = Math.max(...values);
   // Bins of unequal size are shaded by what each unit of area holds.
   const areaOf = (row: DatasetRow) => {
     const a = canvasInterval(canvasFieldValue(x, row));
@@ -450,7 +462,10 @@ function matrixPlot(
         value == null ? [] : [value / areaOf(row)],
       )
     : [];
-  const shadeValues = [...(perArea ? densities : values), ...shared];
+  const others = shared?.shades ?? [];
+  const min = Math.min(...values, ...(perArea ? [] : others));
+  const max = Math.max(...values, ...(perArea ? [] : others));
+  const shadeValues = [...(perArea ? densities : values), ...others];
   const low = Math.min(...shadeValues);
   const high = Math.max(...shadeValues);
   const diverging = model.presetId === "heatmap" && min < 0;
@@ -477,13 +492,16 @@ function matrixPlot(
         const sample = sampleOf(down, key);
         return sample ? tickLabel(down, sample) : "";
       });
-  // A statistic's bins are named after the statistic, which says nothing.
-  const titleOf = (field: CanvasBoundField) =>
-    canvasStatisticOutput(field.column)
-      ? (axisName(props, field) ?? "")
-      : axisLabel(field);
-  const titleX = activeHours ? "" : titleOf(across);
-  const titleY = activeHours ? "" : titleOf(down);
+  // Category names say what they are; only a binned value needs a title, and a
+  // statistic's bins are not named after the statistic.
+  const titleOf = (field: CanvasBoundField, bins: readonly number[]) =>
+    !bins.length
+      ? ""
+      : canvasStatisticOutput(field.column)
+        ? (axisName(props, field) ?? "")
+        : axisLabel(field);
+  const titleX = titleOf(across, xs);
+  const titleY = titleOf(down, ys);
   const tickFont = activeHours ? 10 : SVG_AXIS_FONT;
   const left = Math.round(
     Math.min(
@@ -596,8 +614,17 @@ function matrixPlot(
     if (low < 0) swatches = signSwatches(low, high);
     else ramp = rampOf(low, high);
   } else if (mapping) {
+    // The legend's label names the field, so each swatch gives only a value.
+    const named = new Map(
+      visible.flatMap(({ row }) => {
+        const appearance = mapping(row);
+        return appearance && colorField
+          ? [[appearance.text, label(colorField, row, locale, visual)] as const]
+          : [];
+      }),
+    );
     swatches = uniqueColors.slice(0, focus ? 12 : 4).map((appearance) => ({
-      text: appearance.text,
+      text: named.get(appearance.text) ?? appearance.text,
       color: appearance.color,
       opacity: appearance.opacity,
     }));
@@ -611,11 +638,25 @@ function matrixPlot(
       ramp = { min: density.format(low), max: density.format(high) };
     } else ramp = rampOf(low, high);
   }
+  const gold = canvasComparisonColor(0, 1);
+  const ringed = visible.some(({ row }) => (priorValue(row) ?? 0) > 0);
   const matrixLegend: CanvasSpatialLegend = {
     kind: "ramp",
+    // A bubble's size needs no scale, so without colours there is no name.
     label: perArea
       ? `${v.column.label} · ${renderCopy(locale).perArea}`
-      : axisLabel(rampField),
+      : ramp || swatches
+        ? axisLabel(rampField)
+        : "",
+    ...(ringed
+      ? {
+          marker: {
+            label: chartReferenceLabels(props.messages).previous,
+            color: gold,
+            shape: "ring" as const,
+          },
+        }
+      : {}),
     scope: model.presetId ?? undefined,
     srOnly: activeHours,
     ramp,
@@ -729,11 +770,13 @@ function matrixPlot(
             },
       );
       if (model.presetId === "bubble-matrix" && value != null && value >= 0) {
-        const radius =
+        const radiusOf = (amount: number) =>
           maxSize > 0
             ? Math.max(0, Math.min(width, height) / 2 - 4) *
-              Math.sqrt(value / maxSize)
+              Math.sqrt(amount / maxSize)
             : 0;
+        const radius = radiusOf(value);
+        const before = priorValue(row) ?? 0;
         return {
           kind: "bubble",
           key,
@@ -754,6 +797,9 @@ function matrixPlot(
           fill: appearance?.color ?? "var(--color-chart-3)",
           fillOpacity: appearance?.opacity,
           ring: Boolean(appearance?.missing),
+          ...(before > 0
+            ? { prior: { r: radiusOf(before), color: gold } }
+            : {}),
         };
       }
       return {
@@ -812,15 +858,28 @@ function binShades(props: CanvasSpatialProps): number[] {
   return cells.map(({ value, area }) => (perArea ? value / area : value));
 }
 
+/** A field's values as rows of another field, to seed its categories. */
+function seed(
+  from: CanvasBoundField,
+  to: CanvasBoundField,
+): readonly DatasetRow[] {
+  return from.dataset.rows.map((row) => ({
+    key: [],
+    values: { [to.ref.fieldId]: canvasFieldValue(from, row) },
+  }));
+}
+
 /**
- * A compared 2D histogram draws both periods as small multiples on one colour
- * scale, side by side where the card is wide and stacked otherwise.
+ * A compared heatmap or 2D histogram draws both periods as small multiples on
+ * one colour scale and one set of categories, side by side where the card is
+ * wide and stacked otherwise.
  */
-function histogramPlot(
+function comparedMatrixPlot(
   props: CanvasSpatialProps,
   name: string,
   box: CanvasSpatialBox,
 ): SpatialScene | null {
+  const histogram = props.model.presetId === "histogram-2d";
   const before: CanvasSpatialProps = {
     ...props,
     model: {
@@ -829,8 +888,21 @@ function histogramPlot(
       referenceRoles: {},
     },
   };
-  const priorShades = binShades(before);
-  if (!priorShades.length) return matrixPlot(props, name, box);
+  const names = histogram
+    ? (["binX", "binY", "frequency"] as const)
+    : (["x", "y", "value"] as const);
+  const fields = (of: CanvasSpatialProps) =>
+    names.map((role) => of.model.roles[role]?.[0]);
+  const [x, y, v] = fields(props);
+  const [px, py, pv] = fields(before);
+  if (!x || !y || !v || !px || !py || !pv) return matrixPlot(props, name, box);
+  const shades = (of: CanvasSpatialProps, field: CanvasBoundField) =>
+    histogram
+      ? binShades(of)
+      : field.dataset.rows.flatMap((row) => rowValue(field, row) ?? []);
+  const mine = shades(props, v);
+  const theirs = shades(before, pv);
+  if (!theirs.length) return matrixPlot(props, name, box);
   const beside = box.width > box.height * 1.4;
   const gap = 8;
   const heading = 14;
@@ -838,8 +910,17 @@ function histogramPlot(
     width: beside ? (box.width - gap) / 2 : box.width,
     height: (beside ? box.height : (box.height - gap) / 2) - heading,
   };
-  const current = matrixPlot(props, name, panel, priorShades);
-  const previous = matrixPlot(before, name, panel, binShades(props));
+  // Both panels list this period's categories first, then the other's.
+  const current = matrixPlot(props, name, panel, {
+    shades: theirs,
+    x: [...seed(x, x), ...seed(px, x)],
+    y: [...seed(y, y), ...seed(py, y)],
+  });
+  const previous = matrixPlot(before, name, panel, {
+    shades: mine,
+    x: [...seed(x, px), ...seed(px, px)],
+    y: [...seed(y, py), ...seed(py, py)],
+  });
   if (!current || !previous) return matrixPlot(props, name, box);
   const panels = [
     {
@@ -1004,10 +1085,42 @@ function calendarPlot(
   const start = calendarIndex(window.fromMs, window.timeZone);
   const today = calendarIndex(Date.now(), window.timeZone);
   if (end == null || start == null || today == null || end < start) return null;
-  const first = Math.max(start, end - (focus ? 366 : 84) + 1);
+  const weekday = new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    timeZone: "UTC",
+  });
+  const left =
+    Math.max(
+      ...[0, 2, 4].map((day) =>
+        svgTextWidth(weekday.format(WEEK_ORIGIN + day * DAY)),
+      ),
+    ) + 8;
+  const top = SVG_AXIS_FONT + 6;
+  // Whole weeks fill the card, ending at the range's last day; a long range
+  // shrinks the cells down to 10px before it drops any.
+  const mondayOf = (day: number) =>
+    day - ((new Date(day * DAY).getUTCDay() + 6) % 7);
+  const available = box.width - left - PAD;
+  const range = focus ? Math.min(366, end - start + 1) : end - start + 1;
+  const needed = Math.ceil((end - mondayOf(end - range + 1) + 1) / 7);
+  const cellSize = Math.max(
+    4,
+    Math.min(
+      28,
+      (box.height - top - PAD) / 7,
+      Math.max(10, available / needed),
+    ),
+  );
+  const numberOfWeeks = Math.max(1, Math.floor(available / cellSize + 1e-6));
+  const gridStart = mondayOf(end) - (numberOfWeeks - 1) * 7;
+  const first = Math.max(start, gridStart, end - range + 1);
   const days = Array.from(
     { length: end - first + 1 },
     (_, index) => first + index,
+  );
+  const gridDays = Array.from(
+    { length: end - gridStart + 1 },
+    (_, index) => gridStart + index,
   );
   const nameDate = new Intl.DateTimeFormat(locale, {
     month: "short",
@@ -1062,36 +1175,32 @@ function calendarPlot(
       polarity,
     );
   };
-  const dayOffset = (new Date(first * DAY).getUTCDay() + 6) % 7;
-  const numberOfWeeks = Math.max(1, Math.ceil((days.length + dayOffset) / 7));
-  const stats = [...rows.values()].flatMap((row) =>
-    row.value == null ? [] : [row.value],
-  );
+  // The period before falls on the cells ahead of the range, at its own dates.
+  const twinTime = referenceTwin(props, time);
+  const priorWindow = twinTime?.dataset.metadata.window;
+  const earlier = new Map<number, number>();
+  if (twin && twinTime && priorWindow) {
+    const found = rowsByDay(twinTime, twin.dataset.rows, window.timeZone);
+    const from = calendarIndex(priorWindow.fromMs, window.timeZone);
+    const to = calendarIndex(priorWindow.toMs - 1, window.timeZone);
+    if (from != null && to != null)
+      for (const day of gridDays) {
+        if (day < from || day > to || day >= start) continue;
+        const listed = found.get(day);
+        const amount = listed ? dayValue(twin, listed) : priorFill ? 0 : null;
+        if (amount !== null) earlier.set(day, amount);
+      }
+  }
+  const stats = [
+    ...[...rows.values()].flatMap((row) =>
+      row.value == null ? [] : [row.value],
+    ),
+    ...earlier.values(),
+  ];
   const monthName = new Intl.DateTimeFormat(locale, {
     month: "short",
     timeZone: "UTC",
   });
-  const weekday = new Intl.DateTimeFormat(locale, {
-    weekday: "short",
-    timeZone: "UTC",
-  });
-  // GitHub-style calendar in the V1 heatmap language: square cells with a
-  // 2px gutter, weekday labels at the left, months along the top.
-  const left =
-    Math.max(
-      ...[0, 2, 4].map((day) =>
-        svgTextWidth(weekday.format(WEEK_ORIGIN + day * DAY)),
-      ),
-    ) + 8;
-  const top = SVG_AXIS_FONT + 6;
-  const cellSize = Math.max(
-    4,
-    Math.min(
-      28,
-      (box.height - top - PAD) / 7,
-      (box.width - left - PAD) / numberOfWeeks,
-    ),
-  );
   const gridWidth = numberOfWeeks * cellSize;
   const originX = left + Math.max(0, (box.width - left - PAD - gridWidth) / 2);
   const gridHeight = 7 * cellSize;
@@ -1100,10 +1209,10 @@ function calendarPlot(
   const low = Math.min(...stats);
   const high = Math.max(...stats);
   const tips = new Tips();
-  const months = days.flatMap((day, index) => {
+  const months = gridDays.flatMap((day, index) => {
     const date = new Date(day * DAY);
     if (date.getUTCDate() !== 1 && index !== 0) return [];
-    const column = Math.floor((index + dayOffset) / 7);
+    const column = Math.floor(index / 7);
     return [{ day, column, text: monthName.format(date) }];
   });
   const axisTexts: CanvasSpatialText[] = [
@@ -1127,35 +1236,60 @@ function calendarPlot(
         text,
       })),
   ];
-  const marks: CanvasSpatialMark[] = days.map(
+  const previousName = chartReferenceLabels(props.messages).previous;
+  const marks: CanvasSpatialMark[] = gridDays.map(
     (day, index): CanvasSpatialMark => {
-      const found = rows.get(day);
-      const position = index + dayOffset;
-      const text = `${nameDate.format(day * DAY)}: ${found?.exact ?? "—"}`;
-      return {
-        kind: "rect",
+      const cell = {
+        kind: "rect" as const,
         key: String(day),
-        x: originX + Math.floor(position / 7) * cellSize,
-        y: originY + (position % 7) * cellSize,
+        x: originX + Math.floor(index / 7) * cellSize,
+        y: originY + (index % 7) * cellSize,
         width: cellSize,
         height: cellSize,
         gap: 2,
+      };
+      const date = nameDate.format(day * DAY);
+      if (day < first) {
+        const amount = earlier.get(day);
+        // Outside the range: the grid's blank cell.
+        if (amount === undefined)
+          return {
+            ...cell,
+            color: "var(--color-muted)",
+            text: date,
+          };
+        const exact = formatted(props, value, amount);
+        return {
+          ...cell,
+          color: svgHeatColor(coordinate(stats, amount)),
+          outline: canvasComparisonColor(0, 1),
+          tip: tips.add({
+            title: `${date} · ${previousName}`,
+            rows: [{ label: value.column.label, value: exact }],
+          }),
+          text: `${date}: ${exact}`,
+        };
+      }
+      const found = rows.get(day);
+      return {
+        ...cell,
         color:
           found?.value == null
             ? "var(--color-muted)"
             : svgHeatColor(coordinate(stats, found.value)),
         hatch: found?.value == null,
         tip: tips.add({
-          title: nameDate.format(day * DAY),
+          title: date,
           rows: [
             { label: value.column.label, value: found?.exact ?? "—" },
             ...(found?.value == null ? [] : compared(day, found.value)),
           ],
         }),
-        text,
+        text: `${date}: ${found?.exact ?? "—"}`,
       };
     },
   );
+  const total = end - start + 1;
   return {
     name: shownLabel,
     cells: [...rows.values()],
@@ -1170,6 +1304,18 @@ function calendarPlot(
             kind: "ramp",
             label: value.column.label,
             plain: true,
+            ...(earlier.size
+              ? {
+                  marker: {
+                    label: previousName,
+                    color: canvasComparisonColor(0, 1),
+                    shape: "outline" as const,
+                  },
+                }
+              : {}),
+            ...(days.length < total
+              ? { notes: [`${days.length}/${total}`] }
+              : {}),
             ramp: {
               min: formatted(props, value, low),
               max: formatted(props, value, high),
@@ -1988,8 +2134,8 @@ function SpatialHost(props: CanvasSpatialProps & { readonly name: string }) {
       ? calendarPlot(props, name, box)
       : model.family === "hierarchy"
         ? hierarchyPlot(props, name, box)
-        : model.presetId === "histogram-2d"
-          ? histogramPlot(props, name, box)
+        : model.presetId === "histogram-2d" || model.presetId === "heatmap"
+          ? comparedMatrixPlot(props, name, box)
           : matrixPlot(props, name, box);
   const first = build(DESIGN);
   if (!first)
