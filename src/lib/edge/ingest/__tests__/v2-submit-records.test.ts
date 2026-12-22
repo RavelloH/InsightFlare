@@ -2,10 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  createMigratedDatabase,
-  loadMigrations,
-} from "@/../scripts/schema/database";
+import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createDatabaseRuntime } from "@/lib/db";
 import { issueCollectToken } from "@/lib/edge/auth/collect-token";
 import { handleSubmitRequest } from "@/lib/edge/collector/submit";
@@ -15,19 +12,11 @@ import {
   compileIngestPathRules,
   prepareIngestPath,
 } from "@/lib/edge/ingest/processing/path-rules";
-import {
-  prepareOrdinaryReplayBatch,
-  proveOrdinaryReplayInput,
-} from "@/lib/edge/ingest/processing/replay-proof";
 import { LogDoEngine, type LogDoHost } from "@/lib/edge/ingest/v2/engine";
 import {
   initializeWalMeta,
   initializeWalSchema,
 } from "@/lib/edge/ingest/v2/wal";
-import {
-  type M3EventRecord,
-  M3EventWriter,
-} from "@/lib/edge/ingest/v2/writers/event-writer";
 import type { Env } from "@/lib/edge/types";
 import type { EventEnvelopeV1 } from "@/lib/events/protocol";
 
@@ -149,206 +138,6 @@ const perf = (
 ) => request({ kind: "performance", visitId, revision, performance }, at);
 
 describe("submit records in the LogDO engine", () => {
-  it("retains an opaque approved-input proof across rules, checkpoint and D1, and never repeats effects", async () => {
-    const f = fixture(true);
-    try {
-      await f.engine.ingest(pv("linked"));
-      const input = {
-        recordId: "proof-event",
-        identity: { kind: "visit" as const, visitId: "linked" },
-        name: "original_event",
-        occurredAt: now,
-        properties: { plan: "docs", code: 1 },
-      };
-      const original = await proveOrdinaryReplayInput(f.env, "site", input);
-      expect(
-        await proveOrdinaryReplayInput(f.env, "site", {
-          ...input,
-          properties: { code: 1, plan: "docs" },
-        }),
-      ).toBe(original);
-      const changed = await proveOrdinaryReplayInput(f.env, "site", {
-        ...input,
-        properties: { plan: "other", code: 1 },
-      });
-      expect(changed).not.toBe(original);
-      expect(
-        await proveOrdinaryReplayInput(f.env, "site", {
-          ...input,
-          identity: { kind: "visit", visitId: "elsewhere" },
-        }),
-      ).not.toBe(original);
-      const prepared = (name: string): M3EventRecord => ({
-        eventId: input.recordId,
-        eventName: name,
-        systemId: null,
-        eventDataJson: '{"group":"public"}',
-        nodeCount: 2,
-        payloadBytes: 18,
-        occurredAt: now,
-        receivedAt: now,
-        sequence: null,
-        source: "browser",
-        visitId: input.identity.visitId,
-        sessionId: null,
-        visitorId: null,
-        userId: null,
-      });
-      const first = prepared("alias_one"),
-        edited = prepared("alias_two");
-      const decide = (event: M3EventRecord, proof: string, siteId = "site") =>
-        prepareOrdinaryReplayBatch(f.env, siteId, [{ proof, prepared: event }]);
-      const deliver = async (
-        event: M3EventRecord,
-        ordinaryReplay: { proof: string; checkedAt: number },
-      ) => {
-        const incoming = request({
-          kind: "custom_event",
-          eventId: event.eventId,
-          eventName: event.eventName,
-          eventData: JSON.parse(event.eventDataJson),
-          visitId: event.visitId,
-        });
-        const envelope = (await incoming.json()) as object;
-        return f.engine.ingest(
-          new Request(incoming.url, {
-            method: "POST",
-            body: JSON.stringify({ ...envelope, ordinaryReplay }),
-          }),
-        );
-      };
-      const effects = () =>
-        f.writeDataPoint.mock.calls.flatMap(([row]) =>
-          row?.blobs?.[1] === input.recordId ? [row.blobs[0]] : [],
-        );
-      const [firstDecision] = await decide(first, original);
-      if (firstDecision.kind !== "append")
-        throw Error("missing fresh decision");
-      expect((await deliver(first, firstDecision.admission)).status).toBe(202);
-      expect(effects()).toEqual(["alias_one"]);
-      const [hot] = await decide(edited, original);
-      if (hot.kind !== "append")
-        throw Error(
-          "hot facts should be protected by the serialized DO before D1",
-        );
-      expect((await deliver(edited, hot.admission)).status).toBe(202);
-      expect(
-        await (
-          await deliver(first, { ...hot.admission, proof: changed })
-        ).text(),
-      ).toBe("ignored:replay_conflict");
-      expect(effects()).toEqual(["alias_one"]);
-      await f.engine.forceFlush();
-      const persisted = f.d1.db.prepare(
-        "SELECT n.name,e.properties_json,length(e.ordinary_replay_proof) AS proofBytes FROM events e JOIN event_names n ON n.id=e.event_name_id WHERE e.site_pk=1 AND e.event_id=?",
-      );
-      const expected = {
-        name: "alias_one",
-        properties_json: '{"group":"public"}',
-        proofBytes: 32,
-      };
-      expect(persisted.all(input.recordId)).toEqual([expected]);
-
-      // Standard migrations never manufacture a witness for older data.
-      f.d1.db.exec(
-        "INSERT INTO event_names(id,site_pk,name) VALUES(700,1,'old_event');",
-      );
-      f.d1.db
-        .prepare(
-          "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,properties_json,node_count,payload_bytes) VALUES(1,'historic',700,?,?,'browser','linked','{}',1,2)",
-        )
-        .run(now, now);
-      expect(
-        await decide(
-          {
-            ...first,
-            eventId: "historic",
-            eventName: "old_event",
-            eventDataJson: "{}",
-          },
-          original,
-        ),
-      ).toEqual([{ kind: "replay" }]);
-      expect(
-        await decide({ ...edited, eventId: "historic" }, original),
-      ).toEqual([{ kind: "unverifiable" }]);
-
-      f.setTime(now + 31 * 60_000);
-      await f.engine.alarm();
-      f.engine.storageEngine.checkpoint();
-      f.restart();
-      expect(f.state().events.has(input.recordId)).toBe(false);
-      expect(await decide(edited, original)).toEqual([{ kind: "replay" }]);
-      expect(await decide(prepared(input.name), original)).toEqual([
-        { kind: "replay" },
-      ]); // rule removed
-      expect(await decide(first, changed)).toEqual([{ kind: "conflict" }]);
-      expect(effects()).toEqual(["alias_one"]);
-      expect(persisted.all(input.recordId)).toEqual([expected]);
-
-      // Same transport ID at a different site is independent, including the
-      // canonical proof and one bounded D1 lookup for a 20-ID request.
-      f.d1.db.exec(
-        "INSERT INTO site_identities(site_pk,site_id) VALUES(2,'second')",
-      );
-      const peer = await proveOrdinaryReplayInput(f.env, "second", input);
-      expect(peer).not.toBe(original);
-      const reads = vi.spyOn(f.d1, "prepare");
-      const decisions = await prepareOrdinaryReplayBatch(
-        f.env,
-        "second",
-        Array.from({ length: 20 }, (_, i) => ({
-          prepared: {
-            ...first,
-            eventId: i === 0 ? first.eventId : "unused-" + i,
-          },
-          proof: peer,
-        })),
-      );
-      expect(decisions).toHaveLength(20);
-      expect(decisions.every((d) => d.kind === "append")).toBe(true);
-      expect(reads).toHaveBeenCalledTimes(1);
-      reads.mockRestore();
-
-      // Existing writer stays inside the site's D1 per-statement bind limit.
-      const plan = new M3EventWriter().planBatch(
-        Array.from({ length: 7 }, (_, i) => ({
-          ...first,
-          eventId: "group-" + i,
-          ordinaryReplayProof: peer,
-        })),
-        { sitePk: 2 },
-      );
-      expect(Math.max(...plan.map((s) => s.bindings?.length ?? 0))).toBe(100);
-      const writerDb = createDatabaseRuntime(f.d1 as unknown as D1Database);
-      await writerDb.batch(plan);
-      expect(
-        f.d1.db
-          .prepare(
-            "SELECT count(*) AS n FROM events WHERE site_pk=2 AND length(ordinary_replay_proof)=32",
-          )
-          .get(),
-      ).toEqual({ n: 7 });
-
-      const stale = await deliver(
-        { ...first, eventId: "stale" },
-        {
-          proof: original,
-          checkedAt: now,
-        },
-      );
-      expect(await stale.text()).toBe("ignored:replay_admission_expired");
-      expect(f.state().events.has("stale")).toBe(false);
-      expect(effects()).toEqual(["alias_one"]);
-      expect(
-        f.socketSend.mock.calls.filter(([msg]) =>
-          msg.includes('"proof-event"'),
-        ),
-      ).toHaveLength(1);
-    } finally {
-      f.close();
-    }
-  });
   it.each([
     {
       label: "exact",
@@ -720,68 +509,11 @@ describe("submit records in the LogDO engine", () => {
     },
   );
 
-  it("adds optional proof storage without rewriting a historical ordinary event during migration", () => {
-    const db = new D1Harness();
-    try {
-      const migrations = loadMigrations();
-      const last = migrations.at(-1);
-      expect(last?.file).toBe("0069_ordinary_event_replay_proof.sql");
-      for (const migration of migrations.slice(0, -1))
-        db.db.exec(migration.sql);
-      db.db.exec(
-        "INSERT INTO site_identities(site_pk,site_id) VALUES (1, 'pre-migration')",
-      );
-      db.db.exec(
-        "INSERT INTO event_names(id,site_pk,name) VALUES (775,1,'legacy_fixture')",
-      );
-      db.db.exec(
-        "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,properties_json,node_count,payload_bytes) VALUES (1,'held',775,1,1,'unknown','{}',1,2)",
-      );
-      db.db.exec(last!.sql);
-      expect(
-        db.db
-          .prepare(
-            "SELECT site_pk,event_id,event_name_id,properties_json,ordinary_replay_proof FROM events",
-          )
-          .all(),
-      ).toEqual([
-        {
-          site_pk: 1,
-          event_id: "held",
-          event_name_id: 775,
-          properties_json: "{}",
-          ordinary_replay_proof: null,
-        },
-      ]);
-      expect(db.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
-    } finally {
-      db.close();
-    }
-  });
-
   it.each(["visit", "standalone"] as const)(
     "projects opt-in %s ordinary input once through real /submit, WAL and D1, including changed and removed rules",
     async (kind) => {
       const f = fixture(true, true);
-      const query = (sql: string) =>
-        sql.includes("AS replay_input_proof") &&
-        sql.includes(
-          "WHERE e.site_pk=(SELECT site_pk FROM site_identities WHERE site_id=?)",
-        );
       try {
-        const prepare = f.d1.prepare.bind(f.d1);
-        let unavailable = false;
-        let proofReads = 0;
-        const statements = vi
-          .spyOn(f.d1, "prepare")
-          .mockImplementation((sql) => {
-            if (query(sql)) {
-              ++proofReads;
-              if (unavailable)
-                throw new Error("test db temporarily unavailable");
-            }
-            return prepare(sql);
-          });
         let rules: object | undefined;
         let blockedPaths: string[] = [];
         const logical = "ordinary-visit";
@@ -890,21 +622,19 @@ describe("submit records in the LogDO engine", () => {
         const fact = (id: string) =>
           f.d1.db
             .prepare(
-              "SELECT n.name,e.properties_json,length(e.ordinary_replay_proof) AS proofBytes FROM events e JOIN event_names n ON n.id=e.event_name_id WHERE e.site_pk=1 AND e.event_id=?",
+              "SELECT n.name,e.properties_json FROM events e JOIN event_names n ON n.id=e.event_name_id WHERE e.site_pk=1 AND e.event_id=?",
             )
             .get(id);
         const effects = (id: string) =>
           f.writeDataPoint.mock.calls.flatMap(([row]) =>
             row?.blobs?.[1] === id ? [row.blobs[0]] : [],
           );
-        // Existing unconfigured site retains the ordinary event and skips the D1 preflight.
+        // A site without rules stores the ordinary event as sent.
         await send([page(logical), event("legacy-off", "cta_before_opt_in")]);
-        expect(proofReads).toBe(0);
         await f.engine.forceFlush();
         expect(fact("legacy-off")).toEqual({
           name: "cta_before_opt_in",
           properties_json: '{"plan":"pro","text":"fixture-private-unlisted"}',
-          proofBytes: null,
         });
 
         setProjection("cta_public");
@@ -917,7 +647,6 @@ describe("submit records in the LogDO engine", () => {
           event("unmatched-blocked", "unmatched", "/private"),
           event("target-direct", "cta_public"),
         ]);
-        expect(proofReads).toBe(1);
         expect(forwarded).toHaveLength(2);
         const mapped = forwarded.find((body) => body.includes("mapped-once"))!;
         expect(mapped).toContain("public_paid");
@@ -926,34 +655,27 @@ describe("submit records in the LogDO engine", () => {
         expect(fact("mapped-once")).toEqual({
           name: "cta_public",
           properties_json: '{"tier":"public_paid"}',
-          proofBytes: 32,
         });
         expect(fact("unknown-name")).toEqual({
           name: "unmatched",
           properties_json: '{"plan":"pro","text":"fixture-private-unlisted"}',
-          proofBytes: 32,
         });
         for (const id of ["raw-blocked", "unmatched-blocked", "target-direct"])
           expect(fact(id)).toBeUndefined();
 
+        // A retry after the rules changed keeps the first stored fact.
+        const stored = fact("mapped-once");
         setProjection("cta_second");
         await send([accepted]);
-        expect(forwarded).toEqual([]);
         await send([event("mapped-once", "cta", "/form", "free")]);
-        expect(proofReads).toBe(3);
-        expect(forwarded).toEqual([]);
-        f.setTime(now + 31 * 60_000);
-        await f.engine.alarm();
-        f.engine.storageEngine.checkpoint();
         f.restart();
-        expect(f.state().events.has("mapped-once")).toBe(false);
         await send([accepted]);
-        expect(proofReads).toBe(4);
-        expect(forwarded).toEqual([]);
+        await f.engine.forceFlush();
+        expect(fact("mapped-once")).toEqual(stored);
+        expect(effects("mapped-once")).toEqual(["cta_public"]);
 
         blockedPaths = ["/form"];
-        await send([accepted, event("privacy-revoked", "unmatched")]);
-        expect(proofReads).toBe(4);
+        await send([event("privacy-revoked", "unmatched")]);
         expect(forwarded).toEqual([]);
         blockedPaths = [];
         const nextLogical = "fresh-ordinary-visit";
@@ -961,17 +683,14 @@ describe("submit records in the LogDO engine", () => {
           page(nextLogical),
           event("new-mapping", "cta", "/form", "free", Date.now(), nextLogical),
         ]);
-        expect(proofReads).toBe(5);
         await f.engine.forceFlush();
         expect(fact("new-mapping")).toEqual({
           name: "cta_second",
           properties_json: '{"tier":"public_free"}',
-          proofBytes: 32,
         });
 
-        rules = { rules: [] }; // off for new events, but preserve prior admission proof.
+        rules = { rules: [] };
         await send([
-          accepted,
           event(
             "after-disable",
             "cta",
@@ -981,13 +700,11 @@ describe("submit records in the LogDO engine", () => {
             nextLogical,
           ),
         ]);
-        expect(proofReads).toBe(6);
         expect(forwarded).toHaveLength(1);
         await f.engine.forceFlush();
         expect(fact("after-disable")).toEqual({
           name: "cta",
           properties_json: '{"plan":"free","text":"fixture-private-unlisted"}',
-          proofBytes: 32,
         });
         expect(effects("mapped-once")).toEqual(["cta_public"]);
         expect(
@@ -1016,62 +733,6 @@ describe("submit records in the LogDO engine", () => {
                 user_id: "approved-user",
               },
         );
-
-        setProjection("cta_second");
-        await send(
-          Array.from({ length: 20 }, (_, i) =>
-            event(
-              "budget-" + i,
-              "cta",
-              "/form",
-              "pro",
-              Date.now(),
-              nextLogical,
-            ),
-          ),
-        );
-        expect(proofReads).toBe(7);
-        const last = statements.mock.calls
-          .filter(([sql]) => query(sql))
-          .at(-1)?.[0];
-        expect(last?.match(/\?/g)).toHaveLength(21);
-        expect(forwarded).toHaveLength(20);
-
-        unavailable = true;
-        await send([
-          page("independent-after-failure"),
-          event("unavailable", "cta", "/form", "pro", Date.now(), nextLogical),
-        ]);
-        expect(proofReads).toBe(8);
-        expect(forwarded).toHaveLength(1);
-        expect(forwarded[0]).toContain("independent-after-failure");
-        expect(f.state().events.has("unavailable")).toBe(false);
-        unavailable = false;
-        const before = proofReads;
-        // An older, untransformed fact with no proof remains unchanged on
-        // opt-in. The same ID is not permission to re-project it.
-        await send([event("legacy-off", "cta_before_opt_in")]);
-        expect(forwarded).toEqual([]);
-        expect(fact("legacy-off")).toMatchObject({ proofBytes: null });
-
-        const otherIdentity =
-          kind === "visit"
-            ? { kind: "standalone" }
-            : { kind: "visit", visitId: logical };
-        await send([{ ...accepted, identity: otherIdentity }]);
-        expect(forwarded).toEqual([]);
-        await send([
-          {
-            ...accepted,
-            identity:
-              kind === "visit"
-                ? { kind, visitId: nextLogical }
-                : { ...accepted.identity, sessionId: "replacement-session" },
-          },
-        ]);
-        expect(forwarded).toEqual([]);
-        expect(proofReads).toBe(before + 3);
-        expect(effects("mapped-once")).toEqual(["cta_public"]);
       } finally {
         f.close();
       }
@@ -1310,8 +971,7 @@ describe("submit records in the LogDO engine", () => {
           f.d1.db
             .prepare(
               `SELECT e.event_id,n.name,e.occurred_at,e.received_at,e.source,
-                e.visit_id,e.session_id,e.visitor_id,e.user_id,e.properties_json,
-                length(e.ordinary_replay_proof) AS proof_bytes
+                e.visit_id,e.session_id,e.visitor_id,e.user_id,e.properties_json
               FROM events e JOIN event_names n ON n.id=e.event_name_id
               WHERE e.site_pk=1`,
             )
@@ -1333,7 +993,6 @@ describe("submit records in the LogDO engine", () => {
             properties_json: JSON.stringify(
               configured ? { tier: "paid" } : properties,
             ),
-            proof_bytes: configured ? 32 : null,
           },
         ]);
         expect(
@@ -1373,17 +1032,9 @@ describe("submit records in the LogDO engine", () => {
         setting = cold;
         await submit();
         expect.soft(analytics()).toEqual(expectedAE);
-        if (cold !== "absent") {
-          // Original event identity remains stable even when an unchanged
-          // replay falls outside the normal client timestamp window.
-          expect(f.state().events.has(eventId)).toBe(false);
-          await f.engine.forceFlush();
-        } else {
-          // With no settings field there is no ingress proof preflight.
-          await expect(f.engine.forceFlush()).rejects.toThrow(
-            "quarantined records",
-          );
-        }
+        await expect(f.engine.forceFlush()).rejects.toThrow(
+          "quarantined records",
+        );
         expect.soft(analytics()).toEqual(expectedAE);
         expect(readFact()).toEqual(originalFact);
         expect(
@@ -1400,37 +1051,33 @@ describe("submit records in the LogDO engine", () => {
             message.includes(eventId),
           ),
         ).toEqual([]);
-        if (cold === "absent") {
-          // The missing proof cannot establish equivalence after the original
-          // timestamp window. Quarantine is terminal for this WAL item only.
-          const isolated = [...f.state().quarantined];
-          expect(isolated).toEqual([
-            [expect.any(Number), "conflicting_event_id"],
-          ]);
-          const next = "later-standalone";
-          const nextTime = now + 31 * 60_000;
-          await submit(next, nextTime);
-          await expect(f.engine.forceFlush()).rejects.toThrow(
-            "quarantined records",
-          );
-          expect(
-            f.d1.db
-              .prepare("SELECT event_id FROM events WHERE event_id = ?")
-              .get(next),
-          ).toEqual({ event_id: next });
-          expect(
-            f.writeDataPoint.mock.calls.filter(
-              ([row]) => row.blobs?.[1] === next,
-            ),
-          ).toHaveLength(1);
-          const cursor = f.state().cursor;
-          await f.engine.alarm();
-          expect(f.state().cursor).toBe(cursor);
-          expect([...f.state().quarantined]).toEqual(isolated);
-          expect.soft(analytics()).toEqual(expectedAE);
-        } else {
-          expect(f.state().quarantined.size).toBe(0);
-        }
+        // A replay beyond hot retention and the client timestamp window cannot
+        // be matched. Quarantine is terminal for this WAL item only.
+        const isolated = [...f.state().quarantined];
+        expect(isolated).toEqual([
+          [expect.any(Number), "conflicting_event_id"],
+        ]);
+        const next = "later-standalone";
+        const nextTime = now + 31 * 60_000;
+        await submit(next, nextTime);
+        await expect(f.engine.forceFlush()).rejects.toThrow(
+          "quarantined records",
+        );
+        expect(
+          f.d1.db
+            .prepare("SELECT event_id FROM events WHERE event_id = ?")
+            .get(next),
+        ).toEqual({ event_id: next });
+        expect(
+          f.writeDataPoint.mock.calls.filter(
+            ([row]) => row.blobs?.[1] === next,
+          ),
+        ).toHaveLength(1);
+        const cursor = f.state().cursor;
+        await f.engine.alarm();
+        expect(f.state().cursor).toBe(cursor);
+        expect([...f.state().quarantined]).toEqual(isolated);
+        expect.soft(analytics()).toEqual(expectedAE);
       } finally {
         f.close();
       }
@@ -1812,30 +1459,27 @@ describe("submit records in the LogDO engine", () => {
           f.state().events.has(shared),
           other.storageEngine.state.events.has(shared),
         ]).toEqual([false, false]);
-        if (configured) {
-          for (const id of ["site", otherSite])
-            expect((await send(id, [record])).status).toBe(204);
-          expect(forward).toHaveBeenCalledTimes(4);
-        } else {
-          // Replay the earlier prepared facts to exercise the unconfigured
-          // path's D1 deduplication without client timestamp normalization.
-          const duplicate = standaloneBrowserEvent(shared);
-          for (const [id, engine] of [
-            ["site", f.engine],
-            [otherSite, other],
-          ] as const) {
-            const r = await engine.ingestEvents(
-              new Request("https://internal/events", {
-                method: "POST",
-                body: JSON.stringify({
-                  siteId: id,
-                  events: [duplicate, duplicate],
-                }),
+        // Replay the earlier prepared facts to exercise D1
+        // deduplication without client timestamp normalization.
+        const duplicate = {
+          ...standaloneBrowserEvent(shared),
+          ...(configured ? { name: "newsletter_public" } : {}),
+        };
+        for (const [id, engine] of [
+          ["site", f.engine],
+          [otherSite, other],
+        ] as const) {
+          const r = await engine.ingestEvents(
+            new Request("https://internal/events", {
+              method: "POST",
+              body: JSON.stringify({
+                siteId: id,
+                events: [duplicate, duplicate],
               }),
-            );
-            expect(r.status).toBe(202);
-            await engine.forceFlush();
-          }
+            }),
+          );
+          expect(r.status).toBe(202);
+          await engine.forceFlush();
         }
         expect(effects()).toEqual([otherSite, "site"]);
         expect(facts()).toEqual(expected);

@@ -9,13 +9,6 @@ import {
 } from "@/lib/edge/collector/collect";
 import { expandCustomEventData } from "@/lib/edge/ingest/custom-event-json";
 import { resolveTrustedClientTimestamp } from "@/lib/edge/ingest/normalize";
-import {
-  createOrdinaryReplayProver,
-  type OrdinaryReplayAdmission,
-  prepareOrdinaryReplayBatch,
-  type ReplayIdentity,
-} from "@/lib/edge/ingest/processing/replay-proof";
-import type { M3EventRecord } from "@/lib/edge/ingest/v2/writers/event-writer";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
 import { normalizeSiteSettingsKey } from "@/lib/edge/sites/settings-store";
 import type {
@@ -38,11 +31,7 @@ import {
 import { COMMERCE_PATH } from "@/lib/events/commerce-bridge";
 import { CUSTOM_DOM_PATH } from "@/lib/events/custom-dom";
 import { DATA_LAYER_PATH } from "@/lib/events/data-layer";
-import {
-  canonicalEventPayload,
-  type EventEnvelopeV1,
-  jsonNodeCount,
-} from "@/lib/events/protocol";
+import { type EventEnvelopeV1, jsonNodeCount } from "@/lib/events/protocol";
 import {
   isReservedEventName,
   OUTBOUND_EVENT_NAME,
@@ -490,12 +479,7 @@ export async function handleSubmitRequest(
     return prepared.forward ? prepared : undefined;
   }
 
-  async function deliver(
-    record: CollectRecordV1,
-    prepared: Ready,
-    admission?: OrdinaryReplayAdmission,
-    standaloneFact?: EventEnvelopeV1,
-  ) {
+  async function deliver(record: CollectRecordV1, prepared: Ready) {
     const standalone =
       record.kind === "event" && record.identity.kind === "standalone";
     const delivered = standalone
@@ -505,195 +489,61 @@ export async function handleSubmitRequest(
           body: JSON.stringify({
             siteId: prepared.siteId,
             events: [
-              standaloneFact ??
-                (await standaloneEnvelope(
-                  request,
-                  env,
-                  record,
-                  prepared.envelope.client,
-                  receivedAt,
-                  trace.id,
-                )),
+              await standaloneEnvelope(
+                request,
+                env,
+                record,
+                prepared.envelope.client,
+                receivedAt,
+                trace.id,
+              ),
             ],
-            ...(admission ? { ordinaryReplay: admission } : {}),
           }),
         })
       : await stub().fetch("https://ingest.internal/ingest", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            ...prepared.envelope,
-            ...(admission ? { ordinaryReplay: admission } : {}),
-          }),
+          body: JSON.stringify(prepared.envelope),
         });
     if (!delivered.ok) logger?.warn("submit.downstream_unavailable");
   }
 
-  // Older sites and independent record kinds preserve their original
-  // order, admission and D1-free ingress path.
-  if (role === undefined) {
-    for (const { record } of ordered) {
-      try {
-        const prepared = await prepare(record);
-        if (prepared) await deliver(record, prepared);
-      } catch {
-        logger?.warn("submit.private_processing_failed");
-      }
-    }
-    return collectNoContent(origin);
+  /** Apply the site's rename/field rules in place; false drops the event. */
+  function project(record: CollectRecordV1, prepared: Ready): boolean {
+    if (role === undefined || !eligible(record)) return true;
+    const client = prepared.envelope.client;
+    const data = client.eventData;
+    // An invalid configured rule never falls back to the unprojected input.
+    if (
+      !role ||
+      !client.eventName ||
+      isReservedEventName(client.eventName) ||
+      !data ||
+      typeof data !== "object" ||
+      Array.isArray(data)
+    )
+      return false;
+    const projection = role.project(
+      client.eventName,
+      data as CollectProperties,
+    );
+    if (
+      !projection ||
+      isReservedEventName(projection.name) ||
+      !expandCustomEventData(projection.properties).ok
+    )
+      return false;
+    client.eventName = projection.name;
+    client.eventData = projection.properties;
+    prepared.envelope.request.body = JSON.stringify(client);
+    return true;
   }
 
-  type Routed = {
-    record: CollectRecordV1;
-    prepared: Ready;
-    needsAdmission?: boolean;
-    admission?: OrdinaryReplayAdmission;
-    standaloneFact?: EventEnvelopeV1;
-  };
-  const ready: Routed[] = [];
-  let prove: ReturnType<typeof createOrdinaryReplayProver> | undefined;
-  const assignments: {
-    routed: Routed;
-    prepared: M3EventRecord;
-    proof: string;
-  }[] = [];
   for (const { record } of ordered) {
     try {
       const prepared = await prepare(record);
-      if (!prepared) continue;
-      if (!eligible(record)) {
-        ready.push({ record, prepared });
-        continue;
-      }
-      if (!role) continue; // invalid configured rule cannot re-emit accepted input
-      const client = prepared.envelope.client;
-      const original = client.eventData;
-      if (
-        !client.eventName ||
-        isReservedEventName(client.eventName) ||
-        !original ||
-        typeof original !== "object" ||
-        Array.isArray(original)
-      )
-        continue;
-      const approved = original as CollectProperties;
-      let standalone: EventEnvelopeV1 | undefined;
-      let identity: ReplayIdentity;
-      if (record.identity.kind === "visit") {
-        identity = record.identity;
-      } else {
-        standalone = await standaloneEnvelope(
-          request,
-          env,
-          record,
-          client,
-          receivedAt,
-          trace.id,
-        );
-        identity = {
-          kind: "standalone",
-          sessionId: standalone.sessionId,
-          visitorId: standalone.visitorId,
-          userId: standalone.userId,
-        };
-      }
-      const projection = role.project(client.eventName, approved);
-      if (
-        !projection ||
-        isReservedEventName(projection.name) ||
-        !expandCustomEventData(projection.properties).ok
-      )
-        continue;
-
-      const marker = await (
-        await (prove ??= createOrdinaryReplayProver(env, siteId))
-      )({
-        recordId: record.recordId,
-        identity,
-        occurredAt: record.occurredAt,
-        name: client.eventName,
-        properties: approved,
-      });
-      const payload = canonicalEventPayload(
-        JSON.stringify(projection.properties),
-      );
-      const fact: M3EventRecord = {
-        eventId: record.recordId,
-        eventName: projection.name,
-        systemId: null,
-        eventDataJson: payload.json,
-        nodeCount: payload.nodeCount,
-        payloadBytes: payload.payloadBytes,
-        occurredAt:
-          standalone?.occurredAt ??
-          resolveTrustedClientTimestamp(
-            record.occurredAt,
-            prepared.envelope.request.receivedAt,
-          ),
-        receivedAt:
-          standalone?.receivedAt ?? prepared.envelope.request.receivedAt,
-        sequence: null,
-        source: "browser",
-        visitId: identity.kind === "visit" ? identity.visitId : null,
-        sessionId: standalone?.sessionId ?? null,
-        visitorId: standalone?.visitorId ?? null,
-        userId: standalone?.userId ?? null,
-      };
-      if (!standalone) {
-        Object.assign(client, {
-          eventName: projection.name,
-          eventData: projection.properties,
-        });
-        prepared.envelope.request.body = JSON.stringify(client);
-      }
-      const routed: Routed = {
-        record,
-        prepared,
-        needsAdmission: true,
-        ...(standalone
-          ? {
-              standaloneFact: {
-                ...standalone,
-                name: fact.eventName,
-                properties: fact.eventDataJson,
-                nodeCount: fact.nodeCount,
-                payloadBytes: fact.payloadBytes,
-              },
-            }
-          : {}),
-      };
-      ready.push(routed);
-      assignments.push({ routed, prepared: fact, proof: marker });
-    } catch {
-      logger?.warn("submit.private_processing_failed");
-    }
-  }
-  try {
-    const decisions = await prepareOrdinaryReplayBatch(
-      env,
-      siteId,
-      assignments,
-    );
-    for (const [index, decision] of decisions.entries()) {
-      const target = assignments[index]!.routed;
-      if (decision.kind === "append") target.admission = decision.admission;
-      else if (decision.kind !== "replay")
-        logger?.warn("submit.ordinary_replay_" + decision.kind);
-    }
-  } catch {
-    // Without a trusted lookup, don't admit candidate mapped facts. The
-    // lifecycle, other namespaces and legacy routes are not affected.
-    logger?.warn("submit.ordinary_replay_lookup_failed");
-  }
-  for (const item of ready) {
-    if (item.needsAdmission && !item.admission) continue;
-    try {
-      await deliver(
-        item.record,
-        item.prepared,
-        item.admission,
-        item.standaloneFact,
-      );
+      if (prepared && project(record, prepared))
+        await deliver(record, prepared);
     } catch {
       logger?.warn("submit.private_processing_failed");
     }

@@ -54,7 +54,6 @@ export interface EventState {
   receivedAt: number;
   seq: number;
   waitingForVisit: boolean;
-  ordinaryReplayProof?: string;
   /** V1 snapshot ordering gives this custom event the special-event rank. */
   presenceLeave?: boolean;
   importedClean?: true;

@@ -2,11 +2,6 @@ import type { DatabaseRuntime } from "@/lib/db";
 import { ACTIVE_NOW_WINDOW_MS } from "@/lib/edge/ingest/constants";
 import { jsonResponse } from "@/lib/edge/ingest/normalize";
 import {
-  isOrdinaryReplayProof,
-  ORDINARY_REPLAY_NEGATIVE_MAX_AGE_MS,
-  type OrdinaryReplayAdmission,
-} from "@/lib/edge/ingest/processing/replay-proof";
-import {
   pushInitialRealtimeSnapshotFromSource,
   snapshotQueryParams,
 } from "@/lib/edge/ingest/realtime";
@@ -26,7 +21,7 @@ import {
   isEventEnvelopeV1,
   SERVER_EVENT_LIMITS,
 } from "@/lib/events/protocol";
-import { isReservedEventName, resolveEventName } from "@/lib/events/registry";
+import { resolveEventName } from "@/lib/events/registry";
 import type { RealtimeSnapshotProtocol } from "@/lib/realtime/snapshot-codec";
 
 import { handleLogDoDiagnostic, readLogDoDiagnostic } from "./diagnostic";
@@ -66,7 +61,6 @@ function browserEvent(
     eventName: string;
     eventDataJson: string;
     traceId?: string;
-    ordinaryReplayProof?: string;
     occurredAt: number;
     receivedAt: number;
   },
@@ -96,9 +90,6 @@ function browserEvent(
       siteId: event.siteId,
       eventId: event.eventId,
       eventName: resolution.definition?.name ?? event.eventName,
-      ...(event.ordinaryReplayProof
-        ? { ordinaryReplayProof: event.ordinaryReplayProof }
-        : {}),
       eventDataJson: payload.json,
       nodeCount: payload.nodeCount,
       payloadBytes: payload.payloadBytes,
@@ -114,29 +105,6 @@ function browserEvent(
       userId: null,
     },
   };
-}
-
-function isReplayAdmission(value: unknown): value is OrdinaryReplayAdmission {
-  if (!value || typeof value !== "object") return false;
-  const { checkedAt, proof } = value as Partial<OrdinaryReplayAdmission>;
-  return (
-    isOrdinaryReplayProof(proof) &&
-    typeof checkedAt === "number" &&
-    Number.isSafeInteger(checkedAt) &&
-    checkedAt > 0
-  );
-}
-
-function isFreshReplayAdmission(
-  admission: OrdinaryReplayAdmission,
-  receivedAt: number,
-  now: number,
-): boolean {
-  const fresh = (at: number) =>
-    Number.isSafeInteger(at) &&
-    now >= at &&
-    now - at <= ORDINARY_REPLAY_NEGATIVE_MAX_AGE_MS;
-  return fresh(admission.checkedAt) && fresh(receivedAt);
 }
 
 export class LogDoEngine {
@@ -221,7 +189,7 @@ export class LogDoEngine {
 
   private async ingestEventsRequest(request: Request): Promise<Response> {
     const logger = currentInvocationLogger();
-    let body: { siteId?: unknown; events?: unknown; ordinaryReplay?: unknown };
+    let body: { siteId?: unknown; events?: unknown };
     try {
       body = await request.json();
     } catch {
@@ -236,59 +204,28 @@ export class LogDoEngine {
     )
       return new Response("Bad Request", { status: 400 });
     const envelopes = body.events;
-    const admission = body.ordinaryReplay;
-    // The internal /submit adapter sends exactly one already prepared
-    // standalone fact per admission. The trusted server batch is unchanged.
-    if (
-      admission !== undefined &&
-      (!isReplayAdmission(admission) ||
-        envelopes.length !== 1 ||
-        envelopes[0]?.source !== "browser" ||
-        envelopes[0].systemId !== null ||
-        envelopes[0].visitId !== null)
-    )
-      return new Response("Bad Request", { status: 400 });
     const operation = this.ingress.then(() => {
       const engine = this.storageEngine;
       const completions: Promise<unknown>[] = [];
       let duplicate = false;
       const results = envelopes.flatMap((envelope) => {
-        const prior = engine.state.events.get(envelope.eventId);
-        if (prior) {
+        if (engine.state.events.has(envelope.eventId)) {
           duplicate = true;
-          if (admission && prior.ordinaryReplayProof !== admission.proof) {
-            logger?.warn(
-              prior.ordinaryReplayProof
-                ? "do.ingest.ordinary_replay_conflict"
-                : "do.ingest.ordinary_replay_unverifiable",
-            );
-            return [];
-          }
           return [{ eventId: envelope.eventId, durable: "wal" as const }];
-        }
-        const receivedNow = this.host.now();
-        if (
-          admission &&
-          !isFreshReplayAdmission(admission, envelope.receivedAt, receivedNow)
-        ) {
-          logger?.warn("do.ingest.ordinary_replay_admission_expired");
-          return [];
         }
         // The synchronous prefix of maintenance.ingest appends before yielding.
         completions.push(
           this.maintenance.ingest({
             k: "ev",
-            t: receivedNow,
+            t: this.host.now(),
             r: {
               v: 4,
               ...(envelope.traceId ? { traceId: envelope.traceId } : {}),
-              ...(admission ? { ordinaryReplayProof: admission.proof } : {}),
               // Only /submit sends ordinary browser Standalone envelopes here.
               // Optional approved identities do not make a Visit or prove a new insert.
-              ...(admission ||
-              (envelope.source === "browser" &&
-                envelope.systemId === null &&
-                envelope.visitId === null)
+              ...(envelope.source === "browser" &&
+              envelope.systemId === null &&
+              envelope.visitId === null
                 ? { deferStandaloneAnalytics: true as const }
                 : {}),
               siteId: this.host.siteId,
@@ -346,17 +283,6 @@ export class LogDoEngine {
     logger?.info("do.ingest.received");
     const siteId = clampString(coerceString(envelope.client?.siteId), 120);
     if (siteId && siteId !== this.host.siteId) return badRequest();
-    const proof = envelope.ordinaryReplay;
-    if (
-      proof &&
-      (envelope.trace?.source !== "submit" ||
-        envelope.client.kind !== "custom_event" ||
-        !envelope.client.visitId ||
-        !envelope.client.eventName ||
-        isReservedEventName(envelope.client.eventName) ||
-        !isReplayAdmission(proof))
-    )
-      return badRequest();
 
     // Normalization performs asynchronous identity derivation. Serialize
     // normalization and the synchronous append boundary, not network
@@ -426,7 +352,6 @@ export class LogDoEngine {
               visitId: record.visitId,
               eventId: record.eventId,
               eventName: record.eventName,
-              ordinaryReplayProof: proof?.proof,
               eventDataJson: record.eventDataJson,
               traceId: record.traceId,
               occurredAt: record.eventAt,
@@ -439,7 +364,6 @@ export class LogDoEngine {
         // means the event has no realtime context.
         input = browserEvent(t, {
           ...waiting,
-          ordinaryReplayProof: proof?.proof,
           traceId: envelope.trace?.id,
         });
       }
@@ -471,42 +395,6 @@ export class LogDoEngine {
               ? this.reconcile().then(response)
               : Promise.resolve(response()),
         };
-      }
-      if (proof && input.k === "ev") {
-        const prior = engine.state.events.get(input.r.eventId);
-        if (prior && prior.ordinaryReplayProof !== proof.proof) {
-          logger?.warn(
-            prior.ordinaryReplayProof
-              ? "do.ingest.ordinary_replay_conflict"
-              : "do.ingest.ordinary_replay_unverifiable",
-          );
-          return {
-            completion: this.reconcile().then(
-              () =>
-                new Response(
-                  prior.ordinaryReplayProof
-                    ? "ignored:replay_conflict"
-                    : "ignored:replay_unverifiable",
-                  { status: 202 },
-                ),
-            ),
-          };
-        }
-        // A stale negative from the Worker must never create new effects.
-        // Existing matching hot facts are already suppressed regardless.
-        if (
-          !prior &&
-          !isFreshReplayAdmission(
-            proof,
-            envelope.request.receivedAt,
-            this.host.now(),
-          )
-        )
-          return {
-            completion: Promise.resolve(
-              new Response("ignored:replay_admission_expired", { status: 202 }),
-            ),
-          };
       }
       // These two duplicate classes have no business/state/effect changes.
       // Check before cold promotion or index mutation. Preserve the V1

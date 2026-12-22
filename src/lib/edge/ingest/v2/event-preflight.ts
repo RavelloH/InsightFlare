@@ -44,7 +44,6 @@ export interface ExistingEventFact {
   visitor_id: string | null;
   user_id: string | null;
   properties_json: string;
-  replay_input_proof?: string | null;
 }
 
 const CHUNK = 90;
@@ -80,9 +79,6 @@ export function sameTransportFact(
 ): boolean {
   const system = record.systemId !== null;
   return (
-    (!row.replay_input_proof ||
-      !record.ordinaryReplayProof ||
-      row.replay_input_proof === record.ordinaryReplayProof) &&
     row.name === record.eventName &&
     row.event_name_id < 0 === system &&
     row.occurred_at === record.occurredAt &&
@@ -115,14 +111,12 @@ export async function preflightEvents(
   const result: PreflightResult = { duplicates: [], conflicts: [] };
   if (!events.length) return result;
   const existing = new Map<string, ExistingEventFact>();
-  const withProof = events.some(({ record }) => record.ordinaryReplayProof);
   for (const chunk of chunks([
     ...new Set(events.map((e) => e.record.eventId)),
   ])) {
     const rows = await db.all<ExistingEventFact>({
       sql: `SELECT e.event_id, e.event_name_id, n.name, e.occurred_at, e.sequence, e.source,
           e.visit_id, e.session_id, e.visitor_id, e.user_id, e.properties_json
-          ${withProof ? ", NULLIF(lower(hex(e.ordinary_replay_proof)),'') AS replay_input_proof" : ""}
         FROM events e JOIN event_names n ON n.id = e.event_name_id
         WHERE e.site_pk = ? AND e.event_id IN (${chunk.map(() => "?").join(",")})`,
       bindings: [sitePk, ...chunk],

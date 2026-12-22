@@ -58,8 +58,6 @@ export interface EventRecordV4 {
   siteId: string;
   eventId: string;
   eventName: string;
-  /** Opaque approved-input proof, never a raw property snapshot. */
-  ordinaryReplayProof?: string;
   /** Canonical properties JSON object text. */
   eventDataJson: string;
   nodeCount: number;

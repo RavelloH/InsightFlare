@@ -15,8 +15,37 @@ JOIN pragma_foreign_key_list(t.name) AS fk
 WHERE t.type = 'table' AND fk.[table] = 'events' COLLATE NOCASE;
 DROP TABLE p9_event_rebuild_guard;
 
+-- Every tracker observation this release registers; ids are permanent.
 INSERT INTO event_names (id, site_pk, name, created_at)
-VALUES (-100, NULL, '#outbound_click', 0);
+VALUES
+  (-100, NULL, '#outbound_click', 0),
+  (-102, NULL, '#404', 0),
+  (-103, NULL, '#file_download', 0),
+  (-104, NULL, '#element_click', 0),
+  (-105, NULL, '#element_impression', 0),
+  (-106, NULL, '#form_start', 0),
+  (-107, NULL, '#form_submit', 0),
+  (-108, NULL, '#copy', 0),
+  (-109, NULL, '#webmcp_call', 0),
+  (-110, NULL, '#media_start', 0),
+  (-111, NULL, '#media_pause', 0),
+  (-112, NULL, '#media_progress', 0),
+  (-113, NULL, '#media_end', 0),
+  (-114, NULL, '#media_error', 0),
+  (-115, NULL, '#site_search', 0),
+  (-116, NULL, '#pwa_install_prompt', 0),
+  (-117, NULL, '#pwa_install', 0),
+  (-118, NULL, '#pwa_launch', 0),
+  (-121, NULL, '#internal_click', 0),
+  (-122, NULL, '#contact_click', 0),
+  (-123, NULL, '#share', 0),
+  (-124, NULL, '#form_field', 0),
+  (-125, NULL, '#print', 0),
+  (-126, NULL, '#network_change', 0),
+  (-127, NULL, '#file_select', 0),
+  (-128, NULL, '#anchor_navigation', 0),
+  (-129, NULL, '#ui_interaction', 0),
+  (-130, NULL, '#engagement', 0);
 CREATE TABLE events_p9 (
   event_pk INTEGER PRIMARY KEY,
   site_pk INTEGER NOT NULL REFERENCES site_identities(site_pk) CHECK (site_pk > 0),
