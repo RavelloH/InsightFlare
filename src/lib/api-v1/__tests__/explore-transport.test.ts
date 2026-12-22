@@ -759,128 +759,365 @@ describe("Unified Explore HTTP and MCP to real D1-compatible SQLite", () => {
 });
 
 describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
+  const commonCapability = {
+    source: "visit",
+    grain: "visit",
+    shape: "scalar",
+    provenance: "raw",
+    precision: "exact",
+    filters: false,
+    comparison: false,
+  } as const;
+  const observedSessionDepth = {
+    ...commonCapability,
+    id: "session.observed_views_histogram",
+    shape: "histogram",
+    grain: "session",
+    metric: "observedViews",
+    label: "Observed views per session",
+    semanticType: "observed-view-distribution-by-site-local-session",
+    additiveAcrossTime: false,
+    evidence: "report-only",
+    outsideReport: "unknown",
+    pageObservations: {
+      field: "page.path",
+      operator: "eq",
+      normalization: "trim",
+      comparison: "case-sensitive",
+      stage: "before-entity-grouping",
+      candidateBudget: "all-report-pages",
+    },
+    bands: {
+      one: { min: 1, max: 1 },
+      two: { min: 2, max: 2 },
+      threeToFive: { min: 3, max: 5 },
+      sixPlus: { min: 6, max: null },
+    },
+  } as const;
+  const observedVisitorSessions = {
+    ...observedSessionDepth,
+    id: "visitor.observed_sessions_histogram",
+    grain: "visitor",
+    metric: "observedDistinctSessions",
+    label: "Observed distinct session keys per visitor",
+    semanticType:
+      "observed-session-membership-distribution-by-site-local-visitor",
+    additiveAcrossVisitors: false,
+    bands: {
+      zero: { min: 0, max: 0 },
+      one: { min: 1, max: 1 },
+      two: { min: 2, max: 2 },
+      threePlus: { min: 3, max: null },
+    },
+  } as const;
+  const set50 = Array.from({ length: 50 }, (_, i) => "s" + (i + 1));
+
+  async function seedSubjectTransport(
+    db: DatabaseSync,
+    from: number,
+    to: number,
+  ) {
+    db.exec(readFileSync("docs/schema.sql", "utf8"));
+    db.exec(`INSERT INTO users(id,email,username,system_role) VALUES ('owner','owner@example.test','owner','user');
+      INSERT INTO teams(id,name,slug,owner_user_id) VALUES
+      ('tenant','Tenant','tenant','owner'),('foreign','Foreign','foreign','owner'),('empty','Empty','empty','owner');
+      INSERT INTO sites(id,team_id,name,domain) VALUES ('foreign-site','foreign','Foreign','foreign.example.test');
+      INSERT INTO site_identities(site_pk,site_id) VALUES (2000,'foreign-site');
+      WITH RECURSIVE sites_to_add(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM sites_to_add WHERE n<99)
+      INSERT INTO sites(id,team_id,name,domain) SELECT 's'||n,'tenant','Same name','n'||n||'.example.test' FROM sites_to_add;
+      WITH RECURSIVE ids_to_add(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM ids_to_add WHERE n<99)
+      INSERT INTO site_identities(site_pk,site_id) SELECT n,'s'||n FROM ids_to_add;`);
+    const seed = db.prepare(`INSERT INTO visits(
+      site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname
+    ) VALUES (?,?,?,?,?,'/',?,?,'complete','fixture.example.test')`);
+    // Independent expected sums: one in-window visit per site. Local
+    // session/visitor IDs repeat, while Visit IDs must be unique.
+    for (let i = 1; i <= 99; i++)
+      seed.run(i, "s" + i, "fixture-visit-" + i, "s", "u", from, from);
+    seed.run(2000, "foreign-site", "same-local", "s", "u", from + 1, from + 1);
+    seed.run(1, "s1", "before", "s", "u", from - 1, from - 1);
+    seed.run(1, "s1", "exclusive", "s", "u", to, to);
+    seed.run(2, "s2", "a-second-b", "s", "u", to - 1, to - 1);
+
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const env = {
+      DB: createSqliteD1Database(db, trace),
+      MAIN_SECRET: "test-local-bounded-explore",
+    } as Env;
+    const insertKey = db.prepare(`INSERT INTO api_keys(
+      id,team_id,name,key_prefix,key_hash,scopes_json,site_ids_json
+    ) VALUES(?,?,'Fixture',?,?,?,?)`);
+    const keyFor = async (
+      id: string,
+      team: string,
+      sites: string[],
+      scopes = ["analytics:read"],
+    ) => {
+      const key = generateApiKeySecret();
+      insertKey.run(
+        id,
+        team,
+        key.prefix,
+        await hashApiKeySecret(env, key.apiKey),
+        JSON.stringify(scopes),
+        JSON.stringify(sites),
+      );
+      return key.apiKey;
+    };
+    const restricted = await keyFor("restricted", "tenant", ["s1", "s2"]);
+    const whole = await keyFor("whole", "tenant", []);
+    const other = await keyFor("other", "foreign", []);
+    const empty = await keyFor("empty", "empty", []);
+    const noScope = await keyFor("no-scope", "tenant", [], ["site:read"]);
+    const app = new Hono<AppEnv>();
+    app.route("/api/v1", v1Routes);
+    const ctx = {
+      waitUntil: () => {},
+      passThroughOnException: () => {},
+      props: {},
+    } as unknown as ExecutionContext;
+    const endpoint = "https://app.test/api/v1/team/analytics/explore";
+    const inputRange = {
+      kind: "absolute",
+      from: new Date(from).toISOString(),
+      to: new Date(to).toISOString(),
+      timeZone: "UTC",
+    };
+    const call = (
+      body: object,
+      token: string | null = restricted,
+      url = endpoint,
+      method = "POST",
+    ) =>
+      app.fetch(
+        new Request(url, {
+          method,
+          headers: {
+            "content-type": "application/json",
+            ...(token ? { authorization: "Bearer " + token } : {}),
+          },
+          ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
+        }),
+        env,
+        ctx,
+      );
+    const read = async (body: object, token?: string) => {
+      const response = await call(body, token);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      return ScopedExploreResponseSchema.parse(await response.json()).data;
+    };
+    const factStatements = () =>
+      trace.preparedSql.filter((sql) =>
+        /\b(?:FROM|JOIN)\s+"?(?:visits|events|(?:visit|event)_hourly_rollups)\b/i.test(
+          sql,
+        ),
+      ).length;
+    const query = { capability: "visit.views", timeRange: inputRange };
+    const site = { type: "site", siteId: "s1" } as const;
+    const sites = { type: "sites", siteIds: ["s2", "s1"] } as const;
+    const team = { type: "team" } as const;
+    const denied = async (
+      body: object,
+      key: string,
+      code: number,
+      reason: string,
+    ) => {
+      const response = await call(body, key);
+      expect(response.status).toBe(code);
+      const value = await response.json();
+      expect(value).toMatchObject({ error: { code: reason } });
+      expect(JSON.stringify(value)).not.toContain("foreign-site");
+      return value;
+    };
+    return {
+      seed,
+      trace,
+      env,
+      keyFor,
+      restricted,
+      whole,
+      other,
+      empty,
+      noScope,
+      app,
+      ctx,
+      endpoint,
+      call,
+      inputRange,
+      read,
+      factStatements,
+      query,
+      site,
+      sites,
+      team,
+      denied,
+    };
+  }
+
+  function subjectMcpTransport(db: DatabaseSync, env: Env, whole: string) {
+    // Existing MCP protocol transport: actual bearer credentials, resolver,
+    // SQLite and provider. No mocked OAuth or widened tenant principal.
+    const issuer = "https://app.test";
+    const store = new UserOAuthStore(
+      createDatabaseRuntime(env.DB),
+      "scoped-explore-fixture",
+    );
+    db.prepare(
+      "INSERT INTO configs(config_key,value_json) VALUES ('instance',?)",
+    ).run(
+      JSON.stringify({
+        publicOrigin: issuer,
+        epoch: "scoped-explore-fixture",
+      }),
+    );
+    db.exec(`INSERT OR IGNORE INTO team_members(team_id,user_id,role) VALUES
+        ('tenant','owner','owner'),('foreign','owner','owner'),('empty','owner','owner');
+      INSERT INTO oauth_clients(id,name,redirects,registration,expires_at)
+        VALUES('scoped-client','Fixture','["https://client.example.test/cb"]','manual',unixepoch()+3600);`);
+    const grant = db.prepare(`INSERT INTO oauth_grants(
+      id,client_id,user_id,resource,redirect_uri,scope,access_mode,expires_at,authorization_model
+    ) VALUES(?,'scoped-client','owner',?,'https://client.example.test/cb','analytics:read',?,unixepoch()+3600,'dynamic')`);
+    const grantSite = db.prepare(
+      "INSERT INTO oauth_grant_sites(grant_id,site_id,team_id) VALUES (?,?,?)",
+    );
+    const tokenFor = (
+      id: string,
+      allowed: readonly (readonly [string, string])[],
+      authorizedTeam?: string,
+    ) => {
+      grant.run(id, issuer + "/mcp", authorizedTeam ? "teams" : "sites");
+      if (authorizedTeam)
+        db.prepare(
+          "INSERT INTO oauth_grant_teams(grant_id,team_id) VALUES (?,?)",
+        ).run(id, authorizedTeam);
+      for (const [site, tenant] of allowed) grantSite.run(id, site, tenant);
+      const bearer = opaque();
+      db.prepare(
+        `INSERT INTO oauth_credentials(hash,grant_id,version,kind,issued_scope,permission_ceiling,expires_at,purge_at)
+        VALUES (?, ?, 1, 'access', ?, 'analytics:read', unixepoch()+900, unixepoch()+900)`,
+      ).run(digest(bearer), id, connectionScope);
+      return bearer;
+    };
+    const protocol = async (name: string, args: unknown, secret = whole) => {
+      const response = await executeMcpProtocol(
+        new Request(issuer + "/mcp", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            authorization: "Bearer " + secret,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 3,
+            method: "tools/call",
+            params: { name, arguments: args },
+          }),
+        }),
+        env,
+        store,
+        issuer,
+        () => {},
+      );
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      const record = text.startsWith("{")
+        ? text
+        : text
+            .split("\n")
+            .find((line) => line.startsWith("data: "))
+            ?.slice(6);
+      expect(record).toBeTruthy();
+      return JSON.parse(record!) as {
+        error?: { code: number };
+        result?: {
+          isError?: boolean;
+          content?: readonly { text?: string }[];
+          structuredContent?: unknown;
+        };
+      };
+    };
+    const payload = async (name: string, args: object, secret?: string) => {
+      const reply = await protocol(name, args, secret);
+      expect(reply.error).toBeUndefined();
+      expect(reply.result?.isError, reply.result?.content?.[0]?.text).not.toBe(
+        true,
+      );
+      expect(reply.result?.structuredContent).toBeDefined();
+      return reply.result!.structuredContent;
+    };
+    const mcpRead = async (request: object, secret: string, teamId?: string) =>
+      ScopedExploreResponseSchema.shape.data.parse(
+        (
+          (await payload(
+            "query_scoped_explore",
+            {
+              request,
+              ...(teamId === undefined ? {} : { teamId }),
+            },
+            secret,
+          )) as { data: unknown }
+        ).data,
+      );
+    const mcpError = async (
+      name: string,
+      args: object,
+      secret: string,
+      code?: string,
+    ) => {
+      const reply = await protocol(name, args, secret);
+      if (code) {
+        expect(reply.result?.isError).toBe(true);
+        expect(
+          JSON.parse(reply.result?.content?.[0]?.text ?? "{}"),
+        ).toMatchObject({ code });
+      } else {
+        expect(Boolean(reply.error || reply.result?.isError)).toBe(true);
+      }
+      expect(JSON.stringify(reply)).not.toContain("foreign-site");
+      expect(reply.result?.structuredContent).toBeUndefined();
+      return reply;
+    };
+    return { issuer, store, tokenFor, protocol, payload, mcpRead, mcpError };
+  }
+
+  function seedDensePageBudget(db: DatabaseSync, from: number) {
+    db.prepare(
+      `WITH RECURSIVE bulk(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM bulk WHERE n<20000)
+      INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname)
+      SELECT 2,'s2','extra-'||n,'s','u','/',?1,?1,'complete','fixture.example.test' FROM bulk`,
+    ).run(from);
+  }
+
   it("shares exact raw capability and static admission across discover, validate, explain and execute", async () => {
     const db = new DatabaseSync(":memory:");
     const from = Date.parse("2026-12-13T12:00:00Z");
     const to = from + 60_000;
     try {
-      db.exec(readFileSync("docs/schema.sql", "utf8"));
-      db.exec(`INSERT INTO users(id,email,username,system_role) VALUES ('owner','owner@example.test','owner','user');
-        INSERT INTO teams(id,name,slug,owner_user_id) VALUES
-        ('tenant','Tenant','tenant','owner'),('foreign','Foreign','foreign','owner'),('empty','Empty','empty','owner');
-        INSERT INTO sites(id,team_id,name,domain) VALUES ('foreign-site','foreign','Foreign','foreign.example.test');
-        INSERT INTO site_identities(site_pk,site_id) VALUES (2000,'foreign-site');
-        WITH RECURSIVE sites_to_add(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM sites_to_add WHERE n<99)
-        INSERT INTO sites(id,team_id,name,domain) SELECT 's'||n,'tenant','Same name','n'||n||'.example.test' FROM sites_to_add;
-        WITH RECURSIVE ids_to_add(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM ids_to_add WHERE n<99)
-        INSERT INTO site_identities(site_pk,site_id) SELECT n,'s'||n FROM ids_to_add;`);
-      const seed = db.prepare(`INSERT INTO visits(
-        site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname
-      ) VALUES (?,?,?,?,?,'/',?,?,'complete','fixture.example.test')`);
-      // Independent expected sums: one in-window visit per site. Local
-      // session/visitor IDs repeat, while Visit IDs must be unique.
-      for (let i = 1; i <= 99; i++)
-        seed.run(i, "s" + i, "fixture-visit-" + i, "s", "u", from, from);
-      seed.run(
-        2000,
-        "foreign-site",
-        "same-local",
-        "s",
-        "u",
-        from + 1,
-        from + 1,
-      );
-      seed.run(1, "s1", "before", "s", "u", from - 1, from - 1);
-      seed.run(1, "s1", "exclusive", "s", "u", to, to);
-      seed.run(2, "s2", "a-second-b", "s", "u", to - 1, to - 1);
-
-      const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
-      const env = {
-        DB: createSqliteD1Database(db, trace),
-        MAIN_SECRET: "test-local-bounded-explore",
-      } as Env;
-      const insertKey = db.prepare(`INSERT INTO api_keys(
-        id,team_id,name,key_prefix,key_hash,scopes_json,site_ids_json
-      ) VALUES(?,?,'Fixture',?,?,?,?)`);
-      const keyFor = async (
-        id: string,
-        team: string,
-        sites: string[],
-        scopes = ["analytics:read"],
-      ) => {
-        const key = generateApiKeySecret();
-        insertKey.run(
-          id,
-          team,
-          key.prefix,
-          await hashApiKeySecret(env, key.apiKey),
-          JSON.stringify(scopes),
-          JSON.stringify(sites),
-        );
-        return key.apiKey;
-      };
-      const restricted = await keyFor("restricted", "tenant", ["s1", "s2"]);
-      const whole = await keyFor("whole", "tenant", []);
-      const other = await keyFor("other", "foreign", []);
-      const empty = await keyFor("empty", "empty", []);
-      const noScope = await keyFor("no-scope", "tenant", [], ["site:read"]);
-      const app = new Hono<AppEnv>();
-      app.route("/api/v1", v1Routes);
-      const ctx = {
-        waitUntil: () => {},
-        passThroughOnException: () => {},
-        props: {},
-      } as unknown as ExecutionContext;
-      const endpoint = "https://app.test/api/v1/team/analytics/explore";
-      const inputRange = {
-        kind: "absolute",
-        from: new Date(from).toISOString(),
-        to: new Date(to).toISOString(),
-        timeZone: "UTC",
-      };
-      const call = (
-        body: object,
-        token: string | null = restricted,
-        url = endpoint,
-        method = "POST",
-      ) =>
-        app.fetch(
-          new Request(url, {
-            method,
-            headers: {
-              "content-type": "application/json",
-              ...(token ? { authorization: "Bearer " + token } : {}),
-            },
-            ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
-          }),
-          env,
-          ctx,
-        );
-      const read = async (body: object, token?: string) => {
-        const response = await call(body, token);
-        expect(response.status).toBe(200);
-        expect(response.headers.get("cache-control")).toBe("private, no-store");
-        return ScopedExploreResponseSchema.parse(await response.json()).data;
-      };
-      const factStatements = () =>
-        trace.preparedSql.filter((sql) =>
-          /\b(?:FROM|JOIN)\s+"?(?:visits|events|(?:visit|event)_hourly_rollups)\b/i.test(
-            sql,
-          ),
-        ).length;
-      const query = { capability: "visit.views", timeRange: inputRange };
-      const site = { type: "site", siteId: "s1" } as const;
-      const sites = { type: "sites", siteIds: ["s2", "s1"] } as const;
-      const team = { type: "team" } as const;
-      const commonCapability = {
-        source: "visit",
-        grain: "visit",
-        shape: "scalar",
-        provenance: "raw",
-        precision: "exact",
-        filters: false,
-        comparison: false,
-      } as const;
+      const {
+        seed,
+        trace,
+        env,
+        keyFor,
+        restricted,
+        whole,
+        other,
+        empty,
+        noScope,
+        app,
+        ctx,
+        endpoint,
+        call,
+        inputRange,
+        read,
+        factStatements,
+        query,
+        site,
+        sites,
+        team,
+        denied,
+      } = await seedSubjectTransport(db, from, to);
       const viewing = {
         ...commonCapability,
         id: "visit.views",
@@ -957,48 +1194,6 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         additiveAcrossTime: false,
         maxSites: 50,
         zeroCountRows: false,
-      } as const;
-      const observedSessionDepth = {
-        ...commonCapability,
-        id: "session.observed_views_histogram",
-        shape: "histogram",
-        grain: "session",
-        metric: "observedViews",
-        label: "Observed views per session",
-        semanticType: "observed-view-distribution-by-site-local-session",
-        additiveAcrossTime: false,
-        evidence: "report-only",
-        outsideReport: "unknown",
-        pageObservations: {
-          field: "page.path",
-          operator: "eq",
-          normalization: "trim",
-          comparison: "case-sensitive",
-          stage: "before-entity-grouping",
-          candidateBudget: "all-report-pages",
-        },
-        bands: {
-          one: { min: 1, max: 1 },
-          two: { min: 2, max: 2 },
-          threeToFive: { min: 3, max: 5 },
-          sixPlus: { min: 6, max: null },
-        },
-      } as const;
-      const observedVisitorSessions = {
-        ...observedSessionDepth,
-        id: "visitor.observed_sessions_histogram",
-        grain: "visitor",
-        metric: "observedDistinctSessions",
-        label: "Observed distinct session keys per visitor",
-        semanticType:
-          "observed-session-membership-distribution-by-site-local-visitor",
-        additiveAcrossVisitors: false,
-        bands: {
-          zero: { min: 0, max: 0 },
-          one: { min: 1, max: 1 },
-          two: { min: 2, max: 2 },
-          threePlus: { min: 3, max: null },
-        },
       } as const;
       const capabilities = [
         ...scalars,
@@ -1203,19 +1398,6 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         }),
       ).toMatchObject({ value: 0 });
       const observed = factStatements();
-      const denied = async (
-        body: object,
-        key: string,
-        code: number,
-        reason: string,
-      ) => {
-        const response = await call(body, key);
-        expect(response.status).toBe(code);
-        const value = await response.json();
-        expect(value).toMatchObject({ error: { code: reason } });
-        expect(JSON.stringify(value)).not.toContain("foreign-site");
-        return value;
-      };
       expect(
         (await call({ mode: "discover", subject: team }, null)).status,
       ).toBe(401);
@@ -1346,49 +1528,8 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         },
       });
 
-      // Existing MCP protocol transport: actual bearer credentials, resolver,
-      // SQLite and provider. No mocked OAuth or widened tenant principal.
-      const issuer = "https://app.test";
-      const store = new UserOAuthStore(
-        createDatabaseRuntime(env.DB),
-        "scoped-explore-fixture",
-      );
-      db.prepare(
-        "INSERT INTO configs(config_key,value_json) VALUES ('instance',?)",
-      ).run(
-        JSON.stringify({
-          publicOrigin: issuer,
-          epoch: "scoped-explore-fixture",
-        }),
-      );
-      db.exec(`INSERT OR IGNORE INTO team_members(team_id,user_id,role) VALUES
-          ('tenant','owner','owner'),('foreign','owner','owner'),('empty','owner','owner');
-        INSERT INTO oauth_clients(id,name,redirects,registration,expires_at)
-          VALUES('scoped-client','Fixture','["https://client.example.test/cb"]','manual',unixepoch()+3600);`);
-      const grant = db.prepare(`INSERT INTO oauth_grants(
-        id,client_id,user_id,resource,redirect_uri,scope,access_mode,expires_at,authorization_model
-      ) VALUES(?,'scoped-client','owner',?,'https://client.example.test/cb','analytics:read',?,unixepoch()+3600,'dynamic')`);
-      const grantSite = db.prepare(
-        "INSERT INTO oauth_grant_sites(grant_id,site_id,team_id) VALUES (?,?,?)",
-      );
-      const tokenFor = (
-        id: string,
-        allowed: readonly (readonly [string, string])[],
-        authorizedTeam?: string,
-      ) => {
-        grant.run(id, issuer + "/mcp", authorizedTeam ? "teams" : "sites");
-        if (authorizedTeam)
-          db.prepare(
-            "INSERT INTO oauth_grant_teams(grant_id,team_id) VALUES (?,?)",
-          ).run(id, authorizedTeam);
-        for (const [site, tenant] of allowed) grantSite.run(id, site, tenant);
-        const bearer = opaque();
-        db.prepare(
-          `INSERT INTO oauth_credentials(hash,grant_id,version,kind,issued_scope,permission_ceiling,expires_at,purge_at)
-          VALUES (?, ?, 1, 'access', ?, 'analytics:read', unixepoch()+900, unixepoch()+900)`,
-        ).run(digest(bearer), id, connectionScope);
-        return bearer;
-      };
+      const { issuer, store, tokenFor, protocol, payload, mcpRead, mcpError } =
+        subjectMcpTransport(db, env, whole);
       const oauth = tokenFor("selected", [
         ["s1", "tenant"],
         ["s2", "tenant"],
@@ -1419,91 +1560,6 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         teamId: "empty",
         siteIds: [],
       });
-      const protocol = async (name: string, args: unknown, secret = whole) => {
-        const response = await executeMcpProtocol(
-          new Request(issuer + "/mcp", {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              accept: "application/json, text/event-stream",
-              authorization: "Bearer " + secret,
-            },
-            body: JSON.stringify({
-              jsonrpc: "2.0",
-              id: 3,
-              method: "tools/call",
-              params: { name, arguments: args },
-            }),
-          }),
-          env,
-          store,
-          issuer,
-          () => {},
-        );
-        expect(response.status).toBe(200);
-        const text = await response.text();
-        const record = text.startsWith("{")
-          ? text
-          : text
-              .split("\n")
-              .find((line) => line.startsWith("data: "))
-              ?.slice(6);
-        expect(record).toBeTruthy();
-        return JSON.parse(record!) as {
-          error?: { code: number };
-          result?: {
-            isError?: boolean;
-            content?: readonly { text?: string }[];
-            structuredContent?: unknown;
-          };
-        };
-      };
-      const payload = async (name: string, args: object, secret?: string) => {
-        const reply = await protocol(name, args, secret);
-        expect(reply.error).toBeUndefined();
-        expect(
-          reply.result?.isError,
-          reply.result?.content?.[0]?.text,
-        ).not.toBe(true);
-        expect(reply.result?.structuredContent).toBeDefined();
-        return reply.result!.structuredContent;
-      };
-      const mcpRead = async (
-        request: object,
-        secret: string,
-        teamId?: string,
-      ) =>
-        ScopedExploreResponseSchema.shape.data.parse(
-          (
-            (await payload(
-              "query_scoped_explore",
-              {
-                request,
-                ...(teamId === undefined ? {} : { teamId }),
-              },
-              secret,
-            )) as { data: unknown }
-          ).data,
-        );
-      const mcpError = async (
-        name: string,
-        args: object,
-        secret: string,
-        code?: string,
-      ) => {
-        const reply = await protocol(name, args, secret);
-        if (code) {
-          expect(reply.result?.isError).toBe(true);
-          expect(
-            JSON.parse(reply.result?.content?.[0]?.text ?? "{}"),
-          ).toMatchObject({ code });
-        } else {
-          expect(Boolean(reply.error || reply.result?.isError)).toBe(true);
-        }
-        expect(JSON.stringify(reply)).not.toContain("foreign-site");
-        expect(reply.result?.structuredContent).toBeUndefined();
-        return reply;
-      };
       const beforeDiscovery = factStatements();
       const cap = await payload(
         "discover",
@@ -1805,7 +1861,6 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
           rankStart + ms,
         );
 
-      const set50 = Array.from({ length: 50 }, (_, i) => "s" + (i + 1));
       const set50Subject = { type: "sites", siteIds: [...set50].reverse() };
       const exact50 = await keyFor("rank-50", "tenant", set50);
       const over50 = await keyFor("rank-51", "tenant", [...set50, "s51"]);
@@ -2953,11 +3008,7 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         );
       }
       expect(factStatements()).toBe(beforeOver);
-      db.prepare(
-        `WITH RECURSIVE bulk(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM bulk WHERE n<20000)
-        INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname)
-        SELECT 2,'s2','extra-'||n,'s','u','/',?1,?1,'complete','fixture.example.test' FROM bulk`,
-      ).run(from);
+      seedDensePageBudget(db, from);
       for (const { id } of visitCapabilities) {
         const beforeRows = factStatements();
         const bounded = { ...query, capability: id };
@@ -3018,6 +3069,47 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       expect(
         Math.max(...trace.bindings.map((binding) => binding.length)),
       ).toBeLessThanOrEqual(100);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("checks session and visitor histogram evidence, scope and page budgets over real REST and MCP", async () => {
+    const db = new DatabaseSync(":memory:");
+    const from = Date.parse("2026-12-13T12:00:00Z");
+    try {
+      const {
+        seed,
+        trace,
+        env,
+        keyFor,
+        whole,
+        empty,
+        inputRange,
+        read,
+        factStatements,
+        query,
+        sites,
+        team,
+        denied,
+      } = await seedSubjectTransport(db, from, from + 60_000);
+      const { tokenFor, mcpRead, mcpError } = subjectMcpTransport(
+        db,
+        env,
+        whole,
+      );
+      const emptyOAuth = tokenFor("empty-sites", []);
+      const distinctGrant = await keyFor("distinct-restricted", "tenant", [
+        "s1",
+        "s2",
+      ]);
+      // This case owns its SQLite database. Start with the same 1,177
+      // authorized sites (99 with site identities) and the same 20,000 dense
+      // s2 observations as the scalar budget fixture, without running it.
+      db.exec(`WITH RECURSIVE ids(n) AS (VALUES(100) UNION ALL SELECT n+1 FROM ids WHERE n<1177)
+        INSERT INTO sites(id,team_id,name,domain)
+        SELECT 's'||n,'tenant','Same name','n'||n||'.example.test' FROM ids;`);
+      seedDensePageBudget(db, from);
 
       // Independent oracle in a disjoint window. Same Session keys on sites
       // 1, 2 and 99 have depths 1, 2, 6; merge buckets, not their identities.
