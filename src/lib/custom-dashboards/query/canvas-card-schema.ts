@@ -21,6 +21,9 @@ import {
 } from "@/lib/analytics/canvas-transforms-support";
 import {
   alignCanvasColumns,
+  checkCanvasOtherSeriesKey,
+  checkCanvasSeriesRanking,
+  checkCanvasSeriesWeight,
   inferCanvasTableColumns,
   isCanvasPivotGeneratedFieldId,
   projectCanvasColumns,
@@ -1106,24 +1109,46 @@ function inferDynamicCanvasColumns(
       const periods = p.periodKeys.map((id, i) =>
         read(first, id, ["periodKeys", i]),
       );
-      let rankReady = true;
+      let rankKey: DatasetColumn | undefined;
+      let rankWeight: DatasetColumn | undefined;
       if (spec) {
-        const key = read(inputs[1]!, spec.seriesField, [
+        rankKey = read(inputs[1]!, spec.seriesField, [
           "ranking",
           "seriesField",
         ]);
-        const w = read(inputs[1]!, spec.weightField, [
+        rankWeight = read(inputs[1]!, spec.weightField, [
           "ranking",
           "weightField",
         ]);
-        rankReady = !!key && !!w;
       }
-      if (series && weight && periods.every(Boolean) && rankReady)
+      if (
+        series &&
+        weight &&
+        periods.every(Boolean) &&
+        (!spec || (rankKey && rankWeight))
+      )
         return finish(
           infer(),
           p.other === "off" && wildcard,
           p.other === "off" ? first.deferred?.ids : [],
         );
+      if (weight)
+        checkCanvasSeriesWeight(weight, !!spec, p.other, {
+          path: [...path, "params", "weightField"],
+        });
+      if (spec)
+        checkCanvasSeriesRanking(
+          series,
+          weight,
+          rankKey,
+          rankWeight,
+          locate,
+          true,
+        );
+      if (p.other === "verified" && series)
+        checkCanvasOtherSeriesKey(series, {
+          path: [...path, "params", "seriesField"],
+        });
       if (p.other === "off")
         return finish(first.columns, wildcard, first.deferred?.ids);
       for (const [i, id] of p.periodKeys.entries()) append(id, periods[i]);

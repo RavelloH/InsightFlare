@@ -6694,6 +6694,48 @@ paths:
                                                 pattern: ^[A-Za-z0-9_-]{1,64}$
                                               kind:
                                                 type: string
+                                                const: cast
+                                              inputs:
+                                                minItems: 1
+                                                maxItems: 1
+                                                type: array
+                                                items:
+                                                  type: string
+                                                  pattern: ^[A-Za-z0-9_-]{1,64}$
+                                              params:
+                                                type: object
+                                                properties:
+                                                  fieldId:
+                                                    type: string
+                                                    pattern: ^[A-Za-z0-9_-]{1,64}$
+                                                  as:
+                                                    type: string
+                                                    pattern: ^[A-Za-z0-9_-]{1,64}$
+                                                  mode:
+                                                    type: string
+                                                    enum:
+                                                      - integer-to-text
+                                                      - text-to-integer
+                                                      - epoch-ms-to-utc
+                                                      - utc-to-epoch-ms
+                                                required:
+                                                  - fieldId
+                                                  - as
+                                                  - mode
+                                                additionalProperties: false
+                                            required:
+                                              - id
+                                              - kind
+                                              - inputs
+                                              - params
+                                            additionalProperties: false
+                                          - type: object
+                                            properties:
+                                              id:
+                                                type: string
+                                                pattern: ^[A-Za-z0-9_-]{1,64}$
+                                              kind:
+                                                type: string
                                                 const: sort
                                               inputs:
                                                 minItems: 1
@@ -9925,6 +9967,48 @@ paths:
                                                 additionalProperties: false
                                           required:
                                             - fields
+                                          additionalProperties: false
+                                      required:
+                                        - id
+                                        - kind
+                                        - inputs
+                                        - params
+                                      additionalProperties: false
+                                    - type: object
+                                      properties:
+                                        id:
+                                          type: string
+                                          pattern: ^[A-Za-z0-9_-]{1,64}$
+                                        kind:
+                                          type: string
+                                          const: cast
+                                        inputs:
+                                          minItems: 1
+                                          maxItems: 1
+                                          type: array
+                                          items:
+                                            type: string
+                                            pattern: ^[A-Za-z0-9_-]{1,64}$
+                                        params:
+                                          type: object
+                                          properties:
+                                            fieldId:
+                                              type: string
+                                              pattern: ^[A-Za-z0-9_-]{1,64}$
+                                            as:
+                                              type: string
+                                              pattern: ^[A-Za-z0-9_-]{1,64}$
+                                            mode:
+                                              type: string
+                                              enum:
+                                                - integer-to-text
+                                                - text-to-integer
+                                                - epoch-ms-to-utc
+                                                - utc-to-epoch-ms
+                                          required:
+                                            - fieldId
+                                            - as
+                                            - mode
                                           additionalProperties: false
                                       required:
                                         - id

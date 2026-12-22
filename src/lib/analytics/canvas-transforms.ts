@@ -205,6 +205,29 @@ export function planNamedCanvasFormulaOutput(
   return { program, used, column };
 }
 
+/** Prior outputs belong to this node. Their flat row slots do not make
+ * them fields of the original input dataset. Self references are already
+ * restricted to earlier output declarations by the persisted graph grammar. */
+function assertNamedFormulaInputRefs(
+  input: Pick<DatasetTable, "id" | "columns">,
+  output: FormulaNode["params"]["outputs"][number],
+  index: number,
+  path: CanvasTransformIssue["path"],
+) {
+  for (const [i, variable] of output.variables.entries()) {
+    const { ref } = variable;
+    if (
+      ref.datasetId === input.id &&
+      !input.columns.some((c) => c.id === ref.fieldId)
+    )
+      failCanvasTransform(
+        "unknown_field",
+        [...path, "params", "outputs", index, "variables", i, "ref", "fieldId"],
+        "Unknown formula input field " + ref.fieldId,
+      );
+  }
+}
+
 function namedFormula(
   node: FormulaNode,
   input: DatasetTable,
@@ -221,6 +244,7 @@ function namedFormula(
   const totals = input.totals ? { ...input.totals } : undefined;
   let precisionDiagnostic = false;
   for (const [index, output] of node.params.outputs.entries()) {
+    assertNamedFormulaInputRefs(input, output, index, meter.path);
     const { program, used, column } = planNamedCanvasFormulaOutput(
       columns,
       output,
@@ -366,6 +390,7 @@ export function inferCanvasFormulaColumns(
     return planLegacyCanvasFormula(node, inputs, location).columns;
   const columns = [...inputs[0]!.columns];
   for (const [index, output] of node.params.outputs.entries()) {
+    assertNamedFormulaInputRefs(inputs[0]!, output, index, location.path);
     const planned = planNamedCanvasFormulaOutput(
       columns,
       output,

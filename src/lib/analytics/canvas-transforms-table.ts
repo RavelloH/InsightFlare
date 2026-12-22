@@ -1163,6 +1163,66 @@ export function unpivotCanvasRows(
   return deriveCanvasTable(node.id, input, columns, rows);
 }
 
+type SeriesParams = Operation<"seriesSplit">["params"];
+
+export function checkCanvasSeriesWeight(
+  weight: DatasetColumn,
+  hasRanking: boolean,
+  other: SeriesParams["other"],
+  meter: CanvasColumnPath,
+) {
+  assertCanvasNumericColumn(weight, meter);
+  if (weight.additivity !== "additive" && (!hasRanking || other === "verified"))
+    failCanvasTransform(
+      "unsupported_shape",
+      meter.path,
+      "Rank series from additive input or an independent whole-window query",
+    );
+}
+
+/** Test every known side independently: a data-generated Pivot column may
+ * leave the pairing unresolved without changing a known key or weight. */
+export function checkCanvasSeriesRanking(
+  series: DatasetColumn | undefined,
+  weight: DatasetColumn | undefined,
+  rankKey: DatasetColumn | undefined,
+  rankWeight: DatasetColumn | undefined,
+  meter: CanvasColumnPath,
+  precise = false,
+) {
+  if (rankWeight)
+    assertCanvasNumericColumn(
+      rankWeight,
+      columnPath(meter, precise, ["params", "ranking", "weightField"]),
+    );
+  if (
+    (series && !series.dimensionIdentity) ||
+    (rankKey && !rankKey.dimensionIdentity) ||
+    (series &&
+      rankKey &&
+      (rankKey.type !== series.type ||
+        rankKey.dimensionIdentity !== series.dimensionIdentity)) ||
+    (weight && rankWeight && rankWeight.unit !== weight.unit)
+  )
+    failCanvasTransform(
+      "incompatible_keys",
+      meter.path,
+      "Ranking needs matching whole-window time, fact source, key and unit",
+    );
+}
+
+export function checkCanvasOtherSeriesKey(
+  series: DatasetColumn,
+  location: CanvasColumnPath,
+) {
+  if (!series.dimensionIdentity)
+    failCanvasTransform(
+      "incomplete_data",
+      location.path,
+      "Other requires a proven dimension partition and independent matching total",
+    );
+}
+
 function seriesColumns(
   node: Operation<"seriesSplit">,
   input: CanvasColumns,
@@ -1172,13 +1232,7 @@ function seriesColumns(
   const p = node.params;
   const series = getCanvasColumn(input, p.seriesField, meter);
   const weight = getCanvasColumn(input, p.weightField, meter);
-  assertCanvasNumericColumn(weight, meter);
-  if (weight.additivity !== "additive" && (!ranking || p.other === "verified"))
-    failCanvasTransform(
-      "unsupported_shape",
-      meter.path,
-      "Rank series from additive input or an independent whole-window query",
-    );
+  checkCanvasSeriesWeight(weight, !!ranking, p.other, meter);
   const keys = [...p.periodKeys, series.id];
   return { keys, series, weight };
 }
@@ -1192,18 +1246,7 @@ function seriesRankColumns(
 ) {
   const rankKey = getCanvasColumn(ranking, spec.seriesField, meter);
   const rankWeight = getCanvasColumn(ranking, spec.weightField, meter);
-  assertCanvasNumericColumn(rankWeight, meter);
-  if (
-    rankKey.type !== series.type ||
-    !series.dimensionIdentity ||
-    rankKey.dimensionIdentity !== series.dimensionIdentity ||
-    rankWeight.unit !== weight.unit
-  )
-    failCanvasTransform(
-      "incompatible_keys",
-      meter.path,
-      "Ranking needs matching whole-window time, fact source, key and unit",
-    );
+  checkCanvasSeriesRanking(series, weight, rankKey, rankWeight, meter);
   return { rankKey, rankWeight };
 }
 
@@ -1356,8 +1399,8 @@ export function splitCanvasSeries(
   const verified = input.totals?.[weight.id];
   const full = verified && numericCanvasValue(verified, meter);
   const relation = full && compareCanvasNumeric(full, total);
+  checkCanvasOtherSeriesKey(series, meter);
   if (
-    !series.dimensionIdentity ||
     input.metadata.precision !== "exact" ||
     !input.metadata.totalBasis ||
     input.metadata.totalBasis === "scalar" ||
@@ -1501,12 +1544,8 @@ export function inferCanvasTableColumns(
         getCanvasColumn(input, key, location);
       if (next && node.params.ranking)
         seriesRankColumns(node.params.ranking, next, series, weight, location);
-      if (node.params.other === "verified" && !series.dimensionIdentity)
-        failCanvasTransform(
-          "incomplete_data",
-          location.path,
-          "Other requires a proven dimension partition and independent matching total",
-        );
+      if (node.params.other === "verified")
+        checkCanvasOtherSeriesKey(series, location);
       columns =
         node.params.other === "off"
           ? input.columns
