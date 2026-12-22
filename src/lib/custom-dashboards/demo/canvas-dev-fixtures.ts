@@ -1033,6 +1033,7 @@ const UI_OPTION_NAMES: Partial<Record<CanvasOptionKey, string>> = {
   displayLimit: "显示条数",
   shading: "底纹",
   waffleCells: "格子数",
+  projection: "投影",
   threshold: "阈值",
 };
 
@@ -1061,6 +1062,7 @@ const optionSamples = {
   displayLimit: [undefined, 3, 10],
   shading: ["show", "hide"],
   waffleCells: [undefined, 10, 50, 100],
+  projection: ["flat", "globe"],
   text: [
     "",
     "一行说明。",
@@ -1121,6 +1123,8 @@ function uiRepeatsDefault(
       return value === 10;
     case "waffleCells":
       return value === 100;
+    case "projection":
+      return value === "flat";
     default:
       return false;
   }
@@ -1135,6 +1139,7 @@ function uiCardKey(card: DashboardCardV2): string {
       ([key, value]) =>
         value !== "auto" &&
         !(key === "waffleCells" && value === 100) &&
+        !(key === "projection" && value === "flat") &&
         !(key === "interpolation" && value === "linear") &&
         !(key === "zeroBaseline" && value === false) &&
         !(key === "range" && range?.min === 0 && range.max === target),

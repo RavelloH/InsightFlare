@@ -1,10 +1,7 @@
+import { CanvasGeoChart } from "@insightflare/product-ui/canvas-charts";
 import { FunnelVisualization } from "@insightflare/product-ui/funnel";
 import { RetentionMatrix } from "@insightflare/product-ui/retention";
 
-import {
-  type GeoPointsMapCountryMeasure,
-  GeoPointsMapIsland,
-} from "@/components/dashboard/geo/geo-points-map-island";
 import {
   buildRetentionComparisonViewModel,
   buildRetentionViewModel,
@@ -14,13 +11,10 @@ import {
   type CohortDataset,
   createDatasetKey,
   type DatasetMetadata,
-  datasetValue,
+  type DatasetValue,
 } from "@/lib/analytics/dataset";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
-import {
-  QUANTITATIVE_CHART_TOKENS,
-  SIGNED_CHART_TOKENS,
-} from "@/lib/dashboard/chart-colors";
+import { SIGNED_CHART_TOKENS } from "@/lib/dashboard/chart-colors";
 import { type TimeWindow } from "@/lib/dashboard/query-state";
 import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
@@ -28,12 +22,14 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import { buildFunnelVisualizationLabels } from "@/lib/product-ui-labels/funnel";
 import { buildRetentionLabels } from "@/lib/product-ui-labels/retention";
+import { GEO_COUNTRY_ANCHORS, GEO_LAND_DOTS } from "@/lib/widgets/geo-data";
 
 import { chartReferenceLabels } from "./canvas-chart-chrome";
 import { canvasFunnelSteps } from "./canvas-funnel-steps";
 import { canvasMetricPolarity } from "./canvas-metric-presentation";
 import { canvasComparisonColor } from "./canvas-palette";
 import { referenceByRow, referenceTipRows } from "./canvas-plot-fields";
+import type { CanvasPlotProps } from "./canvas-render";
 import {
   canvasFieldValue,
   canvasNumber,
@@ -49,6 +45,7 @@ interface CanvasSpecializedProps {
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly focus?: boolean;
+  readonly onSelect?: CanvasPlotProps["onSelect"];
 }
 
 const emptyFilter = { version: FILTER_DOCUMENT_VERSION, root: null } as const;
@@ -175,7 +172,29 @@ function CanvasCohort({ model, locale, messages }: CanvasSpecializedProps) {
   );
 }
 
-function CanvasGeo({ model, locale, messages, focus }: CanvasSpecializedProps) {
+let landDots: [number, number][] | null = null;
+/** The dot mask of the world's land, decoded once. */
+function land() {
+  if (landDots) return landDots;
+  const { cols, rows, step, lonStart, latStart, bits } = GEO_LAND_DOTS;
+  const bytes = atob(bits);
+  landDots = [];
+  for (let bit = 0; bit < cols * rows; bit++)
+    if (bytes.charCodeAt(bit >> 3) & (1 << (bit & 7)))
+      landDots.push([
+        lonStart + (bit % cols) * step,
+        latStart - Math.floor(bit / cols) * step,
+      ]);
+  return landDots;
+}
+
+function CanvasGeo({
+  model,
+  locale,
+  messages,
+  focus,
+  onSelect,
+}: CanvasSpecializedProps) {
   const location = model.roles.location?.[0];
   const value = model.roles.value?.[0];
   if (!location || !value || !sameCanvasDataset([location, value])) return null;
@@ -198,71 +217,88 @@ function CanvasGeo({ model, locale, messages, focus }: CanvasSpecializedProps) {
       label: locationLabel,
       exact: formatCanvasFieldCell(measure, locale, value, model.visual),
       quantity: canvasNumber(measure, value.column)?.value ?? null,
+      place,
       row,
     };
   });
-  const measures = new Map<string, GeoPointsMapCountryMeasure>();
+  const signed = rows.some(({ quantity }) => (quantity ?? 0) < 0);
+  const gold = canvasComparisonColor(0, 1);
+  const previousName = chartReferenceLabels(messages).previous;
+  const placed = new Set<string>();
   // Values the map has no country for are counted, not dropped unsaid.
   let unmatched = 0;
-  for (const row of rows) {
-    if (row.quantity == null) continue;
-    if (
-      !row.country ||
-      !/^[A-Z]{2}$/.test(row.country) ||
-      measures.has(row.country)
-    ) {
+  const markers = rows.flatMap((row) => {
+    if (row.quantity == null) return [];
+    const anchor = row.country ? GEO_COUNTRY_ANCHORS[row.country] : undefined;
+    if (!row.country || !anchor || placed.has(row.country)) {
       unmatched++;
-      continue;
+      return [];
     }
+    placed.add(row.country);
+    const before = previous?.get(createDatasetKey(row.row.key));
     const compared = previous
       ? referenceTipRows(
           { model, locale, messages },
           row.country,
           row.quantity,
-          previous.get(createDatasetKey(row.row.key)),
-          canvasComparisonColor(0, 1),
+          before,
+          gold,
           polarity,
         )
       : [];
-    const was = compared.find(({ key }) => key.endsWith(":reference"));
-    const change = compared.find(({ key }) => key.endsWith(":change"));
-    measures.set(row.country, {
-      country: row.country,
-      value: row.quantity,
-      text: row.exact,
-      reference: compared.length
-        ? {
-            label: chartReferenceLabels(messages).previous,
-            text: was?.value ?? "—",
-            change: change?.value,
-            tone: change?.tone,
-          }
-        : undefined,
-    });
-  }
+    return [
+      {
+        key: row.country,
+        lat: anchor[0],
+        lon: anchor[1],
+        value: Math.abs(row.quantity),
+        color: `var(${
+          !signed
+            ? SIGNED_CHART_TOKENS.positive
+            : row.quantity < 0
+              ? SIGNED_CHART_TOKENS.negative
+              : SIGNED_CHART_TOKENS.positive
+        })`,
+        ...(before ? { prior: Math.abs(before.value) } : {}),
+        tip: {
+          title: row.label,
+          rows: [{ label: value.column.label, value: row.exact }, ...compared],
+        },
+        ...(onSelect ? { select: row.place } : {}),
+      },
+    ];
+  });
+  markers.sort((first, second) => second.value - first.value);
   const cap = focus ? 1000 : 20;
-  const quantities = [...measures.values()].map((measure) => measure.value);
-  const max = Math.max(0, ...quantities.map(Math.abs));
-  const signed = quantities.some((quantity) => quantity < 0);
-  const shown = (quantity: number) =>
-    formatCanvasFieldCell(datasetValue(quantity), locale, value, model.visual);
   const axis = value.column.unit
     ? `${value.column.label} (${value.column.unit})`
     : value.column.label;
+  const projection =
+    model.visual.mode === "preset"
+      ? (model.visual.options.projection ?? "flat")
+      : "flat";
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="min-h-0 flex-1">
-        <GeoPointsMapIsland
-          points={[]}
-          countryMeasures={[...measures.values()]}
-          countryMeasureLabel={axis}
-          locale={locale}
-          messages={messages}
-          projectionMode="mercator"
-          heightClassName="h-full"
-          initialZoom={0.7}
-          bordered={false}
-          deferUntilVisible
+      <div className="min-h-0 flex-1 px-2">
+        <CanvasGeoChart
+          scene={{
+            name: axis,
+            projection,
+            land: land(),
+            step: GEO_LAND_DOTS.step,
+            markers,
+            priorColor: gold,
+          }}
+          onSelect={
+            onSelect
+              ? (place) =>
+                  onSelect({
+                    kind: "category",
+                    field: location.ref,
+                    values: [place as DatasetValue],
+                  })
+              : undefined
+          }
         />
       </div>
       <div
@@ -270,26 +306,25 @@ function CanvasGeo({ model, locale, messages, focus }: CanvasSpecializedProps) {
         data-canvas-geo-measure-legend
         className="flex shrink-0 flex-wrap items-center justify-center gap-x-1.5 gap-y-1 px-2 pt-1 pb-2 text-xs text-muted-foreground"
       >
-        <span className="mr-1">{axis}</span>
-        <span className="font-mono tabular-nums">
-          {shown(signed ? -max : 0)}
-        </span>
-        {(signed
-          ? [
-              SIGNED_CHART_TOKENS.negative,
-              SIGNED_CHART_TOKENS.zero,
-              SIGNED_CHART_TOKENS.positive,
-            ]
-          : QUANTITATIVE_CHART_TOKENS
-        ).map((token) => (
+        <span
+          aria-hidden="true"
+          className="inline-block size-2 shrink-0 rounded-full"
+          style={{ background: `var(${SIGNED_CHART_TOKENS.positive})` }}
+        />
+        <span>{axis}</span>
+        {previous ? (
           <span
-            key={token}
-            aria-hidden="true"
-            className="inline-block size-2 shrink-0"
-            style={{ background: `var(${token})` }}
-          />
-        ))}
-        <span className="font-mono tabular-nums">{shown(max)}</span>
+            data-canvas-reference
+            className="ml-2 inline-flex items-center gap-1.5"
+          >
+            <span
+              aria-hidden="true"
+              className="inline-block size-2 shrink-0 rounded-full border border-dashed"
+              style={{ borderColor: gold }}
+            />
+            {previousName}
+          </span>
+        ) : null}
         {unmatched ? (
           <span data-canvas-geo-unmatched className="ml-1">
             {getRuntimeMessages(

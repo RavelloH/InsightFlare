@@ -799,7 +799,7 @@ export const P3_PRESETS = [
     family: "geographic",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
-    options: {},
+    options: { projection: true },
     roles: {
       location: { min: 1, max: 1, kind: "geo" },
       value: { min: 1, max: 1, kind: "numeric" },
@@ -1076,6 +1076,7 @@ const optionsSchema = z.strictObject({
   zeroBaseline: z.boolean().optional(),
   interpolation: z.enum(["linear", "step", "monotone"]).optional(),
   densityLayout: z.enum(["curve", "violin"]).optional(),
+  projection: z.enum(["flat", "globe"]).optional(),
   pairLayout: z.enum(["dumbbell", "slope"]).optional(),
   displayLimit: z.number().int().min(1).max(1000).optional(),
   /** A table's share shading behind each row; shown unless hidden. */

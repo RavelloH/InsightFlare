@@ -108,6 +108,7 @@ const ENUM_OPTION_VALUES = {
   legend: ["auto", "show", "hide"],
   interpolation: ["linear", "step", "monotone"],
   densityLayout: ["curve", "violin"],
+  projection: ["flat", "globe"],
   pairLayout: ["dumbbell", "slope"],
   shading: ["show", "hide"],
 } as const satisfies Partial<Record<CanvasOptionKey, readonly CanvasChoice[]>>;
