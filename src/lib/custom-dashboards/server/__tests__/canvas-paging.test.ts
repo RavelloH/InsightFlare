@@ -323,6 +323,121 @@ describe("Canvas signed Explore continuation", () => {
     },
   );
 
+  it("stops a repeating continuation before appending the same page twice", async () => {
+    const state = run(201, {
+      continuation: (page) => ({
+        ...page,
+        data: {
+          ...page.data,
+          pagination: { ...page.data.pagination, nextCursor: "signed:100" },
+        },
+      }),
+    });
+    const result = await state.read;
+    expect(state.cursors).toEqual([undefined, "signed:100"]);
+    expect(state.authorized()).toBe(2);
+    expect(result).toMatchObject({
+      status: "partial",
+      queriesExecuted: 2,
+      queries: [{ status: "partial", continuationReason: "invalid-cursor" }],
+    });
+    const dataset = result.datasets[0]!;
+    expect(dataset.rows).toHaveLength(200);
+    expect(dataset.rows.at(-1)?.values.path).toEqual({
+      kind: "value",
+      value: "/199",
+    });
+    expect(dataset.metadata.completeness).toBe("partial");
+    expect(dataset.totals).toBeUndefined();
+  });
+
+  it("refuses an oversized first provider response rather than exposing a clipped total", async () => {
+    const state = run(100, {
+      firstPage: (page) => ({
+        ...page,
+        data: {
+          ...page.data,
+          rows: page.data.rows.map((row) => ({
+            ...row,
+            dimensions: {
+              path: {
+                kind: "value",
+                value: "/" + row.key + "x".repeat(22_000),
+              },
+            },
+          })),
+        },
+      }),
+    });
+    expect(await state.read).toMatchObject({
+      status: "unavailable",
+      queriesExecuted: 1,
+      datasets: [],
+      referenceDatasets: [],
+      queries: [
+        {
+          queryId: "report",
+          status: "error",
+          code: "dataset_byte_budget_exceeded",
+        },
+      ],
+    });
+    expect(state.cursors).toEqual([undefined]);
+  });
+
+  it("keeps whole accepted pages without totals when the combined UTF-8 payload grows too large", async () => {
+    // A single ~330 KiB page fits, but seven do not. A UTF-16 length
+    // estimate would incorrectly admit all seven pages of these paths.
+    const longSegment = "港".repeat(1_080);
+    const withPaths = (page: SuccessfulPage): SuccessfulPage => ({
+      ...page,
+      data: {
+        ...page.data,
+        rows: page.data.rows.map((row) => ({
+          ...row,
+          dimensions: {
+            path: { kind: "value", value: "/" + row.key + "/" + longSegment },
+          },
+        })),
+      },
+    });
+    const state = run(700, { firstPage: withPaths, continuation: withPaths });
+    const result = await state.read;
+    expect(state.cursors).toEqual([
+      undefined,
+      "signed:100",
+      "signed:200",
+      "signed:300",
+      "signed:400",
+      "signed:500",
+      "signed:600",
+    ]);
+    expect(result).toMatchObject({
+      status: "partial",
+      queriesExecuted: 7,
+      queries: [
+        {
+          queryId: "report",
+          status: "partial",
+          continuationReason: "dataset_budget_exceeded",
+        },
+      ],
+    });
+    const dataset = result.datasets[0]!;
+    expect(dataset.rows).toHaveLength(600);
+    expect(dataset.rows.at(-1)?.values.path).toEqual({
+      kind: "value",
+      value: "/599/" + longSegment,
+    });
+    expect(dataset.metadata).toMatchObject({
+      completeness: "partial",
+      truncated: true,
+      cursor: "signed:600",
+    });
+    expect(dataset.totals).toBeUndefined();
+    expect(dataset.metadata.totalBasis).toBeUndefined();
+  });
+
   it("keeps a prefix explicitly non-resumable when hasMore lacks a continuation cursor", async () => {
     const state = run(101, {
       firstPage: (page) => ({

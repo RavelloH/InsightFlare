@@ -186,6 +186,30 @@ describe("A2 Event Explore SQLite raw oracle", () => {
         source: "raw",
         value: { rows: [{ measures: { events: 1 } }] },
       });
+      for (const [start, reference, count, referenceCount] of [
+        [0, 2 * H, 8, 1],
+        [2 * H, 0, 1, 8],
+      ] as const) {
+        const compared = await queryEventExploreFromD1(env, "site-a", {
+          ...q(start, start + H),
+          time: createQueryTime(start, start + H, "UTC", 3 * H),
+          comparison: {
+            referenceTime: createQueryTime(
+              reference,
+              reference + H,
+              "UTC",
+              3 * H,
+            ),
+          },
+        });
+        expect(compared).toMatchObject({
+          source: "mixed",
+          value: {
+            rows: [{ measures: { events: count } }],
+            comparison: { rows: [{ measures: { events: referenceCount } }] },
+          },
+        });
+      }
       db.exec(
         "UPDATE event_hourly_rollups SET event_count=999,count_complete=0 WHERE site_pk=1 AND event_name_id=2",
       );
@@ -815,6 +839,134 @@ describe("P2 Visit Explore SQLite oracle", () => {
       ...overrides,
     };
   }
+  it("never returns a truncated current or reference population as a complete grouped comparison", async () => {
+    const { db, env } = fixture();
+    try {
+      const populated = createQueryTime(100, 300, "UTC", 600);
+      const empty = createQueryTime(400, 600, "UTC", 600);
+      for (const [current, reference, currentCount, referenceCount] of [
+        [populated, empty, 1, 0],
+        [empty, populated, 0, 1],
+      ] as const) {
+        const runEvent = (limit: number) =>
+          queryEventExploreFromD1(
+            env,
+            "site-a",
+            query({
+              time: current,
+              comparison: { referenceTime: reference },
+              dimensions: [
+                {
+                  id: "category",
+                  field: {
+                    kind: "property",
+                    path: "/category",
+                    valueType: "string",
+                  },
+                },
+              ],
+              page: { limit },
+            }),
+          );
+        const runVisit = (limit: number) =>
+          queryVisitExploreFromD1(
+            env,
+            "site-a",
+            visit({
+              time: current,
+              comparison: { referenceTime: reference },
+              dimensions: [
+                { id: "path", field: { kind: "visit", field: "pathname" } },
+              ],
+              page: { limit },
+            }),
+            {},
+          );
+        const exceeded = { domainError: { kind: "query-cost-exceeded" } };
+        await expect(runEvent(2)).rejects.toMatchObject(exceeded);
+        await expect(runVisit(1)).rejects.toMatchObject(exceeded);
+
+        const event = (await runEvent(3)).value;
+        expect(event.rows).toHaveLength(3 * currentCount);
+        expect(event.comparison?.rows).toHaveLength(3 * referenceCount);
+        const eventCounts = [...event.rows, ...(event.comparison?.rows ?? [])]
+          .map((row) => row.measures.events)
+          .sort();
+        expect(eventCounts).toEqual([1, 1, 2]);
+        expect(event.pagination.nextCursor).toBeNull();
+
+        const visits = (await runVisit(2)).value;
+        expect(visits.rows).toHaveLength(2 * currentCount);
+        expect(visits.comparison?.rows).toHaveLength(2 * referenceCount);
+        const paths = [...visits.rows, ...(visits.comparison?.rows ?? [])].map(
+          (row) => [row.dimensions.path, row.measures.n],
+        );
+        expect(paths).toEqual(
+          expect.arrayContaining([
+            [{ kind: "value", value: "/home" }, 1],
+            [{ kind: "value", value: "/other" }, 1],
+          ]),
+        );
+        expect(visits.pagination.nextCursor).toBeNull();
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects an authentic continuation whose anchor no longer exists instead of replaying the first page", async () => {
+    const { db, env } = fixture();
+    try {
+      const readEvents = (cursor?: string | null) =>
+        queryEventExploreFromD1(
+          env,
+          "site-a",
+          query({
+            dimensions: [
+              {
+                id: "category",
+                field: {
+                  kind: "property",
+                  path: "/category",
+                  valueType: "string",
+                },
+              },
+            ],
+            page: { limit: 1, cursor },
+          }),
+        );
+      const readVisits = (cursor?: string | null) =>
+        queryVisitExploreFromD1(
+          env,
+          "site-a",
+          visit({
+            dimensions: [
+              { id: "path", field: { kind: "visit", field: "pathname" } },
+            ],
+            page: { limit: 1, cursor },
+          }),
+          {},
+        );
+      const eventCursor = (await readEvents()).value.pagination.nextCursor;
+      const visitCursor = (await readVisits()).value.pagination.nextCursor;
+      expect(eventCursor).toEqual(expect.any(String));
+      expect(visitCursor).toEqual(expect.any(String));
+
+      db.exec(`UPDATE events SET occurred_at=301 WHERE site_pk=1 AND occurred_at>=100 AND occurred_at<300;
+        UPDATE visits SET started_at=301 WHERE site_pk=1 AND started_at>=100 AND started_at<300`);
+      expect((await readEvents()).value.rows).toEqual([]);
+      expect((await readVisits()).value.rows).toEqual([]);
+      await expect(readEvents(eventCursor)).rejects.toMatchObject({
+        cursorKind: "event-explore",
+      });
+      await expect(readVisits(visitCursor)).rejects.toMatchObject({
+        cursorKind: "visit-explore",
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it("aggregates true Visit rows by multiple dimensions, without manufacturing a bounce", async () => {
     const { db, env } = fixture();
     try {

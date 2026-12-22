@@ -311,6 +311,106 @@ describe("static card schema", () => {
     });
   });
 
+  it("diagnoses edited scoped-Views cards at the authored field without evaluating any rows", () => {
+    const graph = scopedAlignmentCard();
+    const [team, subset] = graph.queries;
+    const [project, align] = graph.transforms;
+    const visual = graph.visualization;
+    if (
+      !team ||
+      !subset ||
+      project?.kind !== "project" ||
+      align?.kind !== "align" ||
+      visual.mode !== "preset"
+    )
+      throw Error("Expected scoped alignment");
+    const first = visual.bindings.values?.[0];
+    const second = visual.bindings.values?.[1];
+    if (!first || !second) throw Error("Expected two visible values");
+    const cases = [
+      {
+        graph: {
+          ...graph,
+          queries: [team, { ...subset, source: team.source }],
+        },
+        code: "unsupported_shape",
+        path: ["queries", 1, "source"],
+      },
+      {
+        graph: {
+          ...graph,
+          queries: [
+            team,
+            { ...subset, source: { type: "site", siteId: "s1" } },
+          ],
+        },
+        code: "unsupported_shape",
+        path: ["queries", 1],
+      },
+      {
+        graph: {
+          ...graph,
+          transforms: [project],
+          visualization: {
+            ...visual,
+            bindings: {
+              values: [
+                { datasetId: project.id, fieldId: "team-views" },
+                { datasetId: subset.id, fieldId: "views" },
+              ],
+            },
+          },
+        },
+        code: "unsupported_shape",
+        path: ["transforms"],
+      },
+      {
+        graph: {
+          ...graph,
+          transforms: [project, { ...align, inputs: [team.id, subset.id] }],
+        },
+        code: "unsupported_shape",
+        path: ["transforms", 0],
+      },
+      {
+        graph: {
+          ...graph,
+          transforms: [project, { ...align, inputs: [project.id, team.id] }],
+        },
+        code: "unsupported_shape",
+        path: ["transforms", 1, "params"],
+      },
+      {
+        graph: {
+          ...graph,
+          visualization: { ...visual, bindings: { values: [first, first] } },
+        },
+        code: "unsupported_shape",
+        path: ["visualization", "bindings"],
+      },
+      {
+        graph: {
+          ...graph,
+          visualization: {
+            ...visual,
+            bindings: {
+              values: [first, { ...second, fieldId: "not-returned" }],
+            },
+          },
+        },
+        code: "unknown_field",
+        path: ["visualization", "bindings", "values", 1],
+      },
+    ];
+    for (const row of cases) {
+      const parsed = privateCanvasPreviewCardSchema.parse(row.graph);
+      expect(compileScopedVisitAlignment(parsed, reportWindow)).toMatchObject({
+        ok: false,
+        issue: { code: row.code, path: row.path },
+      });
+    }
+  });
+
   it("infers a transparent named scoped Views Project without widening the Visitors shape", () => {
     const source = { type: "sites", siteIds: ["a", "b"] } as const;
     const card = buildPrivateCanvasVisitCard("card", "", {

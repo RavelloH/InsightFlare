@@ -4230,6 +4230,114 @@ describe("authorized cross-site Event Explore (migrated SQLite)", () => {
     ]);
   });
 
+  it("resolves advanced Event comparison coverage across authorized sites and qualifies each period independently", async () => {
+    const local = crossSiteFixture(3);
+    try {
+      const ids = ["site-1", "site-3"];
+      const current = from + 100_000;
+      const reference = from + 102_000;
+      const visit = local.db.prepare(`INSERT INTO visits
+        (site_pk,site_id,visit_id,session_id,visitor_id,status,started_at,last_activity_at,pathname,hostname)
+        VALUES (?,?,?,?,?,'complete',?,?,'/probe','example.test')`);
+      const event = local.db.prepare(`INSERT INTO events
+        (site_pk,event_id,event_name_id,visit_id,occurred_at,received_at,source,properties_json,node_count,payload_bytes)
+        VALUES (?,?,?,?,?,?,'browser','{}',1,2)`);
+      for (const [pk, currentVisits, referenceVisits] of [
+        [1, 1, 2],
+        [3, 1, 1],
+        [2, 1, 1],
+      ] as const) {
+        const name = Number(
+          local.db
+            .prepare(
+              "INSERT INTO event_names(site_pk,name) VALUES (?,'coverage-probe')",
+            )
+            .run(pk).lastInsertRowid,
+        );
+        for (const [t, n] of [
+          [current, currentVisits],
+          [reference, referenceVisits],
+        ] as const) {
+          for (let i = 0; i < n; i++) {
+            const id = `visit-${pk}-${t}-${i}`;
+            visit.run(
+              pk,
+              `site-${pk}`,
+              id,
+              "shared-session",
+              "shared-visitor",
+              t + i,
+              t + i,
+            );
+          }
+          event.run(
+            pk,
+            `event-${pk}-${t}`,
+            name,
+            `visit-${pk}-${t}-0`,
+            t + 10,
+            t + 10,
+          );
+        }
+      }
+      const run = (sites: readonly string[], primary: number, other: number) =>
+        queryAuthorizedEventExploreFromD1(
+          local.env,
+          teamEvent(sites, {
+            eventTargets: ["coverage-probe"],
+            time: createQueryTime(primary, primary + 30, "UTC", twoDays.nowMs),
+            comparison: {
+              referenceTime: createQueryTime(
+                other,
+                other + 30,
+                "UTC",
+                twoDays.nowMs,
+              ),
+            },
+            filters: parseFilterDsl(
+              "time gte @range.start AND time lt @range.end AND count(PAGE) eq 1",
+              analyticsFilterRegistry,
+            ),
+            scopePreference: "session",
+          }),
+          {},
+        );
+
+      // Identical session and visitor IDs in different sites remain distinct. Each
+      // site's reference period must also re-evaluate how many pages it had.
+      for (const [primary, other, n, ref] of [
+        [current, reference, 2, 1],
+        [reference, current, 1, 2],
+      ] as const) {
+        const result = await run(ids, primary, other);
+        expect(result.value.rows.map((row) => row.measures.n)).toEqual([n]);
+        expect(
+          result.value.comparison?.rows.map((row) => row.measures.n),
+        ).toEqual([ref]);
+      }
+
+      // Incomplete coverage for a selected site isn't evidence of zero observations.
+      local.trace.preparedSql.length = 0;
+      await expect(
+        run(["site-1", "site-missing"], current, reference),
+      ).rejects.toMatchObject({
+        domainError: {
+          kind: "invalid-input",
+          issues: [
+            { path: "readRange", code: "filter_evaluation_range_unavailable" },
+          ],
+        },
+      });
+      expect(
+        local.trace.preparedSql.some((sql) =>
+          /\b(?:FROM|JOIN)\s+(?:events|visits)\b/i.test(sql),
+        ),
+      ).toBe(false);
+    } finally {
+      local.db.close();
+    }
+  });
+
   it("preserves out-of-window linked Visit context, site-local scope, and standalone missing values", async () => {
     const ids = ["site-1", "site-99"];
     const dimensions = [

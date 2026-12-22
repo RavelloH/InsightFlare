@@ -83,6 +83,83 @@ describe("project-scoped Canvas config harness", () => {
     ).toMatchObject({ ok: false });
   });
 
+  it("checks every nested condition against the requested fact before asking the principal to authorize it", async () => {
+    const original = projectConfig();
+    const event = original.cards[0]!.queries[0]!;
+    const visit = {
+      ...event,
+      definition: {
+        source: "visit",
+        grain: "visit",
+        measures: [{ id: "count", operation: "metric", metric: "views" }],
+      },
+    };
+    const withQuery = (
+      query: typeof event | typeof visit,
+      filterDsl: string,
+      scopePreference = "auto",
+    ) => ({
+      ...original,
+      cards: [
+        {
+          ...original.cards[0]!,
+          queries: [
+            {
+              ...query,
+              context: { ...query.context, filterDsl, scopePreference },
+            },
+          ],
+        },
+      ],
+    });
+    const principal = vi.fn(async () => ["member:site-a"]);
+    const checked = async (
+      query: typeof event | typeof visit,
+      filterDsl: string,
+      allowVisit = false,
+      scope = "auto",
+    ) =>
+      validateProjectCanvasConfig(
+        withQuery(query, filterDsl, scope),
+        { ...policy, allowVisit },
+        principal,
+      );
+    await expect(
+      checked(
+        event,
+        'event.key eq "custom:checkout" AND NOT (event.source eq "unknown" OR event.name eq "cancelled")',
+      ),
+    ).resolves.toMatchObject({ ok: true });
+    await expect(
+      checked(visit, 'page.path eq "/shop" OR NOT (geo.country eq "US")', true),
+    ).resolves.toMatchObject({ ok: true });
+    expect(principal).toHaveBeenCalledTimes(2);
+    for (const result of [
+      await checked(event, 'event.name eq "checkout" OR page.path eq "/shop"'),
+      await checked(
+        visit,
+        'page.path eq "/shop" AND NOT (event.name eq "checkout")',
+        true,
+      ),
+      await checked(visit, 'geo.country eq "US"', false),
+      await checked(visit, 'geo.country eq "US"', true, "session"),
+    ]) {
+      expect(result).toMatchObject({
+        ok: false,
+        issues: [{ path: ["cards", 0, "queries", 0], code: "host_denied" }],
+      });
+    }
+    expect(principal).toHaveBeenCalledTimes(2);
+    const badDefaults = { ...original, defaults: { filterDsl: "(" } };
+    await expect(
+      validateProjectCanvasConfig(badDefaults, policy, principal),
+    ).resolves.toMatchObject({
+      ok: false,
+      issues: [{ path: ["defaults", "filterDsl"], code: "invalid_filter" }],
+    });
+    expect(principal).toHaveBeenCalledTimes(2);
+  });
+
   it("checks each extra query even when the card does not display that query", async () => {
     const config = projectConfig();
     config.cards[0]!.queries.push({

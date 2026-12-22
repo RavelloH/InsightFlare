@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
@@ -11,13 +12,19 @@ import {
 import { datasetValue, RawVisitPeriodPair } from "@/lib/analytics/dataset";
 import { dispatchApiV1CoreRoute } from "@/lib/api-v1/application/core-dispatcher";
 import {
+  canvasDashboardDetailQueryOptions,
+  createCanvasDashboard,
+  getCanvasDashboard,
   getPrivateScopedCanvasDashboard,
   previewPrivateCanvasCardSource,
   previewPrivateCanvasObservedActivity,
+  readCanvasCard,
   readPrivateScopedCanvasCard,
   readPrivateScopedCanvasCardBatch,
   savePrivateCanvasCardSource,
+  updateCanvasDashboard,
 } from "@/lib/custom-dashboards/client/api";
+import type { CanvasCardSelection } from "@/lib/custom-dashboards/contract/canvas-http";
 import {
   DASHBOARD_CONFIG_VERSION,
   DASHBOARD_LIMITS,
@@ -52,6 +59,7 @@ import {
   type DashboardAccess,
   runDashboardResource,
 } from "@/lib/custom-dashboards/server/resource-service";
+import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import {
   createSqliteD1Database,
   type SqliteD1Trace,
@@ -1520,6 +1528,11 @@ describe("dashboard resource API", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
+    let firstEntered!: () => void;
+    const startedFirst = new Promise<void>((resolve) => {
+      firstEntered = resolve;
+    });
+    let finishedFirst = false;
     const seen: string[] = [];
     const prepare = binding.prepare.bind(binding);
     const intercepted = vi.spyOn(binding, "prepare");
@@ -1564,8 +1577,15 @@ describe("dashboard resource API", () => {
           return bind(...args);
         };
         statement.all = async function <T>() {
+          // Sequence the trace, not the scheduler: both reads must enter
+          // while the first cannot finish. SQLite preparation order may vary.
+          if (site === "site-a2") await startedFirst;
           seen.push(site);
-          if (site === "site-a1") await gate;
+          if (site === "site-a1") {
+            firstEntered();
+            await gate;
+            finishedFirst = true;
+          }
           return all<T>();
         };
         return statement;
@@ -1577,7 +1597,9 @@ describe("dashboard resource API", () => {
       });
       try {
         await vi.waitFor(() => expect(seen).toEqual(["site-a1", "site-a2"]));
+        expect(finishedFirst).toBe(false);
       } finally {
+        firstEntered();
         release();
       }
       const preview = await pending;
@@ -3987,7 +4009,18 @@ describe("dashboard resource API", () => {
       "UPDATE sites SET team_id=? WHERE id='site-a2'",
     );
     const actor = session("member");
+    const transferOwnership = database.prepare(
+      "UPDATE teams SET owner_user_id=? WHERE id='team-a'",
+    );
     for (const change of [
+      // A team owner may also retain a narrower member grant. An edit
+      // authorized as owner must not commit under a different grant.
+      {
+        before: () => transferOwnership.run("member"),
+        mutate: () => transferOwnership.run("owner"),
+        after: () => transferOwnership.run("owner"),
+        actor,
+      },
       {
         before: () => {},
         mutate: () => grant.run(JSON.stringify(["site-a1"])),
@@ -6709,6 +6742,91 @@ describe("dashboard resource API", () => {
     ).toBe(false);
   });
 
+  it("carries portable Canvas ownership, persisted revisions and legacy SSR definitions through the real client", async () => {
+    const { database, env } = fixture();
+    const legacy = dashboardConfigSchema.parse(configFor("site-a1"));
+    const config = migrateDashboardConfigV1(legacy);
+    const client = new QueryClient();
+    let actor = "owner";
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url, init) => {
+        const request = new Request(
+          new URL(String(url), "https://app.test"),
+          init,
+        );
+        const path = new URL(request.url);
+        expect(path.searchParams.get("configVersion")).toBe("2");
+        const dashboardId = path.pathname.split("/")[4];
+        return handleDashboards(request, env, {
+          session: session(actor),
+          ...(dashboardId ? { dashboardId } : {}),
+        });
+      });
+    try {
+      const { dashboard } = await createCanvasDashboard({
+        teamId: "team-a",
+        visibility: "private",
+        name: "Portable",
+        config,
+      });
+      expect(dashboard).toMatchObject({
+        revision: 1,
+        configVersion: 2,
+        storedConfigVersion: 2,
+        config,
+      });
+      const { id } = dashboard;
+      const options = canvasDashboardDetailQueryOptions(
+        "owner",
+        id,
+        Promise.resolve({
+          dashboard: { ...dashboard, configVersion: 1, config: legacy },
+        }),
+      );
+      const before = fetch.mock.calls.length;
+      await expect(client.fetchQuery(options)).resolves.toMatchObject({
+        dashboard: { id, configVersion: 2, storedConfigVersion: 1, config },
+      });
+      expect(fetch.mock.calls).toHaveLength(before);
+      client.removeQueries({ queryKey: options.queryKey });
+      await expect(client.fetchQuery(options)).resolves.toEqual({ dashboard });
+      expect(fetch.mock.calls).toHaveLength(before + 1);
+      const changed = await updateCanvasDashboard(id, {
+        expectedRevision: 1,
+        name: "Renamed",
+      });
+      expect(changed.dashboard).toMatchObject({
+        id,
+        revision: 2,
+        name: "Renamed",
+        storedConfigVersion: 2,
+      });
+      await expect(
+        updateCanvasDashboard(id, {
+          expectedRevision: 1,
+          name: "Losing change",
+        }),
+      ).rejects.toMatchObject({ status: 409, currentRevision: 2 });
+      await expect(getCanvasDashboard(id)).resolves.toEqual(changed);
+      actor = "outsider";
+      client.removeQueries({ queryKey: options.queryKey });
+      const callsBeforeDenied = fetch.mock.calls.length;
+      await expect(client.fetchQuery(options)).rejects.toMatchObject({
+        status: 404,
+      });
+      expect(fetch.mock.calls).toHaveLength(callsBeforeDenied + 1);
+      expect(
+        database
+          .prepare("SELECT name,revision FROM dashboards WHERE id=?")
+          .get(id),
+      ).toEqual({ name: "Renamed", revision: 2 });
+    } finally {
+      fetch.mockRestore();
+      client.clear();
+    }
+  });
+
   it("normalizes stored V1 without writes and atomically upgrades only on a configuration edit", async () => {
     const { env, database } = fixture();
     const id = "00000000-0000-4000-8000-000000000050";
@@ -7324,6 +7442,79 @@ describe("dashboard resource API", () => {
     expect((await call(env, "outsider", "GET", { id, query })).status).toBe(
       404,
     );
+    // Exercise the browser adapter on the same authenticated Worker and SQLite
+    // facts. Stored cards may use the private read handoff; draft statistics
+    // must bypass it and POST their own graph without changing the record.
+    const clientClock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const transportFetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url, init) =>
+        handleDashboards(
+          new Request(new URL(String(url), "https://app.test"), init),
+          env,
+          { session: session("owner"), dashboardId: id },
+        ),
+      );
+    try {
+      const usable: CanvasCardSelection = {
+        timeRange: { ...reportTime, kind: "absolute" },
+        reference: { ...reference, mode: "same" },
+      };
+      const controller = new AbortController();
+      const handoff: PrivateReadTransport = async <T>(
+        path: string,
+        params?: Record<string, string | number>,
+        options?: { signal?: AbortSignal },
+      ) => {
+        const address = new URL(path, "https://app.test");
+        for (const [key, value] of Object.entries(params ?? {}))
+          address.searchParams.set(key, String(value));
+        const response = await handleDashboards(
+          new Request(address, { signal: options?.signal }),
+          env,
+          { session: session("owner"), dashboardId: id },
+        );
+        expect(response.status).toBe(200);
+        return (await response.json()) as T;
+      };
+      const ordinary = await readCanvasCard(
+        id,
+        "canvas-card",
+        usable,
+        controller.signal,
+      );
+      expect(ordinary.queries).toMatchObject([
+        { status: "ok", current: values(2), reference: values(1) },
+      ]);
+      await expect(
+        readCanvasCard(
+          id,
+          "canvas-card",
+          usable,
+          controller.signal,
+          undefined,
+          handoff,
+        ),
+      ).resolves.toEqual(ordinary);
+      expect(transportFetch).toHaveBeenCalledTimes(1);
+      const candidate = dashboardConfigV2Schema.parse(draft);
+      const changed = await readCanvasCard(
+        id,
+        "canvas-card",
+        usable,
+        controller.signal,
+        candidate,
+        handoff,
+      );
+      expect(changed.queries).toMatchObject([
+        { status: "ok", current: values(1), reference: values(1) },
+      ]);
+      expect(transportFetch).toHaveBeenCalledTimes(2);
+      expect(transportFetch.mock.calls[1]?.[1]?.method).toBe("POST");
+    } finally {
+      transportFetch.mockRestore();
+      clientClock.mockRestore();
+    }
     draft.cards[0]!.queries[0]!.source.siteId = "site-b1";
     expect(
       (await call(env, "owner", "POST", { id, query, body: payload })).json
