@@ -7,11 +7,13 @@ import {
 
 import { createDatasetKey, type DatasetRow } from "@/lib/analytics/dataset";
 
-import { chartShowsAxes } from "./canvas-chart-chrome";
+import { chartReferenceLabels, chartShowsAxes } from "./canvas-chart-chrome";
 import { canvasMetricPolarity } from "./canvas-metric-presentation";
 import {
   canvasCategoryAppearance,
   canvasComparisonColor,
+  canvasComparisonInGradient,
+  canvasSeriesComparisonColor,
   resolveCanvasColor,
 } from "./canvas-palette";
 import {
@@ -102,6 +104,8 @@ export function canvasPairsScene(
     (after && before.column.unit !== after.column.unit)
   )
     return null;
+  const previousA = referenceByRow(props, before);
+  const previousB = after ? referenceByRow(props, after) : null;
   const all = dat.rows.flatMap((row) => {
     const a = number(before, row),
       b = after ? number(after, row) : 0;
@@ -113,11 +117,6 @@ export function canvasPairsScene(
     canvasFieldOverride(after ?? before, props.model.visual)?.color,
   );
   const shown = all.slice(0, dataCap(props, 16));
-  // Lollipop and range bar take the header comparison; slope and dumbbell
-  // already compare two sides of their own.
-  const compared = mode === "lollipop" || mode === "range-bar";
-  const previousA = compared ? referenceByRow(props, before) : null;
-  const previousB = compared && after ? referenceByRow(props, after) : null;
   const previousOf = (row: DatasetRow) => {
     const key = createDatasetKey(row.key);
     const a = previousA?.get(key);
@@ -126,9 +125,11 @@ export function canvasPairsScene(
   };
   const referenceOf = (row: DatasetRow) => {
     const { a, b } = previousOf(row);
-    return a && b
-      ? ([Math.min(a.value, b.value), Math.max(a.value, b.value)] as const)
-      : undefined;
+    if (!a || !b) return undefined;
+    // A slope's previous line keeps its two sides; other marks take a range.
+    return mode === "slope"
+      ? ([a.value, b.value] as const)
+      : ([Math.min(a.value, b.value), Math.max(a.value, b.value)] as const);
   };
   const domain = range(
     all.flatMap(({ row, a, b }) => [a, b, ...(referenceOf(row) ?? [])]),
@@ -140,7 +141,8 @@ export function canvasPairsScene(
     a: number,
     b: number,
   ): readonly PlotTip["rows"][] => {
-    if (!previousA) return [];
+    // A slope's tooltip lists every category, so it words its own.
+    if (!previousA || mode === "slope") return [];
     const previous = previousOf(row);
     const rowsOf = (
       field: CanvasBoundField,
@@ -178,6 +180,7 @@ export function canvasPairsScene(
     ) as [string, string],
     paired: Boolean(after),
     unitName: unit(before),
+    previousLabel: chartReferenceLabels(props.messages).previous,
     shown: [shown.length, all.length],
     rows: shown.map(({ row, a, b }, index) => {
       // Slope draws one line per category, so each takes a category colour;
@@ -200,6 +203,10 @@ export function canvasPairsScene(
         b,
         range: a <= b ? [a, b] : [b, a],
         reference: referenceOf(row),
+        referenceColor:
+          mode === "slope"
+            ? canvasSeriesComparisonColor(index, shown.length, color)
+            : undefined,
         color,
         tip: {
           title,
@@ -215,19 +222,39 @@ export function canvasPairsScene(
 }
 
 /**
- * What each colour means: one entry per slope line, the two dumbbell ends,
- * or the current and previous period once a bar mode shows the comparison.
- * A single-colour plot needs none.
+ * What each colour means: one entry per slope line (and its previous period,
+ * unless the lines take a gradient), the two dumbbell ends and their previous
+ * period, or the current and previous period once a bar mode shows the
+ * comparison. A single-colour plot needs none.
  */
 function pairsLegend(props: CanvasPlotProps, scene: CanvasPairsScene) {
-  if (scene.mode === "slope")
-    return scene.rows.map(({ key, label, color }) => ({ key, label, color }));
+  const previous = chartReferenceLabels(props.messages).previous;
+  if (scene.mode === "slope") {
+    const named = !canvasComparisonInGradient(scene.rows.length);
+    return scene.rows.flatMap(
+      ({ key, label, color, reference, referenceColor }) => [
+        { key, label, color },
+        ...(named && previous && reference && referenceColor
+          ? [
+              {
+                key: `previous-${key}`,
+                label: `${label} · ${previous}`,
+                color: referenceColor,
+                dashed: true,
+              },
+            ]
+          : []),
+      ],
+    );
+  }
   if (scene.mode === "dumbbell" && scene.paired)
     return [
       { key: "before", label: scene.sides[0], color: scene.neutral },
       { key: "after", label: scene.sides[1], color: scene.primary },
+      ...(previous && scene.rows.some((row) => row.reference)
+        ? [{ key: "previous", label: previous, color: scene.comparison }]
+        : []),
     ];
-  const previous = props.messages.dashboardHeader?.previousPeriod;
   if (!previous || !scene.rows.some((row) => row.reference)) return [];
   return [
     {
