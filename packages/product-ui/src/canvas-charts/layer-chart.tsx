@@ -488,6 +488,22 @@ export function CanvasLayerChart({
       ] as [number, number])
     : (plane.sharedDomain?.x?.map((v) => projectChecked(xScale, v)) as
         [number, number] | undefined);
+  const gapBars =
+    isContinuous && !shownX && visible.some((l) => l.mark === "bar");
+  // Recharts' "gap" padding is the smallest step over the whole span. With
+  // exactly two positions that is all of the width, so both bars vanish: give
+  // each of the two its own half of the plot instead.
+  const barPositions = gapBars
+    ? [
+        ...new Set(
+          chartRows.flatMap(({ x }) => (typeof x === "number" ? [x] : [])),
+        ),
+      ].sort((a, b) => a - b)
+    : [];
+  const barPair =
+    barPositions.length === 2
+      ? { at: barPositions, half: (barPositions[1]! - barPositions[0]!) / 2 }
+      : null;
   const references = (plane.referenceLines ?? []).map((r) => ({
     ...r,
     projected: projectChecked(axes[r.axis], r.value),
@@ -567,15 +583,17 @@ export function CanvasLayerChart({
               isContinuous ? "linear" : xScale === "point" ? "point" : "band"
             }
             domain={
-              shownX ?? (isContinuous ? ["dataMin", "dataMax"] : undefined)
+              shownX ??
+              (barPair
+                ? [barPair.at[0]! - barPair.half, barPair.at[1]! + barPair.half]
+                : isContinuous
+                  ? ["dataMin", "dataMax"]
+                  : undefined)
             }
             hide={!showAxes}
             // Keep the first and last bar of a time axis inside the plot.
-            padding={
-              isContinuous && !shownX && visible.some((l) => l.mark === "bar")
-                ? "gap"
-                : undefined
-            }
+            padding={gapBars && !barPair ? "gap" : undefined}
+            ticks={barPair?.at}
             tickFormatter={projectedXTick}
             tick={CHART_TICK}
             tickLine={false}
