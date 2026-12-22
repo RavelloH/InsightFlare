@@ -67,6 +67,8 @@ export interface CanvasMeterChartProps {
   readonly targetText?: string | number | null;
   /** Localized label and value for the gauge target. */
   readonly targetDescription?: string;
+  /** How much of the target a progress bar has reached, formatted. */
+  readonly completionText?: string;
   /** Localized legend text for the previous-period marker. */
   readonly priorLegendLabel?: string;
   /** Accessible and hover description of the whole meter. */
@@ -228,6 +230,7 @@ export function CanvasMeterChart({
   exactActual,
   targetText,
   targetDescription,
+  completionText,
   priorLegendLabel,
   valueLabel,
   fieldDescription,
@@ -450,31 +453,48 @@ export function CanvasMeterChart({
       </div>
     );
   }
+  const bullet = kind === "bullet";
   const meterThickness = 24;
-  const thresholdBandStarts = new Map([[0, color]]);
-  for (const threshold of [...thresholds].sort((a, b) => a.value - b.value)) {
+  const sorted = [...thresholds].sort((a, b) => a.value - b.value);
+  // A bullet bar is graded along its length: each threshold band is solid as
+  // far as the actual reaches and tinted beyond. Progress is one fill toward
+  // its target, coloured by the threshold reached.
+  const bandStarts = new Map([[0, color]]);
+  for (const threshold of sorted) {
     const ratio = (threshold.value - min) / (max - min);
-    if (ratio < 1) thresholdBandStarts.set(Math.max(0, ratio), threshold.color);
+    if (ratio < 1) bandStarts.set(Math.max(0, ratio), threshold.color);
   }
-  const thresholdBands = [...thresholdBandStarts];
-  const meterSegments = thresholdBands.flatMap(([start, fill], index) => {
-    const end = thresholdBands[index + 1]?.[0] ?? 1;
+  const bands = bullet
+    ? [...bandStarts]
+    : ([
+        [
+          0,
+          sorted.filter((item) => item.value <= actual).at(-1)?.color ?? color,
+        ],
+      ] as const);
+  const meterSegments = bands.flatMap(([start, fill], index) => {
+    const end = bands[index + 1]?.[0] ?? 1;
     const filledEnd = Math.min(end, Math.max(start, clamped));
     return [
-      {
-        key: `filled-${index}`,
-        length: (filledEnd - start) * 100,
-        fill,
-      },
+      { key: `filled-${index}`, length: (filledEnd - start) * 100, fill },
       {
         key: `track-${index}`,
         length: (end - filledEnd) * 100,
-        fill: thresholds.length
-          ? `color-mix(in srgb, ${fill} 24%, var(--muted))`
-          : "var(--muted)",
+        fill:
+          bullet && thresholds.length
+            ? `color-mix(in srgb, ${fill} 24%, var(--muted))`
+            : "var(--muted)",
       },
     ].filter(({ length }) => length > 0);
   });
+  // A progress bar ends at its target unless a range says otherwise, so only a
+  // target short of the end is marked.
+  const markedTarget =
+    targetRatio != null &&
+    targetRatio >= 0 &&
+    (bullet ? targetRatio <= 1 : targetRatio < 1)
+      ? targetRatio * 100
+      : null;
   return (
     // The figure stays at the top like every tile; the bar rests on the
     // bottom edge.
@@ -489,7 +509,17 @@ export function CanvasMeterChart({
               ? "text-3xl leading-none"
               : "text-2xl leading-none"
         }
-        badge={badge}
+        // Progress keeps its figure row for the percentage; the change sits
+        // with the previous period below.
+        badge={
+          bullet ? (
+            badge
+          ) : completionText ? (
+            <span className="ml-auto font-mono text-xs font-medium tabular-nums">
+              {completionText}
+            </span>
+          ) : null
+        }
         after={
           targetText != null ? (
             <span className="text-sm font-normal tracking-normal text-muted-foreground">
@@ -506,14 +536,19 @@ export function CanvasMeterChart({
           className="mt-auto flex w-full shrink-0 flex-col gap-1.5"
         >
           {priorLegendLabel || outOfRange ? (
-            <div className="flex min-w-0 items-center justify-between gap-2 text-[0.6875rem] leading-4 text-muted-foreground">
+            // The range takes its own line before the previous value truncates.
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-[0.6875rem] leading-4 text-muted-foreground">
               {priorLegendLabel ? (
-                <HoverHint content={priorLegendLabel} whenTruncated>
-                  <span className="min-w-0 truncate">{priorLegendLabel}</span>
-                </HoverHint>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <HoverHint content={priorLegendLabel} whenTruncated>
+                    <span className="min-w-0 truncate">{priorLegendLabel}</span>
+                  </HoverHint>
+                  {bullet ? null : badge}
+                </span>
               ) : null}
-              {outOfRange ? (
-                <span className="shrink-0">
+              {/* The percentage already says how far past its target. */}
+              {outOfRange && !(completionText && targetRatio === 1) ? (
+                <span className="ml-auto shrink-0">
                   {minText} – {maxText}
                 </span>
               ) : null}
@@ -548,7 +583,13 @@ export function CanvasMeterChart({
             </ChartContainer>
           ) : null}
           {unscaled ? null : (
-            <ChartContainer className="aspect-auto h-6 min-h-0 w-full min-w-0">
+            // A bullet's target mark stands proud of its bar.
+            <ChartContainer
+              className={cn(
+                "aspect-auto min-h-0 w-full min-w-0",
+                bullet ? "h-8" : "h-6",
+              )}
+            >
               <BarChart
                 data={[
                   {
@@ -574,13 +615,9 @@ export function CanvasMeterChart({
                     isAnimationActive={false}
                   />
                 ))}
-                {/* A progress bar ends at its target unless a range says
-                    otherwise, so only a target short of the end is marked. */}
-                {targetRatio != null &&
-                targetRatio >= 0 &&
-                (kind === "progress" ? targetRatio < 1 : targetRatio <= 1) ? (
+                {markedTarget !== null ? (
                   <ReferenceLine
-                    x={targetRatio * 100}
+                    x={markedTarget}
                     stroke="var(--foreground)"
                     strokeWidth={2}
                     isFront

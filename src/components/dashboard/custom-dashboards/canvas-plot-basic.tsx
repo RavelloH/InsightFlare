@@ -143,11 +143,25 @@ function MetricPlot(props: CanvasPlotProps) {
     const targetValue = target
       ? canvasNumber(canvasScalar(target), target.column)?.value
       : plotOptions.target;
+    const priorField = referenceTwin(props, lead);
+    const prior =
+      priorField && priorField.column.unit === lead.column.unit
+        ? canvasNumber(canvasScalar(priorField), priorField.column)?.value
+        : undefined;
+    // A bullet graph's own scale runs past everything it compares, so its
+    // target mark sits inside the bar.
+    const end =
+      targetValue != null && targetValue > 0 && model.presetId === "bullet"
+        ? Math.max(
+            targetValue,
+            a?.value ?? 0,
+            prior ?? 0,
+            ...(plotOptions.threshold ?? []).map(({ value }) => value),
+          ) * 1.2
+        : targetValue;
     const domain =
       plotOptions.range ??
-      (targetValue != null && targetValue > 0
-        ? { min: 0, max: targetValue }
-        : null);
+      (end != null && end > 0 ? { min: 0, max: end } : null);
     // A gauge is its scale; a bar without one (a target of zero or less and
     // no range) still shows its figure and target.
     if (!a || (!domain && model.presetId === "gauge"))
@@ -182,17 +196,14 @@ function MetricPlot(props: CanvasPlotProps) {
         : onScale(targetValue);
     // The header's previous period: a gold mark at last period's value and
     // the change beside the figure; the target keeps its dark mark.
-    const priorField = referenceTwin(props, lead);
-    const prior =
-      priorField && priorField.column.unit === lead.column.unit
-        ? canvasNumber(canvasScalar(priorField), priorField.column)?.value
-        : undefined;
-    // A previous value off the scale has no mark; its label still says it.
+    // A previous value off the scale fills its bar like the actual does; a
+    // gauge has no place for its mark, so only the label says it.
     const priorRatio = position(prior);
     const priorMark =
-      priorRatio !== null && priorRatio >= 0 && priorRatio <= 1
-        ? priorRatio
-        : null;
+      priorRatio === null ||
+      (model.presetId === "gauge" && (priorRatio < 0 || priorRatio > 1))
+        ? null
+        : Math.min(1, Math.max(0, priorRatio));
     const priorLabel =
       priorField && prior !== undefined
         ? `${props.messages.dashboardHeader?.previousPeriod ?? ""} ${formatCanvasFieldCell(
@@ -221,10 +232,18 @@ function MetricPlot(props: CanvasPlotProps) {
       model.presetId === "gauge" && targetText != null
         ? `${props.messages.customDashboards.canvas.editor.target} ${targetText}`
         : undefined;
+    // Rounded down: a target not yet reached never reads as 100%.
+    const completionText =
+      model.presetId === "progress" && targetValue != null && targetValue > 0
+        ? new Intl.NumberFormat(locale, { style: "percent" }).format(
+            Math.floor((a.value / targetValue) * 100 + 1e-9) / 100,
+          )
+        : undefined;
     const valueLabel = [
       fieldDescription,
       exactActual ?? actualText,
       targetDescription ?? targetText,
+      completionText,
       priorLabel,
     ]
       .filter((v) => v != null)
@@ -236,6 +255,7 @@ function MetricPlot(props: CanvasPlotProps) {
         exactActual={exactActual}
         targetText={targetText}
         targetDescription={targetDescription}
+        completionText={completionText}
         priorLegendLabel={priorLabel ?? undefined}
         valueLabel={valueLabel}
         fieldDescription={fieldDescription}
