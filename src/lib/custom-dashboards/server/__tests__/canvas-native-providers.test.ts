@@ -508,6 +508,64 @@ describe("P3 private Canvas executes the authenticated native providers", () => 
     }
   });
 
+  it("reads the previous period of a funnel and a cohort report that a card compares", async () => {
+    const { db, env } = createFixture();
+    try {
+      db.prepare(
+        `INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,started_at,last_activity_at,duration_ms,status,pathname,hostname,country)
+        VALUES(1,'a','before','s-prev','u-prev',?1,?1,100,'complete','/start','fixture.test','US')`,
+      ).run(startMs - 10 * 60_000);
+      const funnel = await createD1FunnelDefinitionResource(env).create(
+        "a",
+        "Start then finish",
+        {
+          filterDslVersion: 1,
+          progressionScope: "session",
+          conversionWindowMs: null,
+          steps: [
+            { id: "start", name: "Start", filterDsl: 'page.path eq "/start"' },
+            { id: "finish", name: "Finish", filterDsl: 'page.path eq "/done"' },
+          ],
+        },
+      );
+      const compared = {
+        ...context,
+        filterDsl: "",
+        comparison: "previous",
+      } as const;
+      const chosen = config([
+        fixed("funnel", "funnel.steps", "ordered-steps", {
+          sourceParams: { funnelId: funnel.id },
+          context: compared,
+        }),
+        fixed("cohort", "retention.cohorts", "cohort-matrix", {
+          semanticParams: { granularity: "day" },
+          context: compared,
+        }),
+      ]);
+      const result = await readPrivateCanvasCardData(request, env, {
+        session: claims("member"),
+        dashboardTeamId: "t",
+        config: chosen,
+        card: chosen.cards[0]!,
+        timeRange,
+        nowMs,
+      });
+      expect(result.queries.map(({ status }) => status)).toEqual(["ok", "ok"]);
+      const counts = (datasets: readonly TypedDataset[]) => {
+        const steps = get(datasets, "funnel");
+        if (steps.kind !== "funnel") throw new Error("expected a funnel");
+        return steps.business.steps.map(({ progression }) => progression.count);
+      };
+      expect(counts(result.datasets)).toEqual([2, 1]);
+      expect(counts(result.referenceDatasets)).toEqual([1, 0]);
+      expect(get(result.referenceDatasets, "cohort").kind).toBe("cohort");
+      expect(result.queriesExecuted).toBe(4);
+    } finally {
+      db.close();
+    }
+  });
+
   it("lets the header comparison override a card that only switched its own comparison off", async () => {
     const { db, env } = createFixture();
     try {

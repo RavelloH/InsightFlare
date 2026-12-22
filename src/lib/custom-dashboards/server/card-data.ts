@@ -1920,6 +1920,18 @@ async function exploreCanvasQuery(
   };
 }
 
+/** Fixed reads whose provider answers the previous period beside the current. */
+const NATIVE_COMPARISON_SHAPES: readonly string[] = [
+  "scalar",
+  "time-series",
+  "category-series",
+];
+/** Reports compared by reading them again over the reference window. */
+const REREAD_COMPARISON_SHAPES: readonly string[] = [
+  "ordered-steps",
+  "cohort-matrix",
+];
+
 async function fixedCanvasQuery(
   config: DashboardConfigV2,
   query: Exclude<DashboardQueryV2, { kind: "explore" }>,
@@ -1931,17 +1943,22 @@ async function fixedCanvasQuery(
   const { context } = query;
   const header = headerReference(query, options);
   const comparability =
-    ["scalar", "time-series", "category-series"].includes(query.shape) &&
-    query.kind !== "realtime";
+    NATIVE_COMPARISON_SHAPES.includes(query.shape) && query.kind !== "realtime";
+  const reread =
+    header ??
+    (REREAD_COMPARISON_SHAPES.includes(query.shape) &&
+    comparisonMode(config, query) === "previous"
+      ? { mode: "previous" as const }
+      : undefined);
   // The header reference is a second read of the same query in the reference
   // window, so every non-realtime shape can take it.
-  if (header && query.kind !== "realtime") {
+  if (reread && query.kind !== "realtime") {
     const currentWindow = bindingWindow(
       canvasGlobalWindow(config, options),
       context.range,
       options.nowMs,
     );
-    const refWindow = requestedReferenceWindow(header, currentWindow);
+    const refWindow = requestedReferenceWindow(reread, currentWindow);
     const queryWithoutReference = {
       ...query,
       context: { ...context, comparison: "off" as const },
@@ -1966,7 +1983,7 @@ async function fixedCanvasQuery(
       range: undefined,
     };
     const ref = await fixedCanvasQuery(
-      referenceConfig(config, header),
+      referenceConfig(config, reread),
       { ...queryWithoutReference, context: referenceContext },
       sourceCard,
       {
@@ -2189,7 +2206,9 @@ export async function readCanvasCardData(
       const defer =
         currentFirst &&
         query.kind === "fixed" &&
-        ["scalar", "time-series", "category-series"].includes(query.shape) &&
+        [...NATIVE_COMPARISON_SHAPES, ...REREAD_COMPARISON_SHAPES].includes(
+          query.shape,
+        ) &&
         (options.reference || comparisonMode(config, query) === "previous");
       const current = await fixedCanvasQuery(
         config,
