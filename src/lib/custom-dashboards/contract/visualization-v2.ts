@@ -814,11 +814,8 @@ export const P3_PRESETS = [
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "bigCube",
     options: {},
-    roles: {
-      step: { min: 1, max: 1, kind: "any" },
-      count: { min: 1, max: 1, kind: "numeric" },
-      conversion: { min: 1, max: 1, kind: "numeric" },
-    },
+    // The chart draws the whole funnel result, so one field names it.
+    roles: { step: { min: 1, max: 1, kind: "any" } },
   },
   {
     id: "retention",
@@ -829,11 +826,7 @@ export const P3_PRESETS = [
     allowedSizes: ["bigCube"],
     defaultSize: "bigCube",
     options: {},
-    roles: {
-      cohort: { min: 1, max: 1, kind: "any" },
-      age: { min: 1, max: 1, kind: "any" },
-      retention: { min: 1, max: 1, kind: "numeric" },
-    },
+    roles: { cohort: { min: 1, max: 1, kind: "any" } },
   },
   {
     id: "table",

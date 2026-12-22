@@ -138,7 +138,6 @@ const ROLE_SEMANTICS: Readonly<Record<string, readonly string[]>> = {
   x: ["day-of-week"],
   y: ["hour-of-day"],
   cohort: ["cohort-start"],
-  age: ["cohort-age"],
   step: ["funnel-step"],
   bin: ["distribution-bin"],
   binX: ["distribution-bin"],

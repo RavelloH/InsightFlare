@@ -245,13 +245,13 @@ export const SPECIAL_CANVAS_CARDS: readonly DashboardCardV2[] = [
     "funnel",
     "Signup funnel",
     fixed("funnel.steps", "ordered-steps", { funnelId: "demo-funnel-signup" }),
-    { step: "step", count: "count", conversion: "conversion" },
+    { step: "step" },
   ),
   make(
     "retention",
     "Weekly retention",
     fixed("retention.cohorts", "cohort-matrix", {}, { granularity: "week" }),
-    { cohort: "cohort", age: "age", retention: "retention" },
+    { cohort: "cohort" },
   ),
   make("table", "Model usage and duration", pairedMeasures(count.id), {
     dimensions: ["model", "source"],

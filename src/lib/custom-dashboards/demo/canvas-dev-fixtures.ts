@@ -1846,22 +1846,6 @@ export function canvasDevFixtures(
     ],
     [
       variant(
-        funnel,
-        "funnel_formats",
-        "Signup funnel / compact and percent",
-        {},
-        styled(
-          {
-            count: { format: "compact" },
-            conversion: { format: "percent", decimals: 2 },
-          },
-          "data",
-        ),
-      ),
-      "bigCube",
-    ],
-    [
-      variant(
         card("time-bar"),
         "time-bar_colour",
         "Daily runs / secondary-2 token",

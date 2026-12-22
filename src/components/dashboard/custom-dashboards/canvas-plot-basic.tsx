@@ -966,6 +966,17 @@ function tableFields(
   reference: boolean,
 ): readonly CanvasBoundField[] {
   const roles = reference ? model.referenceRoles : model.roles;
+  const columnsOf = (dataset: CanvasBoundField["dataset"]) =>
+    dataset.columns.map((column) => ({
+      ref: { datasetId: dataset.id, fieldId: column.id },
+      column,
+      dataset,
+    }));
+  // A funnel or cohort chart binds one field and draws the whole result.
+  if (model.family === "funnel" || model.family === "cohort") {
+    const source = Object.values(roles).flat()[0]?.dataset;
+    if (source) return columnsOf(source);
+  }
   const chosen = (
     model.presetId === "table"
       ? [...(roles.dimensions ?? []), ...(roles.measures ?? [])]
@@ -998,20 +1009,9 @@ function tableFields(
     const specialized = visual.specialized
       ? inputs.find(({ id }) => id === visual.specialized?.datasetId)
       : undefined;
-    if (specialized)
-      return specialized.columns.map((column) => ({
-        ref: { datasetId: specialized.id, fieldId: column.id },
-        column,
-        dataset: specialized,
-      }));
+    if (specialized) return columnsOf(specialized);
   }
-  return inputs.flatMap((dataset) =>
-    dataset.columns.map((column) => ({
-      ref: { datasetId: dataset.id, fieldId: column.id },
-      column,
-      dataset,
-    })),
-  );
+  return inputs.flatMap(columnsOf);
 }
 
 function groupTableFields(
