@@ -1,4 +1,9 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Request } from "@playwright/test";
+
+import type {
+  CollectBatchV1,
+  CollectRecordV1,
+} from "../../src/lib/events/collect-batch-v1";
 
 type ApiEnvelope<T> = {
   data?: T;
@@ -31,26 +36,46 @@ export async function signIn(
   await expect(page).toHaveURL(/\/(?:api\/public\/session|zh\/app)\/?$/);
 }
 
+/** Records of one browser SDK batch; empty for any other request. */
+export function collectRecords(request: Request): CollectRecordV1[] {
+  if (!request.url().endsWith("/submit") || request.method() !== "POST")
+    return [];
+  try {
+    return (request.postDataJSON() as CollectBatchV1).records ?? [];
+  } catch {
+    return [];
+  }
+}
+
 export function waitForCollectResponse(
   page: Page,
-  expected: { kind: string; pathname: string },
+  expected: { kind: CollectRecordV1["kind"]; pathname: string; name?: string },
 ) {
-  return page.waitForResponse((response) => {
-    if (!response.url().endsWith("/collect")) return false;
-    const request = response.request();
-    if (request.method() !== "POST") return false;
-    try {
-      const payload = JSON.parse(request.postData() || "{}") as {
-        kind?: string;
-        pathname?: string;
-      };
-      return (
-        payload.kind === expected.kind && payload.pathname === expected.pathname
-      );
-    } catch {
-      return false;
-    }
-  });
+  return page.waitForResponse((response) =>
+    collectRecords(response.request()).some(
+      (record) =>
+        record.kind === expected.kind &&
+        record.context.pathname === expected.pathname &&
+        (expected.name === undefined ||
+          (record.kind === "event" && record.name === expected.name)),
+    ),
+  );
+}
+
+/** The signed token the served SDK renews through its script endpoint. */
+export async function readCollectToken(
+  page: Page,
+  siteId: string,
+): Promise<string> {
+  const token = await page.evaluate(async (siteId) => {
+    const response = await fetch(
+      `/script.js?siteId=${encodeURIComponent(siteId)}&if_refresh=1`,
+      { cache: "no-store" },
+    );
+    return response.headers.get("x-insightflare-collect-token") || "";
+  }, siteId);
+  expect(token).toMatch(/^eyJ/);
+  return token;
 }
 
 export async function createSiteThroughUi(

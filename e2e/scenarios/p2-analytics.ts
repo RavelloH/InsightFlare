@@ -86,6 +86,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       // server-linked Visit also has a different Browser key, which must not
       // satisfy both predicates by mixing two different event rows.
       const anchor = nowMs - 60 * 60 * 1000;
+      // Visit IDs are global and the Goals scenario seeds the same fixture.
+      const runId = context.runId + "-p2";
       const sitePk =
         "(SELECT site_pk FROM site_identities WHERE site_id = " +
         sqlText(siteId) +
@@ -94,19 +96,19 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         buildGoalSeed({
           eventName: EVENT_NAME,
           nowMs: anchor,
-          runId: context.runId,
+          runId,
           siteId,
         }).trimEnd(),
         "UPDATE events SET source='server' WHERE site_pk=" +
           sitePk +
           " AND event_id=" +
-          sqlText(context.runId + "-goal-event-b") +
+          sqlText(runId + "-goal-event-b") +
           ";",
         "INSERT INTO events (site_pk,event_id,event_name_id,occurred_at,received_at,source,node_count,payload_bytes) " +
           "SELECT " +
           sitePk +
           "," +
-          sqlText(context.runId + "-p2-independent") +
+          sqlText(runId + "-p2-independent") +
           ",id," +
           anchor +
           "," +
@@ -123,13 +125,13 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           "SELECT " +
           sitePk +
           "," +
-          sqlText(context.runId + "-p2-unrelated") +
+          sqlText(runId + "-p2-unrelated") +
           ",id," +
           anchor +
           "," +
           anchor +
           ",'browser'," +
-          sqlText(context.runId + "-goal-visit-b") +
+          sqlText(runId + "-goal-visit-b") +
           ",1,2 FROM event_names WHERE owner_scope=" +
           sitePk +
           " AND name='p2_unrelated';",

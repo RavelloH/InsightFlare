@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { apiRequest } from "../support/api";
-import { signIn } from "../support/browser";
+import { readCollectToken, signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
 
 export function registerSystemLifecycleScenarios(context: E2eContext) {
@@ -134,14 +134,7 @@ export function registerSystemLifecycleScenarios(context: E2eContext) {
       throw new Error("E2E clock did not return a timestamp.");
     }
 
-    const collectToken = await page.evaluate(async (siteId) => {
-      const script = await fetch(
-        `/script.js?siteId=${encodeURIComponent(siteId)}`,
-        { cache: "no-store" },
-      ).then((response) => response.text());
-      return script.match(/"collectToken":"([^"\\]+)"/)?.[1] || "";
-    }, siteA?.id || "");
-    expect(collectToken).not.toBe("");
+    const collectToken = await readCollectToken(page, siteA?.id || "");
 
     const analyticsBeforeExpiredToken = await readSiteOverview(
       page,
