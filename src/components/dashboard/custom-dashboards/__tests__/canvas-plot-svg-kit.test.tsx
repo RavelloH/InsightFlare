@@ -29,6 +29,7 @@ const messages = {
   common: { noData: "Empty" },
   customDashboards: {
     card: { unsupported: "Unsupported" },
+    fullCategoryOther: "Unlisted",
     canvas: { editor: { netChange: "Net change" } },
   },
 } as AppMessages;
@@ -431,5 +432,35 @@ describe("SVG scenes in the V1 chart language", () => {
     });
     if (scene?.kind !== "columns") throw new Error("expected columns");
     expect(scene.columns.map((column) => column.share)).toEqual([5 / 8, 1]);
+  });
+
+  it("accumulates a ranked breakdown towards its whole, without a rest column", () => {
+    const rows = [
+      { model: "astra", runs: 5 },
+      { model: "luna", runs: 3 },
+    ];
+    const listed = source(
+      "pareto",
+      [col("model", "string"), col("runs", "integer", "measure")],
+      rows,
+    );
+    const data: DatasetTable = {
+      ...listed,
+      metadata: {
+        ...listed.metadata,
+        completeness: "partial",
+        categoryShare: { basis: "all-views", denominator: 16 },
+      },
+    };
+    const scene = bars("pareto", data, {
+      category: ["model"],
+      weight: ["runs"],
+    });
+    if (scene?.kind !== "columns") throw new Error("expected columns");
+    expect(scene.columns.map((column) => column.share)).toEqual([
+      5 / 16,
+      8 / 16,
+    ]);
+    expect(scene.legend.at(-1)?.label).toBe("Σ % · Unlisted 50%");
   });
 });

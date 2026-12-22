@@ -983,16 +983,25 @@ function pareto(props: CanvasPlotProps): CanvasBarsScene | null {
   const base = measured(props);
   if (!base) return null;
   const { cat, value, dat, rows } = base;
-  if (!hasCanvasCompletePartition(value)) return null;
   if (rows.length !== dat.rows.length || rows.some(({ count }) => count < 0))
     return null;
+  const returned = rows.reduce((sum, { count }) => sum + count, 0);
+  // A ranked breakdown accumulates towards its own whole, so the line stops
+  // short of 100% by the part no column draws.
+  const ranked = canvasShareWhole(value, returned);
+  if (!ranked) return null;
   rows.sort(
     (a, b) =>
       b.count - a.count ||
       createDatasetKey([a.key]).localeCompare(createDatasetKey([b.key])),
   );
-  const total = rows.reduce((sum, { count }) => sum + count, 0);
+  const total = ranked.whole;
   const share = total > 0;
+  const copy = props.messages.customDashboards;
+  const rest =
+    share && ranked.rest > 0
+      ? ` · ${ranked.unlisted ? copy.fullCategoryOther : copy.other} ${percent(props, ranked.rest / total)}`
+      : "";
   const previous = referenceByRow(props, value);
   const previousOf = (row: DatasetRow) =>
     previous ? previous.get(createDatasetKey(row.key)) : undefined;
@@ -1039,7 +1048,9 @@ function pareto(props: CanvasPlotProps): CanvasBarsScene | null {
                   },
                 ]
               : []),
-            ...(share ? [{ key: "share", label: "Σ %", color: SHARE }] : []),
+            ...(share
+              ? [{ key: "share", label: `Σ %${rest}`, color: SHARE }]
+              : []),
           ]
         : [],
     shown: [shown.length, rows.length],
