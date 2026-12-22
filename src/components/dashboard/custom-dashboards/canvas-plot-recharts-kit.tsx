@@ -38,10 +38,12 @@ export function plotLegend(
 
 /** The "no data" or "unsupported" line shown in place of a plot. */
 export function PlotEmpty({ props }: { readonly props: CanvasPlotProps }) {
+  const unsupported = props.model.datasets.some(({ rows }) => rows.length);
   return (
     <CanvasChartEmpty
+      unsupported={unsupported}
       text={
-        props.model.datasets.some(({ rows }) => rows.length)
+        unsupported
           ? props.messages.customDashboards.card.unsupported
           : props.messages.common.noData
       }

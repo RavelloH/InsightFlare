@@ -280,11 +280,21 @@ export function SvgLegend({
   items,
   more,
   attributes,
+  trailing,
 }: {
   readonly items: readonly SvgLegendItem[];
   /** Count of items left out, shown as "+N". */
   readonly more?: number;
   readonly attributes?: Readonly<Record<string, string>>;
+  /** A note at the legend row's right end. */
+  readonly trailing?: ReactNode;
 }) {
-  return <ChartLegend items={items} more={more} attributes={attributes} />;
+  return (
+    <ChartLegend
+      items={items}
+      more={more}
+      attributes={attributes}
+      trailing={trailing}
+    />
+  );
 }

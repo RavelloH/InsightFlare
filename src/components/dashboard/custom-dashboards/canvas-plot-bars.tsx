@@ -11,12 +11,17 @@ import {
 import { createDatasetKey, type DatasetRow } from "@/lib/analytics/dataset";
 import type { DataPolarity } from "@/lib/custom-dashboards/contract/definitions";
 
-import { chartShowsAxes } from "./canvas-chart-chrome";
+import {
+  type ChartLegendItem,
+  chartReferenceLabels,
+  chartShowsAxes,
+} from "./canvas-chart-chrome";
 import { canvasMetricPolarity } from "./canvas-metric-presentation";
 import {
   canvasCategoryAppearance,
   canvasCategoryPalette,
   canvasComparisonColor,
+  canvasComparisonInGradient,
   resolveCanvasColor,
 } from "./canvas-palette";
 import {
@@ -126,7 +131,7 @@ function percent(props: CanvasPlotProps, share: number) {
   }).format(share);
 }
 
-/** Horizontal category bars: grouped, stacked or 100% stacked. */
+/** Category bars, either way up: grouped, stacked or 100% stacked. */
 function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
   const cat = role(props, "category"),
     series = role(props, "series");
@@ -252,10 +257,12 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
   const shown = all.slice(0, dataCap(props, 16));
   const partList = [...parts.values()];
   const order = partList.map((part) => part.key);
-  const compare: "bar" | "tick" | undefined = compared
-    ? stack || partList.length > 1
+  // The previous period stands beside each bar or stack; once the parts take
+  // the gradient, a gold tick on each bar keeps the band readable.
+  const compare: "pair" | "tick" | undefined = compared
+    ? canvasComparisonInGradient(partList.length)
       ? "tick"
-      : "bar"
+      : "pair"
     : undefined;
   const refColors = new Map(
     partList.map((part, index) => [
@@ -266,6 +273,9 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
   return {
     kind: "rows",
     mode: "category-bar",
+    orientation:
+      options(props).orientation === "horizontal" ? "horizontal" : "vertical",
+    valueLabels: options(props).labels === "always",
     parts: partList.map(({ polarity: _polarity, ...part }) => ({
       ...part,
       refColor: refColors.get(part.key) ?? COMPARISON,
@@ -282,6 +292,10 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
     shown: [shown.length, all.length],
     rows: shown.map(([key, { row, values, exact, reference }]) => {
       const total = Object.values(values).reduce((sum, v) => sum + v, 0);
+      const priorTotal = Object.values(reference).reduce(
+        (sum, cell) => sum + cell.value,
+        0,
+      );
       return {
         key,
         label: tickLabel(props, cat, row),
@@ -320,6 +334,17 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
             : values,
         colors: {},
         marks: referenceMarks(order, reference, stack),
+        // A 100% stack's previous period is a share of its own total.
+        previous: Object.fromEntries(
+          Object.entries(reference).map(([k, cell]) => [
+            k,
+            stack === "percent"
+              ? priorTotal > 0
+                ? cell.value / priorTotal
+                : 0
+              : cell.value,
+          ]),
+        ),
         select: selectCategory(cat, row),
       };
     }),
@@ -387,7 +412,7 @@ function divergingRows(props: CanvasPlotProps): CanvasBarsScene | null {
         refColor: COMPARISON,
       },
     ],
-    compare: previous ? "bar" : undefined,
+    compare: previous ? "pair" : undefined,
     axis: plotValueAxis(
       range(
         [
@@ -431,6 +456,9 @@ function divergingRows(props: CanvasPlotProps): CanvasBarsScene | null {
       values: { v: count },
       colors: { v: count >= 0 ? POSITIVE : NEGATIVE },
       marks: referenceMarks(["v"], referenceOf(row), undefined),
+      previous: Object.fromEntries(
+        Object.entries(referenceOf(row)).map(([k, cell]) => [k, cell.value]),
+      ),
       select: selectCategory(cat, row),
     })),
   };
@@ -691,17 +719,33 @@ function barsLegend(props: CanvasPlotProps, scene: CanvasBarsScene) {
     );
   }
   if (scene.kind === "columns") return { legend: scene.legend, more: 0 };
-  return {
-    legend:
-      scene.parts.length > 1
-        ? scene.parts.map(({ key, name, color }) => ({
-            key,
-            label: name,
-            color,
-          }))
-        : [],
-    more: 0,
-  };
+  if (options(props).legend === "hide") return { legend: [], more: 0 };
+  const previous = chartReferenceLabels(props.messages).previous;
+  // Each part names its bar and, side by side, its previous period; ticks in
+  // a gradient share one gold, named once.
+  const items: ChartLegendItem[] =
+    scene.parts.length > 1 || scene.compare
+      ? scene.parts.flatMap(({ key, name, color, refColor }) => [
+          { key, label: name, color },
+          ...(scene.compare === "pair"
+            ? [
+                {
+                  key: `previous-${key}`,
+                  label: previous ? `${name} · ${previous}` : name,
+                  color: refColor,
+                },
+              ]
+            : []),
+        ])
+      : [];
+  if (scene.compare === "tick")
+    items.push({
+      key: "previous-period",
+      label: previous,
+      color: scene.parts[0]?.refColor ?? COMPARISON,
+      line: true,
+    });
+  return plotLegend(props, items);
 }
 
 /** The bar presets that have no time axis, drawn by product-ui's CanvasBarsChart. */

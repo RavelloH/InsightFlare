@@ -4,6 +4,7 @@ import {
   type ReactNode,
   useContext,
 } from "react";
+import { CanvasChartNotice } from "@insightflare/product-ui/canvas-charts";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Spinner } from "@insightflare/ui/spinner";
 import {
@@ -202,10 +203,7 @@ export function CardShell({
               <Spinner className="size-5 text-muted-foreground" />
             </div>
           ) : notice ? (
-            <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center text-xs text-muted-foreground">
-              <notice.Icon className="size-5 shrink-0 opacity-70" aria-hidden />
-              <span className="line-clamp-2">{notice.text}</span>
-            </div>
+            <CanvasChartNotice icon={notice.Icon} text={notice.text} />
           ) : (
             <span />
           )}

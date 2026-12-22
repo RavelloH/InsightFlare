@@ -29,6 +29,7 @@ import {
   resolveCanvasColor,
 } from "./canvas-palette";
 import { referenceByRow, type ReferenceCell } from "./canvas-plot-fields";
+import { PlotEmpty } from "./canvas-plot-recharts-kit";
 import {
   canvasEncodingScale,
   type CanvasScaleKind,
@@ -367,7 +368,9 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
       : preset === "area"
         ? "area"
         : "line";
-  const values = model.roles[preset === "bump" ? "rank" : "value"] ?? [];
+  // A rank trend plots ranks; its previous period reads the same role.
+  const valueRole = preset === "bump" ? "rank" : "value";
+  const values = model.roles[valueRole] ?? [];
   const series = dataRole(props, "series");
   const allRows = new Map<Scalar, ChartRow>();
   const labels = new Map<Scalar, string>();
@@ -667,7 +670,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
             : { label: comparisonLayerLabel(base.label) }),
         });
       }
-      const ref = model.referenceRoles.value?.[idx];
+      const ref = model.referenceRoles[valueRole]?.[idx];
       if (isTime && ref) {
         const oldSeries = series ? model.referenceRoles.series?.[0] : undefined;
         const oldX = xFieldFor(x, ref);
@@ -736,19 +739,24 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
               : values.length > 1
                 ? canvasSeriesComparisonColor(idx, values.length, layer.color)
                 : COMPARISON;
+            const inGradient = canvasComparisonInGradient(
+              series ? currentLayers.length : values.length,
+            );
+            // Time bars set the previous period beside each bar, as the
+            // overview's trend does; a gradient keeps the dashed line, as
+            // each previous bar would take its own bar's colour.
+            const paired = preset === "time-bar" && !inGradient;
             layers.push({
               ...layer,
               key,
-              mark: "line",
+              mark: paired ? "bar" : "line",
               overlay: true,
               comparisonOf: layer.key,
-              dash: CHART_COMPARISON_DASH,
+              dash: paired ? undefined : CHART_COMPARISON_DASH,
               color: comparisonColor,
               // In a gradient the comparison reads by its series' colour; up
               // to five each keeps its own "· previous" entry.
-              ...(canvasComparisonInGradient(
-                series ? currentLayers.length : values.length,
-              )
+              ...(inGradient
                 ? { label: layer.label, legend: false as const }
                 : { label: comparisonLayerLabel(layer.label) }),
             });
@@ -1282,10 +1290,6 @@ export function CanvasLayerPlot(props: CanvasPlotProps) {
   return plane && plane.rows.length && plane.layers.length ? (
     <AxisChart plane={plane} props={props} />
   ) : (
-    <p className="px-4 text-sm text-muted-foreground">
-      {props.model.datasets.some(({ rows }) => rows.length)
-        ? props.messages.customDashboards.card.unsupported
-        : props.messages.common.noData}
-    </p>
+    <PlotEmpty props={props} />
   );
 }

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  CanvasChartEmpty,
   CanvasMeterChart,
   CanvasMetricTileChart,
   CanvasPivotTableChart,
@@ -46,6 +47,7 @@ import {
   type ReferenceCell,
   referenceTwin,
 } from "./canvas-plot-fields";
+import { PlotEmpty } from "./canvas-plot-recharts-kit";
 import type { CanvasPlotProps } from "./canvas-render";
 import {
   boundCanvasField,
@@ -86,13 +88,7 @@ function legend(
 }
 
 function NoPlot({ props }: { readonly props: CanvasPlotProps }) {
-  return (
-    <p className="px-4 text-sm text-muted-foreground">
-      {props.model.datasets.some(({ rows }) => rows.length)
-        ? props.messages.customDashboards.card.unsupported
-        : props.messages.common.noData}
-    </p>
-  );
+  return <PlotEmpty props={props} />;
 }
 
 type ThresholdBand = NonNullable<CanvasPresetOptions["threshold"]>[number];
@@ -934,11 +930,7 @@ export function CanvasDataTable({
   }, [fields, active?.reference, narrow, model, locale, messages]);
   const options = model.visual.mode === "preset" ? model.visual.options : {};
   if (!active || !dataset || !fields?.length || !dataset.rows.length)
-    return (
-      <p className="px-4 text-sm text-muted-foreground">
-        {messages.common.noData}
-      </p>
-    );
+    return <CanvasChartEmpty text={messages.common.noData} />;
   const tabs = groups.map((g, i) => ({
     value: g.id,
     label: `${sideLabels[g.reference ? 1 : 0]} ${i + 1}`,

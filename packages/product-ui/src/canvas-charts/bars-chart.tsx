@@ -5,6 +5,7 @@ import {
   CartesianGrid,
   Cell,
   ComposedChart,
+  LabelList,
   Line,
   Rectangle,
   type RectangleProps,
@@ -32,11 +33,12 @@ import {
   type CanvasChartSelect,
   type CanvasChartTip,
   CanvasChartTipBox,
+  canvasColumnTick,
 } from "./plot-kit";
 
 /**
- * Horizontal category bars, diverging bars, waterfalls, Pareto charts and
- * ratio bars, drawn from a resolved scene. Props only: the app resolves
+ * Category bars (either way up), diverging bars, waterfalls, Pareto charts
+ * and ratio bars, drawn from a resolved scene. Props only: the app resolves
  * data, formats, colours and copy before rendering.
  *
  * Unstable: part of the canvas-charts entry point, not covered by semver yet.
@@ -70,6 +72,11 @@ export interface CanvasBarsRow {
   readonly colors: Readonly<Record<string, string>>;
   /** Where the previous period ends on the value axis, per part key. */
   readonly marks: Readonly<Record<string, number>>;
+  /**
+   * The previous period's plotted value per part key (a 0-1 share of its own
+   * total on a 100% chart), drawn as its own bar beside the current one.
+   */
+  readonly previous?: Readonly<Record<string, number>>;
   /** Picking the row filters by this token; undefined filters nothing. */
   readonly select?: unknown;
 }
@@ -112,11 +119,16 @@ export type CanvasBarsScene =
       readonly format: (value: number) => string;
       readonly unitName?: string;
       readonly shown: readonly [number, number];
+      /** Bars grow right (rows, the default) or up (columns). */
+      readonly orientation?: "horizontal" | "vertical";
+      /** Each current bar names its value. */
+      readonly valueLabels?: boolean;
       /**
-       * How the previous period shows: a thin gold bar under a lone bar, or a
-       * gold tick on each bar of a group or stack. Absent without comparison.
+       * How the previous period shows: its own gold bar or stack before the
+       * current one (pair), or a gold tick across each bar when too many
+       * parts would crowd the band (tick). Absent without comparison.
        */
-      readonly compare?: "bar" | "tick";
+      readonly compare?: "pair" | "tick";
     }
   | {
       readonly kind: "columns";
@@ -176,62 +188,50 @@ function axisPixel(
   return (value: number) => start + ((value - domain[0]) / span) * length;
 }
 
-/**
- * A category bar that also shows its previous period: a thin gold bar under
- * a lone bar, or a gold tick across each bar of a group or stack.
- */
-function rowShape(
+/** A gold tick across each bar where its previous period ends. */
+function tickShape(
   scene: RowsScene,
   part: CanvasBarsPart,
   byKey: ReadonlyMap<string, CanvasBarsRow>,
+  domain: readonly [number, number],
 ) {
-  return function RowMark(raw: unknown) {
+  const vertical = scene.orientation === "vertical";
+  return function TickedMark(raw: unknown) {
     const shape = raw as MarkShapeProps;
-    const { y = 0, height = 0, background } = shape;
+    const { x = 0, y = 0, width = 0, height = 0, background } = shape;
     const row = byKey.get(String(shape.payload?.key));
     const mark = row?.marks[part.key];
-    if (
-      mark === undefined ||
-      background?.x === undefined ||
-      background.width === undefined
-    )
-      return <Rectangle {...shape} />;
-    const px = axisPixel(scene.axis.domain, background.x, background.width);
-    if (scene.compare === "tick") {
-      const at = px(mark);
-      return (
-        <g>
-          <Rectangle {...shape} />
-          <line
-            x1={at}
-            x2={at}
-            y1={y - 2}
-            y2={y + height + 2}
-            stroke={part.refColor}
-            strokeWidth={CHART_STROKE_WIDTH}
-            strokeLinecap="round"
-          />
-        </g>
-      );
-    }
-    // The current bar keeps two thirds of its band; the gold one sits under it.
-    const current = Math.max(2, Math.round(height * 0.64));
-    const start = px(0),
-      end = px(mark);
+    const along = vertical
+      ? background?.y !== undefined && background.height !== undefined
+        ? axisPixel(
+            domain,
+            background.y + background.height,
+            -background.height,
+          )
+        : null
+      : background?.x !== undefined && background.width !== undefined
+        ? axisPixel(domain, background.x, background.width)
+        : null;
+    if (mark === undefined || !along) return <Rectangle {...shape} />;
+    const at = along(mark);
     return (
       <g>
-        <Rectangle {...shape} height={current} />
-        <rect
-          x={Math.min(start, end)}
-          y={y + current + 1}
-          width={Math.abs(end - start)}
-          height={Math.max(2, height - current - 1)}
-          fill={part.refColor}
+        <Rectangle {...shape} />
+        <line
+          x1={vertical ? x - 2 : at}
+          x2={vertical ? x + width + 2 : at}
+          y1={vertical ? at : y - 2}
+          y2={vertical ? at : y + height + 2}
+          stroke={part.refColor}
+          strokeWidth={CHART_STROKE_WIDTH}
+          strokeLinecap="round"
         />
       </g>
     );
   };
 }
+
+const previousKey = (key: string) => `previous-${key}`;
 
 function RowsChart({
   scene,
@@ -243,19 +243,49 @@ function RowsChart({
   readonly onSelect?: CanvasChartSelect;
 }) {
   const animation = useChartAnimation();
+  const vertical = scene.orientation === "vertical";
   const byKey = useMemo(
     () => new Map(scene.rows.map((row) => [row.key, row])),
     [scene],
   );
   const data = useMemo(
-    () => scene.rows.map((row) => ({ key: row.key, ...row.values })),
+    () =>
+      scene.rows.map((row) => ({
+        key: row.key,
+        ...row.values,
+        ...Object.fromEntries(
+          Object.entries(row.previous ?? {}).map(([key, value]) => [
+            previousKey(key),
+            value,
+          ]),
+        ),
+      })),
     [scene],
   );
+  // Without axes the tallest column stops short of the card's top.
+  const domain = useMemo((): [number, number] => {
+    const [low, high] = scene.axis.domain;
+    if (showAxes || !vertical || scene.stack === "percent") return [low, high];
+    const sum = (values: Readonly<Record<string, number>>) =>
+      Object.values(values).reduce((total, value) => total + value, 0);
+    const tallest = Math.max(
+      low,
+      ...scene.rows.flatMap((row) =>
+        scene.stack
+          ? [sum(row.values), sum(row.previous ?? {})]
+          : [
+              ...Object.values(row.values),
+              ...Object.values(row.previous ?? {}),
+            ],
+      ),
+    );
+    return [low, chartFlushBarTop(low, tallest)];
+  }, [scene, showAxes, vertical]);
   const categoryWidth = canvasAxisWidth(
     scene.rows.map((row) => row.label),
     120,
   );
-  const tick = useMemo(
+  const rowTick = useMemo(
     () =>
       canvasCategoryTick(
         categoryWidth,
@@ -263,24 +293,90 @@ function RowsChart({
       ),
     [categoryWidth, byKey],
   );
+  const columnTick = useMemo(
+    () => canvasColumnTick((key) => byKey.get(String(key))?.label ?? ""),
+    [byKey],
+  );
+  const ticked = scene.compare === "tick";
+  const paired = scene.compare === "pair";
   const shapes = useMemo(
     () =>
       new Map(
-        scene.compare
-          ? scene.parts.map((part) => [part.key, rowShape(scene, part, byKey)])
+        ticked
+          ? scene.parts.map((part) => [
+              part.key,
+              tickShape(scene, part, byKey, domain),
+            ])
           : [],
       ),
-    [scene, byKey],
+    [scene, byKey, domain, ticked],
   );
-  // The value axis and its grid only on big cards; row names always show.
+  const valueAxis = {
+    type: "number" as const,
+    hide: !showAxes,
+    domain,
+    ticks: showAxes ? scene.axis.ticks : undefined,
+    tickFormatter: scene.format,
+    tick: CHART_TICK,
+    tickLine: false,
+    axisLine: false,
+  };
+  const current = (part: CanvasBarsPart) => (
+    <Bar
+      key={part.key}
+      dataKey={part.key}
+      name={part.name}
+      fill={part.color}
+      stackId={scene.stack ? "current" : undefined}
+      maxBarSize={CHART_MAX_BAR_SIZE}
+      shape={shapes.get(part.key)}
+      {...animation}
+    >
+      {scene.mode === "diverging-bar"
+        ? scene.rows.map((row) => (
+            <Cell key={row.key} fill={row.colors[part.key] ?? part.color} />
+          ))
+        : null}
+      {scene.valueLabels ? (
+        <LabelList
+          dataKey={part.key}
+          position={scene.stack ? "center" : vertical ? "top" : "right"}
+          fill={scene.stack ? "var(--background)" : CHART_TICK.fill}
+          fontSize={CHART_TICK.fontSize}
+          formatter={(value: unknown) =>
+            typeof value === "number" ? scene.format(value) : ""
+          }
+        />
+      ) : null}
+    </Bar>
+  );
+  const previous = (part: CanvasBarsPart) => (
+    <Bar
+      key={previousKey(part.key)}
+      dataKey={previousKey(part.key)}
+      name={part.name}
+      fill={part.refColor}
+      stackId={scene.stack ? "previous" : undefined}
+      maxBarSize={CHART_MAX_BAR_SIZE}
+      {...animation}
+    />
+  );
+  // The previous period sits before the current one, as on the overview's
+  // trend: a stack beside a stack, or each part's pair side by side.
+  const bars = !paired
+    ? scene.parts.map(current)
+    : scene.stack
+      ? [...scene.parts.map(previous), ...scene.parts.map(current)]
+      : scene.parts.flatMap((part) => [previous(part), current(part)]);
+  // The value axis and its grid only on big cards; category names always show.
   return (
     <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
       <ComposedChart
-        layout="vertical"
+        layout={vertical ? "horizontal" : "vertical"}
         data={data}
         margin={chartPlotMargin(showAxes, 8)}
-        barCategoryGap="20%"
-        barGap={1}
+        barCategoryGap="12%"
+        barGap={2}
         onClick={(state) => {
           const row = byKey.get(
             String(state?.activePayload?.[0]?.payload?.key),
@@ -290,30 +386,45 @@ function RowsChart({
         className={onSelect ? "cursor-pointer" : undefined}
       >
         {showAxes ? (
-          <CartesianGrid {...CHART_GRID} vertical horizontal={false} />
+          <CartesianGrid
+            {...CHART_GRID}
+            vertical={!vertical}
+            horizontal={vertical}
+          />
         ) : null}
-        <XAxis
-          type="number"
-          hide={!showAxes}
-          domain={scene.axis.domain}
-          ticks={scene.axis.ticks}
-          tickFormatter={scene.format}
-          tick={CHART_TICK}
-          tickLine={false}
-          axisLine={false}
-          interval="equidistantPreserveStart"
-          minTickGap={CHART_MIN_TICK_GAP}
-        />
-        <YAxis
-          type="category"
-          dataKey="key"
-          tick={tick}
-          tickLine={false}
-          axisLine={false}
-          width={categoryWidth}
-          interval="preserveStart"
-          minTickGap={2}
-        />
+        {vertical ? (
+          <XAxis
+            type="category"
+            dataKey="key"
+            tick={columnTick}
+            tickLine={false}
+            axisLine={false}
+            interval={0}
+          />
+        ) : (
+          <XAxis
+            {...valueAxis}
+            interval="equidistantPreserveStart"
+            minTickGap={CHART_MIN_TICK_GAP}
+          />
+        )}
+        {vertical ? (
+          <YAxis
+            {...valueAxis}
+            width={canvasAxisWidth(scene.axis.ticks.map(scene.format))}
+          />
+        ) : (
+          <YAxis
+            type="category"
+            dataKey="key"
+            tick={rowTick}
+            tickLine={false}
+            axisLine={false}
+            width={categoryWidth}
+            interval="preserveStart"
+            minTickGap={2}
+          />
+        )}
         <ChartTooltip
           cursor={false}
           content={({ active, payload }) => {
@@ -321,27 +432,7 @@ function RowsChart({
             return active && row ? <CanvasChartTipBox tip={row.tip} /> : null;
           }}
         />
-        {scene.parts.map((part) => (
-          <Bar
-            key={part.key}
-            dataKey={part.key}
-            name={part.name}
-            fill={part.color}
-            stackId={scene.stack ? "stack" : undefined}
-            maxBarSize={CHART_MAX_BAR_SIZE}
-            shape={shapes.get(part.key)}
-            {...animation}
-          >
-            {scene.mode === "diverging-bar"
-              ? scene.rows.map((row) => (
-                  <Cell
-                    key={row.key}
-                    fill={row.colors[part.key] ?? part.color}
-                  />
-                ))
-              : null}
-          </Bar>
-        ))}
+        {bars}
       </ComposedChart>
     </ChartContainer>
   );
@@ -701,9 +792,11 @@ export function CanvasBarsChart({
         <ColumnsChart scene={scene} showAxes={showAxes} onSelect={onSelect} />
       </CanvasChartFrame>
     );
+  const vertical = scene.orientation === "vertical";
   return (
     <CanvasChartFrame
-      xName={scene.unitName}
+      xName={vertical ? undefined : scene.unitName}
+      yName={vertical ? scene.unitName : undefined}
       legend={legend}
       more={more}
       shown={scene.shown}

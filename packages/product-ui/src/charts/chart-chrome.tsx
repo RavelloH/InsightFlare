@@ -447,6 +447,7 @@ export function ChartLegend({
   more = 0,
   onToggle,
   attributes,
+  trailing,
 }: {
   readonly items: readonly ChartLegendItem[];
   /** Count of items left out, shown as "+N". */
@@ -454,6 +455,11 @@ export function ChartLegend({
   readonly onToggle?: (key: string) => void;
   /** Extra attributes on the list, such as a data- hook. */
   readonly attributes?: Readonly<Record<string, string>>;
+  /**
+   * A short note kept at the row's right end, level with the legend's last
+   * line, such as a "3/7" count of drawn items.
+   */
+  readonly trailing?: ReactNode;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   const entryCount = items.length + Number(more > 0);
@@ -524,7 +530,16 @@ export function ChartLegend({
         : null,
     [widths, listWidth],
   );
-  if (!shown) return null;
+  const note =
+    trailing === undefined || trailing === null || trailing === false ? null : (
+      <div className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
+        {trailing}
+      </div>
+    );
+  if (!shown)
+    return note ? (
+      <div className="flex w-full shrink-0 justify-end px-2 pt-2">{note}</div>
+    ) : null;
 
   const measuring = widths === null;
   const entries = [
@@ -544,11 +559,13 @@ export function ChartLegend({
     measuring ? "" : " max-w-full"
   }`;
 
-  return (
+  const list = (
     <div
       ref={listRef}
       role="list"
-      className="flex w-full shrink-0 flex-col gap-y-1 px-2 pt-2 text-xs text-muted-foreground"
+      className={`flex flex-col gap-y-1 px-2 text-xs text-muted-foreground ${
+        note ? "min-w-0 flex-1" : "w-full shrink-0 pt-2"
+      }`}
       {...attributes}
     >
       {rows.map((row, rowIndex) => (
@@ -623,6 +640,14 @@ export function ChartLegend({
         </div>
       ))}
     </div>
+  );
+  return note ? (
+    <div className="flex w-full shrink-0 items-end pt-2 pr-2">
+      {list}
+      {note}
+    </div>
+  ) : (
+    list
   );
 }
 

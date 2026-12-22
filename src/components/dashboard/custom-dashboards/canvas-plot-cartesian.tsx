@@ -22,7 +22,6 @@ import {
   drawMode,
   label,
   number,
-  options,
   range,
   referenceByRow,
   referenceTipRows,
@@ -474,10 +473,7 @@ export function CanvasCartesianPlot(props: CanvasPlotProps) {
   const mode = drawMode(props);
   const layered =
     mode === null ||
-    ["line", "area", "time-bar", "combo", "range-band", "bump"].includes(
-      mode,
-    ) ||
-    (mode === "category-bar" && options(props).orientation !== "horizontal");
+    ["line", "area", "time-bar", "combo", "range-band", "bump"].includes(mode);
   if (layered) return <CanvasLayerPlot {...props} />;
   if (mode === "scatter" || mode === "bubble")
     return <CanvasXyPlot {...props} />;

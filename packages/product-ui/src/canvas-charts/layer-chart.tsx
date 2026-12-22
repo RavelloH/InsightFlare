@@ -40,7 +40,7 @@ import {
   useChartAnimation,
 } from "../charts/chart-chrome";
 import { KPI_AREA_COLOR, SINGLE_SERIES_COLOR } from "../charts/chart-palette";
-import { canvasAxisWidth, canvasLegend } from "./plot-kit";
+import { canvasAxisWidth, CanvasChartEmpty, canvasLegend } from "./plot-kit";
 
 /**
  * The Canvas "layer" plot (lines, areas, bars, steps, streams, combos, bands,
@@ -449,6 +449,10 @@ export function CanvasLayerChart({
     plane.rows.some((r) =>
       visible.some((l) => typeof r[l.key] === "number" && Number(r[l.key]) < 0),
     );
+  // A fitted domain is not handed to the axis as fixed numbers, which would
+  // give uneven ticks; the axis keeps Recharts' own nice ticks and reaches the
+  // fitted bounds through invisible lines that extend its domain.
+  const fitBounds: Partial<Record<"left" | "right", number[]>> = {};
   const domainFor = (
     axis: "left" | "right",
   ): [number | string, number | string | ((max: number) => number)] => {
@@ -495,7 +499,14 @@ export function CanvasLayerChart({
       );
       if (values.length) {
         const fitted = chartFitDomain(values, axisUnit(axis));
-        return zeroBaseline ? chartZeroBaseline(fitted) : fitted;
+        const [low, high] = zeroBaseline ? chartZeroBaseline(fitted) : fitted;
+        fitBounds[axis] = [low, high].filter(
+          (bound): bound is number => typeof bound === "number",
+        );
+        return [
+          typeof low === "number" ? "auto" : low,
+          typeof high === "number" ? "auto" : high,
+        ];
       }
     }
     return ["auto", "auto"];
@@ -564,6 +575,8 @@ export function CanvasLayerChart({
     for (const reference of references)
       if (reference.axis === axis)
         labels.push(formatTick(reference.projected, axis));
+    for (const bound of fitBounds[axis] ?? [])
+      labels.push(formatTick(bound, axis));
     return canvasAxisWidth(labels);
   };
   const leftWidth = axisWidth("left");
@@ -628,6 +641,27 @@ export function CanvasLayerChart({
         : [],
     ),
   );
+  // A previous-period bar stands before its own bar (or, in a stack, the
+  // previous stack before the current one), as on the overview's trend.
+  const isPreviousBar = (layer: CanvasLayer) =>
+    layer.mark === "bar" && Boolean(layer.comparisonOf);
+  const previousBars = new Map<string, CanvasLayer[]>();
+  for (const layer of visible)
+    if (isPreviousBar(layer) && layer.comparisonOf)
+      previousBars.set(layer.comparisonOf, [
+        ...(previousBars.get(layer.comparisonOf) ?? []),
+        layer,
+      ]);
+  const drawn = plane.stack
+    ? [
+        ...visible.filter(isPreviousBar),
+        ...visible.filter((l) => !isPreviousBar(l)),
+      ]
+    : visible.flatMap((layer) =>
+        isPreviousBar(layer)
+          ? []
+          : [...(previousBars.get(layer.key) ?? []), layer],
+      );
   const gradientScope = chartGradientId(id, "fill");
   const filled = visible.filter((l) => {
     const mark = l.mark;
@@ -657,12 +691,7 @@ export function CanvasLayerChart({
   );
   const legendShown =
     shouldLegend && legend.legend.length + Number(legend.more > 0) > 1;
-  if (invalid)
-    return (
-      <p role="status" className="px-4 text-xs text-muted-foreground">
-        {unsupported}
-      </p>
-    );
+  if (invalid) return <CanvasChartEmpty text={unsupported} unsupported />;
   return (
     <div
       className={`flex min-h-0 flex-1 flex-col ${
@@ -677,6 +706,8 @@ export function CanvasLayerChart({
           data={chartRows}
           margin={chartPlotMargin(showAxes)}
           stackOffset={plane.stack}
+          // Bars paired with their previous period space as the overview's.
+          {...(previousBars.size ? { barGap: 2, barCategoryGap: "12%" } : {})}
         >
           {filled.length
             ? chartGradientDefs(
@@ -742,6 +773,19 @@ export function CanvasLayerChart({
               scale="linear"
             />
           ) : null}
+          {(["left", "right"] as const).flatMap((axis) =>
+            (axis === "left" ? left : right)
+              ? (fitBounds[axis] ?? []).map((bound) => (
+                  <ReferenceLine
+                    key={`fit-${axis}-${bound}`}
+                    yAxisId={axis}
+                    y={bound}
+                    stroke="none"
+                    ifOverflow="extendDomain"
+                  />
+                ))
+              : [],
+          )}
           {references.map((r, i) => (
             <ReferenceLine
               key={i}
@@ -829,12 +873,17 @@ export function CanvasLayerChart({
               }}
             />
           ) : null}
-          {visible.map((l) => {
+          {drawn.map((l) => {
             const alpha = hiddenKeys.has(l.key) ? 0 : 1;
             const key = l.key,
               graphicId = `${id}-${key}`;
-            const stack =
-              plane.stack && !l.overlay ? `stack-${l.axis}` : undefined;
+            const stack = !plane.stack
+              ? undefined
+              : isPreviousBar(l)
+                ? `stack-${l.axis}-previous`
+                : !l.overlay
+                  ? `stack-${l.axis}`
+                  : undefined;
             if (l.mark === "bar" || l.mark === "rect")
               return (
                 <Bar
@@ -1099,7 +1148,9 @@ export function CanvasLayerChart({
         />
       ) : null}
       {onSelect && categories?.length ? (
-        <div className="flex max-h-8 shrink-0 gap-1 overflow-auto px-1 text-xs">
+        // Filter links for keyboard and screen-reader users, shown only while
+        // one has focus; sighted pointer users pick on the chart itself.
+        <div className="sr-only flex shrink-0 flex-wrap gap-1 px-1 text-xs focus-within:not-sr-only">
           {categories.map((cell) => (
             <button
               key={cell.key}

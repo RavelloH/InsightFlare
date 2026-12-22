@@ -400,12 +400,14 @@ export function CanvasNamedSvgChart({
           </svg>
         </div>
       </SvgTooltipLayer>
-      {scene.legend?.length ? <SvgLegend items={scene.legend} /> : null}
-      {scene.shown && scene.shown[0] !== scene.shown[1] ? (
-        <p className="text-right text-xs text-muted-foreground">
-          {scene.shown[0]}/{scene.shown[1]}
-        </p>
-      ) : null}
+      <SvgLegend
+        items={scene.legend ?? []}
+        trailing={
+          scene.shown && scene.shown[0] !== scene.shown[1]
+            ? `${scene.shown[0]}/${scene.shown[1]}`
+            : undefined
+        }
+      />
     </div>
   );
 }
