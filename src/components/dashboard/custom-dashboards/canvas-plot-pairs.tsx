@@ -132,7 +132,7 @@ export function canvasPairsScene(
       : ([Math.min(a.value, b.value), Math.max(a.value, b.value)] as const);
   };
   const domain = range(
-    all.flatMap(({ row, a, b }) => [a, b, ...(referenceOf(row) ?? [])]),
+    shown.flatMap(({ row, a, b }) => [a, b, ...(referenceOf(row) ?? [])]),
     mode === "lollipop",
   );
   /** The previous-period rows under each measure's own tooltip row. */

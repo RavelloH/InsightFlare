@@ -9,6 +9,7 @@ import {
   Line,
   Rectangle,
   type RectangleProps,
+  ReferenceLine,
   XAxis,
   YAxis,
 } from "recharts";
@@ -435,6 +436,14 @@ function RowsChart({
           }}
         />
         {bars}
+        {/* Signed bars need their baseline, with or without the axis. */}
+        {scene.mode === "diverging-bar" ? (
+          <ReferenceLine
+            {...(vertical ? { y: 0 } : { x: 0 })}
+            stroke="var(--muted-foreground)"
+            strokeOpacity={0.5}
+          />
+        ) : null}
       </ComposedChart>
     </ChartContainer>
   );

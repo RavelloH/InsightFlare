@@ -234,9 +234,10 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
     groups.set(groupKey, group);
   }
   const all = [...groups.entries()];
+  const shown = all.slice(0, dataCap(props, 16));
   let min = 0,
     max = 0;
-  for (const [, { values, reference }] of all) {
+  for (const [, { values, reference }] of shown) {
     const lists = [
       Object.values(values),
       Object.values(reference).map((cell) => cell.value),
@@ -254,7 +255,6 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
         }
   }
   if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
-  const shown = all.slice(0, dataCap(props, 16));
   const partList = [...parts.values()];
   const order = partList.map((part) => part.key);
   // The previous period stands beside each bar or stack; once the parts take
@@ -391,11 +391,27 @@ function measured(props: CanvasPlotProps) {
   return { cat, value, dat, rows };
 }
 
+/** Past the cap, time buckets keep the latest; other categories the first. */
+function cappedRows<T extends { readonly row: DatasetRow }>(
+  category: CanvasBoundField,
+  rows: readonly T[],
+  cap: number,
+): readonly T[] {
+  const time = (entry: T | undefined) => {
+    const cell = entry && canvasFieldValue(category, entry.row);
+    return cell?.kind === "value" ? Number(cell.value) : 0;
+  };
+  const oldestFirst =
+    category.column.type === "instant" &&
+    time(rows[0]) <= time(rows[rows.length - 1]);
+  return oldestFirst ? rows.slice(-cap) : rows.slice(0, cap);
+}
+
 function divergingRows(props: CanvasPlotProps): CanvasBarsScene | null {
   const base = measured(props);
   if (!base) return null;
   const { cat, value, rows } = base;
-  const shown = rows.slice(0, dataCap(props, 18));
+  const shown = cappedRows(cat, rows, dataCap(props, 18));
   const previous = referenceByRow(props, value);
   const referenceOf = (row: DatasetRow): Record<string, ReferenceCell> => {
     const cell = previous?.get(createDatasetKey(row.key));
@@ -416,8 +432,8 @@ function divergingRows(props: CanvasPlotProps): CanvasBarsScene | null {
     axis: plotValueAxis(
       range(
         [
-          ...rows.map(({ count }) => count),
-          ...rows.flatMap(({ row }) => {
+          ...shown.map(({ count }) => count),
+          ...shown.flatMap(({ row }) => {
             const cell = previous?.get(createDatasetKey(row.key));
             return cell ? [cell.value] : [];
           }),
@@ -510,12 +526,13 @@ function columns(props: CanvasPlotProps): CanvasBarsScene | null {
   });
   if (bounded.some(({ from, to }) => !Number.isFinite(from + to))) return null;
   const shown = bounded.slice(0, dataCap(props, 18));
+  // The axis fits the columns drawn.
   return {
     kind: "columns",
     mode,
     axis: plotValueAxis(
       range(
-        bounded.flatMap(({ row, from, to }) => {
+        shown.flatMap(({ row, from, to }) => {
           const cell = mode === "pareto" ? previousOf(row) : undefined;
           return cell ? [from, to, cell.value] : [from, to];
         }),
