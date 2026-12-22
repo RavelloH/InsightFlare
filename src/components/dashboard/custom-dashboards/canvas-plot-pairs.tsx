@@ -251,6 +251,7 @@ export function CanvasPairsPlot(props: CanvasPlotProps) {
     <CanvasPairsChart
       scene={scene}
       showAxes={chartShowsAxes(props.size, props.focus)}
+      compactSlope={props.size === "fat" && !props.focus}
       legend={legend}
       more={more}
       onSelect={plotSelect(props)}

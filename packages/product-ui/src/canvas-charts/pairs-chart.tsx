@@ -79,6 +79,8 @@ export interface CanvasPairsChartProps {
   readonly scene: CanvasPairsScene;
   /** Value axis and grid (large cards and focus). */
   readonly showAxes: boolean;
+  /** Short slope cards keep the full legend on one scrollable row. */
+  readonly compactSlope?: boolean;
   readonly legend: readonly ChartLegendItem[];
   readonly more: number;
   readonly onSelect?: CanvasChartSelect;
@@ -366,6 +368,7 @@ export function CanvasPairsChart(props: CanvasPairsChartProps) {
       yName={scene.unitName}
       legend={legend}
       more={more}
+      singleRowLegend={props.compactSlope}
       shown={scene.shown}
       flush={!showAxes}
     >

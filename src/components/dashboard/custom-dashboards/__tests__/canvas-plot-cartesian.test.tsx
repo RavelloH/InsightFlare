@@ -76,6 +76,8 @@ function renderPlot(
   dataset: DatasetTable,
   fields: Readonly<Record<string, string[]>>,
   options: object = {},
+  size: "fat" | "tall" | "bigCube" = "bigCube",
+  focus = false,
 ) {
   const visual = presetVisualizationSchema.parse({
     mode: "preset",
@@ -89,12 +91,13 @@ function renderPlot(
     ),
     options,
   });
-  const model = buildCanvasViewModel(visual, [dataset], [], "bigCube");
+  const model = buildCanvasViewModel(visual, [dataset], [], size);
   expect(model.issues).toEqual([]);
   return renderToStaticMarkup(
     <CanvasCartesianPlot
       model={model}
-      size="bigCube"
+      size={size}
+      focus={focus}
       locale="en"
       messages={messages}
     />,
@@ -419,6 +422,33 @@ describe("Canvas plot rendered coordinates", () => {
     expect(areas).toHaveLength(2);
     expect(areas?.[0]).toBeCloseTo(Math.PI * 25);
     expect(areas?.[1]).toBeCloseTo(Math.PI * 100);
+  });
+
+  it("keeps all slope series accessible without a wrapping legend consuming a short card's plot", () => {
+    const labels = Array.from({ length: 7 }, (_, i) => "Category " + (i + 1));
+    const data = source(
+      "slope-data",
+      [
+        col("group", "string"),
+        col("start", "number", "measure"),
+        col("end", "number", "measure"),
+      ],
+      labels.map((group, i) => ({ group, start: i + 1, end: 7 - i })),
+    );
+    const roles = { category: ["group"], before: ["start"], after: ["end"] };
+    for (const [size, focus, short] of [
+      ["fat", false, true],
+      ["fat", true, false],
+      ["tall", false, false],
+      ["bigCube", false, false],
+    ] as const) {
+      const html = renderPlot("slope", data, roles, {}, size, focus);
+      const legend = html.match(/<ul[^>]*>[\s\S]*?<\/ul>/)?.[0];
+      expect(legend).toBeDefined();
+      for (const label of labels) expect(legend).toContain(label);
+      if (short) expect(legend).toContain("overflow-x-auto");
+      else expect(legend).toContain("flex-wrap");
+    }
   });
 
   it("keeps dumbbell ends in order and refuses a range bar whose ends cross", () => {
