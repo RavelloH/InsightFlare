@@ -71,7 +71,7 @@ import {
 } from "@/lib/tracker-settings";
 import type { FileDownloadConfig } from "@/tracker/next/config";
 import {
-  type SiteSearchConfig,
+  type ElementMarker,
   TRACKER_RUNTIME_DISABLEABLE,
   type TrackerFeature,
 } from "@/tracker/next/config";
@@ -79,6 +79,13 @@ import { TRACKER_PLUGIN_BYTES } from "@/tracker/next/plugin-sizes.generated";
 
 import { AnimatedMessage } from "./animated-message";
 import { SettingsTextarea } from "./settings-textarea";
+import {
+  BindingEditor,
+  ElementEditor,
+  FileSelectionEditor,
+  FormFieldEditor,
+  SiteSearchEditor,
+} from "./tracker-marker-editors";
 import {
   AnchorEditor,
   CommerceEditor,
@@ -456,7 +463,7 @@ type PluginsCopy = {
     pause: string;
   };
   siteSearchFields: Record<
-    "searchKeys" | "routes" | "terms" | "routesHint" | "termsHint",
+    "searchKeys" | "routes" | "terms" | "termsHint",
     string
   >;
   cmpFields: { category: string; timeout: string };
@@ -482,17 +489,11 @@ type PluginsCopy = {
     maxPerMinute: string;
     recordErrors: string;
   };
-  elementMarkers: string;
-  elementMarkersHint: string;
   elementThreshold: string;
   elementVisibleMs: string;
   elementMaxObserved: string;
-  bindingRules: string;
-  bindingRulesHint: string;
-  fieldRulesHint: string;
   bindingTriggers: string;
   bindingTriggerOptions: Record<"input" | "change" | "focus", string>;
-  fileSelectionHint: string;
   ruleFields: RuleFieldsCopy;
   notFoundPaths: string;
   notFoundPathsHint: string;
@@ -855,10 +856,6 @@ export function TrackerPlugins({
   const [mediaKeysDraft, setMediaKeysDraft] = useState<
     Partial<Record<MediaCard, string>>
   >({});
-  const savedSearchDraft = useRef<SiteSearchConfig | undefined>(undefined);
-  const [siteSearchDraft, setSiteSearchDraft] = useState<
-    Partial<Record<keyof SiteSearchConfig, string>>
-  >({});
   const webMcpDraft = useRef<typeof value.webMcp>(false);
   const [webMcpKeysDraft, setWebMcpKeysDraft] = useState<string>();
   const positiveSampleRate = useRef(100);
@@ -881,12 +878,6 @@ export function TrackerPlugins({
           : configured404Paths(downloadDraft[field]!),
       ]),
     ) as unknown as FileDownloadConfig;
-  const [ruleDraft, setRuleDraft] = useState<
-    Partial<Record<"elementClick" | "elementImpression", string>>
-  >({});
-  const [bindingDrafts, setBindingDrafts] = useState<
-    Partial<Record<"formInteraction" | "clipboard" | "formField", string>>
-  >({});
   const [notFoundPathsDraft, setNotFoundPaths] = useState<string>();
   const notFoundPaths =
     notFoundPathsDraft ??
@@ -902,7 +893,6 @@ export function TrackerPlugins({
       .filter(Boolean);
   }
   const [linkDraft, setLinkDraft] = useState<Record<string, string>>({});
-  const [fileSelectionDraft, setFileSelectionDraft] = useState<string>();
   const [expandedFeature, setExpandedFeature] =
     useState<PluginCardFeature | null>(null);
 
@@ -1068,45 +1058,6 @@ export function TrackerPlugins({
     }
     if (feature === "fileSelection") {
       const config = remembered("fileSelection") ?? { rules: [] };
-      const id = "site-settings-file-selection-rules";
-      const text =
-        fileSelectionDraft ??
-        config.rules
-          .map((r) =>
-            [
-              r.key,
-              r.formKey && "form=" + r.formKey,
-              r.drop && "drop",
-              r.sizeBucket && "size",
-            ]
-              .filter(Boolean)
-              .join(" "),
-          )
-          .join("\n");
-      function parse(raw: string) {
-        return raw
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter(Boolean)
-          .map((line) => {
-            const [key, ...flags] = line.split(/\s+/);
-            const form = flags.filter((f) => f.startsWith("form="));
-            if (
-              flags.some(
-                (f) => f !== "drop" && f !== "size" && !f.startsWith("form="),
-              ) ||
-              form.length > 1 ||
-              new Set(flags).size !== flags.length
-            )
-              return { key: "" };
-            return {
-              key,
-              ...(form.length ? { formKey: form[0].slice(5) } : {}),
-              ...(flags.includes("drop") ? { drop: true } : {}),
-              ...(flags.includes("size") ? { sizeBucket: true } : {}),
-            };
-          });
-      }
       const valid = !enabled || isFileSelectionSetting(config);
       return (
         <TrackerPluginCard
@@ -1114,31 +1065,17 @@ export function TrackerPlugins({
           {...cardProps}
           valid={valid}
           onToggle={(checked) =>
-            onChange({
-              ...value,
-              fileSelection: checked ? { rules: parse(text) } : false,
-            })
+            onChange({ ...value, fileSelection: checked ? config : false })
           }
         >
-          <div className="space-y-2">
-            <Label htmlFor={id}>{copy.bindingRules}</Label>
-            <SettingsTextarea
-              id={id}
-              rows={3}
-              aria-invalid={!valid}
-              aria-describedby={id + "-hint"}
-              disabled={locked || saving}
-              value={text}
-              onChange={(event) => {
-                const next = event.currentTarget.value;
-                setFileSelectionDraft(next);
-                onChange({ ...value, fileSelection: { rules: parse(next) } });
-              }}
-            />
-            <p id={id + "-hint"} className="text-xs text-muted-foreground">
-              {copy.fileSelectionHint}
-            </p>
-          </div>
+          <FileSelectionEditor
+            rules={config.rules}
+            valid={valid}
+            copy={copy.ruleFields}
+            onChange={(rules) =>
+              onChange({ ...value, fileSelection: { rules } })
+            }
+          />
         </TrackerPluginCard>
       );
     }
@@ -1358,131 +1295,34 @@ export function TrackerPlugins({
     }
     if (feature === "siteSearch") {
       const cfg = value.siteSearch;
-      const fields = copy.siteSearchFields;
-      const draft = (
-        field: keyof SiteSearchConfig,
-        text: string,
-        previous: SiteSearchConfig,
-      ) => {
-        const lines = configured404Paths(text);
-        if (field === "searchKeys") return { ...previous, searchKeys: lines };
-        if (field === "routes")
-          return {
-            ...previous,
-            routes: lines.map((line) => {
-              const [path, params, key, mode, ...rest] = line
-                .split("|")
-                .map((part) => part.trim());
-              return {
-                path: rest.length ? "" : path,
-                queryKeys:
-                  params === "-" || !params
-                    ? []
-                    : params.split(",").map((param) => param.trim()),
-                mode: mode as "url" | "app",
-                ...(key && key !== "-" ? { searchKey: key } : {}),
-              };
-            }),
-          };
-        return {
-          ...previous,
-          terms: lines.map((line) => {
-            const [term, alias, ...rest] = line
-              .split("|")
-              .map((part) => part.trim());
-            return { term, alias: rest.length ? "" : (alias ?? "") };
-          }),
-        };
-      };
       const valid = !cfg || isSiteSearchConfig(cfg);
       return (
         <TrackerPluginCard
           key={feature}
           {...cardProps}
           valid={valid}
-          onToggle={(checked) => {
-            if (!checked) {
-              if (cfg) savedSearchDraft.current = cfg;
-              onChange({ ...value, siteSearch: false });
-              return;
-            }
-            const restored = (
-              ["searchKeys", "routes", "terms"] as const
-            ).reduce(
-              (previous, field) =>
-                siteSearchDraft[field] === undefined
-                  ? previous
-                  : draft(field, siteSearchDraft[field], previous),
-              savedSearchDraft.current ?? {
-                searchKeys: [],
-                routes: [],
-                terms: [],
-              },
-            );
-            onChange({ ...value, siteSearch: restored });
-          }}
+          onToggle={(checked) =>
+            onChange({
+              ...value,
+              siteSearch: checked
+                ? (remembered("siteSearch") ?? {
+                    searchKeys: [],
+                    routes: [],
+                    terms: [],
+                  })
+                : false,
+            })
+          }
         >
-          {cfg &&
-            (
-              [
-                ["searchKeys", cfg.searchKeys.join("\n"), undefined],
-                [
-                  "routes",
-                  cfg.routes
-                    .map((route) =>
-                      [
-                        route.path,
-                        route.queryKeys.join(",") || "-",
-                        route.searchKey || "-",
-                        route.mode,
-                      ].join(" | "),
-                    )
-                    .join("\n"),
-                  fields.routesHint,
-                ],
-                [
-                  "terms",
-                  cfg.terms
-                    .map((term) => [term.term, term.alias].join(" | "))
-                    .join("\n"),
-                  fields.termsHint,
-                ],
-              ] as const
-            ).map(([field, raw, hint]) => {
-              const id = "site-settings-site-search-" + field;
-              return (
-                <div key={field} className="mt-4 space-y-2 first:mt-0">
-                  <Label htmlFor={id}>{fields[field]}</Label>
-                  <SettingsTextarea
-                    id={id}
-                    rows={3}
-                    disabled={locked || saving}
-                    aria-invalid={!valid}
-                    aria-describedby={hint ? id + "-hint" : undefined}
-                    value={siteSearchDraft[field] ?? raw}
-                    onChange={(event) => {
-                      const text = event.currentTarget.value;
-                      setSiteSearchDraft((previous) => ({
-                        ...previous,
-                        [field]: text,
-                      }));
-                      onChange({
-                        ...value,
-                        siteSearch: draft(field, text, cfg),
-                      });
-                    }}
-                  />
-                  {hint && (
-                    <p
-                      id={id + "-hint"}
-                      className="text-xs text-muted-foreground"
-                    >
-                      {hint}
-                    </p>
-                  )}
-                </div>
-              );
-            })}
+          {cfg && (
+            <SiteSearchEditor
+              value={cfg}
+              valid={valid}
+              labels={copy.siteSearchFields}
+              copy={copy.ruleFields}
+              onChange={(siteSearch) => onChange({ ...value, siteSearch })}
+            />
+          )}
         </TrackerPluginCard>
       );
     }
@@ -1829,38 +1669,11 @@ export function TrackerPlugins({
         minVisibleMs: 1000,
         maxObserved: 100,
       };
-      const text =
-        ruleDraft[feature] ??
-        (remembered(feature)
-          ? remembered(feature)!
-              .markers.map((m) =>
-                [m.key, m.group ?? "", m.selector ?? ""]
-                  .join("|")
-                  .replace(/\|+$/u, ""),
-              )
-              .join("\n")
-          : "");
-      const parse = (s: string) =>
-        s
-          .split(/\r?\n/u)
-          .filter((l) => l.trim())
-          .map((line) => {
-            const [key, group, ...selector] = line
-              .split("|")
-              .map((v) => v.trim());
-            return {
-              key,
-              ...(group ? { group } : {}),
-              ...(selector.length ? { selector: selector.join("|") } : {}),
-            };
-          });
-      const apply = (s: string) =>
+      const apply = (markers: ElementMarker[]) =>
         onChange({
           ...value,
           [feature]:
-            feature === "elementClick"
-              ? { markers: parse(s) }
-              : { ...detail, markers: parse(s) },
+            feature === "elementClick" ? { markers } : { ...detail, markers },
         });
       const valid = isTrackerFeatureSettings({
         ...saved,
@@ -1872,33 +1685,19 @@ export function TrackerPlugins({
           {...cardProps}
           valid={valid}
           onToggle={(on) =>
-            on ? apply(text) : onChange({ ...value, [feature]: false })
+            on
+              ? apply(remembered(feature)?.markers ?? [])
+              : onChange({ ...value, [feature]: false })
           }
         >
           {current && (
-            <div className="grid gap-3">
-              <Label htmlFor={feature + "-markers"}>
-                {copy.elementMarkers}
-              </Label>
-              <SettingsTextarea
-                id={feature + "-markers"}
-                rows={3}
-                value={text}
-                placeholder="pricing_pro_cta|plans|.pro-cta"
-                aria-invalid={!valid}
-                aria-describedby={feature + "-hint"}
-                onChange={(e) => {
-                  const s = e.currentTarget.value;
-                  setRuleDraft((prev) => ({ ...prev, [feature]: s }));
-                  apply(s);
-                }}
+            <div className="grid gap-4">
+              <ElementEditor
+                markers={current.markers}
+                valid={valid}
+                copy={copy.ruleFields}
+                onChange={apply}
               />
-              <p
-                id={feature + "-hint"}
-                className="text-xs text-muted-foreground"
-              >
-                {copy.elementMarkersHint}
-              </p>
               {feature === "elementImpression" && (
                 <div className="grid gap-3 sm:grid-cols-2">
                   {(
@@ -1941,49 +1740,9 @@ export function TrackerPlugins({
       feature === "formField"
     ) {
       const cfg = remembered(feature) ?? { rules: [] };
-      const text =
-        bindingDrafts[feature] ??
-        cfg.rules
-          .map((r) =>
-            feature === "formField"
-              ? [r.formKey, r.key, r.type, r.valid ? "valid" : ""]
-                  .filter(Boolean)
-                  .join(" ")
-              : [r.key, r.type, r.selector].filter(Boolean).join(" "),
-          )
-          .join("\n");
-      const id = "site-settings-binding-" + feature;
-      function parse(text: string) {
-        return text
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter(Boolean)
-          .map((line) => {
-            const [key, ...parts] = line.split(/\s+/);
-            if (feature === "formField") {
-              const [fieldKey, fieldType, valid, ...rest] = parts;
-              return {
-                formKey: key,
-                key: fieldKey || "",
-                type: fieldType || "",
-                ...(valid === "valid" && !rest.length
-                  ? { valid: true }
-                  : valid
-                    ? { type: "invalid" }
-                    : {}),
-              };
-            }
-            const type =
-              parts.length && !/^[.#]/.test(parts[0])
-                ? parts.shift()
-                : undefined;
-            return {
-              key,
-              ...(type ? { type } : {}),
-              ...(parts.length ? { selector: parts.join(" ") } : {}),
-            };
-          });
-      }
+      const triggersMissing = cfg.startOn?.length === 0;
+      const update = (rules: typeof cfg.rules) =>
+        onChange({ ...value, [feature]: { ...cfg, rules } });
       const valid = isTrackerFeatureSettings({
         ...saved,
         [feature]: value[feature] ?? false,
@@ -1996,47 +1755,30 @@ export function TrackerPlugins({
           onToggle={(checked) =>
             onChange({
               ...value,
-              [feature]: checked ? { ...cfg, rules: parse(text) } : false,
+              [feature]: checked ? cfg : false,
             })
           }
         >
-          <div className="space-y-2">
-            <Label htmlFor={id}>{copy.bindingRules}</Label>
-            <SettingsTextarea
-              id={id}
-              rows={3}
-              aria-invalid={!valid}
-              aria-describedby={id + "-hint"}
-              value={text}
-              placeholder={
-                feature === "formInteraction"
-                  ? "signup signup"
-                  : feature === "formField"
-                    ? "contact topic select valid"
-                    : "snippet code .example-snippet"
-              }
-              onChange={(event) => {
-                const next = event.currentTarget.value;
-                setBindingDrafts((previous) => ({
-                  ...previous,
-                  [feature]: next,
-                }));
-                onChange({
-                  ...value,
-                  [feature]: { ...cfg, rules: parse(next) },
-                });
-              }}
-            />
-            <p id={id + "-hint"} className="text-xs text-muted-foreground">
-              {feature === "formField"
-                ? copy.fieldRulesHint
-                : copy.bindingRulesHint}
-            </p>
+          <div className="space-y-4">
+            {feature === "formField" ? (
+              <FormFieldEditor
+                rules={cfg.rules}
+                valid={valid}
+                copy={copy.ruleFields}
+                onChange={update}
+              />
+            ) : (
+              <BindingEditor
+                kind={feature === "clipboard" ? "copy" : "form"}
+                rules={cfg.rules}
+                valid={valid || triggersMissing}
+                copy={copy.ruleFields}
+                onChange={update}
+              />
+            )}
             {feature === "formInteraction" && (
               <fieldset className="space-y-3">
-                <legend className="mb-3 pt-2 text-xs">
-                  {copy.bindingTriggers}
-                </legend>
+                <legend className="mb-3 text-xs">{copy.bindingTriggers}</legend>
                 {(["input", "change", "focus"] as const).map((trigger) => {
                   const current = cfg.startOn ?? ["input", "change"];
                   return (
@@ -2058,6 +1800,9 @@ export function TrackerPlugins({
                     />
                   );
                 })}
+                <AnimatedMessage error>
+                  {triggersMissing && copy.ruleFields.emptyTriggers}
+                </AnimatedMessage>
               </fieldset>
             )}
           </div>

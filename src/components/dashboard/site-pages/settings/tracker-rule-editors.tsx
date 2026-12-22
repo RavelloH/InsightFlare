@@ -64,7 +64,7 @@ const UI_ACTIONS = [
 const FIELD_KINDS = ["enum", "boolean", "count"] as const;
 
 // Marks the input to fix. The shared validators still decide what can be saved.
-const validName = (value: string, max = 48) =>
+export const validName = (value: string, max = 48) =>
   value.length <= max &&
   /^[a-zA-Z][a-zA-Z0-9_-]*$/u.test(value) &&
   !(value in {}) &&
@@ -73,7 +73,7 @@ const validNames = (values: string[], max?: number) =>
   values.length <= 32 &&
   new Set(values).size === values.length &&
   values.every((value) => validName(value, max));
-const validSelector = (selector: string) =>
+export const validSelector = (selector: string) =>
   validAnchor({
     markers: [{ key: "section", selector }],
     allowApp: false,
@@ -81,14 +81,14 @@ const validSelector = (selector: string) =>
   });
 const privateName = (value: string) =>
   validName(value) && !safeMappingField(value);
-const repeated = (values: string[], value: string) =>
+export const repeated = (values: string[], value: string) =>
   values.filter((item) => item === value).length > 1;
-const splitList = (text: string) =>
+export const splitList = (text: string) =>
   text
     .split(/[,，、\n]/u)
     .map((item) => item.trim())
     .filter(Boolean);
-const joinList = (values: string[]) => values.join(", ");
+export const joinList = (values: string[]) => values.join(", ");
 
 type FixedValues = Record<string, string | boolean>;
 const formatFixed = (values: FixedValues) =>
@@ -108,7 +108,7 @@ const parseFixed = (text: string): FixedValues =>
   );
 
 /** Keeps what was typed for as long as it still means the current value. */
-function DraftInput<T>({
+export function DraftInput<T>({
   value,
   format,
   parse,
@@ -142,7 +142,7 @@ function DraftInput<T>({
   );
 }
 
-function EditorField({
+export function EditorField({
   id,
   label,
   children,
@@ -222,7 +222,7 @@ function NumberInput({
 }
 
 /** Rows fade in and out; the surrounding card resizer follows the height. */
-function EditorRows<T>({
+export function EditorRows<T>({
   items,
   max,
   create,

@@ -1,5 +1,6 @@
 import { act, type ReactNode, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_FILE_DOWNLOADS } from "@/lib/events/file-download";
@@ -129,15 +130,24 @@ describe("per-plugin form and copy settings", () => {
     document.body.appendChild(container);
     const root = createRoot(container);
     try {
-      await act(async () => root.render(<Settings />));
+      await act(async () =>
+        root.render(
+          <LayerManagerProvider>
+            <Settings />
+          </LayerManagerProvider>,
+        ),
+      );
       const downloads = container.querySelector<HTMLTextAreaElement>(
         "#site-settings-downloads-allowedPaths",
       )!;
-      const selections = container.querySelector<HTMLTextAreaElement>(
-        "#site-settings-file-selection-rules",
-      )!;
+      const selections = () =>
+        Array.from(
+          container.querySelectorAll<HTMLInputElement>(
+            '[data-tracker-plugin="fileSelection"] [data-rule-row] input:not([type=checkbox])',
+          ),
+        ).map((input) => input.value);
       expect(downloads.value).toBe("/docs/old.pdf");
-      expect(selections.value).toBe("attachment form=intake size");
+      expect(selections()).toEqual(["attachment", "intake"]);
       await act(async () => {
         Object.getOwnPropertyDescriptor(
           HTMLTextAreaElement.prototype,
@@ -145,7 +155,7 @@ describe("per-plugin form and copy settings", () => {
         )!.set!.call(downloads, "/docs/new.pdf");
         downloads.dispatchEvent(new Event("input", { bubbles: true }));
       });
-      expect(selections.value).toBe("attachment form=intake size");
+      expect(selections()).toEqual(["attachment", "intake"]);
       const save = Array.from(container.querySelectorAll("button")).find(
         (b) => b.textContent?.trim() === copy.save,
       )!;
@@ -274,7 +284,13 @@ describe("per-plugin form and copy settings", () => {
     document.body.appendChild(container);
     const root = createRoot(container);
     try {
-      await act(async () => root.render(<Settings />));
+      await act(async () =>
+        root.render(
+          <LayerManagerProvider>
+            <Settings />
+          </LayerManagerProvider>,
+        ),
+      );
       for (const feature of [
         "elementClick",
         "elementImpression",
@@ -340,15 +356,24 @@ describe("per-plugin form and copy settings", () => {
     document.body.appendChild(container);
     const root = createRoot(container);
     try {
-      await act(async () => root.render(<Settings />));
+      await act(async () =>
+        root.render(
+          <LayerManagerProvider>
+            <Settings />
+          </LayerManagerProvider>,
+        ),
+      );
       const formCard = container.querySelector(
           '[data-tracker-plugin="formInteraction"]',
         )!,
         copyCard = container.querySelector(
           '[data-tracker-plugin="clipboard"]',
         )!;
-      expect(formCard.querySelector("textarea")).toBeNull();
-      expect(copyCard.querySelector("textarea")?.value).toBe("snippet code");
+      const copyName = () =>
+        copyCard.querySelector<HTMLInputElement>("[data-rule-row] input")
+          ?.value;
+      expect(formCard.querySelector("[data-rule-row]")).toBeNull();
+      expect(copyName()).toBe("snippet");
       expect(
         Number(
           copyCard
@@ -361,32 +386,39 @@ describe("per-plugin form and copy settings", () => {
           formCard.querySelector('[role="switch"]') as HTMLButtonElement
         ).click();
       });
-      const textarea = formCard.querySelector("textarea")!;
-      const edit = async (text: string) => {
+      const add = Array.from(formCard.querySelectorAll("button")).find(
+        (b) => b.textContent === copy.ruleFields.addForm,
+      )!;
+      await act(async () => add.click());
+      const [name, selector] = Array.from(
+        formCard.querySelectorAll<HTMLInputElement>("[data-rule-row] input"),
+      );
+      const edit = async (input: HTMLInputElement, text: string) => {
         await act(async () => {
           Object.getOwnPropertyDescriptor(
-            HTMLTextAreaElement.prototype,
+            HTMLInputElement.prototype,
             "value",
-          )!.set!.call(textarea, text);
-          textarea.dispatchEvent(new Event("input", { bubbles: true }));
+          )!.set!.call(input, text);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
         });
       };
-      await edit("signup signup body *");
-      expect(textarea.getAttribute("aria-invalid")).toBe("true");
+      await edit(name!, "signup");
+      await edit(selector!, "body *");
+      expect(selector!.getAttribute("aria-invalid")).toBe("true");
       const save = Array.from(container.querySelectorAll("button")).find(
         (b) => b.textContent?.trim() === copy.save,
       )!;
       expect(save.disabled).toBe(true);
-      await edit("signup signup #signup");
-      expect(textarea.getAttribute("aria-invalid")).toBe("false");
+      await edit(selector!, "#signup");
+      expect(selector!.getAttribute("aria-invalid")).toBe("false");
       await act(async () => save.click());
       expect(saving).toHaveBeenCalledWith({
         ...initial,
         formInteraction: {
-          rules: [{ key: "signup", type: "signup", selector: "#signup" }],
+          rules: [{ key: "signup", selector: "#signup" }],
         },
       });
-      expect(copyCard.querySelector("textarea")?.value).toBe("snippet code");
+      expect(copyName()).toBe("snippet");
     } finally {
       await act(async () => root.unmount());
       container.remove();

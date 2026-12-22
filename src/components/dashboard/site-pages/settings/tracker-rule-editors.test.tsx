@@ -376,6 +376,185 @@ describe("shopping actions", () => {
   });
 });
 
+describe("lists of forms, fields and elements", () => {
+  const toggle = (feature: string) =>
+    click(card(feature).querySelector(`#tracker-plugin-${feature}`)!);
+  const selects = (feature: string) =>
+    Array.from(card(feature).querySelectorAll("select"));
+
+  it("starts empty, says so, and adds forms with an optional type", async () => {
+    await open({});
+    const feature = "formInteraction";
+    await toggle(feature);
+    expect(card(feature).textContent).toContain(fields.notCollecting);
+    expect(isTrackerFeatureSettings(current)).toBe(true);
+    await click(buttons(feature, fields.addForm)[0]!);
+    expect(alertText(feature)).toBe(fields.invalidLower);
+    await type(control(feature, fields.formName), "signup");
+    await choose(selects(feature)[0]!, "signup");
+    await type(control(feature, fields.elementSelector), "form > a");
+    expect(alertText(feature)).toBe(fields.invalidClassOrId);
+    await type(control(feature, fields.elementSelector), "#signup");
+    expect(alertText(feature)).toBeUndefined();
+    expect(current.formInteraction).toEqual({
+      rules: [{ key: "signup", type: "signup", selector: "#signup" }],
+    });
+    await type(control(feature, fields.elementSelector), "");
+    await choose(selects(feature)[0]!, "none");
+    expect(current.formInteraction).toEqual({ rules: [{ key: "signup" }] });
+    const triggers = copy.bindingTriggerOptions;
+    await click(control(feature, triggers.input));
+    await click(control(feature, triggers.change));
+    expect(alertText(feature)).toBe(fields.emptyTriggers);
+    expect(isTrackerFeatureSettings(current)).toBe(false);
+    await click(control(feature, triggers.focus));
+    expect(alertText(feature)).toBeUndefined();
+  });
+
+  it("offers copy types for copy areas", async () => {
+    await open({ clipboard: { rules: [{ key: "snippet", type: "code" }] } });
+    expect(selects("clipboard")[0]!.value).toBe("code");
+    await click(buttons("clipboard", fields.addArea)[0]!);
+    await type(control("clipboard", fields.areaName, 1), "snippet");
+    expect(alertText("clipboard")).toBe(fields.invalidLower);
+    await type(control("clipboard", fields.areaName, 1), "coupon");
+    expect(alertText("clipboard")).toBeUndefined();
+  });
+
+  it("adds form fields and carries the form name over", async () => {
+    await open({
+      formField: {
+        rules: [{ formKey: "contact", key: "topic", type: "select" }],
+      },
+    });
+    const feature = "formField";
+    await click(buttons(feature, fields.addFormField)[0]!);
+    expect(control(feature, fields.formName, 1).value).toBe("contact");
+    await type(control(feature, fields.fieldName, 1), "details");
+    await choose(selects(feature)[1]!, "textarea");
+    await click(control(feature, fields.recordValid, 1));
+    await click(control(feature, fields.recordValid, 0));
+    await click(control(feature, fields.recordValid, 0));
+    await type(control(feature, fields.formName, 0), "Contact");
+    expect(alertText(feature)).toBe(fields.invalidLower);
+    await type(control(feature, fields.formName, 0), "contact");
+    expect(alertText(feature)).toBeUndefined();
+    expect(current.formField).toEqual({
+      rules: [
+        { formKey: "contact", key: "topic", type: "select" },
+        { formKey: "contact", key: "details", type: "textarea", valid: true },
+      ],
+    });
+  });
+
+  it("describes upload fields with switches", async () => {
+    await open({ fileSelection: { rules: [] } });
+    const feature = "fileSelection";
+    await click(buttons(feature, fields.addUpload)[0]!);
+    expect(alertText(feature)).toBe(fields.invalidLower);
+    await type(control(feature, fields.uploadName), "attachment");
+    await type(control(feature, fields.linkedForm), "contact");
+    await click(control(feature, fields.drop));
+    await click(control(feature, fields.sizeBucket));
+    expect(current.fileSelection).toEqual({
+      rules: [
+        { key: "attachment", formKey: "contact", drop: true, sizeBucket: true },
+      ],
+    });
+    await click(control(feature, fields.drop));
+    await type(control(feature, fields.linkedForm), "");
+    expect(current.fileSelection).toEqual({
+      rules: [{ key: "attachment", sizeBucket: true }],
+    });
+  });
+
+  it("edits elements without losing the impression thresholds", async () => {
+    await open({
+      elementClick: { markers: [] },
+      elementImpression: {
+        markers: [{ key: "banner" }],
+        threshold: 75,
+        minVisibleMs: 2000,
+        maxObserved: 10,
+      },
+    });
+    await click(buttons("elementClick", fields.addElement)[0]!);
+    expect(alertText("elementClick")).toBe(fields.invalid);
+    await type(control("elementClick", fields.elementName), "pro_cta");
+    await type(control("elementClick", fields.elementGroup), "plans");
+    await type(control("elementClick", fields.elementSelector), "a b");
+    expect(alertText("elementClick")).toBe(fields.invalidSelector);
+    await type(control("elementClick", fields.elementSelector), ".pro");
+    expect(current.elementClick).toEqual({
+      markers: [{ key: "pro_cta", group: "plans", selector: ".pro" }],
+    });
+    await type(control("elementClick", fields.elementGroup), "");
+    expect(current.elementClick).toEqual({
+      markers: [{ key: "pro_cta", selector: ".pro" }],
+    });
+    await type(control("elementImpression", fields.elementName), "hero");
+    expect(current.elementImpression).toEqual({
+      markers: [{ key: "hero" }],
+      threshold: 75,
+      minVisibleMs: 2000,
+      maxObserved: 10,
+    });
+  });
+
+  it("sets up site search pages and terms", async () => {
+    await open({});
+    const feature = "siteSearch";
+    const labels = copy.siteSearchFields;
+    await toggle(feature);
+    expect(card(feature).textContent).toContain(fields.notCollecting);
+    await type(control(feature, labels.searchKeys), "docs");
+    await click(buttons(feature, fields.addPage)[0]!);
+    await type(control(feature, fields.pagePath), "/search");
+    expect(alertText(feature)).toBe(fields.invalidSearch);
+    await type(control(feature, fields.queryKeys), "q, query");
+    expect(alertText(feature)).toBeUndefined();
+    const [mode, box] = selects(feature);
+    await choose(box!, "box:docs");
+    // Renaming the search box keeps the page linked to it.
+    await type(control(feature, labels.searchKeys), "help");
+    await click(buttons(feature, fields.addTerm)[0]!);
+    const term = control(feature, fields.searchTerm);
+    await type(term, "dark ");
+    expect(term.value).toBe("dark ");
+    await type(term, "dark mode");
+    await type(control(feature, fields.eventTarget), "dark mode");
+    expect(alertText(feature)).toBe(fields.invalidSearch);
+    await type(control(feature, fields.eventTarget), "dark_mode");
+    expect(alertText(feature)).toBeUndefined();
+    expect(current.siteSearch).toEqual({
+      searchKeys: ["help"],
+      routes: [
+        {
+          path: "/search",
+          mode: "url",
+          queryKeys: ["q", "query"],
+          searchKey: "help",
+        },
+      ],
+      terms: [{ term: "dark mode", alias: "dark_mode" }],
+    });
+    await type(control(feature, labels.searchKeys), "");
+    expect(box!.value).toBe("box:help");
+    expect(alertText(feature)).toBe(fields.invalidSearch);
+    await choose(box!, "none");
+    await choose(mode!, "app");
+    expect(card(feature).textContent).not.toContain(fields.queryKeys);
+    expect(current.siteSearch).toMatchObject({
+      routes: [{ path: "/search", mode: "app", queryKeys: [] }],
+    });
+    const configured = current.siteSearch;
+    await toggle(feature);
+    expect(current.siteSearch).toBe(false);
+    await toggle(feature);
+    expect(current.siteSearch).toEqual(configured);
+  });
+});
+
 describe("plugin switches", () => {
   it("keeps the resizer mounted so never-configured plugins open smoothly", async () => {
     await open({});
