@@ -554,6 +554,113 @@ describe("P3 private Canvas executes the authenticated native providers", () => 
   });
 });
 
+describe("portable Canvas TopN after native SQLite grouping", () => {
+  it("ranks all authorized final counts, cuts a canonical tie, and never turns selected counts into a total", async () => {
+    const { db, env } = createFixture();
+    try {
+      const insert = db.prepare(
+        "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,country) VALUES(1,'a',?1,?1,?1,'/',?2,?2,'complete','fixture.test',?3)",
+      );
+      for (const [i, code] of ["CA", "CA", "CA", "DE"].entries())
+        insert.run("extra" + i, startMs + 1000, code);
+      const chosen = config(
+        [
+          {
+            kind: "explore",
+            id: "countries",
+            source: a,
+            context,
+            definition: {
+              source: "visit",
+              dimensions: [
+                { id: "country", field: { kind: "visit", field: "country" } },
+              ],
+              measures: [
+                { id: "visits", operation: "metric", metric: "views" },
+              ],
+            },
+          },
+        ],
+        "",
+        [
+          {
+            kind: "sort",
+            id: "top",
+            inputs: ["countries"],
+            params: {
+              order: [{ fieldId: "visits", direction: "desc", absent: "last" }],
+              limit: 2,
+            },
+          },
+        ],
+      );
+      const result = await readPrivateCanvasCardData(
+        new Request(request),
+        env,
+        {
+          session: claims("member"),
+          dashboardTeamId: "t",
+          config: chosen,
+          card: chosen.cards[0]!,
+          timeRange,
+          nowMs,
+        },
+      );
+      expect(result.transformIssues).toEqual([]);
+      const upstream = get(result.datasets, "countries");
+      expect(upstream.rows).toHaveLength(3);
+      const top = get(result.datasets, "top");
+      // Country codes are ASCII. Match the actual tagged-row-key tiebreak rather than
+      // depending on SQLite grouping order, locale, insertion order, or numeric key order.
+      const oracle = db
+        .prepare(
+          `SELECT country,COUNT(*) AS n FROM visits
+        WHERE site_pk=1 AND started_at>=? AND started_at<?
+        GROUP BY country ORDER BY n DESC,json_array(json_array('string',country)) COLLATE BINARY ASC LIMIT 2`,
+        )
+        .all(startMs, nowMs);
+      expect(oracle).toEqual([
+        { country: "CA", n: 3 },
+        { country: "DE", n: 2 },
+      ]);
+      expect(
+        top.rows.map(({ values }) => [values.country, values.visits]),
+      ).toEqual(
+        oracle.map(({ country, n }) => [
+          datasetValue(country as string),
+          datasetValue(n as number),
+        ]),
+      );
+      expect(top.metadata).toMatchObject({
+        completeness: "partial",
+        truncated: true,
+        cursor: null,
+      });
+      expect(top.totals).toBeUndefined();
+      expect(top.metadata.totalBasis).toBeUndefined();
+      expect(top.metadata.additivePartitionFields).toBeUndefined();
+      expect(
+        executeCanvasTransforms(
+          [top],
+          [
+            {
+              kind: "group",
+              id: "falseTotal",
+              inputs: ["top"],
+              params: {
+                keys: [],
+                measures: [{ as: "all", fieldId: "visits", operator: "sum" }],
+              },
+            },
+          ],
+        ),
+      ).toMatchObject({ ok: false, issue: { code: "incomplete_data" } });
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe("exact explicit Canvas casts over native SQLite data", () => {
   const cast = (
     id: string,

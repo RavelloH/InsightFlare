@@ -259,6 +259,39 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
     });
   });
 
+  it("documents the optional bounded sort on the existing persisted sort, without offering a second native top operator", () => {
+    type Branch = {
+      properties?: {
+        kind?: { const?: string };
+        params?: { required?: string[] };
+      };
+    };
+    type Contract = { oneOf?: Branch[]; anyOf?: Branch[] };
+    const help = describeMcpTool(principal, {
+      topic: "save_resource",
+      item: "dashboard_schema_transform",
+      detail: "schema",
+    }) as unknown as { schema: Contract };
+    const variants = help.schema.oneOf ?? help.schema.anyOf ?? [];
+    const sort = variants.find((v) => v.properties?.kind?.const === "sort");
+    expect(sort).toMatchObject({
+      properties: {
+        params: {
+          properties: { limit: { type: "integer", minimum: 1, maximum: 50 } },
+          required: ["order"],
+        },
+      },
+    });
+    expect(variants.some((v) => v.properties?.kind?.const === "top")).toBe(
+      false,
+    );
+    expect(read({ limit: 1 })).toMatchObject({
+      computation: {
+        sortLimit: expect.stringContaining("duplicate keys are rejected"),
+      },
+    });
+  });
+
   it("uses actual persisted option and executable computation definitions", () => {
     expect(
       describeMcpTool(principal, {

@@ -467,6 +467,24 @@ describe("static card schema", () => {
               order: [{ fieldId: "time", direction: "asc", absent: "last" }],
             },
           },
+          {
+            id: "bounded",
+            kind: "sort",
+            inputs: ["q"],
+            params: {
+              order: [{ fieldId: "value", direction: "desc", absent: "last" }],
+              limit: 3,
+            },
+          },
+          {
+            id: "badOrder",
+            kind: "sort",
+            inputs: ["q"],
+            params: {
+              order: [{ fieldId: "typo", direction: "desc", absent: "last" }],
+              limit: 3,
+            },
+          },
         ],
         visualization: {
           mode: "preset",
@@ -499,6 +517,16 @@ describe("static card schema", () => {
       expect(shapes.get("good")).toMatchObject({
         status: "known",
         columns: [{ id: "time" }, { id: "value" }],
+      });
+      // Limit affects data coverage, never field declarations. No reads/empty execution.
+      expect(shapes.get("bounded")).toMatchObject({
+        status: "known",
+        columns: [{ id: "time" }, { id: "value" }],
+      });
+      expect(shapes.get("badOrder")).toMatchObject({
+        status: "error",
+        code: "unknown_field",
+        path: ["transforms", 5],
       });
       expect(execute).not.toHaveBeenCalled();
     } finally {

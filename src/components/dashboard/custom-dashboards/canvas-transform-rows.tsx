@@ -1,3 +1,5 @@
+import { CANVAS_SORT_MAX_ROWS } from "@/lib/analytics/canvas-transforms-schema";
+
 import type { ParameterKit } from "./canvas-transform-kit";
 import type { Step } from "./canvas-transform-parts";
 import {
@@ -17,9 +19,29 @@ type KindProps<K extends Step["kind"]> = {
 };
 
 export function SortParameters({ draft, set, kit }: KindProps<"sort">) {
-  const { order } = kit;
-  return order(draft.params.order, (order) =>
-    set({ ...draft, params: { order } }),
+  const { copy, order } = kit;
+  return (
+    <>
+      {order(draft.params.order, (order) =>
+        set({ ...draft, params: { ...draft.params, order } }),
+      )}
+      <NumberField
+        label={copy("sortLimit")}
+        min={1}
+        max={CANVAS_SORT_MAX_ROWS}
+        value={draft.params.limit}
+        onChange={(limit) =>
+          set({
+            ...draft,
+            params: {
+              order: draft.params.order,
+              ...(Number.isNaN(limit) ? {} : { limit }),
+            },
+          })
+        }
+      />
+      <p className="text-xs text-muted-foreground">{copy("sortLimitHint")}</p>
+    </>
   );
 }
 

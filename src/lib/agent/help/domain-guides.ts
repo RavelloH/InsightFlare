@@ -386,6 +386,8 @@ export function domainHelp(
                       ]
                     : [];
                 }),
+                sortLimit:
+                  "For a sort on one complete result, set params.limit to return its first N rows after all order fields and absent-value policies are applied. Equal sort values use the ascending canonical typed row key (lexical, not natural numeric order); duplicate keys are rejected. Omitted rows mean partial/truncated with no overall totals. Without a limit, sort does not require complete input or unique row keys.",
                 notes:
                   "These are the bounded computation grammar and representative unit conversions. Check actual column types, units, precision and completeness; the same unit dimension is required for conversion. Cross-currency conversion is not supported.",
               },

@@ -4674,6 +4674,8 @@ customDashboards:
       fields: "Fields"
       sortBy: "Sort by"
       sortField: "Sort field"
+      sortLimit: "Maximum rows (optional)"
+      sortLimitHint: "Leave blank to keep all rows. A limit ranks the complete result. Ties use the unique row key. When rows are omitted, no overall total is supplied."
       match: "Match"
       conditions: "Conditions"
       condition: "condition"

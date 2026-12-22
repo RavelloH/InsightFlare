@@ -4565,6 +4565,8 @@ customDashboards:
       fields: "フィールド"
       sortBy: "並べ替えの基準"
       sortField: "並べ替えフィールド"
+      sortLimit: "最大行数（任意）"
+      sortLimitHint: "空欄なら全行を表示します。上限を設ける場合は結果全体を並べ替え、同順位は一意の行キー順で決まります。行を省略した場合は全体の合計を表示しません。"
       match: "条件"
       conditions: "条件"
       condition: "条件"

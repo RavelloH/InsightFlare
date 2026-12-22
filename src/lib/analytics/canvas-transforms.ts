@@ -41,6 +41,7 @@ import {
   makeCanvasRowOrder,
   makeCanvasTransformMeter,
   preserveCanvasTotalProof,
+  requireCompleteCanvasTable,
   sortCanvasRows,
   uniqueCanvasColumns,
 } from "./canvas-transforms-support";
@@ -818,11 +819,49 @@ function evaluateCanvasNode(
       table = projectCanvasRows(node, first, meter);
       break;
     case "sort": {
+      const { limit } = node.params;
       meter.reserve(first.rows.length, first.columns.length);
+      if (limit !== undefined) {
+        requireCompleteCanvasTable(first, meter);
+        // A tie resolved only by insertion order could select a different row after reload.
+        const keys = new Set<string>();
+        for (const row of first.rows) {
+          meter.charge(Math.max(1, row.key.length));
+          const key = createDatasetKey(row.key);
+          if (keys.has(key))
+            return failCanvasTransform(
+              "non_unique_key",
+              [...meter.path, "inputs", 0],
+              "Bounded sort requires unique row keys to resolve ties",
+            );
+          keys.add(key);
+        }
+      }
       const rows = sortCanvasRows(
         first.rows,
         makeCanvasRowOrder(first, node.params.order, meter),
       );
+      if (limit !== undefined && rows.length > limit) {
+        const subset = deriveCanvasTable(
+          node.id,
+          first,
+          first.columns,
+          rows.slice(0, limit),
+        );
+        const metadata = { ...subset.metadata };
+        // Provider statistics can describe omitted rows or the complete query.
+        delete metadata.provider;
+        table = {
+          ...subset,
+          metadata: {
+            ...metadata,
+            completeness: "partial",
+            truncated: true,
+            cursor: null,
+          },
+        };
+        break;
+      }
       table = deriveCanvasTable(node.id, first, first.columns, rows, {
         totals: first.totals,
         totalProof: preserveCanvasTotalProof(first),

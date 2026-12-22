@@ -4549,6 +4549,8 @@ customDashboards:
       fields: "字段"
       sortBy: "排序依据"
       sortField: "排序字段"
+      sortLimit: "最多保留行数（可选）"
+      sortLimitHint: "留空保留全部行。限行时先对完整结果排序；并列按唯一行键决定顺序，若有省略行，不提供总体合计。"
       match: "满足"
       conditions: "条件"
       condition: "条件"

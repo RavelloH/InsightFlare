@@ -4552,6 +4552,8 @@ customDashboards:
       fields: "欄位"
       sortBy: "排序依據"
       sortField: "排序欄位"
+      sortLimit: "最多保留列數（選填）"
+      sortLimitHint: "留空保留所有資料列。設定上限時會先排序完整結果；若並列，依唯一資料列鍵決定順序。省略資料列時不提供整體合計。"
       match: "符合"
       conditions: "條件"
       condition: "條件"

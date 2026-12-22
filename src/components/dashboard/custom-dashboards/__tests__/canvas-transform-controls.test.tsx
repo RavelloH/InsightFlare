@@ -303,6 +303,49 @@ describe("Canvas calculations", () => {
     }, saved);
   });
 
+  it("sets an optional row limit, preserves it while editing order, and removes it without changing the old sort contract", async () => {
+    let saved: CanvasTransform[] = [];
+    await harness(async ({ click, choose, fill, contents, result }) => {
+      await click("Add calculation");
+      await choose("Calculation", "sort");
+      await choose("Sort field 1", "value");
+      await fill("Maximum rows (optional)", "2");
+      await choose("Direction", "desc");
+      expect(contents()).toContain("Ties use the unique row key");
+      await click("Add");
+      const [created] = result();
+      expect(created).toMatchObject({
+        kind: "sort",
+        inputs: ["q"],
+        params: {
+          limit: 2,
+          order: [{ fieldId: "value", direction: "desc", absent: "last" }],
+        },
+      });
+      saved = dashboardCardV2Schema.parse(
+        JSON.parse(JSON.stringify({ ...fixture, transforms: result() })),
+      ).transforms;
+    });
+    await harness(async ({ click, fill, result }) => {
+      await click("Edit");
+      await fill("Maximum rows (optional)", "51");
+      await click("Save");
+      expect(result()).toEqual(saved);
+      await fill("Maximum rows (optional)", "");
+      await click("Save");
+      expect(result()).toEqual([
+        {
+          id: saved[0]!.id,
+          kind: "sort",
+          inputs: ["q"],
+          params: {
+            order: [{ fieldId: "value", direction: "desc", absent: "last" }],
+          },
+        },
+      ]);
+    }, saved);
+  });
+
   it("lets a later result read an earlier one", async () => {
     await harness(async ({ click, fill, choose, result }) => {
       await click("Add calculation");

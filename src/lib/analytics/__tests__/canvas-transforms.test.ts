@@ -140,6 +140,145 @@ const calendar: DatasetTable = {
   metadata: { ...metadata, totalBasis: "independent-query" },
 };
 
+describe("portable bounded sort", () => {
+  const bounded = (limit?: number, absent = "last") =>
+    step({
+      kind: "sort",
+      id: "selected",
+      inputs: ["q"],
+      params: {
+        order: [{ fieldId: "value", direction: "desc", absent }],
+        ...(limit === undefined ? {} : { limit }),
+      },
+    });
+  it("resolves boundary ties by tagged canonical row key, independently of input order, without a population total", () => {
+    const rows = [
+      row([v(2)], { value: v(7) }),
+      row([v(10)], { value: v(7) }),
+      row([v("latest")], { value: v(12) }),
+      row([v("null")], { value: nul }),
+      row([v("missing")], {}),
+      row([v("zero")], { value: v(0) }),
+    ];
+    for (const order of [rows, [...rows].reverse()]) {
+      const source = {
+        ...items,
+        columns: [measure("value")],
+        rows: order,
+        totals: { value: v(26) },
+        metadata: {
+          ...items.metadata,
+          provider: { statistics: ["input only"] },
+        },
+      };
+      const ranked = read(
+        executeCanvasTransforms([source], [bounded(2)]),
+        "selected",
+      );
+      // Tagged JSON lexical order is 10 before 2. Not input order or natural numeric key order.
+      expect(ranked.rows.map((r) => r.key)).toEqual([[v("latest")], [v(10)]]);
+      expect(ranked.metadata).toMatchObject({
+        completeness: "partial",
+        truncated: true,
+        cursor: null,
+      });
+      expect(ranked.totals).toBeUndefined();
+      expect(ranked.metadata.totalBasis).toBeUndefined();
+      expect(ranked.metadata.provider).toBeUndefined();
+      expect(ranked.metadata.additivePartitionFields).toBeUndefined();
+      expect(ranked.columns).toEqual(source.columns);
+      const absentFirst = read(
+        executeCanvasTransforms([source], [bounded(2, "first")]),
+        "selected",
+      );
+      expect(absentFirst.rows.map((r) => r.key)).toEqual([
+        [v("null")],
+        [v("missing")],
+      ]);
+      const all = read(
+        executeCanvasTransforms([source], [bounded(6)]),
+        "selected",
+      );
+      expect(all.rows.map((r) => r.key)).toEqual([
+        [v("latest")],
+        [v(10)],
+        [v(2)],
+        [v("zero")],
+        [v("null")],
+        [v("missing")],
+      ]);
+      expect(all.totals).toEqual(source.totals);
+      expect(all.metadata).toMatchObject({
+        completeness: "complete",
+        totalBasis: "independent-query",
+        additivePartitionFields: ["value"],
+      });
+      expect(
+        executeCanvasTransforms(
+          [source],
+          [
+            bounded(2),
+            step({
+              id: "count",
+              kind: "group",
+              inputs: ["selected"],
+              params: {
+                keys: [],
+                measures: [{ as: "n", operator: "countRows" }],
+              },
+            }),
+          ],
+        ),
+      ).toMatchObject({
+        ok: false,
+        issue: { code: "incomplete_data", path: ["transforms", 1] },
+      });
+    }
+  });
+  it("refuses duplicate keys, incomplete coverage and invalid limits only when bounded", () => {
+    const dup = {
+      ...items,
+      rows: [row([], { value: v(9) }), row([], { value: v(1) })],
+    };
+    expect(executeCanvasTransforms([dup], [bounded(1)])).toMatchObject({
+      ok: false,
+      issue: { code: "non_unique_key", path: ["transforms", 0, "inputs", 0] },
+    });
+    expect(
+      read(executeCanvasTransforms([dup], [bounded()]), "selected").rows,
+    ).toHaveLength(2);
+    for (const change of [
+      { completeness: "unknown" },
+      { completeness: "partial" },
+      { truncated: true },
+      { cursor: "after" },
+    ] as const) {
+      const src = { ...items, metadata: { ...items.metadata, ...change } };
+      expect(executeCanvasTransforms([src], [bounded(50)])).toMatchObject({
+        ok: false,
+        issue: { code: "incomplete_data" },
+      });
+      expect(
+        read(executeCanvasTransforms([src], [bounded()]), "selected").rows,
+      ).toHaveLength(4);
+    }
+    for (const count of [0, 51, 1.5]) {
+      expect(
+        canvasTransformSchema.safeParse({
+          ...bounded(1),
+          params: { order: ordering("value"), limit: count },
+        }).success,
+      ).toBe(false);
+    }
+    for (const rows of [[], [row([], { value: v(0) })]]) {
+      const source = table("q", [measure("value")], rows);
+      expect(
+        read(executeCanvasTransforms([source], [bounded(1)]), "selected").rows,
+      ).toEqual(rows);
+    }
+  });
+});
+
 describe("internal native Top eligibility", () => {
   it("refuses unknown coverage, ambiguous tie keys and invalid numeric cells", () => {
     const proof = RawVisitSiteMetricPartitions.fromCompleteCurrentRaw(

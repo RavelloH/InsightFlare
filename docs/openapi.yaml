@@ -6772,6 +6772,10 @@ paths:
                                                         - direction
                                                         - absent
                                                       additionalProperties: false
+                                                  limit:
+                                                    type: integer
+                                                    minimum: 1
+                                                    maximum: 50
                                                 required:
                                                   - order
                                                 additionalProperties: false
@@ -10059,6 +10063,10 @@ paths:
                                                   - direction
                                                   - absent
                                                 additionalProperties: false
+                                            limit:
+                                              type: integer
+                                              minimum: 1
+                                              maximum: 50
                                           required:
                                             - order
                                           additionalProperties: false

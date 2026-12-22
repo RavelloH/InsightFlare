@@ -6,6 +6,8 @@ import {
 } from "./canvas-formula";
 import { columnRefSchema, type DatasetColumn } from "./dataset";
 
+export const CANVAS_SORT_MAX_ROWS = 50;
+
 export const CANVAS_TRANSFORM_LIMITS = {
   nodes: 16,
   depth: 8,
@@ -312,7 +314,14 @@ export const canvasTransformSchema = z
     demandOperatorSchemas.align,
     demandOperatorSchemas.project,
     canvasRuntimeCastSchema,
-    transform("sort", 1, z.strictObject({ order: orderedFields })),
+    transform(
+      "sort",
+      1,
+      z.strictObject({
+        order: orderedFields,
+        limit: z.number().int().min(1).max(CANVAS_SORT_MAX_ROWS).optional(),
+      }),
+    ),
     transform(
       "filter",
       1,
