@@ -103,7 +103,7 @@
       "post": {
         "operationId": "team.analytics.explore",
         "summary": "Explore exact analytics for authorized sites",
-        "description": "Runs only nine raw capabilities for one authorized site, an all-or-nothing set of 2–50 distinct sites, or the credential's team: visit.views, visit.sessions, visit.site_local_visitors, visit.views_by_site, visit.views_by_hour, event.count, event.count_by_site, session.observed_views_histogram, and visitor.observed_sessions_histogram. Named Event counts and rankings require one custom: or system: event key. Site rankings need 1–50 authorized sites; hourly views need a half-open absolute range of at most 100 complete reporting-hour buckets and an explicit IANA time zone. Use discover, then validate or explain to check the same static plan without reading facts; explain reports planned fact statements, not authorization reads. Execute enforces actual fact limits. Both histograms use only observed Pages in the half-open report window (up to 90 days; outside is unknown). Session view bands are 1, 2, 3–5, and 6+; Visitor bands count distinct observed nonblank Session keys per site-local Visitor: 0, 1, 2, and 3+. Only histograms accept an optional pageObservations object: one case-sensitive page.path eq value after trimming, applied before entity grouping. All report Pages still count against the 20,000-Page execution budget. No general filter DSL, arbitrary grouping, comparison, or whole-session inference. An empty histogram has null buckets and a reason; a Visitor's zero-session band is a measured value. General single-site Explore remains available.",
+        "description": "Runs only nine raw capabilities for one authorized site, an all-or-nothing set of 2–50 distinct sites, or the credential's team: visit.views, visit.sessions, visit.site_local_visitors, visit.views_by_site, visit.views_by_hour, event.count, event.count_by_site, event.count_by_hour, session.observed_views_histogram, and visitor.observed_sessions_histogram. Named Event counts and rankings require one custom: or system: event key. Site rankings need 1–50 authorized sites; hourly Visit and Event counts need a half-open absolute range of at most 100 complete reporting-hour buckets and an explicit IANA time zone. Use discover, then validate or explain to check the same static plan without reading facts; explain reports planned fact statements, not authorization reads. Execute enforces actual fact limits. Both histograms use only observed Pages in the half-open report window (up to 90 days; outside is unknown). Session view bands are 1, 2, 3–5, and 6+; Visitor bands count distinct observed nonblank Session keys per site-local Visitor: 0, 1, 2, and 3+. Only histograms accept an optional pageObservations object: one case-sensitive page.path eq value after trimming, applied before entity grouping. All report Pages still count against the 20,000-Page execution budget. No general filter DSL, arbitrary grouping, comparison, or whole-session inference. An empty histogram has null buckets and a reason; a Visitor's zero-session band is a measured value. General single-site Explore remains available.",
         "tags": [
           "Analytics"
         ],
@@ -164,7 +164,7 @@
                                 ]
                               },
                               "timeRange": {
-                                "$ref": "#/components/schemas/TeamAnalyticsExploreTimeRange"
+                                "$ref": "#/components/schemas/TeamAnalyticsExploreTimeRange2"
                               }
                             },
                             "required": [
@@ -184,7 +184,7 @@
                                 ]
                               },
                               "timeRange": {
-                                "$ref": "#/components/schemas/TeamAnalyticsExploreTimeRange"
+                                "$ref": "#/components/schemas/TeamAnalyticsExploreTimeRange2"
                               },
                               "pageObservations": {
                                 "type": "object",
@@ -225,32 +225,7 @@
                                 "const": "visit.views_by_hour"
                               },
                               "timeRange": {
-                                "type": "object",
-                                "properties": {
-                                  "from": {
-                                    "$ref": "#/components/schemas/IsoDateTime"
-                                  },
-                                  "to": {
-                                    "$ref": "#/components/schemas/IsoDateTime"
-                                  },
-                                  "kind": {
-                                    "type": "string",
-                                    "const": "absolute"
-                                  },
-                                  "timeZone": {
-                                    "type": "string",
-                                    "minLength": 1,
-                                    "maxLength": 64
-                                  }
-                                },
-                                "required": [
-                                  "from",
-                                  "to",
-                                  "kind",
-                                  "timeZone"
-                                ],
-                                "additionalProperties": false,
-                                "description": "Half-open absolute window of at most 100 complete reporting-hour buckets."
+                                "$ref": "#/components/schemas/TeamAnalyticsExploreTimeRange"
                               }
                             },
                             "required": [
@@ -264,10 +239,7 @@
                             "properties": {
                               "capability": {
                                 "type": "string",
-                                "enum": [
-                                  "event.count",
-                                  "event.count_by_site"
-                                ]
+                                "const": "event.count_by_hour"
                               },
                               "eventKey": {
                                 "type": "string",
@@ -276,6 +248,33 @@
                               },
                               "timeRange": {
                                 "$ref": "#/components/schemas/TeamAnalyticsExploreTimeRange"
+                              }
+                            },
+                            "required": [
+                              "capability",
+                              "eventKey",
+                              "timeRange"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "capability": {
+                                "type": "string",
+                                "enum": [
+                                  "event.count",
+                                  "event.count_by_site",
+                                  "visitor.page_event_conversion"
+                                ]
+                              },
+                              "eventKey": {
+                                "type": "string",
+                                "maxLength": 262,
+                                "description": "One exact namespaced key: custom:<name> or system:<registered name>."
+                              },
+                              "timeRange": {
+                                "$ref": "#/components/schemas/TeamAnalyticsExploreTimeRange2"
                               }
                             },
                             "required": [
@@ -846,6 +845,110 @@
                                       },
                                       "id": {
                                         "type": "string",
+                                        "const": "event.count_by_hour"
+                                      },
+                                      "shape": {
+                                        "type": "string",
+                                        "const": "series"
+                                      },
+                                      "source": {
+                                        "type": "string",
+                                        "const": "event"
+                                      },
+                                      "grain": {
+                                        "type": "string",
+                                        "const": "event"
+                                      },
+                                      "metric": {
+                                        "type": "string",
+                                        "const": "events"
+                                      },
+                                      "label": {
+                                        "type": "string",
+                                        "const": "Occurrences of one named event by reporting hour"
+                                      },
+                                      "semanticType": {
+                                        "type": "string",
+                                        "const": "named-event-observation-count-by-reporting-hour"
+                                      },
+                                      "additiveAcrossTime": {
+                                        "type": "boolean",
+                                        "const": true,
+                                        "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+                                      },
+                                      "eventKeyRequired": {
+                                        "type": "boolean",
+                                        "const": true
+                                      },
+                                      "dimension": {
+                                        "type": "string",
+                                        "const": "occurredAt"
+                                      },
+                                      "granularity": {
+                                        "type": "string",
+                                        "const": "hour"
+                                      },
+                                      "bucketKey": {
+                                        "type": "string",
+                                        "const": "utc"
+                                      },
+                                      "timeZoneRequired": {
+                                        "type": "boolean",
+                                        "const": true
+                                      },
+                                      "missingBuckets": {
+                                        "type": "string",
+                                        "const": "omitted"
+                                      },
+                                      "maxBuckets": {
+                                        "type": "number",
+                                        "const": 100
+                                      }
+                                    },
+                                    "required": [
+                                      "provenance",
+                                      "precision",
+                                      "filters",
+                                      "comparison",
+                                      "id",
+                                      "shape",
+                                      "source",
+                                      "grain",
+                                      "metric",
+                                      "label",
+                                      "semanticType",
+                                      "additiveAcrossTime",
+                                      "eventKeyRequired",
+                                      "dimension",
+                                      "granularity",
+                                      "bucketKey",
+                                      "timeZoneRequired",
+                                      "missingBuckets",
+                                      "maxBuckets"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "provenance": {
+                                        "type": "string",
+                                        "const": "raw"
+                                      },
+                                      "precision": {
+                                        "type": "string",
+                                        "const": "exact"
+                                      },
+                                      "filters": {
+                                        "type": "boolean",
+                                        "const": false
+                                      },
+                                      "comparison": {
+                                        "type": "boolean",
+                                        "const": false
+                                      },
+                                      "id": {
+                                        "type": "string",
                                         "const": "event.count_by_site"
                                       },
                                       "shape": {
@@ -1329,6 +1432,90 @@
                                       "bands"
                                     ],
                                     "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "provenance": {
+                                        "type": "string",
+                                        "const": "raw"
+                                      },
+                                      "precision": {
+                                        "type": "string",
+                                        "const": "exact"
+                                      },
+                                      "filters": {
+                                        "type": "boolean",
+                                        "const": false
+                                      },
+                                      "comparison": {
+                                        "type": "boolean",
+                                        "const": false
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "const": "visitor.page_event_conversion"
+                                      },
+                                      "shape": {
+                                        "type": "string",
+                                        "const": "conversion"
+                                      },
+                                      "source": {
+                                        "type": "string",
+                                        "const": "visit+event"
+                                      },
+                                      "grain": {
+                                        "type": "string",
+                                        "const": "visitor"
+                                      },
+                                      "metric": {
+                                        "type": "string",
+                                        "const": "convertedPageVisitors"
+                                      },
+                                      "label": {
+                                        "type": "string",
+                                        "const": "Observed Page visitors with the selected event"
+                                      },
+                                      "semanticType": {
+                                        "type": "string",
+                                        "const": "site-local-page-event-visitor-intersection"
+                                      },
+                                      "additiveAcrossTime": {
+                                        "type": "boolean",
+                                        "const": false,
+                                        "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+                                      },
+                                      "eventKeyRequired": {
+                                        "type": "boolean",
+                                        "const": true
+                                      },
+                                      "evidence": {
+                                        "type": "string",
+                                        "const": "report-only"
+                                      },
+                                      "sequence": {
+                                        "type": "string",
+                                        "const": "not-required"
+                                      }
+                                    },
+                                    "required": [
+                                      "provenance",
+                                      "precision",
+                                      "filters",
+                                      "comparison",
+                                      "id",
+                                      "shape",
+                                      "source",
+                                      "grain",
+                                      "metric",
+                                      "label",
+                                      "semanticType",
+                                      "additiveAcrossTime",
+                                      "eventKeyRequired",
+                                      "evidence",
+                                      "sequence"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 ]
                               }
@@ -1353,7 +1540,7 @@
                               ]
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability11"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability13"
                             },
                             "eventKey": {
                               "description": "Exact requested key for scoped Event queries only.",
@@ -1403,7 +1590,7 @@
                               ]
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability11"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability13"
                             },
                             "eventKey": {
                               "description": "Exact requested key for scoped Event queries only.",
@@ -1459,7 +1646,7 @@
                               ]
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability10"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability12"
                             },
                             "eventKey": {
                               "description": "Exact requested key for scoped Event queries only.",
@@ -1568,7 +1755,7 @@
                               "const": "execute"
                             },
                             "capability": {
-                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability7"
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability9"
                             },
                             "possibleBuckets": {
                               "type": "integer",
@@ -1626,6 +1813,251 @@
                             "timeRange",
                             "mode",
                             "capability",
+                            "possibleBuckets",
+                            "rows"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "subjectType": {
+                              "type": "string",
+                              "enum": [
+                                "site",
+                                "sites",
+                                "team"
+                              ]
+                            },
+                            "mode": {
+                              "type": "string",
+                              "const": "execute"
+                            },
+                            "timeRange": {
+                              "$ref": "#/components/schemas/AnalyticsValue2"
+                            },
+                            "capability": {
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability5"
+                            },
+                            "eventKey": {
+                              "type": "string"
+                            },
+                            "countsPrecision": {
+                              "type": "string",
+                              "const": "exact",
+                              "description": "E, D and N are exact safe-integer counts."
+                            },
+                            "status": {
+                              "type": "string",
+                              "const": "empty-subject"
+                            },
+                            "eventCount": {
+                              "type": "number",
+                              "const": 0
+                            },
+                            "observedPageVisitors": {
+                              "type": "number",
+                              "const": 0
+                            },
+                            "convertedPageVisitors": {
+                              "type": "number",
+                              "const": 0
+                            },
+                            "ratePrecision": {
+                              "type": "string",
+                              "const": "not-applicable"
+                            },
+                            "conversionRate": {
+                              "type": "null"
+                            }
+                          },
+                          "required": [
+                            "subjectType",
+                            "mode",
+                            "timeRange",
+                            "capability",
+                            "eventKey",
+                            "countsPrecision",
+                            "status",
+                            "eventCount",
+                            "observedPageVisitors",
+                            "convertedPageVisitors",
+                            "ratePrecision",
+                            "conversionRate"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "subjectType": {
+                              "type": "string",
+                              "enum": [
+                                "site",
+                                "sites",
+                                "team"
+                              ]
+                            },
+                            "mode": {
+                              "type": "string",
+                              "const": "execute"
+                            },
+                            "timeRange": {
+                              "$ref": "#/components/schemas/AnalyticsValue2"
+                            },
+                            "capability": {
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability5"
+                            },
+                            "eventKey": {
+                              "type": "string"
+                            },
+                            "countsPrecision": {
+                              "type": "string",
+                              "const": "exact",
+                              "description": "E, D and N are exact safe-integer counts."
+                            },
+                            "status": {
+                              "type": "string",
+                              "const": "observed"
+                            },
+                            "eventCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991,
+                              "description": "Selected raw Event occurrences, including repeats and events without a usable visitor."
+                            },
+                            "observedPageVisitors": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991,
+                              "description": "Distinct (site, Visitor) pairs observed on raw Pages inside this report."
+                            },
+                            "convertedPageVisitors": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991,
+                              "description": "Observed Page visitor pairs also identified on at least one selected Event inside the same report. No ordering or causation is implied."
+                            },
+                            "ratePrecision": {
+                              "type": "string",
+                              "enum": [
+                                "exact",
+                                "binary64",
+                                "not-applicable"
+                              ],
+                              "description": "Binary64 indicates a rounded finite IEEE-754 quotient, not an estimated visitor count. Not-applicable only when D=0."
+                            },
+                            "conversionRate": {
+                              "anyOf": [
+                                {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Intersection divided by observed Page visitors. Null when the denominator is zero, measured zero when the denominator is positive but the intersection is empty."
+                            }
+                          },
+                          "required": [
+                            "subjectType",
+                            "mode",
+                            "timeRange",
+                            "capability",
+                            "eventKey",
+                            "countsPrecision",
+                            "status",
+                            "eventCount",
+                            "observedPageVisitors",
+                            "convertedPageVisitors",
+                            "ratePrecision",
+                            "conversionRate"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "subjectType": {
+                              "type": "string",
+                              "enum": [
+                                "site",
+                                "sites",
+                                "team"
+                              ]
+                            },
+                            "timeRange": {
+                              "$ref": "#/components/schemas/AnalyticsValue2"
+                            },
+                            "mode": {
+                              "type": "string",
+                              "const": "execute"
+                            },
+                            "capability": {
+                              "$ref": "#/components/schemas/TeamAnalyticsExploreCapability8"
+                            },
+                            "eventKey": {
+                              "type": "string"
+                            },
+                            "possibleBuckets": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 100,
+                              "description": "All possible complete reporting-hour buckets in the requested window, including omitted intervals."
+                            },
+                            "rows": {
+                              "anyOf": [
+                                {
+                                  "maxItems": 100,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "bucketStart": {
+                                        "type": "string",
+                                        "format": "date-time",
+                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                      },
+                                      "bucketEndExclusive": {
+                                        "type": "string",
+                                        "format": "date-time",
+                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                      },
+                                      "utcOffsetSeconds": {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "events": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      }
+                                    },
+                                    "required": [
+                                      "bucketStart",
+                                      "bucketEndExclusive",
+                                      "utcOffsetSeconds",
+                                      "events"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Positive observed raw counts ordered by UTC. Missing buckets are not zero-filled. Null means the verified team has no authorized sites."
+                            }
+                          },
+                          "required": [
+                            "subjectType",
+                            "timeRange",
+                            "mode",
+                            "capability",
+                            "eventKey",
                             "possibleBuckets",
                             "rows"
                           ],
@@ -9118,6 +9550,179 @@
                                                 },
                                                 "kind": {
                                                   "type": "string",
+                                                  "const": "fillTimeGaps"
+                                                },
+                                                "inputs": {
+                                                  "minItems": 1,
+                                                  "maxItems": 1,
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string",
+                                                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                  }
+                                                },
+                                                "params": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "missing": {
+                                                      "type": "string",
+                                                      "const": "confirmed-stored-absence"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "missing"
+                                                  ],
+                                                  "additionalProperties": false
+                                                }
+                                              },
+                                              "required": [
+                                                "id",
+                                                "kind",
+                                                "inputs",
+                                                "params"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "id": {
+                                                  "type": "string",
+                                                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                },
+                                                "kind": {
+                                                  "type": "string",
+                                                  "const": "runningHourlyMean"
+                                                },
+                                                "inputs": {
+                                                  "minItems": 1,
+                                                  "maxItems": 1,
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string",
+                                                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                  }
+                                                },
+                                                "params": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "basis": {
+                                                      "type": "string",
+                                                      "const": "stored-views-per-actual-hour"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "basis"
+                                                  ],
+                                                  "additionalProperties": false
+                                                }
+                                              },
+                                              "required": [
+                                                "id",
+                                                "kind",
+                                                "inputs",
+                                                "params"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "id": {
+                                                  "type": "string",
+                                                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                },
+                                                "kind": {
+                                                  "type": "string",
+                                                  "const": "compareStoredPeriods"
+                                                },
+                                                "inputs": {
+                                                  "minItems": 1,
+                                                  "maxItems": 1,
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string",
+                                                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                  }
+                                                },
+                                                "params": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "basis": {
+                                                      "type": "string",
+                                                      "const": "previous-equal-elapsed"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "basis"
+                                                  ],
+                                                  "additionalProperties": false
+                                                }
+                                              },
+                                              "required": [
+                                                "id",
+                                                "kind",
+                                                "inputs",
+                                                "params"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "id": {
+                                                  "type": "string",
+                                                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                },
+                                                "kind": {
+                                                  "type": "string",
+                                                  "const": "resampleTime"
+                                                },
+                                                "inputs": {
+                                                  "minItems": 1,
+                                                  "maxItems": 1,
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string",
+                                                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                  }
+                                                },
+                                                "params": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "unit": {
+                                                      "type": "string",
+                                                      "const": "local-day"
+                                                    },
+                                                    "aggregate": {
+                                                      "type": "string",
+                                                      "const": "sum"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "unit",
+                                                    "aggregate"
+                                                  ],
+                                                  "additionalProperties": false
+                                                }
+                                              },
+                                              "required": [
+                                                "id",
+                                                "kind",
+                                                "inputs",
+                                                "params"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "id": {
+                                                  "type": "string",
+                                                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                },
+                                                "kind": {
+                                                  "type": "string",
                                                   "const": "align"
                                                 },
                                                 "inputs": {
@@ -13573,6 +14178,179 @@
                                   "type": "array",
                                   "items": {
                                     "oneOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string",
+                                            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                          },
+                                          "kind": {
+                                            "type": "string",
+                                            "const": "fillTimeGaps"
+                                          },
+                                          "inputs": {
+                                            "minItems": 1,
+                                            "maxItems": 1,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string",
+                                              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                            }
+                                          },
+                                          "params": {
+                                            "type": "object",
+                                            "properties": {
+                                              "missing": {
+                                                "type": "string",
+                                                "const": "confirmed-stored-absence"
+                                              }
+                                            },
+                                            "required": [
+                                              "missing"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "kind",
+                                          "inputs",
+                                          "params"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string",
+                                            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                          },
+                                          "kind": {
+                                            "type": "string",
+                                            "const": "runningHourlyMean"
+                                          },
+                                          "inputs": {
+                                            "minItems": 1,
+                                            "maxItems": 1,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string",
+                                              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                            }
+                                          },
+                                          "params": {
+                                            "type": "object",
+                                            "properties": {
+                                              "basis": {
+                                                "type": "string",
+                                                "const": "stored-views-per-actual-hour"
+                                              }
+                                            },
+                                            "required": [
+                                              "basis"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "kind",
+                                          "inputs",
+                                          "params"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string",
+                                            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                          },
+                                          "kind": {
+                                            "type": "string",
+                                            "const": "compareStoredPeriods"
+                                          },
+                                          "inputs": {
+                                            "minItems": 1,
+                                            "maxItems": 1,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string",
+                                              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                            }
+                                          },
+                                          "params": {
+                                            "type": "object",
+                                            "properties": {
+                                              "basis": {
+                                                "type": "string",
+                                                "const": "previous-equal-elapsed"
+                                              }
+                                            },
+                                            "required": [
+                                              "basis"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "kind",
+                                          "inputs",
+                                          "params"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string",
+                                            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                          },
+                                          "kind": {
+                                            "type": "string",
+                                            "const": "resampleTime"
+                                          },
+                                          "inputs": {
+                                            "minItems": 1,
+                                            "maxItems": 1,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string",
+                                              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                            }
+                                          },
+                                          "params": {
+                                            "type": "object",
+                                            "properties": {
+                                              "unit": {
+                                                "type": "string",
+                                                "const": "local-day"
+                                              },
+                                              "aggregate": {
+                                                "type": "string",
+                                                "const": "sum"
+                                              }
+                                            },
+                                            "required": [
+                                              "unit",
+                                              "aggregate"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "kind",
+                                          "inputs",
+                                          "params"
+                                        ],
+                                        "additionalProperties": false
+                                      },
                                       {
                                         "type": "object",
                                         "properties": {
@@ -77011,6 +77789,34 @@
         "additionalProperties": false,
         "description": "Cursor pagination. Pass `limit`, then send `cursor` from the previous response's `pagination.nextCursor` to fetch the next page."
       },
+      "TeamAnalyticsExploreTimeRange": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/IsoDateTime"
+          },
+          "to": {
+            "$ref": "#/components/schemas/IsoDateTime"
+          },
+          "kind": {
+            "type": "string",
+            "const": "absolute"
+          },
+          "timeZone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "kind",
+          "timeZone"
+        ],
+        "additionalProperties": false,
+        "description": "Half-open absolute window of at most 100 complete reporting-hour buckets."
+      },
       "AnalyticsPage": {
         "type": "object",
         "properties": {
@@ -77553,6 +78359,90 @@
           },
           "id": {
             "type": "string",
+            "const": "visitor.page_event_conversion"
+          },
+          "shape": {
+            "type": "string",
+            "const": "conversion"
+          },
+          "source": {
+            "type": "string",
+            "const": "visit+event"
+          },
+          "grain": {
+            "type": "string",
+            "const": "visitor"
+          },
+          "metric": {
+            "type": "string",
+            "const": "convertedPageVisitors"
+          },
+          "label": {
+            "type": "string",
+            "const": "Observed Page visitors with the selected event"
+          },
+          "semanticType": {
+            "type": "string",
+            "const": "site-local-page-event-visitor-intersection"
+          },
+          "additiveAcrossTime": {
+            "type": "boolean",
+            "const": false,
+            "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+          },
+          "eventKeyRequired": {
+            "type": "boolean",
+            "const": true
+          },
+          "evidence": {
+            "type": "string",
+            "const": "report-only"
+          },
+          "sequence": {
+            "type": "string",
+            "const": "not-required"
+          }
+        },
+        "required": [
+          "provenance",
+          "precision",
+          "filters",
+          "comparison",
+          "id",
+          "shape",
+          "source",
+          "grain",
+          "metric",
+          "label",
+          "semanticType",
+          "additiveAcrossTime",
+          "eventKeyRequired",
+          "evidence",
+          "sequence"
+        ],
+        "additionalProperties": false
+      },
+      "TeamAnalyticsExploreCapability6": {
+        "type": "object",
+        "properties": {
+          "provenance": {
+            "type": "string",
+            "const": "raw"
+          },
+          "precision": {
+            "type": "string",
+            "const": "exact"
+          },
+          "filters": {
+            "type": "boolean",
+            "const": false
+          },
+          "comparison": {
+            "type": "boolean",
+            "const": false
+          },
+          "id": {
+            "type": "string",
             "const": "visit.sessions"
           },
           "shape": {
@@ -77601,7 +78491,7 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability6": {
+      "TeamAnalyticsExploreCapability7": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -77670,7 +78560,111 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability7": {
+      "TeamAnalyticsExploreCapability8": {
+        "type": "object",
+        "properties": {
+          "provenance": {
+            "type": "string",
+            "const": "raw"
+          },
+          "precision": {
+            "type": "string",
+            "const": "exact"
+          },
+          "filters": {
+            "type": "boolean",
+            "const": false
+          },
+          "comparison": {
+            "type": "boolean",
+            "const": false
+          },
+          "id": {
+            "type": "string",
+            "const": "event.count_by_hour"
+          },
+          "shape": {
+            "type": "string",
+            "const": "series"
+          },
+          "source": {
+            "type": "string",
+            "const": "event"
+          },
+          "grain": {
+            "type": "string",
+            "const": "event"
+          },
+          "metric": {
+            "type": "string",
+            "const": "events"
+          },
+          "label": {
+            "type": "string",
+            "const": "Occurrences of one named event by reporting hour"
+          },
+          "semanticType": {
+            "type": "string",
+            "const": "named-event-observation-count-by-reporting-hour"
+          },
+          "additiveAcrossTime": {
+            "type": "boolean",
+            "const": true,
+            "description": "Whether to sum this metric across non-overlapping time buckets. Read one full window for distinct counts."
+          },
+          "eventKeyRequired": {
+            "type": "boolean",
+            "const": true
+          },
+          "dimension": {
+            "type": "string",
+            "const": "occurredAt"
+          },
+          "granularity": {
+            "type": "string",
+            "const": "hour"
+          },
+          "bucketKey": {
+            "type": "string",
+            "const": "utc"
+          },
+          "timeZoneRequired": {
+            "type": "boolean",
+            "const": true
+          },
+          "missingBuckets": {
+            "type": "string",
+            "const": "omitted"
+          },
+          "maxBuckets": {
+            "type": "number",
+            "const": 100
+          }
+        },
+        "required": [
+          "provenance",
+          "precision",
+          "filters",
+          "comparison",
+          "id",
+          "shape",
+          "source",
+          "grain",
+          "metric",
+          "label",
+          "semanticType",
+          "additiveAcrossTime",
+          "eventKeyRequired",
+          "dimension",
+          "granularity",
+          "bucketKey",
+          "timeZoneRequired",
+          "missingBuckets",
+          "maxBuckets"
+        ],
+        "additionalProperties": false
+      },
+      "TeamAnalyticsExploreCapability9": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -77769,7 +78763,7 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability8": {
+      "TeamAnalyticsExploreCapability10": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -77843,7 +78837,7 @@
         ],
         "additionalProperties": false
       },
-      "TeamAnalyticsExploreCapability9": {
+      "TeamAnalyticsExploreCapability11": {
         "type": "object",
         "properties": {
           "provenance": {
@@ -81024,7 +82018,7 @@
           "additionalProperties": false
         }
       },
-      "TeamAnalyticsExploreTimeRange": {
+      "TeamAnalyticsExploreTimeRange2": {
         "oneOf": [
           {
             "$ref": "#/components/schemas/AnalyticsTimeRange"
@@ -83996,19 +84990,19 @@
           "additionalProperties": false
         }
       },
-      "TeamAnalyticsExploreCapability10": {
+      "TeamAnalyticsExploreCapability12": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability9"
-          },
-          {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability5"
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability11"
           },
           {
             "$ref": "#/components/schemas/TeamAnalyticsExploreCapability6"
           },
           {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability8"
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability7"
+          },
+          {
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability10"
           }
         ]
       },
@@ -84130,16 +85124,19 @@
           }
         ]
       },
-      "TeamAnalyticsExploreCapability11": {
+      "TeamAnalyticsExploreCapability13": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability10"
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability12"
           },
           {
             "$ref": "#/components/schemas/TeamAnalyticsExploreCapability4"
           },
           {
-            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability7"
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability9"
+          },
+          {
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability8"
           },
           {
             "$ref": "#/components/schemas/TeamAnalyticsExploreCapability3"
@@ -84149,6 +85146,9 @@
           },
           {
             "$ref": "#/components/schemas/TeamAnalyticsExploreCapability"
+          },
+          {
+            "$ref": "#/components/schemas/TeamAnalyticsExploreCapability5"
           }
         ]
       }

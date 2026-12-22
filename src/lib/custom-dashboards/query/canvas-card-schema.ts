@@ -29,7 +29,11 @@ import {
   isCanvasPivotGeneratedFieldId,
   projectCanvasColumns,
 } from "@/lib/analytics/canvas-transforms-table";
-import { inferCanvasWindowColumns } from "@/lib/analytics/canvas-transforms-window";
+import {
+  coveredVisitPeriodColumns,
+  coveredVisitPrefixColumns,
+  inferCanvasWindowColumns,
+} from "@/lib/analytics/canvas-transforms-window";
 import {
   type ColumnRef,
   columnRefSchema,
@@ -38,6 +42,9 @@ import {
   type DatasetTable,
   type DatasetWindow,
   observedFixedBandColumns,
+  pageEventConversionColumns,
+  rawVisitHourColumns,
+  rawVisitPairColumns,
 } from "@/lib/analytics/dataset";
 import { parseFormula } from "@/lib/custom-dashboards/calc/formula";
 import { DASHBOARD_LIMITS } from "@/lib/custom-dashboards/contract/config";
@@ -45,8 +52,11 @@ import {
   type DashboardCardV2,
   dashboardCardV2Schema,
   type DashboardQueryV2,
+  isPrivateCanvasConversionQuery,
   isPrivateCanvasObservedQuery,
   isPrivateEventRankQuery,
+  isPrivateStoredHourQuery,
+  isPrivateStoredPeriodQuery,
   type PrivateCanvasPreviewCard,
   privateCanvasPreviewCardSchema,
   type PrivateCanvasQuery,
@@ -114,6 +124,12 @@ function queryColumns(query: PrivateCanvasQuery): {
   readonly columns: DatasetColumn[];
   readonly grain?: string;
 } {
+  if (isPrivateCanvasConversionQuery(query))
+    return {
+      kind: "table",
+      columns: pageEventConversionColumns(),
+      grain: "report",
+    };
   if (isPrivateCanvasObservedQuery(query)) {
     const grain = query.definition.source;
     return {
@@ -783,6 +799,19 @@ function declaredColumns(
   path: CanvasTransformIssue["path"],
 ): readonly DatasetColumn[] {
   switch (node.kind) {
+    case "fillTimeGaps":
+    case "resampleTime":
+      return rawVisitHourColumns;
+    case "compareStoredPeriods":
+      return coveredVisitPeriodColumns(
+        rawVisitPairColumns,
+        rawVisitPairColumns[0]!,
+      );
+    case "runningHourlyMean":
+      return coveredVisitPrefixColumns(
+        rawVisitHourColumns,
+        rawVisitHourColumns.find((c) => c.id === "views")!,
+      );
     case "formula":
       return inferCanvasFormulaColumns(node, inputs, { path });
     case "normalize":
@@ -851,6 +880,15 @@ function inferDynamicCanvasColumns(
   };
   const wildcard = first.deferred?.generated ?? false;
   switch (node.kind) {
+    case "fillTimeGaps":
+    case "compareStoredPeriods":
+    case "runningHourlyMean":
+    case "resampleTime":
+      return failCanvasTransform(
+        "unsupported_shape",
+        [...path, "inputs"],
+        "Cannot recover time coverage from dynamic fields",
+      );
     case "cast": {
       const { fieldId, as } = node.params;
       const source = read(first, fieldId, ["fieldId"]);
@@ -1206,7 +1244,22 @@ export function inferCanvasCardSchema(
   const depths = new Map<string, number>();
   for (const [index, query] of card.queries.entries()) {
     try {
-      const { kind, columns, grain } = queryColumns(query);
+      const storedRaw =
+        isPrivateStoredHourQuery(query) &&
+        card.transforms.some(
+          (t) =>
+            (t.kind === "fillTimeGaps" ||
+              t.kind === "resampleTime" ||
+              t.kind === "runningHourlyMean") &&
+            t.inputs[0] === query.id,
+        );
+      const { kind, columns, grain } = storedRaw
+        ? {
+            kind: "table" as const,
+            columns: rawVisitHourColumns,
+            grain: "visit-observation-hour",
+          }
+        : queryColumns(query);
       const table = { id: query.id, columns, ...(grain ? { grain } : {}) };
       schemas.set(query.id, { ...table, status: "known", kind });
       if (kind === "table") tables.set(query.id, table);
@@ -1233,6 +1286,30 @@ export function inferCanvasCardSchema(
           "invalid_transform",
           [...path, "id"],
           "Duplicate dataset ID",
+        );
+      if (
+        node.kind === "compareStoredPeriods" &&
+        !isPrivateStoredPeriodQuery(
+          card.queries.find((q) => q.id === node.inputs[0]),
+        )
+      )
+        failCanvasTransform(
+          "unsupported_shape",
+          [...path, "inputs"],
+          "Select the original unfiltered scoped Visit Views scalar.",
+        );
+      if (
+        (node.kind === "fillTimeGaps" ||
+          node.kind === "resampleTime" ||
+          node.kind === "runningHourlyMean") &&
+        !isPrivateStoredHourQuery(
+          card.queries.find((q) => q.id === node.inputs[0]),
+        )
+      )
+        failCanvasTransform(
+          "unsupported_shape",
+          [...path, "inputs"],
+          "Select the original unfiltered hourly Visit Views query.",
         );
       const { ids, grainSource } = canvasDeclaredSources(node, { path });
       const blocked = ids.find((id) => !tables.has(id));
@@ -1275,7 +1352,16 @@ export function inferCanvasCardSchema(
         path,
         () => declaredColumns(node, inputs, path),
       );
-      const grain = grainSource ? tables.get(grainSource)?.grain : undefined;
+      const grain =
+        node.kind === "compareStoredPeriods"
+          ? "paired-visit-period"
+          : node.kind === "resampleTime"
+            ? "visit-observation-day"
+            : node.kind === "fillTimeGaps" || node.kind === "runningHourlyMean"
+              ? "visit-observation-hour"
+              : grainSource
+                ? tables.get(grainSource)?.grain
+                : undefined;
       const table = { id: node.id, columns, ...(grain ? { grain } : {}) };
       let firstTimeDimension: DatasetColumn | undefined;
       if (node.kind === "pivot") {

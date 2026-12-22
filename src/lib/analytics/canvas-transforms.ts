@@ -681,6 +681,17 @@ function evaluateCanvasNode(
         );
       table = conditionNativeVisitRows(node, first, meter);
       break;
+    case "fillTimeGaps":
+    case "runningHourlyMean":
+    case "compareStoredPeriods":
+    case "resampleTime":
+      // An intent in a stored graph is never evidence. No arbitrary typed
+      // table or detached DTO can opt in to filling holes or adding counts.
+      return failCanvasTransform(
+        "unsupported_shape",
+        [...meter.path, "inputs"],
+        "Time-grid transforms require original covered Visit-hour input.",
+      );
     case "zeroFill": {
       const hours =
         proof instanceof RawObservedVisitHours ? proof.hoursFor(first) : null;

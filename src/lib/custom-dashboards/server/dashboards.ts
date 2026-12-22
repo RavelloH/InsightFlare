@@ -36,9 +36,13 @@ import {
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
   privateCanvasConversionCard,
   privateCanvasEventSiteRanking,
+  privateCanvasHourlyEvent,
+  privateCanvasHourlyVisit,
   privateCanvasObservedHistogram,
+  privateCanvasPageEventConversion,
   type PrivateCanvasPreviewCard,
   privateCanvasSourcePreviewQuery,
+  privateCanvasTimeGraph,
   privateCanvasVisitProjectState,
   type PrivateScopedDashboardConfig,
   privateScopedDashboardConfigSchema,
@@ -119,7 +123,11 @@ import {
 } from "@/lib/db";
 import { D1_MAX_BOUND_PARAMETERS } from "@/lib/db/d1-budget";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
-import { createEdgeTeamAnalyticsRuntime } from "@/lib/edge/analytics/composition/edge-runtime";
+import {
+  assertAuthorizedEventTargetKnown,
+  createEdgeTeamAnalyticsRuntime,
+} from "@/lib/edge/analytics/composition/edge-runtime";
+import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity";
 import { canRankScopedSites } from "@/lib/edge/analytics/contract/operations/explore";
 import { canAccessMemberSite } from "@/lib/edge/auth/member-site-access";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
@@ -1209,16 +1217,18 @@ async function savePrivateCanvasSource(
       ? fail(request, 413, "dashboard_too_large")
       : fail(request, 400, "invalid_dashboard");
 
-  const writeGrant = privateCanvasEventSiteRanking(card)
-    ? await privateEventRankWriteGrant(
-        request,
-        env,
-        session,
-        teamId,
-        saved,
-        candidate,
-      )
-    : undefined;
+  const writeGrant =
+    privateCanvasEventSiteRanking(card) || privateCanvasHourlyEvent(card)
+      ? await privateEventRankWriteGrant(
+          request,
+          env,
+          session,
+          teamId,
+          saved,
+          candidate,
+          privateCanvasHourlyEvent(card)?.eventKey,
+        )
+      : undefined;
   if (writeGrant instanceof Response) return writeGrant;
   if (
     !(await updatePrivateScopedCanvasConfig(
@@ -1364,6 +1374,7 @@ async function privateEventRankWriteGrant(
   teamId: string,
   saved: PrivateScopedDashboardConfig | DashboardConfigV2,
   source: DataSource,
+  hourlyKey?: string,
 ): Promise<PrivateCanvasWriteGrant | Response> {
   // The authenticated dashboard loader checked old sources, and the new source was
   // validated above. Bind every exact site and the fresh grant to the same durable CAS.
@@ -1389,7 +1400,35 @@ async function privateEventRankWriteGrant(
             teamId,
             allowedSiteIds: auth.allowedSiteIds,
           }).readAuthorizedSiteIds();
-  if (!canRankScopedSites(selectedSites.length))
+  if (hourlyKey !== undefined) {
+    const target = eventTargetFromKey(hourlyKey);
+    if (target === null) return fail(request, 400, "invalid_dashboard");
+    try {
+      await assertAuthorizedEventTargetKnown(
+        env,
+        teamId,
+        selectedSites,
+        target,
+        () => request.signal.throwIfAborted(),
+      );
+    } catch (error) {
+      if (error instanceof AnalyticsProviderDomainError) {
+        const e = error.domainError;
+        if (e.kind === "invalid-input")
+          return fail(request, 400, "invalid_dashboard", {
+            reason: "unknown_event_target",
+            path: "eventKey",
+          });
+        if (e.kind === "not-found")
+          return fail(request, 404, "dashboard_not_found");
+        if (e.kind === "query-cost-exceeded")
+          return fail(request, 422, "invalid_dashboard", {
+            reason: "query-cost-exceeded",
+          });
+      }
+      throw error;
+    }
+  } else if (!canRankScopedSites(selectedSites.length))
     return fail(request, 422, "invalid_dashboard");
   return { grant: auth.grant, siteIds };
 }
@@ -1417,12 +1456,14 @@ async function savePrivateCanvasVisitCard(
     return fail(request, 400, "dashboard_source_out_of_scope");
   const cardId = crypto.randomUUID();
   const card =
-    parsed.data.metric === "event.count_by_site"
+    parsed.data.metric === "event.count_by_site" ||
+    parsed.data.metric === "event.count_by_hour"
       ? buildPrivateCanvasEventRankingCard(
           cardId,
           title,
           source,
           parsed.data.eventKey,
+          parsed.data.metric,
         )
       : buildPrivateCanvasVisitCard(cardId, title, source, parsed.data.metric);
   if (!card) return fail(request, 400, "invalid_dashboard");
@@ -1449,7 +1490,11 @@ async function savePrivateCanvasVisitCard(
   raw.cards.push(card);
   raw.layout.items.push({
     cardId,
-    size: parsed.data.metric === "event.count_by_site" ? "bigCube" : "cube",
+    size:
+      parsed.data.metric === "event.count_by_site" ||
+      parsed.data.metric === "event.count_by_hour"
+        ? "bigCube"
+        : "cube",
   });
   const configJson = JSON.stringify(raw);
   const valid = normalizePrivateCanvasConfig(
@@ -1461,7 +1506,8 @@ async function savePrivateCanvasVisitCard(
       ? fail(request, 413, "dashboard_too_large")
       : fail(request, 400, "invalid_dashboard");
   const writeGrant =
-    parsed.data.metric === "event.count_by_site"
+    parsed.data.metric === "event.count_by_site" ||
+    parsed.data.metric === "event.count_by_hour"
       ? await privateEventRankWriteGrant(
           request,
           env,
@@ -1469,6 +1515,9 @@ async function savePrivateCanvasVisitCard(
           teamId,
           saved,
           source,
+          parsed.data.metric === "event.count_by_hour"
+            ? parsed.data.eventKey
+            : undefined,
         )
       : undefined;
   if (writeGrant instanceof Response) return writeGrant;
@@ -1660,6 +1709,37 @@ async function editPrivateScopedCanvasData(
   if (draftCard.id !== before.id)
     return fail(request, 400, "invalid_dashboard");
 
+  const timeGrid = privateCanvasTimeGraph(draftCard);
+  if (timeGrid) {
+    const original = before.queries[0],
+      authored = privateCanvasVisitProjectState(before);
+    if (
+      (!privateCanvasTimeGraph(before) &&
+        !privateCanvasHourlyVisit(before) &&
+        (!authored || authored.project !== null)) ||
+      !original ||
+      original.id !== timeGrid.query.id ||
+      !samePrivateCanvasSource(original.source, timeGrid.query.source) ||
+      before.title !== draftCard.title ||
+      before.description !== draftCard.description
+    )
+      return fail(request, 422, "invalid_dashboard");
+  }
+  const conversion = privateCanvasPageEventConversion(draftCard);
+  if (conversion) {
+    const original = before.queries[0],
+      ordinary = privateCanvasVisitProjectState(before);
+    if (
+      (!privateCanvasPageEventConversion(before) &&
+        (!ordinary || ordinary.project !== null)) ||
+      !original ||
+      original.id !== conversion.id ||
+      !samePrivateCanvasSource(original.source, conversion.source) ||
+      before.title !== draftCard.title ||
+      before.description !== draftCard.description
+    )
+      return fail(request, 422, "invalid_dashboard");
+  }
   const observed = privateCanvasObservedHistogram(draftCard);
   if (observed) {
     const savedObserved = privateCanvasObservedHistogram(before);
@@ -1675,10 +1755,20 @@ async function editPrivateScopedCanvasData(
     )
       return fail(request, 422, "invalid_dashboard");
   }
-  const alignment = observed
-    ? null
-    : compileScopedVisitAlignmentGraph(draftCard);
-  if (!observed && !alignment?.ok)
+  const alignment =
+    observed || conversion || timeGrid
+      ? null
+      : compileScopedVisitAlignmentGraph(draftCard);
+  if (!observed && !conversion && !timeGrid && !alignment?.ok)
+    return fail(request, 422, "invalid_dashboard");
+  // A valid target is not evidence of an allowed transition from the saved
+  // card. The ordinary difference editor starts only with scoped Views (with
+  // or without Project), or a previously accepted two-source Views graph.
+  if (
+    alignment?.ok &&
+    !privateCanvasVisitProjectState(before) &&
+    !compileScopedVisitAlignmentGraph(before).ok
+  )
     return fail(request, 422, "invalid_dashboard");
   const candidate = privateScopedDashboardConfigSchema.safeParse({
     ...saved,
@@ -1724,7 +1814,7 @@ async function editPrivateScopedCanvasData(
   if (input.reference || input.factBrush)
     return fail(request, 422, "invalid_dashboard");
 
-  if (observed) {
+  if (observed || conversion || timeGrid) {
     const { readPrivateCanvasCardData } = await import("./canvas-private");
     // Do not expose a draft after a concurrent edit or ownership change.
     let data: CanvasCardRead;
@@ -1854,6 +1944,9 @@ async function savePrivateScopedCanvasData(
   if (
     (!privateCanvasVisitProjectState(before) &&
       !privateCanvasObservedHistogram(before) &&
+      !privateCanvasPageEventConversion(before) &&
+      !privateCanvasTimeGraph(before) &&
+      !privateCanvasHourlyVisit(before) &&
       !compileScopedVisitAlignmentGraph(before).ok) ||
     card.title !== before.title ||
     card.description !== before.description
@@ -2195,8 +2288,12 @@ async function readPrivateScopedDashboard(
   const shareScopedBudget = saved.config.cards.some(
     (card) =>
       cardIds.includes(card.id) &&
-      (Boolean(privateCanvasEventSiteRanking(card)) ||
+      (Boolean(
+        privateCanvasEventSiteRanking(card) || privateCanvasHourlyEvent(card),
+      ) ||
         Boolean(privateCanvasObservedHistogram(card)) ||
+        Boolean(privateCanvasPageEventConversion(card)) ||
+        Boolean(privateCanvasTimeGraph(card)) ||
         (card.queries.length === 2 &&
           card.transforms.some((node) => node.kind === "align") &&
           compileScopedVisitAlignmentGraph(card).ok)),

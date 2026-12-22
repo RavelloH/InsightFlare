@@ -46,7 +46,13 @@ export function formatPrivateHourlyVisitInstant(
   instant: number,
 ) {
   const timeZone = field?.dataset.metadata.window?.timeZone;
-  return timeZone && field?.column.semanticType === PRIVATE_HOURLY_VISIT_INSTANT
+  const derivedTime =
+    field?.column.semanticType === "time-bucket-start" &&
+    (field.dataset.metadata.zeroFill?.kind === "stored-visit-absence" ||
+      field.dataset.metadata.timeResample?.kind ===
+        "stored-visit-hour-to-local-day");
+  return timeZone &&
+    (field?.column.semanticType === PRIVATE_HOURLY_VISIT_INSTANT || derivedTime)
     ? shortDateTime(locale, instant, timeZone, { timeZoneName: "shortOffset" })
     : undefined;
 }

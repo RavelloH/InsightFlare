@@ -22,6 +22,26 @@ export const arithmeticOperatorBySymbol: Readonly<
   "/": "div",
 };
 
+/** For exact safe integer operands and a positive denominator, the
+ * reduced fraction is binary-exact iff its denominator is a power of two. */
+export function hasExactIntegerQuotient(sum: number, count: number): boolean {
+  if (!Number.isSafeInteger(sum) || !Number.isSafeInteger(count) || count <= 0)
+    return false;
+  while (count % 2 === 0) count /= 2;
+  return sum % count === 0;
+}
+
+export function observedPageRatePrecision(
+  numerator: number,
+  denominator: number,
+) {
+  return denominator === 0
+    ? ("not-applicable" as const)
+    : hasExactIntegerQuotient(numerator, denominator)
+      ? ("exact" as const)
+      : ("binary64" as const);
+}
+
 export function finiteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }

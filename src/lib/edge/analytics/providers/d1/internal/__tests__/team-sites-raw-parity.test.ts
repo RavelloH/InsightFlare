@@ -51,6 +51,7 @@ import {
   queryOverviewFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/overview";
 import {
+  privateCanvasFactBudget,
   queryTeamDimensionFromD1,
   queryTeamLatestActivityFromD1,
   queryTeamOverviewFromD1,
@@ -1456,6 +1457,9 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         zone: string,
         sites: readonly string[] = ids,
         options: {
+          sharedExecution?: Parameters<
+            typeof readRawObservedVisitHoursFromD1
+          >[5];
           stageClock?: number;
           workingEnv?: Env;
           capture?: number;
@@ -1486,6 +1490,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
             now: () => options.stageClock ?? end + 1,
             deadlineMs: options.deadlineMs,
           },
+          options.sharedExecution,
         );
       };
       const fill = {
@@ -1532,7 +1537,11 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         put.run(1, "site-1", "excluded-end", end, end);
         put.run(2, "site-2", "excluded-before", start - 1, start);
         put.run(51, "site-51", "foreign", start, start);
-        const proof = await read(start, end, zone);
+        // An admitted card competes with its siblings for the same physical
+        // fact budget. A rejected read does not reserve (or issue) any SQL.
+        const sharedExecution = { capturedAtMs: end, now: () => end + 1 };
+        privateCanvasFactBudget(sharedExecution).reserve(22);
+        const proof = await read(start, end, zone, ids, { sharedExecution });
         expect(factSql()).toHaveLength(2);
         expect(local.trace.preparedSql).toHaveLength(3); // + one zero-fact census.
         expect(factSql()[1]).toContain(
@@ -1575,6 +1584,12 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
         expect(output.metadata.additivePartitionFields).toBeUndefined();
         expect(output.totals).toBeUndefined();
         expect(factSql()).toHaveLength(2);
+        await expect(
+          read(start, end, zone, ids, { sharedExecution }),
+        ).rejects.toMatchObject({
+          domainError: { kind: "query-cost-exceeded" },
+        });
+        expect(local.trace.preparedSql).toEqual([]);
         // @ts-expect-error the private operator must be rejected by both the public type and evaluator.
         const publicExecution = executeCanvasTransforms([output], [fill]);
         expect(publicExecution).toMatchObject({ ok: false });

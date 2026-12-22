@@ -107,8 +107,10 @@ import {
   privateCanvasConversionCard,
   privateCanvasEventKey,
   privateCanvasObservedHistogram,
+  privateCanvasPageEventConversion,
   type PrivateCanvasPreviewCard,
   privateCanvasSourcePreviewQuery,
+  privateCanvasTimeGraph,
   privateCanvasVisitProjectState,
   samePrivateCanvasSource,
   withPrivateCanvasPreviewSource,
@@ -1733,7 +1735,10 @@ type PrivateVisitCardDraft = {
   readonly revision: number;
   readonly open: boolean;
   readonly title: string;
-  readonly metric: PrivateCanvasAuthoredVisitMetric | "event.count_by_site";
+  readonly metric:
+    | PrivateCanvasAuthoredVisitMetric
+    | "event.count_by_site"
+    | "event.count_by_hour";
   readonly eventKey?: string;
   readonly choice: ScopedSourceChoice;
 };
@@ -2304,7 +2309,8 @@ function PrivateScopedCanvasBody({
       addPrivateCanvasVisitCard(dashboard.id, {
         expectedRevision: dashboard.revision,
         title: activeDraft.title.trim(),
-        ...(activeDraft.metric === "event.count_by_site"
+        ...(activeDraft.metric === "event.count_by_site" ||
+        activeDraft.metric === "event.count_by_hour"
           ? { metric: activeDraft.metric, eventKey: activeDraft.eventKey ?? "" }
           : activeDraft.metric === "visitors"
             ? { metric: "visitors" as const }
@@ -2479,16 +2485,22 @@ function PrivateScopedCanvasBody({
                   id: "event.count_by_site",
                   label: canvasCopy(locale, "eventRankMetric"),
                 },
+                {
+                  id: "event.count_by_hour",
+                  label: canvasCopy(locale, "eventHourMetric"),
+                },
               ]}
               onChange={(metric) => {
                 if (
                   isPrivateCanvasAuthoredVisitMetric(metric) ||
-                  metric === "event.count_by_site"
+                  metric === "event.count_by_site" ||
+                  metric === "event.count_by_hour"
                 )
                   onVisitDraftChange({ ...activeDraft, metric });
               }}
             />
-            {activeDraft.metric === "event.count_by_site" ? (
+            {activeDraft.metric === "event.count_by_site" ||
+            activeDraft.metric === "event.count_by_hour" ? (
               <Label className="grid gap-1.5">
                 {canvasCopy(locale, "eventRankKey")}
                 <Input
@@ -2504,7 +2516,12 @@ function PrivateScopedCanvasBody({
                   }
                 />
                 <span className="text-sm text-muted-foreground">
-                  {canvasCopy(locale, "eventRankHint")}
+                  {canvasCopy(
+                    locale,
+                    activeDraft.metric === "event.count_by_hour"
+                      ? "eventHourHint"
+                      : "eventRankHint",
+                  )}
                 </span>
               </Label>
             ) : null}
@@ -2534,7 +2551,8 @@ function PrivateScopedCanvasBody({
               messages={messages}
               conversion
               previewDisabled={
-                (activeDraft.metric === "event.count_by_site" &&
+                ((activeDraft.metric === "event.count_by_site" ||
+                  activeDraft.metric === "event.count_by_hour") &&
                   !privateCanvasEventKey.safeParse(activeDraft.eventKey)
                     .success) ||
                 addVisit.isPending ||
@@ -2543,8 +2561,11 @@ function PrivateScopedCanvasBody({
               }
               actionLabel={canvasCopy(
                 locale,
-                activeDraft.metric === "event.count_by_site"
-                  ? "eventRankSave"
+                activeDraft.metric === "event.count_by_site" ||
+                  activeDraft.metric === "event.count_by_hour"
+                  ? activeDraft.metric === "event.count_by_hour"
+                    ? "eventHourSave"
+                    : "eventRankSave"
                   : activeDraft.metric === "visitors"
                     ? "saveScopedVisitors"
                     : "saveScopedVisits",
@@ -2686,7 +2707,9 @@ function PrivateScopedCanvasBody({
               Boolean(
                 privateCanvasVisitProjectState(card) ||
                 scopedVisitDifference(card) ||
-                privateCanvasObservedHistogram(card),
+                privateCanvasObservedHistogram(card) ||
+                privateCanvasPageEventConversion(card) ||
+                privateCanvasTimeGraph(card),
               );
             return (
               <CardChromeProvider
@@ -2740,7 +2763,9 @@ function PrivateScopedCanvasBody({
       !catalog.unavailable &&
       (privateCanvasVisitProjectState(targetProjectCard) ||
         scopedVisitDifference(targetProjectCard) ||
-        privateCanvasObservedHistogram(targetProjectCard)) ? (
+        privateCanvasPageEventConversion(targetProjectCard) ||
+        privateCanvasObservedHistogram(targetProjectCard) ||
+        privateCanvasTimeGraph(targetProjectCard)) ? (
         <Suspense fallback={null}>
           <CanvasEditorDialog
             key={`${targetProjectCard.id}:${editTarget.revision}`}

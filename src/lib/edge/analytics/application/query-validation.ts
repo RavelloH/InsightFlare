@@ -125,9 +125,11 @@ export function requireObservedFactReadScope<
     purpose === "private-facts"
       ? matchesPrivateScopedExploreSubject(context, subject) &&
         context.policy.allowedOperations.has("explore")
-      : purpose === "private-histogram"
+      : purpose === "private-histogram" ||
+          purpose === "private-page-event-cohort"
         ? matchesPrivateObservedHistogramSubject(context, subject)
-        : purpose === "api-histogram" &&
+        : (purpose === "api-histogram" ||
+            purpose === "api-page-event-cohort") &&
           matchesScopedApiExploreSubject(context, subject);
   if (!teamId || !authorized)
     throw new AnalyticsProviderDomainError({

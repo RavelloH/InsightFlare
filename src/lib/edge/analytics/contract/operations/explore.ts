@@ -250,6 +250,45 @@ export function isTargetedEventCount(
     !input.sort
   );
 }
+/** Closed scoped series. No grouping by delivery, Visit, property or raw timestamp. */
+export const SCOPED_EVENT_HOUR = {
+  dimensions: [{ id: "hour", field: { kind: "event", field: "occurredAt" } }],
+  interval: "hour",
+  sort: { id: "hour", direction: "asc" },
+} as const;
+
+export function isTargetedEventHourly(
+  input: Pick<
+    EventExploreQuery,
+    | "grain"
+    | "measures"
+    | "dimensions"
+    | "statistics"
+    | "statisticRollup"
+    | "interval"
+    | "sort"
+  > & { readonly eventTargets?: readonly unknown[] },
+): boolean {
+  const dim = input.dimensions?.[0];
+  const measure = input.measures[0];
+  return (
+    input.grain === "event" &&
+    input.eventTargets?.length === 1 &&
+    input.measures.length === 1 &&
+    measure?.id === "events" &&
+    measure.operation === "count" &&
+    measure.entity === "event" &&
+    input.dimensions?.length === 1 &&
+    dim?.id === "hour" &&
+    dim.field.kind === "event" &&
+    dim.field.field === "occurredAt" &&
+    input.interval === "hour" &&
+    input.sort?.id === "hour" &&
+    input.sort.direction === "asc" &&
+    !input.statistics?.length &&
+    !input.statisticRollup
+  );
+}
 export type VisitExploreParams = z.infer<typeof ExploreVisitParamsSchema>;
 export type VisitExploreMeasure = z.infer<typeof visitMeasure>;
 export type VisitExploreField =

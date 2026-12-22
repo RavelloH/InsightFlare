@@ -42,6 +42,7 @@ import {
   isPrivateEventRankQuery,
   PRIVATE_HOURLY_VISIT_MAX_POINTS,
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
+  privateCanvasHourlyEvent,
   privateCanvasHourlyVisit,
   privateCanvasPairedVisitViewsCard,
   type PrivateCanvasPreviewCard,
@@ -51,6 +52,7 @@ import {
   type CanvasDemandPlan,
   compileInternalCanvasDemand,
   compileScopedVisitAlignment,
+  compileScopedVisitAlignmentGraph,
   isNativeDemandVisitViews,
 } from "@/lib/custom-dashboards/query/canvas-card-schema";
 import {
@@ -2622,7 +2624,8 @@ async function readCanvasCardQueries(
   const boundedHourlyVisit =
     options.privateDashboard &&
     config.version === PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION &&
-    privateCanvasHourlyVisit(card) !== null;
+    (privateCanvasHourlyVisit(card) !== null ||
+      privateCanvasHourlyEvent(card) !== null);
   const errorCode = (error: unknown) =>
     error instanceof CanvasDatasetError
       ? error.code
@@ -3573,6 +3576,17 @@ function nativeOwnerMetricDraft(
     : undefined;
 }
 
+/** A signed scalar between two populations is a result, never a rollup
+ * basis. Preserve the table's actual scope/lineage and all other metadata. */
+export function withoutScopedDifferenceTotals(
+  table: DatasetTable,
+): DatasetTable {
+  if (!table.totals) return table;
+  const display = { ...table };
+  delete display.totals;
+  return display;
+}
+
 export async function readCanvasCardData(
   config: CanvasReadableConfig,
   card: PrivateCanvasPreviewCard,
@@ -3597,8 +3611,31 @@ export async function readCanvasCardData(
     card.transforms,
     signal,
   );
-  const datasets = transforms.current.datasets;
-  const referenceDatasets = transforms.reference?.datasets ?? reference;
+  const final = card.transforms.at(-1);
+  const signed =
+    options.privateDashboard &&
+    config.version === 3 &&
+    card.queries.length === 2 &&
+    final?.kind === "formula" &&
+    card.transforms.at(-2)?.kind === "align"
+      ? compileScopedVisitAlignmentGraph(card)
+      : undefined;
+  const signedRoot =
+    signed?.ok && signed.plan.roots.length === 1
+      ? signed.plan.roots[0].datasetId
+      : undefined;
+  const publicResults = (tables: readonly TypedDataset[]) =>
+    signedRoot
+      ? tables.map((ds) =>
+          ds.id === signedRoot && ds.kind === "table"
+            ? withoutScopedDifferenceTotals(ds)
+            : ds,
+        )
+      : tables;
+  const datasets = publicResults(transforms.current.datasets);
+  const referenceDatasets = publicResults(
+    transforms.reference?.datasets ?? reference,
+  );
   const transformIssues: CanvasCardRead["transformIssues"] = [
     ...transforms.current.issues.map((issue) => ({
       side: "current" as const,

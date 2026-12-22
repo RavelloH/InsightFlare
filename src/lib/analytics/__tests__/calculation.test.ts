@@ -21,6 +21,7 @@ import {
   mergeVisitSiteMetricStates,
   negateNumber,
   OBSERVED_SESSION_PAGE_MOMENT_FIELDS,
+  observedPageRatePrecision,
   scalarExtremum,
   sumNumbers,
   VISIT_DURATION_STATISTIC_FIELDS,
@@ -38,6 +39,22 @@ describe("shared analytics calculation", () => {
       );
     },
   );
+
+  it("distinguishes exact reduced fractions, rounded binary64 and undefined rates", () => {
+    expect(observedPageRatePrecision(0, 0)).toBe("not-applicable");
+    expect(observedPageRatePrecision(0, 7)).toBe("exact");
+    expect(observedPageRatePrecision(7, 7)).toBe("exact");
+    expect(observedPageRatePrecision(3, 12)).toBe("exact");
+    expect(observedPageRatePrecision(2, 3)).toBe("binary64");
+    expect(observedPageRatePrecision(1, 5)).toBe("binary64");
+    expect(observedPageRatePrecision(1, 2 ** 52)).toBe("exact");
+    expect(
+      observedPageRatePrecision(
+        Number.MAX_SAFE_INTEGER - 1,
+        Number.MAX_SAFE_INTEGER,
+      ),
+    ).toBe("binary64");
+  });
 
   it("does not coerce values, erase signed zero, or claim exact integers", () => {
     for (const value of [

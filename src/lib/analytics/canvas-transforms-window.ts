@@ -324,15 +324,12 @@ function hasExactIntegerQuotient(sum: number, count: number): boolean {
   return sum % count === 0;
 }
 
-export function cumulativeObservedVisitMean(
-  node: CanvasRuntimeCumulativeMean,
-  input: DatasetTable,
-  hours: NonNullable<ReturnType<RawObservedVisitHours["hoursFor"]>>,
-  meter: CanvasTransformMeter,
-): DatasetTable {
-  const views = getCanvasColumn(input, "views", meter);
-  const columns: readonly DatasetColumn[] = [
-    ...input.columns,
+export function coveredVisitPrefixColumns(
+  input: readonly DatasetColumn[],
+  views: DatasetColumn,
+): readonly DatasetColumn[] {
+  return [
+    ...input,
     {
       ...views,
       id: "prefixViews",
@@ -359,6 +356,16 @@ export function cumulativeObservedVisitMean(
       semanticType: "visit.views-per-bucket",
     },
   ];
+}
+
+export function cumulativeObservedVisitMean(
+  node: CanvasRuntimeCumulativeMean,
+  input: DatasetTable,
+  hours: NonNullable<ReturnType<RawObservedVisitHours["hoursFor"]>>,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  const views = getCanvasColumn(input, "views", meter);
+  const columns = coveredVisitPrefixColumns(input.columns, views);
   uniqueCanvasColumns(columns, meter);
   meter.reserve(hours.length, columns.length);
   let sum = 0;
@@ -475,15 +482,12 @@ export function normalizeCoveredVisitShare(
   };
 }
 
-export function compareCoveredVisitPeriods(
-  node: CanvasRuntimeVisitPeriod,
-  input: DatasetTable,
-  pair: NonNullable<ReturnType<RawVisitPeriodPair["valuesFor"]>>,
-  meter: CanvasTransformMeter,
-): DatasetTable {
-  const field = getCanvasColumn(input, "currentViews", meter);
-  const columns: readonly DatasetColumn[] = [
-    ...input.columns,
+export function coveredVisitPeriodColumns(
+  input: readonly DatasetColumn[],
+  field: DatasetColumn,
+): readonly DatasetColumn[] {
+  return [
+    ...input,
     {
       ...field,
       id: "deltaViews",
@@ -511,6 +515,16 @@ export function compareCoveredVisitPeriods(
       aggregation: "period:index",
     },
   ];
+}
+
+export function compareCoveredVisitPeriods(
+  node: CanvasRuntimeVisitPeriod,
+  input: DatasetTable,
+  pair: NonNullable<ReturnType<RawVisitPeriodPair["valuesFor"]>>,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  const field = getCanvasColumn(input, "currentViews", meter);
+  const columns = coveredVisitPeriodColumns(input.columns, field);
   uniqueCanvasColumns(columns, meter);
   meter.reserve(1, columns.length);
   const { current, previous } = pair;

@@ -311,6 +311,29 @@ export function isCanvasDemandTransform(
 
 export const canvasTransformSchema = z
   .discriminatedUnion("kind", [
+    transform(
+      "fillTimeGaps",
+      1,
+      z.strictObject({ missing: z.literal("confirmed-stored-absence") }),
+    ),
+    transform(
+      "runningHourlyMean",
+      1,
+      z.strictObject({ basis: z.literal("stored-views-per-actual-hour") }),
+    ),
+    transform(
+      "compareStoredPeriods",
+      1,
+      z.strictObject({ basis: z.literal("previous-equal-elapsed") }),
+    ),
+    transform(
+      "resampleTime",
+      1,
+      z.strictObject({
+        unit: z.literal("local-day"),
+        aggregate: z.literal("sum"),
+      }),
+    ),
     demandOperatorSchemas.align,
     demandOperatorSchemas.project,
     canvasRuntimeCastSchema,

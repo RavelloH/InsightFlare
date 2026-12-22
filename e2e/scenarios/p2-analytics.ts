@@ -2281,6 +2281,122 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         expect((await getDetail(3)).payload.dashboard).toMatchObject({
           revision: 3,
         });
+        if (isCustom) {
+          await canvas
+            .getByRole("button", { name: "Add a multi-site card", exact: true })
+            .click();
+          await canvas
+            .getByRole("combobox", { name: "Metric", exact: true })
+            .click();
+          await page
+            .getByRole("option", {
+              name: "Events by reporting hour",
+              exact: true,
+            })
+            .click();
+          await canvas
+            .getByRole("textbox", { name: "Event key", exact: true })
+            .fill(eventKey);
+          await canvas
+            .getByRole("textbox", {
+              name: "Card title (optional)",
+              exact: true,
+            })
+            .fill("Hourly ordinary events");
+          const writeHour = page.waitForResponse(
+            (r) =>
+              r.request().method() === "PATCH" &&
+              new URL(r.url()).pathname === detailPath &&
+              new URL(r.url()).searchParams.get("view") === "add-visit-card",
+          );
+          await canvas
+            .getByRole("button", {
+              name: "Save hourly event chart",
+              exact: true,
+            })
+            .click();
+          expect((await writeHour).status()).toBe(200);
+          const plot = canvas.locator("[data-canvas-preset=time-bar]").filter({
+            has: page.getByRole("heading", {
+              name: "Hourly ordinary events",
+              exact: true,
+            }),
+          });
+          const bars = plot.locator(
+            ".recharts-bar-rectangle path.recharts-rectangle",
+          );
+          // Opening the dashboard applies its saved seven-day default, which
+          // ends mid-hour. The card must say what to change, then draw both
+          // observed hours once whole report days are picked.
+          const pickDays = async () => {
+            await expect(
+              canvas.getByRole("button", {
+                name: "Choose a range of at most 100 complete hourly buckets.",
+                exact: true,
+              }),
+            ).toBeVisible();
+            await expect(bars).toHaveCount(0);
+            await page
+              .getByRole("button", { name: "Last 7 days", exact: true })
+              .click();
+            await page
+              .getByRole("menuitemradio", { name: "Custom Range", exact: true })
+              .click();
+            const calendar = page.getByRole("dialog", { name: "Custom Range" });
+            const days = await page.evaluate(
+              (instants) => [
+                ...new Set(
+                  instants.map((at) => new Date(at).toLocaleDateString()),
+                ),
+              ],
+              [from, to],
+            );
+            for (const day of days) {
+              const cell = calendar.locator(
+                'td:not([data-outside]) [data-day="' + day + '"]',
+              );
+              await expect(
+                calendar.locator("[data-day]").first(),
+              ).toBeVisible();
+              if (!(await cell.count()))
+                await calendar
+                  .getByRole("button", { name: /previous month/i })
+                  .click();
+              await cell.click();
+            }
+            await calendar
+              .getByRole("button", { name: "Apply date range", exact: true })
+              .click();
+            await expect(bars).toHaveCount(2);
+            // Two adjacent hours, four events then one: both have real area,
+            // stand apart and keep their proportion.
+            await expect
+              .poll(async () => {
+                const [first, second] = await bars.evaluateAll((paths) =>
+                  paths.map((path) => {
+                    const { left, right, width, height } =
+                      path.getBoundingClientRect();
+                    return { left, right, width, height };
+                  }),
+                );
+                return Boolean(
+                  first &&
+                  second &&
+                  first.width > 2 &&
+                  second.height > 2 &&
+                  first.right < second.left &&
+                  Math.abs(first.height / second.height - 4) < 0.1,
+                );
+              })
+              .toBe(true);
+          };
+          await pickDays();
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await pickDays();
+          expect((await getDetail(3)).payload.dashboard).toMatchObject({
+            revision: 4,
+          });
+        }
       }
     } finally {
       await manager.close();
@@ -2557,9 +2673,51 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await observedCanvasScenario({ page, baseURL }, true);
   });
 
+  test.describe("Private stored time grid", () => {
+    test.use({ timezoneId: "UTC" });
+    test("DAG saved time grid edits native hours and local days through the owner pencil", async ({
+      page,
+      baseURL,
+    }) => {
+      // Confirmed absence needs a report window the Worker has already passed.
+      // The browser and SSR both report real time, so the frozen Worker clock
+      // joins them for this scenario only.
+      const clock = await context.e2eControlRequest<{ nowMs: number }>(
+        page,
+        "GET",
+        "clock",
+      );
+      const frozen = clock.payload?.data?.nowMs;
+      if (!frozen) throw Error("Missing isolated Worker clock");
+      const setClock = async (nowMs: number) => {
+        const result = await context.e2eControlRequest(
+          page,
+          "POST",
+          "clock/set",
+          { nowMs },
+        );
+        expect(result.status).toBe(200);
+      };
+      await setClock(Date.now());
+      try {
+        await observedCanvasScenario({ page, baseURL }, true, true);
+      } finally {
+        await setClock(frozen);
+      }
+    });
+  });
+  for (const variant of ["overlap", "no-pages"] as const)
+    test(
+      "DAG private Page/Event visitor overlap persists and reopens: " + variant,
+      async ({ page, baseURL }) => {
+        await observedCanvasScenario({ page, baseURL }, true, false, variant);
+      },
+    );
   async function observedCanvasScenario(
     { page, baseURL }: { page: Page; baseURL: string | undefined },
     storedCard: boolean,
+    timeGrid = false,
+    conversion?: "overlap" | "no-pages",
   ) {
     test.setTimeout(180_000);
     if (
@@ -2568,12 +2726,24 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     )
       throw new Error("This observation fixture needs a local Worker.");
 
-    const slug = storedCard ? "dag-observed-card-edit" : "dag-observed-canvas";
+    const slug = conversion
+      ? "dag-page-event-" + conversion
+      : timeGrid
+        ? "dag-covered-time-edit"
+        : storedCard
+          ? "dag-observed-card-edit"
+          : "dag-observed-canvas";
     const username = slug + "-owner";
     const password = slug + "-local-password";
-    const dashboardId = storedCard
-      ? "34567890-1234-4234-8234-123456789ac3"
-      : "34567890-1234-4234-8234-123456789ac2";
+    const dashboardId = conversion
+      ? conversion === "overlap"
+        ? "34567890-1234-4234-8234-123456789ad1"
+        : "34567890-1234-4234-8234-123456789ad2"
+      : timeGrid
+        ? "34567890-1234-4234-8234-123456789ac4"
+        : storedCard
+          ? "34567890-1234-4234-8234-123456789ac3"
+          : "34567890-1234-4234-8234-123456789ac2";
     const queryId = storedCard ? "visit-views" : "views";
     const cardId = "observed-fixture-views";
     await signIn(page, "admin", context.adminPassword);
@@ -2615,7 +2785,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const source = { type: "sites", siteIds };
     const config = {
       version: 3,
-      defaults: { range: { preset: "7d" } },
+      defaults: { range: { preset: timeGrid ? "yesterday" : "7d" } },
       layout: { baseColumns: 6, items: [{ cardId, size: "cube" }] },
       cards: [
         {
@@ -2651,19 +2821,30 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         },
       ],
     };
-    const visibleTimestamp = Date.now() - 86_400_000;
+    const now = Date.now();
+    const visibleTimestamp = timeGrid
+      ? Math.floor(now / 86_400_000) * 86_400_000 - 12 * 3_600_000
+      : Date.now() - 86_400_000;
     const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
       sql: [
+        ...(timeGrid
+          ? [
+              "UPDATE sites SET created_at=1 WHERE id IN (" +
+                siteIds.map(sqlText).join(",") +
+                ");",
+            ]
+          : []),
         "INSERT OR IGNORE INTO site_identities(site_id) VALUES " +
           siteIds.map((id) => "(" + sqlText(id) + ")").join(",") +
           ";",
-        ...(
-          [
-            [a.id, "one-1", "local-session-one"],
-            [a.id, "one-2", "local-session-one"],
-            [a.id, "two-1", "local-session-two"],
-            [b.id, "visitor-only", " "],
-          ] as const
+        ...(conversion === "no-pages"
+          ? []
+          : ([
+              [a.id, "one-1", "local-session-one"],
+              [a.id, "one-2", "local-session-one"],
+              [a.id, "two-1", "local-session-two"],
+              [b.id, "visitor-only", " "],
+            ] as const)
         ).map(
           ([siteId, visitId, session], index) =>
             "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) " +
@@ -2671,7 +2852,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             [
               sqlText(slug + "-" + visitId),
               sqlText(session),
-              "'site-local-visitor'",
+              conversion && index === 2
+                ? "'second-visitor'"
+                : "'site-local-visitor'",
               "'/observed-fixture'",
               visibleTimestamp + index,
               visibleTimestamp + index,
@@ -2682,6 +2865,53 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             sqlText(siteId) +
             ";",
         ),
+        ...(conversion
+          ? [
+              // Three typed system occurrences at A (one anonymous); an ordinary same-name event at B cannot qualify B's identically spelled visitor.
+              "INSERT INTO event_names(site_pk,name) SELECT site_pk,'@purchase' FROM site_identities WHERE site_id=" +
+                sqlText(b.id) +
+                ";",
+              ...[0, 1, 2, 3].map((i) => {
+                const siteId = i === 3 ? b.id : a.id,
+                  pk =
+                    "(SELECT site_pk FROM site_identities WHERE site_id=" +
+                    sqlText(siteId) +
+                    ")";
+                const props =
+                  i === 3
+                    ? "{}"
+                    : JSON.stringify({
+                        orderId: "test-purchase-" + i,
+                        amountMinor: 100,
+                        currency: "USD",
+                      });
+                return (
+                  "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,visitor_id,properties_json,node_count,payload_bytes) VALUES (" +
+                  [
+                    pk,
+                    sqlText("conversion-" + i),
+                    i === 3
+                      ? "(SELECT id FROM event_names WHERE site_pk=" +
+                        pk +
+                        " AND name='@purchase')"
+                      : -1,
+                    visibleTimestamp - 10 + i,
+                    visibleTimestamp - 10 + i,
+                    "'server'",
+                    i === 2
+                      ? "NULL"
+                      : i === 1
+                        ? "'second-visitor'"
+                        : "'site-local-visitor'",
+                    sqlText(props),
+                    i === 3 ? 1 : 4,
+                    props.length,
+                  ].join(",") +
+                  ");"
+                );
+              }),
+            ]
+          : []),
         "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(" +
           [
             sqlText(dashboardId),
@@ -2743,8 +2973,22 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       }),
     ).toBeVisible();
     await expect(canvas.locator("[data-canvas-scalar-display]")).toHaveText(
-      "4",
+      conversion === "no-pages" ? "0" : "4",
     );
+    if (conversion) {
+      await verifyPageEventCard(
+        page,
+        detailPath,
+        cardId,
+        siteIds,
+        conversion === "no-pages",
+      );
+      return;
+    }
+    if (timeGrid) {
+      await verifyStoredTimeGrid(page, detailPath, cardId, siteIds);
+      return;
+    }
     if (storedCard) {
       await verifyStoredObservedHistogram(
         page,
@@ -2924,6 +3168,436 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
 
   // Independent SQL oracle and genuine page-originated requests. No mocked
   // fetch/route, explicit authoring RPC, preview panel or Demo response.
+  async function verifyPageEventCard(
+    page: Page,
+    detail: string,
+    cardId: string,
+    sites: readonly string[],
+    noPages: boolean,
+  ) {
+    const path = resolve(".tmp", "e2e", context.runId, "state");
+    if (
+      !process.env.INSIGHTFLARE_E2E_PERSISTENCE_PATH ||
+      resolve(process.env.INSIGHTFLARE_E2E_PERSISTENCE_PATH) !== path
+    )
+      throw Error("Conversion oracle requires the isolated D1 test database");
+    const dir = join(path, "v3", "d1", "miniflare-D1DatabaseObject");
+    const files = readdirSync(dir).filter((f) =>
+      /^[0-9a-f]{64}\.sqlite$/.test(f),
+    );
+    expect(files).toHaveLength(1);
+    const db = new DatabaseSync(join(dir, files[0]!), { readOnly: true });
+    const board = detail.split("/").at(-1)!;
+    const stored = () => {
+      const row = db
+        .prepare("SELECT revision, config_json FROM dashboards WHERE id=?")
+        .get(board);
+      if (!row) throw Error("Missing owned board");
+      return {
+        revision: row.revision,
+        config: JSON.parse(String(row.config_json)),
+      };
+    };
+    const source = { type: "sites", siteIds: sites };
+    const capability = "visitor.page_event_conversion",
+      eventKey = "system:@purchase";
+    const fields = [
+      "eventCount",
+      "observedPageVisitors",
+      "convertedPageVisitors",
+      "conversionRate",
+    ];
+    const response = (method: "POST" | "PATCH" | "GET") =>
+      page.waitForResponse((r) => {
+        const u = new URL(r.url()),
+          req = r.request();
+        if (
+          req.method() !== method ||
+          u.pathname !== detail ||
+          u.searchParams.get("configVersion") !== "3" ||
+          !u.searchParams.getAll("cardId").includes(cardId)
+        )
+          return false;
+        return method === "GET"
+          ? u.searchParams.get("view") === "data-batch"
+          : u.searchParams.get("view") === "data" &&
+              req.postDataJSON()?.draftCard?.queries?.[0]?.definition
+                ?.eventKey === eventKey;
+      });
+    type Read = {
+      cardId: string;
+      status: string;
+      datasets: {
+        id: string;
+        metadata: { window: { fromMs: number; toMs: number } };
+        columns: { id: string }[];
+        rows: { values: Record<string, { kind: string; value?: number }> }[];
+      }[];
+    };
+    const verify = (r: Read, range: { from: string; to: string }) => {
+      const lo = Date.parse(range.from),
+        hi = Date.parse(range.to);
+      const rows = db
+        .prepare(
+          `WITH selected AS (SELECT site_pk FROM site_identities WHERE site_id IN (?,?)),
+        page AS (SELECT DISTINCT site_pk,visitor_id FROM visits WHERE site_pk IN selected AND started_at>=? AND started_at<?
+          AND trim(visitor_id)<>''),
+        ev AS (SELECT site_pk,visitor_id FROM events WHERE site_pk IN selected AND occurred_at>=? AND occurred_at<? AND event_name_id=-1),
+        both AS (SELECT site_pk,visitor_id FROM page INTERSECT SELECT site_pk,visitor_id FROM ev)
+        SELECT (SELECT count(*) FROM ev) e,(SELECT count(*) FROM page) d,(SELECT count(*) FROM both) n`,
+        )
+        .get(sites[0]!, sites[1]!, lo, hi, lo, hi)!;
+      const [e, d, n] = [Number(rows.e), Number(rows.d), Number(rows.n)];
+      expect([e, d, n]).toEqual(noPages ? [3, 0, 0] : [3, 3, 2]);
+      expect(r.cardId).toBe(cardId);
+      expect(r.status).toBe("ok");
+      expect(r.datasets).toHaveLength(1);
+      const t = r.datasets[0]!;
+      expect(t).toMatchObject({
+        id: "visit-views",
+        kind: "table",
+        metadata: {
+          window: { fromMs: lo, toMs: hi },
+          completeness: "complete",
+          precision: noPages ? "exact" : "approximate",
+          provider: {
+            status: "observed",
+            basis: "page-event-site-local-intersection",
+            countsPrecision: "exact",
+            ratePrecision: noPages ? "not-applicable" : "binary64",
+          },
+        },
+      });
+      expect(t.columns.map((c) => c.id)).toEqual(fields);
+      expect(t.rows).toHaveLength(1);
+      const cells = fields.map((k) => t.rows[0]!.values[k]);
+      expect(cells).toEqual([
+        { kind: "value", value: e },
+        { kind: "value", value: d },
+        { kind: "value", value: n },
+        d ? { kind: "value", value: n / d } : { kind: "null" },
+      ]);
+      return cells;
+    };
+    const canvas = page.locator("[data-private-scoped-canvas]");
+    const pencil = canvas.locator(
+      '[data-edit-scoped-visit-project="' + cardId + '"]',
+    );
+    const dialog = page.getByRole("dialog", { name: "Edit card", exact: true });
+    try {
+      const original = stored();
+      await pencil.click();
+      await dialog.getByRole("combobox", { name: "Event namespace" }).click();
+      await page.getByRole("option", { name: "system", exact: true }).click();
+      await dialog
+        .getByRole("textbox", { name: "Event name", exact: true })
+        .fill("@purchase");
+      const reading = response("POST");
+      await dialog
+        .getByRole("button", {
+          name: "Page / event visitor overlap",
+          exact: true,
+        })
+        .click();
+      const preview = await reading;
+      expect(preview.status()).toBe(200);
+      const body = preview.request().postDataJSON();
+      expect(body.expectedRevision).toBe(1);
+      expect(body.draftCard).toMatchObject({
+        id: cardId,
+        title: original.config.cards[0].title,
+        description: original.config.cards[0].description,
+        transforms: [],
+        queries: [
+          {
+            id: "visit-views",
+            source,
+            definition: { source: "visitor", capability, eventKey },
+          },
+        ],
+        visualization: { presetId: "table" },
+      });
+      const expected = verify((await preview.json()).data, body.timeRange);
+      if (!noPages) {
+        const note =
+          "The counts are exact; their ratio is rounded to the nearest binary64 value. The event need not follow the page view.";
+        await expect(
+          dialog.getByRole("cell", { name: "66.7%", exact: true }),
+        ).toBeVisible();
+        await dialog
+          .getByRole("button", {
+            name: /^The counts are exact; their ratio is rounded/,
+          })
+          .hover();
+        const tip = page
+          .locator('[data-slot="tooltip-content"]')
+          .filter({ hasText: note });
+        await expect(tip).toBeVisible();
+        await expect(tip).toContainText(note, { useInnerText: true });
+      }
+      expect(stored()).toEqual(original);
+      const done = dialog.getByRole("button", { name: "Done", exact: true });
+      await expect(done).toBeEnabled();
+      const saving = response("PATCH");
+      await done.click();
+      const saved = await saving;
+      expect(saved.status()).toBe(200);
+      expect((await saved.json()).revision).toBe(2);
+      await expect(dialog).toBeHidden();
+      expect(stored()).toMatchObject({
+        revision: 2,
+        config: { ...original.config, cards: [body.draftCard] },
+      });
+      const cold = response("GET");
+      await page.reload({ waitUntil: "domcontentloaded" });
+      const read = await cold;
+      expect(read.status()).toBe(200);
+      const result = (await read.json()).cards.find(
+        (x: { cardId: string }) => x.cardId === cardId,
+      );
+      expect(
+        verify(
+          result.data,
+          JSON.parse(new URL(read.url()).searchParams.get("timeRange")!),
+        ),
+      ).toEqual(expected);
+      const table = canvas
+        .locator('[data-canvas-preset="table"] table')
+        .first();
+      await expect(table).toBeVisible();
+      const visible = table
+        .locator("tbody tr")
+        .first()
+        .locator("[data-value-state]");
+      await expect(visible).toHaveText(
+        noPages ? ["3", "0", "0", "∅"] : ["3", "3", "2", "66.7%"],
+      );
+      await expect(visible.last()).toHaveAttribute(
+        "data-value-state",
+        noPages ? "null" : "value",
+      );
+      await pencil.click();
+      await expect(
+        dialog.getByRole("textbox", { name: "Event name", exact: true }),
+      ).toHaveValue("@purchase");
+      await test.info().attach("page-event-cohort-sqlite-oracle", {
+        body: JSON.stringify({
+          range: body.timeRange,
+          source,
+          eventKey,
+          expected,
+          revision: 2,
+        }),
+        contentType: "application/json",
+      });
+    } finally {
+      db.close();
+    }
+  }
+
+  async function verifyStoredTimeGrid(
+    page: Page,
+    detail: string,
+    cardId: string,
+    ids: readonly string[],
+  ) {
+    const state = resolve(".tmp", "e2e", context.runId, "state");
+    if (
+      !process.env.INSIGHTFLARE_E2E_PERSISTENCE_PATH ||
+      resolve(process.env.INSIGHTFLARE_E2E_PERSISTENCE_PATH) !== state
+    )
+      throw Error("Time-grid oracle requires the isolated run database");
+    const dir = join(state, "v3", "d1", "miniflare-D1DatabaseObject");
+    const files = readdirSync(dir).filter((f) =>
+      /^[0-9a-f]{64}\.sqlite$/.test(f),
+    );
+    expect(files).toHaveLength(1);
+    const db = new DatabaseSync(join(dir, files[0]!), { readOnly: true });
+    const selector = (method: string, view: string, kind?: string) =>
+      page.waitForResponse((r) => {
+        const u = new URL(r.url());
+        if (
+          r.request().method() !== method ||
+          u.pathname !== detail ||
+          u.searchParams.get("view") !== view
+        )
+          return false;
+        if (method === "GET")
+          return u.searchParams.getAll("cardId").includes(cardId);
+        const body = r.request().postDataJSON();
+        return (
+          body.draftCard?.id === cardId &&
+          (!kind || body.draftCard.transforms[0]?.kind === kind)
+        );
+      });
+    const pencil = page.locator(
+        '[data-edit-scoped-visit-project="' + cardId + '"]',
+      ),
+      dialog = page.getByRole("dialog", { name: "Edit card", exact: true });
+    const done = dialog.getByRole("button", { name: "Done", exact: true });
+    const pick = {
+      fillTimeGaps: "Fill hourly gaps",
+      resampleTime: "Sum by local day",
+      runningHourlyMean: "Running mean per hour",
+      compareStoredPeriods: "Compare with the previous period",
+    } as const;
+    const count = db.prepare(
+      "SELECT COUNT(*) n FROM visits WHERE site_id IN (?,?) AND started_at>=? AND started_at<?",
+    );
+    type Range = { from: string; to: string; timeZone: string };
+    type Read = {
+      status: string;
+      datasets: {
+        metadata: {
+          window: { fromMs: number; toMs: number; timeZone: string };
+        };
+        rows: { values: Record<string, { value: unknown }> }[];
+      }[];
+    };
+    const verify = (r: Read, kind: keyof typeof pick, range: Range) => {
+      const start = Date.parse(range.from),
+        end = Date.parse(range.to),
+        step = kind === "resampleTime" ? end - start : 3600000;
+      expect(range.timeZone).toBe("UTC");
+      expect(end - start).toBe(86400000);
+      if (kind === "compareStoredPeriods") {
+        const refEnd = start - 1,
+          refStart = refEnd - (end - start);
+        const now = Number(count.get(ids[0]!, ids[1]!, start, end)!.n),
+          prev = Number(count.get(ids[0]!, ids[1]!, refStart, refEnd)!.n);
+        expect([now, prev]).toEqual([4, 0]);
+        expect(r.status).toBe("ok");
+        expect(r.datasets).toHaveLength(2);
+        const ds = r.datasets[1]!;
+        expect(ds.metadata).toMatchObject({
+          visitPeriodComparison: {
+            kind: "stored-visit-equal-elapsed",
+            baseline: "zero",
+            current: { fromMs: start, toMs: end },
+            previous: { fromMs: refStart, toMs: refEnd },
+          },
+        });
+        expect(ds.rows[0]?.values).toEqual({
+          currentViews: { kind: "value", value: now },
+          previousViews: { kind: "value", value: prev },
+          deltaViews: { kind: "value", value: now - prev },
+          relativeChange: { kind: "null" },
+          baselineIndex: { kind: "null" },
+        });
+        return [now, prev];
+      }
+      const expected = Array.from({ length: (end - start) / step }, (_, i) => {
+        const left = start + i * step,
+          right = left + step,
+          n = Number(count.get(ids[0]!, ids[1]!, left, right)!.n);
+        return [left, right, n, n ? "stored" : "confirmed-absent"];
+      });
+      expect(expected.reduce((n, x) => n + Number(x[2]), 0)).toBe(4);
+      expect(r.status).toBe("ok");
+      expect(r.datasets).toHaveLength(2);
+      expect(r.datasets[1]!.metadata.window).toMatchObject({
+        fromMs: start,
+        toMs: end,
+        timeZone: range.timeZone,
+      });
+      expect(
+        r.datasets[1]!.rows.map(({ values: v }) => [
+          v.bucketStart!.value,
+          v.bucketEndExclusive!.value,
+          v.views!.value,
+          v.observation!.value,
+        ]),
+      ).toEqual(expected);
+      if (kind === "runningHourlyMean") {
+        expect(
+          r.datasets[1]!.rows.map(({ values: v }) => [
+            v.prefixViews!.value,
+            v.prefixBuckets!.value,
+            v.prefixMeanViews!.value,
+          ]),
+        ).toEqual(
+          expected.map((row, j) => {
+            const prefix = Number(
+              count.get(ids[0]!, ids[1]!, start, Number(row[1]))!.n,
+            );
+            return [prefix, j + 1, prefix / (j + 1)];
+          }),
+        );
+      }
+      return expected;
+    };
+    const evidence: unknown[] = [];
+    try {
+      for (const [i, mode] of (
+        [
+          "fillTimeGaps",
+          "resampleTime",
+          "runningHourlyMean",
+          "compareStoredPeriods",
+        ] as const
+      ).entries()) {
+        await pencil.click();
+        const reading = selector("POST", "data", mode);
+        await dialog
+          .getByRole("button", { name: pick[mode], exact: true })
+          .click();
+        const response = await reading,
+          body = response.request().postDataJSON(),
+          data = (await response.json()).data as Read;
+        expect(response.status()).toBe(200);
+        expect(body.expectedRevision).toBe(i + 1);
+        const oracle = verify(data, mode, body.timeRange);
+        await expect(done).toBeEnabled();
+        const saving = selector("PATCH", "data", mode);
+        await done.click();
+        const saved = await saving;
+        expect(saved.status()).toBe(200);
+        expect(await saved.json()).toMatchObject({ revision: i + 2 });
+        await expect(dialog).toBeHidden();
+        const row = db
+          .prepare("SELECT config_json,revision FROM dashboards WHERE id=?")
+          .get(detail.split("/").at(-1)!);
+        expect(row?.revision).toBe(i + 2);
+        expect(JSON.parse(String(row?.config_json)).cards[0]).toEqual(
+          body.draftCard,
+        );
+        const url = page.url();
+        await page.goto("about:blank");
+        // Listen before the only cold load, so no earlier read can answer it.
+        const reloading = selector("GET", "data-batch");
+        await page.goto(url, { waitUntil: "domcontentloaded" });
+        const cold = await reloading,
+          items = (await cold.json()).cards as { cardId: string; data: Read }[];
+        expect(cold.status()).toBe(200);
+        const entry = items.find((x) => x.cardId === cardId);
+        if (!entry) throw Error("Persisted time card not returned");
+        const reloaded = verify(
+          entry.data,
+          mode,
+          JSON.parse(new URL(cold.url()).searchParams.get("timeRange")!),
+        );
+        expect(reloaded).toEqual(oracle);
+        evidence.push({
+          mode,
+          revision: i + 2,
+          range: body.timeRange,
+          oracle,
+          rows: entry.data.datasets[1]!.rows,
+        });
+      }
+      await pencil.click();
+      await expect(
+        dialog.getByRole("button", { name: pick.compareStoredPeriods }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await test.info().attach("private-time-grid-sql-oracle", {
+        body: JSON.stringify(evidence),
+        contentType: "application/json",
+      });
+    } finally {
+      db.close();
+    }
+  }
+
   async function verifyStoredObservedHistogram(
     page: Page,
     detailPath: string,

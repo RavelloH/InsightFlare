@@ -2,7 +2,11 @@ import { z } from "zod";
 
 import { OBSERVED_FIXED_BAND_RECIPES } from "@/lib/analytics/calculation";
 import { canvasTransformSchema } from "@/lib/analytics/canvas-transforms-schema";
-import { type ColumnRef, columnRefSchema } from "@/lib/analytics/dataset";
+import {
+  type ColumnRef,
+  columnRefSchema,
+  PAGE_EVENT_CONVERSION_FIELDS,
+} from "@/lib/analytics/dataset";
 import {
   type CalculatedParams,
   calculatedParamsSchema,
@@ -16,6 +20,8 @@ import {
   ExploreEventParamsSchema,
   ExploreVisitParamsSchema,
   isTargetedEventCount,
+  isTargetedEventHourly,
+  SCOPED_EVENT_HOUR,
   scopedVisitDistinctSemanticType,
 } from "@/lib/edge/analytics/contract/operations/explore";
 
@@ -204,15 +210,17 @@ export const privateCanvasEventKey = z
   );
 const privateScopedEventExploreQuery = z.strictObject({
   ...exploreQuery.shape,
-  scopedCapability: z.literal("event.count_by_site").optional(),
+  scopedCapability: z
+    .enum(["event.count_by_site", "event.count_by_hour"])
+    .optional(),
   source: privateScopedVisitExploreQuery.shape.source,
   definition: eventExploreDefinition.superRefine((value, ctx) => {
     validateExploreDefinition(value, ctx);
-    if (!isTargetedEventCount(value))
+    if (!isTargetedEventCount(value) && !isTargetedEventHourly(value))
       ctx.addIssue({
         code: "custom",
         message:
-          "Scoped Event requires a targeted event-grain count without dimensions or statistics.",
+          "Scoped Event requires a targeted event-grain count without statistics; only the named hourly series may use an occurrence-hour dimension.",
       });
   }),
 });
@@ -255,10 +263,21 @@ const privateObservedQuery = z.strictObject({
       ctx.addIssue({
         code: "custom",
         message:
-          "An observed histogram requires an independent, unfiltered current window.",
+          "This observed query requires an independent, unfiltered current window.",
       });
   }),
 });
+const privatePageEventConversionQuery = privateObservedQuery.extend({
+  definition: z.strictObject({
+    source: z.literal("visitor"),
+    capability: z.literal("visitor.page_event_conversion"),
+    eventKey: privateCanvasEventKey,
+  }),
+});
+export type PrivateCanvasConversionQuery = z.output<
+  typeof privatePageEventConversionQuery
+>;
+
 export type PrivateCanvasObservedQuery = z.output<typeof privateObservedQuery>;
 
 export const CANVAS_CONFIG_LIMITS = {
@@ -352,7 +371,23 @@ function validateCanvasCardGraph(
 
 export const dashboardCardV2Schema = z
   .strictObject(canvasCardShape)
-  .superRefine(validateCanvasCardGraph);
+  .superRefine((card, ctx) => {
+    validateCanvasCardGraph(card, ctx);
+    if (
+      card.transforms.some(
+        (t) =>
+          t.kind === "fillTimeGaps" ||
+          t.kind === "resampleTime" ||
+          t.kind === "runningHourlyMean" ||
+          t.kind === "compareStoredPeriods",
+      )
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["transforms"],
+        message: "Covered time grids require an authenticated private card.",
+      });
+  });
 
 /** This shared capability is used only on the private Canvas boundary.
  * Public Explore continues to accept the existing site-only query schema. */
@@ -361,6 +396,7 @@ export const privateCanvasQuerySchema = z.union([
   privateScopedVisitExploreQuery,
   privateScopedEventExploreQuery,
   privateObservedQuery,
+  privatePageEventConversionQuery,
 ]);
 export type PrivateCanvasQuery = z.output<typeof privateCanvasQuerySchema>;
 
@@ -370,8 +406,47 @@ export function isPrivateCanvasObservedQuery(
   return (
     query.kind === "explore" &&
     (query.definition.source === "session" ||
-      query.definition.source === "visitor")
+      (query.definition.source === "visitor" &&
+        query.definition.capability === visitorBandCapability))
   );
+}
+
+export function isPrivateCanvasConversionQuery(
+  query: PrivateCanvasQuery,
+): query is PrivateCanvasConversionQuery {
+  return (
+    query.kind === "explore" &&
+    query.definition.source === "visitor" &&
+    query.definition.capability === "visitor.page_event_conversion"
+  );
+}
+
+/** One report row, with the denominator and its numerator always visible. */
+export function privateCanvasPageEventConversion(card: {
+  readonly queries: readonly PrivateCanvasQuery[];
+  readonly transforms: readonly unknown[];
+  readonly visualization: z.output<typeof visualizationV2Schema>;
+}): PrivateCanvasConversionQuery | null {
+  const [q] = card.queries,
+    visual = card.visualization;
+  if (
+    !q ||
+    !isPrivateCanvasConversionQuery(q) ||
+    card.queries.length !== 1 ||
+    card.transforms.length ||
+    visual.mode !== "preset" ||
+    visual.presetId !== "table" ||
+    visual.overrides.length ||
+    Object.keys(visual.bindings).length !== 1
+  )
+    return null;
+  const refs = visual.bindings.measures;
+  return refs?.length === PAGE_EVENT_CONVERSION_FIELDS.length &&
+    PAGE_EVENT_CONVERSION_FIELDS.every(
+      (id, i) => refs[i]?.datasetId === q.id && refs[i]?.fieldId === id,
+    )
+    ? q
+    : null;
 }
 
 /** Direct fixed-band result, not an editable generic Visit/Event definition. */
@@ -413,6 +488,142 @@ export function privateCanvasObservedHistogram(card: {
     : null;
 }
 
+/** The ordinary QuerySpec, not a second provider or a serialized proof. */
+export function isPrivateStoredHourQuery(
+  query: PrivateCanvasQuery | undefined,
+) {
+  if (query?.kind !== "explore" || query.definition.source !== "visit")
+    return false;
+  const { dimensions, measures, interval, statistics, sort } = query.definition;
+  const d = dimensions[0],
+    m = measures[0],
+    c = query.context;
+  return (
+    c.filterMode === "independent" &&
+    !c.filterDsl &&
+    c.operandFilterDsl === undefined &&
+    c.scopePreference === "auto" &&
+    !c.range &&
+    c.comparison === "never" &&
+    dimensions.length === 1 &&
+    d?.id === "bucketStart" &&
+    d.field.field === "visitedAt" &&
+    measures.length === 1 &&
+    m?.id === "views" &&
+    m.operation === "metric" &&
+    m.metric === "views" &&
+    interval === "hour" &&
+    !statistics?.length &&
+    !sort
+  );
+}
+export function isPrivateStoredPeriodQuery(q: PrivateCanvasQuery | undefined) {
+  if (
+    q?.kind !== "explore" ||
+    q.definition.source !== "visit" ||
+    q.source.type === "site"
+  )
+    return false;
+  const c = q.context,
+    d = q.definition,
+    m = d.measures[0];
+  return (
+    c.filterMode === "inherit" &&
+    c.comparison === "off" &&
+    !c.range &&
+    !c.filterDsl &&
+    !c.operandFilterDsl &&
+    c.scopePreference === "auto" &&
+    !d.dimensions.length &&
+    !d.interval &&
+    !d.sort &&
+    !d.statistics?.length &&
+    d.measures.length === 1 &&
+    m?.id === "views" &&
+    m.operation === "metric" &&
+    m.metric === "views"
+  );
+}
+const periodOutputFields = [
+  "currentViews",
+  "previousViews",
+  "deltaViews",
+  "relativeChange",
+  "baselineIndex",
+] as const;
+export type PrivateCanvasTimeMode =
+  | "compareStoredPeriods"
+  | "fillTimeGaps"
+  | "resampleTime"
+  | "runningHourlyMean";
+export function privateCanvasTimeGraph(card: {
+  readonly queries: readonly PrivateCanvasQuery[];
+  readonly transforms: readonly z.output<typeof canvasTransformSchema>[];
+  readonly visualization: z.output<typeof visualizationV2Schema>;
+}) {
+  const [q] = card.queries,
+    [op] = card.transforms,
+    v = card.visualization;
+  if (op?.kind === "compareStoredPeriods") {
+    if (
+      !q ||
+      !isPrivateStoredPeriodQuery(q) ||
+      card.queries.length !== 1 ||
+      card.transforms.length !== 1 ||
+      op.inputs[0] !== q.id ||
+      op.id === q.id ||
+      v.mode !== "preset" ||
+      v.presetId !== "table" ||
+      v.overrides.length ||
+      v.options.displayLimit ||
+      Object.keys(v.bindings).length !== 1
+    )
+      return null;
+    const refs = v.bindings.measures;
+    return refs?.length === periodOutputFields.length &&
+      periodOutputFields.every(
+        (field, i) =>
+          refs[i]?.datasetId === op.id && refs[i]?.fieldId === field,
+      )
+      ? { query: q, op }
+      : null;
+  }
+  if (
+    !q ||
+    !isPrivateStoredHourQuery(q) ||
+    card.queries.length !== 1 ||
+    card.transforms.length !== 1 ||
+    !op ||
+    (op.kind !== "fillTimeGaps" &&
+      op.kind !== "resampleTime" &&
+      op.kind !== "runningHourlyMean") ||
+    op.inputs[0] !== q.id ||
+    op.id === q.id ||
+    v.mode !== "preset" ||
+    (v.presetId !== "table" && v.presetId !== "time-bar") ||
+    v.overrides.length ||
+    v.options.displayLimit ||
+    Object.keys(v.bindings).length !== 2
+  )
+    return null;
+  const check = (role: string, field: string) => {
+    const refs = v.bindings[role];
+    return (
+      refs?.length === 1 &&
+      refs[0]?.datasetId === op.id &&
+      refs[0].fieldId === field
+    );
+  };
+  const table = v.presetId === "table";
+  return check(table ? "dimensions" : "time", "bucketStart") &&
+    check(
+      table ? "measures" : "value",
+      op.kind === "runningHourlyMean" ? "prefixMeanViews" : "views",
+    )
+    ? { query: q, op }
+    : null;
+}
+
 export const privateCanvasPreviewCardSchema = z
   .strictObject({
     ...canvasCardShape,
@@ -422,7 +633,33 @@ export const privateCanvasPreviewCardSchema = z
   })
   .superRefine((card, ctx) => {
     validateCanvasCardGraph(card, ctx);
+    if (
+      card.transforms.some(
+        (t) =>
+          t.kind === "fillTimeGaps" ||
+          t.kind === "resampleTime" ||
+          t.kind === "runningHourlyMean" ||
+          t.kind === "compareStoredPeriods",
+      ) &&
+      !privateCanvasTimeGraph(card)
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["transforms"],
+        message:
+          "Use one unfiltered hourly Visit Views query and bind its covered output.",
+      });
     for (const query of card.queries) {
+      if (isPrivateCanvasConversionQuery(query)) {
+        if (!privateCanvasPageEventConversion(card))
+          ctx.addIssue({
+            code: "custom",
+            path: ["visualization"],
+            message:
+              "Use a direct table bound to the event count, denominator, intersection and rate.",
+          });
+        continue;
+      }
       if (isPrivateCanvasObservedQuery(query)) {
         if (!privateCanvasObservedHistogram(card))
           ctx.addIssue({
@@ -438,13 +675,16 @@ export const privateCanvasPreviewCardSchema = z
         if (
           !(isPrivateEventRankQuery(query)
             ? privateCanvasEventSiteRanking(card)
-            : privateCanvasTargetedEventCount(card))
+            : "scopedCapability" in query &&
+                query.scopedCapability === "event.count_by_hour"
+              ? privateCanvasHourlyEvent(card)
+              : privateCanvasTargetedEventCount(card))
         )
           ctx.addIssue({
             code: "custom",
             path: ["visualization"],
             message:
-              "Scoped Event requires a direct targeted count or an explicitly supported site ranking.",
+              "Scoped Event requires a direct targeted count or its explicit site ranking or occurrence-hour series.",
           });
         continue;
       }
@@ -477,12 +717,15 @@ export function privateCanvasSourcePreviewQuery(
   return card.queries.length === 1 &&
     query?.kind === "explore" &&
     !isPrivateCanvasObservedQuery(query) &&
+    !isPrivateCanvasConversionQuery(query) &&
     (query.definition.source === "visit"
       ? privateScopedVisitExploreQuery.shape.definition.safeParse(
           query.definition,
         ).success
       : privateCanvasTargetedEventCount(card) ||
-        Boolean(privateCanvasEventSiteRanking(card)))
+        Boolean(
+          privateCanvasEventSiteRanking(card) || privateCanvasHourlyEvent(card),
+        ))
     ? query
     : null;
 }
@@ -559,7 +802,9 @@ export type DashboardConfigV2 = z.output<typeof dashboardConfigV2Schema>;
 function needsPrivateCanvasStorage(query: PrivateCanvasQuery) {
   return (
     query.kind === "explore" &&
-    (query.source.type !== "site" || isPrivateCanvasObservedQuery(query))
+    (query.source.type !== "site" ||
+      isPrivateCanvasObservedQuery(query) ||
+      isPrivateCanvasConversionQuery(query))
   );
 }
 
@@ -592,7 +837,11 @@ export const privateScopedDashboardConfigSchema = z
         });
     });
     if (
-      !config.cards.some((card) => card.queries.some(needsPrivateCanvasStorage))
+      !config.cards.some(
+        (card) =>
+          privateCanvasTimeGraph(card) ||
+          card.queries.some(needsPrivateCanvasStorage),
+      )
     ) {
       ctx.addIssue({
         code: "custom",
@@ -615,10 +864,16 @@ export function keepsPrivateScopedCanvasSource(
 ): boolean {
   return (
     source.type !== "site" ||
-    config.cards.some((card) =>
-      card.id === cardId
-        ? card.queries.some(isPrivateCanvasObservedQuery)
-        : card.queries.some(needsPrivateCanvasStorage),
+    config.cards.some(
+      (card) =>
+        privateCanvasTimeGraph(card) ||
+        (card.id === cardId
+          ? card.queries.some(
+              (q) =>
+                isPrivateCanvasObservedQuery(q) ||
+                isPrivateCanvasConversionQuery(q),
+            )
+          : card.queries.some(needsPrivateCanvasStorage)),
     )
   );
 }
@@ -643,6 +898,147 @@ function hasDirectScalarBinding(
     visual.bindings.value[0]?.datasetId === queryId &&
     visual.bindings.value[0]?.fieldId === fieldId
   );
+}
+
+export function buildPrivateCanvasTimeCard(
+  card: PrivateCanvasPreviewCard,
+  mode: PrivateCanvasTimeMode,
+  presetId: "table" | "time-bar" = "table",
+): PrivateCanvasPreviewCard | null {
+  const q = card.queries[0];
+  if (!q) return null;
+  const id = q.id === "time-grid" ? "time-grid-result" : "time-grid";
+  const ref = (fieldId: string) => [{ datasetId: id, fieldId }];
+  if (mode === "compareStoredPeriods") {
+    if (q.source.type === "site") return null;
+    const value = privateCanvasPreviewCardSchema.safeParse({
+      ...card,
+      queries: [
+        {
+          id: q.id,
+          label: q.label,
+          source: q.source,
+          kind: "explore",
+          context: { filterMode: "inherit", comparison: "off" },
+          definition: {
+            source: "visit",
+            dimensions: [],
+            measures: [{ id: "views", operation: "metric", metric: "views" }],
+          },
+        },
+      ],
+      transforms: [
+        {
+          id,
+          kind: mode,
+          inputs: [q.id],
+          params: { basis: "previous-equal-elapsed" },
+        },
+      ],
+      visualization: {
+        mode: "preset",
+        presetId: "table",
+        presetVersion: 1,
+        bindings: { measures: periodOutputFields.flatMap(ref) },
+      },
+    });
+    return value.success ? value.data : null;
+  }
+  const parsed = privateCanvasPreviewCardSchema.safeParse({
+    ...card,
+    queries: [
+      {
+        id: q.id,
+        label: q.label,
+        source: q.source,
+        kind: "explore",
+        context: { filterMode: "independent", comparison: "never" },
+        definition: {
+          source: "visit",
+          interval: "hour",
+          dimensions: [
+            { id: "bucketStart", field: { kind: "visit", field: "visitedAt" } },
+          ],
+          measures: [{ id: "views", operation: "metric", metric: "views" }],
+        },
+      },
+    ],
+    transforms: [
+      {
+        id,
+        kind: mode,
+        inputs: [q.id],
+        params:
+          mode === "fillTimeGaps"
+            ? { missing: "confirmed-stored-absence" }
+            : mode === "runningHourlyMean"
+              ? { basis: "stored-views-per-actual-hour" }
+              : { unit: "local-day", aggregate: "sum" },
+      },
+    ],
+    visualization: {
+      mode: "preset",
+      presetId,
+      presetVersion: 1,
+      bindings:
+        presetId === "table"
+          ? {
+              dimensions: ref("bucketStart"),
+              measures: ref(
+                mode === "runningHourlyMean" ? "prefixMeanViews" : "views",
+              ),
+            }
+          : {
+              time: ref("bucketStart"),
+              value: ref(
+                mode === "runningHourlyMean" ? "prefixMeanViews" : "views",
+              ),
+            },
+    },
+  });
+  return parsed.success ? parsed.data : null;
+}
+
+export function buildPrivateCanvasPageEventConversionCard(
+  cardId: string,
+  title: string,
+  source: DataSource,
+  eventKey: string,
+  queryId = "page-event",
+): PrivateCanvasPreviewCard | null {
+  const parsed = privateCanvasPreviewCardSchema.safeParse({
+    id: cardId,
+    title,
+    queries: [
+      {
+        id: queryId,
+        kind: "explore",
+        source:
+          source.type === "sites"
+            ? { ...source, siteIds: [...source.siteIds].sort() }
+            : source,
+        context: { filterMode: "independent", comparison: "never" },
+        definition: {
+          source: "visitor",
+          capability: "visitor.page_event_conversion",
+          eventKey,
+        },
+      },
+    ],
+    transforms: [],
+    visualization: {
+      mode: "preset",
+      presetId: "table",
+      presetVersion: 1,
+      bindings: {
+        measures: PAGE_EVENT_CONVERSION_FIELDS.map((fieldId) => ({
+          datasetId: queryId,
+          fieldId,
+        })),
+      },
+    },
+  });
+  return parsed.success ? parsed.data : null;
 }
 
 export function buildPrivateCanvasObservedCard(
@@ -917,19 +1313,27 @@ export function isPrivateEventRankQuery(query: PrivateCanvasQuery): boolean {
 }
 
 /** A rank is a closed authenticated capability; never infer it from a scalar or a public Event field. */
-export function privateCanvasEventSiteRanking(card: PrivateCanvasPreviewCard) {
+function privateCanvasEventGroup(
+  card: PrivateCanvasPreviewCard,
+  hourly: boolean,
+) {
   const [q] = card.queries;
   const v = card.visualization;
   if (
     !q ||
     q.kind !== "explore" ||
     q.source.type === "site" ||
-    !isPrivateEventRankQuery(q) ||
+    !("scopedCapability" in q) ||
+    q.scopedCapability !==
+      (hourly ? "event.count_by_hour" : "event.count_by_site") ||
     card.queries.length !== 1 ||
     card.transforms.length ||
     q.definition.source !== "event" ||
-    !isTargetedEventCount(q.definition) ||
+    !(hourly
+      ? isTargetedEventHourly(q.definition)
+      : isTargetedEventCount(q.definition)) ||
     q.definition.eventTargets?.length !== 1 ||
+    typeof q.definition.eventTargets[0] !== "string" ||
     !privateCanvasEventKey.safeParse(q.definition.eventTargets[0]).success ||
     q.definition.measures[0]?.id !== "events" ||
     q.context.comparison !== "never" ||
@@ -939,22 +1343,32 @@ export function privateCanvasEventSiteRanking(card: PrivateCanvasPreviewCard) {
     q.context.range ||
     !["auto", "event"].includes(q.context.scopePreference) ||
     v.mode !== "preset" ||
-    v.presetId !== "table" ||
+    v.presetId !== (hourly ? "time-bar" : "table") ||
+    (hourly && v.options.stack && v.options.stack !== "none") ||
     v.overrides.length ||
     v.options.displayLimit ||
     Object.keys(v.bindings).length !== 2
   )
     return null;
-  const dims = v.bindings.dimensions,
-    measures = v.bindings.measures;
+  const dims = hourly ? v.bindings.time : v.bindings.dimensions,
+    measures = hourly ? v.bindings.value : v.bindings.measures;
   return dims?.length === 1 &&
     dims[0]?.datasetId === q.id &&
-    dims[0].fieldId === "site" &&
+    dims[0].fieldId === (hourly ? "hour" : "site") &&
     measures?.length === 1 &&
     measures[0]?.datasetId === q.id &&
     measures[0].fieldId === "events"
-    ? { queryId: q.id, siteFieldId: "site" }
+    ? { queryId: q.id, eventKey: q.definition.eventTargets[0] }
     : null;
+}
+
+export function privateCanvasEventSiteRanking(card: PrivateCanvasPreviewCard) {
+  const group = privateCanvasEventGroup(card, false);
+  return group ? { queryId: group.queryId, siteFieldId: "site" } : null;
+}
+export function privateCanvasHourlyEvent(card: PrivateCanvasPreviewCard) {
+  const group = privateCanvasEventGroup(card, true);
+  return group ? { ...group, timeFieldId: "hour" } : null;
 }
 
 export function buildPrivateCanvasEventRankingCard(
@@ -962,8 +1376,11 @@ export function buildPrivateCanvasEventRankingCard(
   title: string,
   source: Exclude<DataSource, { type: "site" }>,
   eventKey: string,
+  capability:
+    "event.count_by_site" | "event.count_by_hour" = "event.count_by_site",
 ): PrivateCanvasPreviewCard | null {
-  const id = "event-sites";
+  const hourly = capability === "event.count_by_hour";
+  const id = hourly ? "event-hours" : "event-sites";
   const parsed = privateCanvasPreviewCardSchema.safeParse({
     id: cardId,
     title,
@@ -971,7 +1388,7 @@ export function buildPrivateCanvasEventRankingCard(
       {
         id,
         kind: "explore",
-        scopedCapability: "event.count_by_site",
+        scopedCapability: capability,
         source:
           source.type === "sites"
             ? { ...source, siteIds: [...source.siteIds].sort() }
@@ -981,6 +1398,7 @@ export function buildPrivateCanvasEventRankingCard(
           source: "event",
           grain: "event",
           eventTargets: [eventKey],
+          ...(hourly ? SCOPED_EVENT_HOUR : {}),
           measures: [{ id: "events", operation: "count", entity: "event" }],
         },
       },
@@ -988,12 +1406,17 @@ export function buildPrivateCanvasEventRankingCard(
     transforms: [],
     visualization: {
       mode: "preset",
-      presetId: "table",
+      presetId: hourly ? "time-bar" : "table",
       presetVersion: 1,
-      bindings: {
-        dimensions: [{ datasetId: id, fieldId: "site" }],
-        measures: [{ datasetId: id, fieldId: "events" }],
-      },
+      bindings: hourly
+        ? {
+            time: [{ datasetId: id, fieldId: "hour" }],
+            value: [{ datasetId: id, fieldId: "events" }],
+          }
+        : {
+            dimensions: [{ datasetId: id, fieldId: "site" }],
+            measures: [{ datasetId: id, fieldId: "events" }],
+          },
     },
   });
   return parsed.success ? parsed.data : null;

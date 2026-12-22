@@ -810,6 +810,20 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       threePlus: { min: 3, max: null },
     },
   } as const;
+  const pageEventConversion = {
+    ...commonCapability,
+    id: "visitor.page_event_conversion",
+    source: "visit+event",
+    shape: "conversion",
+    grain: "visitor",
+    metric: "convertedPageVisitors",
+    label: "Observed Page visitors with the selected event",
+    semanticType: "site-local-page-event-visitor-intersection",
+    additiveAcrossTime: false,
+    eventKeyRequired: true,
+    evidence: "report-only",
+    sequence: "not-required",
+  } as const;
   const set50 = Array.from({ length: 50 }, (_, i) => "s" + (i + 1));
 
   async function seedSubjectTransport(
@@ -1183,6 +1197,15 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         semanticType: "visit-count-by-reporting-hour",
         additiveAcrossTime: true,
       } as const;
+      const eventHourly = {
+        ...hourly,
+        ...namedEvent,
+        id: "event.count_by_hour",
+        shape: "series",
+        dimension: "occurredAt",
+        label: "Occurrences of one named event by reporting hour",
+        semanticType: "named-event-observation-count-by-reporting-hour",
+      } as const;
       const eventRanking = {
         ...namedEvent,
         id: "event.count_by_site",
@@ -1199,15 +1222,19 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         ...scalars,
         ranking,
         hourly,
+        eventHourly,
         eventRanking,
         observedSessionDepth,
         observedVisitorSessions,
+        pageEventConversion,
       ];
       const noRanking = [
         ...scalars,
         hourly,
+        eventHourly,
         observedSessionDepth,
         observedVisitorSessions,
+        pageEventConversion,
       ];
       const noReads = factStatements();
       expect(noReads).toBe(0);
@@ -1610,9 +1637,26 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
                   oneOf: expect.arrayContaining([
                     expect.objectContaining({
                       properties: expect.objectContaining({
+                        capability: expect.objectContaining({
+                          const: "event.count_by_hour",
+                        }),
+                        eventKey: expect.objectContaining({ type: "string" }),
+                        timeRange: expect.objectContaining({
+                          type: "object",
+                          required: expect.arrayContaining(["timeZone"]),
+                        }),
+                      }),
+                      required: ["capability", "eventKey", "timeRange"],
+                    }),
+                    expect.objectContaining({
+                      properties: expect.objectContaining({
                         capability: {
                           type: "string",
-                          enum: ["event.count", "event.count_by_site"],
+                          enum: [
+                            "event.count",
+                            "event.count_by_site",
+                            "visitor.page_event_conversion",
+                          ],
                         },
                         eventKey: expect.objectContaining({ type: "string" }),
                       }),
@@ -2496,6 +2540,157 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
           value: null,
         });
       }
+      // A replay received on a different day still belongs to its occurred_at hour. Both repeated local 01:00 hours are separate UTC keys.
+      for (const [sitePk, nameId, id, delta] of [
+        [1, 1, "fold-early", -1],
+        [1, 1, "fold-a", 0],
+        [2, 2, "fold-b", hourMs],
+        [1, 1, "fold-b2", hourMs + 600],
+        [1, -1, "fold-system", 0],
+        [3, 3, "fold-ungranted", 0],
+        [1, 1, "fold-far", 3 * hourMs],
+        [1, 1, "fold-exclusive", 4 * hourMs],
+      ] as const) {
+        const properties =
+          nameId === -1
+            ? JSON.stringify({ orderId: id, amountMinor: 100, currency: "USD" })
+            : "{}";
+        eventSeed.run(
+          sitePk,
+          id,
+          nameId,
+          fold + delta,
+          fold + 5 * hourMs,
+          "server",
+          null,
+          properties,
+          nameId === -1 ? 4 : 1,
+          Buffer.byteLength(properties),
+        );
+      }
+      const eventHourQuery = {
+        ...eventQuery,
+        capability: "event.count_by_hour",
+        timeRange: foldWindow,
+      };
+      db.exec(
+        "INSERT INTO event_names(id,site_pk,name) VALUES (7100,1,'no-matches'),(7101,2000,'foreign-only-hour')",
+      );
+      const hbefore = factStatements();
+      for (const mode of ["validate", "explain", "execute"] as const) {
+        for (const key of ["custom:foreign-only-hour", "custom:unknown-hour"]) {
+          const request = {
+            mode,
+            subject: sites,
+            query: { ...eventHourQuery, eventKey: key },
+          };
+          const unknown = await denied(
+            request,
+            distinctGrant,
+            400,
+            "validation_failed",
+          );
+          expect(unknown).toMatchObject({
+            error: {
+              issues: expect.arrayContaining([
+                expect.objectContaining({
+                  path: "/query/eventKey",
+                  code: "unknown_event_target",
+                }),
+              ]),
+            },
+          });
+          await mcpError("query_scoped_explore", { request }, oauth);
+        }
+      }
+      for (const mode of ["validate", "explain"] as const) {
+        const request = { mode, subject: sites, query: eventHourQuery };
+        expect(await read(request, distinctGrant)).toMatchObject({
+          possibleBuckets: 4,
+          ...(mode === "explain"
+            ? { plannedFactStatements: 2 }
+            : { valid: true }),
+        });
+        for (const query of [
+          { ...eventHourQuery, eventKey: "system:@not-registered" },
+          { ...eventHourQuery, dimensions: ["event.key"] },
+          { ...eventHourQuery, page: { limit: 1 } },
+          {
+            ...eventHourQuery,
+            timeRange: {
+              ...foldWindow,
+              from: new Date(fold + 1).toISOString(),
+            },
+          },
+        ])
+          await denied(
+            { mode, subject: sites, query },
+            distinctGrant,
+            400,
+            "validation_failed",
+          );
+        await denied(
+          {
+            mode,
+            subject: sites,
+            query: { ...eventHourQuery, timeRange: localHours(101) },
+          },
+          distinctGrant,
+          422,
+          "query_too_expensive",
+        );
+      }
+      expect(factStatements()).toBe(hbefore);
+      const sqlHour = db.prepare(
+        "SELECT CAST((occurred_at-?1)/3600000 AS INTEGER) AS hour, COUNT(*) AS events FROM events WHERE site_pk IN (1,2) AND event_name_id IN (1,2) AND occurred_at>=?1 AND occurred_at<?2 GROUP BY hour ORDER BY hour",
+      );
+      const expectedHours = sqlHour.all(fold, fold + 4 * hourMs).map((r) => ({
+        bucketStart: new Date(fold + Number(r.hour) * hourMs).toISOString(),
+        bucketEndExclusive: new Date(
+          fold + (Number(r.hour) + 1) * hourMs,
+        ).toISOString(),
+        utcOffsetSeconds: r.hour === 0 ? -4 * 3600 : -5 * 3600,
+        events: r.events,
+      }));
+      expect(expectedHours.map((r) => r.events)).toEqual([1, 2, 1]);
+      const hourRead = {
+        mode: "execute",
+        subject: sites,
+        query: eventHourQuery,
+      };
+      const measured = await read(hourRead, distinctGrant);
+      expect(measured).toMatchObject({
+        capability: eventHourly,
+        possibleBuckets: 4,
+        rows: expectedHours,
+      });
+      expect(await mcpRead(hourRead, oauth)).toEqual(measured);
+      expect(factStatements() - hbefore).toBe(4);
+      expect(
+        await read(
+          {
+            ...hourRead,
+            query: { ...eventHourQuery, eventKey: "custom:no-matches" },
+          },
+          distinctGrant,
+        ),
+      ).toMatchObject({ rows: [] });
+      const beforeEmptyHour = factStatements();
+      expect(await read({ ...hourRead, subject: team }, empty)).toMatchObject({
+        rows: null,
+        possibleBuckets: 4,
+      });
+      await denied(
+        {
+          ...hourRead,
+          subject: { type: "sites", siteIds: ["s1", "foreign-site"] },
+        },
+        whole,
+        404,
+        "resource_not_found",
+      );
+      expect(factStatements()).toBe(beforeEmptyHour);
+
       const eventRankQuery = {
         ...eventQuery,
         capability: "event.count_by_site",
@@ -3069,6 +3264,275 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       expect(
         Math.max(...trace.bindings.map((binding) => binding.length)),
       ).toBeLessThanOrEqual(100);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("measures one Page/Event visitor intersection over real REST and MCP without implying event order", async () => {
+    const db = new DatabaseSync(":memory:");
+    const initial = Date.parse("2026-12-13T12:00:00Z");
+    const from = initial + 86_400_000,
+      to = from + 60_000;
+    try {
+      const {
+        seed,
+        env,
+        whole,
+        empty,
+        restricted,
+        noScope,
+        sites,
+        team,
+        read,
+        call,
+        denied,
+        inputRange,
+        factStatements,
+      } = await seedSubjectTransport(db, initial, initial + 60_000);
+      const { tokenFor, payload, mcpRead, mcpError } = subjectMcpTransport(
+        db,
+        env,
+        whole,
+      );
+      const oauth = tokenFor("conversion-sites", [
+        ["s1", "tenant"],
+        ["s2", "tenant"],
+      ]);
+      const query = {
+        capability: "visitor.page_event_conversion",
+        eventKey: "custom:@purchase",
+        timeRange: {
+          ...inputRange,
+          from: new Date(from).toISOString(),
+          to: new Date(to).toISOString(),
+        },
+      };
+      // Denominator: s1/A, s1/B, s2/A, s2/Z, including duplicate pages for s1/A.
+      for (const [pk, siteId, id, visitor] of [
+        [1, "s1", "s1a", "A"],
+        [1, "s1", "s1a-repeat", "A"],
+        [1, "s1", "s1b", "B"],
+        [2, "s2", "s2a", "A"],
+        [2, "s2", "s2z", "Z"],
+        [2000, "foreign-site", "outside", "A"],
+      ] as const)
+        seed.run(pk, siteId, id, "session", visitor, from + 50, from + 50);
+      db.exec(`INSERT OR IGNORE INTO event_names(id,site_pk,name) VALUES(-1,NULL,'@purchase');
+        INSERT INTO event_names(id,site_pk,name) VALUES(1,1,'@purchase'),(2,2,'@purchase'),(3,2000,'@purchase');`);
+      const insert =
+        db.prepare(`INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,visitor_id,properties_json,node_count,payload_bytes)
+        VALUES(?,?,?,?,?,'server',?,?,?,1,?)`);
+      for (const [pk, id, target, dt, link, visitor] of [
+        [1, "a-early", 1, 0, null, "A"],
+        [1, "a-repeat", 1, 1, null, "A"],
+        [1, "anonymous", 1, 2, null, null],
+        [1, "linked", 1, 3, "s1a", null],
+        [2, "wrong-local", 2, 4, null, "B"],
+        [2, "foreign-link", 2, 5, "s1a", null],
+        [2, "system", -1, 6, null, "A"],
+        [1, "after", 1, 60_000, null, "B"],
+        [2000, "foreign", 3, 1, null, "A"],
+        [2, "later-event-only", 2, 80_000, null, "A"],
+      ] as const) {
+        const props =
+          target < 0
+            ? JSON.stringify({
+                orderId: "one",
+                amountMinor: 10,
+                currency: "USD",
+              })
+            : "{}";
+        insert.run(
+          pk,
+          id,
+          target,
+          from + dt,
+          from + dt,
+          link,
+          visitor,
+          props,
+          Buffer.byteLength(props),
+        );
+      }
+      // Only one accessible site has registered this custom name, with no facts in this period.
+      db.exec(
+        "INSERT INTO event_names(id,site_pk,name) VALUES(4,2,'not-seen'),(5,2000,'external-only')",
+      );
+      const before = factStatements();
+      const discovery = await read({ mode: "discover", subject: sites });
+      expect(discovery.mode).toBe("discover");
+      if (discovery.mode !== "discover") throw new Error("Expected discovery");
+      expect(discovery.capabilities).toContainEqual(pageEventConversion);
+      expect(
+        await payload(
+          "discover",
+          { type: "capability", scopedExplore: { subject: sites } },
+          oauth,
+        ),
+      ).toEqual({
+        items: discovery.capabilities.map((capability) => ({
+          ...capability,
+          subjectType: "sites",
+          operation: "query_scoped_explore",
+          requiredScopes: ["analytics:read"],
+          help: { topic: "query_scoped_explore", detail: "schema" },
+        })),
+        cursor: null,
+        hasMore: false,
+      });
+      for (const mode of ["validate", "explain"] as const) {
+        const request = { mode, subject: sites, query };
+        const response = await read(request);
+        expect(await mcpRead(request, oauth)).toEqual(response);
+        if (response.mode === "explain")
+          expect(response.plannedFactStatements).toBeGreaterThan(0);
+        else
+          expect(response).toMatchObject({
+            mode: "validate",
+            valid: true,
+            capability: pageEventConversion,
+            eventKey: query.eventKey,
+          });
+      }
+      const forbidden = {
+        mode: "execute",
+        subject: { type: "sites", siteIds: ["s1", "foreign-site"] },
+        query,
+      };
+      await denied(forbidden, restricted, 404, "resource_not_found");
+      await mcpError(
+        "query_scoped_explore",
+        { request: forbidden },
+        oauth,
+        "unavailable",
+      );
+      await denied(
+        { mode: "execute", subject: sites, query },
+        noScope,
+        403,
+        "missing_scope",
+      );
+      for (const delta of [
+        { eventKey: "@purchase" },
+        { eventKey: "system:@unregistered" },
+        { eventTargets: ["custom:@purchase"] },
+        {
+          pageObservations: { field: "page.path", operator: "eq", value: "/" },
+        },
+      ]) {
+        const bad = {
+          mode: "validate",
+          subject: sites,
+          query: { ...query, ...delta },
+        };
+        expect((await call(bad)).status).toBe(400);
+        await mcpError("query_scoped_explore", { request: bad }, oauth);
+      }
+      for (const mode of ["validate", "explain", "execute"] as const)
+        for (const name of ["never-defined", "external-only"]) {
+          const invalid = {
+            mode,
+            subject: sites,
+            query: { ...query, eventKey: "custom:" + name },
+          };
+          const response = await call(invalid);
+          expect(response.status).toBe(400);
+          expect(await response.json()).toMatchObject({
+            error: {
+              code: "validation_failed",
+              issues: expect.arrayContaining([
+                expect.objectContaining({
+                  path: "/query/eventKey",
+                  code: "unknown_event_target",
+                }),
+              ]),
+            },
+          });
+          await mcpError("query_scoped_explore", { request: invalid }, oauth);
+        }
+      expect(factStatements()).toBe(before);
+
+      for (const [eventKey, E, D, N, rate] of [
+        ["custom:@purchase", 6, 4, 1, 0.25],
+        ["system:@purchase", 1, 4, 1, 0.25],
+        ["custom:not-seen", 0, 4, 0, 0],
+      ] as const) {
+        const request = {
+          mode: "execute",
+          subject: sites,
+          query: { ...query, eventKey },
+        };
+        const response = await read(request);
+        expect(response).toMatchObject({
+          status: "observed",
+          eventKey,
+          eventCount: E,
+          observedPageVisitors: D,
+          convertedPageVisitors: N,
+          conversionRate: rate,
+          countsPrecision: "exact",
+          ratePrecision: "exact",
+        });
+        expect(await mcpRead(request, oauth)).toEqual(response);
+        expect(JSON.stringify(response)).not.toMatch(
+          /foreign-link|s1a|amountMinor|visitor_id/,
+        );
+      }
+      const later = {
+        ...query,
+        timeRange: {
+          ...query.timeRange,
+          from: new Date(to + 1).toISOString(),
+          to: new Date(to + 30_000).toISOString(),
+        },
+      };
+      // A fifth site-local page visitor changes the same observed intersection from 1/4 to 1/5.
+      seed.run(
+        2,
+        "s2",
+        "rounding-only",
+        "session",
+        "rounding-only",
+        from + 50,
+        from + 50,
+      );
+      const roundedRequest = { mode: "execute", subject: sites, query };
+      const rounded = await read(roundedRequest);
+      expect(rounded).toMatchObject({
+        eventCount: 6,
+        observedPageVisitors: 5,
+        convertedPageVisitors: 1,
+        conversionRate: 1 / 5,
+        countsPrecision: "exact",
+        ratePrecision: "binary64",
+      });
+      expect(await mcpRead(roundedRequest, oauth)).toEqual(rounded);
+      const eventOnly = { mode: "execute", subject: sites, query: later };
+      const noPage = await read(eventOnly);
+      expect(noPage).toMatchObject({
+        status: "observed",
+        countsPrecision: "exact",
+        ratePrecision: "not-applicable",
+        eventCount: 1,
+        observedPageVisitors: 0,
+        convertedPageVisitors: 0,
+        conversionRate: null,
+      });
+      expect(await mcpRead(eventOnly, oauth)).toEqual(noPage);
+      const cost = factStatements();
+      expect(
+        await read({ mode: "execute", subject: team, query }, empty),
+      ).toMatchObject({
+        status: "empty-subject",
+        countsPrecision: "exact",
+        ratePrecision: "not-applicable",
+        eventCount: 0,
+        observedPageVisitors: 0,
+        convertedPageVisitors: 0,
+        conversionRate: null,
+      });
+      expect(factStatements()).toBe(cost);
     } finally {
       db.close();
     }

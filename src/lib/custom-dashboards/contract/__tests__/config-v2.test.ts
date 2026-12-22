@@ -7,6 +7,7 @@ import {
 } from "@/lib/custom-dashboards/contract/config";
 import {
   buildPrivateCanvasObservedCard,
+  buildPrivateCanvasPageEventConversionCard,
   type DashboardCardV2,
   dashboardCardV2Schema,
   dashboardConfigInputSchema,
@@ -20,6 +21,7 @@ import {
   privateCanvasConversionCard,
   privateCanvasHourlyVisit,
   privateCanvasObservedHistogram,
+  privateCanvasPageEventConversion,
   privateCanvasPreviewCardSchema,
   privateCanvasSourcePreviewQuery,
   privateScopedDashboardConfigSchema,
@@ -673,6 +675,84 @@ describe("private observed fixed-band cards", () => {
       }
     },
   );
+
+  it("persists one typed Page/Event intersection as an unfiltered private table without floating the rate away from its denominator", () => {
+    for (const eventKey of ["custom:@purchase", "system:@purchase"]) {
+      const card = buildPrivateCanvasPageEventConversionCard(
+        "a",
+        "Overlap",
+        { type: "site", siteId: "s" },
+        eventKey,
+        "leaf",
+      )!;
+      const stored = privateScopedDashboardConfigSchema.parse({
+        version: 3,
+        defaults: {},
+        cards: [card],
+        layout: { baseColumns: 6, items: [{ cardId: "a", size: "cube" }] },
+      });
+      const decoded = normalizePrivateCanvasConfig(
+        serializePrivateScopedDashboardConfig(stored)!,
+        3,
+      );
+      expect(decoded).toMatchObject({
+        ok: true,
+        kind: "private-scoped",
+        config: stored,
+      });
+      const q = privateCanvasPageEventConversion(card)!;
+      expect(q.definition).toEqual({
+        source: "visitor",
+        capability: "visitor.page_event_conversion",
+        eventKey,
+      });
+      expect(privateCanvasObservedHistogram(card)).toBeNull();
+      expect(privateCanvasSourcePreviewQuery(card)).toBeNull();
+      expect(dashboardCardV2Schema.safeParse(card).success).toBe(false);
+      const visual = card.visualization;
+      if (visual.mode !== "preset") throw Error("expected table");
+      const fields = [
+        "eventCount",
+        "observedPageVisitors",
+        "convertedPageVisitors",
+        "conversionRate",
+      ];
+      expect(visual.bindings.measures?.map((r) => r.fieldId)).toEqual(fields);
+      for (const invalid of [
+        {
+          ...card,
+          queries: [
+            { ...q, context: { ...q.context, filterDsl: "country=DE" } },
+          ],
+        },
+        {
+          ...card,
+          queries: [
+            { ...q, definition: { ...q.definition, eventKey: "purchase" } },
+          ],
+        },
+        {
+          ...card,
+          visualization: {
+            ...visual,
+            bindings: { measures: visual.bindings.measures?.slice(-1) },
+          },
+        },
+        { ...card, queries: [q, { ...q, id: "other" }] },
+      ])
+        expect(privateCanvasPreviewCardSchema.safeParse(invalid).success).toBe(
+          false,
+        );
+    }
+    expect(
+      buildPrivateCanvasPageEventConversionCard(
+        "a",
+        "",
+        { type: "team", teamId: "t" },
+        "system:unregistered",
+      ),
+    ).toBeNull();
+  });
 
   it("rejects mixed grain, unsupported contexts, additional operands and misleading count bindings", () => {
     const card = buildPrivateCanvasObservedCard(

@@ -33,6 +33,8 @@ import {
 } from "@/lib/custom-dashboards/contract/config";
 import {
   buildPrivateCanvasObservedCard,
+  buildPrivateCanvasPageEventConversionCard,
+  buildPrivateCanvasTimeCard,
   buildPrivateCanvasVisitCard,
   dashboardConfigV2Schema,
   migrateDashboardConfigV1,
@@ -248,6 +250,743 @@ const factStatement =
   /\b(?:visits|events|visit_hourly_rollups|event_hourly_rollups)\b/i;
 
 describe("dashboard resource API", () => {
+  it("saves covered hourly and local-day Views through the owner graph without certifying a filtered or partial day", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    try {
+      const { database, env } = fixture();
+      const id = "e7aedd17-936e-41bd-9f25-d22c91bc51d7",
+        team = { type: "team", teamId: "team-a" } as const;
+      const ids = ["hours", "days", "means"] as const;
+      const cfg = insertReadOnlyScopedDashboard(
+        database,
+        id,
+        "owner",
+        "team-a",
+        team,
+        ids,
+      );
+      const originals = ids.map((k) =>
+        buildPrivateCanvasVisitCard(k, k, team)!,
+      );
+      database
+        .prepare("UPDATE dashboards SET config_json=? WHERE id=?")
+        .run(JSON.stringify({ ...cfg, cards: originals }), id);
+      database.exec(
+        "UPDATE sites SET created_at=1; INSERT INTO site_identities(site_id) SELECT id FROM sites",
+      );
+      const h = 3_600_000,
+        from = Date.UTC(2024, 10, 3, 4),
+        to = Date.UTC(2024, 10, 4, 5);
+      const put =
+        database.prepare(`INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname)
+      SELECT site_pk,site_id,?,'s','v','/',?,?,'complete','oracle.test' FROM site_identities WHERE site_id=?`);
+      // Two distinct 01:xx hours in New York; one contains two stored views.
+      for (const [i, [site, at]] of (
+        [
+          ["site-a1", from],
+          ["site-a1", from + h + 600],
+          ["site-a2", from + 2 * h + 600],
+          ["site-a1", from + 2 * h + 900],
+          ["site-b1", from + h],
+          ["site-a1", to],
+          ["site-a2", from - 1],
+        ] as const
+      ).entries())
+        put.run("time-oracle-" + i, at, at, site);
+      const count = database.prepare(
+        "SELECT COUNT(*) n FROM visits WHERE site_id IN ('site-a1','site-a2') AND started_at>=? AND started_at<?",
+      );
+      const sample = (s: number, e: number) => Number(count.get(s, e)!.n);
+      const grid = Array.from({ length: 25 }, (_, i) => [
+        from + i * h,
+        from + (i + 1) * h,
+        sample(from + i * h, from + (i + 1) * h),
+      ]);
+      expect(grid.slice(0, 3).map((x) => x[2])).toEqual([1, 1, 2]);
+      const daily = [[from, to, sample(from, to)]];
+      expect(daily[0]![2]).toBe(4);
+      const range = {
+        kind: "absolute",
+        from: new Date(from).toISOString(),
+        to: new Date(to).toISOString(),
+        timeZone: "America/New_York",
+      };
+      const rangeArg = (v: typeof range) =>
+        "&timeRange=" + encodeURIComponent(JSON.stringify(v));
+      const http = "?configVersion=3&view=data&cardId=";
+      const trace: SqliteD1Trace = { preparedSql: [], bindings: [] },
+        traced = { ...env, DB: createSqliteD1Database(database, trace) } as Env;
+      const fact = () => trace.preparedSql.filter((s) => factStatement.test(s));
+      type Row = { values: Record<string, { value: unknown }> };
+      const tuples = (rows: Row[]) =>
+        rows.map(({ values: v }) => [
+          v.bucketStart!.value,
+          v.bucketEndExclusive!.value,
+          v.views!.value,
+        ]);
+      for (const [i, mode] of (
+        ["fillTimeGaps", "resampleTime", "runningHourlyMean"] as const
+      ).entries()) {
+        const draftCard = buildPrivateCanvasTimeCard(originals[i]!, mode)!;
+        expect(draftCard).not.toBeNull();
+        const query = http + ids[i]!,
+          body = { draftCard, expectedRevision: i + 1 };
+        trace.preparedSql.length = 0;
+        const preview = await call(traced, "owner", "POST", {
+          id,
+          query,
+          body: { ...body, timeRange: range },
+        });
+        expect(preview.status).toBe(200);
+        expect(preview.json.data.status).toBe("ok");
+        const data = preview.json.data.datasets[1];
+        expect(tuples(data.rows)).toEqual(
+          mode === "resampleTime" ? daily : grid,
+        );
+        if (mode === "runningHourlyMean") {
+          expect(
+            data.rows.map(({ values }: Row) => [
+              values.prefixViews!.value,
+              values.prefixBuckets!.value,
+              values.prefixMeanViews!.value,
+            ]),
+          ).toEqual(
+            grid.map((bucket, j) => {
+              const total = sample(from, bucket[1]!);
+              return [total, j + 1, total / (j + 1)];
+            }),
+          );
+          expect(data.metadata).toMatchObject({
+            precision: "approximate",
+            prefixMean: { kind: "stored-visit-hour-prefix" },
+          });
+        }
+        if (i === 0) {
+          expect(
+            data.rows
+              .slice(0, 3)
+              .map((r: Row) => r.values.utcOffsetSeconds!.value),
+          ).toEqual([-14400, -14400, -18000]);
+          expect(data.rows[3].values.observation.value).toBe(
+            "confirmed-absent",
+          );
+        }
+        expect(fact()).toHaveLength(2);
+        expect(
+          trace.preparedSql.filter((s) => /^UPDATE/i.test(s)),
+        ).toHaveLength(0);
+        trace.preparedSql.length = 0;
+        expect(
+          (await call(traced, "owner", "PATCH", { id, query, body })).status,
+        ).toBe(200);
+        expect(fact()).toHaveLength(0);
+        expect(
+          (await call(traced, "owner", "PATCH", { id, query, body })).status,
+        ).toBe(409);
+        const reload = await call(traced, "owner", "GET", {
+          id,
+          query: query + rangeArg(range),
+        });
+        expect(reload.json.data.datasets).toEqual(preview.json.data.datasets);
+      }
+      trace.preparedSql.length = 0;
+      const batch = await call(traced, "owner", "GET", {
+        id,
+        query:
+          "?configVersion=3&view=data-batch&cardId=hours&cardId=days&cardId=means" +
+          rangeArg(range),
+      });
+      expect(
+        batch.json.cards.map(
+          (x: { data: { status: string } }) => x.data.status,
+        ),
+      ).toEqual(["ok", "ok", "ok"]);
+      expect(fact()).toHaveLength(2); // one shared protected leaf across two registered calculations
+      for (const [user, suffix] of [
+        ["member", ""],
+        ["owner", "&filterDsl=" + encodeURIComponent('page.path eq "/hidden"')],
+      ]) {
+        trace.preparedSql.length = 0;
+        const response = await call(traced, user!, "GET", {
+          id,
+          query: http + "days" + rangeArg(range) + suffix,
+        });
+        if (user === "member") expect(response.status).toBe(404);
+        else
+          expect(response.json.data).toMatchObject({
+            status: "unavailable",
+            datasets: [],
+          });
+        expect(fact()).toHaveLength(0);
+      }
+      const notDay = await call(traced, "owner", "GET", {
+        id,
+        query:
+          http +
+          "days" +
+          rangeArg({ ...range, to: new Date(to - h).toISOString() }),
+      });
+      expect(notDay.json.data).toMatchObject({
+        status: "partial",
+        queries: [{ status: "ok" }],
+        transformIssues: [
+          {
+            side: "current",
+            issue: {
+              code: "incomplete_data",
+              path: ["transforms", 0, "inputs"],
+            },
+          },
+        ],
+      });
+      expect(
+        notDay.json.data.datasets.map((x: { id: string }) => x.id),
+      ).toEqual(["visit-views"]);
+      // A different capability: actual authorized scalar pairs, not a period inferred
+      // from the hourly grid. Existing previous rule excludes the 1 ms gap at from-1.
+      const pEnd = from - 1,
+        pStart = pEnd - (to - from),
+        qPeriod = http + "means";
+      for (const [j, at] of [pStart, pStart + 5, pEnd - 1].entries())
+        put.run("earlier-" + j, at, at, j === 2 ? "site-a2" : "site-a1");
+      const compare = buildPrivateCanvasTimeCard(
+        originals[2]!,
+        "compareStoredPeriods",
+      )!;
+      const periodBody = { expectedRevision: 4, draftCard: compare };
+      const ratio = (current: number, previous: number) => [
+        current,
+        previous,
+        current - previous,
+        previous ? (current - previous) / previous : null,
+        previous ? (100 * current) / previous : null,
+      ];
+      const prior = sample(pStart, pEnd),
+        thisWindow = sample(from, to);
+      expect([thisWindow, prior]).toEqual([4, 3]);
+      trace.preparedSql.length = 0;
+      const comparison = await call(traced, "owner", "POST", {
+        id,
+        query: qPeriod,
+        body: { ...periodBody, timeRange: range },
+      });
+      expect(comparison.status).toBe(200);
+      expect(comparison.json.data.status).toBe("ok");
+      const compRows = (ds: { rows: { values: Record<string, unknown> }[] }) =>
+        [
+          "currentViews",
+          "previousViews",
+          "deltaViews",
+          "relativeChange",
+          "baselineIndex",
+        ].map((k) => ds.rows[0]!.values[k]);
+      const output = comparison.json.data.datasets[1];
+      expect(compRows(output)).toEqual(
+        ratio(thisWindow, prior).map(datasetValue),
+      );
+      expect(output.metadata).toMatchObject({
+        precision: "approximate",
+        visitPeriodComparison: {
+          kind: "stored-visit-equal-elapsed",
+          current: { fromMs: from, toMs: to },
+          previous: { fromMs: pStart, toMs: pEnd },
+          baseline: "positive",
+        },
+      });
+      expect(fact()).toHaveLength(4);
+      trace.preparedSql.length = 0;
+      const savedPair = await call(traced, "owner", "PATCH", {
+        id,
+        query: qPeriod,
+        body: periodBody,
+      });
+      expect(savedPair.json.revision).toBe(5);
+      expect(fact()).toHaveLength(0);
+      const savedRead = await call(traced, "owner", "GET", {
+        id,
+        query: qPeriod + rangeArg(range),
+      });
+      expect(savedRead.json.data.datasets).toEqual(
+        comparison.json.data.datasets,
+      );
+      const referenceOnly = await call(traced, "owner", "GET", {
+        id,
+        query:
+          qPeriod +
+          rangeArg({
+            ...range,
+            from: new Date(pStart).toISOString(),
+            to: new Date(pEnd).toISOString(),
+          }),
+      });
+      expect(compRows(referenceOnly.json.data.datasets[1])).toEqual(
+        ratio(prior, 0).map(datasetValue),
+      );
+      expect(
+        referenceOnly.json.data.datasets[1].metadata.visitPeriodComparison
+          .baseline,
+      ).toBe("zero");
+      trace.preparedSql.length = 0;
+      expect(
+        (
+          await call(traced, "member", "GET", {
+            id,
+            query: qPeriod + rangeArg(range),
+          })
+        ).status,
+      ).toBe(404);
+      expect(fact()).toHaveLength(0);
+      database
+        .prepare("UPDATE sites SET created_at=? WHERE id='site-a2'")
+        .run(Math.floor(from / 1000) + 1);
+      const newSite = await call(traced, "owner", "GET", {
+        id,
+        query: http + "hours" + rangeArg(range),
+      });
+      expect(newSite.json.data).toMatchObject({
+        status: "unavailable",
+        datasets: [],
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("previews and saves the Page visitor conversion without changing its cohort or spending a separate fact read per sibling", async () => {
+    const { database, env } = fixture(),
+      team = { type: "team", teamId: "team-a" } as const;
+    const id = "0ed4cd3e-4d82-4da2-bf5c-a22883ec0033",
+      q = "visit-views",
+      keys = [
+        "editable",
+        "twin",
+        "other-event",
+        "depth",
+        "membership",
+        "views",
+      ] as const;
+    insertReadOnlyScopedDashboard(database, id, "owner", "team-a", team, keys);
+    const initial = persistedScopedConfig(team, keys);
+    const source = buildPrivateCanvasVisitCard(keys[0], keys[0], team)!;
+    const conversion = (id: string, target: string) =>
+      buildPrivateCanvasPageEventConversionCard(id, id, team, target, q)!;
+    const draft = conversion(keys[0], "custom:signup");
+    const cards = [
+      source,
+      conversion(keys[1], "custom:signup"),
+      conversion(keys[2], "custom:other"),
+      buildPrivateCanvasObservedCard(
+        keys[3],
+        keys[3],
+        team,
+        "session.observed_views_histogram",
+        "table",
+        q,
+      )!,
+      buildPrivateCanvasObservedCard(
+        keys[4],
+        keys[4],
+        team,
+        "visitor.observed_sessions_histogram",
+        "table",
+        q,
+      )!,
+      buildPrivateCanvasVisitCard(keys[5], keys[5], team)!,
+    ];
+    database
+      .prepare("UPDATE dashboards SET config_json=? WHERE id=?")
+      .run(JSON.stringify({ ...initial, cards }), id);
+    database.exec("INSERT INTO site_identities(site_id) SELECT id FROM sites");
+    const from = Date.parse("2026-12-16T06:00:00Z"),
+      to = from + 3600000;
+    const page = database.prepare(
+      "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) SELECT site_pk,site_id,?1,?2,?2,'/',?3,?3,'complete','fixture.test' FROM site_identities WHERE site_id=?4",
+    );
+    for (const [site, i, v, at] of [
+      ["site-a1", "p1", "x", from],
+      ["site-a1", "p2", "y", from + 10],
+      ["site-a2", "p3", "x", to - 1],
+      ["site-b1", "private", "x", from],
+    ] as const)
+      page.run(i, v, at, site);
+    database.exec(
+      "INSERT INTO event_names(site_pk,name) SELECT site_pk,'signup' FROM site_identities",
+    );
+    // Team A recognizes "other" on one authorized site, but has no such fact
+    // in the reporting window. A registration exclusively on team B must not
+    // supply either a zero or evidence that a foreign event name exists.
+    database.exec(
+      "INSERT INTO event_names(site_pk,name) SELECT site_pk,'other' FROM site_identities WHERE site_id='site-a2'",
+    );
+    database.exec(
+      "INSERT INTO event_names(site_pk,name) SELECT site_pk,'foreign-only' FROM site_identities WHERE site_id='site-b1'",
+    );
+    const ev = database.prepare(
+      "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,visitor_id,node_count,payload_bytes) SELECT s.site_pk,?1,n.id,?2,?2,'browser',?3,?4,1,2 FROM site_identities s JOIN event_names n ON n.site_pk=s.site_pk AND n.name='signup' WHERE s.site_id=?5",
+    );
+    for (const [site, key, at, p, v] of [
+      ["site-a1", "e1", from, "p1", null],
+      ["site-a1", "e2", from + 1, "p1", null],
+      ["site-a2", "e1", from + 2, null, "x"],
+      ["site-a1", "empty", from + 3, null, null],
+      ["site-a1", "late", to + 1, null, "y"],
+      ["site-b1", "private", from, null, "x"],
+    ] as const)
+      ev.run(key, at, p, v, site);
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] },
+      traced = { ...env, DB: createSqliteD1Database(database, trace) } as Env;
+    const timeRange = {
+        kind: "absolute",
+        from: new Date(from).toISOString(),
+        to: new Date(to).toISOString(),
+        timeZone: "UTC",
+      },
+      range = "&timeRange=" + encodeURIComponent(JSON.stringify(timeRange)),
+      query = "?configVersion=3&view=data&cardId=editable",
+      body = { expectedRevision: 1, draftCard: draft },
+      facts = () => trace.preparedSql.filter((sql) => factStatement.test(sql)),
+      writes = () => trace.preparedSql.filter((sql) => /^UPDATE\b/i.test(sql));
+    const expected = {
+      eventCount: { kind: "value", value: 4 },
+      observedPageVisitors: { kind: "value", value: 3 },
+      convertedPageVisitors: { kind: "value", value: 2 },
+      conversionRate: { kind: "value", value: 2 / 3 },
+    };
+    const preview = await call(traced, "owner", "POST", {
+      id,
+      query,
+      body: { ...body, timeRange },
+    });
+    expect(preview.json.data).toMatchObject({
+      status: "ok",
+      datasets: [
+        {
+          rows: [{ values: expected }],
+          metadata: {
+            precision: "approximate",
+            provider: {
+              basis: "page-event-site-local-intersection",
+              countsPrecision: "exact",
+              ratePrecision: "binary64",
+            },
+          },
+        },
+      ],
+    });
+    expect(facts()).toHaveLength(1);
+    expect(writes()).toHaveLength(0);
+    trace.preparedSql.length = 0;
+    expect(
+      (await call(traced, "owner", "PATCH", { id, query, body })).json.revision,
+    ).toBe(2);
+    expect(facts()).toHaveLength(0);
+    expect(writes()).toHaveLength(1);
+    expect(
+      (await call(traced, "owner", "PATCH", { id, query, body })).status,
+    ).toBe(409);
+    const stored = JSON.parse(
+      String(
+        database
+          .prepare("SELECT config_json FROM dashboards WHERE id=?")
+          .get(id)!.config_json,
+      ),
+    );
+    expect(stored.cards).toEqual([draft, ...cards.slice(1)]);
+    expect(stored.layout).toEqual(initial.layout);
+    const single = await call(traced, "owner", "GET", {
+      id,
+      query: query + range,
+    });
+    expect(single.json.data.datasets).toEqual(preview.json.data.datasets);
+    const noPeople = await call(traced, "owner", "GET", {
+      id,
+      query:
+        query +
+        "&timeRange=" +
+        encodeURIComponent(
+          JSON.stringify({
+            ...timeRange,
+            from: new Date(to).toISOString(),
+            to: new Date(to + 1000).toISOString(),
+          }),
+        ),
+    });
+    expect(noPeople.json.data.datasets[0].metadata).toMatchObject({
+      precision: "exact",
+      provider: { countsPrecision: "exact", ratePrecision: "not-applicable" },
+    });
+    expect(noPeople.json.data.datasets[0].rows[0].values).toMatchObject({
+      eventCount: datasetValue(1),
+      observedPageVisitors: datasetValue(0),
+      convertedPageVisitors: datasetValue(0),
+      conversionRate: datasetValue(null),
+    });
+    trace.preparedSql.length = 0;
+    const many = await call(traced, "owner", "GET", {
+      id,
+      query:
+        "?configVersion=3&view=data-batch" +
+        keys.map((k) => "&cardId=" + k).join("") +
+        range,
+    });
+    expect(
+      many.json.cards.map(
+        (item: { data: { status: string } }) => item.data.status,
+      ),
+    ).toEqual(keys.map(() => "ok"));
+    expect(many.json.cards[0].data.datasets[0].rows).toEqual(
+      many.json.cards[1].data.datasets[0].rows,
+    );
+    expect(many.json.cards[2].data.datasets[0].rows[0].values).toMatchObject({
+      eventCount: datasetValue(0),
+      observedPageVisitors: datasetValue(3),
+      convertedPageVisitors: datasetValue(0),
+      conversionRate: datasetValue(0),
+    });
+    expect(facts().filter((s) => s.includes("converted AS ("))).toHaveLength(2);
+    expect(facts()).toHaveLength(6); // distinct selectors 2 + Session/Visitor histograms 2 + Views 2.
+    expect(writes()).toHaveLength(0);
+    trace.preparedSql.length = 0;
+    for (const key of ["custom:foreign-only", "custom:never-defined"]) {
+      const before = database
+        .prepare("SELECT revision,config_json FROM dashboards WHERE id=?")
+        .get(id);
+      const rejected = await call(traced, "owner", "POST", {
+        id,
+        query,
+        body: {
+          expectedRevision: 2,
+          timeRange,
+          draftCard: conversion(keys[0], key),
+        },
+      });
+      expect(rejected.status).toBe(200);
+      expect(rejected.json.data).toMatchObject({
+        status: "unavailable",
+        datasets: [],
+        queries: [
+          { queryId: q, status: "error", code: "unknown_event_target" },
+        ],
+      });
+      expect(
+        database
+          .prepare("SELECT revision,config_json FROM dashboards WHERE id=?")
+          .get(id),
+      ).toEqual(before);
+      expect(writes()).toHaveLength(0);
+    }
+    trace.preparedSql.length = 0;
+    expect(
+      (await call(traced, "member", "GET", { id, query: query + range }))
+        .status,
+    ).toBe(404);
+    expect(facts()).toHaveLength(0);
+  });
+
+  it("preserves unrelated saved card families when a valid owner tries an otherwise valid dual-Views transition", async () => {
+    const { database, env } = fixture(),
+      team = { type: "team", teamId: "team-a" } as const;
+    const subset = { type: "sites" as const, siteIds: ["site-a1", "site-a3"] };
+    // The explicit-sites selector accepts 2+ sites; this third team site
+    // is authorized but has no observations (team=2, chosen A1+A3=1).
+    database.exec(
+      "INSERT INTO sites (id,team_id,name,domain) VALUES ('site-a3','team-a','A3','a3.test')",
+    );
+    const id = "70dda6d9-86c7-4978-ad47-709de5c8edec",
+      keys = ["conversion", "histogram", "time", "permitted"] as const;
+    const config = insertReadOnlyScopedDashboard(
+      database,
+      id,
+      "owner",
+      "team-a",
+      team,
+      keys,
+    );
+    const views = (key: string) => buildPrivateCanvasVisitCard(key, key, team)!;
+    const cards = [
+      buildPrivateCanvasPageEventConversionCard(
+        keys[0],
+        keys[0],
+        team,
+        "custom:signup",
+        "visit-views",
+      )!,
+      buildPrivateCanvasObservedCard(
+        keys[1],
+        keys[1],
+        team,
+        "session.observed_views_histogram",
+        "table",
+        "visit-views",
+      )!,
+      buildPrivateCanvasTimeCard(views(keys[2]), "fillTimeGaps")!,
+      views(keys[3]),
+    ];
+    database
+      .prepare("UPDATE dashboards SET config_json=? WHERE id=?")
+      .run(JSON.stringify({ ...config, cards }), id);
+    database.exec(
+      "UPDATE sites SET created_at=1;INSERT INTO site_identities(site_id) SELECT id FROM sites;",
+    );
+    const t = Date.UTC(2024, 10, 3, 4),
+      r = {
+        kind: "absolute",
+        from: new Date(t).toISOString(),
+        to: new Date(t + 3600000).toISOString(),
+        timeZone: "UTC",
+      };
+    database
+      .prepare(
+        `INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname)
+      SELECT site_pk,site_id,'family-'||site_id,'session','visitor','/',?1,?1,'complete','a.test' FROM site_identities WHERE site_id IN('site-a1','site-a2')`,
+      )
+      .run(t);
+    database.exec(
+      "INSERT INTO event_names(site_pk,name) SELECT site_pk,'signup' FROM site_identities WHERE site_id='site-a1'",
+    );
+    database
+      .prepare(
+        `INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,visitor_id,node_count,payload_bytes)
+      SELECT site_pk,'family-signup',id,?1,?1,'browser','family-site-a1',NULL,1,2 FROM event_names WHERE name='signup'`,
+      )
+      .run(t);
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] },
+      traced = { ...env, DB: createSqliteD1Database(database, trace) } as Env;
+    const queries = (key: string) => "?configVersion=3&view=data&cardId=" + key,
+      range = "&timeRange=" + encodeURIComponent(JSON.stringify(r));
+    const record = () =>
+      database
+        .prepare("SELECT config_json,revision FROM dashboards WHERE id=?")
+        .get(id);
+    const original = record();
+    // Same legal dual graph, same+authorized left source, same card/query ID
+    // and title as each old card. Only the before/after family differs.
+    const dual = (key: string) => {
+      const v = views(key),
+        q = v.queries[0]!;
+      return {
+        ...v,
+        queries: [q, { ...q, id: "other", source: subset }],
+        transforms: [
+          {
+            kind: "align",
+            id: "both",
+            inputs: [q.id, "other"],
+            params: {
+              mode: "inner",
+              broadcast: "right",
+              keys: [],
+              matchAbsent: "never",
+              rightFields: [{ fieldId: "views", as: "rightViews" }],
+            },
+          },
+          {
+            kind: "formula",
+            id: "delta",
+            inputs: ["both"],
+            params: {
+              dialect: "expr-v1",
+              outputs: [
+                {
+                  fieldId: "delta",
+                  expression: "a - b",
+                  variables: [
+                    { name: "a", ref: { datasetId: "both", fieldId: "views" } },
+                    {
+                      name: "b",
+                      ref: { datasetId: "both", fieldId: "rightViews" },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+        visualization: {
+          mode: "preset",
+          presetId: "metric",
+          presetVersion: 1,
+          bindings: { value: [{ datasetId: "delta", fieldId: "delta" }] },
+        },
+      };
+    };
+    // Different HTTP requests normally capture different as-of instants.
+    // Compare complete payloads at one instant without mocking facts or timers.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    try {
+      for (const name of keys.slice(0, 3)) {
+        const query = queries(name),
+          first = await call(traced, "owner", "GET", {
+            id,
+            query: query + range,
+          });
+        expect(first.status).toBe(200);
+        expect(first.json.data.status).toBe("ok");
+        for (const method of ["POST", "PATCH"] as const) {
+          trace.preparedSql.length = 0;
+          const result = await call(traced, "owner", method, {
+            id,
+            query,
+            body: {
+              expectedRevision: 1,
+              draftCard: dual(name),
+              ...(method === "POST" ? { timeRange: r } : {}),
+            },
+          });
+          expect(result.status).toBe(422);
+          expect(
+            trace.preparedSql.filter(
+              (s) =>
+                factStatement.test(s) ||
+                /^\s*(UPDATE|DELETE|INSERT)\b/i.test(s),
+            ),
+          ).toHaveLength(0);
+          expect(record()).toEqual(original);
+        }
+        expect(
+          (await call(traced, "owner", "GET", { id, query: query + range }))
+            .json.data,
+        ).toEqual(first.json.data);
+      }
+      // Not a blanket failure: independent Views -> exact same graph is accepted and CAS-saved.
+      const query = queries(keys[3]),
+        body = { expectedRevision: 1, draftCard: dual(keys[3]) };
+      const yes = await call(traced, "owner", "POST", {
+        id,
+        query,
+        body: { ...body, timeRange: r },
+      });
+      expect(yes.status).toBe(200);
+      expect(yes.json.data.status).toBe("ok");
+      const delta = yes.json.data.datasets.find(
+        (d: { id: string }) => d.id === "delta",
+      );
+      expect(delta).not.toHaveProperty("totals");
+      expect(delta.metadata.provider.query.filterScope).toEqual({
+        requested: "auto",
+        resolved: "event",
+      });
+      expect(
+        yes.json.data.datasets.find((d: { id: string }) => d.id === "delta")
+          .rows[0].values.delta,
+      ).toEqual(datasetValue(1));
+      expect(
+        (await call(traced, "owner", "PATCH", { id, query, body })).json
+          .revision,
+      ).toBe(2);
+      const saved = record()!;
+      expect(JSON.parse(String(saved.config_json)).cards.slice(0, 3)).toEqual(
+        cards.slice(0, 3),
+      );
+      expect(
+        (await call(traced, "owner", "GET", { id, query: query + range })).json
+          .data.datasets,
+      ).toEqual(yes.json.data.datasets);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("previews, CAS-saves and reloads both raw observed distributions on the ordinary owner card path", async () => {
     const { database, env } = fixture();
     const id = "4317dcb9-6ab3-461a-a582-1a176a5b0dac",
@@ -428,6 +1167,83 @@ describe("dashboard resource API", () => {
     const durable = JSON.parse(String(row().config_json));
     expect(durable.cards[2]).toEqual(cards[2]);
     expect(durable.layout).toEqual(config.layout);
+  });
+
+  it("saves an observed card only if its preset works in every saved layout, without touching sibling placements or reading analytics", async () => {
+    const { database, env } = fixture();
+    const id = "f8bb1182-0c76-4037-a131-000000000002";
+    const team = { type: "team", teamId: "team-a" } as const,
+      keys = ["editable", "sibling"] as const;
+    const shared = persistedScopedConfig(team, keys);
+    const cards = keys.map((key) =>
+      buildPrivateCanvasVisitCard(key, key, team)!,
+    );
+    const layout = {
+      baseColumns: 6,
+      items: keys.map((cardId) => ({ cardId, size: "fat" })),
+      overrides: {
+        "2": { sizes: { editable: "cube" }, order: ["sibling", "editable"] },
+        "4": { sizes: { sibling: "bigCube" } },
+      },
+    };
+    const saved = privateScopedDashboardConfigSchema.parse({
+      ...shared,
+      cards,
+      layout,
+    });
+    database
+      .prepare(
+        "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES(?,'owner','team-a','private','Responsive board',?,3,1)",
+      )
+      .run(id, JSON.stringify(saved));
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const traced = {
+      ...env,
+      DB: createSqliteD1Database(database, trace),
+    } as Env;
+    const row = () =>
+      database
+        .prepare("SELECT config_json,revision FROM dashboards WHERE id=?")
+        .get(id)!;
+    const original = row(),
+      query = "?configVersion=3&view=data&cardId=editable";
+    const send = (draftCard: unknown) =>
+      call(traced, "owner", "PATCH", {
+        id,
+        query,
+        body: { expectedRevision: 1, draftCard },
+      });
+    const mk = (preset: "table" | "category-bar") =>
+      buildPrivateCanvasObservedCard(
+        "editable",
+        "editable",
+        team,
+        "session.observed_views_histogram",
+        preset,
+        cards[0]!.queries[0]!.id,
+      )!;
+    // Both presets support this card's base 'fat' placement, but the owner's small-screen override only permits the table.
+    const refused = await send(mk("category-bar"));
+    expect(refused.status).toBe(422);
+    expect(refused.json.error.code).toBe("dashboard_incomplete_card");
+    expect(row()).toEqual(original);
+    const table = mk("table");
+    const renamed = await send({ ...table, title: "Other card" });
+    expect(renamed.status).toBe(422);
+    expect(renamed.json.error.code).toBe("invalid_dashboard");
+    expect(row()).toEqual(original);
+    expect(trace.preparedSql.some((s) => /^UPDATE\b/i.test(s))).toBe(false);
+    const kept = await send(table);
+    expect(kept.status).toBe(200);
+    const after = row();
+    expect(after.revision).toBe(2);
+    const actual = JSON.parse(String(after.config_json));
+    expect(actual.layout).toEqual(saved.layout);
+    expect(actual.cards).toEqual([table, cards[1]]);
+    expect(trace.preparedSql.filter((s) => /^UPDATE\b/i.test(s))).toHaveLength(
+      1,
+    );
+    expect(trace.preparedSql.filter((s) => factStatement.test(s))).toEqual([]);
   });
 
   it("charges observed fixed-band reads against the same request limit as ordinary scoped Views, without treating them as scalar cache hits", async () => {

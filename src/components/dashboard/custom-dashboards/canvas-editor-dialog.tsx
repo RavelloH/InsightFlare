@@ -1,5 +1,13 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { Button } from "@insightflare/ui/button";
+import { Input } from "@insightflare/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@insightflare/ui/select";
 import { RiBarChartBoxLine } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
@@ -10,12 +18,17 @@ import {
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import {
   buildPrivateCanvasObservedCard,
+  buildPrivateCanvasPageEventConversionCard,
+  buildPrivateCanvasTimeCard,
   type DashboardCardV2,
   type DashboardConfigV2,
   type DashboardQueryV2,
+  privateCanvasEventKey,
   type PrivateCanvasObservedCapability,
   privateCanvasObservedHistogram,
+  privateCanvasPageEventConversion,
   type PrivateCanvasPreviewCard,
+  privateCanvasTimeGraph,
   type PrivateCanvasVisitProject,
   privateCanvasVisitProjectState,
 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -41,6 +54,7 @@ import { canvasDefaultTitle, canvasSeriesLabels } from "./canvas-card-heading";
 import { ChartRail } from "./canvas-chart-rail";
 import {
   observedCanvasNote,
+  pageEventCanvasState,
   relabelCanvasDatasets,
 } from "./canvas-column-labels";
 import { useCanvasEditorChecks } from "./canvas-editor-checks";
@@ -501,7 +515,21 @@ function ScopedProjectEditor({
   const difference = useMemo(() => scopedVisitDifference(card), [card]);
   const [choosingSecond, setChoosingSecond] = useState(false);
   const histogram = useMemo(() => privateCanvasObservedHistogram(card), [card]);
-  const supported = Boolean(draft || difference || histogram);
+  const conversion = useMemo(
+    () => privateCanvasPageEventConversion(card),
+    [card],
+  );
+  const [targetDraft, setTargetDraft] = useState<string | null>(null);
+  const target = targetDraft ?? conversion?.definition.eventKey ?? "custom:";
+  const split = target.indexOf(":");
+  const namespace = target.slice(0, split),
+    name = target.slice(split + 1);
+  const hasPendingTarget =
+    targetDraft !== null && target !== conversion?.definition.eventKey;
+  const timeGrid = useMemo(() => privateCanvasTimeGraph(card), [card]);
+  const supported = Boolean(
+    draft || difference || histogram || timeGrid || conversion,
+  );
   // Do not replace an existing Project or dual-source graph in one click.
   const canChooseHistogram = Boolean(histogram || (draft && !draft.project));
   const chooseHistogram = (capability: PrivateCanvasObservedCapability) => {
@@ -538,7 +566,7 @@ function ScopedProjectEditor({
   );
   const host = useMemo(
     () =>
-      difference || histogram
+      difference || histogram || timeGrid || conversion
         ? privateScopedCanvasDraftHost(
             viewer,
             teamId,
@@ -554,7 +582,18 @@ function ScopedProjectEditor({
             card.id,
             draft?.project ?? null,
           ),
-    [viewer, teamId, dashboardId, revision, card, draft, difference, histogram],
+    [
+      viewer,
+      teamId,
+      dashboardId,
+      revision,
+      card,
+      draft,
+      difference,
+      histogram,
+      timeGrid,
+      conversion,
+    ],
   );
   const read = useCanvasCardData({
     host,
@@ -641,8 +680,46 @@ function ScopedProjectEditor({
       histogram.definition.source,
       observedReady && response?.status === "ok" ? observedData : undefined,
     );
+  const timed =
+    timeGrid && response?.datasets.find((d) => d.id === timeGrid.op.id);
+  const timeReady =
+    timeGrid &&
+    timed?.kind === "table" &&
+    timed.metadata.completeness === "complete" &&
+    (timed.metadata.precision === "exact" ||
+      (timeGrid.op.kind === "compareStoredPeriods" &&
+        timed.metadata.precision === "approximate" &&
+        !!timed.metadata.visitPeriodComparison?.roundedQuotients) ||
+      (timeGrid.op.kind === "runningHourlyMean" &&
+        timed.metadata.precision === "approximate" &&
+        !!timed.metadata.prefixMean?.roundedQuotients)) &&
+    !timed.metadata.truncated &&
+    !timed.metadata.cursor &&
+    (timeGrid.op.kind === "fillTimeGaps"
+      ? timed.metadata.zeroFill?.kind === "stored-visit-absence"
+      : timeGrid.op.kind === "compareStoredPeriods"
+        ? timed.metadata.visitPeriodComparison?.kind ===
+          "stored-visit-equal-elapsed"
+        : timeGrid.op.kind === "runningHourlyMean"
+          ? timed.metadata.prefixMean?.kind === "stored-visit-hour-prefix"
+          : timed.metadata.timeResample?.kind ===
+            "stored-visit-hour-to-local-day") &&
+    response?.queries.some(
+      (q) => q.queryId === timeGrid.query.id && q.status === "ok",
+    );
+  const conversionData =
+    conversion && response?.datasets.find((d) => d.id === conversion.id);
+  const conversionState = pageEventCanvasState(conversionData || undefined);
+  const conversionReady =
+    conversionState &&
+    response?.queries.some(
+      (q) =>
+        q.queryId === (conversion ? conversion.id : undefined) &&
+        q.status === "ok",
+    );
   const canApply = Boolean(
     dirty &&
+    (!conversion || !hasPendingTarget) &&
     !saving &&
     !choosingSecond &&
     response?.status === "ok" &&
@@ -650,13 +727,18 @@ function ScopedProjectEditor({
       ? signedValue?.kind === "value" &&
         typeof signedValue.value === "number" &&
         Number.isSafeInteger(signedValue.value)
-      : histogram
-        ? observedReady
-        : draft?.project && changed),
+      : conversion
+        ? conversionReady
+        : timeGrid
+          ? timeReady
+          : histogram
+            ? observedReady
+            : draft?.project && changed),
   );
   const submit = () => {
     if (!canApply) return;
-    if (difference || histogram) onSubmit({ kind: "draft", card });
+    if (difference || histogram || timeGrid || conversion)
+      onSubmit({ kind: "draft", card });
     else if (draft?.project)
       onSubmit({ kind: "project", project: draft.project });
   };
@@ -681,11 +763,17 @@ function ScopedProjectEditor({
         icon={RiBarChartBoxLine}
         title={dashboard.editor.editTitle}
         description={copy(
-          histogram
-            ? "observedEvidence"
-            : difference
-              ? "scopedDifferenceDescription"
-              : "scopedProjectSourceLocked",
+          conversion
+            ? "pageEventEvidence"
+            : timeGrid?.op.kind === "compareStoredPeriods"
+              ? "timeGridPeriodEvidence"
+              : timeGrid
+                ? "timeGridEvidence"
+                : histogram
+                  ? "observedEvidence"
+                  : difference
+                    ? "scopedDifferenceDescription"
+                    : "scopedProjectSourceLocked",
         )}
         labels={{
           configure: dashboard.editor.configure,
@@ -710,6 +798,127 @@ function ScopedProjectEditor({
               <p className="text-sm text-muted-foreground">
                 {catalog.label(initialCard.queries[0]!.source)}
               </p>
+              {(timeGrid || (draft && !draft.project)) && !choosingSecond && (
+                <div
+                  role="group"
+                  aria-label={copy("timeGridLabel")}
+                  className="flex flex-wrap gap-2"
+                >
+                  {(
+                    [
+                      "fillTimeGaps",
+                      "resampleTime",
+                      "runningHourlyMean",
+                      "compareStoredPeriods",
+                    ] as const
+                  ).map((mode) => (
+                    <Button
+                      key={mode}
+                      type="button"
+                      size="sm"
+                      variant={
+                        timeGrid?.op.kind === mode ? "secondary" : "outline"
+                      }
+                      disabled={
+                        mode === "compareStoredPeriods" &&
+                        card.queries[0]?.source.type === "site"
+                      }
+                      aria-pressed={timeGrid?.op.kind === mode}
+                      onClick={() => {
+                        if (timeGrid?.op.kind === mode) return;
+                        const next = buildPrivateCanvasTimeCard(
+                          card,
+                          mode,
+                          getCanvasPreset("time-bar")?.allowedSizes.includes(
+                            size,
+                          )
+                            ? "time-bar"
+                            : "table",
+                        );
+                        if (next) history.set(next, { checkpoint: true });
+                      }}
+                    >
+                      {copy(
+                        mode === "compareStoredPeriods"
+                          ? "timeGridPrior"
+                          : mode === "fillTimeGaps"
+                            ? "timeGridHours"
+                            : mode === "runningHourlyMean"
+                              ? "timeGridMean"
+                              : "timeGridDays",
+                      )}
+                    </Button>
+                  ))}
+                </div>
+              )}
+              {(conversion || (draft && !draft.project)) && !choosingSecond && (
+                <div
+                  className="grid gap-2"
+                  role="group"
+                  aria-label={copy("pageEventIntersection")}
+                >
+                  <p className="text-sm text-muted-foreground">
+                    {copy("pageEventEvidence")}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Select
+                      value={namespace}
+                      onValueChange={(n) => setTargetDraft(n + ":" + name)}
+                    >
+                      <SelectTrigger aria-label={copy("pageEventNamespace")}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="custom">custom</SelectItem>
+                        <SelectItem value="system">system</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      aria-label={copy("pageEventName")}
+                      value={name}
+                      placeholder={
+                        namespace === "custom" ? "checkout" : "@purchase"
+                      }
+                      aria-invalid={
+                        !!name &&
+                        !privateCanvasEventKey.safeParse(target).success
+                      }
+                      onChange={(e) =>
+                        setTargetDraft(namespace + ":" + e.target.value)
+                      }
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={
+                        !privateCanvasEventKey.safeParse(target).success ||
+                        target === conversion?.definition.eventKey
+                      }
+                      onClick={() => {
+                        const q = card.queries[0];
+                        if (!q) return;
+                        const next = buildPrivateCanvasPageEventConversionCard(
+                          card.id,
+                          card.title,
+                          q.source,
+                          target,
+                          q.id,
+                        );
+                        if (next) {
+                          history.set(
+                            { ...next, description: card.description },
+                            { checkpoint: true },
+                          );
+                          setTargetDraft(null);
+                        }
+                      }}
+                    >
+                      {copy("pageEventIntersection")}
+                    </Button>
+                  </div>
+                </div>
+              )}
               {canChooseHistogram && !choosingSecond && (
                 <div
                   role="group"
@@ -750,6 +959,8 @@ function ScopedProjectEditor({
               {renderSecondSource &&
                 supported &&
                 !histogram &&
+                !timeGrid &&
+                !conversion &&
                 (choosingSecond ? (
                   renderSecondSource(
                     card.queries[1]?.source ?? card.queries[0]!.source,
@@ -803,7 +1014,7 @@ function ScopedProjectEditor({
                     history.set({ ...card, transforms }, { checkpoint: true })
                   }
                 />
-              ) : histogram ? null : (
+              ) : histogram || timeGrid || conversion ? null : (
                 <CanvasTransformControls
                   scope="scoped-project"
                   card={card}
@@ -838,7 +1049,11 @@ function ScopedProjectEditor({
                 />
               )}
             </FormSection>
-            {!difference && !histogram && visual.mode === "preset" ? (
+            {!difference &&
+            !histogram &&
+            !timeGrid &&
+            !conversion &&
+            visual.mode === "preset" ? (
               <FieldMapping
                 visual={visual}
                 fields={fields}
@@ -865,17 +1080,25 @@ function ScopedProjectEditor({
               pending: read.isFetching,
               changed: false,
               invalid: !supported,
-              note: observedNoteKey
-                ? copy(observedNoteKey)
-                : supported
-                  ? copy("scopedVisitsCardNote")
-                  : undefined,
+              note: conversion
+                ? copy(
+                    conversionState === "observed-rounded"
+                      ? "pageEventRounded"
+                      : "pageEventEvidence",
+                  )
+                : observedNoteKey
+                  ? copy(observedNoteKey)
+                  : supported
+                    ? copy("scopedVisitsCardNote")
+                    : undefined,
             }}
             size={size}
             emptyNotice={
-              observedNoteKey && observedNoteKey !== "observedEvidence"
-                ? copy(observedNoteKey)
-                : undefined
+              conversionState === "empty-subject"
+                ? copy("observedEmptyScope")
+                : observedNoteKey && observedNoteKey !== "observedEvidence"
+                  ? copy(observedNoteKey)
+                  : undefined
             }
             title={card.title || copy("scopedVisitMetricViews")}
             locale={locale}
@@ -891,6 +1114,17 @@ function ScopedProjectEditor({
               {terminalPreview === "dashboard_not_found"
                 ? dashboard.notFound
                 : dashboard.toasts.conflict}
+            </p>
+          ) : timeGrid && response?.status !== "ok" && response ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {copy(
+                timeGrid.op.kind === "compareStoredPeriods"
+                  ? "timeGridPeriodEvidence"
+                  : "timeGridEvidence",
+              )}{" "}
+              {response.queries[0]?.status === "error"
+                ? response.queries[0].code
+                : response.transformIssues[0]?.issue.message}
             </p>
           ) : !supported && card.transforms.length ? (
             <p className="text-sm text-muted-foreground">

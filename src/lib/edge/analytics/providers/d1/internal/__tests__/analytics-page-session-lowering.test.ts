@@ -31,6 +31,7 @@ import type { EventExploreExecution } from "@/lib/edge/analytics/application/eve
 import { requireObservedFactReadScope } from "@/lib/edge/analytics/application/query-validation";
 import {
   preparePrivateCanvasObservedHistogram,
+  preparePrivateCanvasPageEventConversion,
   prepareScopedApiObservedHistogram,
 } from "@/lib/edge/analytics/composition/edge-runtime";
 import { teamQueryContext } from "@/lib/edge/analytics/contract";
@@ -6196,6 +6197,112 @@ describe("bounded observed Site-local entity facts in the real D1 IR", () => {
       },
     };
   }
+
+  it("bounds Page/Event conversion across site shards and never substitutes a partial or revoked population", async () => {
+    const db = createMigratedDatabase();
+    try {
+      const f = fixture(db, 94);
+      // This is a legitimate new site with no persisted facts/identity yet.
+      db.prepare("DELETE FROM site_identities WHERE site_id='s91'").run();
+      const sites = f.ids;
+      const { subject, context } = observedHistogramScope(sites);
+      const make = (
+        request: { capturedAtMs: number; signal?: AbortSignal },
+        sel = subject,
+        auth = context,
+      ) =>
+        preparePrivateCanvasPageEventConversion(
+          f.env,
+          sel,
+          auth,
+          time,
+          request,
+          "signup",
+        );
+      const seed = db.prepare(
+        "INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,visitor_id,node_count,payload_bytes) SELECT s.site_pk,?1,n.id,?2,?3,'browser',?4,?5,1,2 FROM site_identities s JOIN event_names n ON n.site_pk=s.site_pk AND n.name='signup' WHERE s.site_id=?6",
+      );
+      db.exec(
+        "INSERT INTO event_names(site_pk,name) SELECT site_pk,'signup' FROM site_identities WHERE site_id IN ('s1','s2','foreign-site')",
+      );
+      f.insert.run(1, "s1", "v-a", "s", from, to);
+      f.insert.run(2, "s2", "v-b", "s", from, to);
+      f.insert.run(3, "s3", "v-c", "s", from, to);
+      f.insert.run(9999, "foreign-site", "v-foreign", "s", from, to);
+      for (const [id, at, link, visitor, site] of [
+        ["same", from, "v-a", null, "s1"],
+        ["again", from + 1, null, "same-visitor", "s1"],
+        ["same", from, null, "same-visitor", "s2"],
+        ["standalone", from, null, null, "s2"],
+        ["wrong-site", from, "v-c", null, "s2"],
+        ["named-only", from, null, "unseen-here", "s2"],
+        ["at-end", to, null, "same-visitor", "s1"],
+        ["forbidden", from, "v-foreign", null, "foreign-site"],
+      ] as const)
+        seed.run({ 1: id, 2: at, 3: to + 5, 4: link, 5: visitor, 6: site });
+      const exec = { capturedAtMs: to };
+      const facts = () =>
+        f.trace.preparedSql.filter((s) => s.includes("converted AS ("));
+      const planned = make(exec);
+      expect(planned.plannedFactStatements).toBe(2);
+      expect(facts()).toHaveLength(0);
+      await expect(planned.execute()).resolves.toEqual({
+        status: "observed",
+        eventCount: 6,
+        observedPageVisitors: 3,
+        convertedPageVisitors: 2,
+        conversionRate: 2 / 3,
+        countsPrecision: "exact",
+        ratePrecision: "binary64",
+      });
+      expect(facts()).toHaveLength(2);
+      for (const [index, s] of f.trace.preparedSql.entries())
+        if (s.includes("converted AS (")) {
+          expect(f.trace.bindings[index]!.length).toBeLessThanOrEqual(
+            D1_MAX_BOUND_PARAMETERS,
+          );
+          expect(Buffer.byteLength(s)).toBeLessThanOrEqual(
+            D1_MAX_SQL_UTF8_BYTES,
+          );
+          // Rule out scanning all tenants' events merely to find a few matching IDs.
+          const plan = db
+            .prepare("EXPLAIN QUERY PLAN " + s)
+            .all(
+              ...f.trace.bindings[index]!.map(
+                (x) => x as string | number | null,
+              ),
+            )
+            .map((r) => String(r.detail))
+            .join("\n");
+          expect(plan).toContain("idx_visits_site_pk_started_at");
+          expect(plan).toContain("idx_events_site_name_time");
+          expect(plan).not.toMatch(/SCAN e(?:\s|$)/m);
+        }
+      // Each shard consumes one of the same 24 physical admissions, including this plan.
+      for (let i = 0; i < 11; i++)
+        expect(make(exec).plannedFactStatements).toBe(2);
+      await expect(
+        Promise.resolve().then(() => make(exec)),
+      ).rejects.toMatchObject({ domainError: { kind: "query-cost-exceeded" } });
+      expect(facts()).toHaveLength(2);
+      const cancel = new AbortController();
+      const interrupted = make({ capturedAtMs: to, signal: cancel.signal });
+      cancel.abort();
+      await expect(interrupted.execute()).rejects.toMatchObject({
+        domainError: { kind: "request-cancelled" },
+      });
+      expect(facts()).toHaveLength(2);
+      // A directory snapshot looked valid at preflight; a site moves to another
+      // tenant before the read and cannot become an empty successful population.
+      const stale = make({ capturedAtMs: to });
+      db.prepare("UPDATE sites SET team_id='foreign' WHERE id='s1'").run();
+      await expect(stale.execute()).rejects.toMatchObject({
+        domainError: { kind: "not-found" },
+      });
+    } finally {
+      db.close();
+    }
+  });
 
   it("qualifies registered path on each bounded Page, not entire Session/Visitor, with 1/2/50/99 exact scopes", async () => {
     const db = createMigratedDatabase();

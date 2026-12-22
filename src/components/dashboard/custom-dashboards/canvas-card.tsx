@@ -10,9 +10,11 @@ import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import {
   type DashboardConfigV2,
   PRIVATE_HOURLY_VISIT_MAX_POINTS,
+  privateCanvasHourlyEvent,
   privateCanvasHourlyVisit,
   privateCanvasIndependentVisitMetric,
   privateCanvasObservedHistogram,
+  privateCanvasPageEventConversion,
   type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
@@ -25,6 +27,7 @@ import { formatI18nTemplate } from "@/lib/i18n/template";
 import { canvasDefaultTitle, canvasSeriesLabels } from "./canvas-card-heading";
 import {
   observedCanvasNote,
+  pageEventCanvasState,
   presentPrivateSiteRanking,
   relabelCanvasDatasets,
 } from "./canvas-column-labels";
@@ -179,10 +182,11 @@ export function CanvasCard({
       ? undefined
       : read.data;
   const title = canvasDefaultTitle(card, messages, data?.datasets);
-  const hourlyVisit = useMemo(
+  // Visit and typed Event hours share one window limit and one hour axis.
+  const hourly = useMemo(
     () =>
       host.privateScoped && card.queries[0]?.source.type !== "site"
-        ? privateCanvasHourlyVisit(card)
+        ? (privateCanvasHourlyVisit(card) ?? privateCanvasHourlyEvent(card))
         : null,
     [card, host.privateScoped],
   );
@@ -192,15 +196,14 @@ export function CanvasCard({
   );
   const datasets = useMemo(() => {
     const labeled = relabelCanvasDatasets(card, data?.datasets ?? [], locale);
-    if (hourlyVisit)
+    if (hourly)
       return labeled.map((dataset) =>
-        dataset.id !== hourlyVisit.queryId
+        dataset.id !== hourly.queryId
           ? dataset
           : {
               ...dataset,
               columns: dataset.columns.map((column) =>
-                column.id === hourlyVisit.timeFieldId &&
-                column.type === "instant"
+                column.id === hourly.timeFieldId && column.type === "instant"
                   ? { ...column, semanticType: PRIVATE_HOURLY_VISIT_INSTANT }
                   : column,
               ),
@@ -218,7 +221,7 @@ export function CanvasCard({
     card,
     data?.datasets,
     host.privateScoped,
-    hourlyVisit,
+    hourly,
     locale,
     messages.common.unknown,
     scopedSiteName,
@@ -230,7 +233,7 @@ export function CanvasCard({
   const noQuery = card.queries.length === 0;
   const issue = data?.queries.find((query) => query.status === "error");
   const hourlyUnavailable =
-    hourlyVisit &&
+    hourly &&
     data &&
     (data.status === "partial" ||
       data.datasets.some(
@@ -239,7 +242,7 @@ export function CanvasCard({
           metadata.truncated ||
           metadata.cursor,
       ));
-  const hourlyNote = !hourlyVisit
+  const hourlyNote = !hourly
     ? undefined
     : issue?.code === "private_hourly_unfiltered_only"
       ? canvasCopy(locale, "hourlyVisitUnfiltered")
@@ -265,16 +268,32 @@ export function CanvasCard({
       observed.definition.source,
       data?.status === "ok" ? observedData : undefined,
     );
-  const scopedVisitNote = observedNoteKey
-    ? canvasCopy(locale, observedNoteKey)
-    : independentVisitMetric
-      ? canvasCopy(
-          locale,
-          independentVisitMetric === "visitors"
-            ? "scopedVisitorsCardNote"
-            : "scopedVisitsCardNote",
+  const conversion = host.privateScoped
+    ? privateCanvasPageEventConversion(card)
+    : null;
+  const conversionState =
+    conversion && data?.status === "ok"
+      ? pageEventCanvasState(
+          data.datasets.find((item) => item.id === conversion.id),
         )
-      : undefined;
+      : null;
+  const scopedVisitNote = conversion
+    ? canvasCopy(
+        locale,
+        conversionState === "observed-rounded"
+          ? "pageEventRounded"
+          : "pageEventEvidence",
+      )
+    : observedNoteKey
+      ? canvasCopy(locale, observedNoteKey)
+      : independentVisitMetric
+        ? canvasCopy(
+            locale,
+            independentVisitMetric === "visitors"
+              ? "scopedVisitorsCardNote"
+              : "scopedVisitsCardNote",
+          )
+        : undefined;
   const transformIssue = data?.transformIssues[0];
   const referenceBudgetExceeded = data?.queries.some(
     (query) =>
@@ -342,9 +361,11 @@ export function CanvasCard({
                     : "ready"
           }
           emptyNotice={
-            observedNoteKey && observedNoteKey !== "observedEvidence"
-              ? scopedVisitNote
-              : undefined
+            conversionState === "empty-subject"
+              ? canvasCopy(locale, "observedEmptyScope")
+              : observedNoteKey && observedNoteKey !== "observedEvidence"
+                ? scopedVisitNote
+                : undefined
           }
           note={
             [

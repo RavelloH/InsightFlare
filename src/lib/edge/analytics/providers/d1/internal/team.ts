@@ -1,3 +1,4 @@
+import { observedPageRatePrecision } from "@/lib/analytics/calculation";
 import {
   RawObservedHistogramPartitions,
   RawObservedSessionPageMomentPartitions,
@@ -25,6 +26,11 @@ import {
   type FilterDocument,
   scopedFilterMetadata,
 } from "@/lib/edge/analytics/contract";
+import {
+  type EventTargetInput,
+  eventTargetIsSystem,
+  eventTargetName,
+} from "@/lib/edge/analytics/contract/event-identity";
 import type { ObservedFactReadScope } from "@/lib/edge/analytics/contract/types";
 import type { SemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic/subject";
 import {
@@ -75,6 +81,7 @@ import {
   timeBucketTimestamp,
   visitSourceBindingsForSites,
 } from "./core";
+import { EVENT_VISITOR_ID_SQL } from "./core-sources";
 import {
   type AnalyticsDataSource,
   createD1ReadDiagnostics,
@@ -1229,6 +1236,214 @@ export function preparePrivateCanvasObservedHistogram<
   execution: EventExploreExecution,
 ) {
   return prepareObservedHistogram(grain, env, scope, time, execution);
+}
+
+const unknownScopedEventTarget = () =>
+  new AnalyticsProviderDomainError({
+    kind: "invalid-input",
+    issues: [{ path: "query.eventKey", code: "unknown_event_target" }],
+  });
+// Discovery is restricted to the resolved tenant/site snapshot. A known
+// registered name can have no occurrences during this report. No raw facts,
+// counts from another tenant, or implicit global custom-name search here.
+export async function assertAuthorizedEventTargetKnown(
+  env: Env,
+  teamId: string | undefined,
+  siteIds: readonly string[],
+  target: EventTargetInput,
+  guard: () => void,
+): Promise<void> {
+  guard();
+  if (!siteIds.length || eventTargetIsSystem(target)) return;
+  if (!teamId)
+    throw new AnalyticsProviderDomainError({
+      kind: "capability-denied",
+      capability: "explore",
+    });
+  const chunks = siteIdChunks(siteIds, 6);
+  createTeamExploreFactStatementBudget().reserve(chunks.length);
+  let known = false;
+  for (const sites of chunks) {
+    guard();
+    const [row] = await queryD1All<{ sites: number; registered: number }>(
+      env,
+      `SELECT count(*) AS sites, count(n.id) AS registered FROM sites s
+         LEFT JOIN site_identities i ON i.site_id=s.id
+         LEFT JOIN event_names n ON n.owner_scope=i.site_pk AND n.name=? AND n.id>0
+         WHERE s.team_id=? AND s.id IN (${sites.map(() => "?").join(",")})`,
+      [eventTargetName(target), teamId, ...sites],
+    );
+    guard();
+    if (
+      !row ||
+      !Number.isSafeInteger(row.sites) ||
+      !Number.isSafeInteger(row.registered) ||
+      row.registered < 0 ||
+      row.registered > row.sites
+    )
+      throw new AnalyticsProviderDomainError({
+        kind: "data-unavailable",
+        retryable: false,
+      });
+    if (row.sites !== sites.length)
+      throw new AnalyticsProviderDomainError({
+        kind: "not-found",
+        resource: "site",
+      });
+    known ||= row.registered > 0;
+  }
+  if (!known) throw unknownScopedEventTarget();
+}
+
+/** One bounded query per disjoint authorized site shard. Distinct visitors never
+ * leave D1; sum only whole-window counts of disjoint site-local populations.
+ * An event selector is not a filter on the Page visitor denominator. */
+export function prepareObservedPageEventConversion(
+  env: Env,
+  scope: ObservedFactReadScope<
+    "api-page-event-cohort" | "private-page-event-cohort"
+  >,
+  time: SemanticTemporalDomains,
+  execution: EventExploreExecution,
+  target: EventTargetInput,
+) {
+  const guard = () => guardEventExploreExecution(execution);
+  guard();
+  validateObservedReportWindow("visitor", scope.maxRangeMs, time);
+  const { subject } = scope;
+  // Sites, tenant, one name, two time bounds and one candidate cap for each source.
+  const chunks = siteIdChunks(subject.siteIds, 6);
+  createTeamExploreFactStatementBudget().reserve(chunks.length);
+  const report = time.candidate;
+  const validateTarget = () =>
+    assertAuthorizedEventTargetKnown(
+      env,
+      subject.teamId,
+      subject.siteIds,
+      target,
+      guard,
+    );
+  return {
+    validateTarget,
+    plannedFactStatements: chunks.length,
+    async execute() {
+      guard();
+      if (!chunks.length)
+        return {
+          status: "empty-subject" as const,
+          eventCount: 0 as const,
+          observedPageVisitors: 0 as const,
+          convertedPageVisitors: 0 as const,
+          conversionRate: null,
+          countsPrecision: "exact" as const,
+          ratePrecision: "not-applicable" as const,
+        };
+      await validateTarget();
+      let known = eventTargetIsSystem(target);
+      let remaining = OBSERVED_PAGE_ENTITY_MAX_CANDIDATES;
+      let eventCount = 0,
+        observedPageVisitors = 0,
+        convertedPageVisitors = 0;
+      for (const sites of chunks) {
+        guard();
+        const params = sites.map(() => "?").join(",");
+        // The left join preserves authorized new sites without any site_identity.
+        // Cap both fact streams before cohort membership or identity joins. No
+        // unbounded row, raw ID, per-site request, or per-visitor lookup reaches JS.
+        const sql = `WITH allowed AS MATERIALIZED (
+  SELECT s.id, i.site_pk FROM sites s LEFT JOIN site_identities i ON i.site_id=s.id
+  WHERE s.team_id=? AND s.id IN (${params})
+), pages AS MATERIALIZED (
+  SELECT v.site_pk, v.visitor_id FROM allowed a CROSS JOIN visits v ON v.site_pk=a.site_pk
+  WHERE v.started_at>=? AND v.started_at<? LIMIT ?
+), event_keys AS MATERIALIZED (
+  SELECT a.site_pk, n.id AS event_name_id FROM allowed a CROSS JOIN event_names n
+  ON n.owner_scope=${eventTargetIsSystem(target) ? "0" : "a.site_pk"} AND n.name=?
+  AND n.id${eventTargetIsSystem(target) ? "<" : ">"}0
+), matched AS MATERIALIZED (
+  SELECT e.site_pk, e.visit_id, e.visitor_id FROM event_keys k CROSS JOIN events e
+  ON e.site_pk=k.site_pk AND e.event_name_id=k.event_name_id
+  WHERE e.occurred_at>=? AND e.occurred_at<? LIMIT ?
+), cohort AS (
+  SELECT DISTINCT site_pk,visitor_id FROM pages WHERE trim(coalesce(visitor_id,''))<>''
+), triggered AS (
+  SELECT ce.site_pk, ${EVENT_VISITOR_ID_SQL} AS visitor_id
+  FROM matched ce LEFT JOIN visits v ON v.site_pk=ce.site_pk AND v.visit_id=ce.visit_id
+), converted AS (
+  SELECT site_pk,visitor_id FROM cohort INTERSECT SELECT site_pk,visitor_id FROM triggered
+)
+SELECT (SELECT count(*) FROM allowed) AS sites, (SELECT count(*) FROM event_keys) AS registered,
+  (SELECT count(*) FROM pages) AS pages,
+  (SELECT count(*) FROM matched) AS events,
+  (SELECT count(*) FROM cohort) AS observed,
+  (SELECT count(*) FROM converted) AS converted`;
+        const [row] = await queryD1All<{
+          sites: number;
+          registered: number;
+          pages: number;
+          events: number;
+          observed: number;
+          converted: number;
+        }>(env, sql, [
+          subject.teamId,
+          ...sites,
+          report.startMs,
+          report.endExclusiveMs,
+          remaining + 1,
+          eventTargetName(target),
+          report.startMs,
+          report.endExclusiveMs,
+          remaining + 1,
+        ]);
+        guard();
+        if (
+          !row ||
+          ![
+            row.sites,
+            row.registered,
+            row.pages,
+            row.events,
+            row.observed,
+            row.converted,
+          ].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+          row.registered > row.sites ||
+          row.observed > row.pages ||
+          row.converted > row.observed ||
+          row.converted > row.events
+        )
+          throw new AnalyticsProviderDomainError({
+            kind: "data-unavailable",
+            retryable: false,
+          });
+        if (row.sites !== sites.length)
+          throw new AnalyticsProviderDomainError({
+            kind: "not-found",
+            resource: "site",
+          });
+        known ||= row.registered > 0;
+        remaining -= row.pages + row.events;
+        if (remaining < 0) teamExploreFactBudgetExceeded();
+        eventCount += row.events;
+        observedPageVisitors += row.observed;
+        convertedPageVisitors += row.converted;
+      }
+      if (!known) throw unknownScopedEventTarget();
+      return {
+        status: "observed" as const,
+        countsPrecision: "exact" as const,
+        ratePrecision: observedPageRatePrecision(
+          convertedPageVisitors,
+          observedPageVisitors,
+        ),
+        eventCount,
+        observedPageVisitors,
+        convertedPageVisitors,
+        conversionRate: observedPageVisitors
+          ? convertedPageVisitors / observedPageVisitors
+          : null,
+      };
+    },
+  };
 }
 
 /** Staged internal capacity only. The caller must carry the same verified

@@ -10,6 +10,7 @@ import type { TypedQueryProviderResult } from "@/lib/edge/analytics/application/
 import {
   analyticsFilterRegistry,
   attachScopedFilterMetadata,
+  createCalendarUtcOffsetReader,
   EMPTY_FILTER_DOCUMENT,
   filterFingerprint,
   prepareScopedQuery,
@@ -35,6 +36,7 @@ import {
 import {
   canRankScopedSites,
   EVENT_SITE_RANKING_COLUMN,
+  isTargetedEventHourly,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import { exploreStatisticFields } from "@/lib/edge/analytics/contract/operations/explore-statistics";
 import {
@@ -55,6 +57,7 @@ import {
 import {
   buildEventFilteredSourceCte,
   buildTimeBuckets,
+  completeScopedHourlyGrid,
   queryD1All,
   timeBucketCase,
 } from "./core";
@@ -67,6 +70,7 @@ import {
 import { compileJsonPointerValue } from "./filter-json-pointer-value";
 import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
 import {
+  assertAuthorizedEventTargetKnown,
   createTeamExploreFactStatementBudget,
   privateCanvasFactBudget,
   type PrivateCanvasFactExecution,
@@ -279,6 +283,7 @@ async function readEventRowsFromSource(
   guard: () => void,
   enforceSqlBudget = false,
   projection?: InternalEventProjection,
+  hourBuckets?: ReturnType<typeof completeScopedHourlyGrid>,
 ): Promise<{ rows: EventExploreRow[]; candidateCount: number }> {
   const window = queryWindow(input.time);
   const dimensions =
@@ -286,7 +291,7 @@ async function readEventRowsFromSource(
       ? [{ id: EVENT_SITE_RANKING_COLUMN.id, field: null }]
       : (input.dimensions ?? []);
   const buckets = input.interval
-    ? buildTimeBuckets(window, input.interval)
+    ? (hourBuckets ?? buildTimeBuckets(window, input.interval))
     : undefined;
   if (buckets && buckets.length > MAX_BUCKETS) tooExpensive();
   const bucket = buckets
@@ -629,6 +634,11 @@ export async function queryAuthorizedEventExploreFromD1(
     },
   };
   validateEventExploreInput(checked);
+  const hourly =
+    scopedRequest && !privateProjection && isTargetedEventHourly(checked);
+  const hourBuckets = hourly
+    ? completeScopedHourlyGrid(checked.time)
+    : undefined;
   if (
     scopedRequest &&
     ((privateProjection === "site-ranking" &&
@@ -638,9 +648,13 @@ export async function queryAuthorizedEventExploreFromD1(
       checked.time.capturedAtMs !== scopedRequest.capturedAtMs ||
       !checked.eventTargets?.length ||
       checked.measures.length !== 1 ||
-      checked.dimensions?.length ||
-      checked.interval ||
-      (checked.sort && privateProjection !== "site-ranking") ||
+      (!hourly &&
+        (checked.dimensions?.length ||
+          checked.interval ||
+          (checked.sort && privateProjection !== "site-ranking"))) ||
+      (hourly &&
+        (!siteIds.length ||
+          (checked.page?.limit ?? 50) < hourBuckets!.length)) ||
       checked.statisticRollup ||
       checked.comparison ||
       checked.page?.cursor ||
@@ -695,6 +709,14 @@ export async function queryAuthorizedEventExploreFromD1(
       invalid("filters", "unsupported_private_event_site_ranking");
   }
 
+  if (hourly)
+    await assertAuthorizedEventTargetKnown(
+      env,
+      subject.teamId,
+      siteIds,
+      checked.eventTargets![0]!,
+      guard,
+    );
   return presentEventExplore(
     env,
     [
@@ -724,6 +746,7 @@ export async function queryAuthorizedEventExploreFromD1(
             side === reference ? referencePlan : currentPlan,
             guard,
             privateProjection,
+            hourBuckets,
           ),
           source: "raw",
         });
@@ -741,7 +764,7 @@ function prepareScopedApiEventRead(
   snapshot: SemanticSubjectDomain,
   input: EventExploreQuery & { readonly source: "event" },
   execution: EventExploreExecution,
-  projection?: InternalEventProjection,
+  projection?: InternalEventProjection | "event-hour",
 ) {
   const guard = () => guardEventExploreExecution(execution);
   guard();
@@ -753,7 +776,10 @@ function prepareScopedApiEventRead(
       kind: "capability-denied",
       capability: "explore",
     });
-  if (projection && !canRankScopedSites(snapshot.siteIds.length))
+  if (
+    projection === "site-ranking" &&
+    !canRankScopedSites(snapshot.siteIds.length)
+  )
     tooExpensive();
   const [measure] = input.measures;
   if (
@@ -763,11 +789,11 @@ function prepareScopedApiEventRead(
     input.measures.length !== 1 ||
     measure?.operation !== "count" ||
     measure.entity !== "event" ||
-    input.dimensions?.length ||
+    (projection === "event-hour"
+      ? !isTargetedEventHourly(input)
+      : Boolean(input.dimensions?.length || input.interval || input.sort)) ||
     input.statistics?.length ||
     input.statisticRollup ||
-    input.interval ||
-    input.sort ||
     input.page ||
     input.comparison ||
     input.factBrush ||
@@ -779,13 +805,17 @@ function prepareScopedApiEventRead(
     input.scopePreference !== "event"
   )
     invalid("query", "unsupported_scoped_event_read");
+  const hourBuckets =
+    projection === "event-hour"
+      ? completeScopedHourlyGrid(input.time)
+      : undefined;
   const checked = prepareScopedQuery("explore", input);
   validateEventExploreInput(checked);
   guardEventExplorePresentationCost(
     checked,
     undefined,
-    Number(projection === "site-ranking"),
-    50,
+    Number(Boolean(projection)),
+    hourBuckets?.length ?? 50,
     false,
   );
   const plan = planAuthorizedEventCounts(
@@ -797,6 +827,7 @@ function prepareScopedApiEventRead(
   return {
     plannedFactStatements: (plan?.shards.length ?? 0) * 2,
     measureId: measure.id,
+    hourBuckets,
     read: async () => {
       guard();
       if (!plan) return null;
@@ -805,7 +836,8 @@ function prepareScopedApiEventRead(
         checked,
         plan,
         guard,
-        projection,
+        projection === "site-ranking" ? projection : undefined,
+        hourBuckets,
       );
       guard();
       return rows;
@@ -844,6 +876,65 @@ export function prepareScopedApiEventCount(
           retryable: false,
         });
       return value;
+    },
+  };
+}
+
+export function prepareScopedApiEventHourly(
+  env: Env,
+  snapshot: SemanticSubjectDomain,
+  input: EventExploreQuery & { readonly source: "event" },
+  execution: EventExploreExecution,
+) {
+  const { plannedFactStatements, hourBuckets, read } =
+    prepareScopedApiEventRead(env, snapshot, input, execution, "event-hour");
+  const validateTarget = () =>
+    assertAuthorizedEventTargetKnown(
+      env,
+      snapshot.teamId,
+      snapshot.siteIds,
+      input.eventTargets![0]!,
+      () => guardEventExploreExecution(execution),
+    );
+  const byStart = new Map(hourBuckets!.map((b) => [b.startMs, b]));
+  const offset = createCalendarUtcOffsetReader(input.time.reportingTimeZone);
+  return {
+    plannedFactStatements,
+    possibleBuckets: byStart.size,
+    validateTarget,
+    execute: async () => {
+      await validateTarget();
+      const raw = await read();
+      if (!raw) return null;
+      const seen = new Set<number>();
+      return raw
+        .map((row) => {
+          const hour = row.dimensions.hour;
+          const bucket =
+            hour?.kind === "value" && typeof hour.value === "number"
+              ? byStart.get(hour.value)
+              : undefined;
+          const events = row.measures.events;
+          if (
+            !bucket ||
+            seen.has(bucket.startMs) ||
+            typeof events !== "number" ||
+            !Number.isSafeInteger(events) ||
+            events < 1
+          )
+            throw new AnalyticsProviderDomainError({
+              kind: "data-unavailable",
+              retryable: false,
+            });
+          seen.add(bucket.startMs);
+          return {
+            bucketStart: new Date(bucket.startMs).toISOString(),
+            bucketEndExclusive: new Date(bucket.endExclusiveMs).toISOString(),
+            utcOffsetSeconds: offset(bucket.startMs),
+            events,
+          };
+        })
+        .sort((a, b) => a.bucketStart.localeCompare(b.bucketStart));
     },
   };
 }
@@ -923,6 +1014,7 @@ async function readAuthorizedEventCounts(
   plan: ReturnType<typeof planAuthorizedEventCounts>,
   guard: () => void,
   projection?: InternalEventProjection,
+  hourBuckets?: ReturnType<typeof completeScopedHourlyGrid>,
 ): Promise<EventExploreRow[]> {
   if (!plan) return [];
   const { range, needsPayload, shards } = plan;
@@ -985,6 +1077,7 @@ filtered_events AS (SELECT * FROM ${dataset.eventRelation})`,
       guard,
       true,
       projection,
+      hourBuckets,
     );
     guard();
     candidates += part.candidateCount;

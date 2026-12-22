@@ -1,6 +1,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
+import { TooltipProvider } from "@insightflare/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
 
@@ -11,6 +12,7 @@ import type { SourceCatalog } from "@/components/dashboard/custom-dashboards/sou
 import { type DatasetTable, datasetValue } from "@/lib/analytics/dataset";
 import type { CanvasCardSelection } from "@/lib/custom-dashboards/contract/canvas-http";
 import {
+  buildPrivateCanvasEventRankingCard,
   dashboardConfigV2Schema,
   privateCanvasPreviewCardSchema,
 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -207,6 +209,74 @@ it("renders a genuine scoped card through the real Canvas display and clears sta
     );
     await vi.waitFor(() =>
       expect(node.querySelector("[data-canvas-scalar-display]")).toBeNull(),
+    );
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+    node.remove();
+  }
+});
+
+it("tells an hourly Event card's reader which range to choose instead of only reporting denied access", async () => {
+  const node = document.createElement("div");
+  document.body.appendChild(node);
+  const root = createRoot(node);
+  const client = new QueryClient();
+  const hourlyCard = buildPrivateCanvasEventRankingCard(
+    "card",
+    "Hourly signups",
+    { type: "sites", siteIds: ["one", "two"] },
+    "custom:signup",
+    "event.count_by_hour",
+  )!;
+  const base = projectHost("private-scope-team-a", 1);
+  base.read.mockResolvedValue({
+    cardId: "card",
+    status: "unavailable",
+    queries: [
+      {
+        queryId: "event-hours",
+        status: "error",
+        code: "private_hourly_window_not_supported",
+      },
+    ],
+    datasets: [],
+    referenceDatasets: [],
+    transformIssues: [],
+    queriesExecuted: 0,
+    queryLimit: 8,
+  });
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <LayerManagerProvider>
+            <TooltipProvider>
+              <CanvasCard
+                card={hourlyCard}
+                host={{ ...base, privateScoped: true }}
+                size="fat"
+                locale="en"
+                messages={messages}
+                selection={selection}
+              />
+            </TooltipProvider>
+          </LayerManagerProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    await vi.waitFor(
+      async () => {
+        await act(async () => {
+          await vi.dynamicImportSettled();
+        });
+        expect(
+          node.querySelector(
+            'button[aria-label="Choose a range of at most 100 complete hourly buckets."]',
+          ),
+        ).not.toBeNull();
+      },
+      { timeout: 4000 },
     );
   } finally {
     await act(async () => root.unmount());

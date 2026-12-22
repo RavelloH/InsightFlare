@@ -1,23 +1,34 @@
 import { z } from "zod";
 
 import { OBSERVED_FIXED_BAND_RECIPES } from "@/lib/analytics/calculation";
-import { executeCanvasTransforms } from "@/lib/analytics/canvas-transforms";
+import {
+  executeCanvasTransforms,
+  executeInternalScopedMetricDag,
+} from "@/lib/analytics/canvas-transforms";
 import {
   type ColumnRef,
   type DatasetTable,
+  datasetValue,
   observedFixedBandColumns,
   observedFixedBandRows,
+  pageEventConversionColumns,
 } from "@/lib/analytics/dataset";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
-import { SCOPED_EXPLORE_CAPABILITIES } from "@/lib/api-v1/contract/dto/explore";
+import {
+  SCOPED_EXPLORE_CAPABILITIES,
+  scopedExploreEventTarget,
+} from "@/lib/api-v1/contract/dto/explore";
 import {
   type DashboardCardV2,
   privateCanvasEventSiteRanking,
+  privateCanvasHourlyEvent,
   privateCanvasIndependentVisitMetric,
   privateCanvasObservedHistogram,
   type PrivateCanvasObservedQuery,
+  privateCanvasPageEventConversion,
   type PrivateCanvasPreviewCard,
   type PrivateCanvasQuery,
+  privateCanvasTimeGraph,
   type PrivateScopedDashboardConfig,
   privateScopedDashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config-v2";
@@ -50,7 +61,9 @@ import {
   createEdgeSiteAnalyticsRuntime,
   createEdgeTeamAnalyticsRuntime,
   preparePrivateCanvasObservedHistogram,
+  preparePrivateCanvasPageEventConversion,
   preparePrivateVisitAlignment,
+  readPrivateStoredVisitHours,
 } from "@/lib/edge/analytics/composition/edge-runtime";
 import { resolveTeamDashboardScope } from "@/lib/edge/analytics/composition/ssr-query-runtime";
 import {
@@ -68,6 +81,7 @@ import {
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
 import { previousComparableRange } from "@/lib/edge/analytics/contract/helpers";
 import type { VisitExploreQuery } from "@/lib/edge/analytics/contract/operations/explore";
+import { prepareScopedQuery } from "@/lib/edge/analytics/contract/scoped-filter";
 import {
   createSemanticSubjectDomain,
   semanticSubjectAuthorizationKey,
@@ -105,6 +119,7 @@ import {
   readInternalDemandedCanvasCard,
   readInternalFusedVisitMetricDemand,
   readInternalPairedCanvasDemand,
+  withoutScopedDifferenceTotals,
 } from "./card-data";
 
 const interval = z.enum(["minute", "hour", "day", "week", "month"]);
@@ -120,17 +135,14 @@ function unwrap<T>(result: AnalyticsResult<T>) {
 /** Only the private dashboard owner action calls this boundary. Re-resolve
  * the current session's grants, never fabricate an API principal or treat a
  * chooser list/previous preview as authority. */
-export async function readPrivateCanvasObservedPreview(
+async function resolvePrivateReportSource(
   request: Request,
   env: Env,
   session: EdgeSessionClaims,
   dashboardTeamId: string,
-  input: PrivateCanvasObservedPreviewRequest,
+  input: Pick<PrivateCanvasObservedPreviewRequest, "source" | "timeRange">,
   state?: ScopedViewsRequest,
-): Promise<{
-  readonly source: PrivateCanvasObservedPreviewRequest["source"];
-  readonly result: PrivateCanvasObservedPreviewResult;
-} | null> {
+) {
   const teamId = dashboardTeamId as TeamId;
   const scope = await resolveTeamDashboardScope({
     request,
@@ -208,6 +220,30 @@ export async function readPrivateCanvasObservedPreview(
     signal: request.signal,
     deadlineMs: Date.now() + EVENT_EXPLORE_DEADLINE_MS,
   };
+  return { teamId, subject, source, report, time, authority, execution };
+}
+
+export async function readPrivateCanvasObservedPreview(
+  request: Request,
+  env: Env,
+  session: EdgeSessionClaims,
+  dashboardTeamId: string,
+  input: PrivateCanvasObservedPreviewRequest,
+  state?: ScopedViewsRequest,
+): Promise<{
+  readonly source: PrivateCanvasObservedPreviewRequest["source"];
+  readonly result: PrivateCanvasObservedPreviewResult;
+} | null> {
+  const grant = await resolvePrivateReportSource(
+    request,
+    env,
+    session,
+    dashboardTeamId,
+    input,
+    state,
+  );
+  if (!grant) return null;
+  const { teamId, subject, source, report, time, authority, execution } = grant;
   const common = {
     mode: "execute" as const,
     subjectType: source.type,
@@ -328,14 +364,19 @@ export function readPrivateCanvasCardData(
   input: PrivateCanvasCardHostInput,
   batch?: ReturnType<typeof preparePrivateCanvasBatchRead>,
 ) {
-  const observed = privateCanvasObservedHistogram(input.card);
+  const timeGrid = privateCanvasTimeGraph(input.card);
+  if (timeGrid) return readSavedTimeGrid(request, env, input, timeGrid);
+  const observed =
+    privateCanvasObservedHistogram(input.card) ??
+    privateCanvasPageEventConversion(input.card);
   if (observed)
     return readSavedObservedHistogram(request, env, input, observed);
   const scoped =
     (input.shareScopedBudget ||
       batch ||
       (input.allowScopedExplore &&
-        privateCanvasEventSiteRanking(input.card))) &&
+        (privateCanvasEventSiteRanking(input.card) ||
+          privateCanvasHourlyEvent(input.card)))) &&
     scopedExploreFamily(input.card);
   const state = scoped ? getScopedViewsRequest(request, env, input) : null;
   if (scoped && !state) throw new Error("inconsistent_scoped_read_context");
@@ -367,11 +408,242 @@ export function readPrivateCanvasCardData(
   });
 }
 
+/** A stored time-grid intent is not a proof of input coverage. Mint evidence
+ * inside this authenticated request; expose only rows and descriptive metadata. */
+async function readSavedTimeGrid(
+  request: Request,
+  env: Env,
+  input: PrivateCanvasCardHostInput,
+  graph: NonNullable<ReturnType<typeof privateCanvasTimeGraph>>,
+): Promise<CanvasCardRead> {
+  const { query, op } = graph;
+  const fail = (code: string): CanvasCardRead => ({
+    cardId: input.card.id,
+    status: "unavailable",
+    queries: [{ queryId: query.id, status: "error", code }],
+    datasets: [],
+    referenceDatasets: [],
+    transformIssues: [],
+    queriesExecuted: 0,
+    queryLimit: DASHBOARD_CARD_QUERY_LIMIT,
+  });
+  if (
+    input.config.version !== 3 ||
+    !input.allowScopedExplore ||
+    !input.dashboardTeamId
+  )
+    return fail("capability-denied");
+  if (
+    input.factBrush ||
+    input.reference ||
+    privateCanvasObservedSelectionBlocked({}, input.config.defaults) ||
+    (input.storedDefaults &&
+      privateCanvasObservedSelectionBlocked({}, input.storedDefaults))
+  )
+    return fail("time_grid_selection_unsupported");
+  const state = getScopedViewsRequest(request, env, input);
+  if (!state) return fail("capability-denied");
+  const host = privateCanvasCardHost(request, env, input);
+  const selection =
+    query.source.type === "site"
+      ? { type: "sites" as const, siteIds: [query.source.siteId] }
+      : query.source;
+  const scope = await host.resolveScopedSubject(selection);
+  if (!scope?.subject.teamId) return fail("capability-denied");
+  if (!scope.subject.siteIds.length) return fail("empty_authorized_subject");
+  const window = canvasGlobalWindow(input.config, {
+    nowMs: state.execution.capturedAtMs,
+    privateDashboard: true,
+    timeRange: input.timeRange,
+    interval: input.interval,
+  });
+  if (op.kind === "compareStoredPeriods") {
+    if (input.config.version !== 3 || !op || query.source.type === "site")
+      return fail("period_comparison_source_unsupported");
+    // Canonical scalar input of the admitted graph, not a synthetic observation:
+    // the paired reader executes the two authorized provider windows itself.
+    const scalar: PrivateCanvasPreviewCard = {
+      ...input.card,
+      queries: [query],
+      transforms: [],
+      visualization: {
+        mode: "preset",
+        presetId: "metric",
+        presetVersion: 1,
+        bindings: { value: [{ datasetId: query.id, fieldId: "views" }] },
+        overrides: [],
+        options: {},
+      },
+    };
+    const read = await readInternalPairedCanvasDemand(
+      input.config,
+      scalar,
+      privateCanvasCardHost(
+        request,
+        env,
+        {
+          ...input,
+          card: scalar,
+          nowMs: state.execution.capturedAtMs,
+          scheduler: state.scheduler,
+          allowScopedExplore: true,
+          reference: { mode: "previous" },
+        },
+        { kind: "paired-visit", state },
+      ),
+      true,
+    );
+    if (!read.ok) return fail(read.code);
+    const estimate = read.periodComparison;
+    if (!estimate?.ok)
+      return fail(estimate?.code ?? "period_comparison_incomplete");
+    const [now, prior] = read.roots;
+    if (now.outcome.status !== "success" || prior.outcome.status !== "success")
+      return fail("period_comparison_incomplete");
+    const current = now.outcome.dataset,
+      reference = prior.outcome.dataset;
+    return {
+      cardId: input.card.id,
+      status: "ok",
+      queries: [{ queryId: query.id, status: "ok", current, reference }],
+      datasets: [current, { ...estimate.dataset, id: op.id }],
+      referenceDatasets: [reference],
+      transformIssues: [],
+      queriesExecuted: read.queriesExecuted,
+      queryLimit: DASHBOARD_CARD_QUERY_LIMIT,
+    };
+  }
+  const time = createQueryTime(
+    window.from,
+    window.to,
+    window.timeZone,
+    state.execution.capturedAtMs,
+  );
+  const key = [
+    "stored-visit-hours-v1",
+    query.source.type,
+    window.from,
+    window.to,
+    window.timeZone,
+    state.execution.capturedAtMs,
+  ];
+  try {
+    const proof = await state.scheduler.request(
+      scope.identity,
+      key,
+      (signal) =>
+        readPrivateStoredVisitHours(
+          env,
+          scope.subject,
+          {
+            context: teamQueryContext(
+              scope.subject.teamId!,
+              "private-dashboard",
+              scope.subject.siteIds,
+            ),
+            authorizationFingerprint: canonicalCanvasQueryKey(scope.identity),
+            time,
+          },
+          "stored-hours",
+          { ...state.execution, signal },
+          state.execution,
+        ),
+      request.signal,
+    );
+    guardEventExploreExecution(state.execution);
+    const raw = proof.table;
+    // Both operations reference the original immutable input; never chain a
+    // certificate through a projected or previously filled set of rows.
+    const node =
+      op.kind === "fillTimeGaps"
+        ? {
+            id: "time-result",
+            kind: "zeroFill" as const,
+            inputs: [raw.id],
+            params: { mode: "confirmed-stored-absence" as const },
+          }
+        : op.kind === "runningHourlyMean"
+          ? {
+              id: "time-result",
+              kind: "cumulativeMean" as const,
+              inputs: [raw.id],
+              params: {
+                order: "utc-ascending" as const,
+                partition: "authorized-subject" as const,
+                frame: "prefix" as const,
+                basis: "actual-hour-buckets" as const,
+                missing: "confirmed-stored-absence" as const,
+              },
+            }
+          : {
+              id: "time-result",
+              kind: "resample" as const,
+              inputs: [raw.id],
+              params: {
+                from: "hour" as const,
+                to: "local-day" as const,
+                mode: "sum-stored-views" as const,
+              },
+            };
+    const current = { ...raw, id: query.id };
+    const partial = (
+      issue: CanvasCardRead["transformIssues"][number]["issue"],
+    ): CanvasCardRead => ({
+      cardId: input.card.id,
+      status: "partial",
+      queries: [{ queryId: query.id, status: "ok", current }],
+      datasets: [current],
+      referenceDatasets: [],
+      queriesExecuted: 1,
+      queryLimit: DASHBOARD_CARD_QUERY_LIMIT,
+      transformIssues: [{ side: "current", issue }],
+    });
+    if (op.kind === "resampleTime" && !proof.localDaysFor(raw))
+      return partial({
+        code: "incomplete_data",
+        path: ["transforms", 0, "inputs"],
+        message:
+          "Resampling requires complete local days; the original hourly observations remain available.",
+      });
+    const result = executeInternalScopedMetricDag(
+      proof,
+      [node],
+      request.signal,
+    );
+    if (!result.ok) return partial(result.issue);
+    const output = result.datasets.get(node.id);
+    if (output?.kind !== "table") return fail("data-unavailable");
+    return {
+      cardId: input.card.id,
+      status: "ok",
+      queries: [{ queryId: query.id, status: "ok", current }],
+      datasets: [current, { ...output, id: op.id }],
+      referenceDatasets: [],
+      transformIssues: [],
+      queriesExecuted: 1,
+      queryLimit: DASHBOARD_CARD_QUERY_LIMIT,
+    };
+  } catch (error) {
+    if (request.signal.aborted) return fail("request-cancelled");
+    if (error instanceof AnalyticsProviderDomainError) {
+      const reason = error.domainError;
+      return fail(
+        reason.kind === "invalid-input"
+          ? (reason.issues[0]?.code ?? reason.kind)
+          : reason.kind,
+      );
+    }
+    throw error;
+  }
+}
+
 async function readSavedObservedHistogram(
   request: Request,
   env: Env,
   input: PrivateCanvasCardHostInput,
-  query: PrivateCanvasObservedQuery,
+  query:
+    | PrivateCanvasObservedQuery
+    | NonNullable<ReturnType<typeof privateCanvasPageEventConversion>>,
 ): Promise<CanvasCardRead> {
   const fail = (code: string): CanvasCardRead => ({
     cardId: input.card.id,
@@ -397,7 +669,11 @@ async function readSavedObservedHistogram(
     (input.storedDefaults &&
       privateCanvasObservedSelectionBlocked({}, input.storedDefaults))
   )
-    return fail("dashboard_observed_preview_incompatible");
+    return fail(
+      "eventKey" in query.definition
+        ? "dashboard_conversion_incompatible"
+        : "dashboard_observed_preview_incompatible",
+    );
   const state = getScopedViewsRequest(request, env, input);
   if (!state) return fail("capability-denied");
   const window = canvasGlobalWindow(input.config, {
@@ -406,51 +682,144 @@ async function readSavedObservedHistogram(
     interval: input.interval,
     timeRange: input.timeRange,
   });
+  const timeRange = {
+    kind: "absolute" as const,
+    from: new Date(window.from).toISOString(),
+    to: new Date(window.to).toISOString(),
+    timeZone: window.timeZone,
+  };
   try {
-    const result = await readPrivateCanvasObservedPreview(
-      request,
-      env,
-      input.session,
-      input.dashboardTeamId,
-      {
-        source: query.source,
-        capability: query.definition.capability,
-        timeRange: {
-          kind: "absolute",
-          from: new Date(window.from).toISOString(),
-          to: new Date(window.to).toISOString(),
-          timeZone: window.timeZone,
+    let current: DatasetTable;
+    if ("eventKey" in query.definition) {
+      const target = scopedExploreEventTarget(query.definition.eventKey);
+      if (!target) return fail("invalid_event_key");
+      const grant = await resolvePrivateReportSource(
+        request,
+        env,
+        input.session,
+        input.dashboardTeamId,
+        { source: query.source, timeRange },
+        state,
+      );
+      if (!grant) return fail("capability-denied");
+      const { subject, authority, time, teamId } = grant;
+      const key = semanticSubjectAuthorizationKey(subject, authority.policy, [
+        "page-event-conversion",
+        input.session.userId,
+        input.session.credentialVersion ?? null,
+        input.session.systemRole,
+        teamId,
+      ]);
+      const summary = await state.scheduler.request(
+        key,
+        [
+          "visitor.page_event_conversion",
+          query.definition.eventKey,
+          window.from,
+          window.to,
+          window.timeZone,
+        ],
+        (signal) =>
+          preparePrivateCanvasPageEventConversion(
+            env,
+            subject,
+            authority,
+            time,
+            state.execution,
+            target,
+            { ...state.execution, signal },
+          ).execute(),
+        request.signal,
+      );
+      const {
+        status,
+        eventCount,
+        observedPageVisitors,
+        convertedPageVisitors,
+        conversionRate,
+        countsPrecision,
+        ratePrecision,
+      } = summary;
+      current = {
+        id: query.id,
+        kind: "table",
+        columns: pageEventConversionColumns(),
+        rows:
+          status === "empty-subject"
+            ? []
+            : [
+                {
+                  key: [],
+                  values: {
+                    eventCount: datasetValue(eventCount),
+                    observedPageVisitors: datasetValue(observedPageVisitors),
+                    convertedPageVisitors: datasetValue(convertedPageVisitors),
+                    conversionRate: datasetValue(conversionRate),
+                  },
+                },
+              ],
+        metadata: {
+          factSource: "fixed",
+          precision: ratePrecision === "binary64" ? "approximate" : "exact",
+          completeness: "complete",
+          provenance: "raw",
+          grain: "report",
+          window: {
+            fromMs: window.from,
+            toMs: window.to,
+            timeZone: window.timeZone,
+          },
+          provider: {
+            basis: "page-event-site-local-intersection",
+            facts: ["visit", "event"],
+            status,
+            eventKey: query.definition.eventKey,
+            countsPrecision,
+            ratePrecision,
+          },
         },
-      },
-      state,
-    );
-    if (!result) return fail("capability-denied");
-    const grain = query.definition.source,
-      summary = result.result;
-    const field = OBSERVED_FIXED_BAND_RECIPES[grain].fieldId;
-    const current: DatasetTable = {
-      id: query.id,
-      kind: "table",
-      columns: observedFixedBandColumns(grain, field),
-      rows: observedFixedBandRows(grain, summary.buckets, field),
-      metadata: {
-        factSource: "visit",
-        precision: "exact",
-        completeness: "complete",
-        provenance: "raw",
-        grain: "fixed-" + grain + "-band",
-        window: {
-          fromMs: window.from,
-          toMs: window.to,
-          timeZone: window.timeZone,
+      };
+    } else {
+      const result = await readPrivateCanvasObservedPreview(
+        request,
+        env,
+        input.session,
+        input.dashboardTeamId,
+        {
+          source: query.source,
+          capability: query.definition.capability,
+          timeRange,
         },
-        provider: {
-          basis: "report-only",
-          status: summary.status,
-          ...(summary.status === "empty" ? { reason: summary.reason } : {}),
+        state,
+      );
+      if (!result) return fail("capability-denied");
+      const grain = query.definition.source,
+        summary = result.result;
+      const field = OBSERVED_FIXED_BAND_RECIPES[grain].fieldId;
+      current = {
+        id: query.id,
+        kind: "table",
+        columns: observedFixedBandColumns(grain, field),
+        rows: observedFixedBandRows(grain, summary.buckets, field),
+        metadata: {
+          factSource: "visit",
+          precision: "exact",
+          completeness: "complete",
+          provenance: "raw",
+          grain: "fixed-" + grain + "-band",
+          window: {
+            fromMs: window.from,
+            toMs: window.to,
+            timeZone: window.timeZone,
+          },
+          provider: {
+            basis: "report-only",
+            status: summary.status,
+            ...(summary.status === "empty" ? { reason: summary.reason } : {}),
+          },
         },
-      },
-    };
+      };
+    }
     return {
       cardId: input.card.id,
       status: "ok",
@@ -463,6 +832,12 @@ async function readSavedObservedHistogram(
     };
   } catch (error) {
     if (request.signal.aborted) return fail("request-cancelled");
+    if (
+      error instanceof AnalyticsProviderDomainError &&
+      error.domainError.kind === "invalid-input" &&
+      error.domainError.issues.some((i) => i.code === "unknown_event_target")
+    )
+      return fail("unknown_event_target");
     if (error instanceof AnalyticsProviderDomainError)
       return fail(error.domainError.kind);
     throw error;
@@ -816,6 +1191,9 @@ export async function readPrivateCanvasVisitAlignmentProof(
         filters: EMPTY_FILTER_DOCUMENT,
         time,
       };
+      // Use the ordinary Explore planner for both the physical input and the
+      // public provenance. An empty filter still resolves the auto scope.
+      const prepared = prepareScopedQuery("explore", scalar);
       const operation = scopedViewsOperation(time);
       return {
         id: query.id,
@@ -824,7 +1202,7 @@ export async function readPrivateCanvasVisitAlignmentProof(
         operation,
         subject: scoped.subject,
         identity: scoped.identity,
-        query: scalar,
+        query: prepared,
         selection: { ...definition, timeRange },
       };
     }
@@ -872,6 +1250,14 @@ export async function readPrivateCanvasVisitAlignmentProof(
           source: "raw",
           time,
           approximateVisitors: false,
+          ...(leaf.query.scopePlan
+            ? {
+                filterScope: {
+                  requested: leaf.query.scopePreference ?? "auto",
+                  resolved: leaf.query.scopePlan.scope,
+                },
+              }
+            : {}),
         },
       ).current;
     }
@@ -910,13 +1296,8 @@ export async function readPrivateCanvasVisitAlignmentProof(
       )
         return { ok: false, code: "data-unavailable" } as const;
       // A displayed difference is one signed scalar, not a population total.
-      published[published.indexOf(output)] = {
-        kind: output.kind,
-        id: output.id,
-        metadata: output.metadata,
-        columns: output.columns,
-        rows: output.rows,
-      };
+      published[published.indexOf(output)] =
+        withoutScopedDifferenceTotals(output);
     }
     return {
       ok: true,
@@ -1149,10 +1530,11 @@ function privateCanvasCardHost(
   const resolveScopedExplore = input.allowScopedExplore
     ? canvasScopedExploreResolver(async (source) => {
         const rank = Boolean(privateCanvasEventSiteRanking(input.card));
+        const hourly = Boolean(privateCanvasHourlyEvent(input.card));
         // Resolve all explicit sites against one authenticated membership snapshot;
         // do not issue N per-site ACL or fact queries, or silently shrink a selection.
         const scoped =
-          rank && source.type === "sites" && dashboardTenant
+          (rank || hourly) && source.type === "sites" && dashboardTenant
             ? await (async () => {
                 const team = await readTeam(dashboardTenant);
                 if (!team) return null;
@@ -1170,7 +1552,9 @@ function privateCanvasCardHost(
                   subject,
                   identity: semanticSubjectAuthorizationKey(subject, policy, [
                     ...team.identity,
-                    "explicit-ranked-sites",
+                    hourly
+                      ? "explicit-event-hour-sites"
+                      : "explicit-ranked-sites",
                   ]),
                 };
               })()

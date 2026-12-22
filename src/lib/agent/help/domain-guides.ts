@@ -354,6 +354,25 @@ export function domainHelp(
                 transformKinds: canvasTransformSchema.options.map(
                   (option) => option.shape.kind.value,
                 ),
+                privateStoredTime: {
+                  intents: [
+                    "fillTimeGaps",
+                    "resampleTime",
+                    "runningHourlyMean",
+                  ],
+                  compareStoredPeriods:
+                    "Private unfiltered authorized sites or team only: the saved table compares two actual scoped scalar reads using the existing equal-elapsed previous-window rule, not the last calendar day. Current and prior stored counts, change, relative change and baseline index; a zero baseline has no defined ratio/index.",
+                  runningHourlyMean:
+                    "Prefix sum of stored Views divided by the number of actual covered hour buckets, including confirmed absent buckets. Not an average of precomputed means. Non-binary fractions are rounded.",
+                  availability:
+                    "Private owner V3 dashboard only; not an API/MCP caller-supplied input or proof.",
+                  input:
+                    "One unfiltered, current, covered raw Visit Views series by visitedAt/hour.",
+                  boundary:
+                    "At most 100 completed local hours, no comparison. Local-day sums require complete reporting-calendar days; 23/25-hour days retain their real UTC boundaries.",
+                  absence:
+                    "Zero means absent in the covered retained store, not missing telemetry. Empty access, unknown coverage and incompatible filters never become zero.",
+                },
                 formula: {
                   functions: CANVAS_FORMULA_FUNCTIONS,
                   binaryOperators: Object.keys(CANVAS_FORMULA_BINARY_OPERATORS),

@@ -13,7 +13,9 @@ import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import {
   type DashboardConfigV2,
   privateCanvasObservedHistogram,
+  privateCanvasPageEventConversion,
   type PrivateCanvasPreviewCard,
+  privateCanvasTimeGraph,
   type PrivateCanvasVisitProject,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
@@ -159,7 +161,9 @@ export function privateScopedCanvasDraftHost(
             dashboardId,
             revision,
             card,
-            privateCanvasObservedHistogram(card)
+            privateCanvasObservedHistogram(card) ||
+              privateCanvasPageEventConversion(card) ||
+              privateCanvasTimeGraph(card)
               ? selection
               : {
                   timeRange: selection.timeRange,

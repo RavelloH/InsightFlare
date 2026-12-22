@@ -29,7 +29,11 @@ export interface SemanticSubjectDomain {
 /** Internal, request-local admission; only the application policy issues it. */
 declare const observedFactAdmission: unique symbol;
 export type ObservedFactReadPurpose =
-  "private-facts" | "private-histogram" | "api-histogram";
+  | "private-facts"
+  | "private-histogram"
+  | "api-histogram"
+  | "private-page-event-cohort"
+  | "api-page-event-cohort";
 export type ObservedFactReadScope<Purpose extends ObservedFactReadPurpose> = {
   readonly [observedFactAdmission]: Purpose;
   readonly subject: {

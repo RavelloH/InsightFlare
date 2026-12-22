@@ -39,7 +39,6 @@ import {
   type ExploreRow,
   ExploreVisitParamsSchema,
   type SCOPED_VISIT_DISTINCT_METRICS,
-  SCOPED_VISIT_HOURLY_MAX_BUCKETS,
   scopedVisitDistinctSemanticType,
   type VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
@@ -70,6 +69,7 @@ import {
   buildTimeBuckets,
   buildVisitSourceCte,
   buildVisitSourceCteForSites,
+  completeScopedHourlyGrid,
   observedVisitWindowCte,
   queryD1All,
   type QueryWindow,
@@ -896,43 +896,7 @@ export function prepareScopedApiVisitSiteRanking(
 
 function completeVisitHourlyGrid(input: VisitExploreQuery): TimeBucket[] {
   boundedReadRange(input);
-  const { range, reportingTimeZone } = input.time;
-  const rejectWindow = () => {
-    throw new AnalyticsProviderDomainError({
-      kind: "invalid-input",
-      issues: [
-        {
-          path: "query.timeRange",
-          code: "unsupported_hourly_window",
-          message:
-            "Use a half-open window aligned to complete local-hour boundaries in the reporting time zone.",
-        },
-      ],
-    });
-  };
-  if (/^[+-]/.test(reportingTimeZone)) rejectWindow();
-  let calendar: ReturnType<typeof buildCalendarBucketPlan>;
-  try {
-    calendar = buildCalendarBucketPlan({
-      range,
-      granularity: "hour",
-      reportingTimeZone,
-      maxBuckets: SCOPED_VISIT_HOURLY_MAX_BUCKETS,
-    });
-  } catch (error) {
-    if (error instanceof RangeError) return rejectWindow();
-    throw error;
-  }
-  if (calendar.truncated) expensive();
-  if (
-    calendar.buckets[0]?.startMs !== range.startMs ||
-    calendar.buckets.at(-1)?.endExclusiveMs !== range.endExclusiveMs
-  )
-    rejectWindow();
-  return calendar.buckets.map((bucket) => ({
-    ...bucket,
-    timestampMs: bucket.startMs,
-  }));
+  return completeScopedHourlyGrid(input.time);
 }
 
 /** Plan the complete calendar once, then reuse its exact UTC boundaries
@@ -1038,6 +1002,7 @@ export async function readRawObservedVisitHoursFromD1(
   >,
   datasetId: string,
   execution: EventExploreExecution = {},
+  sharedExecution?: PrivateCanvasFactExecution,
 ): Promise<RawObservedVisitHours> {
   const now = execution.now ?? Date.now;
   const bounded = {
@@ -1050,6 +1015,11 @@ export async function readRawObservedVisitHoursFromD1(
   };
   const guard = () => guardEventExploreExecution(bounded);
   guard();
+  if (
+    sharedExecution &&
+    sharedExecution.capturedAtMs !== request.time.capturedAtMs
+  )
+    invalid("timeRange", "observation_capture_mismatch");
   const { context, time, authorizationFingerprint } = request;
   const { teamId } = snapshot;
   if (
@@ -1106,13 +1076,18 @@ export async function readRawObservedVisitHoursFromD1(
   } satisfies VisitExploreQuery;
   validateVisitExplore(input);
   const timeBuckets = completeVisitHourlyGrid(input);
-  const plan = planTeamVisitAggregates(
-    siteIds,
-    input,
-    createTeamExploreFactStatementBudget(),
-    { timeBuckets, currentRawTeam: teamId, proveObservedLowerBound: true },
-  );
-  if (plan?.shards.length !== 1) expensive();
+  const prepare = (budget: TeamExploreFactStatementBudget) => {
+    const planned = planTeamVisitAggregates(siteIds, input, budget, {
+      timeBuckets,
+      currentRawTeam: teamId,
+      proveObservedLowerBound: true,
+    });
+    if (!planned || planned.shards.length !== 1) expensive();
+    return planned;
+  };
+  const plan = sharedExecution
+    ? privateCanvasFactBudget(sharedExecution).planAtomically(prepare)
+    : prepare(createTeamExploreFactStatementBudget());
   const [grant] = await queryD1All<{ authorized: number; covered: number }>(
     env,
     `WITH ${observedVisitWindowCte(siteIds.length)} SELECT authorized,covered FROM observed_visit_window`,

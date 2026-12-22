@@ -182,7 +182,7 @@ export function privateCanvasObservedPreviewIdentity(
 
 const observedHistogramResult =
   ScopedExploreResponseSchema.shape.data.transform((value, ctx) => {
-    if (value.mode === "execute" && "status" in value) return value;
+    if (value.mode === "execute" && "buckets" in value) return value;
     ctx.addIssue({
       code: "custom",
       message: "Expected a scoped observed histogram.",
@@ -243,7 +243,7 @@ const addScopedVisitCard = z.strictObject({
 export const privateCanvasAddVisitCardRequestSchema = z.union([
   addScopedVisitCard,
   addScopedVisitCard.extend({
-    metric: z.literal("event.count_by_site"),
+    metric: z.enum(["event.count_by_site", "event.count_by_hour"]),
     eventKey: privateCanvasEventKey,
   }),
 ]);

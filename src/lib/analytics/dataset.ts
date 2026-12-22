@@ -413,7 +413,7 @@ function sealVisitLocalDays(
   return cursor === hours.length ? Object.freeze(partitions) : null;
 }
 
-const rawVisitHourColumns = Object.freeze(
+export const rawVisitHourColumns = Object.freeze(
   (
     [
       {
@@ -605,6 +605,35 @@ type RawVisitScalarPeriod = {
 
 /** Both sides must be minted from the same successful authenticated paired
  * operation. Dataset metadata, once detached, can never recreate this proof. */
+export const rawVisitPairColumns = Object.freeze(
+  (
+    [
+      {
+        id: "currentViews",
+        label: "Current stored views",
+        role: "measure",
+        type: "integer",
+        unit: "count",
+        nullable: false,
+        aggregation: "count",
+        additivity: "non-additive",
+        semanticType: "visit.views",
+      },
+      {
+        id: "previousViews",
+        label: "Previous stored views",
+        role: "measure",
+        type: "integer",
+        unit: "count",
+        nullable: false,
+        aggregation: "count",
+        additivity: "non-additive",
+        semanticType: "visit.views",
+      },
+    ] satisfies DatasetColumn[]
+  ).map((field) => Object.freeze(field)),
+);
+
 export class RawVisitPeriodPair {
   readonly #current: Readonly<RawVisitScalarPeriod>;
   readonly #previous: Readonly<RawVisitScalarPeriod>;
@@ -641,34 +670,7 @@ export class RawVisitPeriodPair {
       span !== pw.data.toMs - pw.data.fromMs
     )
       return null;
-    const fields = Object.freeze(
-      (
-        [
-          {
-            id: "currentViews",
-            label: "Current stored views",
-            role: "measure",
-            type: "integer",
-            unit: "count",
-            nullable: false,
-            aggregation: "count",
-            additivity: "non-additive",
-            semanticType: "visit.views",
-          },
-          {
-            id: "previousViews",
-            label: "Previous stored views",
-            role: "measure",
-            type: "integer",
-            unit: "count",
-            nullable: false,
-            aggregation: "count",
-            additivity: "non-additive",
-            semanticType: "visit.views",
-          },
-        ] satisfies DatasetColumn[]
-      ).map((field) => Object.freeze(field)),
-    );
+    const fields = rawVisitPairColumns;
     const cells = Object.freeze({
       currentViews: Object.freeze(datasetValue(current.views)),
       previousViews: Object.freeze(datasetValue(previous.views)),
@@ -1028,6 +1030,34 @@ export function observedFixedBandRows(
       };
     },
   );
+}
+
+export const PAGE_EVENT_CONVERSION_FIELDS = [
+  "eventCount",
+  "observedPageVisitors",
+  "convertedPageVisitors",
+  "conversionRate",
+] as const;
+
+/** Fixed report-only values, not additive inputs for another cohort. */
+export function pageEventConversionColumns(): DatasetColumn[] {
+  const labels = {
+    eventCount: "Selected event occurrences",
+    observedPageVisitors: "Observed page visitors",
+    convertedPageVisitors: "Page visitors with the event",
+    conversionRate: "Share of page visitors with the event",
+  };
+  return PAGE_EVENT_CONVERSION_FIELDS.map((id) => ({
+    id,
+    label: labels[id],
+    role: "measure",
+    type: id === "conversionRate" ? "number" : "integer",
+    unit: id === "conversionRate" ? "ratio" : "count",
+    nullable: id === "conversionRate",
+    aggregation: null,
+    additivity: "non-additive",
+    semanticType: "page-event-visitor-intersection:" + id,
+  }));
 }
 
 export function observedFixedBandColumns(

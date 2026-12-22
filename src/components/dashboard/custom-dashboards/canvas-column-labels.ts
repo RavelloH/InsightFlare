@@ -1,6 +1,7 @@
 import {
   type DatasetColumn,
   datasetValue,
+  PAGE_EVENT_CONVERSION_FIELDS,
   readDatasetValue,
   type TypedDataset,
 } from "@/lib/analytics/dataset";
@@ -49,6 +50,13 @@ export function exploreColumnLabels(
   const definition = query.definition;
   if ("capability" in definition) {
     const copy = getRuntimeMessages(locale).customDashboards.canvas.editor;
+    if (definition.capability === "visitor.page_event_conversion")
+      return {
+        eventCount: copy.pageEventOccurrences,
+        observedPageVisitors: copy.pageEventPopulation,
+        convertedPageVisitors: copy.pageEventIntersectionCount,
+        conversionRate: copy.pageEventFraction,
+      };
     return definition.source === "session"
       ? { band: copy.observedBand, observedSessions: copy.observedSessionCount }
       : {
@@ -238,6 +246,55 @@ export function presentPrivateSiteRanking(
 
 /** A successful empty scope is not evidence that no entities were observed
  * in accessible sites. Keep the provider's two distinct absence reasons. */
+export function pageEventCanvasState(
+  data: TypedDataset | undefined,
+): "empty-subject" | "observed" | "observed-rounded" | null {
+  if (
+    data?.kind !== "table" ||
+    data.metadata.completeness !== "complete" ||
+    data.metadata.truncated ||
+    data.metadata.cursor ||
+    data.columns.length !== PAGE_EVENT_CONVERSION_FIELDS.length ||
+    !PAGE_EVENT_CONVERSION_FIELDS.every((id, i) => data.columns[i]?.id === id)
+  )
+    return null;
+  const p = data.metadata.provider;
+  if (
+    !p ||
+    typeof p !== "object" ||
+    !("status" in p) ||
+    !("basis" in p) ||
+    p.basis !== "page-event-site-local-intersection" ||
+    !("countsPrecision" in p) ||
+    p.countsPrecision !== "exact" ||
+    !("ratePrecision" in p) ||
+    !["exact", "binary64", "not-applicable"].includes(
+      String(p.ratePrecision),
+    ) ||
+    data.metadata.precision !==
+      (p.ratePrecision === "binary64" ? "approximate" : "exact")
+  )
+    return null;
+  return p.status === "empty-subject" &&
+    p.ratePrecision === "not-applicable" &&
+    !data.rows.length
+    ? "empty-subject"
+    : p.status === "observed" &&
+        data.rows.length === 1 &&
+        (p.ratePrecision === "not-applicable") ===
+          (data.rows[0]?.values.conversionRate?.kind === "null") &&
+        PAGE_EVENT_CONVERSION_FIELDS.every(
+          (id) =>
+            data.rows[0]?.values[id]?.kind === "value" ||
+            (id === "conversionRate" &&
+              data.rows[0]?.values[id]?.kind === "null"),
+        )
+      ? p.ratePrecision === "binary64"
+        ? "observed-rounded"
+        : "observed"
+      : null;
+}
+
 export function observedCanvasNote(
   grain: "session" | "visitor",
   dataset: TypedDataset | null | undefined,

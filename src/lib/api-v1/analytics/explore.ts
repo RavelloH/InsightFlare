@@ -40,8 +40,10 @@ import {
   createEdgeTeamAnalyticsRuntime,
   inspectRawVisitScalar,
   prepareScopedApiEventCount,
+  prepareScopedApiEventHourly,
   prepareScopedApiEventSiteRanking,
   prepareScopedApiObservedHistogram,
+  prepareScopedApiPageEventConversion,
   prepareScopedApiVisitHourly,
   prepareScopedApiVisitSiteRanking,
 } from "@/lib/edge/analytics/composition/edge-runtime";
@@ -68,7 +70,9 @@ import {
   type ExploreQuery,
   type ExploreResult,
   isTargetedEventCount,
+  isTargetedEventHourly,
   normalizeExploreEventTarget,
+  SCOPED_EVENT_HOUR,
   type VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import {
@@ -262,7 +266,11 @@ async function executeExplore(
   )
     return invalid("filter", "invalid_fact_brush");
   if (privateSubject?.source === "event" && input.source === "event") {
-    if (!isTargetedEventCount(input) || input.comparison || input.page?.cursor)
+    if (
+      (!isTargetedEventCount(input) && !isTargetedEventHourly(input)) ||
+      input.comparison ||
+      input.page?.cursor
+    )
       return invalid("source", "unsupported_private_event_count");
     if (
       privateSubject.rank &&
@@ -593,7 +601,9 @@ export async function runScopedExplore(
     const ranking =
       input.query.capability === "visit.views_by_site" ||
       input.query.capability === "event.count_by_site";
-    const hourly = input.query.capability === "visit.views_by_hour";
+    const hourly =
+      input.query.capability === "visit.views_by_hour" ||
+      input.query.capability === "event.count_by_hour";
     const histogram =
       input.query.capability === "session.observed_views_histogram" ||
       input.query.capability === "visitor.observed_sessions_histogram";
@@ -668,7 +678,8 @@ export async function runScopedExplore(
       !ranking &&
       !hourly &&
       !histogram &&
-      input.query.capability !== "event.count"
+      input.query.capability !== "event.count" &&
+      input.query.capability !== "visitor.page_event_conversion"
         ? siteQueryContext(subject.siteId, "api-v1")
         : teamQueryContext(principal.teamId, "api-v1", snapshot.siteIds);
     const context: QueryContext = {
@@ -693,7 +704,9 @@ export async function runScopedExplore(
       );
     if (
       input.query.capability === "event.count" ||
-      input.query.capability === "event.count_by_site"
+      input.query.capability === "event.count_by_hour" ||
+      input.query.capability === "event.count_by_site" ||
+      input.query.capability === "visitor.page_event_conversion"
     ) {
       const eventKey = input.query.eventKey;
       const target = scopedExploreEventTarget(eventKey);
@@ -709,6 +722,31 @@ export async function runScopedExplore(
             },
           ]),
         };
+      if (input.query.capability === "visitor.page_event_conversion") {
+        const prepared = {
+          ...window,
+          capability: SCOPED_EXPLORE_CAPABILITIES[input.query.capability],
+          eventKey,
+        };
+        const plan = prepareScopedApiPageEventConversion(
+          env,
+          snapshot,
+          context,
+          semanticTemporalDomainsFromQueryTime(time),
+          execution,
+          target,
+        );
+        if (mode !== "execute") await plan.validateTarget();
+        return await completeScopedExplore(
+          mode,
+          prepared,
+          plan.plannedFactStatements,
+          async () => ({
+            ok: true,
+            data: { ...prepared, mode: "execute", ...(await plan.execute()) },
+          }),
+        );
+      }
       const authorizationFingerprint = await scopedAuthorization();
       const eventQuery: ExploreEventQuery = {
         source: "event",
@@ -722,6 +760,30 @@ export async function runScopedExplore(
         context,
         time,
       };
+      if (input.query.capability === "event.count_by_hour") {
+        const plan = prepareScopedApiEventHourly(
+          env,
+          snapshot,
+          { ...eventQuery, ...SCOPED_EVENT_HOUR },
+          execution,
+        );
+        if (mode !== "execute") await plan.validateTarget();
+        const prepared = {
+          ...window,
+          eventKey,
+          capability: SCOPED_EXPLORE_CAPABILITIES["event.count_by_hour"],
+          possibleBuckets: plan.possibleBuckets,
+        };
+        return await completeScopedExplore(
+          mode,
+          prepared,
+          plan.plannedFactStatements,
+          async () => ({
+            ok: true,
+            data: { ...prepared, mode: "execute", rows: await plan.execute() },
+          }),
+        );
+      }
       if (input.query.capability === "event.count_by_site") {
         const prepared = {
           ...window,

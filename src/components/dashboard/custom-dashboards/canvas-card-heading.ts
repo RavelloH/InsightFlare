@@ -105,6 +105,8 @@ export function canvasDefaultTitle(
   }
   if (firstQuery?.kind === "explore" && "capability" in firstQuery.definition) {
     const labels = messages.customDashboards.canvas.editor;
+    if (firstQuery.definition.capability === "visitor.page_event_conversion")
+      return card.title || labels.pageEventIntersection;
     return (
       card.title ||
       (firstQuery.definition.source === "session"

@@ -238,6 +238,108 @@ function seedTargetedEventFacts(db: DatabaseSync) {
 }
 
 describe("private V3 typed Event rankings (schema-backed SQLite)", () => {
+  it("does not silently narrow an explicit Event ranking after a grant changes, or borrow an exact report for a brushed request", async () => {
+    const { db, env, trace } = fixture();
+    try {
+      seedTargetedEventFacts(db);
+      const card = buildPrivateCanvasEventRankingCard(
+        "rank",
+        "Changes",
+        { type: "sites", siteIds: ["b", "a"] },
+        "custom:@purchase",
+      )!;
+      const spec = privateScopedDashboardConfigSchema.parse({
+        ...config("a"),
+        version: 3,
+        cards: [card],
+        layout: { baseColumns: 6, items: [{ cardId: card.id, size: "fat" }] },
+      });
+      const input = {
+        config: spec,
+        cardId: card.id,
+        dashboardTeamId: "t",
+        session: session("limited"),
+        timeRange,
+        nowMs: now,
+      };
+      const req = () => new Request("https://app.test/saved-rank");
+      const facts = () =>
+        trace.preparedSql.filter((s) =>
+          /\b(?:visits|events|visit_hourly_rollups|event_hourly_rollups)\b/i.test(
+            s,
+          ),
+        );
+      // The saved request still asks for both sites. Returning a valid-looking ranking of A alone would be wrong.
+      const denied = await readPrivateCanvasMeteredScopedCard(
+        req(),
+        env,
+        input,
+      );
+      expect(denied).toMatchObject({
+        status: "unavailable",
+        datasets: [],
+        queries: [
+          {
+            queryId: "event-sites",
+            status: "error",
+            code: "capability-denied",
+          },
+        ],
+      });
+      expect(
+        await readPrivateCanvasMeteredScopedCard(req(), env, {
+          ...input,
+          session: session("outside"),
+        }),
+      ).toMatchObject({ status: "unavailable", datasets: [] });
+      expect(facts()).toHaveLength(0);
+      db.exec(
+        `UPDATE team_members SET site_ids_json='["a","b"]' WHERE user_id='limited'`,
+      );
+      const restored = req();
+      const ranked = await readPrivateCanvasMeteredScopedCard(
+        restored,
+        env,
+        input,
+      );
+      const oracle = db
+        .prepare(
+          `SELECT si.site_id site,count(*) events FROM events e JOIN site_identities si ON si.site_pk=e.site_pk
+        JOIN event_names n ON n.id=e.event_name_id AND n.site_pk=e.site_pk
+        WHERE si.site_id IN ('a','b') AND n.name='@purchase' AND e.occurred_at>=? AND e.occurred_at<?
+        GROUP BY si.site_id ORDER BY events DESC,site ASC`,
+        )
+        .all(now - 60000, now);
+      expect(oracle).toEqual([
+        { site: "a", events: 2 },
+        { site: "b", events: 1 },
+      ]);
+      expect(ranked?.datasets[0]?.rows.map((row) => row.values)).toEqual(
+        oracle.map(({ site, events }) => ({
+          site: { kind: "value", value: site },
+          events: { kind: "value", value: events },
+        })),
+      );
+      expect(facts()).toHaveLength(2);
+      // A cached whole-window rank is not an admissible exact Event proof for a narrower brush.
+      const narrowed = await readPrivateCanvasMeteredScopedCard(restored, env, {
+        ...input,
+        factBrush: { source: "event", fromMs: now - 100, toMs: now },
+      });
+      expect(narrowed).toBeNull();
+      expect(facts()).toHaveLength(2);
+      db.exec(
+        `DELETE FROM team_members WHERE user_id='limited' AND team_id='t'`,
+      );
+      expect(
+        await readPrivateCanvasMeteredScopedCard(req(), env, input),
+      ).toMatchObject({ status: "unavailable", datasets: [] });
+      expect(facts()).toHaveLength(2);
+    } finally {
+      db.close();
+    }
+  });
+
   it("authors and reloads typed site ranks; single and batch use the same set-based facts as an independent SQL oracle", async () => {
     const { db, env, trace } = fixture();
     try {
@@ -469,6 +571,153 @@ describe("private V3 typed Event rankings (schema-backed SQLite)", () => {
       );
       expect((await read(explicitId)).status).toBe(404);
       expect(facts() - started).toBe(24);
+      // Author through the same owner endpoint; recover the saved hourly card via ordinary single/batch reads.
+      db.exec(
+        "UPDATE team_members SET site_ids_json='[\"a\",\"b\"]' WHERE user_id='limited'",
+      );
+      const hourlyScope = { type: "sites", siteIds: ["a", "b"] };
+      const saveHour = (eventKey: string, expectedRevision: number) =>
+        run(prefix + "?configVersion=3&view=add-visit-card", {
+          metric: "event.count_by_hour",
+          title: "Hourly events",
+          eventKey,
+          expectedRevision,
+          source: hourlyScope,
+        });
+      db.exec(
+        "INSERT INTO event_names(id,site_pk,name) VALUES(7100,1,'known-only-a'),(7101,3,'hidden-selector')",
+      );
+      const beforeSave = facts();
+      expect((await saveHour("system:@unknown", 5)).status).toBe(400);
+      for (const key of ["custom:hidden-selector", "custom:missing-selector"]) {
+        const bad = await saveHour(key, 5);
+        expect(bad.status).toBe(400);
+        expect(await bad.json()).toMatchObject({
+          error: { reason: "unknown_event_target", path: "eventKey" },
+        });
+      }
+      const savedHour = await saveHour("custom:@purchase", 5);
+      expect(savedHour.status).toBe(200);
+      const hourlyId = ((await savedHour.json()) as { cardId: string }).cardId;
+      expect(facts()).toBe(beforeSave);
+      const full = {
+        ...timeRange,
+        from: new Date(now - 3 * 3600_000).toISOString(),
+      };
+      const getHour = (time: typeof timeRange) =>
+        run(
+          prefix +
+            "?" +
+            new URLSearchParams(
+              canvasSavedCardRequest(id, hourlyId, { timeRange: time }, "3")
+                .params,
+            ),
+        );
+      // Replayed receipt and linked Visit timestamps are not Event clocks.
+      db.prepare("UPDATE events SET received_at=? WHERE site_pk=2").run(
+        now + 3600_000,
+      );
+      const sqlHours = db.prepare(
+        "SELECT CAST(e.occurred_at/3600000 AS INTEGER)*3600000 AS hour,COUNT(*) AS events FROM events e JOIN event_names n ON n.id=e.event_name_id WHERE e.site_pk IN(1,2) AND n.id>0 AND n.name='@purchase' AND e.occurred_at>=? AND e.occurred_at<? GROUP BY hour ORDER BY hour",
+      );
+      const hourRows = sqlHours
+        .all(Date.parse(full.from), now)
+        .map(({ hour, events }) => ({
+          key: [{ kind: "value", value: hour }],
+          values: {
+            hour: { kind: "value", value: hour },
+            events: { kind: "value", value: events },
+          },
+        }));
+      expect(hourRows.length).toBe(1);
+      const wanted = {
+        status: "ok",
+        datasets: [
+          {
+            id: "event-hours",
+            rows: hourRows,
+            metadata: {
+              grain: "hour",
+              factSource: "event",
+              provenance: "raw",
+              completeness: "complete",
+              truncated: false,
+            },
+          },
+        ],
+      };
+      expect(await (await getHour(full)).json()).toMatchObject({
+        data: wanted,
+      });
+      expect(facts() - beforeSave).toBe(2);
+      expect(
+        await (
+          await run(
+            canvasSavedCardBatchRequest(
+              id,
+              [hourlyId],
+              { timeRange: full },
+              "3",
+            ),
+          )
+        ).json(),
+      ).toMatchObject({ cards: [{ cardId: hourlyId, data: wanted }] });
+      expect(facts() - beforeSave).toBe(4);
+      expect(await (await getHour(timeRange)).json()).toMatchObject({
+        data: {
+          queries: [
+            { status: "error", code: "private_hourly_window_not_supported" },
+          ],
+        },
+      });
+      db.exec(
+        "UPDATE team_members SET site_ids_json='[\"a\"]' WHERE user_id='limited'",
+      );
+      expect((await getHour(full)).status).toBe(404);
+      expect(facts() - beforeSave).toBe(4);
+      db.exec(
+        `UPDATE team_members SET site_ids_json='["a","b"]' WHERE user_id='limited'`,
+      );
+      const known = await saveHour("custom:known-only-a", 6);
+      expect(known.status).toBe(200);
+      const savedKey = ((await known.json()) as { cardId: string }).cardId;
+      const keyedPath =
+        prefix +
+        "?" +
+        new URLSearchParams(
+          canvasSavedCardRequest(id, savedKey, { timeRange: full }, "3").params,
+        );
+      expect(await (await run(keyedPath)).json()).toMatchObject({
+        data: { status: "ok", datasets: [{ rows: [] }] },
+      });
+      // Dictionary changes between owner save and read. No created fact, weights or previous successful empty response may disguise an unknown key.
+      db.exec("DELETE FROM event_names WHERE id=7100");
+      const factAccess = facts();
+      expect(await (await run(keyedPath)).json()).toMatchObject({
+        data: { queries: [{ status: "error", code: "unknown_event_target" }] },
+      });
+      expect(
+        await (
+          await run(
+            canvasSavedCardBatchRequest(
+              id,
+              [savedKey],
+              { timeRange: full },
+              "3",
+            ),
+          )
+        ).json(),
+      ).toMatchObject({
+        cards: [
+          {
+            cardId: savedKey,
+            data: {
+              queries: [{ status: "error", code: "unknown_event_target" }],
+            },
+          },
+        ],
+      });
+      expect(facts()).toBe(factAccess);
     } finally {
       db.close();
     }

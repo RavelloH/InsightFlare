@@ -114,6 +114,15 @@ const scopedVisitHourly = {
   semanticType: "visit-count-by-reporting-hour",
   additiveAcrossTime: true,
 } as const;
+const scopedEventHourly = {
+  ...scopedVisitHourly,
+  ...scopedEventCount,
+  id: "event.count_by_hour",
+  shape: "series",
+  dimension: "occurredAt",
+  label: "Occurrences of one named event by reporting hour",
+  semanticType: "named-event-observation-count-by-reporting-hour",
+} as const;
 const scopedPageObservations = {
   field: "page.path",
   operator: "eq",
@@ -148,6 +157,20 @@ const scopedObservedVisitorHistogram = {
   additiveAcrossVisitors: false,
   bands: OBSERVED_VISITOR_SESSION_BANDS,
 } as const;
+const scopedPageEventConversion = {
+  ...scopedRawScalar,
+  id: "visitor.page_event_conversion",
+  shape: "conversion",
+  source: "visit+event",
+  grain: "visitor",
+  metric: "convertedPageVisitors",
+  label: "Observed Page visitors with the selected event",
+  semanticType: "site-local-page-event-visitor-intersection",
+  additiveAcrossTime: false,
+  eventKeyRequired: true,
+  evidence: "report-only",
+  sequence: "not-required",
+} as const;
 export const SCOPED_EXPLORE_CAPABILITIES = {
   [scopedVisitViews.id]: scopedVisitViews,
   [scopedVisitSessions.id]: scopedVisitSessions,
@@ -155,9 +178,11 @@ export const SCOPED_EXPLORE_CAPABILITIES = {
   [scopedEventCount.id]: scopedEventCount,
   [scopedVisitSiteRanking.id]: scopedVisitSiteRanking,
   [scopedVisitHourly.id]: scopedVisitHourly,
+  [scopedEventHourly.id]: scopedEventHourly,
   [scopedEventSiteRanking.id]: scopedEventSiteRanking,
   [scopedObservedSessionHistogram.id]: scopedObservedSessionHistogram,
   [scopedObservedVisitorHistogram.id]: scopedObservedVisitorHistogram,
+  [scopedPageEventConversion.id]: scopedPageEventConversion,
 } as const;
 type ScopedExploreCapability =
   (typeof SCOPED_EXPLORE_CAPABILITIES)[keyof typeof SCOPED_EXPLORE_CAPABILITIES];
@@ -225,6 +250,19 @@ export const ScopedVisitHourlyCapabilitySchema = capabilitySchema(
   missingBuckets: z.literal(scopedVisitHourly.missingBuckets),
   maxBuckets: z.literal(scopedVisitHourly.maxBuckets),
 });
+export const ScopedEventHourlyCapabilitySchema = capabilitySchema(
+  scopedEventHourly,
+).extend({
+  eventKeyRequired: z.literal(true),
+  id: z.literal(scopedEventHourly.id),
+  shape: z.literal(scopedEventHourly.shape),
+  dimension: z.literal(scopedEventHourly.dimension),
+  granularity: z.literal(scopedEventHourly.granularity),
+  bucketKey: z.literal(scopedEventHourly.bucketKey),
+  timeZoneRequired: z.literal(scopedEventHourly.timeZoneRequired),
+  missingBuckets: z.literal(scopedEventHourly.missingBuckets),
+  maxBuckets: z.literal(scopedEventHourly.maxBuckets),
+});
 const scopedPageObservationsCapabilitySchema = z.strictObject({
   field: z.literal(scopedPageObservations.field),
   operator: z.literal(scopedPageObservations.operator),
@@ -284,13 +322,22 @@ export const ScopedObservedVisitorHistogramCapabilitySchema = capabilitySchema(
     }),
   }),
 });
+export const ScopedPageEventConversionCapabilitySchema = capabilitySchema(
+  scopedPageEventConversion,
+).extend({
+  eventKeyRequired: z.literal(true),
+  evidence: z.literal("report-only"),
+  sequence: z.literal("not-required"),
+});
 export const ScopedExploreCapabilitySchema = z.discriminatedUnion("id", [
   ScopedExploreScalarCapabilitySchema,
   ScopedVisitSiteRankingCapabilitySchema,
   ScopedVisitHourlyCapabilitySchema,
+  ScopedEventHourlyCapabilitySchema,
   ScopedEventSiteRankingCapabilitySchema,
   ScopedObservedSessionHistogramCapabilitySchema,
   ScopedObservedVisitorHistogramCapabilitySchema,
+  ScopedPageEventConversionCapabilitySchema,
 ]);
 export const SCOPED_EXPLORE_SUBJECT_TYPES = ["site", "sites", "team"] as const;
 const scopedSiteId = z.string().min(1).max(120);
@@ -342,6 +389,15 @@ const scopedPageObservationsQuery = z
 export type ScopedPageObservations = z.output<
   typeof scopedPageObservationsQuery
 >;
+const scopedEventKey = z
+  .string()
+  .max(262)
+  .refine((key) => scopedExploreEventTarget(key) !== null, {
+    message: "Use one custom:<name> or system:<registered name> key.",
+  })
+  .describe(
+    "One exact namespaced key: custom:<name> or system:<registered name>.",
+  );
 const scopedExploreQuery = z.discriminatedUnion("capability", [
   z.strictObject({
     capability: z.enum([
@@ -365,16 +421,17 @@ const scopedExploreQuery = z.discriminatedUnion("capability", [
     timeRange: scopedHourlyTimeRange,
   }),
   z.strictObject({
-    capability: z.enum([scopedEventCount.id, scopedEventSiteRanking.id]),
-    eventKey: z
-      .string()
-      .max(262)
-      .refine((key) => scopedExploreEventTarget(key) !== null, {
-        message: "Use one custom:<name> or system:<registered name> key.",
-      })
-      .describe(
-        "One exact namespaced key: custom:<name> or system:<registered name>.",
-      ),
+    capability: z.literal(scopedEventHourly.id),
+    eventKey: scopedEventKey,
+    timeRange: scopedHourlyTimeRange,
+  }),
+  z.strictObject({
+    capability: z.enum([
+      scopedEventCount.id,
+      scopedEventSiteRanking.id,
+      scopedPageEventConversion.id,
+    ]),
+    eventKey: scopedEventKey,
     timeRange: scopedExploreTimeRange,
   }),
 ]);

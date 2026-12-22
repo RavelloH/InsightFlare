@@ -4,11 +4,13 @@ import { TRAFFIC_CHANNEL_IDS } from "@/lib/analytics/traffic-channel-rules";
 import { TypedBatchItemSchema } from "@/lib/api-v1/contract/dto/batch";
 import {
   SCOPED_EXPLORE_SUBJECT_TYPES,
+  ScopedEventHourlyCapabilitySchema,
   ScopedEventSiteRankingCapabilitySchema,
   ScopedExploreCapabilitySchema,
   ScopedExploreScalarCapabilitySchema,
   ScopedObservedSessionHistogramCapabilitySchema,
   ScopedObservedVisitorHistogramCapabilitySchema,
+  ScopedPageEventConversionCapabilitySchema,
   ScopedVisitHourlyCapabilitySchema,
   ScopedVisitSiteRankingCapabilitySchema,
 } from "@/lib/api-v1/contract/dto/explore";
@@ -125,6 +127,16 @@ const scopedVisitorHistogram = {
   ...scopedSessionHistogram,
   capability: ScopedObservedVisitorHistogramCapabilitySchema,
 };
+const scopedPageEventConversionWindow = {
+  ...scopedExploreSubject,
+  mode: z.literal("execute"),
+  timeRange: scopedExploreWindow.timeRange,
+  capability: ScopedPageEventConversionCapabilitySchema,
+  eventKey: z.string(),
+  countsPrecision: z
+    .literal("exact")
+    .describe("E, D and N are exact safe-integer counts."),
+};
 const observedEntityBandCount = z.number().int().nonnegative();
 export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
   z.union([
@@ -181,6 +193,64 @@ export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
             bucketEndExclusive: z.string().datetime(),
             utcOffsetSeconds: z.number().int(),
             views: z.number().int().positive(),
+          }),
+        )
+        .max(SCOPED_VISIT_HOURLY_MAX_BUCKETS)
+        .nullable()
+        .describe(
+          "Positive observed raw counts ordered by UTC. Missing buckets are not zero-filled. Null means the verified team has no authorized sites.",
+        ),
+    }),
+    z.strictObject({
+      ...scopedPageEventConversionWindow,
+      status: z.literal("empty-subject"),
+      eventCount: z.literal(0),
+      observedPageVisitors: z.literal(0),
+      convertedPageVisitors: z.literal(0),
+      ratePrecision: z.literal("not-applicable"),
+      conversionRate: z.null(),
+    }),
+    z.strictObject({
+      ...scopedPageEventConversionWindow,
+      status: z.literal("observed"),
+      eventCount: observedEntityBandCount.describe(
+        "Selected raw Event occurrences, including repeats and events without a usable visitor.",
+      ),
+      observedPageVisitors: observedEntityBandCount.describe(
+        "Distinct (site, Visitor) pairs observed on raw Pages inside this report.",
+      ),
+      convertedPageVisitors: observedEntityBandCount.describe(
+        "Observed Page visitor pairs also identified on at least one selected Event inside the same report. No ordering or causation is implied.",
+      ),
+      ratePrecision: z
+        .enum(["exact", "binary64", "not-applicable"])
+        .describe(
+          "Binary64 indicates a rounded finite IEEE-754 quotient, not an estimated visitor count. Not-applicable only when D=0.",
+        ),
+      conversionRate: z
+        .number()
+        .finite()
+        .min(0)
+        .max(1)
+        .nullable()
+        .describe(
+          "Intersection divided by observed Page visitors. Null when the denominator is zero, measured zero when the denominator is positive but the intersection is empty.",
+        ),
+    }),
+    z.strictObject({
+      ...scopedExploreSubject,
+      timeRange: scopedExploreWindow.timeRange,
+      mode: z.literal("execute"),
+      capability: ScopedEventHourlyCapabilitySchema,
+      eventKey: z.string(),
+      possibleBuckets: scopedPossibleHourBuckets,
+      rows: z
+        .array(
+          z.strictObject({
+            bucketStart: z.string().datetime(),
+            bucketEndExclusive: z.string().datetime(),
+            utcOffsetSeconds: z.number().int(),
+            events: z.number().int().positive(),
           }),
         )
         .max(SCOPED_VISIT_HOURLY_MAX_BUCKETS)
