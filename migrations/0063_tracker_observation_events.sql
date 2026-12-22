@@ -12,7 +12,9 @@ WHERE tbl_name = 'events' AND sql IS NOT NULL
 INSERT INTO p9_event_rebuild_guard
 SELECT count(*) FROM sqlite_schema AS t
 JOIN pragma_foreign_key_list(t.name) AS fk
-WHERE t.type = 'table' AND fk.[table] = 'events' COLLATE NOCASE;
+-- D1 denies reading its internal _cf_ tables, which would abort the migration.
+WHERE t.type = 'table' AND substr(t.name, 1, 4) <> '_cf_'
+  AND fk.[table] = 'events' COLLATE NOCASE;
 DROP TABLE p9_event_rebuild_guard;
 
 -- Every tracker observation this release registers; ids are permanent.

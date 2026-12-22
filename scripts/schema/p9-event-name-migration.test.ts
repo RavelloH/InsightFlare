@@ -153,6 +153,15 @@ describe("P9 general negative event identity migration", () => {
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 
+  it("never inspects D1's internal tables, which production refuses to describe", () => {
+    using db = fixture();
+    // Local SQLite has no such authorizer: a match here means it was read.
+    db.exec(
+      "CREATE TABLE _cf_KV (event_pk INTEGER REFERENCES events(event_pk))",
+    );
+    expect(() => db.exec(migration)).not.toThrow();
+  });
+
   it("fails closed instead of removing an existing dynamic index", () => {
     using db = fixture();
     db.exec(
