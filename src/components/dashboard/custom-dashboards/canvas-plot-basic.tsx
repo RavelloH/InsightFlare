@@ -53,8 +53,9 @@ import {
   type ReferenceCell,
   referenceTipRows,
   referenceTwin,
+  shareSlices,
 } from "./canvas-plot-fields";
-import { PlotEmpty } from "./canvas-plot-recharts-kit";
+import { PlotEmpty, plotSelect } from "./canvas-plot-recharts-kit";
 import type { CanvasPlotProps } from "./canvas-render";
 import {
   boundCanvasField,
@@ -62,17 +63,14 @@ import {
   canvasFieldOverride,
   canvasFieldValue,
   canvasNumber,
-  canvasPreviousShareWhole,
   canvasRawNumericLabel,
   canvasScalar,
-  canvasShareWhole,
   canvasShownValue,
   formatCanvasFieldCell,
   hasCanvasCompletePartition,
   sameCanvasDataset,
 } from "./canvas-view-model";
 import {
-  canvasValueContent,
   canvasValueDisplay,
   canvasValueText,
   CategoryLabel,
@@ -603,71 +601,6 @@ function metricHistory(
   return rows.sort((a, b) => a.timestampMs - b.timestampMs);
 }
 
-function radialData(
-  props: CanvasPlotProps,
-  reference = false,
-  /** The categories the current ring names; the reference rest is all others. */
-  listed?: ReadonlySet<string>,
-) {
-  const roles = reference ? props.model.referenceRoles : props.model.roles;
-  const cat = roles.category?.[0];
-  const weight = roles.weight?.[0];
-  if (!cat || !weight || !sameCanvasDataset([cat, weight])) return [];
-  const rows = weight.dataset.rows.flatMap((row) => {
-    const v = canvasNumber(canvasFieldValue(weight, row), weight.column);
-    if (!v || v.value < 0) return [];
-    const key = canvasFieldValue(cat, row);
-    return [
-      {
-        key: createDatasetKey([key]),
-        value: v.value,
-        label: legend(props, cat, row),
-        content: canvasValueContent(cat, row, props.locale, props.model.visual),
-        typed: key,
-      },
-    ];
-  });
-  if (rows.length !== weight.dataset.rows.length) return [];
-  const returned = rows.reduce((n, v) => n + v.value, 0);
-  const share = (reference ? canvasPreviousShareWhole : canvasShareWhole)(
-    weight,
-    returned,
-  );
-  const total = share?.whole ?? 0;
-  if (!share || !(Number.isFinite(total) && total > 0)) return [];
-  const copy = props.messages.customDashboards;
-  const named = listed ? rows.filter(({ key }) => listed.has(key)) : rows;
-  const rest = listed
-    ? total - named.reduce((n, v) => n + v.value, 0)
-    : share.rest;
-  return [
-    ...named.map(({ key, value, label, content, typed }, i) => ({
-      key,
-      value,
-      label,
-      content,
-      share: value / total,
-      color: resolveCanvasColor(undefined, {
-        scope: cat.column.dimensionIdentity ?? cat.column.id,
-        key: [typed],
-        order: { index: i, count: named.length },
-      }),
-    })),
-    // The part of the whole no returned row covers.
-    ...(rest > total * 1e-9
-      ? [
-          {
-            key: "other:rest",
-            value: rest,
-            label: share.unlisted ? copy.fullCategoryOther : copy.other,
-            share: rest / total,
-            color: OTHER_COLOR,
-          },
-        ]
-      : []),
-  ];
-}
-
 /**
  * Pie and donut in the V1 share anatomy: the ring beside (or above, when
  * tall) a legend of swatch, label and share; a small tile is the bare ring,
@@ -679,8 +612,8 @@ function ShareRing({
   comparisonData,
 }: {
   readonly props: CanvasPlotProps;
-  readonly data: ReturnType<typeof radialData>;
-  readonly comparisonData: ReturnType<typeof radialData>;
+  readonly data: ReturnType<typeof shareSlices>;
+  readonly comparisonData: ReturnType<typeof shareSlices>;
 }) {
   const { model, locale, size } = props;
   const previous = new Map(
@@ -695,6 +628,7 @@ function ShareRing({
       slices={data.map((slice) => ({
         ...slice,
         shareText: percentFormatWithOneDecimal(locale, slice.share),
+        select: props.onSelect ? slice.select : undefined,
         change: (
           <CanvasShareChange
             current={slice.share}
@@ -706,6 +640,7 @@ function ShareRing({
         ),
       }))}
       comparisonData={comparisonData}
+      onSelect={plotSelect(props)}
       pie={model.presetId === "pie"}
       size={size}
       focus={props.focus}
@@ -944,7 +879,7 @@ function RadialPlot(props: CanvasPlotProps) {
   const { model } = props;
   if (model.presetId === "gauge") return <MetricPlot {...props} />;
   if (model.presetId === "pie" || model.presetId === "donut") {
-    const data = radialData(props);
+    const data = shareSlices(props);
     if (!data.length) return <NoPlot props={props} />;
     // The previous-period ring pairs each slice's green step with its gold step.
     const order = new Map(data.map(({ key }, i) => [key, i] as const));
@@ -952,7 +887,7 @@ function RadialPlot(props: CanvasPlotProps) {
       <ShareRing
         props={props}
         data={data}
-        comparisonData={radialData(
+        comparisonData={shareSlices(
           props,
           true,
           order.has("other:rest") ? new Set(order.keys()) : undefined,

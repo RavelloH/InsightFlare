@@ -37,10 +37,13 @@ import {
   type ChartTooltipRow,
   useHeldHighlight,
 } from "../charts/chart-chrome";
+import { SvgTooltipLayer } from "../charts/chart-svg-kit";
 import { DonutChart, type DonutChartDataPoint } from "../charts/donut-chart";
 import { HoverHint } from "../charts/hover-hint";
 import type { ChartLocale } from "../charts/types";
 import { cn } from "../utils/cn";
+import type { CanvasChartSelect } from "./plot-kit";
+import type { CanvasChartTip } from "./plot-kit";
 
 /**
  * Canvas basic cards: metric tiles and lists, gauge / bullet / progress
@@ -883,6 +886,8 @@ export interface CanvasShareSlice extends DonutChartDataPoint {
   readonly content?: ReactNode;
   /** Change against the previous period, shown in the full list. */
   readonly change?: ReactNode;
+  /** Handed back on click, to filter by this part. */
+  readonly select?: unknown;
 }
 
 export interface CanvasShareRingChartProps {
@@ -896,6 +901,176 @@ export interface CanvasShareRingChartProps {
   readonly valueLabel: string;
   readonly currentLabel?: string;
   readonly comparisonLabel?: string;
+  readonly onSelect?: CanvasChartSelect;
+}
+
+/**
+ * Every part's swatch, name and share, with its change when compared. A list
+ * longer than its room scrolls under the fading masks instead of folding the
+ * rest into "+N".
+ */
+function ShareList({
+  slices,
+  held,
+  onHold,
+  compared,
+  onSelect,
+}: {
+  readonly slices: readonly CanvasShareSlice[];
+  readonly held: string | null;
+  readonly onHold: (key: string | null) => void;
+  readonly compared: boolean;
+  readonly onSelect?: CanvasChartSelect;
+}) {
+  return (
+    <VerticalScrollMask
+      className="max-h-full min-h-0 min-w-0 text-xs"
+      maskClassName="from-card via-card/80 to-transparent"
+      syncKey={slices.length}
+    >
+      <ul>
+        {slices.map((slice) => {
+          const pick =
+            slice.select !== undefined && onSelect
+              ? () => onSelect(slice.select)
+              : undefined;
+          const Row = pick ? "button" : "div";
+          return (
+            <li
+              key={slice.key}
+              onMouseEnter={() => onHold(slice.key)}
+              onMouseLeave={() => onHold(null)}
+              className={cn(
+                "transition-opacity",
+                held && held !== slice.key && "opacity-50",
+              )}
+            >
+              <Row
+                {...(pick ? { type: "button" as const, onClick: pick } : {})}
+                className={cn(
+                  "flex h-7 w-full items-center gap-2 px-1 text-left",
+                  pick && "cursor-pointer",
+                )}
+              >
+                <span
+                  className="size-2 shrink-0"
+                  style={{ background: slice.color }}
+                />
+                {slice.content ? (
+                  <span className="min-w-0 flex-1">{slice.content}</span>
+                ) : (
+                  <HoverHint content={slice.label} whenTruncated>
+                    <span className="min-w-0 flex-1 truncate">
+                      {slice.label}
+                    </span>
+                  </HoverHint>
+                )}
+                <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                  {slice.shareText}
+                </span>
+                {compared ? (
+                  <span className="flex w-16 shrink-0 justify-end">
+                    {slice.change}
+                  </span>
+                ) : null}
+              </Row>
+            </li>
+          );
+        })}
+      </ul>
+    </VerticalScrollMask>
+  );
+}
+
+export interface CanvasWaffleChartProps {
+  readonly slices: readonly (CanvasShareSlice & {
+    readonly tip: CanvasChartTip;
+  })[];
+  /** The slice each square stands for, row by row. */
+  readonly cells: readonly number[];
+  readonly columns: number;
+  readonly lines: number;
+  readonly compared: boolean;
+  /** A small tile is the squares alone. */
+  readonly compact: boolean;
+  readonly label: string;
+  readonly onSelect?: CanvasChartSelect;
+}
+
+/** Waffle in the share anatomy: the squares beside the list of their parts. */
+export function CanvasWaffleChart({
+  slices,
+  cells,
+  columns,
+  lines,
+  compared,
+  compact,
+  label,
+  onSelect,
+}: CanvasWaffleChartProps) {
+  const [held, onHold] = useHeldHighlight();
+  return (
+    <SvgTooltipLayer
+      tips={slices.map((slice) => slice.tip)}
+      className="flex min-h-0 w-full min-w-0 flex-1 items-center gap-4 px-4 pb-4"
+    >
+      <div
+        className={cn(
+          "flex h-full min-h-0 items-center justify-center",
+          compact ? "min-w-0 flex-1" : "w-[45%] shrink-0",
+        )}
+        style={{ containerType: "size" }}
+      >
+        <div
+          role="img"
+          aria-label={`${label}: ${slices
+            .map((slice) => `${slice.label} ${slice.shareText}`)
+            .join(", ")}`}
+          className="grid gap-0.5"
+          style={{
+            width: `min(100cqw, ${(100 * columns) / lines}cqh)`,
+            aspectRatio: `${columns} / ${lines}`,
+            gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+            gridTemplateRows: `repeat(${lines}, minmax(0, 1fr))`,
+          }}
+        >
+          {cells.map((at, cell) => {
+            const slice = slices[at]!;
+            const pick =
+              slice.select !== undefined && onSelect
+                ? () => onSelect(slice.select)
+                : undefined;
+            return (
+              <span
+                key={cell}
+                data-canvas-tip={at}
+                onPointerEnter={() => onHold(slice.key)}
+                onPointerLeave={() => onHold(null)}
+                onClick={pick}
+                className={cn(
+                  "transition-opacity",
+                  pick && "cursor-pointer",
+                  held && held !== slice.key && "opacity-30",
+                )}
+                style={{ backgroundColor: slice.color }}
+              />
+            );
+          })}
+        </div>
+      </div>
+      {compact ? null : (
+        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col justify-center">
+          <ShareList
+            slices={slices}
+            held={held}
+            onHold={onHold}
+            compared={compared}
+            onSelect={onSelect}
+          />
+        </div>
+      )}
+    </SvgTooltipLayer>
+  );
 }
 
 /**
@@ -913,12 +1088,27 @@ export function CanvasShareRingChart({
   valueLabel,
   currentLabel,
   comparisonLabel,
+  onSelect,
 }: CanvasShareRingChartProps) {
   const [highlight, setHighlight] = useHeldHighlight();
+  const picks = new Map(
+    onSelect
+      ? slices.flatMap(({ key, select }) =>
+          select === undefined ? [] : [[key, select] as const],
+        )
+      : [],
+  );
+  const pickable = <T extends DonutChartDataPoint>(item: T) => ({
+    ...item,
+    selectable: picks.has(item.key),
+  });
   const ring = (
     <DonutChart
-      data={slices}
-      comparisonData={comparisonData}
+      data={slices.map(pickable)}
+      comparisonData={comparisonData.map(pickable)}
+      onSegmentClick={(key) => {
+        if (picks.has(key)) onSelect?.(picks.get(key));
+      }}
       currentLabel={currentLabel}
       comparisonLabel={comparisonLabel}
       innerRadius={pie ? 0 : "68%"}
@@ -929,49 +1119,6 @@ export function CanvasShareRingChart({
       onHighlightChange={setHighlight}
       className="aspect-square h-full w-full"
     />
-  );
-  // Every slice is listed; a list longer than its room scrolls under the
-  // fading masks instead of folding the rest into "+N".
-  const list = () => (
-    <VerticalScrollMask
-      className="max-h-full min-h-0 min-w-0 text-xs"
-      maskClassName="from-card via-card/80 to-transparent"
-      syncKey={slices.length}
-    >
-      <ul>
-        {slices.map((slice) => (
-          <li
-            key={slice.key}
-            onMouseEnter={() => setHighlight(slice.key)}
-            onMouseLeave={() => setHighlight(null)}
-            className={cn(
-              "flex h-7 w-full items-center gap-2 px-1 transition-opacity",
-              highlight && highlight !== slice.key && "opacity-50",
-            )}
-          >
-            <span
-              className="size-2 shrink-0"
-              style={{ background: slice.color }}
-            />
-            {slice.content ? (
-              <span className="min-w-0 flex-1">{slice.content}</span>
-            ) : (
-              <HoverHint content={slice.label} whenTruncated>
-                <span className="min-w-0 flex-1 truncate">{slice.label}</span>
-              </HoverHint>
-            )}
-            <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
-              {slice.shareText}
-            </span>
-            {comparisonData.length ? (
-              <span className="flex w-16 shrink-0 justify-end">
-                {slice.change}
-              </span>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-    </VerticalScrollMask>
   );
   if (size === "cube" && !focus) {
     const centered = pie
@@ -1020,7 +1167,13 @@ export function CanvasShareRingChart({
         {ring}
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col justify-center self-stretch">
-        {list()}
+        <ShareList
+          slices={slices}
+          held={highlight}
+          onHold={setHighlight}
+          compared={comparisonData.length > 0}
+          onSelect={onSelect}
+        />
       </div>
     </div>
   );

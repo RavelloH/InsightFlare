@@ -8,6 +8,7 @@ import {
   type CanvasSpatialLegend,
   type CanvasSpatialMark,
   type CanvasSpatialText,
+  CanvasWaffleChart,
 } from "@insightflare/product-ui/canvas-charts";
 
 import {
@@ -22,14 +23,18 @@ import {
 } from "@/lib/analytics/time-zone";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { VisualizationV2 } from "@/lib/custom-dashboards/contract/visualization-v2";
+import { percentFormatWithOneDecimal } from "@/lib/dashboard/format";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
+import { chartReferenceLabels } from "./canvas-chart-chrome";
 import { canvasChartLabel } from "./canvas-editor-copy";
 import {
   CanvasChangeBadge,
   canvasMetricPolarity,
+  CanvasShareChange,
+  formatCanvasSignedChange,
 } from "./canvas-metric-presentation";
 import {
   canvasCategoryAppearance,
@@ -43,12 +48,14 @@ import {
   referenceRows,
   referenceTipRows,
   referenceTwin,
+  shareSlices,
 } from "./canvas-plot-fields";
 import {
   CanvasHierarchyPlot,
   type HierarchyNode,
   type HierarchyScene,
 } from "./canvas-plot-hierarchy";
+import { plotSelect } from "./canvas-plot-recharts-kit";
 import {
   SVG_AXIS_FONT,
   svgFit,
@@ -58,18 +65,17 @@ import {
   type SvgTip,
   svgTipFromText,
 } from "./canvas-plot-svg-kit";
+import type { CanvasPlotProps } from "./canvas-render";
 import {
   type CanvasBoundField,
   canvasFieldValue,
   canvasInterval,
   canvasNumber,
-  canvasShareWhole,
   type CanvasViewModel,
   formatCanvasFieldCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
 import { canvasValueText } from "./category-labels";
-import { OTHER_COLOR } from "./palette";
 
 interface CanvasSpatialProps {
   readonly model: CanvasViewModel;
@@ -77,6 +83,7 @@ interface CanvasSpatialProps {
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly focus?: boolean;
+  readonly onSelect?: CanvasPlotProps["onSelect"];
 }
 
 /** The design size, used before layout and in SSR. */
@@ -1081,148 +1088,112 @@ function weightedRows(
   return new Set(rows.map(({ key }) => key)).size === rows.length ? rows : null;
 }
 
-function wafflePlot(
-  props: CanvasSpatialProps,
-  name: string,
-  box: CanvasSpatialBox,
-): SpatialScene | null {
-  const { model, locale, focus } = props;
+/** Rows and columns that hold the cells without a part-filled last row. */
+function waffleGrid(count: number) {
+  let lines = Math.max(1, Math.floor(Math.sqrt(count)));
+  while (count % lines) lines--;
+  // A count with no near-square factors keeps a near-square grid instead.
+  if (count / lines > lines * 2.5) {
+    const columns = Math.ceil(Math.sqrt(count));
+    return { columns, lines: Math.ceil(count / columns) };
+  }
+  return { columns: count / lines, lines };
+}
+
+/** Cells per slice by largest remainder, so they add up to the grid. */
+function waffleCells(
+  slices: readonly { readonly key: string; readonly share: number }[],
+  count: number,
+): number[] {
+  const parts = slices.map((slice, at) => {
+    const exact = slice.share * count;
+    return { at, key: slice.key, n: Math.floor(exact), rest: exact % 1 };
+  });
+  const left = count - parts.reduce((sum, part) => sum + part.n, 0);
+  const ranked = [...parts].sort(
+    (a, b) => b.rest - a.rest || (a.key < b.key ? -1 : 1),
+  );
+  for (const part of ranked.slice(0, left)) part.n++;
+  return parts.flatMap((part) => Array<number>(part.n).fill(part.at));
+}
+
+/** A grid of squares beside the list of the parts they stand for. */
+function WafflePlot(props: CanvasSpatialProps & { readonly name: string }) {
+  const { model, locale, messages, size, focus, name } = props;
   const weight = model.roles.weight?.[0];
-  const category = model.roles.category?.[0];
-  if (!weight || !category) return null;
-  const listed = weightedRows([category], weight, locale, model.visual);
-  if (!listed) return null;
-  const returned = listed.reduce((sum, row) => sum + row.weight, 0);
-  // A ranked breakdown is a share of its whole, not of the rows it lists.
-  const whole = canvasShareWhole(weight, returned);
-  if (!whole) return null;
-  const total = whole.whole;
-  if (!(total > 0) || !Number.isFinite(total)) return null;
-  const copy = props.messages.customDashboards;
-  const restLabel = whole.unlisted ? copy.fullCategoryOther : copy.other;
-  const rest: WeightedLeaf | null =
-    whole.rest > 0
-      ? {
-          key: "rest",
-          keyParts: [],
-          labels: [restLabel],
-          label: restLabel,
-          exact: formatted(props, weight, whole.rest),
-          weight: whole.rest,
-          source: { key: [], values: {} },
-        }
-      : null;
-  const rows = rest ? [...listed, rest] : listed;
+  const slices = shareSlices(props);
+  if (!weight || !slices.length) return <Unsupported />;
+  const listed = new Set(slices.map(({ key }) => key));
+  const previous = new Map(
+    shareSlices(props, true, listed.has("other:rest") ? listed : undefined).map(
+      (slice) => [slice.key, slice] as const,
+    ),
+  );
+  const compared = previous.size > 0;
+  const copy = messages.customDashboards;
+  const reference = chartReferenceLabels(messages);
+  const polarity = canvasMetricPolarity(weight, model.visual);
   const count =
     model.visual.mode === "preset"
       ? (model.visual.options.waffleCells ?? 100)
       : 100;
-  const allocations = rows.map((row) => {
-    const n = (row.weight / total) * count;
-    return { row, n: Math.floor(n), remainder: n - Math.floor(n) };
-  });
-  const left = count - allocations.reduce((sum, row) => sum + row.n, 0);
-  const ranked = [...allocations].sort(
-    (a, b) =>
-      b.remainder - a.remainder ||
-      (a.row.key < b.row.key ? -1 : a.row.key === b.row.key ? 0 : 1),
-  );
-  for (const allocation of ranked.slice(0, left)) allocation.n++;
-  const fill = allocations.flatMap(({ row, n }) =>
-    Array<WeightedLeaf>(n).fill(row),
-  );
-  const cols = Math.ceil(Math.sqrt(count));
-  const lines = Math.ceil(count / cols);
-  const length = Math.max(
-    2,
-    Math.min((box.height - PAD) / lines, (box.width - PAD * 2) / cols),
-  );
-  const marginX = (box.width - cols * length) / 2;
-  const marginY = Math.max(0, (box.height - lines * length) / 2);
-  const scope = category.column.dimensionIdentity ?? category.column.id;
-  const colorOf = canvasCategoryPalette(
-    scope,
-    listed.map((row) => row.keyParts),
-  );
-  const layerColor = (row: WeightedLeaf) =>
-    row === rest ? OTHER_COLOR : colorOf(row.keyParts).color;
-  const share = new Intl.NumberFormat(locale, {
-    style: "percent",
-    maximumFractionDigits: 1,
-  });
-  const tips = new Tips();
-  const previous = previousOf(props, weight);
-  // The previous rest is what its own whole leaves beside the same categories.
-  const priorRest = (): ReferenceCell | undefined => {
-    const twin = referenceTwin(props, weight);
-    if (!previous || !twin?.dataset.metadata.categoryShare) return undefined;
-    const all = twin.dataset.rows.reduce(
-      (sum, row) => sum + (rowValue(twin, row) ?? 0),
-      0,
-    );
-    const share = canvasShareWhole(twin, all);
-    if (!share) return undefined;
-    const value =
-      share.whole -
-      listed.reduce(
-        (sum, row) => sum + (previous.get(row.source)?.value ?? 0),
-        0,
-      );
-    return { value, text: formatted(props, weight, value) };
-  };
-  const tipFor = new Map(
-    rows.map((row) => [
-      row.key,
-      tips.add({
-        title: row.label,
-        rows: [
-          {
-            label: weight.column.label,
-            value: row.exact,
-            color: layerColor(row),
+  const grid = waffleGrid(count);
+  const amount = (value: number, part: number) =>
+    `${formatted(props, weight, value)} · ${percentFormatWithOneDecimal(locale, part)}`;
+  return (
+    <CanvasWaffleChart
+      label={name}
+      cells={waffleCells(slices, count)}
+      columns={grid.columns}
+      lines={grid.lines}
+      compact={size === "cube" && !focus}
+      compared={compared}
+      onSelect={plotSelect(props)}
+      slices={slices.map((slice) => {
+        const before = previous.get(slice.key);
+        return {
+          ...slice,
+          shareText: percentFormatWithOneDecimal(locale, slice.share),
+          select: props.onSelect ? slice.select : undefined,
+          change: compared ? (
+            <CanvasShareChange
+              current={slice.share}
+              reference={before?.share}
+              label={copy.comparedToPrevious}
+              fresh={copy.card?.newInPeriod}
+              polarity={polarity}
+            />
+          ) : undefined,
+          tip: {
+            title: slice.label,
+            rows: [
+              {
+                label: weight.column.label,
+                value: amount(slice.value, slice.share),
+                color: slice.color,
+              },
+              ...(before
+                ? [
+                    {
+                      label: reference.previous,
+                      value: amount(before.value, before.share),
+                      color: canvasComparisonColor(0, 1),
+                    },
+                    {
+                      label: reference.change,
+                      value: formatCanvasSignedChange(
+                        slice.share - before.share,
+                      ),
+                      color: "transparent",
+                    },
+                  ]
+                : []),
+            ],
           },
-          { label: "%", value: share.format(row.weight / total) },
-          ...(previous
-            ? previous.rows(
-                row.key,
-                row.weight,
-                row === rest ? priorRest() : previous.get(row.source),
-              )
-            : []),
-        ],
-      }),
-    ]),
+        };
+      })}
+    />
   );
-  return {
-    name,
-    cells: rows,
-    drawing: {
-      tips: tips.list,
-      marks: fill.map((item, index): CanvasSpatialMark => ({
-        kind: "rect",
-        key: String(index),
-        x: marginX + (index % cols) * length,
-        y: marginY + Math.floor(index / cols) * length,
-        width: length,
-        height: length,
-        gap: Math.min(2, length / 5),
-        color: layerColor(item),
-        tip: tipFor.get(item.key),
-        text: `${item.label}: ${item.exact}`,
-      })),
-    },
-    legend: {
-      kind: "items",
-      items: [...listed.slice(0, focus ? 20 : 6), ...(rest ? [rest] : [])].map(
-        (row) => ({
-          key: row.key,
-          label: row.label,
-          color: layerColor(row),
-        }),
-      ),
-      more: Math.max(0, listed.length - (focus ? 20 : 6)),
-    },
-  };
 }
 
 interface TreeNode {
@@ -1705,13 +1676,11 @@ function Unsupported({ reason = "—" }: { readonly reason?: string }) {
 function SpatialHost(props: CanvasSpatialProps & { readonly name: string }) {
   const { model, name, focus } = props;
   const build = (box: CanvasSpatialBox) =>
-    model.presetId === "waffle"
-      ? wafflePlot(props, name, box)
-      : model.family === "calendar"
-        ? calendarPlot(props, name, box)
-        : model.family === "hierarchy"
-          ? hierarchyPlot(props, name, box)
-          : matrixPlot(props, name, box);
+    model.family === "calendar"
+      ? calendarPlot(props, name, box)
+      : model.family === "hierarchy"
+        ? hierarchyPlot(props, name, box)
+        : matrixPlot(props, name, box);
   const first = build(DESIGN);
   if (!first)
     return (
@@ -1740,6 +1709,8 @@ export function CanvasSpatialPlot(props: CanvasSpatialProps) {
     : props.model.family;
   if (props.model.presetId === "treemap" || props.model.presetId === "sunburst")
     return <HierarchyHost {...props} name={name} />;
+  if (props.model.presetId === "waffle")
+    return <WafflePlot {...props} name={name} />;
   return <SpatialHost {...props} name={name} />;
 }
 

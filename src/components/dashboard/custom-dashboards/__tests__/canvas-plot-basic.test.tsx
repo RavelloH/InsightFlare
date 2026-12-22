@@ -8,6 +8,7 @@ import {
   CanvasDataTable,
 } from "@/components/dashboard/custom-dashboards/canvas-plot-basic";
 import { label } from "@/components/dashboard/custom-dashboards/canvas-plot-fields";
+import { CanvasSpatialPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-spatial";
 import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import {
   type DatasetColumn,
@@ -441,6 +442,60 @@ describe("Canvas presets in the V1 anatomy", () => {
       expect(items[1]?.className).not.toContain("opacity-50");
     } finally {
       vi.useRealTimers();
+      act(() => root.unmount());
+      el.remove();
+    }
+  });
+
+  it("fills a waffle without a part-filled row and filters by a square", () => {
+    const column = { ...dimension("c"), dimensionIdentity: "model" };
+    const model = buildCanvasViewModel(
+      presetVisualizationSchema.parse({
+        mode: "preset",
+        presetId: "waffle",
+        presetVersion: 1,
+        options: { waffleCells: 50 },
+        bindings: { category: [ref("c")], weight: [ref("v")] },
+      }),
+      [
+        {
+          ...share,
+          columns: [column, share.columns[1]!, share.columns[2]!],
+          rows: three,
+          totals: { v: value(8) },
+        },
+      ],
+      [],
+      "bigCube",
+    );
+    const onSelect = vi.fn();
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    try {
+      act(() =>
+        root.render(
+          <CanvasSpatialPlot
+            model={model}
+            size="bigCube"
+            locale="en"
+            messages={messages}
+            onSelect={onSelect}
+          />,
+        ),
+      );
+      const squares = el.querySelectorAll<HTMLElement>("[data-canvas-tip]");
+      expect(squares).toHaveLength(50);
+      expect(squares[0]?.parentElement?.style.gridTemplateColumns).toContain(
+        "repeat(10,",
+      );
+      act(() => squares[0]?.click());
+      expect(onSelect).toHaveBeenCalledWith({
+        kind: "category",
+        field: ref("c"),
+        values: [value("A")],
+      });
+    } finally {
       act(() => root.unmount());
       el.remove();
     }

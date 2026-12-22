@@ -19,9 +19,12 @@ export interface DonutChartDataPoint {
   color: string;
   /** A comparison slice told apart by a dashed outline, not by its colour. */
   dashed?: boolean;
+  /** Draws a pointer cursor; a click reports the slice. */
+  selectable?: boolean;
 }
 
 export interface DonutChartProps {
+  onSegmentClick?: (key: string) => void;
   data: ReadonlyArray<DonutChartDataPoint>;
   comparisonData?: ReadonlyArray<DonutChartDataPoint> | null;
   currentLabel?: string;
@@ -129,6 +132,7 @@ export const DonutChart = memo(function DonutChart({
   className,
   highlightedKey,
   onHighlightChange,
+  onSegmentClick,
 }: DonutChartProps) {
   const chartData = useMemo(() => Array.from(data), [data]);
   const comparisonChartData = useMemo(
@@ -266,6 +270,10 @@ export const DonutChart = memo(function DonutChart({
               strokeWidth={1}
               startAngle={90}
               endAngle={-270}
+              onClick={(_, index) => {
+                const item = comparisonChartData?.[index];
+                if (item) onSegmentClick?.(item.key);
+              }}
               onMouseEnter={(_, index) =>
                 handleHighlightChange(comparisonChartData?.[index]?.key ?? null)
               }
@@ -276,7 +284,10 @@ export const DonutChart = memo(function DonutChart({
                   key={"comparison-" + item.key}
                   fill={item.color}
                   opacity={segmentOpacity(item.key)}
-                  className="transition-opacity"
+                  className={cn(
+                    "transition-opacity",
+                    item.selectable && "cursor-pointer",
+                  )}
                   {...(item.dashed
                     ? {
                         fillOpacity: 0.25,
@@ -299,6 +310,10 @@ export const DonutChart = memo(function DonutChart({
             strokeWidth={1}
             startAngle={90}
             endAngle={-270}
+            onClick={(_, index) => {
+              const item = chartData[index];
+              if (item) onSegmentClick?.(item.key);
+            }}
             onMouseEnter={(_, index) =>
               handleHighlightChange(chartData[index]?.key ?? null)
             }
@@ -309,7 +324,10 @@ export const DonutChart = memo(function DonutChart({
                 key={item.key}
                 fill={item.color}
                 opacity={segmentOpacity(item.key)}
-                className="transition-opacity"
+                className={cn(
+                  "transition-opacity",
+                  item.selectable && "cursor-pointer",
+                )}
               />
             ))}
           </Pie>

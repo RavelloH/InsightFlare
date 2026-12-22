@@ -15,14 +15,19 @@ import {
   chartReferenceLabels,
   chartReferenceRows,
 } from "./canvas-chart-chrome";
+import { resolveCanvasColor } from "./canvas-palette";
 import type { CanvasPlotProps } from "./canvas-render";
 import {
   type CanvasBoundField,
   canvasFieldValue,
   canvasNumber,
+  canvasPreviousShareWhole,
+  canvasShareWhole,
   formatCanvasFieldCell,
+  sameCanvasDataset,
 } from "./canvas-view-model";
-import { canvasValueText } from "./category-labels";
+import { canvasValueContent, canvasValueText } from "./category-labels";
+import { OTHER_COLOR } from "./palette";
 
 /**
  * Field readers shared by the preset plots: one value, label or tick text per
@@ -334,4 +339,73 @@ export function selectCategory(
   return value.kind === "value" && typeof value.value !== "object"
     ? { field, value }
     : undefined;
+}
+
+/** The parts of a whole a share chart draws: each category, then the rest. */
+export function shareSlices(
+  props: ReferenceProps,
+  reference = false,
+  /** The categories the current ring names; the reference rest is all others. */
+  listed?: ReadonlySet<string>,
+) {
+  const roles = reference ? props.model.referenceRoles : props.model.roles;
+  const cat = roles.category?.[0];
+  const weight = roles.weight?.[0];
+  if (!cat || !weight || !sameCanvasDataset([cat, weight])) return [];
+  const rows = weight.dataset.rows.flatMap((row) => {
+    const v = canvasNumber(canvasFieldValue(weight, row), weight.column);
+    if (!v || v.value < 0) return [];
+    const key = canvasFieldValue(cat, row);
+    return [
+      {
+        key: createDatasetKey([key]),
+        value: v.value,
+        label: label(props, cat, row),
+        select: selectCategory(cat, row),
+        content: canvasValueContent(cat, row, props.locale, props.model.visual),
+        typed: key,
+      },
+    ];
+  });
+  if (rows.length !== weight.dataset.rows.length) return [];
+  const returned = rows.reduce((n, v) => n + v.value, 0);
+  const share = (reference ? canvasPreviousShareWhole : canvasShareWhole)(
+    weight,
+    returned,
+  );
+  const total = share?.whole ?? 0;
+  if (!share || !(Number.isFinite(total) && total > 0)) return [];
+  const copy = props.messages.customDashboards;
+  const named = listed ? rows.filter(({ key }) => listed.has(key)) : rows;
+  const rest = listed
+    ? total - named.reduce((n, v) => n + v.value, 0)
+    : share.rest;
+  return [
+    ...named.map(({ key, value, label, content, typed, select }, i) => ({
+      key,
+      value,
+      label,
+      content,
+      select,
+      share: value / total,
+      color: resolveCanvasColor(undefined, {
+        scope: cat.column.dimensionIdentity ?? cat.column.id,
+        key: [typed],
+        order: { index: i, count: named.length },
+      }),
+    })),
+    // The part of the whole no returned row covers.
+    ...(rest > total * 1e-9
+      ? [
+          {
+            key: "other:rest",
+            select: undefined,
+            value: rest,
+            label: share.unlisted ? copy.fullCategoryOther : copy.other,
+            share: rest / total,
+            color: OTHER_COLOR,
+          },
+        ]
+      : []),
+  ];
 }
