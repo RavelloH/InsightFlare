@@ -166,6 +166,7 @@ export function EditorPreviewPane({
   locale,
   messages,
   seriesLabels,
+  emptyNotice,
   notes,
   copy,
 }: {
@@ -178,6 +179,7 @@ export function EditorPreviewPane({
   readonly messages: AppMessages;
   readonly seriesLabels: Parameters<typeof CanvasRender>[0]["seriesLabels"];
   readonly notes: ReactNode;
+  readonly emptyNotice?: string;
   readonly copy: Copy;
 }) {
   const dashboardCopy = messages.customDashboards;
@@ -221,6 +223,7 @@ export function EditorPreviewPane({
         seriesLabels={seriesLabels}
         status={state.status}
         note={state.note}
+        emptyNotice={emptyNotice}
       />
     </CardEditorPreview>
   );

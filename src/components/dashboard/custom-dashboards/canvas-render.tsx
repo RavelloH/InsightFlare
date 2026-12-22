@@ -50,6 +50,7 @@ interface CanvasRenderProps {
   readonly status?: CardStatus;
   readonly focus?: boolean;
   readonly note?: string;
+  readonly emptyNotice?: string;
   readonly onSelect?: CanvasPlotProps["onSelect"];
   readonly seriesLabels?: CanvasPlotProps["seriesLabels"];
 }
@@ -153,6 +154,7 @@ export function CanvasRender({
   status = "ready",
   focus,
   note,
+  emptyNotice,
   onSelect,
   seriesLabels,
 }: CanvasRenderProps) {
@@ -222,6 +224,7 @@ export function CanvasRender({
       title={title}
       status={status === "ready" ? readyStatus : status}
       messages={messages}
+      emptyNotice={emptyNotice}
       note={status === "ready" ? caveats.join(" \u00b7 ") || undefined : note}
     >
       {status === "ready" && readyStatus === "ready" ? (

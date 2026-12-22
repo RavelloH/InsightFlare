@@ -17,6 +17,7 @@ import {
   dashboardConfigInputSchema,
   type DashboardConfigV2,
   dashboardConfigV2Schema,
+  PRIVATE_CANVAS_OBSERVED_CAPABILITIES,
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
   privateCanvasAuthoredVisitMetrics,
   privateCanvasPreviewCardSchema,
@@ -136,10 +137,7 @@ export const privateCanvasSourcePreviewRequestSchema = z.strictObject({
   source: dataSourceSchema,
 });
 
-export const PRIVATE_CANVAS_OBSERVED_CAPABILITIES = [
-  "session.observed_views_histogram",
-  "visitor.observed_sessions_histogram",
-] as const;
+export { PRIVATE_CANVAS_OBSERVED_CAPABILITIES };
 export const privateCanvasObservedPreviewRequestSchema = z.strictObject({
   capability: z.enum(PRIVATE_CANVAS_OBSERVED_CAPABILITIES),
   source: dataSourceSchema,

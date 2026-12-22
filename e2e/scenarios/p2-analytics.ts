@@ -2485,6 +2485,20 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     baseURL,
     page,
   }) => {
+    await observedCanvasScenario({ page, baseURL }, false);
+  });
+
+  test("DAG Golden 4 persists observed Session and Visitor bands through the owner card editor", async ({
+    page,
+    baseURL,
+  }) => {
+    await observedCanvasScenario({ page, baseURL }, true);
+  });
+
+  async function observedCanvasScenario(
+    { page, baseURL }: { page: Page; baseURL: string | undefined },
+    storedCard: boolean,
+  ) {
     test.setTimeout(180_000);
     if (
       !baseURL ||
@@ -2492,10 +2506,13 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     )
       throw new Error("This observation fixture needs a local Worker.");
 
-    const slug = "dag-observed-canvas";
+    const slug = storedCard ? "dag-observed-card-edit" : "dag-observed-canvas";
     const username = slug + "-owner";
     const password = slug + "-local-password";
-    const dashboardId = "34567890-1234-4234-8234-123456789ac2";
+    const dashboardId = storedCard
+      ? "34567890-1234-4234-8234-123456789ac3"
+      : "34567890-1234-4234-8234-123456789ac2";
+    const queryId = storedCard ? "visit-views" : "views";
     const cardId = "observed-fixture-views";
     await signIn(page, "admin", context.adminPassword);
     const owner = await apiRequest<User & { team: Team }>(
@@ -2542,12 +2559,18 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         {
           id: cardId,
           title: "Observed fixture views",
+          ...(storedCard
+            ? { description: "Owner-authored distribution note" }
+            : {}),
           queries: [
             {
               kind: "explore",
-              id: "views",
+              id: queryId,
               source,
-              context: { filterMode: "inherit", comparison: "never" },
+              context: {
+                filterMode: storedCard ? "independent" : "inherit",
+                comparison: "never",
+              },
               definition: {
                 source: "visit",
                 measures: [
@@ -2561,7 +2584,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             mode: "preset",
             presetId: "metric",
             presetVersion: 1,
-            bindings: { value: [{ datasetId: "views", fieldId: "views" }] },
+            bindings: { value: [{ datasetId: queryId, fieldId: "views" }] },
           },
         },
       ],
@@ -2660,6 +2683,17 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await expect(canvas.locator("[data-canvas-scalar-display]")).toHaveText(
       "4",
     );
+    if (storedCard) {
+      await verifyStoredObservedHistogram(
+        page,
+        detailPath,
+        dashboardId,
+        cardId,
+        siteIds,
+        visibleTimestamp,
+      );
+      return;
+    }
     const disclosure = canvas.getByRole("button", {
       name: "Observed activity",
       exact: true,
@@ -2824,7 +2858,323 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     expect(legacy.status).toBe(beforeLegacy.status);
     expect(legacy.payload.error?.code).toBe(beforeLegacy.payload.error?.code);
     expect(operations).toEqual(["preview", "preview", "preview"]);
-  });
+  }
+
+  // Independent SQL oracle and genuine page-originated requests. No mocked
+  // fetch/route, explicit authoring RPC, preview panel or Demo response.
+  async function verifyStoredObservedHistogram(
+    page: Page,
+    detailPath: string,
+    dashboardId: string,
+    cardId: string,
+    siteIds: readonly string[],
+    firstAt: number,
+  ) {
+    const state = resolve(".tmp", "e2e", context.runId, "state");
+    const configured = process.env.INSIGHTFLARE_E2E_PERSISTENCE_PATH;
+    if (!configured || resolve(configured) !== state)
+      throw Error("Expected isolated E2E persistence");
+    const dir = join(state, "v3", "d1", "miniflare-D1DatabaseObject");
+    const candidates = readdirSync(dir).filter((file) =>
+      /^[0-9a-f]{64}\.sqlite$/.test(file),
+    );
+    expect(candidates).toHaveLength(1);
+    const db = new DatabaseSync(join(dir, candidates[0]!), { readOnly: true });
+    type Grain = "session" | "visitor";
+    type Read = {
+      cardId: string;
+      status: string;
+      queries: { queryId: string; status: string }[];
+      datasets: {
+        id: string;
+        kind: string;
+        columns: { id: string }[];
+        rows: { values: Record<string, { kind: string; value?: unknown }> }[];
+        metadata: {
+          window?: { fromMs: number; toMs: number };
+          precision: string;
+          completeness: string;
+        };
+      }[];
+    };
+    const ids = {
+      session: "session.observed_views_histogram",
+      visitor: "visitor.observed_sessions_histogram",
+    } as const;
+    const names = {
+      session: /^Session.*Views per session$/,
+      visitor: /^Visitor.*Distinct session keys per visitor$/,
+    };
+    const fields = { session: "observedSessions", visitor: "observedVisitors" };
+    const source = { type: "sites", siteIds };
+    const stored = () => {
+      const row = db
+        .prepare(
+          "SELECT revision,config_version,config_json FROM dashboards WHERE id=?",
+        )
+        .get(dashboardId);
+      if (!row || typeof row.config_json !== "string")
+        throw Error("Missing physical dashboard");
+      expect(row.config_version).toBe(3);
+      return {
+        revision: row.revision,
+        config: JSON.parse(row.config_json) as {
+          defaults: unknown;
+          layout: unknown;
+          cards: { id: string; title: string; queries: { id: string }[] }[];
+        },
+      };
+    };
+    const oracle = (grain: Grain, from: number, to: number) => {
+      expect(siteIds).toHaveLength(2);
+      expect(from).toBeLessThanOrEqual(firstAt);
+      expect(to).toBeGreaterThan(firstAt + 3);
+      const group =
+        grain === "session"
+          ? "SELECT count(*) AS n FROM selected WHERE trim(session_id)<>'' GROUP BY site_id, session_id"
+          : "SELECT count(DISTINCT CASE WHEN trim(session_id)<>'' THEN session_id END) AS n FROM selected WHERE trim(visitor_id)<>'' GROUP BY site_id, visitor_id";
+      const label =
+        grain === "session"
+          ? "CASE WHEN n=1 THEN 'one' WHEN n=2 THEN 'two' WHEN n<=5 THEN 'threeToFive' ELSE 'sixPlus' END"
+          : "CASE WHEN n=0 THEN 'zero' WHEN n=1 THEN 'one' WHEN n=2 THEN 'two' ELSE 'threePlus' END";
+      const results = db
+        .prepare(
+          "WITH selected AS (SELECT * FROM visits WHERE site_id IN (?,?) AND started_at>=? AND started_at<?), grouped AS (" +
+            group +
+            "), banded AS (SELECT " +
+            label +
+            " AS band FROM grouped) SELECT band, count(*) AS n FROM banded GROUP BY band",
+        )
+        .all(siteIds[0]!, siteIds[1]!, from, to);
+      const bands =
+        grain === "session"
+          ? ["one", "two", "threeToFive", "sixPlus"]
+          : ["zero", "one", "two", "threePlus"];
+      const counts = Object.fromEntries(bands.map((b) => [b, 0]));
+      for (const row of results) counts[String(row.band)] = Number(row.n);
+      // Assert the seeded discriminating case too: the same visitor label at
+      // B must not merge into A; B has a visit but no observed session key.
+      expect(counts).toEqual(
+        grain === "session"
+          ? { one: 1, two: 1, threeToFive: 0, sixPlus: 0 }
+          : { zero: 1, one: 0, two: 1, threePlus: 0 },
+      );
+      return counts;
+    };
+    const verify = (
+      read: Read,
+      grain: Grain,
+      range: { from: string; to: string },
+    ) => {
+      const from = Date.parse(range.from),
+        to = Date.parse(range.to);
+      expect(read).toMatchObject({
+        cardId,
+        status: "ok",
+        queries: [{ queryId: "visit-views", status: "ok" }],
+      });
+      expect(read.datasets).toHaveLength(1);
+      const ds = read.datasets[0]!;
+      expect(ds).toMatchObject({
+        id: "visit-views",
+        kind: "table",
+        metadata: {
+          precision: "exact",
+          completeness: "complete",
+          provider: { basis: "report-only", status: "observed" },
+          window: { fromMs: from, toMs: to },
+        },
+      });
+      expect(ds.columns.map((c) => c.id)).toEqual([
+        "band",
+        "minimum",
+        "maximumInclusive",
+        fields[grain],
+      ]);
+      expect(ds.rows).toHaveLength(4);
+      const counts = Object.fromEntries(
+        ds.rows.map(({ values }) => {
+          const band = values.band,
+            count = values[fields[grain]];
+          expect(band?.kind).toBe("value");
+          expect(count?.kind).toBe("value");
+          expect(typeof count?.value).toBe("number");
+          return [String(band?.value), count?.value];
+        }),
+      );
+      expect(counts).toEqual(oracle(grain, from, to));
+    };
+    const matches = (url: URL, view: string) =>
+      url.pathname === detailPath &&
+      url.searchParams.get("configVersion") === "3" &&
+      url.searchParams.get("view") === view;
+    const batch = () =>
+      page.waitForResponse((resp) => {
+        const url = new URL(resp.url());
+        return (
+          resp.request().method() === "GET" &&
+          matches(url, "data-batch") &&
+          url.searchParams.getAll("cardId").includes(cardId)
+        );
+      });
+    const persistedRequest = (method: "PATCH" | "POST", capability?: string) =>
+      page.waitForResponse((resp) => {
+        const r = resp.request(),
+          url = new URL(resp.url());
+        return (
+          matches(url, "data") &&
+          url.searchParams.get("cardId") === cardId &&
+          r.method() === method &&
+          (!capability ||
+            r.postDataJSON()?.draftCard?.queries?.[0]?.definition
+              ?.capability === capability)
+        );
+      });
+    const canvas = page.locator("[data-private-scoped-canvas]");
+    const pencil = canvas.locator(
+      '[data-edit-scoped-visit-project="' + cardId + '"]',
+    );
+    const dialog = page.getByRole("dialog", { name: "Edit card", exact: true });
+    const done = dialog.getByRole("button", { name: "Done", exact: true });
+    const evidence: unknown[] = [];
+    try {
+      const original = stored();
+      const readDetail = async () => {
+        const result = await apiRequest<{
+          dashboard: { revision: number; config: typeof original.config };
+        }>(page, "GET", detailPath + "?configVersion=3");
+        expect(result.status).toBe(200);
+        if (!result.payload.dashboard) throw Error("Missing owner detail");
+        return result.payload.dashboard;
+      };
+      const baseline = await readDetail();
+      let revision = 1;
+      for (const grain of ["session", "visitor"] as const) {
+        await pencil.click();
+        await expect(done).toBeDisabled();
+        if (grain === "visitor")
+          await expect(
+            dialog.getByRole("button", { name: names.session }),
+          ).toHaveAttribute("aria-pressed", "true");
+        const preview = persistedRequest("POST", ids[grain]);
+        await dialog.getByRole("button", { name: names[grain] }).click();
+        const response = await preview,
+          request = response.request().postDataJSON();
+        expect(response.status()).toBe(200);
+        expect(request).toMatchObject({
+          expectedRevision: revision,
+          draftCard: {
+            id: cardId,
+            title: original.config.cards[0]!.title,
+            queries: [
+              {
+                id: "visit-views",
+                kind: "explore",
+                source,
+                definition: { source: grain, capability: ids[grain] },
+              },
+            ],
+            transforms: [],
+            visualization: {
+              presetId: "table",
+              bindings: {
+                dimensions: [{ datasetId: "visit-views", fieldId: "band" }],
+                measures: [
+                  { datasetId: "visit-views", fieldId: fields[grain] },
+                ],
+              },
+            },
+          },
+        });
+        const previewRead = (await response.json()).data as Read;
+        verify(previewRead, grain, request.timeRange);
+        await expect(
+          dialog
+            .locator("[data-card-editor-preview]")
+            .getByText(
+              grain === "session"
+                ? "Observed sessions"
+                : "Observed site-local visitors",
+              { exact: true },
+            )
+            .first(),
+        ).toBeVisible();
+        expect(stored().revision).toBe(revision);
+        const saving = persistedRequest("PATCH");
+        await done.click();
+        const patch = await saving;
+        expect(patch.status()).toBe(200);
+        expect(patch.request().postDataJSON()).toEqual({
+          expectedRevision: revision,
+          draftCard: request.draftCard,
+        });
+        expect(await patch.json()).toMatchObject({ revision: revision + 1 });
+        await expect(dialog).toBeHidden();
+        revision++;
+        const saved = stored();
+        expect(saved.revision).toBe(revision);
+        const detail = await readDetail();
+        expect(detail.revision).toBe(revision);
+        expect(detail.config.defaults).toEqual(baseline.config.defaults);
+        expect(detail.config.layout).toEqual(baseline.config.layout);
+        expect(saved.config.cards).toEqual([request.draftCard]);
+        // Wait for an actual navigation before arming the batch check so a
+        // post-save refetch from the previous document cannot satisfy it.
+        const href = page.url();
+        await page.goto("about:blank");
+        const firstRead = batch();
+        await page.goto(href, { waitUntil: "domcontentloaded" });
+        const cold = await firstRead;
+        expect(cold.status()).toBe(200);
+        const reload = batch();
+        await page.reload({ waitUntil: "domcontentloaded" });
+        const savedResponse = await reload,
+          url = new URL(savedResponse.url());
+        expect(savedResponse.status()).toBe(200);
+        const range = JSON.parse(url.searchParams.get("timeRange")!) as {
+          from: string;
+          to: string;
+        };
+        const items = (await savedResponse.json()).cards as {
+          cardId: string;
+          data: Read;
+        }[];
+        const item = items.find((x) => x.cardId === cardId);
+        if (!item) throw Error("Missing persisted card from browser batch");
+        verify(item.data, grain, range);
+        await expect(
+          canvas
+            .getByText(
+              grain === "session"
+                ? "Observed sessions"
+                : "Observed site-local visitors",
+              { exact: true },
+            )
+            .first(),
+        ).toBeVisible();
+        await expect(pencil).toBeEnabled();
+        evidence.push({
+          grain,
+          revision,
+          range,
+          preview: previewRead.datasets[0]!.rows,
+          saved: item.data.datasets[0]!.rows,
+          sqlite: oracle(grain, Date.parse(range.from), Date.parse(range.to)),
+        });
+      }
+      await pencil.click();
+      await expect(
+        dialog.getByRole("button", { name: names.visitor }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(done).toBeDisabled();
+      await test.info().attach("observed-card-real-reads-vs-sqlite", {
+        body: JSON.stringify(evidence, null, 2),
+        contentType: "application/json",
+      });
+    } finally {
+      db.close();
+    }
+  }
 
   test("DAG DST private Visit hourly preview: repeated local hour and exclusive bound", async ({
     baseURL,

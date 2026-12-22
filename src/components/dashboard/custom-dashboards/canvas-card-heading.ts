@@ -103,6 +103,15 @@ export function canvasDefaultTitle(
           : label;
     }
   }
+  if (firstQuery?.kind === "explore" && "capability" in firstQuery.definition) {
+    const labels = messages.customDashboards.canvas.editor;
+    return (
+      card.title ||
+      (firstQuery.definition.source === "session"
+        ? labels.observedSessionDistribution
+        : labels.observedVisitorDistribution)
+    );
+  }
   if (card.title) return card.title;
   const visual = card.visualization;
   if (visual.mode !== "preset") return "";

@@ -9,9 +9,12 @@ import {
 } from "@/lib/custom-dashboards/client/api";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import {
+  buildPrivateCanvasObservedCard,
   type DashboardCardV2,
   type DashboardConfigV2,
   type DashboardQueryV2,
+  type PrivateCanvasObservedCapability,
+  privateCanvasObservedHistogram,
   type PrivateCanvasPreviewCard,
   type PrivateCanvasVisitProject,
   privateCanvasVisitProjectState,
@@ -36,7 +39,10 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { useCanvasCardData } from "./canvas-card";
 import { canvasDefaultTitle, canvasSeriesLabels } from "./canvas-card-heading";
 import { ChartRail } from "./canvas-chart-rail";
-import { relabelCanvasDatasets } from "./canvas-column-labels";
+import {
+  observedCanvasNote,
+  relabelCanvasDatasets,
+} from "./canvas-column-labels";
 import { useCanvasEditorChecks } from "./canvas-editor-checks";
 import {
   DiscardChangesDialog,
@@ -494,14 +500,45 @@ function ScopedProjectEditor({
   const draft = useMemo(() => privateCanvasVisitProjectState(card), [card]);
   const difference = useMemo(() => scopedVisitDifference(card), [card]);
   const [choosingSecond, setChoosingSecond] = useState(false);
-  const supported = Boolean(draft || difference);
+  const histogram = useMemo(() => privateCanvasObservedHistogram(card), [card]);
+  const supported = Boolean(draft || difference || histogram);
+  // Do not replace an existing Project or dual-source graph in one click.
+  const canChooseHistogram = Boolean(histogram || (draft && !draft.project));
+  const chooseHistogram = (capability: PrivateCanvasObservedCapability) => {
+    const query = card.queries[0];
+    if (
+      !query ||
+      !canChooseHistogram ||
+      histogram?.definition.capability === capability
+    )
+      return;
+    const preset =
+      histogram && visual.mode === "preset" && visual.presetId === "table"
+        ? "table"
+        : getCanvasPreset("category-bar")?.allowedSizes.includes(size)
+          ? "category-bar"
+          : "table";
+    const next = buildPrivateCanvasObservedCard(
+      card.id,
+      card.title,
+      query.source,
+      capability,
+      preset,
+      query.id,
+    );
+    if (next)
+      history.set(
+        { ...next, description: card.description },
+        { checkpoint: true },
+      );
+  };
   const base = useMemo(
     () => privateCanvasVisitProjectState(initialCard),
     [initialCard],
   );
   const host = useMemo(
     () =>
-      difference
+      difference || histogram
         ? privateScopedCanvasDraftHost(
             viewer,
             teamId,
@@ -517,7 +554,7 @@ function ScopedProjectEditor({
             card.id,
             draft?.project ?? null,
           ),
-    [viewer, teamId, dashboardId, revision, card, draft, difference],
+    [viewer, teamId, dashboardId, revision, card, draft, difference, histogram],
   );
   const read = useCanvasCardData({
     host,
@@ -577,6 +614,33 @@ function ScopedProjectEditor({
     difference &&
     response?.datasets.find((d) => d.id === difference.formula.id)?.rows[0]
       ?.values[difference.output.fieldId];
+  const observedData =
+    histogram && response?.datasets.find((d) => d.id === histogram.id);
+  const observedReady = !!(
+    histogram &&
+    observedData?.kind === "table" &&
+    observedData.metadata.completeness === "complete" &&
+    observedData.metadata.precision === "exact" &&
+    !observedData.metadata.truncated &&
+    !observedData.metadata.cursor &&
+    observedData.columns.some((c) => c.id === "band") &&
+    observedData.columns.some(
+      (c) =>
+        c.id ===
+        (histogram.definition.source === "session"
+          ? "observedSessions"
+          : "observedVisitors"),
+    ) &&
+    response?.queries.some(
+      (q) => q.queryId === histogram.id && q.status === "ok",
+    )
+  );
+  const observedNoteKey =
+    histogram &&
+    observedCanvasNote(
+      histogram.definition.source,
+      observedReady && response?.status === "ok" ? observedData : undefined,
+    );
   const canApply = Boolean(
     dirty &&
     !saving &&
@@ -586,11 +650,13 @@ function ScopedProjectEditor({
       ? signedValue?.kind === "value" &&
         typeof signedValue.value === "number" &&
         Number.isSafeInteger(signedValue.value)
-      : draft?.project && changed),
+      : histogram
+        ? observedReady
+        : draft?.project && changed),
   );
   const submit = () => {
     if (!canApply) return;
-    if (difference) onSubmit({ kind: "draft", card });
+    if (difference || histogram) onSubmit({ kind: "draft", card });
     else if (draft?.project)
       onSubmit({ kind: "project", project: draft.project });
   };
@@ -615,9 +681,11 @@ function ScopedProjectEditor({
         icon={RiBarChartBoxLine}
         title={dashboard.editor.editTitle}
         description={copy(
-          difference
-            ? "scopedDifferenceDescription"
-            : "scopedProjectSourceLocked",
+          histogram
+            ? "observedEvidence"
+            : difference
+              ? "scopedDifferenceDescription"
+              : "scopedProjectSourceLocked",
         )}
         labels={{
           configure: dashboard.editor.configure,
@@ -642,8 +710,46 @@ function ScopedProjectEditor({
               <p className="text-sm text-muted-foreground">
                 {catalog.label(initialCard.queries[0]!.source)}
               </p>
+              {canChooseHistogram && !choosingSecond && (
+                <div
+                  role="group"
+                  aria-label={copy("observedGrain")}
+                  className="flex flex-wrap gap-2"
+                >
+                  {(
+                    [
+                      [
+                        "session.observed_views_histogram",
+                        "observedSessionDistribution",
+                      ],
+                      [
+                        "visitor.observed_sessions_histogram",
+                        "observedVisitorDistribution",
+                      ],
+                    ] as const
+                  ).map(([capability, label]) => (
+                    <Button
+                      key={capability}
+                      type="button"
+                      size="sm"
+                      variant={
+                        histogram?.definition.capability === capability
+                          ? "secondary"
+                          : "outline"
+                      }
+                      aria-pressed={
+                        histogram?.definition.capability === capability
+                      }
+                      onClick={() => chooseHistogram(capability)}
+                    >
+                      {copy(label)}
+                    </Button>
+                  ))}
+                </div>
+              )}
               {renderSecondSource &&
                 supported &&
+                !histogram &&
                 (choosingSecond ? (
                   renderSecondSource(
                     card.queries[1]?.source ?? card.queries[0]!.source,
@@ -697,7 +803,7 @@ function ScopedProjectEditor({
                     history.set({ ...card, transforms }, { checkpoint: true })
                   }
                 />
-              ) : (
+              ) : histogram ? null : (
                 <CanvasTransformControls
                   scope="scoped-project"
                   card={card}
@@ -732,7 +838,7 @@ function ScopedProjectEditor({
                 />
               )}
             </FormSection>
-            {!difference && visual.mode === "preset" ? (
+            {!difference && !histogram && visual.mode === "preset" ? (
               <FieldMapping
                 visual={visual}
                 fields={fields}
@@ -759,9 +865,18 @@ function ScopedProjectEditor({
               pending: read.isFetching,
               changed: false,
               invalid: !supported,
-              note: supported ? copy("scopedVisitsCardNote") : undefined,
+              note: observedNoteKey
+                ? copy(observedNoteKey)
+                : supported
+                  ? copy("scopedVisitsCardNote")
+                  : undefined,
             }}
             size={size}
+            emptyNotice={
+              observedNoteKey && observedNoteKey !== "observedEvidence"
+                ? copy(observedNoteKey)
+                : undefined
+            }
             title={card.title || copy("scopedVisitMetricViews")}
             locale={locale}
             messages={messages}

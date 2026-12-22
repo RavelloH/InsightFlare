@@ -19,6 +19,8 @@ import type { ObservedPageEntityGrain } from "@/lib/edge/analytics/providers/d1/
 import {
   preparePrivateCanvasObservedHistogram as planPrivateHistogram,
   prepareScopedApiObservedHistogram as planApiHistogram,
+  privateCanvasFactBudget,
+  type PrivateCanvasFactExecution,
 } from "@/lib/edge/analytics/providers/d1/internal/team";
 import { createD1FunnelDefinitionResource } from "@/lib/edge/analytics/providers/d1/resources/funnels";
 import { createD1GoalDefinitionResource } from "@/lib/edge/analytics/providers/d1/resources/goals";
@@ -139,12 +141,18 @@ export function preparePrivateCanvasObservedHistogram<
   context: QueryContext,
   time: SemanticTemporalDomains,
   execution: EventExploreExecution,
+  sharedExecution?: PrivateCanvasFactExecution,
 ) {
-  return planPrivateHistogram(
+  const plan = planPrivateHistogram(
     grain,
     env,
     requireObservedFactReadScope("private-histogram", context, subject),
     time,
     execution,
   );
+  if (sharedExecution)
+    privateCanvasFactBudget(sharedExecution).reserve(
+      plan.plannedFactStatements,
+    );
+  return plan;
 }

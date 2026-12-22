@@ -34,6 +34,7 @@ import {
   normalizePrivateCanvasConfig,
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
   privateCanvasConversionCard,
+  privateCanvasObservedHistogram,
   type PrivateCanvasPreviewCard,
   privateCanvasSourcePreviewQuery,
   privateCanvasVisitProjectState,
@@ -1019,6 +1020,7 @@ function canvasSelectionReadInput(
       ...selection,
       filterDsl: selectedFilter.filterDsl,
     }),
+    storedDefaults: config.defaults,
     factBrush: selectedFilter.factBrush,
     timeRange: selection.timeRange,
     interval: selection.interval,
@@ -1581,8 +1583,26 @@ async function editPrivateScopedCanvasData(
   if (draftCard.id !== before.id)
     return fail(request, 400, "invalid_dashboard");
 
-  const alignment = compileScopedVisitAlignmentGraph(draftCard);
-  if (!alignment.ok) return fail(request, 422, "invalid_dashboard");
+  const observed = privateCanvasObservedHistogram(draftCard);
+  if (observed) {
+    const savedObserved = privateCanvasObservedHistogram(before);
+    const beforeProject = privateCanvasVisitProjectState(before);
+    const original = before.queries[0];
+    if (
+      (!savedObserved && (!beforeProject || beforeProject.project !== null)) ||
+      !original ||
+      original.id !== observed.id ||
+      !samePrivateCanvasSource(original.source, observed.source) ||
+      before.title !== draftCard.title ||
+      before.description !== draftCard.description
+    )
+      return fail(request, 422, "invalid_dashboard");
+  }
+  const alignment = observed
+    ? null
+    : compileScopedVisitAlignmentGraph(draftCard);
+  if (!observed && !alignment?.ok)
+    return fail(request, 422, "invalid_dashboard");
   const candidate = privateScopedDashboardConfigSchema.safeParse({
     ...saved,
     cards: saved.cards.map((card) =>
@@ -1614,7 +1634,7 @@ async function editPrivateScopedCanvasData(
       saved,
       candidate.data,
       before,
-      alignment.plan.card,
+      draftCard,
       expectedRevision,
     );
   const input = canvasSelectionReadInput(
@@ -1626,6 +1646,36 @@ async function editPrivateScopedCanvasData(
   if (!input) return fail(request, 400, "invalid_dashboard");
   if (input.reference || input.factBrush)
     return fail(request, 422, "invalid_dashboard");
+
+  if (observed) {
+    const { readPrivateCanvasCardData } = await import("./canvas-private");
+    // Do not expose a draft after a concurrent edit or ownership change.
+    let data: CanvasCardRead;
+    try {
+      data = await readPrivateCanvasCardData(request, env, {
+        ...input,
+        card: draftCard,
+        allowScopedExplore: true,
+        shareScopedBudget: true,
+      });
+    } catch (error) {
+      const { CanvasRequestWindowError } = await import("./card-data");
+      if (error instanceof CanvasRequestWindowError)
+        return fail(request, 400, error.code);
+      throw error;
+    }
+    const stale = await unchangedOwnerPreview(
+      request,
+      env,
+      session,
+      row,
+      teamId,
+      expectedRevision,
+    );
+    return (
+      stale ?? jsonResponseFor(request, { data }, 200, privateCanvasNoStore)
+    );
+  }
 
   const [
     { readPrivateCanvasVisitAlignmentProof },
@@ -1645,23 +1695,15 @@ async function editPrivateScopedCanvasData(
 
     // A concurrent edit can finish while the fact reads are in flight. Don't
     // publish the draft after the row's owner, scope, format or revision moves.
-    const current = await readDashboard(env, row.id);
-    if (
-      !current ||
-      current.ownerUserId !== session.userId ||
-      current.teamId !== teamId ||
-      current.visibility !== "private" ||
-      current.configVersion !== PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION
-    )
-      return fail(request, 404, "dashboard_not_found");
-    if (
-      current.revision !== expectedRevision ||
-      current.configJson !== row.configJson
-    )
-      return fail(request, 409, "dashboard_revision_conflict", {
-        currentRevision: current.revision,
-      });
-
+    const stale = await unchangedOwnerPreview(
+      request,
+      env,
+      session,
+      row,
+      teamId,
+      expectedRevision,
+    );
+    if (stale) return stale;
     const queries: CanvasCardRead["queries"] = draftCard.queries.map(
       ({ id }) => {
         if (!result.ok)
@@ -1692,6 +1734,34 @@ async function editPrivateScopedCanvasData(
   }
 }
 
+async function unchangedOwnerPreview(
+  request: Request,
+  env: Env,
+  session: EdgeSessionClaims,
+  row: DashboardRow,
+  teamId: string,
+  expectedRevision: number,
+): Promise<Response | null> {
+  const current = await readDashboard(env, row.id);
+  if (
+    !current ||
+    current.ownerUserId !== session.userId ||
+    current.teamId !== teamId ||
+    current.visibility !== "private" ||
+    current.configVersion !== PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION
+  )
+    return fail(request, 404, "dashboard_not_found");
+  if (
+    current.revision !== expectedRevision ||
+    current.configJson !== row.configJson
+  )
+    return fail(request, 409, "dashboard_revision_conflict", {
+      currentRevision: current.revision,
+    });
+
+  return null;
+}
+
 async function savePrivateScopedCanvasData(
   request: Request,
   env: Env,
@@ -1706,6 +1776,7 @@ async function savePrivateScopedCanvasData(
 ): Promise<Response> {
   if (
     (!privateCanvasVisitProjectState(before) &&
+      !privateCanvasObservedHistogram(before) &&
       !compileScopedVisitAlignmentGraph(before).ok) ||
     card.title !== before.title ||
     card.description !== before.description
@@ -2047,9 +2118,10 @@ async function readPrivateScopedDashboard(
   const shareScopedBudget = saved.config.cards.some(
     (card) =>
       cardIds.includes(card.id) &&
-      card.queries.length === 2 &&
-      card.transforms.some((node) => node.kind === "align") &&
-      compileScopedVisitAlignmentGraph(card).ok,
+      (Boolean(privateCanvasObservedHistogram(card)) ||
+        (card.queries.length === 2 &&
+          card.transforms.some((node) => node.kind === "align") &&
+          compileScopedVisitAlignmentGraph(card).ok)),
   );
   const selected = { ...input, allowScopedExplore: true, shareScopedBudget };
   if (view === "data-batch")

@@ -32,6 +32,7 @@ import {
   type DataSource,
 } from "@/lib/custom-dashboards/contract/config";
 import {
+  buildPrivateCanvasObservedCard,
   buildPrivateCanvasVisitCard,
   dashboardConfigV2Schema,
   migrateDashboardConfigV1,
@@ -247,6 +248,258 @@ const factStatement =
   /\b(?:visits|events|visit_hourly_rollups|event_hourly_rollups)\b/i;
 
 describe("dashboard resource API", () => {
+  it("previews, CAS-saves and reloads both raw observed distributions on the ordinary owner card path", async () => {
+    const { database, env } = fixture();
+    const id = "4317dcb9-6ab3-461a-a582-1a176a5b0dac",
+      team = { type: "team", teamId: "team-a" } as const;
+    const keys = ["session-card", "visitor-card", "sibling"] as const,
+      q = "visit-views";
+    insertReadOnlyScopedDashboard(database, id, "owner", "team-a", team, keys);
+    const config = persistedScopedConfig(team, keys);
+    const cards = keys.map((key) =>
+      buildPrivateCanvasVisitCard(key, key, team)!,
+    );
+    database
+      .prepare("UPDATE dashboards SET config_json=? WHERE id=?")
+      .run(JSON.stringify({ ...config, cards }), id);
+    database.exec("INSERT INTO site_identities(site_id) SELECT id FROM sites");
+    const from = Date.parse("2026-12-15T05:00:00Z"),
+      to = from + 3600000;
+    const insert =
+      database.prepare(`INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname)
+     SELECT site_pk,site_id,?,?,?,'/',?,?,'complete','fixture.test' FROM site_identities WHERE site_id=?`);
+    for (const [i, [site, session, visitor, at]] of (
+      [
+        ["site-a1", "overlap", "v", from],
+        ["site-a1", "overlap", "v", from + 1],
+        ["site-a1", "  ", "w", from + 2],
+        ["site-a2", "overlap", "v", to - 1],
+        ["site-a2", "exclusive", "v2", to],
+        ["site-a2", "earlier", "old", from - 1],
+        ["site-b1", "foreign", "foreign", from],
+      ] as const
+    ).entries())
+      insert.run("golden-page-" + i, session, visitor, at, at, site);
+    database.exec(`INSERT INTO event_names(site_pk,name,created_at) SELECT site_pk,'never-a-page',1 FROM site_identities WHERE site_id='site-a1';
+        INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,visitor_id,session_id,node_count,payload_bytes)
+        SELECT site_pk,'standalone-only',id,${from},${from},'server','only-event-v','only-event-s',1,2 FROM event_names WHERE name='never-a-page'`);
+    // Independent SQL population: first form site-local observed entities, not facts or global identities.
+    const sessionCounts = database
+      .prepare(
+        "SELECT COUNT(*) n FROM visits WHERE site_id IN ('site-a1','site-a2') AND started_at>=? AND started_at<? AND TRIM(session_id)<>'' GROUP BY site_pk,session_id ORDER BY n",
+      )
+      .all(from, to)
+      .map((x) => x.n);
+    const visitorCounts = database
+      .prepare(
+        "SELECT COUNT(DISTINCT CASE WHEN TRIM(session_id)<>'' THEN session_id END) n FROM visits WHERE site_id IN ('site-a1','site-a2') AND started_at>=? AND started_at<? AND TRIM(visitor_id)<>'' GROUP BY site_pk,visitor_id ORDER BY n",
+      )
+      .all(from, to)
+      .map((x) => x.n);
+    expect(sessionCounts).toEqual([1, 2]);
+    expect(visitorCounts).toEqual([0, 1, 1]);
+    const spec = [
+      ["session.observed_views_histogram", "observedSessions", [1, 1, 0, 0]],
+      ["visitor.observed_sessions_histogram", "observedVisitors", [1, 2, 0, 0]],
+    ] as const;
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] },
+      traced = { ...env, DB: createSqliteD1Database(database, trace) } as Env;
+    const facts = () => trace.preparedSql.filter((s) => factStatement.test(s)),
+      writes = () => trace.preparedSql.filter((s) => /^UPDATE\b/i.test(s));
+    const timeRange = {
+      kind: "absolute",
+      from: new Date(from).toISOString(),
+      to: new Date(to).toISOString(),
+      timeZone: "America/New_York",
+    };
+    const base = "?configVersion=3&view=data&cardId=",
+      readRange = "&timeRange=" + encodeURIComponent(JSON.stringify(timeRange));
+    const row = () =>
+      database
+        .prepare("SELECT config_json, revision FROM dashboards WHERE id=?")
+        .get(id)!;
+    for (const [index, [cap, field, expected]] of spec.entries()) {
+      const cardId = keys[index]!,
+        draftCard = buildPrivateCanvasObservedCard(
+          cardId,
+          cardId,
+          team,
+          cap,
+          "table",
+          q,
+        );
+      expect(draftCard).not.toBeNull();
+      const expectedRevision = index + 1,
+        body = { expectedRevision, draftCard },
+        query = base + cardId;
+      const before = row();
+      trace.preparedSql.length = 0;
+      const preview = await call(traced, "owner", "POST", {
+        id,
+        query,
+        body: { ...body, timeRange },
+      });
+      expect(preview.status).toBe(200);
+      expect(preview.json.data.status).toBe("ok");
+      const ds = preview.json.data.datasets[0];
+      expect(
+        ds.rows.map(
+          (r: { values: Record<string, { value: number }> }) =>
+            r.values[field]!.value,
+        ),
+      ).toEqual(expected);
+      expect(ds.metadata).toMatchObject({
+        provenance: "raw",
+        factSource: "visit",
+        precision: "exact",
+        provider: { status: "observed", basis: "report-only" },
+      });
+      expect(facts()).toHaveLength(1);
+      expect(writes()).toHaveLength(0);
+      expect(row()).toEqual(before);
+      trace.preparedSql.length = 0;
+      expect(
+        (await call(traced, "owner", "PATCH", { id, query, body })).json
+          .revision,
+      ).toBe(expectedRevision + 1);
+      expect(writes()).toHaveLength(1);
+      expect(facts()).toHaveLength(0);
+      expect(
+        (await call(traced, "owner", "PATCH", { id, query, body })).status,
+      ).toBe(409);
+      expect(
+        (await call(traced, "owner", "GET", { id, query: query + readRange }))
+          .json.data.datasets,
+      ).toEqual([ds]);
+      const empty = {
+        ...timeRange,
+        from: new Date(to + 2000).toISOString(),
+        to: new Date(to + 4000).toISOString(),
+      };
+      const e = await call(traced, "owner", "GET", {
+        id,
+        query:
+          query + "&timeRange=" + encodeURIComponent(JSON.stringify(empty)),
+      });
+      expect(e.json.data.datasets[0]).toMatchObject({
+        rows: [],
+        metadata: { provider: { status: "empty" } },
+      });
+      const denied = await call(traced, "owner", "GET", {
+        id,
+        query:
+          query +
+          readRange +
+          "&filterDsl=" +
+          encodeURIComponent('page.path eq "/nonexistent"'),
+      });
+      expect(denied.json.data).toMatchObject({
+        status: "unavailable",
+        datasets: [],
+      });
+    }
+    trace.preparedSql.length = 0;
+    const batch = await call(traced, "owner", "GET", {
+      id,
+      query:
+        "?configVersion=3&view=data-batch&cardId=session-card&cardId=visitor-card" +
+        readRange,
+    });
+    expect(
+      batch.json.cards.map(
+        (item: { data: { status: string } }) => item.data.status,
+      ),
+    ).toEqual(["ok", "ok"]);
+    expect(facts()).toHaveLength(2);
+    expect(facts().some((s) => /\bevents\b/i.test(s))).toBe(false);
+    expect(JSON.stringify(batch.json)).not.toMatch(
+      /only-event|foreign-site|golden-page|session_id|visitor_id/,
+    );
+    trace.preparedSql.length = 0;
+    expect(
+      (
+        await call(traced, "member", "GET", {
+          id,
+          query: base + keys[0] + readRange,
+        })
+      ).status,
+    ).toBe(404);
+    expect(facts()).toHaveLength(0);
+    const durable = JSON.parse(String(row().config_json));
+    expect(durable.cards[2]).toEqual(cards[2]);
+    expect(durable.layout).toEqual(config.layout);
+  });
+
+  it("charges observed fixed-band reads against the same request limit as ordinary scoped Views, without treating them as scalar cache hits", async () => {
+    const { database, env } = fixture(),
+      team = { type: "team", teamId: "team-a" } as const;
+    const v = buildPrivateCanvasVisitCard("v", "Views", team),
+      h = buildPrivateCanvasObservedCard(
+        "s",
+        "Session depth",
+        team,
+        "session.observed_views_histogram",
+        "table",
+      );
+    if (!v || !h) throw new Error("Expected two private card definitions");
+    const config = privateScopedDashboardConfigSchema.parse({
+      ...persistedScopedConfig(team, ["v", "s"]),
+      cards: [v, h],
+    });
+    database.exec("INSERT INTO site_identities(site_id) SELECT id FROM sites");
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] },
+      actual = { ...env, DB: createSqliteD1Database(database, trace) } as Env;
+    const nowMs = Date.parse("2026-12-16T00:00:00Z"),
+      req = new Request("https://app.test/private-saved");
+    const factCount = () =>
+      trace.preparedSql.filter((sql) => factStatement.test(sql)).length;
+    database
+      .prepare(
+        "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) SELECT site_pk,site_id,'budget-v','budget-s','budget-u','/',?1,?1,'complete','fixture.test' FROM site_identities WHERE site_id='site-a1'",
+      )
+      .run(nowMs - 5_400_000);
+    const select = (offset: number) => ({
+      kind: "absolute" as const,
+      from: new Date(nowMs - 7_200_000 + offset * 1000).toISOString(),
+      to: new Date(nowMs - 3_600_000 + offset * 1000).toISOString(),
+      timeZone: "UTC",
+    });
+    const read = (
+      request: Request,
+      card: NonNullable<typeof v>,
+      offset: number,
+    ) =>
+      readPrivateCanvasCardData(request, actual, {
+        session: session("owner"),
+        dashboardTeamId: "team-a",
+        allowScopedExplore: true,
+        shareScopedBudget: true,
+        nowMs,
+        config,
+        card,
+        timeRange: select(offset),
+      });
+    const views = await read(req, v, 0);
+    expect(views.status).toBe("ok");
+    expect(factCount()).toBe(2);
+    for (let i = 0; i < 22; i++)
+      expect((await read(req, h, i)).status).toBe("ok");
+    expect(factCount()).toBe(24);
+    // A repeated completed and authorized operation is not a new read.
+    expect((await read(req, h, 1)).status).toBe("ok");
+    const blocked = await read(req, h, 22);
+    expect(blocked).toMatchObject({
+      status: "unavailable",
+      queries: [{ queryId: "observed", code: "query-cost-exceeded" }],
+      datasets: [],
+    });
+    expect(factCount()).toBe(24);
+    expect(
+      (await read(new Request("https://app.test/new-read"), h, 22)).status,
+    ).toBe("ok");
+    expect(factCount()).toBe(25);
+  });
+
   it("previews observed Session and Visitor histograms only for a live private Canvas owner without saving", async () => {
     const { database, env } = fixture();
     const id = "4317dcb9-6ab3-461a-a582-1a176a5b0db1";

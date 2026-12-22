@@ -95,6 +95,7 @@ export function CardShell({
   messages,
   children,
   note,
+  emptyNotice,
   meta,
   loadingIndicator = true,
 }: {
@@ -104,6 +105,8 @@ export function CardShell({
   readonly children: ReactNode;
   /** Statistical caveat; shown on demand instead of a truncated line. */
   readonly note?: string;
+  /** Specific, verified absence reason; never replaces a failure or loading state. */
+  readonly emptyNotice?: string;
   /** Short secondary text aligned to the end of the header. */
   readonly meta?: ReactNode;
   /** Cards that draw their own loading state opt out of the block. */
@@ -204,7 +207,11 @@ export function CardShell({
           ) : notice ? (
             <div className="flex h-full flex-col items-center justify-center gap-1.5 px-4 text-center text-xs text-muted-foreground">
               <notice.Icon className="size-5 shrink-0 opacity-70" aria-hidden />
-              <span className="line-clamp-2">{notice.text}</span>
+              <span className="line-clamp-2">
+                {status === "empty"
+                  ? (emptyNotice ?? notice.text)
+                  : notice.text}
+              </span>
             </div>
           ) : (
             <span />

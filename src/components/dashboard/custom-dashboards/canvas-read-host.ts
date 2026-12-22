@@ -10,10 +10,11 @@ import {
 } from "@/lib/custom-dashboards/client/api";
 import { createCanvasCardBatcher } from "@/lib/custom-dashboards/client/canvas-card-batcher";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
-import type {
-  DashboardConfigV2,
-  PrivateCanvasPreviewCard,
-  PrivateCanvasVisitProject,
+import {
+  type DashboardConfigV2,
+  privateCanvasObservedHistogram,
+  type PrivateCanvasPreviewCard,
+  type PrivateCanvasVisitProject,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
@@ -158,10 +159,12 @@ export function privateScopedCanvasDraftHost(
             dashboardId,
             revision,
             card,
-            {
-              timeRange: selection.timeRange,
-              interval: selection.interval,
-            },
+            privateCanvasObservedHistogram(card)
+              ? selection
+              : {
+                  timeRange: selection.timeRange,
+                  interval: selection.interval,
+                },
             signal,
           ),
   };

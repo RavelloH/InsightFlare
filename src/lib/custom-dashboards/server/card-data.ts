@@ -1674,9 +1674,12 @@ export class CanvasRequestWindowError extends Error {
   }
 }
 
-function canvasGlobalWindow(
+export function canvasGlobalWindow(
   config: CanvasReadableConfig,
-  options: CanvasCardReadOptions,
+  options: Pick<
+    CanvasCardReadOptions,
+    "nowMs" | "timeRange" | "interval" | "privateDashboard"
+  >,
 ) {
   if (options.timeRange === undefined)
     return resolveTimeWindow(config.defaults.range.preset, options.nowMs, {
@@ -1928,6 +1931,14 @@ async function exploreCanvasQuery(
     status: "error",
     code,
   });
+  // Histograms are available only through the authenticated V3 owner host.
+  // A generic/projection-only/portable runtime cannot resolve their evidence.
+  if (
+    query.definition.source === "session" ||
+    query.definition.source === "visitor"
+  )
+    return pairUnavailable("capability-denied");
+
   if (
     requirePair &&
     (config.version !== PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION ||
@@ -2102,7 +2113,10 @@ async function exploreCanvasQuery(
     if (period && admitted && current.status === "ok" && ref.status === "ok") {
       // Only the result of the existing scoped pair dispatcher may mint
       // period comparison. The two adapted display datasets are not authority.
-      const fieldId = query.definition.measures[0]?.id;
+      const fieldId =
+        query.definition.source === "visit"
+          ? query.definition.measures[0]?.id
+          : undefined;
       if (fieldId) {
         const observedCurrent = verifiedVisitPeriodScalar(
           admitted[0],

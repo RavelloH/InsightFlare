@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { OBSERVED_FIXED_BAND_RECIPES } from "@/lib/analytics/calculation";
 import { canvasTransformSchema } from "@/lib/analytics/canvas-transforms-schema";
 import { type ColumnRef, columnRefSchema } from "@/lib/analytics/dataset";
 import {
@@ -32,6 +33,7 @@ import {
 } from "./config";
 import { dataDefinition, definitionsForShape } from "./definitions";
 import {
+  getCanvasPreset,
   mapLegacyPreset,
   type PresetId,
   visualizationV2Schema,
@@ -202,6 +204,50 @@ const privateScopedEventExploreQuery = z.strictObject({
   }),
 });
 
+export const PRIVATE_CANVAS_OBSERVED_CAPABILITIES = [
+  "session.observed_views_histogram",
+  "visitor.observed_sessions_histogram",
+] as const;
+export type PrivateCanvasObservedCapability =
+  (typeof PRIVATE_CANVAS_OBSERVED_CAPABILITIES)[number];
+
+const [sessionBandCapability, visitorBandCapability] =
+  PRIVATE_CANVAS_OBSERVED_CAPABILITIES;
+const privateObservedDefinition = z.discriminatedUnion("source", [
+  z.strictObject({
+    source: z.literal("session"),
+    capability: z.literal(sessionBandCapability),
+  }),
+  z.strictObject({
+    source: z.literal("visitor"),
+    capability: z.literal(visitorBandCapability),
+  }),
+]);
+
+// No arbitrary Explore dimensions, paging or server-only knobs are part of
+// this closed product query. Use ordinary sources and context defaults.
+const privateObservedQuery = z.strictObject({
+  ...commonQuery,
+  kind: z.literal("explore"),
+  definition: privateObservedDefinition,
+  context: queryContextSchema.superRefine((context, ctx) => {
+    if (
+      context.filterMode !== "independent" ||
+      context.filterDsl !== "" ||
+      context.operandFilterDsl !== undefined ||
+      context.scopePreference !== "auto" ||
+      context.range !== undefined ||
+      context.comparison !== "never"
+    )
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "An observed histogram requires an independent, unfiltered current window.",
+      });
+  }),
+});
+export type PrivateCanvasObservedQuery = z.output<typeof privateObservedQuery>;
+
 export const CANVAS_CONFIG_LIMITS = {
   queriesPerCard: 32,
   transformsPerCard: 16,
@@ -301,8 +347,58 @@ export const privateCanvasQuerySchema = z.union([
   dashboardQueryV2Schema,
   privateScopedVisitExploreQuery,
   privateScopedEventExploreQuery,
+  privateObservedQuery,
 ]);
 export type PrivateCanvasQuery = z.output<typeof privateCanvasQuerySchema>;
+
+export function isPrivateCanvasObservedQuery(
+  query: PrivateCanvasQuery,
+): query is PrivateCanvasObservedQuery {
+  return (
+    query.kind === "explore" &&
+    (query.definition.source === "session" ||
+      query.definition.source === "visitor")
+  );
+}
+
+/** Direct fixed-band result, not an editable generic Visit/Event definition. */
+export function privateCanvasObservedHistogram(card: {
+  readonly queries: readonly PrivateCanvasQuery[];
+  readonly transforms: readonly unknown[];
+  readonly visualization: z.output<typeof visualizationV2Schema>;
+}): PrivateCanvasObservedQuery | null {
+  const [query] = card.queries;
+  const visual = card.visualization;
+  if (
+    card.queries.length !== 1 ||
+    !query ||
+    !isPrivateCanvasObservedQuery(query) ||
+    card.transforms.length ||
+    visual.mode !== "preset" ||
+    (visual.presetId !== "table" && visual.presetId !== "category-bar")
+  )
+    return null;
+  const field = OBSERVED_FIXED_BAND_RECIPES[query.definition.source].fieldId;
+  const isTable = visual.presetId === "table";
+  const bound = (role: string, fieldId: string) => {
+    const refs = visual.bindings[role];
+    return (
+      refs?.length === 1 &&
+      refs[0]?.datasetId === query.id &&
+      refs[0].fieldId === fieldId
+    );
+  };
+  return Object.keys(visual.bindings).length === 2 &&
+    bound(isTable ? "dimensions" : "category", "band") &&
+    bound(isTable ? "measures" : "value", field) &&
+    visual.overrides.every(
+      ({ ref }) =>
+        ref.datasetId === query.id &&
+        (ref.fieldId === "band" || ref.fieldId === field),
+    )
+    ? query
+    : null;
+}
 
 export const privateCanvasPreviewCardSchema = z
   .strictObject({
@@ -314,6 +410,16 @@ export const privateCanvasPreviewCardSchema = z
   .superRefine((card, ctx) => {
     validateCanvasCardGraph(card, ctx);
     for (const query of card.queries) {
+      if (isPrivateCanvasObservedQuery(query)) {
+        if (!privateCanvasObservedHistogram(card))
+          ctx.addIssue({
+            code: "custom",
+            path: ["visualization"],
+            message:
+              "Bind only band and its observed count to a direct table or category bar.",
+          });
+        continue;
+      }
       if (query.kind !== "explore" || query.source.type === "site") continue;
       if (query.definition.source === "event") {
         if (!privateCanvasTargetedEventCount(card))
@@ -353,6 +459,7 @@ export function privateCanvasSourcePreviewQuery(
   const query = card.queries[0];
   return card.queries.length === 1 &&
     query?.kind === "explore" &&
+    !isPrivateCanvasObservedQuery(query) &&
     (query.definition.source === "visit"
       ? privateScopedVisitExploreQuery.shape.definition.safeParse(
           query.definition,
@@ -431,8 +538,15 @@ export const dashboardConfigV2Schema = z
   .superRefine(validateCanvasLayout);
 export type DashboardConfigV2 = z.output<typeof dashboardConfigV2Schema>;
 
-/** Internal storage only. The version is meaningful only with a real scoped
- * Explore query; do not re-encode ordinary/V1 dashboards in this format. */
+function needsPrivateCanvasStorage(query: PrivateCanvasQuery) {
+  return (
+    query.kind === "explore" &&
+    (query.source.type !== "site" || isPrivateCanvasObservedQuery(query))
+  );
+}
+
+/** A private-only observed query requires V3 even when limited to one site.
+ * Ordinary site-only portable dashboards retain their existing format. */
 export const privateScopedDashboardConfigSchema = z
   .strictObject({
     version: z.literal(PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION),
@@ -441,17 +555,32 @@ export const privateScopedDashboardConfigSchema = z
   })
   .superRefine((config, ctx) => {
     validateCanvasLayout(config, ctx);
+    const observedPresets = new Map(
+      config.cards.flatMap((card) =>
+        privateCanvasObservedHistogram(card) &&
+        card.visualization.mode === "preset"
+          ? [[card.id, getCanvasPreset(card.visualization.presetId)] as const]
+          : [],
+      ),
+    );
+    config.layout.items.forEach((item, index) => {
+      const preset = observedPresets.get(item.cardId);
+      if (preset && !preset.allowedSizes.includes(item.size))
+        ctx.addIssue({
+          code: "custom",
+          path: ["layout", "items", index, "size"],
+          message:
+            "This card size does not support the observed histogram preset.",
+        });
+    });
     if (
-      !config.cards.some((card) =>
-        card.queries.some(
-          (query) => query.kind === "explore" && query.source.type !== "site",
-        ),
-      )
+      !config.cards.some((card) => card.queries.some(needsPrivateCanvasStorage))
     ) {
       ctx.addIssue({
         code: "custom",
         path: ["cards"],
-        message: "Private storage requires a scoped Explore query",
+        message:
+          "Private storage requires a scoped or private-only Explore query",
       });
     }
   });
@@ -459,7 +588,7 @@ export const privateScopedDashboardConfigSchema = z
 export type PrivateScopedDashboardConfig = z.output<
   typeof privateScopedDashboardConfigSchema
 >;
-/** A private V3 config must still contain at least one scoped Explore query.
+/** A private V3 config must still contain at least one private-only query.
  * A temporary preview has no such storage restriction. */
 export function keepsPrivateScopedCanvasSource(
   config: PrivateScopedDashboardConfig,
@@ -468,12 +597,10 @@ export function keepsPrivateScopedCanvasSource(
 ): boolean {
   return (
     source.type !== "site" ||
-    config.cards.some(
-      (card) =>
-        card.id !== cardId &&
-        card.queries.some(
-          (query) => query.kind === "explore" && query.source.type !== "site",
-        ),
+    config.cards.some((card) =>
+      card.id === cardId
+        ? card.queries.some(isPrivateCanvasObservedQuery)
+        : card.queries.some(needsPrivateCanvasStorage),
     )
   );
 }
@@ -498,6 +625,47 @@ function hasDirectScalarBinding(
     visual.bindings.value[0]?.datasetId === queryId &&
     visual.bindings.value[0]?.fieldId === fieldId
   );
+}
+
+export function buildPrivateCanvasObservedCard(
+  cardId: string,
+  title: string,
+  source: DataSource,
+  capability: PrivateCanvasObservedCapability,
+  presetId: "table" | "category-bar" = "category-bar",
+  queryId = "observed",
+): PrivateCanvasPreviewCard | null {
+  const grain = capability === sessionBandCapability ? "session" : "visitor";
+  const ref = (fieldId: string) => [{ datasetId: queryId, fieldId }];
+  const band = ref("band");
+  const count = ref(OBSERVED_FIXED_BAND_RECIPES[grain].fieldId);
+  const parsed = privateCanvasPreviewCardSchema.safeParse({
+    id: cardId,
+    title,
+    queries: [
+      {
+        id: queryId,
+        kind: "explore",
+        source:
+          source.type === "sites"
+            ? { ...source, siteIds: [...source.siteIds].sort() }
+            : source,
+        context: { filterMode: "independent", comparison: "never" },
+        definition: { source: grain, capability },
+      },
+    ],
+    transforms: [],
+    visualization: {
+      mode: "preset",
+      presetId,
+      presetVersion: 1,
+      bindings:
+        presetId === "table"
+          ? { dimensions: band, measures: count }
+          : { category: band, value: count },
+    },
+  });
+  return parsed.success ? parsed.data : null;
 }
 
 export const privateCanvasAuthoredVisitMetrics = ["views", "visitors"] as const;

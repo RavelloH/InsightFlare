@@ -12,6 +12,7 @@ import {
   PRIVATE_HOURLY_VISIT_MAX_POINTS,
   privateCanvasHourlyVisit,
   privateCanvasIndependentVisitMetric,
+  privateCanvasObservedHistogram,
   type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
@@ -23,6 +24,7 @@ import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import { canvasDefaultTitle, canvasSeriesLabels } from "./canvas-card-heading";
 import {
+  observedCanvasNote,
   presentPrivateSiteRanking,
   relabelCanvasDatasets,
 } from "./canvas-column-labels";
@@ -252,14 +254,27 @@ export function CanvasCard({
   const independentVisitMetric = host.privateScoped
     ? privateCanvasIndependentVisitMetric(card)
     : null;
-  const scopedVisitNote = independentVisitMetric
-    ? canvasCopy(
-        locale,
-        independentVisitMetric === "visitors"
-          ? "scopedVisitorsCardNote"
-          : "scopedVisitsCardNote",
-      )
-    : undefined;
+  const observed = host.privateScoped
+    ? privateCanvasObservedHistogram(card)
+    : null;
+  const observedData =
+    observed && data?.datasets.find((d) => d.id === observed.id);
+  const observedNoteKey =
+    observed &&
+    observedCanvasNote(
+      observed.definition.source,
+      data?.status === "ok" ? observedData : undefined,
+    );
+  const scopedVisitNote = observedNoteKey
+    ? canvasCopy(locale, observedNoteKey)
+    : independentVisitMetric
+      ? canvasCopy(
+          locale,
+          independentVisitMetric === "visitors"
+            ? "scopedVisitorsCardNote"
+            : "scopedVisitsCardNote",
+        )
+      : undefined;
   const transformIssue = data?.transformIssues[0];
   const referenceBudgetExceeded = data?.queries.some(
     (query) =>
@@ -325,6 +340,11 @@ export function CanvasCard({
                   : data.status === "unavailable"
                     ? "unavailable"
                     : "ready"
+          }
+          emptyNotice={
+            observedNoteKey && observedNoteKey !== "observedEvidence"
+              ? scopedVisitNote
+              : undefined
           }
           note={
             [

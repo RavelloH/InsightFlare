@@ -1,20 +1,29 @@
 import { z } from "zod";
 
+import { OBSERVED_FIXED_BAND_RECIPES } from "@/lib/analytics/calculation";
 import { executeCanvasTransforms } from "@/lib/analytics/canvas-transforms";
-import type { ColumnRef } from "@/lib/analytics/dataset";
+import {
+  type ColumnRef,
+  type DatasetTable,
+  observedFixedBandColumns,
+  observedFixedBandRows,
+} from "@/lib/analytics/dataset";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { SCOPED_EXPLORE_CAPABILITIES } from "@/lib/api-v1/contract/dto/explore";
 import {
   type DashboardCardV2,
   privateCanvasIndependentVisitMetric,
+  privateCanvasObservedHistogram,
+  type PrivateCanvasObservedQuery,
   type PrivateCanvasPreviewCard,
   type PrivateCanvasQuery,
   type PrivateScopedDashboardConfig,
   privateScopedDashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config-v2";
-import type {
-  PrivateCanvasObservedPreviewRequest,
-  PrivateCanvasObservedPreviewResult,
+import {
+  type PrivateCanvasObservedPreviewRequest,
+  type PrivateCanvasObservedPreviewResult,
+  privateCanvasObservedSelectionBlocked,
 } from "@/lib/custom-dashboards/contract/resource-v2";
 import { compileInternalCanvasDemand } from "@/lib/custom-dashboards/query/canvas-card-schema";
 import { adaptExploreDatasets } from "@/lib/custom-dashboards/query/canvas-explore-dataset";
@@ -79,9 +88,12 @@ import {
   type CanvasScopedExploreSource,
 } from "./canvas-host";
 import {
+  type CanvasCardRead,
   type CanvasCardReadOptions,
+  canvasGlobalWindow,
   type CanvasReadableConfig,
   compilePrivateCanvasAlignmentWindow,
+  DASHBOARD_CARD_QUERY_LIMIT,
   type DashboardQueryInput,
   type InternalCanvasDemandRead,
   type InternalCanvasPairedDemandRead,
@@ -112,6 +124,7 @@ export async function readPrivateCanvasObservedPreview(
   session: EdgeSessionClaims,
   dashboardTeamId: string,
   input: PrivateCanvasObservedPreviewRequest,
+  state?: ScopedViewsRequest,
 ): Promise<{
   readonly source: PrivateCanvasObservedPreviewRequest["source"];
   readonly result: PrivateCanvasObservedPreviewResult;
@@ -157,7 +170,7 @@ export async function readPrivateCanvasObservedPreview(
     siteIds: ids.map((id) => id as SiteId),
   });
 
-  const now = appNow();
+  const now = state?.execution.capturedAtMs ?? appNow();
   const report = resolveApiV1TimeRange(input.timeRange, now);
   if (!report)
     throw new AnalyticsProviderDomainError({
@@ -198,16 +211,44 @@ export async function readPrivateCanvasObservedPreview(
     subjectType: source.type,
     timeRange: report,
   };
-  if (input.capability === "session.observed_views_histogram") {
-    const plan = preparePrivateCanvasObservedHistogram(
-      "session",
-      env,
-      subject,
-      authority,
-      time,
-      execution,
+  async function read<Grain extends "session" | "visitor">(grain: Grain) {
+    const run = (signal: AbortSignal) =>
+      preparePrivateCanvasObservedHistogram(
+        grain,
+        env,
+        subject,
+        authority,
+        time,
+        {
+          ...execution,
+          signal,
+          deadlineMs: state?.execution.deadlineMs ?? execution.deadlineMs,
+        },
+        state?.execution,
+      ).execute();
+    if (!state) return run(execution.signal);
+    const key = semanticSubjectAuthorizationKey(subject, authority.policy, [
+      "observed-canvas",
+      session.userId,
+      session.credentialVersion ?? null,
+      session.systemRole,
+      teamId,
+    ]);
+    return state.scheduler.request(
+      key,
+      [
+        "observed-fixed-bands",
+        grain,
+        common.timeRange.from,
+        common.timeRange.to,
+        common.timeRange.timeZone,
+      ],
+      run,
+      execution.signal,
     );
-    const { observedCount, ...histogram } = await plan.execute();
+  }
+  if (input.capability === "session.observed_views_histogram") {
+    const { observedCount, ...histogram } = await read("session");
     return {
       source,
       result: {
@@ -219,15 +260,7 @@ export async function readPrivateCanvasObservedPreview(
       },
     };
   }
-  const plan = preparePrivateCanvasObservedHistogram(
-    "visitor",
-    env,
-    subject,
-    authority,
-    time,
-    execution,
-  );
-  const { observedCount, ...histogram } = await plan.execute();
+  const { observedCount, ...histogram } = await read("visitor");
   return {
     source,
     result: {
@@ -244,6 +277,7 @@ type PrivateCanvasCardHostInput = {
   readonly session: EdgeSessionClaims;
   readonly dashboardTeamId: string | null;
   readonly config: CanvasReadableConfig;
+  readonly storedDefaults?: CanvasReadableConfig["defaults"];
   readonly card: PrivateCanvasPreviewCard;
   /** Only an authenticated route with validated private sources may opt in. */
   readonly allowScopedExplore?: boolean;
@@ -292,6 +326,9 @@ export function readPrivateCanvasCardData(
   input: PrivateCanvasCardHostInput,
   batch?: ReturnType<typeof preparePrivateCanvasBatchRead>,
 ) {
+  const observed = privateCanvasObservedHistogram(input.card);
+  if (observed)
+    return readSavedObservedHistogram(request, env, input, observed);
   const scoped =
     (input.shareScopedBudget || batch) && scopedExploreFamily(input.card);
   const state = scoped ? getScopedViewsRequest(request, env, input) : null;
@@ -322,6 +359,108 @@ export function readPrivateCanvasCardData(
         : { ...scope, execute: (...args) => fuse(scope, ...args) };
     },
   });
+}
+
+async function readSavedObservedHistogram(
+  request: Request,
+  env: Env,
+  input: PrivateCanvasCardHostInput,
+  query: PrivateCanvasObservedQuery,
+): Promise<CanvasCardRead> {
+  const fail = (code: string): CanvasCardRead => ({
+    cardId: input.card.id,
+    status: "unavailable",
+    queries: [{ queryId: query.id, status: "error", code }],
+    datasets: [],
+    referenceDatasets: [],
+    transformIssues: [],
+    queriesExecuted: 0,
+    queryLimit: DASHBOARD_CARD_QUERY_LIMIT,
+  });
+  if (
+    input.config.version !== 3 ||
+    !input.allowScopedExplore ||
+    !input.dashboardTeamId
+  )
+    return fail("capability-denied");
+  const defaults = input.config.defaults;
+  if (
+    input.factBrush ||
+    input.reference ||
+    privateCanvasObservedSelectionBlocked({}, defaults) ||
+    (input.storedDefaults &&
+      privateCanvasObservedSelectionBlocked({}, input.storedDefaults))
+  )
+    return fail("dashboard_observed_preview_incompatible");
+  const state = getScopedViewsRequest(request, env, input);
+  if (!state) return fail("capability-denied");
+  const window = canvasGlobalWindow(input.config, {
+    nowMs: state.execution.capturedAtMs,
+    privateDashboard: true,
+    interval: input.interval,
+    timeRange: input.timeRange,
+  });
+  try {
+    const result = await readPrivateCanvasObservedPreview(
+      request,
+      env,
+      input.session,
+      input.dashboardTeamId,
+      {
+        source: query.source,
+        capability: query.definition.capability,
+        timeRange: {
+          kind: "absolute",
+          from: new Date(window.from).toISOString(),
+          to: new Date(window.to).toISOString(),
+          timeZone: window.timeZone,
+        },
+      },
+      state,
+    );
+    if (!result) return fail("capability-denied");
+    const grain = query.definition.source,
+      summary = result.result;
+    const field = OBSERVED_FIXED_BAND_RECIPES[grain].fieldId;
+    const current: DatasetTable = {
+      id: query.id,
+      kind: "table",
+      columns: observedFixedBandColumns(grain, field),
+      rows: observedFixedBandRows(grain, summary.buckets, field),
+      metadata: {
+        factSource: "visit",
+        precision: "exact",
+        completeness: "complete",
+        provenance: "raw",
+        grain: "fixed-" + grain + "-band",
+        window: {
+          fromMs: window.from,
+          toMs: window.to,
+          timeZone: window.timeZone,
+        },
+        provider: {
+          basis: "report-only",
+          status: summary.status,
+          ...(summary.status === "empty" ? { reason: summary.reason } : {}),
+        },
+      },
+    };
+    return {
+      cardId: input.card.id,
+      status: "ok",
+      queries: [{ queryId: query.id, status: "ok", current }],
+      datasets: [current],
+      referenceDatasets: [],
+      transformIssues: [],
+      queriesExecuted: 1,
+      queryLimit: DASHBOARD_CARD_QUERY_LIMIT,
+    };
+  } catch (error) {
+    if (request.signal.aborted) return fail("request-cancelled");
+    if (error instanceof AnalyticsProviderDomainError)
+      return fail(error.domainError.kind);
+    throw error;
+  }
 }
 
 function scopedExploreFamily(card: PrivateCanvasPreviewCard) {
@@ -554,7 +693,7 @@ async function readMeteredCardProof(
   const card = config.cards.find(({ id }) => id === input.cardId);
   if (!card) return null;
   const scoped = scopedExploreFamily(card);
-  if (!scoped) return null;
+  if (scoped !== "visit" && scoped !== "event") return null;
 
   // The stored schema admits a scoped Event only as a single direct count.
   // Scoped Visits can share a card with site/fixed leaves; the latter keep

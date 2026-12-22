@@ -8,13 +8,17 @@ import { afterEach, expect, it, vi } from "vitest";
 import { CanvasEditorDialog } from "@/components/dashboard/custom-dashboards/canvas-editor-dialog";
 import type { CanvasReadHost } from "@/components/dashboard/custom-dashboards/canvas-read-host";
 import type { SourceCatalog } from "@/components/dashboard/custom-dashboards/source-catalog";
-import { datasetValue } from "@/lib/analytics/dataset";
+import {
+  datasetValue,
+  observedFixedBandColumns,
+} from "@/lib/analytics/dataset";
 import { savePrivateCanvasDraft } from "@/lib/custom-dashboards/client/api";
 import type { CanvasCardSelection } from "@/lib/custom-dashboards/contract/canvas-http";
 import {
   buildPrivateCanvasVisitCard,
   type DashboardCardV2,
   type DashboardConfigV2,
+  privateCanvasObservedHistogram,
   type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
@@ -399,3 +403,230 @@ it("opening a showcase card and saving it unchanged keeps its config", async () 
   }
   expect(outcomes).toEqual(KNOWN_ROUNDTRIP_GAPS);
 }, 900_000);
+
+it("edits observed Session and Visitor reports as a normal scoped card without losing identity or request scope", async () => {
+  const initial = {
+    ...buildPrivateCanvasVisitCard("existing", "Conversions", {
+      type: "team",
+      teamId: "demo-team-001",
+    })!,
+    description: "My existing card",
+  };
+  const node = document.createElement("div");
+  document.body.appendChild(node);
+  const root = createRoot(node);
+  cleanups.push(async () => {
+    await act(async () => root.unmount());
+    node.remove();
+    vi.unstubAllGlobals();
+  });
+  const persisted: PrivateCanvasPreviewCard[] = [];
+  const requests: {
+    method: string;
+    view: string | null;
+    body: Record<string, unknown>;
+  }[] = [];
+  const render = (
+    card: PrivateCanvasPreviewCard,
+    revision: number,
+    filterDsl?: string,
+  ) => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    return act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <LayerManagerProvider>
+            <TooltipProvider>
+              <CanvasEditorDialog
+                key={revision + ":" + (filterDsl ?? "")}
+                mode="scoped-project"
+                open
+                onOpenChange={() => {}}
+                initialCard={card}
+                size="cube"
+                viewer="owner"
+                teamId="demo-team-001"
+                dashboardId="board"
+                revision={revision}
+                catalog={catalog}
+                locale="en"
+                messages={messages}
+                selection={{ ...selection, filterDsl }}
+                saving={false}
+                onSubmit={(edit) => {
+                  if (edit.kind !== "draft")
+                    throw Error("expected full scoped card");
+                  void savePrivateCanvasDraft("board", revision, edit.card);
+                }}
+              />
+            </TooltipProvider>
+          </LayerManagerProvider>
+        </QueryClientProvider>,
+      ),
+    );
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (raw: string, init: RequestInit) => {
+      const url = new URL(raw, "https://app.test");
+      const body = JSON.parse(String(init.body)) as Record<string, unknown> & {
+        draftCard?: PrivateCanvasPreviewCard;
+        expectedRevision: number;
+      };
+      const method = init.method ?? "GET",
+        view = url.searchParams.get("view");
+      requests.push({ method, view, body });
+      if (method === "PATCH" && body.draftCard) {
+        persisted.push(body.draftCard);
+        return Response.json({ revision: body.expectedRevision + 1 });
+      }
+      const card = body.draftCard;
+      const query = card && privateCanvasObservedHistogram(card);
+      if (!card || !query)
+        return Response.json({
+          data: {
+            cardId: initial.id,
+            status: "ok",
+            queries: [],
+            datasets: [],
+            referenceDatasets: [],
+            transformIssues: [],
+          },
+        });
+      const grain = query.definition.source;
+      const metric =
+        grain === "session" ? "observedSessions" : "observedVisitors";
+      // The source response may be genuinely empty: do not synthesize zero bands.
+      const ds = {
+        id: query.id,
+        kind: "table",
+        columns: observedFixedBandColumns(grain, metric),
+        rows: [],
+        metadata: {
+          completeness: "complete",
+          precision: "exact",
+          factSource: "visit",
+          provenance: "raw",
+          provider: {
+            status: "empty",
+            reason:
+              grain === "session" ? "empty_subject" : "no_observed_visitors",
+          },
+        },
+      };
+      return Response.json({
+        data: {
+          cardId: initial.id,
+          status: body.filterDsl ? "unavailable" : "ok",
+          queries: body.filterDsl
+            ? []
+            : [{ queryId: query.id, status: "ok", current: ds }],
+          datasets: body.filterDsl ? [] : [ds],
+          referenceDatasets: [],
+          transformIssues: [],
+        },
+      });
+    }),
+  );
+  const button = (name: string) => {
+    const b = Array.from(node.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === name,
+    );
+    if (!b) throw Error("missing " + name);
+    return b;
+  };
+  const copy = messages.customDashboards.canvas.editor;
+  const click = async (name: string) => act(async () => button(name).click());
+  const idle = async () =>
+    act(async () => {
+      await vi.dynamicImportSettled();
+    });
+  await render(initial, 3, "country=DE");
+  await click(copy.observedSessionDistribution);
+  await vi.waitFor(async () => {
+    await idle();
+    expect(
+      requests.some(
+        (r) =>
+          r.view === "data" &&
+          r.body.draftCard &&
+          r.body.filterDsl === "country=DE",
+      ),
+    ).toBe(true);
+  });
+  expect(button("Done").disabled).toBe(true);
+  expect(persisted).toHaveLength(0);
+  await render(initial, 3);
+  await click(copy.observedSessionDistribution);
+  await vi.waitFor(async () => {
+    await idle();
+    expect(button("Done").disabled).toBe(false);
+  });
+  expect(node.textContent).toContain(copy.observedEmptyScope);
+  expect(node.textContent).not.toContain(copy.observedEmptySessions);
+  await click("Done");
+  await vi.waitFor(() => expect(persisted).toHaveLength(1));
+  const session = persisted[0]!;
+  expect(session).toMatchObject({
+    id: initial.id,
+    title: initial.title,
+    description: initial.description,
+    transforms: [],
+    queries: [
+      {
+        id: initial.queries[0]!.id,
+        source: initial.queries[0]!.source,
+        definition: {
+          source: "session",
+          capability: "session.observed_views_histogram",
+        },
+      },
+    ],
+    visualization: { presetId: "table" },
+  });
+  // A fresh editor instance and QueryClient rehydrate the saved card, not the prior draft.
+  await render(session, 4);
+  expect(
+    button(copy.observedSessionDistribution).getAttribute("aria-pressed"),
+  ).toBe("true");
+  await click(copy.observedVisitorDistribution);
+  await vi.waitFor(async () => {
+    await idle();
+    expect(button("Done").disabled).toBe(false);
+  });
+  expect(node.textContent).toContain(copy.observedEmptyVisitors);
+  await click("Done");
+  await vi.waitFor(() => expect(persisted).toHaveLength(2));
+  expect(persisted[1]).toMatchObject({
+    ...session,
+    queries: [
+      {
+        id: initial.queries[0]!.id,
+        source: initial.queries[0]!.source,
+        definition: {
+          source: "visitor",
+          capability: "visitor.observed_sessions_histogram",
+        },
+      },
+    ],
+    visualization: {
+      presetId: "table",
+      bindings: {
+        dimensions: [{ datasetId: initial.queries[0]!.id, fieldId: "band" }],
+        measures: [
+          { datasetId: initial.queries[0]!.id, fieldId: "observedVisitors" },
+        ],
+      },
+    },
+  });
+  expect(
+    requests
+      .filter((r) => r.method === "PATCH")
+      .map((r) => [r.view, r.body.expectedRevision]),
+  ).toEqual([
+    ["data", 3],
+    ["data", 4],
+  ]);
+});

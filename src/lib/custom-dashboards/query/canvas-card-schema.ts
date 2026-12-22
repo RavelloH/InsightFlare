@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { OBSERVED_FIXED_BAND_RECIPES } from "@/lib/analytics/calculation";
 import { canvasFormulaDeclarationIssue } from "@/lib/analytics/canvas-formula";
 import {
   canvasDeclaredSources,
@@ -36,6 +37,7 @@ import {
   type DatasetMetadata,
   type DatasetTable,
   type DatasetWindow,
+  observedFixedBandColumns,
 } from "@/lib/analytics/dataset";
 import { parseFormula } from "@/lib/custom-dashboards/calc/formula";
 import { DASHBOARD_LIMITS } from "@/lib/custom-dashboards/contract/config";
@@ -43,6 +45,7 @@ import {
   type DashboardCardV2,
   dashboardCardV2Schema,
   type DashboardQueryV2,
+  isPrivateCanvasObservedQuery,
   type PrivateCanvasPreviewCard,
   privateCanvasPreviewCardSchema,
   type PrivateCanvasQuery,
@@ -107,6 +110,19 @@ function queryColumns(query: PrivateCanvasQuery): {
   readonly columns: DatasetColumn[];
   readonly grain?: string;
 } {
+  if (isPrivateCanvasObservedQuery(query)) {
+    const grain = query.definition.source;
+    return {
+      kind: "table",
+      columns: [
+        ...observedFixedBandColumns(
+          grain,
+          OBSERVED_FIXED_BAND_RECIPES[grain].fieldId,
+        ),
+      ],
+      grain: `fixed-${grain}-band`,
+    };
+  }
   if (query.kind === "explore") {
     const definition = query.definition;
     const declared =

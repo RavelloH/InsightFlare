@@ -46,6 +46,15 @@ export function exploreColumnLabels(
   const value = (key: string) => canvasValueLabel(key, locale);
   const labels: Record<string, string> = {};
   const definition = query.definition;
+  if ("capability" in definition) {
+    const copy = getRuntimeMessages(locale).customDashboards.canvas.editor;
+    return definition.source === "session"
+      ? { band: copy.observedBand, observedSessions: copy.observedSessionCount }
+      : {
+          band: copy.observedBand,
+          observedVisitors: copy.observedVisitorCount,
+        };
+  }
   for (const measure of definition.measures) {
     if (measure.operation === "metric")
       labels[measure.id] =
@@ -223,4 +232,34 @@ export function presentPrivateSiteRanking(
       }),
     };
   });
+}
+
+/** A successful empty scope is not evidence that no entities were observed
+ * in accessible sites. Keep the provider's two distinct absence reasons. */
+export function observedCanvasNote(
+  grain: "session" | "visitor",
+  dataset: TypedDataset | null | undefined,
+) {
+  const provider = dataset?.metadata.provider;
+  if (
+    !dataset ||
+    dataset.kind !== "table" ||
+    dataset.rows.length ||
+    dataset.metadata.completeness !== "complete" ||
+    dataset.metadata.precision !== "exact" ||
+    dataset.metadata.truncated ||
+    dataset.metadata.cursor ||
+    !provider ||
+    typeof provider !== "object" ||
+    !("status" in provider) ||
+    provider.status !== "empty" ||
+    !("reason" in provider)
+  )
+    return "observedEvidence";
+  if (provider.reason === "empty_subject") return "observedEmptyScope";
+  if (grain === "session" && provider.reason === "no_observed_sessions")
+    return "observedEmptySessions";
+  if (grain === "visitor" && provider.reason === "no_observed_visitors")
+    return "observedEmptyVisitors";
+  return "observedEvidence";
 }

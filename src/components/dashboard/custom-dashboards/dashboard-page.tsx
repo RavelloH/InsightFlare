@@ -105,6 +105,7 @@ import {
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
   type PrivateCanvasAuthoredVisitMetric,
   privateCanvasConversionCard,
+  privateCanvasObservedHistogram,
   type PrivateCanvasPreviewCard,
   privateCanvasSourcePreviewQuery,
   privateCanvasVisitProjectState,
@@ -2646,7 +2647,8 @@ function PrivateScopedCanvasBody({
               !catalog.unavailable &&
               Boolean(
                 privateCanvasVisitProjectState(card) ||
-                scopedVisitDifference(card),
+                scopedVisitDifference(card) ||
+                privateCanvasObservedHistogram(card),
               );
             return (
               <CardChromeProvider
@@ -2699,7 +2701,8 @@ function PrivateScopedCanvasBody({
       !catalog.loading &&
       !catalog.unavailable &&
       (privateCanvasVisitProjectState(targetProjectCard) ||
-        scopedVisitDifference(targetProjectCard)) ? (
+        scopedVisitDifference(targetProjectCard) ||
+        privateCanvasObservedHistogram(targetProjectCard)) ? (
         <Suspense fallback={null}>
           <CanvasEditorDialog
             key={`${targetProjectCard.id}:${editTarget.revision}`}
