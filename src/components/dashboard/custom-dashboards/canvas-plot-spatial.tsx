@@ -1278,7 +1278,21 @@ function previousNodes(
       all !== undefined && twin.dataset.metadata.categoryShare
         ? canvasPreviousShareWhole(twin, all)?.whole
         : undefined,
-    sum: (key: string) => sums.get(key),
+    /** What the whole before leaves beside the categories listed now. */
+    rest(current: number, listed: readonly WeightedLeaf[]) {
+      if (this.whole === undefined) return [];
+      const value =
+        this.whole -
+        listed.reduce((sum, row) => sum + (sums.get(row.key) ?? 0), 0);
+      return referenceTipRows(
+        props,
+        "other:rest",
+        current,
+        { value, text: formatted(props, weight, value) },
+        color,
+        polarity,
+      );
+    },
     rows: (node: Pick<TreeNode, "key" | "sum">) => {
       const value = sums.get(node.key);
       return referenceTipRows(
@@ -1333,7 +1347,13 @@ function hierarchyPlot(
   });
   const tips = new Tips();
   const insideWidth = box.width - PAD * 2;
-  const insideHeight = box.height - PAD * 2;
+  // A mosaic's columns are named under the plot.
+  const axisHeight = kind === "mosaic" ? 16 : 0;
+  const insideHeight = box.height - PAD * 2 - axisHeight;
+  // A ranked breakdown is a share of its whole, not of the rows it returned.
+  const whole = canvasShareWhole(weight, tree.sum);
+  const total = whole && whole.whole > 0 ? whole.whole : tree.sum;
+  const rest = whole && whole.rest > total * 1e-9 ? whole.rest : 0;
   const topColor = canvasCategoryPalette(
     scope,
     [...tree.children.values()].map((item) => item.path.slice(0, 1)),
@@ -1346,6 +1366,20 @@ function hierarchyPlot(
     }
   };
   if (kind === "mosaic") collectLeaves(tree);
+  const columns = [...tree.children.values()];
+  const restLabel = whole?.unlisted
+    ? props.messages.customDashboards.fullCategoryOther
+    : props.messages.customDashboards.other;
+  if (rest) {
+    tree.children.set("other:rest", {
+      key: "other:rest",
+      path: [datasetValue("other:rest")],
+      label: restLabel,
+      sum: rest,
+      children: new Map(),
+    });
+    tree.sum = total;
+  }
   // A mosaic's cells are coloured by their Y category.
   const leafColor = canvasCategoryPalette(
     dimensions[1]?.column.dimensionIdentity ?? scope,
@@ -1367,8 +1401,10 @@ function hierarchyPlot(
     for (const item of parent.children.values()) {
       if (!(item.sum > 0)) continue;
       const fraction = item.sum / parent.sum;
-      const color =
-        kind === "mosaic" && item.children.size === 0
+      const other = item.key === "other:rest";
+      const color = other
+        ? OTHER_COLOR
+        : kind === "mosaic" && item.children.size === 0
           ? leafColor(item.path.slice(-1)).color
           : topColor(item.path.slice(0, 1)).color;
       const appearance = colorByKey.get(item.key);
@@ -1377,6 +1413,14 @@ function hierarchyPlot(
       const path = [...parents, item.label];
       const title = path.join(" / ");
       const text = `${title}: ${shown}${appearance ? `; ${appearance.text}` : ""}`;
+      const priorRows = !previous
+        ? []
+        : other
+          ? previous.rest(rest, rows!)
+          : previous.rows(item);
+      const change = priorRows.find((row) =>
+        row.key.endsWith(":change"),
+      )?.value;
       const tip = tips.add({
         title,
         rows: [
@@ -1385,8 +1429,10 @@ function hierarchyPlot(
             value: shown,
             color: appearance?.color ?? color,
           },
-          { label: "%", value: share.format(item.sum / tree.sum) },
-          ...(previous ? previous.rows(item) : []),
+          ...(whole
+            ? [{ label: "%", value: share.format(item.sum / total) }]
+            : []),
+          ...priorRows,
           ...(appearance ? [{ label: "", value: appearance.text }] : []),
         ],
       });
@@ -1421,6 +1467,8 @@ function hierarchyPlot(
           height: at[3],
           name: item.label,
           value: shown,
+          change,
+          color,
         });
         draw(
           item,
@@ -1463,6 +1511,9 @@ function hierarchyPlot(
             height: next[3],
             name: item.label,
             value: shown,
+            change,
+            color: appearance?.color ?? color,
+            opacity: appearance?.opacity,
           });
         }
         draw(item, depth + 1, ...next, a, b, path);
@@ -1481,46 +1532,95 @@ function hierarchyPlot(
     -Math.PI / 2,
     Math.PI * 1.5,
   );
-  // A mosaic's legend names its cells' colours, the Y categories.
+  const axisTexts: CanvasSpatialText[] = [];
+  if (kind === "mosaic") {
+    let left = PAD;
+    for (const item of columns) {
+      const width = (insideWidth * item.sum) / tree.sum;
+      if (width >= 28) {
+        const text = svgFit(item.label, width - 4);
+        axisTexts.push({
+          key: item.key,
+          x: left + width / 2,
+          y: box.height - PAD - 3,
+          anchor: "middle",
+          text,
+          hint: text === item.label ? null : item.label,
+        });
+      }
+      left += width;
+    }
+  }
+  const numeric =
+    !!colorField &&
+    ["integer", "number", "decimal"].includes(colorField.column.type);
+  // A mosaic's legend names its cells' colours: the colour field's values, or
+  // else the Y categories.
   const named =
-    kind === "mosaic"
+    kind === "mosaic" && colorField
       ? [
           ...new Map(
-            leaves.map((leaf) => {
-              const key = createDatasetKey(leaf.path.slice(-1));
+            rows.map((row) => {
+              const key = fieldKey(colorField, row.source);
               return [
                 key,
                 {
                   key,
-                  label: leaf.label,
-                  color: leafColor(leaf.path.slice(-1)).color,
+                  label: label(colorField, row.source, locale, model.visual),
+                  color: colorByKey.get(row.key)!.color,
                 },
               ];
             }),
           ).values(),
         ]
-      : [...tree.children.values()].map((item) => ({
-          key: item.key,
-          label: item.label,
-          color: topColor(item.path.slice(0, 1)).color,
-        }));
-  const legendItems = named.slice(0, focus ? 20 : 5);
+      : kind === "mosaic"
+        ? [
+            ...new Map(
+              leaves.map((leaf) => {
+                const key = createDatasetKey(leaf.path.slice(-1));
+                return [
+                  key,
+                  {
+                    key,
+                    label: leaf.label,
+                    color: leafColor(leaf.path.slice(-1)).color,
+                  },
+                ];
+              }),
+            ).values(),
+          ]
+        : columns.map((item) => ({
+            key: item.key,
+            label: item.label,
+            color: topColor(item.path.slice(0, 1)).color,
+          }));
+  if (rest)
+    named.push({ key: "other:rest", label: restLabel, color: OTHER_COLOR });
+  const nested = columns.some((item) => item.children.size > 0);
+  // A small tile is the chart alone, read by hovering.
+  const bare = props.size === "cube" && !focus;
+  const cap = focus ? 30 : props.size === "bigCube" ? 16 : 6;
   return {
     name,
     cells: rows,
     drawing: {
+      axes: { fontSize: SVG_AXIS_FONT, texts: axisTexts },
       tips: tips.list,
       marks: [...marks, ...labels],
     },
     // Nested blocks carry values, not names, so their colours need a legend.
-    legend: [...tree.children.values()].some((item) => item.children.size > 0)
-      ? {
-          kind: "items",
-          items: legendItems,
-          more: Math.max(0, named.length - legendItems.length),
-          attributes: { "data-canvas-hierarchy-legend": kind },
-        }
-      : undefined,
+    legend: bare
+      ? undefined
+      : kind === "mosaic" && colorField && numeric
+        ? numberScale(props, colorField)
+        : nested
+          ? {
+              kind: "items",
+              items: named.slice(0, cap),
+              more: Math.max(0, named.length - cap),
+              attributes: { "data-canvas-hierarchy-legend": kind },
+            }
+          : undefined,
   };
 }
 
@@ -1639,23 +1739,7 @@ export function canvasHierarchyScene(
     const copy = props.messages.customDashboards;
     const name = whole?.unlisted ? copy.fullCategoryOther : copy.other;
     const shown = formatted(props, weight, rest);
-    // What the whole before leaves beside the categories listed now.
-    const before =
-      previous?.whole === undefined
-        ? undefined
-        : previous.whole -
-          rows.reduce((sum, row) => sum + (previous.sum(row.key) ?? 0), 0);
-    const priorRows =
-      previous && before !== undefined
-        ? referenceTipRows(
-            props,
-            "other:rest",
-            rest,
-            { value: before, text: formatted(props, weight, before) },
-            canvasComparisonColor(0, 1),
-            previous.polarity,
-          )
-        : [];
+    const priorRows = previous?.rest(rest, rows) ?? [];
     return {
       key: "other:rest",
       name,

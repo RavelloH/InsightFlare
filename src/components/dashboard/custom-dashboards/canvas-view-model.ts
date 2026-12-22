@@ -587,7 +587,16 @@ function groupByCategories(
 function sharePreset(visual: VisualizationV2) {
   return (
     visual.mode === "preset" &&
-    ["pie", "donut", "ratio-bar", "waffle", "pareto"].includes(visual.presetId)
+    [
+      "pie",
+      "donut",
+      "ratio-bar",
+      "waffle",
+      "pareto",
+      "treemap",
+      "sunburst",
+      "icicle",
+    ].includes(visual.presetId)
   );
 }
 

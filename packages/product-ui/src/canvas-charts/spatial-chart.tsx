@@ -9,6 +9,7 @@ import {
   svgHeatColor,
   SvgLegend,
   type SvgLegendItem,
+  svgTextWidth,
   type SvgTip,
   SvgTooltipLayer,
   useSvgBox,
@@ -85,6 +86,11 @@ export interface CanvasSpatialLabel {
   readonly height: number;
   readonly name: string;
   readonly value: string;
+  /** The signed change against the previous period, if compared. */
+  readonly change?: string;
+  /** The block's fill, which decides the ink on it. */
+  readonly color?: string;
+  readonly opacity?: number;
 }
 
 export type CanvasSpatialMark =
@@ -148,6 +154,14 @@ export interface CanvasSpatialScene {
 }
 
 const TEXT_ON_MARK = "white";
+
+/** White on a dark block, near black on a pale one. */
+export function inkOn(color: string, opacity = 1) {
+  // A faded block shows the card through it.
+  return opacity < 0.6
+    ? "var(--foreground)"
+    : `oklch(from ${color} clamp(0.25, (0.72 - l) * 1000, 1) 0 0)`;
+}
 
 function strokeDash(pattern: string | undefined) {
   return pattern === "dash"
@@ -214,6 +228,9 @@ function BlockLabel({
   height,
   name,
   value,
+  change,
+  color,
+  opacity,
 }: Omit<CanvasSpatialLabel, "kind" | "key">) {
   if (width < 36 || height < 18) return null;
   const budget = width - 10;
@@ -223,6 +240,7 @@ function BlockLabel({
       x={x + 5}
       y={y + 14}
       fill={TEXT_ON_MARK}
+      style={color ? { fill: inkOn(color, opacity) } : undefined}
       fontSize={SVG_AXIS_FONT}
       pointerEvents="none"
     >
@@ -230,6 +248,17 @@ function BlockLabel({
       {height >= 34 ? (
         <tspan x={x + 5} dy={14} fillOpacity={0.85} className="font-mono">
           {svgFit(value, budget)}
+        </tspan>
+      ) : null}
+      {change && height >= 50 && svgTextWidth(change) <= budget ? (
+        <tspan
+          data-canvas-reference
+          x={x + 5}
+          dy={14}
+          fillOpacity={0.85}
+          className="font-mono"
+        >
+          {change}
         </tspan>
       ) : null}
     </text>
@@ -408,6 +437,9 @@ export function CanvasSpatialChart({
                       width={mark.width}
                       height={mark.height}
                       name={mark.name}
+                      change={mark.change}
+                      color={mark.color}
+                      opacity={mark.opacity}
                       value={mark.value}
                     />
                   );

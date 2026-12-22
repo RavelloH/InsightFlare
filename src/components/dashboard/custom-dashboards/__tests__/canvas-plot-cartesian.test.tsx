@@ -215,6 +215,11 @@ describe("Canvas plot rendered coordinates", () => {
         categoryShare: { basis: "site-total", denominator: 100 },
       },
     };
+    for (const presetId of ["treemap", "sunburst", "icicle"] as const)
+      expect(
+        buildCanvasViewModel({ ...visual, presetId }, [cut], [], "bigCube")
+          .issues,
+      ).toEqual([]);
     const draw = (size: "cube" | "bigCube") =>
       canvasHierarchyScene({
         model: buildCanvasViewModel(visual, [cut], [], size),
@@ -243,6 +248,51 @@ describe("Canvas plot rendered coordinates", () => {
       false,
     ]);
     expect(draw("cube").legend).toEqual([]);
+  });
+
+  it("names mosaic columns under the plot", () => {
+    const data = source(
+      "tree",
+      [
+        col("model", "string"),
+        col("version", "string"),
+        col("weight", "number", "measure"),
+      ],
+      [
+        { model: "Astra", version: "6", weight: 30 },
+        { model: "Luna", version: "5", weight: 20 },
+      ],
+    );
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "mosaic",
+      presetVersion: 1,
+      bindings: Object.fromEntries(
+        Object.entries({
+          categoryX: "model",
+          categoryY: "version",
+          weight: "weight",
+        }).map(([key, fieldId]) => [key, [{ datasetId: "tree", fieldId }]]),
+      ),
+    });
+    const complete: DatasetTable = {
+      ...data,
+      metadata: { ...data.metadata, totalBasis: "independent-query" },
+      totals: { weight: cell(50) },
+    };
+    const model = buildCanvasViewModel(visual, [complete], [], "bigCube");
+    expect(model.issues).toEqual([]);
+    const html = renderToStaticMarkup(
+      <CanvasSpatialPlot
+        model={model}
+        messages={messages}
+        locale="en"
+        size="bigCube"
+      />,
+    );
+
+    expect(html).toContain(">Astra</text>");
+    expect(html).toContain(">Luna</text>");
   });
 
   it("renders matrix color from the mapped field, including signed and missing marks", () => {

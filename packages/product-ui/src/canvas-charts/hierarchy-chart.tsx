@@ -15,7 +15,11 @@ import {
   type CanvasChartTip,
   CanvasChartTipBox,
 } from "./plot-kit";
-import { type CanvasSpatialLegend, SpatialLegend } from "./spatial-chart";
+import {
+  type CanvasSpatialLegend,
+  inkOn,
+  SpatialLegend,
+} from "./spatial-chart";
 
 /**
  * Treemaps and sunbursts drawn with Recharts. The app builds the tree
@@ -64,13 +68,6 @@ export interface CanvasHierarchyScene {
 
 const TEXT_ON_MARK = "white";
 
-/** White on a dark block, near black on a pale one. */
-function inkOn(node: CanvasHierarchyNode) {
-  // A faded block shows the card through it.
-  return node.opacity < 0.6
-    ? "var(--foreground)"
-    : `oklch(from ${node.color} clamp(0.25, (0.72 - l) * 1000, 1) 0 0)`;
-}
 /** Opacity of the blocks around the hovered one. */
 const DIMMED = 0.6;
 
@@ -144,7 +141,7 @@ function TreemapCell({
           x={x + 5}
           y={y + 14}
           fill={TEXT_ON_MARK}
-          style={{ fill: inkOn(node) }}
+          style={{ fill: inkOn(node.color, node.opacity) }}
           // Recharts sets a stroke on the chart; text must not inherit it.
           stroke="none"
           fontSize={SVG_AXIS_FONT}
