@@ -12,6 +12,8 @@ import {
   readCanvasCardData,
 } from "@/lib/custom-dashboards/server/card-data";
 import { instantiateTemplate } from "@/lib/custom-dashboards/templates";
+import { generateDemoOverview } from "@/lib/demo/analytics/overview";
+import { DEMO_SITE_PROFILES } from "@/lib/demo/data/site-profiles";
 import { generateDemoTeamDashboard } from "@/lib/demo/realtime/team-dashboard";
 
 import { readDemoCanvasCardData } from "./canvas-card-data";
@@ -130,6 +132,129 @@ describe("migrated V1 Demo dashboards read the same fixture figures as V1", () =
         sum(point.sites.map((site) => site.visitors)),
       ),
     );
+  });
+
+  it("matches filtered team scalars, site ranks and hourly points to its individual Demo sites", async () => {
+    const config = showcase("d002");
+    const range = {
+      ...timeRange,
+      from: "2026-12-14T08:00:00Z",
+      to: "2026-12-14T10:59:59Z",
+    };
+    const dsl = 'client.deviceType eq "mobile"';
+    const metric = findCard(
+      config,
+      (q) => q.shape === "scalar" && q.definitionId === "traffic.bounce-rate",
+    );
+    const trend = findCard(
+      config,
+      (q) => q.shape === "time-series" && q.definitionId === "traffic.views",
+    );
+    const ranking = findCard(
+      config,
+      (q) =>
+        q.shape === "category-series" &&
+        q.definitionId === "traffic.visitors" &&
+        q.semanticParams.dimension === "site",
+    );
+    const source = fixedQueries(metric)[0]!.source;
+    if (source.type !== "team") throw Error("expected a team fixture");
+    const params = {
+      from: Date.parse(range.from),
+      to: Date.parse(range.to),
+      nowMs,
+      timeZone: "UTC",
+      interval: "hour",
+      includeDetail: 1,
+      scope: "auto",
+      __filterDsl: dsl,
+    };
+    const sites = DEMO_SITE_PROFILES.filter(
+      (site) => site.teamId === source.teamId,
+    ).map((site) => {
+      const overview = generateDemoOverview(site.id, {
+        ...params,
+        siteId: site.id,
+      }) as {
+        data: { sessions: number; bounces: number; visitors: number };
+        detail: { data: Array<{ timestampMs: number; views: number }> };
+      };
+      return { id: site.id, ...overview };
+    });
+    expect(sites.length).toBeGreaterThan(1);
+    const read = (card: DashboardCardV2, teamId = source.teamId) =>
+      readDemoCanvasCardData({
+        config,
+        card: {
+          ...card,
+          queries: card.queries.map((q) =>
+            q.kind !== "fixed"
+              ? q
+              : {
+                  ...q,
+                  source: { type: "team" as const, teamId },
+                  context: {
+                    ...q.context,
+                    filterMode: "independent" as const,
+                    filterDsl: dsl,
+                    comparison: "never" as const,
+                  },
+                },
+          ),
+        },
+        interval: "hour",
+        timeRange: range,
+        nowMs,
+      });
+    const scalar = await read(metric);
+    const sessions = sum(sites.map((site) => site.data.sessions));
+    expect(sessions).toBeGreaterThan(0);
+    expect(scalar.status).toBe("ok");
+    expect(column(scalar, "value")).toEqual([
+      sum(sites.map((site) => site.data.bounces)) / sessions,
+    ]);
+
+    const byTimestamp = new Map<number, number>();
+    for (const site of sites)
+      for (const point of site.detail.data) {
+        byTimestamp.set(
+          point.timestampMs,
+          (byTimestamp.get(point.timestampMs) ?? 0) + point.views,
+        );
+      }
+    const buckets = [...byTimestamp.entries()].sort(([a], [b]) => a - b);
+    expect(buckets).toHaveLength(3);
+    const timeseries = await read(trend);
+    expect(timeseries.status).toBe("ok");
+    expect(column(timeseries, "time")).toEqual(
+      buckets.map(([timestamp]) => timestamp),
+    );
+    expect(column(timeseries, "value")).toEqual(
+      buckets.map(([, views]) => views),
+    );
+
+    // This fixture has fewer sites than the public card limit (20); none
+    // should disappear, and equal values must be ordered by stable site ID.
+    expect(sites.length).toBeLessThanOrEqual(20);
+    const ordered = [...sites].sort(
+      (a, b) => b.data.visitors - a.data.visitors || a.id.localeCompare(b.id),
+    );
+    const ranks = await read(ranking);
+    expect(ranks.status).toBe("ok");
+    expect(ranks.datasets[0]?.rows.map((row) => row.values.category)).toEqual(
+      ordered.map((site) => ({ kind: "value", value: site.id })),
+    );
+    expect(column(ranks, "value")).toEqual(
+      ordered.map((site) => site.data.visitors),
+    );
+    expect(ranks.datasets[0]?.metadata).toMatchObject({
+      provenance: "mock",
+      truncated: false,
+    });
+
+    const unavailable = await read(metric, "absent-team");
+    expect(unavailable.status).toBe("unavailable");
+    expect(unavailable.datasets.flatMap((dataset) => dataset.rows)).toEqual([]);
   });
 
   it("applies a card's own fixed filter to goal fixtures (Mobile signups)", async () => {

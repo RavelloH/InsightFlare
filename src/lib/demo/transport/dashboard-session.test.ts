@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { migrateDashboardConfigV1 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { DashboardTransportDetail } from "@/lib/custom-dashboards/contract/resource-v2";
 import {
+  demoOverviewConfig,
+  handleDemoCanvasCardData,
   handleDemoDashboards,
   restoreDemoDashboards,
   restoreDemoDashboardSession,
@@ -135,6 +138,164 @@ describe("tab-only Demo dashboard resume", () => {
       body: { dashboard: previous },
     });
     expect(memory.setItem).not.toHaveBeenCalled();
+  });
+
+  it("keeps a metadata-only save on V1 over reload, then refuses to downgrade an explicitly saved V2", () => {
+    const legacy = base.find(
+      (item) =>
+        item.configVersion === 1 && item.canEdit && item.teamId === null,
+    )!;
+    const projected = dashboard(call("GET", legacy.id));
+    expect(projected).toMatchObject({
+      configVersion: 2,
+      storedConfigVersion: 1,
+    });
+    const renamed = call("PATCH", legacy.id, {
+      expectedRevision: legacy.revision,
+      name: "Legacy renamed",
+    });
+    expect(renamed.status).toBe(200);
+    ack(path + "/" + legacy.id, "PATCH", renamed);
+    restoreDemoDashboards(base);
+    restoreDemoDashboardSession(loadDemoDashboardSession());
+    const restored = dashboard(call("GET", legacy.id));
+    expect(restored).toMatchObject({
+      name: "Legacy renamed",
+      revision: legacy.revision + 1,
+      configVersion: 2,
+      storedConfigVersion: 1,
+    });
+    expect(restored.config).toEqual(projected.config);
+    const raw = snapshotDemoDashboards().find((item) => item.id === legacy.id)!;
+    expect(raw.config).toEqual(legacy.config);
+    expect(raw.configVersion).toBe(1);
+
+    const updated = call("PATCH", legacy.id, {
+      expectedRevision: restored.revision,
+      config: restored.config,
+    });
+    expect(dashboard(updated)).toMatchObject({
+      configVersion: 2,
+      storedConfigVersion: 2,
+      revision: legacy.revision + 2,
+    });
+    ack(path + "/" + legacy.id, "PATCH", updated);
+    restoreDemoDashboards(base);
+    restoreDemoDashboardSession(loadDemoDashboardSession());
+    const promoted = dashboard(call("GET", legacy.id));
+    expect(promoted).toEqual(dashboard(updated));
+    const downgrade = call("PATCH", legacy.id, {
+      expectedRevision: promoted.revision,
+      config: legacy.config,
+    });
+    expect(downgrade).toMatchObject({
+      status: 409,
+      body: { error: { code: "dashboard_revision_conflict" } },
+    });
+    restoreDemoDashboardSession([
+      {
+        kind: "saved",
+        id: legacy.id,
+        created: false,
+        detail: {
+          ...raw,
+          name: "Old tab",
+          revision: promoted.revision + 1,
+        },
+      },
+    ]);
+    expect(dashboard(call("GET", legacy.id))).toEqual(promoted);
+  });
+
+  it("rejects an unsupported breakpoint footprint on save and restore without replacing the last good layout", () => {
+    const config = migrateDashboardConfigV1(demoOverviewConfig());
+    const makeLayout = (size: "fat" | "tall") => ({
+      ...config,
+      layout: {
+        ...config.layout,
+        overrides: { "2": { sizes: { views: size } } },
+      },
+    });
+    const created = call("POST", undefined, {
+      teamId: null,
+      name: "Responsive views",
+      config: makeLayout("fat"),
+    });
+    expect(created.status).toBe(201);
+    const valid = dashboard(created);
+    expect(valid.config.layout.overrides?.["2"]?.sizes?.views).toBe("fat");
+    const bad = makeLayout("tall");
+    const rejected = call("PATCH", valid.id, {
+      expectedRevision: valid.revision,
+      config: bad,
+    });
+    expect(rejected).toMatchObject({
+      status: 400,
+      body: { error: { code: "dashboard_incomplete_card" } },
+    });
+    restoreDemoDashboardSession([
+      {
+        kind: "saved",
+        id: valid.id,
+        created: false,
+        detail: { ...valid, config: bad, revision: valid.revision + 1 },
+      },
+    ]);
+    expect(dashboard(call("GET", valid.id))).toEqual(valid);
+  });
+
+  it("previews an unsaved card only in its supplied config and rejects invalid time without updating the dashboard", async () => {
+    const previous = dashboard(call("GET", fixture));
+    const config = migrateDashboardConfigV1(demoOverviewConfig());
+    const source = config.cards.find((card) => card.id === "views")!;
+    const draftId = "views-preview-only";
+    const draft = {
+      ...config,
+      cards: [{ ...source, id: draftId }],
+      layout: {
+        baseColumns: 6,
+        items: [{ cardId: draftId, size: "cube" }],
+        overrides: {},
+      },
+    };
+    const params = new URLSearchParams({ view: "data", cardId: draftId });
+    const timeRange = {
+      kind: "absolute",
+      from: "2026-12-10T00:00:00Z",
+      to: "2026-12-11T00:00:00Z",
+      timeZone: "UTC",
+    };
+    const preview = (range: typeof timeRange) =>
+      handleDemoCanvasCardData({
+        method: "POST",
+        dashboardId: fixture,
+        params,
+        body: { config: draft, timeRange: range, comparison: "off" },
+      });
+    expect(await preview(timeRange)).toMatchObject({
+      status: 200,
+      body: { data: { status: "ok" } },
+    });
+    const invalid = await preview({
+      ...timeRange,
+      from: "2024-01-01T00:00:00Z",
+    });
+    expect(invalid).toMatchObject({
+      status: 400,
+      body: { error: { code: "invalid_range" } },
+    });
+    expect(
+      await handleDemoCanvasCardData({
+        method: "GET",
+        dashboardId: fixture,
+        params,
+        body: undefined,
+      }),
+    ).toMatchObject({
+      status: 404,
+      body: { error: { code: "dashboard_not_found" } },
+    });
+    expect(dashboard(call("GET", fixture))).toEqual(previous);
   });
 
   it("ignores malformed, wrong-version and oversized data or unavailable storage", () => {

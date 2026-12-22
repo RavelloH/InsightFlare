@@ -42,6 +42,7 @@ import {
 import { demoOverviewConfig } from "@/lib/custom-dashboards/demo/store";
 import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canvas-query-scheduler";
 import { parseBindingFilter } from "@/lib/custom-dashboards/query/effective-filters";
+import type { ResolvedCanvasScopedExplore } from "@/lib/custom-dashboards/server/canvas-host";
 import {
   readPrivateCanvasCardData,
   readPrivateCanvasFusedVisitMetricDemandProof,
@@ -50,6 +51,7 @@ import {
   readPrivateCanvasPairedDemandProof,
   readPrivateCanvasVisitAlignmentProof,
 } from "@/lib/custom-dashboards/server/canvas-private";
+import { readInternalFusedVisitMetricDemand } from "@/lib/custom-dashboards/server/card-data";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
 import {
   dashboardReferences,
@@ -64,6 +66,7 @@ import {
   createSqliteD1Database,
   type SqliteD1Trace,
 } from "@/lib/db/__tests__/sqlite-d1";
+import { createQueryTime } from "@/lib/edge/analytics/contract";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
 import type { Env } from "@/lib/edge/types";
@@ -2968,6 +2971,111 @@ describe("dashboard resource API", () => {
     expect(initial.ok).toBe(true);
     expect(factSql()).toHaveLength(4);
     clear();
+    // The successful D1 result above establishes the three actual scalar
+    // values. Probe receipt failures separately: incomplete provider replies
+    // must never become a successful zero, or a partial pair of metrics.
+    if (!initial.ok) throw Error("Expected the real scoped read");
+    const scalarValues: Record<string, number> = {};
+    for (const leaf of initial.leaves) {
+      const value = Object.values(leaf.dataset.rows[0]!.values)[0];
+      if (value?.kind !== "value" || typeof value.value !== "number")
+        throw Error("Expected observed count");
+      scalarValues[leaf.metric] = value.value;
+    }
+    type Receipt = Awaited<ReturnType<ResolvedCanvasScopedExplore["execute"]>>;
+    const page: Extract<Receipt, { ok: true }> = {
+      ok: true,
+      meta: {
+        source: "raw",
+        approximateVisitors: false,
+        time: createQueryTime(start, end, timeRange.timeZone, opts.nowMs),
+      },
+      data: {
+        source: "visit",
+        columns: ["views", "sessions", "visitors"].map((id) => ({
+          id,
+          role: "measure",
+          operation: "metric",
+          valueType: "integer",
+          unit: null,
+          nullable: false,
+        })),
+        rows: [{ key: "[]", dimensions: {}, measures: scalarValues }],
+        pagination: {
+          limit: 100,
+          returned: 1,
+          hasMore: false,
+          nextCursor: null,
+        },
+      },
+    };
+    const resolveReceipt = (
+      execute: ResolvedCanvasScopedExplore["execute"],
+      signal?: AbortSignal,
+    ) =>
+      readInternalFusedVisitMetricDemand(config, config.cards, {
+        timeRange,
+        nowMs: opts.nowMs,
+        privateDashboard: true,
+        signal,
+        authorize: async () => ["held-grant"],
+        executeFixed: async () => {
+          throw Error("unexpected fixed query");
+        },
+        resolveScopedExplore: async () => ({
+          identity: ["held-grant"],
+          execute,
+        }),
+      });
+    const good = await resolveReceipt(async () => page);
+    expect(
+      good.ok && good.leaves.map((l) => l.dataset.rows[0]!.values),
+    ).toEqual(initial.leaves.map((l) => l.dataset.rows[0]!.values));
+    const receipt = (data: Partial<typeof page.data>) =>
+      resolveReceipt(async () => ({
+        ...page,
+        data: { ...page.data, ...data },
+      }));
+    await expect(
+      receipt({
+        rows: [],
+        pagination: { ...page.data.pagination, returned: 0 },
+      }),
+    ).resolves.toEqual({ ok: false, code: "data-unavailable" });
+    for (const invalid of [
+      {
+        pagination: {
+          ...page.data.pagination,
+          hasMore: true,
+          nextCursor: "next",
+        },
+      },
+      { rows: [{ ...page.data.rows[0]!, key: "unexpected-group" }] },
+      ...[-1, 1.5, Number.MAX_SAFE_INTEGER + 1].map((views) => ({
+        rows: [{ ...page.data.rows[0]!, measures: { ...scalarValues, views } }],
+      })),
+    ])
+      await expect(receipt(invalid)).resolves.toEqual({
+        ok: false,
+        code: "visit_fusion_incomplete",
+      });
+    const controller = new AbortController();
+    const aborted = vi.fn<ResolvedCanvasScopedExplore["execute"]>(async () => {
+      controller.abort();
+      throw new DOMException("Cancelled", "AbortError");
+    });
+    await expect(resolveReceipt(aborted, controller.signal)).resolves.toEqual({
+      ok: false,
+      code: "request-cancelled",
+    });
+    expect(aborted).toHaveBeenCalledOnce();
+    const never = vi.fn<ResolvedCanvasScopedExplore["execute"]>();
+    await expect(resolveReceipt(never, controller.signal)).resolves.toEqual({
+      ok: false,
+      code: "request-cancelled",
+    });
+    expect(never).not.toHaveBeenCalled();
+
     const later = await optimized(sameRequest, {
       timeRange: {
         ...timeRange,

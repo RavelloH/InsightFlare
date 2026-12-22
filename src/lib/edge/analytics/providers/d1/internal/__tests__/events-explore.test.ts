@@ -1057,6 +1057,104 @@ describe("P2 Visit Explore SQLite oracle", () => {
     }
   });
 
+  it("agrees with raw SQL for Session versus Visitor behavioral conversion without borrowing standalone or other-site facts", async () => {
+    const { db, env } = fixture();
+    try {
+      db.exec(`UPDATE visits SET session_id='s2' WHERE site_pk=1 AND visit_id='v2';
+        INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at) VALUES
+        (1,'site-a','cart','s2','u1','/cart',170),
+        (1,'site-a','orphan-home','s3','u3','/home',175),
+        (2,'site-b','foreign-v1','s1','u1','/home',100);
+        UPDATE events SET visit_id='foreign-v1' WHERE site_pk=2 AND event_id='foreign'`);
+      const rt = createD1SiteQueryRuntime({ env, siteId: "site-a" });
+      const expression =
+        'time gte @range.start AND time lt @range.end AND PAGE { $.path eq "/home" } exists AND EVENT { $.key eq "custom:score" } exists';
+      const shared = {
+        time: createQueryTime(100, 300, "UTC", 600),
+        comparison: { referenceTime: createQueryTime(400, 600, "UTC", 600) },
+      };
+      for (const [scope, group, expected] of [
+        ["session", "session_id", [1, 1, 2]],
+        ["visitor", "visitor_id", [3, 2, 3]],
+      ] as const) {
+        // No provider CTE, filter compiler or fixture-derived expectation:
+        // raw tables and independently selected site-local evidence.
+        const actual = db
+          .prepare(
+            `
+          WITH p AS (
+            SELECT * FROM visits WHERE site_pk=1 AND started_at>=100 AND started_at<300
+          ), e AS (
+            SELECT p.${group} AS identity, e.event_id
+            FROM events e JOIN p ON p.site_pk=e.site_pk AND p.visit_id=e.visit_id
+            JOIN event_names n ON n.site_pk=e.site_pk AND n.id=e.event_name_id
+            WHERE n.name='score' AND e.occurred_at>=100 AND e.occurred_at<300
+          ), qualified AS (
+            SELECT ${group} FROM p WHERE pathname='/home'
+            INTERSECT SELECT identity FROM e
+          )
+          SELECT count(*) views, count(DISTINCT session_id) sessions,
+            (SELECT count(*) FROM e WHERE identity IN qualified) events
+          FROM p WHERE ${group} IN qualified`,
+          )
+          .get()!;
+        expect([actual.views, actual.sessions, actual.events]).toEqual(
+          expected,
+        );
+        const options = {
+          ...shared,
+          filters: parseFilterDsl(expression, analyticsFilterRegistry),
+          scopePreference: scope,
+        };
+        const visits = await rt.execute(
+          "explore",
+          visit({
+            ...options,
+            measures: [
+              { id: "views", operation: "metric", metric: "views" },
+              { id: "sessions", operation: "metric", metric: "sessions" },
+              {
+                id: "perSession",
+                operation: "metric",
+                metric: "viewsPerSession",
+              },
+            ],
+          }),
+        );
+        expect(visits).toMatchObject({
+          ok: true,
+          data: {
+            rows: [
+              {
+                measures: {
+                  views: actual.views,
+                  sessions: actual.sessions,
+                  perSession: expected[0] / expected[1],
+                },
+              },
+            ],
+            comparison: {
+              rows: [{ measures: { views: 0, sessions: 0, perSession: null } }],
+            },
+          },
+        });
+        const events = await rt.execute("explore", {
+          ...query(options),
+          source: "event",
+        });
+        expect(events).toMatchObject({
+          ok: true,
+          data: {
+            rows: [{ measures: { events: actual.events } }],
+            comparison: { rows: [{ measures: { events: 0 } }] },
+          },
+        });
+      }
+    } finally {
+      db.close();
+    }
+  });
+
   it("buckets Visit groups after evaluating advanced Event evidence independently on each comparison window", async () => {
     const { db, env } = fixture();
     try {
