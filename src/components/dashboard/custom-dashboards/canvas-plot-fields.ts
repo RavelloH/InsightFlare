@@ -91,13 +91,15 @@ const BUCKET_MS: Readonly<Record<string, number>> = {
 /**
  * The reference twin's rows as the current period would key them. A time
  * dimension is moved on by the offset between the two windows, in whole
- * buckets, onto the nearest current bucket (rows without one are left out);
+ * buckets, onto the nearest current bucket. A row without one is left out,
+ * or with keepUnmatched stays at its moved time (not for calendar months);
  * other rows are as they are. Null when nothing is compared, or the windows
  * cannot be matched bucket by bucket.
  */
 export function referenceRows(
   props: Pick<CanvasPlotProps, "model">,
   field: CanvasBoundField | undefined,
+  keepUnmatched = false,
 ): readonly DatasetRow[] | null {
   const twin = referenceTwin(props, field);
   if (!field || !twin) return null;
@@ -143,7 +145,12 @@ export function referenceRows(
         distance = gap;
       }
     }
-    return best;
+    return (
+      best ??
+      (keepUnmatched && field.dataset.metadata.grain !== "month"
+        ? target
+        : undefined)
+    );
   };
   return twin.dataset.rows.flatMap((row) => {
     const time = timeOf(row);
@@ -184,9 +191,10 @@ export function cappedRows<T extends { readonly row: DatasetRow }>(
 export function referenceByRow(
   props: ReferenceProps,
   field: CanvasBoundField | undefined,
+  keepUnmatched = false,
 ): ReadonlyMap<string, ReferenceCell> | null {
   const twin = referenceTwin(props, field);
-  const rows = referenceRows(props, field);
+  const rows = referenceRows(props, field, keepUnmatched);
   if (!twin || !rows) return null;
   const out = new Map<string, ReferenceCell>();
   for (const row of rows) {

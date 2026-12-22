@@ -4481,6 +4481,7 @@ customDashboards:
         incompatibleUnit: "These units can't be shown together"
         markNotSupported: "This mark isn't supported"
         invalidLayout: "The layout isn't valid"
+        mixedDatasets: "Fields come from different data; align them first"
       transform:
         invalidTransform: "The transform settings aren't valid"
         unknownDataset: "The referenced query doesn't exist"

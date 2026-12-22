@@ -83,6 +83,13 @@ const SHARE = resolveCanvasColor({ kind: "seriesSlot", slot: 1 });
 /** The previous period of a single series: the middle gold. */
 const COMPARISON = canvasComparisonColor(0, 1);
 
+/** A name the user gave the field in the editor wins. */
+function fieldName(props: CanvasPlotProps, field: CanvasBoundField) {
+  return (
+    canvasFieldOverride(field, props.model.visual)?.label ?? field.column.label
+  );
+}
+
 function tipOf(
   props: CanvasPlotProps,
   title: string,
@@ -94,7 +101,11 @@ function tipOf(
   return {
     title,
     rows: [
-      { label: field.column.label, value: label(props, field, row), color },
+      {
+        label: fieldName(props, field),
+        value: label(props, field, row),
+        color,
+      },
       ...extra,
     ],
   };
@@ -231,9 +242,9 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
       field,
       seriesCell: seriesField ? canvasFieldValue(seriesField, row) : null,
       name: !seriesField
-        ? field.column.label
+        ? fieldName(props, field)
         : fields.length > 1
-          ? `${name} / ${field.column.label}`
+          ? `${name} / ${fieldName(props, field)}`
           : name,
     });
   };
@@ -562,7 +573,7 @@ function divergingRows(props: CanvasPlotProps): CanvasBarsScene | null {
     parts: [
       {
         key: "v",
-        name: value.column.label,
+        name: fieldName(props, value),
         color: POSITIVE,
         refColor: COMPARISON,
       },
@@ -592,7 +603,7 @@ function divergingRows(props: CanvasPlotProps): CanvasBarsScene | null {
         title: label(props, cat, row),
         rows: [
           {
-            label: value.column.label,
+            label: fieldName(props, value),
             color: count >= 0 ? POSITIVE : NEGATIVE,
             value: label(props, value, row),
           },
@@ -663,15 +674,15 @@ function waterfall(props: CanvasPlotProps): CanvasBarsScene | null {
     )
   )
     return null;
-  const measures = deltas.map((field) => {
-    const style = canvasFieldOverride(field, props.model.visual);
-    return {
-      field,
-      sign: style?.subtract ? -1 : 1,
-      name: style?.label ?? field.column.label,
-      previous: referenceByRow(props, field),
-    };
-  });
+  // Over time the previous period's running total counts every bucket, the
+  // ones without current data too.
+  const overTime = cat.column.type === "instant";
+  const measures = deltas.map((field) => ({
+    field,
+    sign: canvasFieldOverride(field, props.model.visual)?.subtract ? -1 : 1,
+    name: fieldName(props, field),
+    previous: referenceByRow(props, field, overTime),
+  }));
   const rows = dat.rows.flatMap((row) => {
     const amounts = measures.map(({ field, sign }) => {
       const count = number(field, row);
@@ -689,18 +700,31 @@ function waterfall(props: CanvasPlotProps): CanvasBarsScene | null {
         ]
       : [];
   });
-  rows.sort((a, b) => {
-    const ca = a.key,
-      cb = b.key;
-    if (
-      ca.kind === "value" &&
-      cb.kind === "value" &&
-      typeof ca.value === "number" &&
-      typeof cb.value === "number"
-    )
-      return ca.value - cb.value;
-    return createDatasetKey([ca]).localeCompare(createDatasetKey([cb]));
-  });
+  if (overTime && rows.length) {
+    const listed = new Set(rows.map(({ row }) => createDatasetKey(row.key)));
+    for (const before of referenceRows(props, value, true) ?? []) {
+      const id = createDatasetKey(before.key);
+      if (listed.has(id)) continue;
+      listed.add(id);
+      const cell = canvasFieldValue(cat, before);
+      rows.push({
+        row: { key: before.key, values: { [cat.column.id]: cell } },
+        key: cell,
+        amounts: measures.map(() => null),
+        start: null,
+        end: null,
+      });
+    }
+  }
+  // Numbers and times run in order; other steps keep the query's own.
+  rows.sort(({ key: a }, { key: b }) =>
+    a.kind === "value" &&
+    b.kind === "value" &&
+    typeof a.value === "number" &&
+    typeof b.value === "number"
+      ? a.value - b.value
+      : 0,
+  );
   // Each measure takes a shade by its place among those moving the same way.
   const directions = measures.map((_, index) =>
     rows.reduce((sum, { amounts }) => sum + (amounts[index] ?? 0), 0) < 0
@@ -715,8 +739,8 @@ function waterfall(props: CanvasPlotProps): CanvasBarsScene | null {
     stepShade(amount < 0 ? NEGATIVE : POSITIVE, ranks[index] ?? 0);
 
   // Both periods run over every row, so a capped view starts where it left off.
-  const bases = referenceByRow(props, baseField),
-    totals = referenceByRow(props, totalField);
+  const bases = referenceByRow(props, baseField, overTime),
+    totals = referenceByRow(props, totalField, overTime);
   let running = 0,
     previousRunning = 0;
   const bounded = rows.map((entry) => {
@@ -725,7 +749,9 @@ function waterfall(props: CanvasPlotProps): CanvasBarsScene | null {
     const steps = entry.amounts.flatMap((amount, index) =>
       amount === null ? [] : [{ index, amount, from: at, to: (at += amount) }],
     );
-    if (entry.end !== null && steps[0]) steps[0].to = entry.end;
+    // A bucket with only a previous period holds its level.
+    if (!steps.length) steps.push({ index: 0, amount: 0, from, to: from });
+    if (entry.end !== null) steps[0]!.to = entry.end;
     running = entry.end ?? at;
     const key = createDatasetKey(entry.row.key);
     const cells = measures.map(({ previous }) => previous?.get(key));
@@ -824,74 +850,75 @@ function waterfall(props: CanvasPlotProps): CanvasBarsScene | null {
                 color: colorOf(step.amount, step.index),
               })),
           reference,
-          tip: single
-            ? tipOf(
-                props,
-                title,
-                row,
-                value,
-                color,
-                compared
-                  ? referenceTipRows(
-                      props,
-                      "value",
-                      number(value, row)!,
-                      cells[0],
-                      COMPARISON,
-                      polarityOf(props, value),
-                    )
-                  : [],
-              )
-            : {
-                title,
-                rows: [
-                  ...measures.flatMap(({ field, name, sign }, index) => {
-                    const amount = amounts[index] ?? null;
-                    const cell = cells[index];
-                    return [
-                      ...(amount === null
-                        ? []
-                        : [
-                            {
-                              label: name,
-                              value: amountText(props, field, amount),
-                              color: colorOf(amount, index),
-                            },
-                          ]),
-                      ...(cell
-                        ? [
-                            {
-                              label: `${name} · ${previousName}`,
-                              value: amountText(
-                                props,
-                                field,
-                                cell.value * sign,
-                              ),
-                              color: COMPARISON,
-                            },
-                          ]
-                        : []),
-                    ];
-                  }),
-                  {
-                    label: netName,
-                    value: amountText(props, value, net),
-                    color: "transparent",
-                  },
-                  ...(reference
+          tip:
+            single && measures[0]!.sign > 0
+              ? tipOf(
+                  props,
+                  title,
+                  row,
+                  value,
+                  color,
+                  compared
                     ? referenceTipRows(
                         props,
-                        "net",
-                        net,
-                        {
-                          value: previousNet,
-                          text: amountText(props, value, previousNet),
-                        },
+                        "value",
+                        number(value, row) ?? 0,
+                        cells[0],
                         COMPARISON,
+                        polarityOf(props, value),
                       )
-                    : []),
-                ],
-              },
+                    : [],
+                )
+              : {
+                  title,
+                  rows: [
+                    ...measures.flatMap(({ field, name, sign }, index) => {
+                      const amount = amounts[index] ?? null;
+                      const cell = cells[index];
+                      return [
+                        ...(amount === null
+                          ? []
+                          : [
+                              {
+                                label: name,
+                                value: amountText(props, field, amount),
+                                color: colorOf(amount, index),
+                              },
+                            ]),
+                        ...(cell
+                          ? [
+                              {
+                                label: `${name} · ${previousName}`,
+                                value: amountText(
+                                  props,
+                                  field,
+                                  cell.value * sign,
+                                ),
+                                color: COMPARISON,
+                              },
+                            ]
+                          : []),
+                      ];
+                    }),
+                    {
+                      label: netName,
+                      value: amountText(props, value, net),
+                      color: "transparent",
+                    },
+                    ...(reference
+                      ? referenceTipRows(
+                          props,
+                          "net",
+                          net,
+                          {
+                            value: previousNet,
+                            text: amountText(props, value, previousNet),
+                          },
+                          COMPARISON,
+                        )
+                      : []),
+                  ],
+                },
           select: selectCategory(cat, row),
         };
       },
@@ -924,8 +951,7 @@ function pareto(props: CanvasPlotProps): CanvasBarsScene | null {
   });
   const shown = cappedRows(cat, bounded, dataCap(props, 18));
   const compared = shown.some(({ row }) => previousOf(row));
-  const valueName =
-    canvasFieldOverride(value, props.model.visual)?.label ?? value.column.label;
+  const valueName = fieldName(props, value);
   const previousName = chartReferenceLabels(props.messages).previous;
   return {
     kind: "columns",

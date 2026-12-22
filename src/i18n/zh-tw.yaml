@@ -4359,6 +4359,7 @@ customDashboards:
         incompatibleUnit: "單位不一致，不能放在一起"
         markNotSupported: "不支援這種圖形"
         invalidLayout: "版面無效"
+        mixedDatasets: "欄位來自不同的資料，請先對齊合併"
       transform:
         invalidTransform: "轉換的設定無效"
         unknownDataset: "引用的查詢不存在"

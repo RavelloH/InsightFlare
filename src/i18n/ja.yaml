@@ -4372,6 +4372,7 @@ customDashboards:
         incompatibleUnit: "単位が異なるため一緒に表示できません"
         markNotSupported: "このマークには対応していません"
         invalidLayout: "レイアウトが無効です"
+        mixedDatasets: "別々のデータの項目です。先に整列して結合してください"
       transform:
         invalidTransform: "変換の設定が無効です"
         unknownDataset: "参照しているクエリがありません"

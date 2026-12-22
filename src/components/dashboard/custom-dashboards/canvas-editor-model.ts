@@ -5,6 +5,7 @@ import {
   dashboardQueryV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
+  CANVAS_FIELD_STYLES,
   type CanvasOptionKey,
   type CanvasPreset,
   canvasRoleAccepts,
@@ -223,7 +224,8 @@ export function autoBindVisual(
   for (const [role, rule] of roles) take(role, rule, rule.min);
   if (fill === "all")
     for (const [role, rule] of roles)
-      if (rule.max > 1 && rule.kind !== "any") take(role, rule, rule.max);
+      if (rule.max > 1 && rule.kind !== "any" && !rule.manual)
+        take(role, rule, rule.max);
   if (!changed) return visual;
   return {
     ...visual,
@@ -278,7 +280,21 @@ export function changeCanvasPreset(
         presetSupportsOption(preset, key as CanvasOptionKey, value),
     ),
   );
-  return { ...next, bindings, options, overrides: visual.overrides };
+  // A style the new chart does not draw would leave it invalid, with no
+  // control to clear it.
+  const drawn: readonly string[] = preset.fieldStyles ?? [];
+  const undrawn: readonly string[] = CANVAS_FIELD_STYLES.filter(
+    (key) => !drawn.includes(key),
+  );
+  const overrides = visual.overrides.flatMap(({ ref, style }) => {
+    const kept = Object.entries(style).filter(
+      ([key]) => !undrawn.includes(key),
+    );
+    return kept.length
+      ? [{ ref, style: Object.fromEntries(kept) as typeof style }]
+      : [];
+  });
+  return { ...next, bindings, options, overrides };
 }
 
 export type RecipeFact = "visit" | "event";

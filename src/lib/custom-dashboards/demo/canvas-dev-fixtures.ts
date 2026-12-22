@@ -1291,12 +1291,56 @@ function groupedWaterfalls(): DashboardCardV2[] {
     ["income", "refunds"],
     ["income", "refunds", "fees"],
   ];
-  return groups.flatMap((delta) => {
-    const title = `分组 · ${delta.length} 项`;
-    const card: DashboardCardV2 = {
+  const byDay = (id: "income" | "refunds", path: string) =>
+    canvasEventQuery(
+      {
+        dimensions: [canvasTime()],
+        interval: "day",
+        measures: [canvasNumeric(id, "sum", path)],
+      },
+      { id },
+    );
+  const aligned: DashboardCardV2 = {
+    ...canvasCard(
+      "waterfall",
+      "两个来源 · 对齐",
+      [byDay("income", "/tokens"), byDay("refunds", "/durationMs")],
+      {
+        order: [["joined", "time"]],
+        delta: [
+          ["joined", "income"],
+          ["joined", "refunds"],
+        ],
+      },
+      {
+        transforms: [
+          {
+            id: "joined",
+            kind: "align",
+            inputs: ["income", "refunds"],
+            params: {
+              mode: "full",
+              keys: [{ left: "time", right: "time" }],
+              matchAbsent: "never",
+              broadcast: "none",
+              rightFields: [{ fieldId: "refunds", as: "refunds" }],
+            },
+          },
+        ],
+        overrides: (["income", "refunds"] as const).map((fieldId) => ({
+          ref: { datasetId: "joined", fieldId },
+          style: styles[fieldId],
+        })),
+      },
+    ),
+    id: "waterfall_aligned",
+  };
+  const cards = [
+    aligned,
+    ...groups.map((delta): DashboardCardV2 => ({
       ...canvasCard(
         "waterfall",
-        title,
+        `分组 · ${delta.length} 项`,
         [query],
         { order: ["time"], delta },
         {
@@ -1307,13 +1351,15 @@ function groupedWaterfalls(): DashboardCardV2[] {
         },
       ),
       id: `waterfall_grouped_${delta.length}`,
-    };
+    })),
+  ];
+  return cards.flatMap((card) => {
     return [
       card,
       {
         ...withComparison(card, "previous"),
         id: `${card.id}_previous`,
-        title: `上期 · ${title}`,
+        title: `上期 · ${card.title}`,
       },
     ];
   });

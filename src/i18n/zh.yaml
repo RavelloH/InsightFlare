@@ -4356,6 +4356,7 @@ customDashboards:
         incompatibleUnit: "单位不一致，不能放在一起"
         markNotSupported: "不支持这种图形"
         invalidLayout: "布局无效"
+        mixedDatasets: "字段来自不同的数据，请先对齐合并"
       transform:
         invalidTransform: "转换的设置无效"
         unknownDataset: "引用的查询不存在"

@@ -33,11 +33,19 @@ const familySchema = z.enum(RENDER_FAMILIES);
 export type RenderFamily = (typeof RENDER_FAMILIES)[number];
 export type RoleKind =
   "numeric" | "instant" | "interval" | "geo" | "dimension" | "any";
-export type CanvasFieldStyle = "axis" | "lineStyle" | "color" | "subtract";
+export const CANVAS_FIELD_STYLES = [
+  "axis",
+  "lineStyle",
+  "color",
+  "subtract",
+] as const;
+export type CanvasFieldStyle = (typeof CANVAS_FIELD_STYLES)[number];
 export interface PresetRole {
   readonly min: number;
   readonly max: number;
   readonly kind: RoleKind;
+  /** Fields past the minimum are only added by hand, never filled in. */
+  readonly manual?: true;
 }
 /**
  * Chart families: charts that share one data meaning and the controls built
@@ -448,7 +456,7 @@ export const P3_PRESETS = [
     options: { displayLimit: true },
     roles: {
       order: { min: 1, max: 1, kind: "any" },
-      delta: { min: 1, max: 8, kind: "numeric" },
+      delta: { min: 1, max: 8, kind: "numeric", manual: true },
       base: { min: 0, max: 1, kind: "numeric" },
       total: { min: 0, max: 1, kind: "numeric" },
     },
@@ -1279,6 +1287,7 @@ export interface VisualIssue {
     | "SIZE_NOT_SUPPORTED"
     | "SCALE_DOMAIN"
     | "INCOMPATIBLE_UNIT"
+    | "MIXED_DATASETS"
     | "MARK_NOT_SUPPORTED"
     | "INVALID_LAYOUT";
   readonly suggestion: string;
@@ -1869,7 +1878,7 @@ export function compileCanvasVisualization(
       ? (presetsById.get(input.presetId)?.fieldStyles ?? [])
       : ["axis", "lineStyle", "color"];
   for (const [index, { style }] of input.overrides.entries())
-    for (const key of ["axis", "lineStyle", "color", "subtract"] as const)
+    for (const key of CANVAS_FIELD_STYLES)
       if (style[key] !== undefined && !drawnStyles.includes(key))
         issue(
           ["overrides", index, "style", key],
@@ -1982,6 +1991,17 @@ export function compileCanvasVisualization(
           ["bindings", role],
           "ROLE_FORBIDDEN",
           "Remove this unsupported role.",
+        );
+    }
+    if (input.presetId === "waterfall") {
+      const refs = ["order", "delta", "base", "total"].flatMap(
+        (role) => input.bindings[role] ?? [],
+      );
+      if (refs.some((ref) => ref.datasetId !== refs[0]!.datasetId))
+        issue(
+          ["bindings", "delta"],
+          "MIXED_DATASETS",
+          "Align the datasets into one before drawing them.",
         );
     }
     // A given start or end belongs to one change, not to a group of them.
