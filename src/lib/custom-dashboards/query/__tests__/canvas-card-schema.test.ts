@@ -308,6 +308,170 @@ describe("static card schema", () => {
     ]);
   });
 
+  it("casts an actually selected country series without treating a missing comparison country as zero", () => {
+    const root = {
+      id: "countries",
+      kind: "fixed",
+      definitionId: "traffic.views",
+      shape: "category-series",
+      semanticParams: { dimension: "geo.country" },
+      source: { type: "site", siteId: "s1" },
+      context: { filterMode: "inherit" },
+    };
+    const observed = (items: { key: string; label: string; value: number }[]) =>
+      adaptFixedDataset(root.id, {
+        definitionId: root.definitionId,
+        shape: root.shape,
+        status: "ok",
+        series: { dimension: "geo.country", truncated: false, items },
+      });
+    const current = observed([
+      { key: "DE", label: "Germany", value: 11 },
+      { key: "US", label: "United States", value: 0 },
+    ]);
+    const reference = observed([
+      { key: "US", label: "United States", value: 7 },
+    ]);
+    const report = (transforms: readonly unknown[]) =>
+      dashboardCardV2Schema.parse({
+        id: "compare-countries",
+        queries: [root],
+        transforms,
+        visualization: {
+          mode: "preset",
+          presetId: "table",
+          presetVersion: 1,
+          bindings: {},
+        },
+      });
+    const pivot = {
+      id: "wide",
+      kind: "pivot",
+      inputs: ["countries"],
+      params: {
+        rowFields: ["label"],
+        columnField: "category",
+        measures: ["value"],
+      },
+    };
+    const discovery = canvasRuntime.executeCanvasTransforms(
+      [current],
+      report([pivot]).transforms,
+    );
+    if (!discovery.ok) throw Error(JSON.stringify(discovery.issue));
+    const de = discovery.datasets
+      .get("wide")
+      ?.columns.find((c) => c.label === "value / DE")?.id;
+    if (!de) throw Error("German views were present in the current period");
+    const cast = (
+      id: string,
+      input: string,
+      fieldId: string,
+      as: string,
+      mode: string,
+    ) => ({ id, kind: "cast", inputs: [input], params: { fieldId, as, mode } });
+    const sorted = {
+      id: "sorted",
+      kind: "sort",
+      inputs: ["wide"],
+      params: {
+        order: [{ fieldId: "label", direction: "asc", absent: "last" }],
+      },
+    };
+    const saved = report([
+      pivot,
+      cast("text", "wide", de, "deText", "integer-to-text"),
+      cast("count", "text", "deText", "deViews", "text-to-integer"),
+      sorted,
+    ]);
+    const plans = inferCanvasCardSchema(saved),
+      fields = canvasSchemaResolvers(plans);
+    expect(plans.get("count")?.status).toBe("dynamic");
+    expect(fields.field({ datasetId: "count", fieldId: "deViews" })).toEqual({
+      type: "unknown",
+    });
+    expect(
+      fields.field({ datasetId: "count", fieldId: "notAColumn" }),
+    ).toBeUndefined();
+    const results = canvasRuntime.executeCanvasCardTransforms(
+      [current],
+      [reference],
+      saved.transforms,
+    );
+    expect(results.current.issues).toEqual([]);
+    expect(results.current.complete).toBe(true);
+    const text = results.current.datasets.find((x) => x.id === "text");
+    const count = results.current.datasets.find((x) => x.id === "count");
+    if (text?.kind !== "table" || count?.kind !== "table" || !results.reference)
+      throw Error("Expected compared tables");
+    expect(text.columns.find((c) => c.id === "deText")).toMatchObject({
+      type: "string",
+      unit: "count",
+      role: "measure",
+      aggregation: null,
+    });
+    expect(count.columns.find((c) => c.id === "deViews")).toMatchObject({
+      type: "integer",
+      unit: "count",
+      role: "measure",
+      additivity: "non-additive",
+    });
+    // Germany really existed; the American row's own zero is not a zero for Germany.
+    expect(
+      count.rows.map((r) => [
+        r.values.label,
+        r.values.deText,
+        r.values.deViews,
+      ]),
+    ).toEqual([
+      [datasetValue("Germany"), datasetValue("11"), datasetValue(11)],
+      [datasetValue("United States"), { kind: "missing" }, { kind: "missing" }],
+    ]);
+    expect(results.reference.complete).toBe(false);
+    expect(results.reference.issues).toContainEqual(
+      expect.objectContaining({
+        code: "unknown_field",
+        path: ["transforms", 1, "params", "fieldId"],
+      }),
+    );
+    expect(results.reference.datasets.some((x) => x.id === "count")).toBe(
+      false,
+    );
+    const unaffected = results.reference.datasets.find(
+      (x) => x.id === "sorted",
+    );
+    expect(
+      unaffected?.kind === "table" &&
+        unaffected.rows.map((r) => r.values.label),
+    ).toEqual([datasetValue("United States")]);
+    // A later saved edit may reuse a label or an alias because the dynamic
+    // preview does not yet know period-specific cells. Both names still exist.
+    for (const alias of ["label", "deText"]) {
+      const edited = report([
+        pivot,
+        saved.transforms[1],
+        cast("edit", "text", de, alias, "integer-to-text"),
+        sorted,
+      ]);
+      const check = inferCanvasCardSchema(edited);
+      expect(check.get("edit")).toMatchObject({
+        status: "error",
+        code: "duplicate_field",
+        path: ["transforms", 2, "params", "as"],
+      });
+      expect(check.get("sorted")?.status).toBe("dynamic");
+      expect(
+        canvasRuntime.executeCanvasTransforms([current], edited.transforms),
+      ).toMatchObject({
+        ok: false,
+        issue: {
+          code: "duplicate_field",
+          path: ["transforms", 2, "params", "as"],
+        },
+      });
+    }
+  });
+
   it("declares each exact Cast once from input metadata; cells still need runtime checks", () => {
     const context = { filterMode: "inherit", scopePreference: "auto" };
     const site = { type: "site", siteId: "s1" };
@@ -532,6 +696,332 @@ describe("static card schema", () => {
     } finally {
       execute.mockRestore();
     }
+  });
+
+  it("compiles a country-pivoted traffic trend without reading, then computes the observed country's real hourly rows", () => {
+    // Same real US/Views output key observed in the native SQL Pivot fixture.
+    const us = "p-cff67d0fe2bf98d8",
+      h = 3_600_000;
+    const window = (
+      id: string,
+      operation: string,
+      fieldId: string,
+      as: string,
+      other = {},
+    ) => ({
+      id,
+      kind: "window",
+      inputs: ["wide"],
+      params: {
+        operation,
+        fieldId,
+        as,
+        partitionBy: ["Path"],
+        order: [{ fieldId: "Hour", direction: "asc", absent: "last" }],
+        ...other,
+      },
+    });
+    const card = dashboardCardV2Schema.parse({
+      ...scopedAlignmentCard(),
+      queries: [
+        {
+          id: "traffic",
+          kind: "explore",
+          source: { type: "site", siteId: "s1" },
+          context: { filterMode: "inherit", scopePreference: "auto" },
+          definition: {
+            source: "visit",
+            interval: "hour",
+            dimensions: [
+              { id: "Hour", field: { kind: "visit", field: "visitedAt" } },
+              { id: "Path", field: { kind: "visit", field: "pathname" } },
+              { id: "Country", field: { kind: "visit", field: "country" } },
+            ],
+            measures: [{ id: "Views", operation: "metric", metric: "views" }],
+          },
+        },
+      ],
+      transforms: [
+        {
+          id: "wide",
+          kind: "pivot",
+          inputs: ["traffic"],
+          params: {
+            rowFields: ["Hour", "Path"],
+            columnField: "Country",
+            measures: ["Views"],
+          },
+        },
+        window("delta", "difference", us, "delta_us"),
+        {
+          id: "scale",
+          kind: "normalize",
+          inputs: ["wide"],
+          params: {
+            method: "minMax",
+            fieldId: us,
+            as: "scaled_us",
+            partitionBy: ["Path"],
+          },
+        },
+        window("previous", "lag", "Hour", "previous_hour"),
+        {
+          id: "legacy",
+          kind: "formula",
+          inputs: ["wide"],
+          params: {
+            dialect: "legacy-af",
+            outputs: [
+              {
+                fieldId: "double_us",
+                expression: "A+A",
+                variables: [
+                  { name: "A", ref: { datasetId: "wide", fieldId: us } },
+                ],
+              },
+            ],
+          },
+        },
+        // Date boundaries must be instants: a page path cannot denote a bucket end, even when the measure is deferred.
+        window("bad_end", "lag", us, "last_us", {
+          gap: "contiguous",
+          bucketEndField: "Path",
+        }),
+        window("bad_order", "lag", us, "last_us", {
+          order: [
+            { fieldId: "misspelled_hour", direction: "asc", absent: "last" },
+          ],
+        }),
+      ],
+      visualization: {
+        mode: "preset",
+        presetId: "table",
+        presetVersion: 1,
+        bindings: {},
+      },
+    });
+    const schemas = inferCanvasCardSchema(card),
+      field = canvasSchemaResolvers(schemas).field;
+    for (const [id, alias] of [
+      ["delta", "delta_us"],
+      ["scale", "scaled_us"],
+      ["legacy", "double_us"],
+    ]) {
+      expect(schemas.get(id)?.status).toBe("dynamic");
+      expect(field({ datasetId: id, fieldId: alias })).toBeDefined();
+      expect(
+        field({ datasetId: id, fieldId: "misspelled_metric" }),
+      ).toBeUndefined();
+    }
+    expect(
+      field({ datasetId: "previous", fieldId: "previous_hour" }),
+    ).toMatchObject({ type: "instant", nullable: true });
+    expect(schemas.get("bad_end")).toMatchObject({
+      status: "error",
+      code: "incompatible_keys",
+    });
+    expect(schemas.get("bad_order")).toMatchObject({
+      status: "error",
+      code: "unknown_field",
+      path: ["transforms", 6, "params", "order", 0, "fieldId"],
+    });
+    // A legacy timeline emits its first time dimension + named result only.
+    // The genuine US/Views pivot field is NOT exported by the formula node.
+    expect(field({ datasetId: "legacy", fieldId: "Hour" })).toMatchObject({
+      type: "instant",
+    });
+    expect(field({ datasetId: "legacy", fieldId: us })).toBeUndefined();
+    const declared = schemas.get("traffic");
+    if (declared?.status !== "known")
+      throw Error("Missing hourly traffic schema");
+    const points: readonly (readonly [number, string, number])[] = [
+      [2, "US", 6],
+      [0, "US", 2],
+      [1, "US", 4],
+      [1, "DE", 100],
+    ];
+    const source = {
+      id: "traffic",
+      kind: "table",
+      columns: declared.columns,
+      metadata: {
+        factSource: "visit",
+        provenance: "raw",
+        grain: "hour",
+        precision: "exact",
+        completeness: "complete",
+        window: { fromMs: NOW, toMs: NOW + 3 * h, timeZone: "UTC" },
+      },
+      rows: points.map(([i, country, count]) => ({
+        key: [
+          datasetValue(NOW + i * h),
+          datasetValue("/offers"),
+          datasetValue(country),
+        ],
+        values: {
+          Hour: datasetValue(NOW + i * h),
+          Path: datasetValue("/offers"),
+          Country: datasetValue(country),
+          Views: datasetValue(count),
+        },
+      })),
+    } as const;
+    const exec = canvasRuntime.executeCanvasTransforms(
+      [source],
+      card.transforms.slice(0, 5),
+    );
+    if (!exec.ok) throw Error(JSON.stringify(exec.issue));
+    const wide = exec.datasets.get("wide")!;
+    expect(wide.columns.find((c) => c.id === us)).toMatchObject({
+      label: "Views / US",
+    });
+    const ordered = (id: string, f: string) =>
+      [...exec.datasets.get(id)!.rows]
+        .sort((a, b) => {
+          const at = (r: typeof a) => {
+            const time = r.values.Hour;
+            if (time?.kind !== "value" || typeof time.value !== "number")
+              throw Error("Missing output hour");
+            return time.value;
+          };
+          return at(a) - at(b);
+        })
+        .map((r) => r.values[f]);
+    expect(ordered("delta", "delta_us")).toEqual([
+      { kind: "missing" },
+      datasetValue(2),
+      datasetValue(2),
+    ]);
+    expect(ordered("scale", "scaled_us")).toEqual([
+      datasetValue(0),
+      datasetValue(0.5),
+      datasetValue(1),
+    ]);
+    expect(ordered("previous", "previous_hour")).toEqual([
+      { kind: "missing" },
+      datasetValue(NOW),
+      datasetValue(NOW + h),
+    ]);
+    expect(ordered("legacy", "double_us")).toEqual(
+      [4, 8, 12].map((v) => datasetValue(v)),
+    );
+    // Compare the single country's observed bucket with an independently
+    // bound aggregate, preserving the left baseline and renaming the optional
+    // right payload. A shared epoch alone cannot justify a different grain.
+    const comparison = (interval: "hour" | "day") =>
+      dashboardCardV2Schema.parse({
+        ...card,
+        queries: [
+          card.queries[0],
+          {
+            id: "all",
+            kind: "explore",
+            source: { type: "site", siteId: "s1" },
+            context: { filterMode: "inherit", scopePreference: "auto" },
+            definition: {
+              source: "visit",
+              interval,
+              dimensions: [
+                { id: "Hour", field: { kind: "visit", field: "visitedAt" } },
+              ],
+              measures: [{ id: "Total", operation: "metric", metric: "views" }],
+            },
+          },
+        ],
+        transforms: [
+          card.transforms[0],
+          {
+            id: "compare",
+            kind: "align",
+            inputs: ["all", "wide"],
+            params: {
+              mode: "left",
+              broadcast: "none",
+              matchAbsent: "never",
+              keys: [{ left: "Hour", right: "Hour" }],
+              rightFields: [{ fieldId: us, as: "selected_views" }],
+            },
+          },
+        ],
+      });
+    const hourly = comparison("hour"),
+      daily = comparison("day");
+    const hourlySchema = inferCanvasCardSchema(hourly),
+      compareField = canvasSchemaResolvers(hourlySchema).field;
+    expect(
+      compareField({ datasetId: "compare", fieldId: "Total" }),
+    ).toMatchObject({ type: "integer", nullable: false });
+    expect(
+      compareField({ datasetId: "compare", fieldId: "selected_views" }),
+    ).toEqual({ type: "unknown" });
+    expect(compareField({ datasetId: "compare", fieldId: us })).toBeUndefined();
+    expect(inferCanvasCardSchema(daily).get("compare")).toMatchObject({
+      status: "error",
+      code: "incompatible_keys",
+      path: ["transforms", 1],
+    });
+    const allSchema = hourlySchema.get("all");
+    if (allSchema?.status !== "known")
+      throw Error("Missing all-site time series");
+    const totals = {
+      ...source,
+      id: "all",
+      columns: allSchema.columns,
+      rows: [2, 104, 6].map((v, i) => ({
+        key: [datasetValue(NOW + i * h)],
+        values: { Hour: datasetValue(NOW + i * h), Total: datasetValue(v) },
+      })),
+    };
+    const joined = canvasRuntime.executeCanvasTransforms(
+      [source, totals],
+      hourly.transforms,
+    );
+    if (!joined.ok) throw Error(JSON.stringify(joined.issue));
+    expect(
+      joined.datasets
+        .get("compare")!
+        .rows.map(({ values }) => [values.Total, values.selected_views]),
+    ).toEqual(
+      [
+        [2, 2],
+        [104, 4],
+        [6, 6],
+      ].map(([total, selected]) => [
+        datasetValue(total),
+        datasetValue(selected),
+      ]),
+    );
+    const mismatched = {
+      ...totals,
+      metadata: {
+        ...totals.metadata,
+        window: { ...totals.metadata.window, timeZone: "Asia/Shanghai" },
+      },
+    };
+    expect(
+      canvasRuntime.executeCanvasTransforms(
+        [source, mismatched],
+        hourly.transforms,
+      ),
+    ).toMatchObject({
+      ok: false,
+      issue: { code: "incompatible_keys", path: ["transforms", 1] },
+    });
+
+    expect(exec.datasets.get("legacy")!.columns.map((c) => c.id)).toEqual([
+      "Hour",
+      "double_us",
+    ]);
+    expect(
+      exec.datasets.get("scale")!.columns.find((c) => c.id === "scaled_us"),
+    ).toMatchObject({ unit: "ratio", nullable: true });
+    expect(exec.datasets.get("scale")!.metadata.grain).toBe("hour");
+    expect(
+      canvasRuntime.executeCanvasTransforms(
+        [source],
+        [card.transforms[0]!, card.transforms[5]!],
+      ),
+    ).toMatchObject({ ok: false, issue: { code: "incompatible_keys" } });
   });
 
   it("uses only the legacy formula's referenced source and inherits that source's grain", () => {
@@ -1436,6 +1926,269 @@ describe("static card schema", () => {
         },
       }).success,
     ).toBe(false);
+  });
+
+  it("keeps two countries' measured and missing values distinct through dynamic alignment, ranking and a cumulative report", () => {
+    const sites = ["live", "baseline"] as const;
+    const leaf = (id: string) => ({
+      id,
+      kind: "fixed",
+      definitionId: "traffic.views",
+      shape: "category-series",
+      semanticParams: { dimension: "geo.country" },
+      source: { type: "site", siteId: id },
+      context: { filterMode: "independent" },
+    });
+    const input = (id: string, de: number, us: number) =>
+      adaptFixedDataset(id, {
+        definitionId: "traffic.views",
+        shape: "category-series",
+        status: "ok",
+        series: {
+          truncated: false,
+          dimension: "geo.country",
+          items: [
+            { key: "DE", label: "Germany", value: de },
+            { key: "US", label: "United States", value: us },
+          ],
+        },
+      });
+    const sources = [input("live", 14, 3), input("baseline", 5, 0)];
+    const card = (transforms: readonly unknown[]) =>
+      dashboardCardV2Schema.parse({
+        id: "regional-report",
+        queries: sites.map(leaf),
+        transforms,
+        visualization: {
+          mode: "preset",
+          presetId: "table",
+          presetVersion: 1,
+          bindings: {},
+        },
+      });
+    const wide = sites.map((id) => ({
+      id: id + "-wide",
+      kind: "pivot",
+      inputs: [id],
+      params: {
+        rowFields: ["label", "value"],
+        columnField: "category",
+        measures: ["value"],
+      },
+    }));
+    // Use real generated field identities, as when authoring after a preview.
+    const preview = canvasRuntime.executeCanvasTransforms(
+      sources,
+      card(wide).transforms,
+    );
+    if (!preview.ok) throw new Error(JSON.stringify(preview.issue));
+    const fields = ["US", "DE"].map((country) => {
+      const column = (id: string) =>
+        preview.datasets
+          .get(id + "-wide")
+          ?.columns.find((c) => c.label === "value / " + country);
+      const id = column("live")?.id;
+      if (!id || id !== column("baseline")?.id)
+        throw new Error("No shared country field: " + country);
+      return id;
+    });
+    const side = sites.map((id) => ({
+      id: id + "-long",
+      kind: "unpivot",
+      inputs: [id + "-wide"],
+      params: {
+        keyFields: ["label", "value"],
+        fields,
+        nameField: "series",
+        valueField: "observation",
+      },
+    }));
+    const present = sites.map((id) => ({
+      id: id + "-observed",
+      kind: "filter",
+      inputs: [id + "-long"],
+      params: {
+        mode: "all",
+        predicates: [{ fieldId: "observation", operator: "isPresent" }],
+      },
+    }));
+    const rename = {
+      id: "named",
+      kind: "project",
+      inputs: ["baseline-observed"],
+      params: {
+        fields: [
+          { fieldId: "series", as: "joinKey" },
+          { fieldId: "observation", as: "reference" },
+          {
+            fieldId: "label",
+            as: "referenceLabel",
+            label: "Reference country",
+          },
+        ],
+      },
+    };
+    const join = {
+      id: "joined",
+      kind: "align",
+      inputs: ["live-observed", "named"],
+      params: {
+        mode: "inner",
+        broadcast: "none",
+        matchAbsent: "never",
+        keys: [{ left: "series", right: "joinKey" }],
+      },
+    };
+    const sort = (fieldId: string) => [
+      { fieldId, direction: "asc", absent: "last" },
+    ];
+    const win = {
+      id: "running",
+      kind: "window",
+      inputs: ["ordered"],
+      params: {
+        operation: "cumulativeSum",
+        fieldId: "reference",
+        as: "runningCount",
+        order: sort("reference"),
+        partitionBy: [],
+      },
+    };
+    const graph = card([
+      ...wide,
+      ...side,
+      ...present,
+      rename,
+      join,
+      {
+        id: "ordered",
+        kind: "sort",
+        inputs: ["joined"],
+        params: { order: sort("reference") },
+      },
+      win,
+      {
+        id: "normalized",
+        kind: "normalize",
+        inputs: ["ordered"],
+        params: {
+          fieldId: "value",
+          as: "shareOfRange",
+          method: "minMax",
+          partitionBy: [],
+        },
+      },
+      {
+        id: "totals",
+        kind: "group",
+        inputs: ["joined"],
+        params: {
+          keys: [],
+          measures: [
+            { operator: "sum", fieldId: "observation", as: "liveViews" },
+            { operator: "sum", fieldId: "reference", as: "referenceViews" },
+            { operator: "countRows", as: "countries" },
+          ],
+        },
+      },
+      {
+        ...win,
+        id: "invalid-time",
+        params: {
+          ...win.params,
+          gap: "contiguous",
+          order: sort("reference"),
+          bucketEndField: "referenceLabel",
+        },
+      },
+      {
+        ...join,
+        id: "wrong-field",
+        params: {
+          ...join.params,
+          rightFields: [{ fieldId: "typo", as: "reference" }],
+        },
+      },
+    ]);
+    const staticPlan = inferCanvasCardSchema(graph);
+    const run = canvasRuntime.executeCanvasCardTransforms(
+      sources,
+      [],
+      graph.transforms,
+    ).current;
+    const table = (id: string) => {
+      const dataset = run.datasets.find((d) => d.id === id);
+      if (dataset?.kind !== "table") throw new Error("Missing computed " + id);
+      return dataset;
+    };
+    const measured = (id: string, names: readonly string[]) =>
+      table(id).rows.map((row) => names.map((name) => row.values[name]));
+    // A 2x2 sparse table becomes four long rows per site; filtering drops
+    // the absent cross-cells but preserves the observed USA zero.
+    for (const id of sites) {
+      expect(table(id + "-long").rows).toHaveLength(4);
+      expect(table(id + "-observed").rows).toHaveLength(2);
+    }
+    expect(
+      measured("running", [
+        "label",
+        "observation",
+        "reference",
+        "runningCount",
+      ]),
+    ).toEqual([
+      ["United States", 3, 0, 0].map((x) => datasetValue(x)),
+      ["Germany", 14, 5, 5].map((x) => datasetValue(x)),
+    ]);
+    expect(measured("normalized", ["label", "shareOfRange"])).toEqual([
+      [datasetValue("United States"), datasetValue(0)],
+      [datasetValue("Germany"), datasetValue(1)],
+    ]);
+    expect(
+      measured("totals", ["liveViews", "referenceViews", "countries"]),
+    ).toEqual([[17, 5, 2].map((x) => datasetValue(x))]);
+    for (const id of [
+      "named",
+      "joined",
+      "ordered",
+      "running",
+      "normalized",
+      "totals",
+    ]) {
+      const shape = staticPlan.get(id);
+      if (shape?.status !== "dynamic")
+        throw new Error("Expected a partially declared " + id);
+      const actual = table(id).columns;
+      for (const column of shape.columns) expect(actual).toContainEqual(column);
+      expect(
+        new Set([...shape.columns.map(({ id }) => id), ...shape.deferred.ids]),
+      ).toEqual(new Set(actual.map(({ id }) => id)));
+      expect(shape.deferred.generated).toBe(false);
+    }
+    expect(staticPlan.get("normalized")).toMatchObject({
+      columns: expect.arrayContaining([
+        expect.objectContaining({
+          id: "shareOfRange",
+          type: "number",
+          unit: "ratio",
+        }),
+      ]),
+    });
+    expect(run.complete).toBe(false);
+    expect(run.issues.map(({ code }) => code)).toEqual([
+      "incompatible_keys",
+      "unknown_field",
+    ]);
+    expect(staticPlan.get("invalid-time")).toMatchObject({
+      status: "error",
+      code: "incompatible_keys",
+      path: ["transforms", 12],
+    });
+    expect(staticPlan.get("wrong-field")).toMatchObject({
+      status: "error",
+      code: "unknown_field",
+      path: ["transforms", 13, "params", "rightFields", 0, "fieldId"],
+    });
   });
 
   it("matches the columns every showcase card actually reads", async () => {

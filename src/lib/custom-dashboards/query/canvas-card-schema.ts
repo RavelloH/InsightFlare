@@ -768,6 +768,9 @@ type DeferredFields = {
 };
 
 interface StaticTable {
+  /** First instant dimension when a Pivot's declared row prefix proves its
+   * identity before any value-dependent columns. Never public read metadata. */
+  readonly firstTimeDimension?: DatasetColumn;
   readonly id: string;
   readonly columns: readonly DatasetColumn[];
   readonly grain?: string;
@@ -1026,6 +1029,10 @@ function inferDynamicCanvasColumns(
         const axis = axisSource.columns.filter(
           (c) => c.type === "instant" && c.role === "dimension",
         );
+        if (axisSource.firstTimeDimension)
+          return finish([axisSource.firstTimeDimension], false, [
+            output.fieldId,
+          ]);
         if (!axisSource.deferred)
           return finish(axis.slice(0, 1), false, [output.fieldId]);
         return finish([], axisSource.deferred.generated, [
@@ -1270,7 +1277,20 @@ export function inferCanvasCardSchema(
       );
       const grain = grainSource ? tables.get(grainSource)?.grain : undefined;
       const table = { id: node.id, columns, ...(grain ? { grain } : {}) };
-      tables.set(node.id, { ...table, deferred });
+      let firstTimeDimension: DatasetColumn | undefined;
+      if (node.kind === "pivot") {
+        // Pivot prepends declared row fields in order, then appends generated
+        // fields. Stop at an undeclared type; it might be the first time axis.
+        for (const id of node.params.rowFields) {
+          const field = columns.find((c) => c.id === id);
+          if (!field) break;
+          if (field.role === "dimension" && field.type === "instant") {
+            firstTimeDimension = field;
+            break;
+          }
+        }
+      }
+      tables.set(node.id, { ...table, deferred, firstTimeDimension });
       depths.set(node.id, depth);
       schemas.set(
         node.id,
