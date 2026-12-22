@@ -23,6 +23,7 @@ import {
 } from "@/lib/analytics/time-zone";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { VisualizationV2 } from "@/lib/custom-dashboards/contract/visualization-v2";
+import { canvasStatisticOutput } from "@/lib/custom-dashboards/query/canvas-statistic-labels";
 import { percentFormatWithOneDecimal } from "@/lib/dashboard/format";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -43,6 +44,7 @@ import {
   resolveCanvasColor,
 } from "./canvas-palette";
 import {
+  axisName,
   referenceByRow,
   type ReferenceCell,
   referenceRows,
@@ -75,6 +77,7 @@ import {
   canvasPreviousShareWhole,
   canvasShareWhole,
   type CanvasViewModel,
+  completeReferenceRoles,
   formatCanvasFieldCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
@@ -310,6 +313,8 @@ function matrixPlot(
   props: CanvasSpatialProps,
   name: string,
   box: CanvasSpatialBox,
+  /** Another period's shades, so two panels read on one scale. */
+  shared: readonly number[] = [],
 ): SpatialScene | null {
   const { model, size, focus, locale } = props;
   const visual = model.visual;
@@ -445,6 +450,9 @@ function matrixPlot(
         value == null ? [] : [value / areaOf(row)],
       )
     : [];
+  const shadeValues = [...(perArea ? densities : values), ...shared];
+  const low = Math.min(...shadeValues);
+  const high = Math.max(...shadeValues);
   const diverging = model.presetId === "heatmap" && min < 0;
   const signColor = (value: number) =>
     resolveCanvasColor({
@@ -469,7 +477,13 @@ function matrixPlot(
         const sample = sampleOf(down, key);
         return sample ? tickLabel(down, sample) : "";
       });
-  const titled = !activeHours;
+  // A statistic's bins are named after the statistic, which says nothing.
+  const titleOf = (field: CanvasBoundField) =>
+    canvasStatisticOutput(field.column)
+      ? (axisName(props, field) ?? "")
+      : axisLabel(field);
+  const titleX = activeHours ? "" : titleOf(across);
+  const titleY = activeHours ? "" : titleOf(down);
   const tickFont = activeHours ? 10 : SVG_AXIS_FONT;
   const left = Math.round(
     Math.min(
@@ -479,10 +493,10 @@ function matrixPlot(
         ...downLabels.map((text) => svgTextWidth(text, tickFont) + 8),
         ys.length ? svgTextWidth(compactTick.format(Math.max(...ys))) + 8 : 0,
       ),
-    ) + (titled ? 14 : 0),
+    ) + (titleY ? 14 : 0),
   );
   const top = 4;
-  const bottom = box.height - (titled ? 32 : 16);
+  const bottom = box.height - (titleX ? 32 : 16);
   const matrixWidth = Math.max(10, box.width - left - 4);
   const matrixHeight = Math.max(10, bottom - top);
 
@@ -532,7 +546,7 @@ function matrixPlot(
           );
     const budget = horizontal
       ? Math.max(18, (span / keys.length) * stride - 4)
-      : left - (titled ? 20 : 6);
+      : left - (titleY ? 20 : 6);
     return keys.flatMap((key, i) => {
       const sample = sampleOf(field, key);
       if (i % stride !== 0 || !sample) return [];
@@ -543,9 +557,7 @@ function matrixPlot(
   const tips = new Tips();
   const ramped = (value: number, row: DatasetRow) => {
     if (diverging) return signColor(value);
-    const [shade, low, high] = perArea
-      ? [value / areaOf(row), Math.min(...densities), Math.max(...densities)]
-      : [value, min, max];
+    const shade = perArea ? value / areaOf(row) : value;
     return svgHeatColor(
       high > low ? (shade - low) / (high - low) : shade > 0 ? 1 : 0,
     );
@@ -596,11 +608,8 @@ function matrixPlot(
         notation: "compact",
         maximumSignificantDigits: 2,
       });
-      ramp = {
-        min: density.format(Math.min(...densities)),
-        max: density.format(Math.max(...densities)),
-      };
-    } else ramp = rampOf(min, max);
+      ramp = { min: density.format(low), max: density.format(high) };
+    } else ramp = rampOf(low, high);
   }
   const matrixLegend: CanvasSpatialLegend = {
     kind: "ramp",
@@ -620,29 +629,31 @@ function matrixPlot(
     ],
   };
   const axisTexts: CanvasSpatialText[] = [];
-  if (titled) {
-    axisTexts.push(
-      {
-        key: "title-x",
-        x: left + matrixWidth / 2,
-        y: box.height - 3,
-        anchor: "middle",
-        text: svgFit(axisLabel(across), matrixWidth),
-      },
-      {
-        key: "title-y",
-        transform: `translate(10 ${top + matrixHeight / 2}) rotate(-90)`,
-        anchor: "middle",
-        text: svgFit(axisLabel(down), matrixHeight),
-      },
-    );
-  }
+  if (titleX)
+    axisTexts.push({
+      key: "title-x",
+      x: left + matrixWidth / 2,
+      y: box.height - 3,
+      anchor: "middle",
+      text: svgFit(titleX, matrixWidth),
+    });
+  if (titleY)
+    axisTexts.push({
+      key: "title-y",
+      transform: `translate(10 ${top + matrixHeight / 2}) rotate(-90)`,
+      anchor: "middle",
+      text: svgFit(titleY, matrixHeight),
+    });
   for (const [f, t, tick] of ticks(across, xs, xKeys, true))
     axisTexts.push({
       key: `x:${f}`,
       x: left + f * matrixWidth,
       y: bottom + tickFont + 3,
-      anchor: "middle",
+      // The last tick ends at the edge rather than being cut by it.
+      anchor:
+        f * matrixWidth + svgTextWidth(tick, tickFont) / 2 > matrixWidth + 4
+          ? "end"
+          : "middle",
       hint: t !== tick ? t : null,
       mono: activeHours,
       text: tick,
@@ -777,6 +788,116 @@ function matrixPlot(
       tips: tips.list,
     },
     legend: matrixLegend,
+  };
+}
+
+/** What each cell of a 2D histogram is shaded by: count per unit of area. */
+function binShades(props: CanvasSpatialProps): number[] {
+  const x = props.model.roles.binX?.[0];
+  const y = props.model.roles.binY?.[0];
+  const v = props.model.roles.frequency?.[0];
+  if (!x || !y || !v) return [];
+  const cells = v.dataset.rows.flatMap((row) => {
+    const a = canvasInterval(canvasFieldValue(x, row));
+    const b = canvasInterval(canvasFieldValue(y, row));
+    const value = rowValue(v, row);
+    return a && b && value != null
+      ? [{ value, area: (a.upper - a.lower) * (b.upper - b.lower) }]
+      : [];
+  });
+  const areas = cells.map(({ area }) => area);
+  const perArea =
+    areas.every((area) => area > 0) &&
+    Math.max(...areas) > Math.min(...areas) * 1.0001;
+  return cells.map(({ value, area }) => (perArea ? value / area : value));
+}
+
+/**
+ * A compared 2D histogram draws both periods as small multiples on one colour
+ * scale, side by side where the card is wide and stacked otherwise.
+ */
+function histogramPlot(
+  props: CanvasSpatialProps,
+  name: string,
+  box: CanvasSpatialBox,
+): SpatialScene | null {
+  const before: CanvasSpatialProps = {
+    ...props,
+    model: {
+      ...props.model,
+      roles: completeReferenceRoles(props.model),
+      referenceRoles: {},
+    },
+  };
+  const priorShades = binShades(before);
+  if (!priorShades.length) return matrixPlot(props, name, box);
+  const beside = box.width > box.height * 1.4;
+  const gap = 8;
+  const heading = 14;
+  const panel = {
+    width: beside ? (box.width - gap) / 2 : box.width,
+    height: (beside ? box.height : (box.height - gap) / 2) - heading,
+  };
+  const current = matrixPlot(props, name, panel, priorShades);
+  const previous = matrixPlot(before, name, panel, binShades(props));
+  if (!current || !previous) return matrixPlot(props, name, box);
+  const panels = [
+    {
+      scene: current,
+      title: props.messages.customDashboards.card.currentPeriod,
+      dx: 0,
+      dy: heading,
+    },
+    {
+      scene: previous,
+      title: chartReferenceLabels(props.messages).previous,
+      dx: beside ? panel.width + gap : 0,
+      dy: beside ? heading : panel.height + gap + heading * 2,
+    },
+  ];
+  const texts: CanvasSpatialText[] = [];
+  const marks: CanvasSpatialMark[] = [];
+  const tips: SvgTip[] = [];
+  for (const [index, { scene, title, dx, dy }] of panels.entries()) {
+    const offset = tips.length;
+    const { drawing } = scene;
+    tips.push(...drawing.tips);
+    texts.push({
+      key: `${index}:period`,
+      x: dx + panel.width / 2,
+      y: dy - 4,
+      anchor: "middle",
+      text: title,
+    });
+    for (const text of drawing.axes?.texts ?? [])
+      texts.push({
+        ...text,
+        key: `${index}:${text.key}`,
+        ...(text.transform
+          ? { transform: `translate(${dx} ${dy}) ${text.transform}` }
+          : { x: (text.x ?? 0) + dx, y: (text.y ?? 0) + dy }),
+      });
+    for (const mark of drawing.marks)
+      if (mark.kind === "rect")
+        marks.push({
+          ...mark,
+          key: `${index}:${mark.key}`,
+          x: mark.x + dx,
+          y: mark.y + dy,
+          tip: mark.tip === undefined ? undefined : mark.tip + offset,
+        });
+  }
+  return {
+    ...current,
+    drawing: {
+      axes: {
+        scope: current.drawing.axes?.scope,
+        fontSize: SVG_AXIS_FONT,
+        texts,
+      },
+      marks,
+      tips,
+    },
   };
 }
 
@@ -1867,7 +1988,9 @@ function SpatialHost(props: CanvasSpatialProps & { readonly name: string }) {
       ? calendarPlot(props, name, box)
       : model.family === "hierarchy"
         ? hierarchyPlot(props, name, box)
-        : matrixPlot(props, name, box);
+        : model.presetId === "histogram-2d"
+          ? histogramPlot(props, name, box)
+          : matrixPlot(props, name, box);
   const first = build(DESIGN);
   if (!first)
     return (

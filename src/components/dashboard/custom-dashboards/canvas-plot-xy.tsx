@@ -8,9 +8,17 @@ import {
   type CanvasXyScene,
 } from "@insightflare/product-ui/canvas-charts";
 
-import { createDatasetKey, type DatasetRow } from "@/lib/analytics/dataset";
+import {
+  createDatasetKey,
+  type DatasetRow,
+  datasetValue,
+} from "@/lib/analytics/dataset";
 
-import { chartShowsAxes } from "./canvas-chart-chrome";
+import {
+  type ChartLegendItem,
+  chartReferenceLabels,
+  chartShowsAxes,
+} from "./canvas-chart-chrome";
 import { canvasMetricPolarity } from "./canvas-metric-presentation";
 import {
   canvasCategoryPalette,
@@ -35,6 +43,7 @@ import type { CanvasPlotProps } from "./canvas-render";
 import {
   type CanvasBoundField,
   canvasFieldValue,
+  formatCanvasFieldCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
 
@@ -93,6 +102,64 @@ function axis(domain: readonly [number, number], count: number) {
   };
 }
 
+/** A tooltip value: two decimals, or three digits of a small one. */
+function rounded(
+  props: CanvasPlotProps,
+  field: CanvasBoundField,
+  row: DatasetRow,
+) {
+  const value = number(field, row);
+  if (value == null || Number.isInteger(value)) return label(props, field, row);
+  return formatCanvasFieldCell(
+    datasetValue(
+      Math.abs(value) >= 1
+        ? Math.round(value * 100) / 100
+        : Number(value.toPrecision(3)),
+    ),
+    props.locale,
+    field,
+    props.model.visual,
+  );
+}
+
+/** The colour groups, then the previous period's marks when any are drawn. */
+function xyLegend(
+  props: CanvasPlotProps,
+  groups: readonly CanvasXyGroup[],
+  coloured: boolean,
+  gold: string,
+): ChartLegendItem[] {
+  const compared = groups.some(({ points }) =>
+    points.some(({ prior }) => prior),
+  );
+  const named =
+    coloured && groups.length > 1
+      ? groups.slice(0, MAX_LEGEND)
+      : // One colour needs naming only beside the previous period's.
+        compared
+        ? [
+            {
+              key: "current",
+              label: props.messages.customDashboards.card.currentPeriod,
+              color: groups[0]!.color,
+            },
+          ]
+        : [];
+  return [
+    ...named.map(({ key, label, color }) => ({ key, label, color })),
+    ...(compared
+      ? [
+          {
+            key: "previous",
+            label: chartReferenceLabels(props.messages).previous,
+            color: gold,
+            dashed: true,
+          },
+        ]
+      : []),
+  ];
+}
+
 /** The scatter and bubble points, grouped by colour so each group is a series. */
 export function canvasXyScene(props: CanvasPlotProps): CanvasXyScene | null {
   const xf = role(props, "x"),
@@ -112,8 +179,22 @@ export function canvasXyScene(props: CanvasPlotProps): CanvasXyScene | null {
   });
   if (!all.length) return null;
   const visible = all.slice(0, dataCap(props, 1000));
+  // The header's previous period, matched by row, measure by measure.
+  const [priorX, priorY, priorSize] = [xf, yf, sf].map((field) =>
+    referenceByRow(props, field),
+  );
+  const priorOf = (row: DatasetRow) => {
+    const key = createDatasetKey(row.key);
+    return {
+      x: priorX?.get(key),
+      y: priorY?.get(key),
+      size: priorSize?.get(key),
+    };
+  };
+  const priors = all.map(({ row }) => priorOf(row));
   let max = 0;
   for (const each of all) max = Math.max(max, each.size ?? 0);
+  for (const each of priors) max = Math.max(max, each.size?.value ?? 0);
   const rangeOf =
     cf?.column.role === "measure"
       ? colorRanges(
@@ -130,8 +211,7 @@ export function canvasXyScene(props: CanvasPlotProps): CanvasXyScene | null {
           visible.map(({ row }) => [canvasFieldValue(cf, row)]),
         )
       : null;
-  const previous = referenceByRow(props, yf);
-  const polarity = canvasMetricPolarity(yf, props.model.visual);
+  const gold = canvasComparisonColor(0, 1);
   const groups = new Map<string, CanvasXyGroup & { points: CanvasXyPoint[] }>();
   for (const { row, x, y, size } of visible) {
     // With every size zero there is nothing to scale: plain points show
@@ -154,27 +234,56 @@ export function canvasXyScene(props: CanvasPlotProps): CanvasXyScene | null {
       };
       groups.set(name, group);
     }
+    const was = priorOf(row);
+    const wasArea =
+      sf && max ? ((was.size?.value ?? 0) / max) * MAX_AREA : POINT_AREA;
     group.points.push({
       key: createDatasetKey(row.key),
       x,
       y,
       area,
       title: label(props, lf, row) || (rangeOf ? "" : name),
-      rows: [xf, yf, sf, lf || rangeOf ? cf : undefined].flatMap((field) =>
-        field
-          ? [{ label: field.column.label, value: label(props, field, row) }]
-          : [],
+      rows: [xf, yf, sf, lf || rangeOf ? cf : undefined].flatMap(
+        (field, index) => {
+          if (!field) return [];
+          const measure = [
+            ["x", was.x],
+            ["y", was.y],
+            ["size", was.size],
+          ] as const;
+          const [key, before] = measure[index] ?? [];
+          const current = number(field, row);
+          return [
+            {
+              label: field.column.label,
+              value: rounded(props, field, row),
+              ...(key && priorY && current != null
+                ? {
+                    reference: referenceTipRows(
+                      props,
+                      key,
+                      current,
+                      before && {
+                        value: before.value,
+                        text: formatCanvasFieldCell(
+                          datasetValue(Math.round(before.value * 100) / 100),
+                          props.locale,
+                          field,
+                          props.model.visual,
+                        ),
+                      },
+                      gold,
+                      canvasMetricPolarity(field, props.model.visual),
+                    ),
+                  }
+                : {}),
+            },
+          ];
+        },
       ),
-      reference: previous
-        ? referenceTipRows(
-            props,
-            "y",
-            y,
-            previous.get(createDatasetKey(row.key)),
-            canvasComparisonColor(0, 1),
-            polarity,
-          )
-        : [],
+      ...(was.x && was.y && wasArea > 0
+        ? { prior: { x: was.x.value, y: was.y.value, area: wasArea } }
+        : {}),
     });
   }
   const list = [...groups.values()].sort(
@@ -184,8 +293,22 @@ export function canvasXyScene(props: CanvasPlotProps): CanvasXyScene | null {
   return {
     primary: PRIMARY,
     groups: list,
-    x: axis(range(all.map(({ x }) => x)), 5),
-    y: axis(range(all.map(({ y }) => y)), 4),
+    // The axes also cover last period, so no mark falls outside the plot.
+    x: axis(
+      range([
+        ...all.map(({ x }) => x),
+        ...priors.flatMap(({ x }) => x?.value ?? []),
+      ]),
+      5,
+    ),
+    y: axis(
+      range([
+        ...all.map(({ y }) => y),
+        ...priors.flatMap(({ y }) => y?.value ?? []),
+      ]),
+      4,
+    ),
+    referenceColor: gold,
     formatX: (value) => tickText(props, xf, value),
     formatY: (value) => tickText(props, yf, value),
     xName: axisName(xf),
@@ -193,14 +316,7 @@ export function canvasXyScene(props: CanvasPlotProps): CanvasXyScene | null {
     // Zero-size bubbles are not drawn, so they count as not shown.
     shown: [drawn, all.length],
     ...(list.length > MAX_LEGEND ? { more: list.length - MAX_LEGEND } : {}),
-    legend:
-      cf && list.length > 1
-        ? list.slice(0, MAX_LEGEND).map(({ key, label, color }) => ({
-            key,
-            label,
-            color,
-          }))
-        : [],
+    legend: xyLegend(props, list, !!cf, gold),
   };
 }
 
