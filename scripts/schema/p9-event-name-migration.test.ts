@@ -49,6 +49,35 @@ describe("P9 general negative event identity migration", () => {
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 
+  it("still rejects purchases and refunds without their typed business keys", () => {
+    using db = fixture();
+    db.exec(migration);
+    const fact = db.prepare(`
+      INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,node_count,payload_bytes,properties_json)
+      VALUES(1,?,?,1,1,'server',1,2,?)
+    `);
+    const purchase = { orderId: "o1", amountMinor: 100, currency: "USD" };
+    const refund = { ...purchase, refundId: "r1" };
+    for (const [id, valid] of [
+      [-1, purchase],
+      [-2, refund],
+    ] as const) {
+      expect(() => fact.run("empty" + id, id, "{}")).toThrow(/CHECK/);
+      for (const key of Object.keys(valid)) {
+        const { [key as keyof typeof valid]: _, ...missing } = valid;
+        expect(() => fact.run(key + id, id, JSON.stringify(missing))).toThrow(
+          /CHECK/,
+        );
+      }
+      expect(() =>
+        fact.run("ok" + id, id, JSON.stringify(valid)),
+      ).not.toThrow();
+      expect(() => fact.run("dup" + id, id, JSON.stringify(valid))).toThrow(
+        /UNIQUE/,
+      );
+    }
+  });
+
   it("adds a browser 404 identity without rewriting any existing event facts", () => {
     using db = fixture();
     db.exec(migration);

@@ -1,4 +1,3 @@
--- Isolated research migration; reserve a new migration number before integrating.
 -- A keyed proof of an already authorized original fact; never its raw payload.
 -- Existing rows remain NULL. No historical rewrite, new table or index.
 ALTER TABLE events ADD COLUMN ordinary_replay_proof BLOB

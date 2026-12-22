@@ -39,7 +39,17 @@ CREATE TABLE events_p9 (
       THEN json_extract(properties_json, '$.amountMinor') END) VIRTUAL,
   UNIQUE (site_pk, event_id),
   FOREIGN KEY (name_owner_scope, event_name_id) REFERENCES event_names(owner_scope, id),
-  CHECK (visit_id IS NULL OR (session_id IS NULL AND visitor_id IS NULL AND user_id IS NULL))
+  CHECK (visit_id IS NULL OR (session_id IS NULL AND visitor_id IS NULL AND user_id IS NULL)),
+  -- Purchases and refunds keep their typed business keys so the partial UNIQUE
+  -- indexes below can never be bypassed by NULL keys.
+  CHECK (event_name_id NOT IN (-1, -2)
+    OR (event_name_id = -1 AND json_type(properties_json, '$.orderId') IS 'text'
+      AND json_type(properties_json, '$.amountMinor') IS 'integer'
+      AND json_type(properties_json, '$.currency') IS 'text')
+    OR (event_name_id = -2 AND json_type(properties_json, '$.refundId') IS 'text'
+      AND json_type(properties_json, '$.orderId') IS 'text'
+      AND json_type(properties_json, '$.amountMinor') IS 'integer'
+      AND json_type(properties_json, '$.currency') IS 'text'))
 );
 INSERT INTO events_p9 (
   event_pk, site_pk, event_id, event_name_id, occurred_at, received_at, sequence,
