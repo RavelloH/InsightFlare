@@ -46,7 +46,7 @@ async function status(presetId: string, empty: boolean) {
       card.visualization,
       datasets,
       [],
-      "bigCube",
+      "cube",
     );
     return canvasReadyStatus(model, datasets);
   }

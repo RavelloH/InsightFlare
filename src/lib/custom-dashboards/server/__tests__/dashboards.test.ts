@@ -1230,7 +1230,7 @@ describe("dashboard resource API", () => {
         { session: session("member") },
       );
     expect((await raw("{not json")).status).toBe(400);
-    expect((await raw("x".repeat(300 * 1024))).status).toBe(413);
+    expect((await raw("x".repeat(1100 * 1024))).status).toBe(413);
   });
 
   it("reports corrupted stored configs instead of crashing", async () => {

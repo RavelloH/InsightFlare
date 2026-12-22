@@ -956,6 +956,12 @@ function gaugeFixture(base: DashboardCardV2): DevFixture {
       }),
       "cube",
     ],
+    [
+      variant(base, "gauge_multi_threshold_cube", "多级阈值 · 1×1", {
+        threshold: thresholds,
+      }),
+      "cube",
+    ],
   ]);
   return {
     ...dashboard,
@@ -1425,7 +1431,7 @@ export function canvasDevFixtures(
     [empty(card("heatmap"), "heatmap_empty"), "bigCube"],
     [empty(card("treemap"), "treemap_empty"), "bigCube"],
     [empty(card("scatter"), "scatter_empty"), "bigCube"],
-    [empty(card("gauge"), "gauge_empty"), "fat"],
+    [empty(card("gauge"), "gauge_empty"), "cube"],
     [empty(card("bullet"), "bullet_empty"), "fat"],
     [empty(card("progress"), "progress_empty"), "fat"],
   ]);
@@ -1514,7 +1520,7 @@ export function canvasDevFixtures(
       [compared("pie"), "bigCube"],
       [compared("heatmap"), "bigCube"],
       [compared("treemap"), "bigCube"],
-      [compared("gauge"), "fat"],
+      [compared("gauge"), "cube"],
       [compared("bullet"), "fat"],
       [compared("progress"), "fat"],
       [compared("donut"), "cube"],
@@ -1912,7 +1918,7 @@ export function canvasDevFixtures(
         "averageDuration",
         "Mean latency today / target is yesterday",
       ),
-      "fat",
+      "cube",
     ],
     [
       againstYesterday(
