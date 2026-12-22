@@ -1000,10 +1000,10 @@ const TABLE_COLUMNS = [
   { units: Infinity, rem: 11, width: "w-44" },
 ] as const;
 
-/** The first column stays put while the others scroll sideways under it, with
- * no left edge fade over it. Its cells turn opaque only once scrolled. */
+/** The header and the first column stay put while the card scrolls, both ways
+ * in one viewport. First cells turn opaque only once scrolled sideways. */
 const CANVAS_TABLE_CLASS =
-  "[&_table]:min-w-(--canvas-table-min) [&_.bg-gradient-to-r]:hidden [&_thead_th]:z-[2] [&_thead_th:first-child]:left-0 [&_thead_th:first-child]:z-[3] [&_tbody_td:first-child]:sticky [&_tbody_td:first-child]:left-0 [&_tbody_td:first-child]:z-[1] in-data-scrolled-x:[&_tbody_td:first-child]:bg-card";
+  "[&_table]:min-w-(--canvas-table-min) [&_[data-slot=table-container]]:overflow-visible! [&_[data-slot=table-container]_.os-scrollbar-viewport]:overflow-visible! [&_[data-slot=table-container]_.os-scrollbar]:hidden [&_[data-slot=table-container]>[aria-hidden]]:hidden [&_.bg-gradient-to-b]:hidden [&_thead_th]:z-[2] [&_thead_th:first-child]:left-0 [&_thead_th:first-child]:z-[3] [&_tbody_td:first-child]:sticky [&_tbody_td:first-child]:left-0 [&_tbody_td:first-child]:z-[1] in-data-scrolled-x:[&_tbody_td:first-child]:bg-card";
 
 /** A row's previous share: a thin gold line along the row's foot. */
 const TABLE_REFERENCE = canvasComparisonColor(0, 1);
@@ -1265,6 +1265,9 @@ export function CanvasDataTable({
           setSort(null);
         }}
         headerHidden={groups.length < 2}
+        // The row animation wrapper clips, which would unpin the header.
+        animate={false}
+        scrollAxis="both"
         columns={columns}
         rows={sorted.slice(0, shown)}
         state="ready"

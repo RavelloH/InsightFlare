@@ -29,7 +29,7 @@ import {
   useChartAnimation,
   useHeldHighlight,
 } from "../charts/chart-chrome";
-import { SvgTooltipLayer } from "../charts/chart-svg-kit";
+import { SvgTooltipLayer, useSvgBox } from "../charts/chart-svg-kit";
 import { HoverHint } from "../charts/hover-hint";
 import { cn } from "../utils/cn";
 import {
@@ -151,7 +151,8 @@ export type CanvasBarsScene =
       readonly unitName?: string;
       readonly shown: readonly [number, number];
       /** Bars grow right (rows, the default) or up (columns). */
-      readonly orientation?: "horizontal" | "vertical";
+      /** "auto" stands the bars up only while each category has room. */
+      readonly orientation?: "horizontal" | "vertical" | "auto";
       /** Each current bar names its value. */
       readonly valueLabels?: boolean;
       /**
@@ -275,10 +276,13 @@ const previousKey = (key: string) => `previous-${key}`;
 function RowsChart({
   scene,
   showAxes,
+  everyRow,
   onSelect,
 }: {
   readonly scene: RowsScene;
   readonly showAxes: boolean;
+  /** The rows were cut to the height, so each has room for its label. */
+  readonly everyRow: boolean;
   readonly onSelect?: CanvasChartSelect;
 }) {
   const animation = useChartAnimation();
@@ -466,7 +470,7 @@ function RowsChart({
             tickLine={false}
             axisLine={false}
             width={categoryWidth}
-            interval="preserveStart"
+            interval={everyRow ? 0 : "preserveStart"}
             minTickGap={2}
           />
         )}
@@ -970,6 +974,36 @@ function RatioView({
  * The bar presets that have no time axis, on the shared Recharts chrome:
  * category and diverging bars, waterfall, Pareto and ratio bar.
  */
+/** The least width of an upright category, and height of a sideways one. */
+const CATEGORY_WIDTH = 28;
+const CATEGORY_HEIGHT = 22;
+/** Room the title and legend take from a chart's height. */
+const CHROME_HEIGHT = 72;
+
+type RowsSceneOf = Extract<CanvasBarsChartProps["scene"], { kind: "rows" }>;
+
+/** Settles an "auto" direction for the measured size, keeping the rows that
+ * still have a line each once turned. */
+function orient(
+  scene: RowsSceneOf,
+  box: { readonly width: number; readonly height: number },
+): RowsSceneOf {
+  if (scene.orientation !== "auto") return scene;
+  if (box.width / Math.max(1, scene.rows.length) >= CATEGORY_WIDTH)
+    return { ...scene, orientation: "vertical" };
+  const fit = Math.max(
+    3,
+    Math.floor((box.height - CHROME_HEIGHT) / CATEGORY_HEIGHT),
+  );
+  const rows = scene.rows.slice(0, fit);
+  return {
+    ...scene,
+    orientation: "horizontal",
+    rows,
+    shown: [rows.length, scene.shown?.[1] ?? scene.rows.length],
+  };
+}
+
 export function CanvasBarsChart({
   scene,
   showAxes,
@@ -977,6 +1011,7 @@ export function CanvasBarsChart({
   more,
   onSelect,
 }: CanvasBarsChartProps) {
+  const { ref, box } = useSvgBox({ width: 400, height: 300 });
   if (scene.kind === "ratio")
     return <RatioView scene={scene} onSelect={onSelect} />;
   if (scene.kind === "columns")
@@ -991,17 +1026,25 @@ export function CanvasBarsChart({
         <ColumnsChart scene={scene} showAxes={showAxes} onSelect={onSelect} />
       </CanvasChartFrame>
     );
-  const vertical = scene.orientation === "vertical";
+  const rows = orient(scene, box);
+  const vertical = rows.orientation === "vertical";
   return (
-    <CanvasChartFrame
-      xName={vertical ? undefined : scene.unitName}
-      yName={vertical ? scene.unitName : undefined}
-      legend={legend}
-      more={more}
-      shown={scene.shown}
-      flush={!showAxes}
-    >
-      <RowsChart scene={scene} showAxes={showAxes} onSelect={onSelect} />
-    </CanvasChartFrame>
+    <div ref={ref} className="flex min-h-0 flex-1 flex-col">
+      <CanvasChartFrame
+        xName={vertical ? undefined : rows.unitName}
+        yName={vertical ? rows.unitName : undefined}
+        legend={legend}
+        more={more}
+        shown={rows.shown}
+        flush={!showAxes}
+      >
+        <RowsChart
+          scene={rows}
+          showAxes={showAxes}
+          everyRow={scene.orientation === "auto" && !vertical}
+          onSelect={onSelect}
+        />
+      </CanvasChartFrame>
+    </div>
   );
 }

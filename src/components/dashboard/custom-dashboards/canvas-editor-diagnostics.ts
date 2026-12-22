@@ -294,6 +294,31 @@ export function diagnoseEditor(input: DiagnosticInput): Hint[] {
     });
   }
 
+  if (preset?.id === "waterfall" && card.visualization.mode === "preset") {
+    const names = (card.visualization.bindings.delta ?? []).flatMap((ref) => {
+      const column = input.fields.find(
+        (field) =>
+          field.datasetId === ref.datasetId && field.column.id === ref.fieldId,
+      )?.column;
+      return column &&
+        (nonAdditiveReason(column) === "ratio" ||
+          column.unit === "ratio" ||
+          column.unit === "percent") &&
+        column.additivity !== "additive"
+        ? [column.label]
+        : [];
+    });
+    if (names.length)
+      add({
+        id: "waterfall-ratio",
+        tone: "warning",
+        title: copy.nonAdditiveRatio,
+        detail: formatI18nTemplate(copy.waterfallRatioDetail, {
+          fields: names.join(copy.listSeparator),
+        }),
+      });
+  }
+
   if (
     preset?.requiresAdditivePartition &&
     card.visualization.mode === "preset"

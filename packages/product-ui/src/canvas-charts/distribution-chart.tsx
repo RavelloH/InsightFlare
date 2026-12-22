@@ -332,7 +332,8 @@ export function CanvasDistributionChart({
 }: CanvasDistributionChartProps) {
   return (
     <CanvasChartFrame
-      xName={scene.xName}
+      // A flush plot has no ticks for a title to explain.
+      xName={showAxes ? scene.xName : undefined}
       yName={scene.yName}
       legend={legend}
       more={scene.more}

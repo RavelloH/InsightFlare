@@ -4826,6 +4826,7 @@ customDashboards:
       listLabel: "預覽提示"
       nonAdditiveRatio: "這個指標是比率或平均值"
       nonAdditiveRatioDetail: "「{fields}」是比率或平均值，各部分相加沒有意義，占比類圖表會造成誤導。建議改用長條圖或排行榜。"
+      waterfallRatioDetail: "「{fields}」是比率或平均值，逐項累加得到的合計沒有意義。建議改用長條圖。"
       nonAdditiveDistinct: "各部分之和可能大於總數"
       nonAdditiveDistinctDetail: "「{fields}」依訪客或工作階段去重，同一個人可能出現在多個類別，因此占比之和可能超過 100%。"
       nonAdditiveMoney: "金額可能包含多種幣別"

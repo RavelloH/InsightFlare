@@ -4839,6 +4839,7 @@ customDashboards:
       listLabel: "プレビューのヒント"
       nonAdditiveRatio: "この指標は比率または平均です"
       nonAdditiveRatioDetail: "「{fields}」は比率または平均のため、各部分を足しても意味がなく、構成比のグラフは誤解を招きます。棒グラフやランキングをお勧めします。"
+      waterfallRatioDetail: "「{fields}」は比率または平均値のため、積み上げた合計に意味はありません。棒グラフをおすすめします。"
       nonAdditiveDistinct: "各部分の合計が全体を超える場合があります"
       nonAdditiveDistinctDetail: "「{fields}」は訪問者またはセッションの重複を除いた数のため、同じ人が複数のカテゴリに入り、割合の合計が 100% を超えることがあります。"
       nonAdditiveMoney: "金額に複数の通貨が混在する場合があります"

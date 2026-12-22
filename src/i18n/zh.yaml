@@ -4823,6 +4823,7 @@ customDashboards:
       listLabel: "预览提示"
       nonAdditiveRatio: "这个指标是比率或平均值"
       nonAdditiveRatioDetail: "「{fields}」是比率或平均值，各部分相加没有意义，占比类图表会产生误导。建议改用柱状图或排行榜。"
+      waterfallRatioDetail: "「{fields}」是比率或平均值，逐项累加得到的合计没有意义。建议改用柱状图。"
       nonAdditiveDistinct: "各部分之和可能大于总数"
       nonAdditiveDistinctDetail: "「{fields}」按访客或会话去重，同一个人可能出现在多个类别里，所以占比之和可能超过 100%。"
       nonAdditiveMoney: "金额可能包含多种币种"

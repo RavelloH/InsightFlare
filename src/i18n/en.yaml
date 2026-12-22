@@ -4948,6 +4948,7 @@ customDashboards:
       listLabel: "Preview notes"
       nonAdditiveRatio: "This metric is a ratio or an average"
       nonAdditiveRatioDetail: "“{fields}” is a ratio or an average, so adding its parts means nothing and a share chart would mislead. Use a bar chart or a ranking instead."
+      waterfallRatioDetail: "“{fields}” is a ratio or an average, so its running total means nothing. Try a bar chart."
       nonAdditiveDistinct: "The parts may add up to more than the total"
       nonAdditiveDistinctDetail: "“{fields}” counts distinct visitors or sessions, so one person can appear in several categories and the shares can exceed 100%."
       nonAdditiveMoney: "Amounts may mix currencies"

@@ -297,7 +297,8 @@ export function tickText(
   }).format(value);
 }
 export function unit(field: CanvasBoundField | undefined) {
-  return field?.column.unit ?? field?.column.label;
+  const own = field?.column.unit;
+  return own && own !== "count" ? own : field?.column.label;
 }
 /**
  * An axis title for a field. A statistic column is named after its statistic

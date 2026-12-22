@@ -1333,7 +1333,7 @@ export function CanvasRadarChart({
 const PIVOT_HEAD = "h-8";
 /** The first column stays put while the others scroll sideways under it. */
 const PIVOT_PINNED =
-  "[&_tr>*:first-child]:sticky [&_tr>*:first-child]:left-0 [&_tr>*:first-child]:z-[1] [&_tr>*:first-child]:bg-card";
+  "[&_tr>*:first-child]:sticky [&_tr>*:first-child]:left-0 [&_tr>*:first-child]:z-[1] [&_tr>*:first-child]:bg-card [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-[2] [&_thead_th]:bg-card [&_thead_th:first-child]:z-[3]";
 
 /** A figure with its change on a second line, when there is one. */
 function PivotFigure({
@@ -1444,9 +1444,10 @@ export function CanvasPivotTableChart({
   const sentinel = useRevealSentinel(more, step, onLoadMore);
   const totals = subtotalHeaders.length > 0;
   return (
-    // The pinned first column needs no left edge fade.
-    <div className="flex min-h-0 flex-1 flex-col pb-3 [&_.bg-gradient-to-r]:hidden">
+    // The table's own sideways scroller and the top fade would unpin the header.
+    <div className="flex min-h-0 flex-1 flex-col pb-3 [&_[data-slot=table-container]]:overflow-visible! [&_[data-slot=table-container]_.os-scrollbar-viewport]:overflow-visible! [&_[data-slot=table-container]_.os-scrollbar]:hidden [&_[data-slot=table-container]>[aria-hidden]]:hidden [&_.bg-gradient-to-b]:hidden">
       <VerticalScrollMask
+        axis="both"
         className="min-h-0 flex-1"
         maskClassName="from-card via-card/80 to-transparent"
         syncKey={rows.length}

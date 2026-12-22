@@ -81,6 +81,7 @@ export interface TabbedDataTableViewProps<
   tabsListClassName?: string;
   tabTriggerClassName?: string;
   viewportClassName?: string;
+  scrollAxis?: "vertical" | "both";
   syncKey?: string | number | boolean | null;
   contentKey?: string | number;
   rowKeyPrefix?: string;
@@ -431,6 +432,7 @@ export function TabbedDataTableView<
   tabsListClassName,
   tabTriggerClassName,
   viewportClassName,
+  scrollAxis,
   syncKey,
   contentKey,
   rowKeyPrefix,
@@ -612,6 +614,7 @@ export function TabbedDataTableView<
       tabsListClassName={tabsListClassName}
       tabTriggerClassName={tabTriggerClassName}
       viewportClassName={viewportClassName}
+      scrollAxis={scrollAxis}
       syncKey={syncKey ?? `${activeTab}:${activeRows.length}`}
     >
       <DataTableSwitch

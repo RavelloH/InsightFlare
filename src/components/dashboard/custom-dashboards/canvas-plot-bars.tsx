@@ -506,8 +506,7 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
   return {
     kind: "rows",
     mode: "category-bar",
-    orientation:
-      options(props).orientation === "horizontal" ? "horizontal" : "vertical",
+    orientation: options(props).orientation ?? "auto",
     valueLabels: options(props).labels === "always",
     parts: partList.map(({ key, name, color }) => ({
       key,
@@ -731,8 +730,8 @@ function waterfall(props: CanvasPlotProps): CanvasBarsScene | null {
     )
   )
     return null;
-  // Over time the previous period's running total counts every bucket, the
-  // ones without current data too.
+  // The previous period's running total counts every step, the ones without
+  // current data too.
   const overTime = cat.column.type === "instant";
   const measures = deltas.map((field) => ({
     field,
@@ -757,7 +756,7 @@ function waterfall(props: CanvasPlotProps): CanvasBarsScene | null {
         ]
       : [];
   });
-  if (overTime && rows.length) {
+  if (rows.length) {
     const listed = new Set(rows.map(({ row }) => createDatasetKey(row.key)));
     for (const before of referenceRows(props, value, true) ?? []) {
       const id = createDatasetKey(before.key);
