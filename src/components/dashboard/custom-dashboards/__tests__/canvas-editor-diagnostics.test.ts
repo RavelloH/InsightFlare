@@ -309,9 +309,20 @@ describe("editor diagnostics", () => {
   });
 
   it("notes one-value charts on grouped data and charts that need funnels or cohorts", () => {
-    expect(
-      ids({ preset: getCanvasPreset("metric"), read: okRead([table(4)]) }),
-    ).toEqual(["single-value"]);
+    const metric = (datasetId: string) => ({
+      card: {
+        ...card,
+        visualization: {
+          ...newVisual("metric"),
+          bindings: { value: [{ datasetId, fieldId: "views" }] },
+        },
+      },
+      preset: getCanvasPreset("metric"),
+      read: okRead([table(4), { ...table(1), id: "total" }]),
+    });
+    expect(ids(metric("q"))).toEqual(["single-value"]);
+    // A chart of the summary is not blamed for the grouped query behind it.
+    expect(ids(metric("total"))).toEqual([]);
     expect(
       ids({
         preset: getCanvasPreset("funnel"),

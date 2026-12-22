@@ -9,6 +9,7 @@ import {
 } from "@/lib/analytics/canvas-transforms";
 import {
   CANVAS_TRANSFORM_LIMITS,
+  canvasAppendOrigin,
   type CanvasDemandTransform,
   type CanvasTransform,
   canvasTransformSchema,
@@ -22,6 +23,7 @@ import {
 } from "@/lib/analytics/canvas-transforms-support";
 import {
   alignCanvasColumns,
+  canvasAppendColumns,
   checkCanvasOtherSeriesKey,
   checkCanvasSeriesRanking,
   checkCanvasSeriesWeight,
@@ -812,6 +814,8 @@ function declaredColumns(
         rawVisitHourColumns,
         rawVisitHourColumns.find((c) => c.id === "views")!,
       );
+    case "union":
+      return canvasAppendColumns(inputs[0]!, inputs[1]!, { path });
     case "formula":
       return inferCanvasFormulaColumns(node, inputs, { path });
     case "normalize":
@@ -889,6 +893,12 @@ function inferDynamicCanvasColumns(
         [...path, "inputs"],
         "Cannot recover time coverage from dynamic fields",
       );
+    case "union":
+      return failCanvasTransform(
+        "unsupported_shape",
+        [...path, "inputs"],
+        "Append requires declared rows from a single query",
+      );
     case "cast": {
       const { fieldId, as } = node.params;
       const source = read(first, fieldId, ["fieldId"]);
@@ -950,14 +960,30 @@ function inferDynamicCanvasColumns(
         ids.push(id);
         return false;
       });
-      const measures = node.params.measures.filter((m, i) => {
-        if (
-          m.fieldId === undefined ||
-          read(first, m.fieldId, ["measures", i, "fieldId"])
-        )
-          return true;
-        ids.push(m.as);
-        return false;
+      const measures = node.params.measures.flatMap((m, i) => {
+        const resolved = (["fieldId", "weightFieldId"] as const).map(
+          (name) =>
+            m[name] === undefined ||
+            read(first, m[name], ["measures", i, name]) !== undefined,
+        );
+        const where = m.where && {
+          ...m.where,
+          predicates: m.where.predicates.filter((predicate, j) =>
+            read(first, predicate.fieldId, [
+              "measures",
+              i,
+              "where",
+              "predicates",
+              j,
+              "fieldId",
+            ]),
+          ),
+        };
+        if (!resolved.every(Boolean)) {
+          ids.push(m.as);
+          return [];
+        }
+        return [where ? { ...m, where } : m];
       });
       return finish(
         inferCanvasTableColumns(
@@ -1327,6 +1353,17 @@ export function inferCanvasCardSchema(
         continue;
       }
       const inputs = ids.map((id) => tables.get(id)!);
+      if (node.kind === "union") {
+        const roots = card.queries.map((q) => q.id);
+        const prior = card.transforms.slice(0, index);
+        const origin = canvasAppendOrigin(ids[0]!, roots, prior);
+        if (!origin || canvasAppendOrigin(ids[1]!, roots, prior) !== origin)
+          failCanvasTransform(
+            "unsupported_shape",
+            [...path, "inputs"],
+            "Append requires two row-preserving branches of a single query",
+          );
+      }
       const depth = 1 + Math.max(0, ...ids.map((id) => depths.get(id) ?? 0));
       if (
         depth > CANVAS_TRANSFORM_LIMITS.depth ||

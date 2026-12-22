@@ -2659,6 +2659,356 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     expect(after.payload.dashboard).toEqual(before.payload.dashboard);
   });
 
+  test("DAG A5 append, conditional and weighted summaries are authored, saved and read back from D1", async ({
+    baseURL,
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    if (
+      !baseURL ||
+      !["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseURL).hostname)
+    )
+      throw new Error("This Canvas summary fixture needs a local Worker.");
+
+    const slug = "dag-a5-summaries";
+    const username = slug + "-owner";
+    const password = slug + "-local-password";
+    await signIn(page, "admin", context.adminPassword);
+    const owner = await apiRequest<User & { team: Team }>(
+      page,
+      "POST",
+      "/api/private/admin/users",
+      {
+        username,
+        email: username + "@example.test",
+        name: "A5 summaries",
+        password,
+        systemRole: "user",
+        teamName: "A5 summaries",
+        teamSlug: slug,
+      },
+    );
+    expect(owner.status, JSON.stringify(owner.payload)).toBe(200);
+    const { team } = owner.payload.data!;
+    const createdSite = await apiRequest<{ id: string }>(
+      page,
+      "POST",
+      "/api/private/admin/sites",
+      {
+        teamId: team.id,
+        name: "A5 summaries",
+        domain: slug + ".example.test",
+        publicEnabled: false,
+      },
+    );
+    expect(createdSite.status, JSON.stringify(createdSite.payload)).toBe(200);
+    const siteId = createdSite.payload.data!.id;
+    const clock = await context.e2eControlRequest<{ nowMs: number }>(
+      page,
+      "GET",
+      "clock",
+    );
+    const present = clock.payload?.data?.nowMs;
+    if (present === undefined) throw new Error("Missing local Worker clock");
+    const from = present - 600_000;
+    // Country means are 9000, 1000 and 3000 ms over 1, 3 and 1 visits. Their
+    // plain average is 4333 ms; the true mean of the five visits is 3000 ms.
+    const facts = [
+      ["ca", "CA", 9000, present - 60_000],
+      ["de-1", "DE", 500, present - 60_000],
+      ["de-2", "DE", 1000, present - 60_000],
+      ["de-3", "DE", 1500, present - 60_000],
+      ["us", "US", 3000, present - 60_000],
+      ["outside", "DE", 90_000, present],
+    ] as const;
+    const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
+      sql: [
+        "INSERT OR IGNORE INTO site_identities(site_id) VALUES (" +
+          sqlText(siteId) +
+          ");",
+        ...facts.map(
+          ([suffix, country, duration, timestamp]) =>
+            "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,duration_ms,status,hostname,country) " +
+            "SELECT site_pk,site_id," +
+            [
+              sqlText(slug + "-" + suffix),
+              sqlText(slug + "-" + suffix),
+              sqlText(slug + "-" + suffix),
+              "'/'",
+              timestamp,
+              timestamp,
+              duration,
+              "'complete'",
+              "'fixture.test'",
+              sqlText(country),
+            ].join(",") +
+            " FROM site_identities WHERE site_id=" +
+            sqlText(siteId) +
+            ";",
+        ),
+      ].join("\n"),
+    });
+    expect(seed.status, JSON.stringify(seed.payload)).toBe(200);
+
+    const makeCard = (id: string, title: string, branches: unknown[]) => ({
+      id,
+      title,
+      queries: [
+        {
+          kind: "explore",
+          id: "Countries",
+          source: { type: "site", siteId },
+          context: {
+            filterMode: "inherit",
+            range: { preset: "custom", from, to: present },
+          },
+          definition: {
+            source: "visit",
+            dimensions: [
+              { id: "country", field: { kind: "visit", field: "country" } },
+            ],
+            measures: [
+              { id: "visits", operation: "metric", metric: "views" },
+              {
+                id: "mean",
+                operation: "avg",
+                field: { kind: "visit", field: "durationMs" },
+              },
+            ],
+          },
+        },
+      ],
+      transforms: [
+        ...branches,
+        {
+          kind: "group",
+          id: "start",
+          inputs: ["Countries"],
+          params: { keys: [], measures: [{ as: "n", operator: "countRows" }] },
+        },
+      ],
+      visualization: {
+        mode: "preset",
+        presetId: "metric",
+        presetVersion: 1,
+        bindings: { value: [{ datasetId: "start", fieldId: "n" }] },
+      },
+    });
+    const without = (id: string, country: string) => ({
+      kind: "filter",
+      id,
+      inputs: ["Countries"],
+      params: {
+        mode: "all",
+        predicates: [{ fieldId: "country", operator: "ne", value: country }],
+      },
+    });
+    const config = {
+      version: 2,
+      defaults: { range: { preset: "7d" }, comparison: { mode: "off" } },
+      layout: {
+        baseColumns: 6,
+        items: [
+          { cardId: "stacked", size: "fat" },
+          { cardId: "weighted", size: "fat" },
+        ],
+      },
+      cards: [
+        makeCard("stacked", "Stacked countries", [
+          without("noUs", "US"),
+          without("noCa", "CA"),
+        ]),
+        makeCard("weighted", "Weighted duration", []),
+      ],
+    };
+    await signIn(page, username, password);
+    const created = await apiRequest<{ dashboard: { id: string } }>(
+      page,
+      "POST",
+      "/api/private/dashboards",
+      { teamId: team.id, name: "A5 summaries", visibility: "private", config },
+    );
+    expect(created.status, JSON.stringify(created.payload)).toBe(201);
+    const dashboardId = created.payload.dashboard!.id;
+    const detailPath = "/api/private/dashboards/" + dashboardId;
+    const detail = detailPath + "?configVersion=2";
+    await page.goto(
+      "/en/app/" +
+        team.slug +
+        "/dashboards/" +
+        encodeURIComponent(dashboardId) +
+        "?range=7d&comparison=off",
+      { waitUntil: "domcontentloaded" },
+    );
+
+    const cardOf = (id: string) => page.locator('[data-card-id="' + id + '"]');
+    const metricOf = (id: string) =>
+      cardOf(id).locator("[data-canvas-scalar-display]");
+    const dialog = page.getByRole("dialog", { name: "Edit card", exact: true });
+    const steps = dialog.locator('[data-editor-section="pipeline"]');
+    const previewed = dialog.locator(
+      "[data-card-editor-preview] [data-canvas-scalar-display]",
+    );
+    const choose = async (label: string, option: string | RegExp, nth = 0) => {
+      await steps
+        .getByRole("combobox", { name: label, exact: true })
+        .nth(nth)
+        .click();
+      await page
+        .getByRole("option", {
+          name: option,
+          exact: typeof option === "string",
+        })
+        .click();
+    };
+    const fill = (label: string, value: string, nth = 0) =>
+      steps.getByLabel(label, { exact: true }).nth(nth).fill(value);
+    const press = (name: string) =>
+      steps.getByRole("button", { name, exact: true }).click();
+    const bind = async (option: RegExp) => {
+      await dialog
+        .locator('[data-editor-section="mapping"]')
+        .getByRole("combobox", { name: "Value", exact: true })
+        .click();
+      await page.getByRole("option", { name: option }).click();
+    };
+    const open = async (id: string) => {
+      await cardOf(id).locator('section[data-slot="card"]').dblclick();
+      await expect(dialog).toBeVisible();
+      await expect(previewed).toHaveCount(1);
+    };
+    const done = async () => {
+      await dialog.getByRole("button", { name: "Done", exact: true }).click();
+      await expect(dialog).toBeHidden();
+    };
+
+    await expect(metricOf("stacked")).toHaveText("3");
+    await expect(metricOf("weighted")).toHaveText("3");
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+
+    // Append two overlapping selections, then count one country's occurrences.
+    await open("stacked");
+    await press("Add calculation");
+    await choose("Calculation", "Append rows");
+    await choose("Left data", "Step 1");
+    await choose("Right data", "Step 2");
+    await press("Add");
+    const appended = steps.getByText(/Step 4 .*Append rows/);
+    await expect(appended).toBeVisible();
+    await dialog.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(appended).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Redo", exact: true }).click();
+    await expect(appended).toBeVisible();
+    await press("Add calculation");
+    await choose("Calculation", "Group and summarize");
+    await choose("Summarize as", "Row count");
+    await fill("Result field name", "occurrences");
+    await press("Add summary");
+    await choose("Summarize as", "Row count", 1);
+    await fill("Result field name", "germany", 1);
+    await choose("Rows to include 2", "Only rows that match");
+    await choose("Condition field 2 · 1", /country/i);
+    await fill("Value", "DE");
+    await press("Add");
+    await expect(steps.getByText(/Step 5 .*Group and summarize/)).toBeVisible();
+    await bind(/germany/);
+    await expect(previewed).toHaveText("2");
+    await done();
+
+    await open("weighted");
+    await press("Add calculation");
+    await choose("Calculation", "Group and summarize");
+    await choose("Input data", "Data 1");
+    await choose("Summarize as", "Weighted average");
+    await choose("Field 1", /mean/);
+    await choose("Weight by 1", /visits/);
+    await fill("Result field name", "duration");
+    await press("Add");
+    await bind(/duration/);
+    await expect(previewed).toHaveText(/^3(?:\.0+)?\s?s$/);
+    await done();
+
+    const patch = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        new URL(response.url()).pathname === detailPath,
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    expect((await patch).status()).toBe(200);
+
+    type Saved = {
+      dashboard: {
+        revision: number;
+        config: { cards: { id: string; transforms: { id: string }[] }[] };
+      };
+    };
+    const stored = (await apiRequest<Saved>(page, "GET", detail)).payload
+      .dashboard!;
+    expect(stored.revision).toBe(2);
+    const [stacked, weighted] = stored.config.cards;
+    const [union, counted] = stacked!.transforms.slice(3);
+    expect(union).toMatchObject({
+      kind: "union",
+      inputs: ["noUs", "noCa"],
+      params: { mode: "append" },
+    });
+    expect(counted).toMatchObject({
+      kind: "group",
+      inputs: [union!.id],
+      params: {
+        keys: [],
+        measures: [
+          { as: "occurrences", operator: "countRows" },
+          {
+            as: "germany",
+            operator: "countRows",
+            where: {
+              mode: "all",
+              predicates: [{ fieldId: "country", operator: "eq", value: "DE" }],
+            },
+          },
+        ],
+      },
+    });
+    expect(weighted!.transforms[1]).toMatchObject({
+      kind: "group",
+      inputs: ["Countries"],
+      params: {
+        measures: [
+          {
+            as: "duration",
+            operator: "weightedAvg",
+            fieldId: "mean",
+            weightFieldId: "visits",
+          },
+        ],
+      },
+    });
+    const readRow = async (cardId: string, datasetId: string) => {
+      const result = await apiRequest<{
+        data: { datasets: { id: string; rows: { values: unknown }[] }[] };
+      }>(page, "GET", detail + "&view=data&cardId=" + cardId);
+      expect(result.status).toBe(200);
+      return result.payload.data?.datasets.find(({ id }) => id === datasetId)
+        ?.rows[0]?.values;
+    };
+    expect(await readRow("stacked", counted!.id)).toEqual({
+      occurrences: { kind: "value", value: 4 },
+      germany: { kind: "value", value: 2 },
+    });
+    expect(await readRow("weighted", weighted!.transforms[1]!.id)).toEqual({
+      duration: { kind: "value", value: 3000 },
+    });
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(metricOf("stacked")).toHaveText("2");
+    await expect(metricOf("weighted")).toHaveText(/^3(?:\.0+)?\s?s$/);
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await open("stacked");
+    await expect(steps.getByText(/Step 4 .*Append rows/)).toBeVisible();
+    await expect(previewed).toHaveText("2");
+  });
+
   test("DAG A2 private Canvas observed activity: owner preview without saving", async ({
     baseURL,
     page,

@@ -75,12 +75,34 @@ const formulaOutput = z.strictObject({
     ),
 });
 
+/** Row conditions share one grammar between filter and conditional summaries. */
+const rowConditions = z.strictObject({
+  mode: z.enum(["all", "any"]),
+  predicates: z
+    .array(
+      z.discriminatedUnion("operator", [
+        z.strictObject({
+          fieldId: id,
+          operator: z.enum(["eq", "ne", "gt", "ge", "lt", "le"]),
+          value: scalar,
+        }),
+        z.strictObject({
+          fieldId: id,
+          operator: z.enum(["isNull", "isMissing", "isPresent"]),
+        }),
+      ]),
+    )
+    .min(1)
+    .max(12),
+});
+
 const aggregation = z.enum([
   "countRows",
   "countPresent",
   "countDistinct",
   "sum",
   "avg",
+  "weightedAvg",
   "min",
   "max",
 ]);
@@ -89,11 +111,17 @@ const groupMeasure = z
     fieldId: id.optional(),
     as: output,
     operator: aggregation,
+    weightFieldId: id.optional(),
+    where: rowConditions.optional(),
   })
   .refine((m) =>
     m.operator === "countRows"
       ? m.fieldId === undefined
       : m.fieldId !== undefined,
+  )
+  .refine(
+    (m) => (m.operator === "weightedAvg") === (m.weightFieldId !== undefined),
+    { path: ["weightFieldId"] },
   );
 
 /** Internal trusted provider path; deliberately absent from the saved/wire union. */
@@ -120,7 +148,7 @@ export const canvasRuntimeTopSchema = transform(
 
 export type CanvasRuntimeTop = z.output<typeof canvasRuntimeTopSchema>;
 
-/** Closed append proof, deliberately outside the saved graph union. */
+/** Append row occurrences, never distinct populations. No proof or authority on the wire. */
 export const canvasRuntimeUnionSchema = transform(
   "union",
   2,
@@ -128,6 +156,30 @@ export const canvasRuntimeUnionSchema = transform(
 );
 
 export type CanvasRuntimeUnion = z.output<typeof canvasRuntimeUnionSchema>;
+
+/** These operators retain the input's row identity (possibly selecting or reordering rows). */
+export function preservesCanvasAppendRows(kind: string) {
+  return kind === "project" || kind === "filter" || kind === "sort";
+}
+
+/** Schema/editor lineage only; this string never substitutes for runtime authority. */
+export function canvasAppendOrigin(
+  id: string,
+  queryIds: readonly string[],
+  steps: readonly CanvasTransform[],
+): string | undefined {
+  const origins = new Map(queryIds.map((root) => [root, root]));
+  const seen = new Set(queryIds);
+  for (const step of steps) {
+    if (seen.has(step.id)) return undefined;
+    seen.add(step.id);
+    if (!preservesCanvasAppendRows(step.kind) || step.inputs.length !== 1)
+      continue;
+    const origin = origins.get(step.inputs[0]!);
+    if (origin !== undefined) origins.set(step.id, origin);
+  }
+  return origins.get(id);
+}
 
 /** The saved and executed operator share one exact cast contract. */
 export const canvasRuntimeCastSchema = transform(
@@ -337,6 +389,7 @@ export const canvasTransformSchema = z
     demandOperatorSchemas.align,
     demandOperatorSchemas.project,
     canvasRuntimeCastSchema,
+    canvasRuntimeUnionSchema,
     transform(
       "sort",
       1,
@@ -345,29 +398,7 @@ export const canvasTransformSchema = z
         limit: z.number().int().min(1).max(CANVAS_SORT_MAX_ROWS).optional(),
       }),
     ),
-    transform(
-      "filter",
-      1,
-      z.strictObject({
-        mode: z.enum(["all", "any"]),
-        predicates: z
-          .array(
-            z.discriminatedUnion("operator", [
-              z.strictObject({
-                fieldId: id,
-                operator: z.enum(["eq", "ne", "gt", "ge", "lt", "le"]),
-                value: scalar,
-              }),
-              z.strictObject({
-                fieldId: id,
-                operator: z.enum(["isNull", "isMissing", "isPresent"]),
-              }),
-            ]),
-          )
-          .min(1)
-          .max(12),
-      }),
-    ),
+    transform("filter", 1, rowConditions),
     transform(
       "group",
       1,

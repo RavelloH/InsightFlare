@@ -472,6 +472,142 @@ describe("static card schema", () => {
     }
   });
 
+  it("declares an ordinary append as occurrences of the same query, never an additive population or a second authority", () => {
+    const leaf = {
+      id: "metrics",
+      kind: "fixed",
+      source: { type: "site", siteId: "a" },
+      context: { filterMode: "inherit" },
+      definitionId: "traffic.views",
+      shape: "category-series",
+      semanticParams: { dimension: "geo.country" },
+    };
+    const project = (id: string, source: string, metric: string) => ({
+      id,
+      kind: "project",
+      inputs: [source],
+      params: {
+        fields: [
+          { fieldId: "category" },
+          { fieldId: metric, as: "observations" },
+        ],
+      },
+    });
+    const left = project("selected", "metrics", "views");
+    const right = project("allDisplayed", "metrics", "views");
+    const union = {
+      id: "appended",
+      kind: "union",
+      inputs: [left.id, right.id],
+      params: { mode: "append" },
+    };
+    const raw = {
+      id: "report",
+      queries: [leaf],
+      transforms: [left, right, union],
+      visualization: {
+        mode: "preset",
+        presetId: "table",
+        presetVersion: 1,
+        bindings: {
+          dimensions: [{ datasetId: "appended", fieldId: "category" }],
+          measures: [{ datasetId: "appended", fieldId: "observations" }],
+        },
+      },
+    };
+    const card = dashboardCardV2Schema.parse(raw);
+    const source = adaptFixedDataset(leaf.id, {
+      definitionId: leaf.definitionId,
+      shape: leaf.shape,
+      status: "ok",
+      range: {
+        from: "2026-12-01T00:00:00Z",
+        to: "2026-12-02T00:00:00Z",
+        timeZone: "UTC",
+      },
+      meta: { source: "raw", approximateVisitors: false },
+      series: {
+        dimension: "geo.country",
+        truncated: false,
+        items: [
+          {
+            key: "US",
+            label: "United States",
+            value: 7,
+            counts: { views: 7, visitors: 2, sessions: 3 },
+          },
+        ],
+      },
+    });
+    const result = canvasRuntime.executeCanvasTransforms(
+      [source],
+      card.transforms,
+    );
+    if (!result.ok) throw new Error(JSON.stringify(result.issue));
+    const out = result.datasets.get("appended");
+    expect(inferCanvasCardSchema(card).get("appended")).toMatchObject({
+      status: "known",
+      kind: "table",
+      columns: out?.columns,
+    });
+    expect(out?.columns).toMatchObject([
+      { id: "category", role: "dimension", dimensionIdentity: "geo.country" },
+      {
+        id: "observations",
+        role: "measure",
+        type: "integer",
+        unit: "count",
+        additivity: "non-additive",
+      },
+    ]);
+    expect(
+      out?.rows.map(({ key, values }) => [key, values.observations]),
+    ).toEqual([
+      [[datasetValue(0), datasetValue("US")], datasetValue(7)],
+      [[datasetValue(1), datasetValue("US")], datasetValue(7)],
+    ]);
+    // "visits" and "visitors" remain different statistics even under one alias.
+    const mismatch = dashboardCardV2Schema.parse({
+      ...raw,
+      transforms: [left, project(right.id, "metrics", "visitors"), union],
+    });
+    const { current } = canvasRuntime.executeCanvasCardTransforms(
+      [source],
+      [],
+      mismatch.transforms,
+    );
+    expect(current.datasets.map(({ id }) => id)).toEqual([
+      "metrics",
+      "selected",
+      "allDisplayed",
+    ]);
+    expect(current.issues).toMatchObject([
+      { code: "incompatible_keys", path: ["transforms", 2, "inputs"] },
+    ]);
+    expect(inferCanvasCardSchema(mismatch).get("appended")).toMatchObject({
+      status: "error",
+      code: "incompatible_keys",
+      path: ["transforms", 2, "inputs"],
+    });
+    const other = {
+      ...leaf,
+      id: "other",
+      source: { type: "site", siteId: "b" },
+    };
+    const distinct = dashboardCardV2Schema.safeParse({
+      ...raw,
+      queries: [leaf, other],
+      transforms: [left, project(right.id, other.id, "views"), union],
+    });
+    expect(distinct.success).toBe(false);
+    if (distinct.success) throw new Error("Unrelated leaf admitted");
+    expect(distinct.error.issues.map(({ path }) => path)).toContainEqual([
+      "transforms",
+      2,
+      "inputs",
+    ]);
+  });
+
   it("declares each exact Cast once from input metadata; cells still need runtime checks", () => {
     const context = { filterMode: "inherit", scopePreference: "auto" };
     const site = { type: "site", siteId: "s1" };
@@ -1286,6 +1422,17 @@ describe("static card schema", () => {
           measures: [
             { as: "viewsAbove", operator: "sum", fieldId: "views" },
             { as: "rowCount", operator: "countRows" },
+            {
+              as: "matching",
+              operator: "countRows",
+              where: {
+                mode: "all",
+                predicates: [
+                  { fieldId: "views", operator: "gt", value: 100 },
+                  { fieldId: "label", operator: "isPresent" },
+                ],
+              },
+            },
           ],
         },
       },
@@ -1306,12 +1453,14 @@ describe("static card schema", () => {
       {
         viewsAbove: datasetValue(11),
         rowCount: datasetValue(1),
+        matching: datasetValue(0),
       },
     ]);
     const staticSchema = inferCanvasCardSchema(valid);
     expect(staticSchema.get("total")).toMatchObject({
       status: "dynamic",
-      columns: [totals.columns.find(({ id }) => id === "rowCount")],
+      // A condition on a deferred field does not make a row count uncertain.
+      columns: totals.columns.filter(({ id }) => id !== "viewsAbove"),
       deferred: { generated: false, ids: ["viewsAbove"] },
     });
     expect(

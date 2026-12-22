@@ -337,10 +337,23 @@ export function diagnoseEditor(input: DiagnosticInput): Hint[] {
       );
     }
   }
+  // Only the data the chart reads matters; earlier steps may well be grouped.
+  const boundIds = new Set(
+    card.visualization.mode === "preset"
+      ? Object.values(card.visualization.bindings).flatMap((refs) =>
+          refs.map(({ datasetId }) => datasetId),
+        )
+      : [],
+  );
   if (
     preset &&
     SINGLE_VALUE.has(preset.id) &&
-    datasets.some((set) => set.kind === "table" && set.rows.length > 1)
+    datasets.some(
+      (set) =>
+        set.kind === "table" &&
+        set.rows.length > 1 &&
+        (!boundIds.size || boundIds.has(set.id)),
+    )
   )
     add({
       id: "single-value",

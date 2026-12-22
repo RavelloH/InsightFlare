@@ -614,7 +614,22 @@ export function canvasConfigProblem(
     // Fields resolve from the card's static schema (the same column
     // builders reads use), so preset and spec cards alike cannot save a
     // mapping to a field their data will not have.
-    const resolvers = canvasSchemaResolvers(inferCanvasCardSchema(card));
+    const schemas = inferCanvasCardSchema(card);
+    // A saved append must have compatible declarations. The partial preview
+    // above still returns useful siblings if one node cannot execute.
+    for (const transform of card.transforms) {
+      if (transform.kind !== "union") continue;
+      const result = schemas.get(transform.id);
+      if (result?.status === "error") {
+        options.visualIssues?.push({
+          code: "FIELD_TYPE",
+          path: ["cards", cardIndex, ...result.path],
+          suggestion: result.message,
+        });
+        return "dashboard_incomplete_card";
+      }
+    }
+    const resolvers = canvasSchemaResolvers(schemas);
     for (const { size } of layouts.filter((item) => item.cardId === card.id)) {
       const compiled = compileCanvasVisualization(
         card.visualization,

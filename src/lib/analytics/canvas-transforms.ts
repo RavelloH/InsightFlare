@@ -21,13 +21,13 @@ import {
   type CanvasRuntimeTop,
   canvasRuntimeTopSchema,
   type CanvasRuntimeUnion,
-  canvasRuntimeUnionSchema,
   type CanvasRuntimeVisitPeriod,
   canvasRuntimeVisitPeriodSchema,
   type CanvasRuntimeZeroFill,
   canvasRuntimeZeroFillSchema,
   type CanvasTransform,
   canvasTransformSchema,
+  preservesCanvasAppendRows,
 } from "./canvas-transforms-schema";
 import {
   canvasTable,
@@ -47,6 +47,7 @@ import {
 } from "./canvas-transforms-support";
 import {
   alignCanvasTables,
+  appendCanvasRows,
   appendNativeVisitRows,
   castCanonicalRows,
   conditionNativeVisitRows,
@@ -650,6 +651,7 @@ function evaluateCanvasNode(
   issues: CanvasTransformIssue[],
   proof?: InternalMetricProof,
   sameNativeSource?: ReadonlySet<DatasetTable>,
+  appendOrigins?: ReadonlyMap<DatasetTable, DatasetTable>,
 ): DatasetTable {
   const first = source[0];
   if (!first)
@@ -811,13 +813,24 @@ function evaluateCanvasNode(
     }
     case "union": {
       const second = source[1]!;
-      if (!sameNativeSource?.has(first) || !sameNativeSource.has(second))
-        return failCanvasTransform(
-          "unsupported_shape",
-          [...meter.path, "inputs"],
-          "Append requires two branches of one authorized native Visit read",
-        );
-      table = appendNativeVisitRows(node, first, second, meter);
+      if (proof) {
+        if (!sameNativeSource?.has(first) || !sameNativeSource.has(second))
+          return failCanvasTransform(
+            "unsupported_shape",
+            [...meter.path, "inputs"],
+            "Append requires two branches of one authorized native Visit read",
+          );
+        table = appendNativeVisitRows(node, first, second, meter);
+      } else {
+        const root = appendOrigins?.get(first);
+        if (!root || root !== appendOrigins?.get(second))
+          return failCanvasTransform(
+            "unsupported_shape",
+            [...meter.path, "inputs"],
+            "Append requires two row-preserving branches of a single query",
+          );
+        table = appendCanvasRows(node, first, second, meter);
+      }
       break;
     }
     case "cast":
@@ -929,6 +942,16 @@ function run(
   const depths = new Map(inputs.map((input) => [input.id, 0]));
   const issues: CanvasTransformIssue[] = [];
   const verifiedInputs = new Set<TypedDataset>();
+  // Identity refers to a concrete already-admitted read in this invocation:
+  // equal metadata, identical query parameters, or another period are not authority.
+  const appendOrigins =
+    !proof && transforms.some((t) => t.kind === "union")
+      ? new Map<DatasetTable, DatasetTable>(
+          inputs.flatMap((input) =>
+            input.kind === "table" ? [[input, input] as const] : [],
+          ),
+        )
+      : undefined;
   const sameNativeSource = new Set<DatasetTable>();
   if (proof && isOriginalNativeVisitRows(proof, proof.table))
     sameNativeSource.add(proof.table);
@@ -954,26 +977,23 @@ function run(
         ? canvasRuntimeReaggregateSchema.safeParse(raw)
         : proof && raw?.kind === "top"
           ? canvasRuntimeTopSchema.safeParse(raw)
-          : proof && raw?.kind === "union"
-            ? canvasRuntimeUnionSchema.safeParse(raw)
-            : proof && raw?.kind === "conditional"
-              ? canvasRuntimeConditionalSchema.safeParse(raw)
+          : proof && raw?.kind === "conditional"
+            ? canvasRuntimeConditionalSchema.safeParse(raw)
+            : proof instanceof RawObservedVisitHours && raw?.kind === "zeroFill"
+              ? canvasRuntimeZeroFillSchema.safeParse(raw)
               : proof instanceof RawObservedVisitHours &&
-                  raw?.kind === "zeroFill"
-                ? canvasRuntimeZeroFillSchema.safeParse(raw)
+                  raw?.kind === "resample"
+                ? canvasRuntimeResampleSchema.safeParse(raw)
                 : proof instanceof RawObservedVisitHours &&
-                    raw?.kind === "resample"
-                  ? canvasRuntimeResampleSchema.safeParse(raw)
+                    raw?.kind === "cumulativeMean"
+                  ? canvasRuntimeCumulativeMeanSchema.safeParse(raw)
                   : proof instanceof RawObservedVisitHours &&
-                      raw?.kind === "cumulativeMean"
-                    ? canvasRuntimeCumulativeMeanSchema.safeParse(raw)
-                    : proof instanceof RawObservedVisitHours &&
-                        raw?.kind === "normalizeVisitShare"
-                      ? canvasRuntimeNormalizeVisitShareSchema.safeParse(raw)
-                      : proof instanceof RawVisitPeriodPair &&
-                          raw?.kind === "compareVisitPeriod"
-                        ? canvasRuntimeVisitPeriodSchema.safeParse(raw)
-                        : canvasTransformSchema.safeParse(raw);
+                      raw?.kind === "normalizeVisitShare"
+                    ? canvasRuntimeNormalizeVisitShareSchema.safeParse(raw)
+                    : proof instanceof RawVisitPeriodPair &&
+                        raw?.kind === "compareVisitPeriod"
+                      ? canvasRuntimeVisitPeriodSchema.safeParse(raw)
+                      : canvasTransformSchema.safeParse(raw);
     if (!parsed.success) {
       const first = parsed.error.issues[0];
       return failCanvasTransform(
@@ -1006,13 +1026,20 @@ function run(
       issues,
       proof,
       sameNativeSource,
+      appendOrigins,
     );
+    if (
+      appendOrigins &&
+      preservesCanvasAppendRows(node.kind) &&
+      source.length === 1
+    ) {
+      const origin = appendOrigins.get(source[0]!);
+      if (origin) appendOrigins.set(table, origin);
+    }
     // Only these existing operations preserve row occurrences of that same
     // native input. This request-local permission does not travel as metadata.
     if (
-      (node.kind === "project" ||
-        node.kind === "filter" ||
-        node.kind === "sort") &&
+      preservesCanvasAppendRows(node.kind) &&
       source.length === 1 &&
       sameNativeSource.has(source[0]!) &&
       nativeVisitCountColumns(table.columns)

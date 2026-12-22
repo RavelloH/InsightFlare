@@ -1,7 +1,10 @@
 import { z } from "zod";
 
 import { OBSERVED_FIXED_BAND_RECIPES } from "@/lib/analytics/calculation";
-import { canvasTransformSchema } from "@/lib/analytics/canvas-transforms-schema";
+import {
+  canvasAppendOrigin,
+  canvasTransformSchema,
+} from "@/lib/analytics/canvas-transforms-schema";
 import {
   type ColumnRef,
   columnRefSchema,
@@ -334,6 +337,19 @@ function validateCanvasCardGraph(
           message: "Unknown or forward dataset reference",
         });
       else depth = Math.max(depth, previous + 1);
+    }
+    if (transform.kind === "union") {
+      const [left, right] = transform.inputs;
+      const roots = card.queries.map((query) => query.id);
+      const previous = card.transforms.slice(0, ix);
+      const origin = canvasAppendOrigin(left!, roots, previous);
+      if (!origin || canvasAppendOrigin(right!, roots, previous) !== origin)
+        ctx.addIssue({
+          code: "custom",
+          path: ["transforms", ix, "inputs"],
+          message:
+            "Append requires two row-preserving branches of a single query",
+        });
     }
     if (depth > 8)
       ctx.addIssue({

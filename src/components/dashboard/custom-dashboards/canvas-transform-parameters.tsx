@@ -51,6 +51,9 @@ export function Parameters(
           maxFields={props.singleProjectField ? 1 : 32}
         />
       );
+    case "union":
+      // Append only needs its two dataset inputs, shown by the shared form.
+      return null;
     case "align":
       return <AlignParameters draft={draft} set={set} kit={kit} />;
     case "formula":

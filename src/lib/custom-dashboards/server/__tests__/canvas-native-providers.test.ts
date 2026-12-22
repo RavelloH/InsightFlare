@@ -661,6 +661,125 @@ describe("portable Canvas TopN after native SQLite grouping", () => {
   });
 });
 
+describe("conditional and weighted summaries over native SQLite data", () => {
+  it("matches SQL for a filtered count, a filtered sum and a mean rebuilt from group means", async () => {
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const { db, env } = createFixture(trace);
+    try {
+      const insert = db.prepare(
+        "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,duration_ms,status,hostname,country) VALUES(1,'a',?1,?1,?1,'/',?2,?2,?4,'complete','fixture.test',?3)",
+      );
+      for (const [i, [code, duration]] of (
+        [
+          ["CA", 1000],
+          ["CA", 2000],
+          ["CA", 6000],
+          ["DE", 8000],
+          ["FR", 0],
+        ] as const
+      ).entries())
+        insert.run("weighted" + i, startMs + 1000, code, duration);
+      const chosen = config(
+        [
+          {
+            kind: "explore",
+            id: "countries",
+            source: a,
+            context,
+            definition: {
+              source: "visit",
+              dimensions: [
+                { id: "country", field: { kind: "visit", field: "country" } },
+              ],
+              measures: [
+                { id: "visits", operation: "metric", metric: "views" },
+                {
+                  id: "mean",
+                  operation: "avg",
+                  field: { kind: "visit", field: "durationMs" },
+                },
+              ],
+            },
+          },
+        ],
+        "",
+        [
+          {
+            kind: "group",
+            id: "summary",
+            inputs: ["countries"],
+            params: {
+              keys: [],
+              measures: [
+                {
+                  as: "busy",
+                  operator: "countRows",
+                  where: {
+                    mode: "all",
+                    predicates: [
+                      { fieldId: "visits", operator: "ge", value: 2 },
+                    ],
+                  },
+                },
+                {
+                  as: "abroad",
+                  fieldId: "visits",
+                  operator: "sum",
+                  where: {
+                    mode: "all",
+                    predicates: [
+                      { fieldId: "country", operator: "ne", value: "US" },
+                    ],
+                  },
+                },
+                {
+                  as: "duration",
+                  fieldId: "mean",
+                  weightFieldId: "visits",
+                  operator: "weightedAvg",
+                },
+                { as: "naive", fieldId: "mean", operator: "avg" },
+              ],
+            },
+          },
+        ],
+      );
+      const result = await readPrivateCanvasCardData(
+        new Request(request),
+        env,
+        {
+          session: claims("member"),
+          dashboardTeamId: "t",
+          config: chosen,
+          card: chosen.cards[0]!,
+          timeRange,
+          nowMs,
+        },
+      );
+      expect(result.transformIssues).toEqual([]);
+      const values = get(result.datasets, "summary").rows[0]!.values;
+      // Independent SQL reads the raw facts, not the per-country results.
+      const oracle = db
+        .prepare(
+          `WITH facts AS (SELECT * FROM visits WHERE site_pk=1 AND started_at>=?1 AND started_at<?2)
+           SELECT (SELECT COUNT(*) FROM (SELECT country FROM facts GROUP BY country HAVING COUNT(*)>=2)) AS busy,
+             (SELECT COUNT(*) FROM facts WHERE country<>'US') AS abroad,
+             (SELECT AVG(duration_ms) FROM facts) AS duration,
+             (SELECT AVG(m) FROM (SELECT AVG(duration_ms) AS m FROM facts GROUP BY country)) AS naive`,
+        )
+        .get(startMs, nowMs) as Record<string, number>;
+      expect(oracle).toMatchObject({ busy: 3, abroad: 6 });
+      expect(oracle.duration).not.toBeCloseTo(oracle.naive!, 0);
+      expect(values.busy).toEqual(datasetValue(oracle.busy!));
+      expect(values.abroad).toEqual(datasetValue(oracle.abroad!));
+      expect(numberOf(values.duration)).toBeCloseTo(oracle.duration!, 9);
+      expect(numberOf(values.naive)).toBeCloseTo(oracle.naive!, 9);
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe("exact explicit Canvas casts over native SQLite data", () => {
   const cast = (
     id: string,

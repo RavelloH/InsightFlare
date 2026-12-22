@@ -4,6 +4,7 @@ import { RiAddLine, RiDeleteBinLine, RiEditLine } from "@remixicon/react";
 
 import {
   canCastCanvasColumn,
+  canvasAppendOrigin,
   type CanvasTransform,
   canvasTransformSchema,
 } from "@/lib/analytics/canvas-transforms-schema";
@@ -184,6 +185,20 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
     value: id,
     label: datasetLabel(id),
   }));
+  const queryIds = card.queries.map((q) => q.id);
+  const prior = card.transforms.slice(0, position);
+  const appendSources =
+    portable && draft
+      ? new Map(
+          available.map(
+            (id) => [id, canvasAppendOrigin(id, queryIds, prior)] as const,
+          ),
+        )
+      : undefined;
+  const sameOrigin = (a: string | undefined, b: string | undefined) => {
+    const origin = a && appendSources?.get(a);
+    return Boolean(origin && b && a !== b && origin === appendSources?.get(b));
+  };
   const begin = (index?: number, step?: Step) => {
     setIssues([]);
     setEditing(index);
@@ -196,6 +211,13 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
   };
   const apply = () => {
     if (!draft) return;
+    if (
+      draft.kind === "union" &&
+      !sameOrigin(draft.inputs[0], draft.inputs[1])
+    ) {
+      setIssues([{ where: copy("input"), what: copy("appendInputs") }]);
+      return;
+    }
     const parsed = canvasTransformSchema.safeParse(draft);
     if (!parsed.success) {
       // Inside one step, "settings" adds nothing to where a problem is.
@@ -275,12 +297,23 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
     const kind = kinds.find((item) => item === value);
     if (!draft || !kind) return;
     setIssues([]);
+    if (kind === "union") {
+      const first = [draft.inputs[0], ...available].find((left) =>
+        available.some((right) => sameOrigin(left, right)),
+      );
+      set(initial(kind, draft.id, first ? [first] : []));
+      return;
+    }
     set(initial(kind, draft.id, draft.inputs));
   };
   const setInput = (index: number, id: string) => {
     if (!draft) return;
     const inputs = [...draft.inputs];
     inputs[index] = id;
+    if (draft.kind === "union" && index === 0 && !sameOrigin(id, inputs[1])) {
+      set({ ...draft, inputs: [id] });
+      return;
+    }
     if (draft.kind === "formula")
       set({
         ...draft,
@@ -400,17 +433,31 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
               />
               <Pick
                 label={
-                  draft.kind === "align" ? copy("leftInput") : copy("input")
+                  draft.kind === "align" || draft.kind === "union"
+                    ? copy("leftInput")
+                    : copy("input")
                 }
                 value={draft.inputs[0] ?? ""}
-                options={inputOptions}
+                options={
+                  draft.kind === "union"
+                    ? inputOptions.filter((o) =>
+                        available.some((id) => sameOrigin(o.value, id)),
+                      )
+                    : inputOptions
+                }
                 onChange={(id) => setInput(0, id)}
               />
-              {draft.kind === "align" ? (
+              {draft.kind === "align" || draft.kind === "union" ? (
                 <Pick
                   label={copy("rightInput")}
                   value={draft.inputs[1] ?? ""}
-                  options={inputOptions}
+                  options={
+                    draft.kind === "union"
+                      ? inputOptions.filter((o) =>
+                          sameOrigin(draft.inputs[0], o.value),
+                        )
+                      : inputOptions
+                  }
                   onChange={(id) => setInput(1, id)}
                 />
               ) : null}
@@ -451,7 +498,8 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
             <Reveal id={draft.kind} className="grid gap-4">
               <p className="text-xs text-muted-foreground">
                 {all.about[draft.kind]}
-                {fields.some((f) => f.datasetId === draft.inputs[0])
+                {draft.kind === "union" ||
+                fields.some((f) => f.datasetId === draft.inputs[0])
                   ? ""
                   : ` ${copy("fieldHints")}`}
               </p>

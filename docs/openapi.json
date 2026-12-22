@@ -9952,6 +9952,48 @@
                                                 },
                                                 "kind": {
                                                   "type": "string",
+                                                  "const": "union"
+                                                },
+                                                "inputs": {
+                                                  "minItems": 2,
+                                                  "maxItems": 2,
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string",
+                                                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                  }
+                                                },
+                                                "params": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "mode": {
+                                                      "type": "string",
+                                                      "const": "append"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "mode"
+                                                  ],
+                                                  "additionalProperties": false
+                                                }
+                                              },
+                                              "required": [
+                                                "id",
+                                                "kind",
+                                                "inputs",
+                                                "params"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "id": {
+                                                  "type": "string",
+                                                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                },
+                                                "kind": {
+                                                  "type": "string",
                                                   "const": "sort"
                                                 },
                                                 "inputs": {
@@ -10191,9 +10233,102 @@
                                                               "countDistinct",
                                                               "sum",
                                                               "avg",
+                                                              "weightedAvg",
                                                               "min",
                                                               "max"
                                                             ]
+                                                          },
+                                                          "weightFieldId": {
+                                                            "type": "string",
+                                                            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                          },
+                                                          "where": {
+                                                            "type": "object",
+                                                            "properties": {
+                                                              "mode": {
+                                                                "type": "string",
+                                                                "enum": [
+                                                                  "all",
+                                                                  "any"
+                                                                ]
+                                                              },
+                                                              "predicates": {
+                                                                "minItems": 1,
+                                                                "maxItems": 12,
+                                                                "type": "array",
+                                                                "items": {
+                                                                  "oneOf": [
+                                                                    {
+                                                                      "type": "object",
+                                                                      "properties": {
+                                                                        "fieldId": {
+                                                                          "type": "string",
+                                                                          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                                        },
+                                                                        "operator": {
+                                                                          "type": "string",
+                                                                          "enum": [
+                                                                            "eq",
+                                                                            "ne",
+                                                                            "gt",
+                                                                            "ge",
+                                                                            "lt",
+                                                                            "le"
+                                                                          ]
+                                                                        },
+                                                                        "value": {
+                                                                          "anyOf": [
+                                                                            {
+                                                                              "type": "string",
+                                                                              "maxLength": 1000
+                                                                            },
+                                                                            {
+                                                                              "type": "number"
+                                                                            },
+                                                                            {
+                                                                              "type": "boolean"
+                                                                            }
+                                                                          ]
+                                                                        }
+                                                                      },
+                                                                      "required": [
+                                                                        "fieldId",
+                                                                        "operator",
+                                                                        "value"
+                                                                      ],
+                                                                      "additionalProperties": false
+                                                                    },
+                                                                    {
+                                                                      "type": "object",
+                                                                      "properties": {
+                                                                        "fieldId": {
+                                                                          "type": "string",
+                                                                          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                                        },
+                                                                        "operator": {
+                                                                          "type": "string",
+                                                                          "enum": [
+                                                                            "isNull",
+                                                                            "isMissing",
+                                                                            "isPresent"
+                                                                          ]
+                                                                        }
+                                                                      },
+                                                                      "required": [
+                                                                        "fieldId",
+                                                                        "operator"
+                                                                      ],
+                                                                      "additionalProperties": false
+                                                                    }
+                                                                  ]
+                                                                }
+                                                              }
+                                                            },
+                                                            "required": [
+                                                              "mode",
+                                                              "predicates"
+                                                            ],
+                                                            "additionalProperties": false
                                                           }
                                                         },
                                                         "required": [
@@ -14589,6 +14724,48 @@
                                           },
                                           "kind": {
                                             "type": "string",
+                                            "const": "union"
+                                          },
+                                          "inputs": {
+                                            "minItems": 2,
+                                            "maxItems": 2,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string",
+                                              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                            }
+                                          },
+                                          "params": {
+                                            "type": "object",
+                                            "properties": {
+                                              "mode": {
+                                                "type": "string",
+                                                "const": "append"
+                                              }
+                                            },
+                                            "required": [
+                                              "mode"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "kind",
+                                          "inputs",
+                                          "params"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string",
+                                            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                          },
+                                          "kind": {
+                                            "type": "string",
                                             "const": "sort"
                                           },
                                           "inputs": {
@@ -14828,9 +15005,102 @@
                                                         "countDistinct",
                                                         "sum",
                                                         "avg",
+                                                        "weightedAvg",
                                                         "min",
                                                         "max"
                                                       ]
+                                                    },
+                                                    "weightFieldId": {
+                                                      "type": "string",
+                                                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                    },
+                                                    "where": {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "mode": {
+                                                          "type": "string",
+                                                          "enum": [
+                                                            "all",
+                                                            "any"
+                                                          ]
+                                                        },
+                                                        "predicates": {
+                                                          "minItems": 1,
+                                                          "maxItems": 12,
+                                                          "type": "array",
+                                                          "items": {
+                                                            "oneOf": [
+                                                              {
+                                                                "type": "object",
+                                                                "properties": {
+                                                                  "fieldId": {
+                                                                    "type": "string",
+                                                                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                                  },
+                                                                  "operator": {
+                                                                    "type": "string",
+                                                                    "enum": [
+                                                                      "eq",
+                                                                      "ne",
+                                                                      "gt",
+                                                                      "ge",
+                                                                      "lt",
+                                                                      "le"
+                                                                    ]
+                                                                  },
+                                                                  "value": {
+                                                                    "anyOf": [
+                                                                      {
+                                                                        "type": "string",
+                                                                        "maxLength": 1000
+                                                                      },
+                                                                      {
+                                                                        "type": "number"
+                                                                      },
+                                                                      {
+                                                                        "type": "boolean"
+                                                                      }
+                                                                    ]
+                                                                  }
+                                                                },
+                                                                "required": [
+                                                                  "fieldId",
+                                                                  "operator",
+                                                                  "value"
+                                                                ],
+                                                                "additionalProperties": false
+                                                              },
+                                                              {
+                                                                "type": "object",
+                                                                "properties": {
+                                                                  "fieldId": {
+                                                                    "type": "string",
+                                                                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                                  },
+                                                                  "operator": {
+                                                                    "type": "string",
+                                                                    "enum": [
+                                                                      "isNull",
+                                                                      "isMissing",
+                                                                      "isPresent"
+                                                                    ]
+                                                                  }
+                                                                },
+                                                                "required": [
+                                                                  "fieldId",
+                                                                  "operator"
+                                                                ],
+                                                                "additionalProperties": false
+                                                              }
+                                                            ]
+                                                          }
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "mode",
+                                                        "predicates"
+                                                      ],
+                                                      "additionalProperties": false
                                                     }
                                                   },
                                                   "required": [

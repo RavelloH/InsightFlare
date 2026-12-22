@@ -204,6 +204,194 @@ function renderFixtureFacts(db: DatabaseSync, now: number) {
 }
 
 describe("dashboard resources with actual SQLite providers and OAuth grant", () => {
+  it("saves an append of two branches from one authorized report and matches SQLite UNION ALL on hard reload", async () => {
+    const { database, env } = fixture();
+    const id = "00000000-0000-4000-8000-000000000816";
+    const end = Date.now(),
+      start = end - 10000;
+    const timeRange = {
+      kind: "absolute" as const,
+      from: new Date(start).toISOString(),
+      to: new Date(end).toISOString(),
+      timeZone: "UTC",
+    };
+    let actor = "owner";
+    const transport = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((url, init) =>
+        handleDashboards(
+          new Request(new URL(String(url), "https://app.example.test"), init),
+          env,
+          {
+            session: {
+              userId: actor,
+              username: actor,
+              displayName: actor,
+              systemRole: "user",
+              exp: 9_999_999_999,
+            },
+            dashboardId: id,
+          },
+        ),
+      );
+    try {
+      const put = database.prepare(
+        "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,country) SELECT site_pk,site_id,?1,?1,?1,'/',?2,?2,'complete','fixture.test',?3 FROM site_identities WHERE site_id=?4",
+      );
+      for (const [i, country] of ["CA", "DE", "DE", "US"].entries())
+        put.run("union-" + i, end - 1000, country, "site-a");
+      put.run("outside-window", start - 1, "DE", "site-a");
+      put.run("outside-site", end - 1000, "DE", "site-b");
+      const initial = nativeExplore("site-a");
+      insertRow(database, id, initial, 2, "private");
+      const card = initial.cards[0]!;
+      const source = card.queries[0]!;
+      if (source.kind !== "explore") throw new Error("Expected native Explore");
+      const filterBranch = (id: string, excluded: string) => ({
+        id,
+        kind: "filter",
+        inputs: [source.id],
+        params: {
+          mode: "all",
+          predicates: [{ fieldId: "country", operator: "ne", value: excluded }],
+        },
+      });
+      const ordered = (id: string, input: string) => ({
+        id,
+        kind: "sort",
+        inputs: [input],
+        params: {
+          order: [{ fieldId: "country", direction: "asc", absent: "last" }],
+        },
+      });
+      const draft = dashboardConfigV2Schema.parse({
+        ...initial,
+        cards: [
+          {
+            ...card,
+            queries: [
+              {
+                ...source,
+                definition: {
+                  ...source.definition,
+                  dimensions: [
+                    {
+                      id: "country",
+                      field: { kind: "visit", field: "country" },
+                    },
+                  ],
+                },
+              },
+            ],
+            transforms: [
+              filterBranch("left-filter", "US"),
+              ordered("left", "left-filter"),
+              filterBranch("right-filter", "CA"),
+              ordered("right", "right-filter"),
+              {
+                kind: "union",
+                id: "stack",
+                inputs: ["left", "right"],
+                params: { mode: "append" },
+              },
+            ],
+            visualization: {
+              mode: "preset",
+              presetId: "table",
+              presetVersion: 1,
+              bindings: {
+                dimensions: [{ datasetId: "stack", fieldId: "country" }],
+                measures: [{ datasetId: "stack", fieldId: "count" }],
+              },
+            },
+          },
+        ],
+      });
+      const sql = database.prepare(`WITH counts AS (
+        SELECT country,COUNT(*) AS n FROM visits WHERE site_id='site-a' AND started_at>=? AND started_at<? GROUP BY country
+      ) SELECT 0 AS side,country,n FROM counts WHERE country<>'US'
+        UNION ALL SELECT 1 AS side,country,n FROM counts WHERE country<>'CA' ORDER BY side,country`);
+      const assertAppend = (
+        data: Awaited<ReturnType<typeof readCanvasCard>>,
+      ) => {
+        const expected = sql.all(start, end);
+        expect(data.status).toBe("ok");
+        expect(data.transformIssues).toEqual([]);
+        const stack = data.datasets.find((t) => t.id === "stack");
+        if (stack?.kind !== "table")
+          throw new Error("Expected persisted append table");
+        const value = (v: unknown) => ({ kind: "value", value: v });
+        expect(
+          stack.rows.map((r) => ({
+            side: r.key[0],
+            country: r.values.country,
+            n: r.values.count,
+          })),
+        ).toEqual(
+          expected.map((r) => ({
+            side: value(r.side),
+            country: value(r.country),
+            n: value(r.n),
+          })),
+        );
+        expect(stack.columns.find((c) => c.id === "count")?.additivity).toBe(
+          "non-additive",
+        );
+        expect(stack.totals).toBeUndefined();
+        expect(stack.metadata.totalBasis).toBeUndefined();
+        expect(stack.metadata.additivePartitionFields).toBeUndefined();
+      };
+      const before = snapshot(database, id);
+      expect(sql.all(start, end).map((r) => [r.side, r.country, r.n])).toEqual([
+        [0, "CA", 1],
+        [0, "DE", 2],
+        [1, "DE", 2],
+        [1, "US", 1],
+      ]);
+      assertAppend(
+        await readCanvasCard(id, card.id, { timeRange }, undefined, draft),
+      );
+      expect(snapshot(database, id)).toEqual(before);
+      const save = await updateCanvasDashboard(id, {
+        expectedRevision: 1,
+        config: draft,
+      });
+      expect(save.dashboard.revision).toBe(2);
+      const reloaded = await getCanvasDashboard(id);
+      expect(reloaded.dashboard.config.cards[0]!.transforms).toEqual(
+        draft.cards[0]!.transforms,
+      );
+      put.run("late-de", end - 500, "DE", "site-a");
+      expect(sql.all(start, end).map((r) => r.n)).toEqual([1, 3, 3, 1]);
+      assertAppend(await readCanvasCard(id, card.id, { timeRange }));
+      const url = new URL(
+        "https://app.example.test/api/private/dashboards/" + id,
+      );
+      url.searchParams.set("configVersion", "2");
+      url.searchParams.set("view", "data-batch");
+      url.searchParams.set("cardId", card.id);
+      url.searchParams.set("timeRange", JSON.stringify(timeRange));
+      const batch = await fetch(url);
+      expect(batch.status).toBe(200);
+      const body = (await batch.json()) as {
+        cards: {
+          cardId: string;
+          data: Awaited<ReturnType<typeof readCanvasCard>>;
+        }[];
+      };
+      expect(body.cards.map((item) => item.cardId)).toEqual([card.id]);
+      assertAppend(body.cards[0]!.data);
+      actor = "other";
+      await expect(
+        readCanvasCard(id, card.id, { timeRange }),
+      ).rejects.toMatchObject({ status: 404 });
+      expect((await fetch(url)).status).toBe(404);
+    } finally {
+      transport.mockRestore();
+      database.close();
+    }
+  });
+
   it("previews, CAS-saves and reloads an exact cast in a portable private card through the normal client and OAuth tool", async () => {
     const { database, env, execute } = fixture();
     const id = "00000000-0000-4000-8000-000000000715";

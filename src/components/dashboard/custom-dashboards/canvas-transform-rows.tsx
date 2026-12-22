@@ -45,39 +45,54 @@ export function SortParameters({ draft, set, kit }: KindProps<"sort">) {
   );
 }
 
+type Conditions = Extract<Step, { kind: "filter" }>["params"];
+
 export function FilterParameters({ draft, set, kit }: KindProps<"filter">) {
+  return (
+    <ConditionParameters
+      value={draft.params}
+      onChange={(params) => set({ ...draft, params })}
+      kit={kit}
+    />
+  );
+}
+
+/** One editor for the row conditions of a filter and of a summary. */
+function ConditionParameters({
+  value,
+  onChange,
+  kit,
+  label = kit.copy("field"),
+}: {
+  readonly value: Conditions;
+  readonly onChange: (value: Conditions) => void;
+  readonly kit: ParameterKit;
+  readonly label?: string;
+}) {
   const { copy, field, choose } = kit;
   return (
     <>
       <Pick
         label={copy("match")}
-        value={draft.params.mode}
+        value={value.mode}
         options={choose("mode", ["all", "any"])}
         onChange={(mode) =>
-          set({
-            ...draft,
-            params: {
-              ...draft.params,
-              mode: mode === "any" ? "any" : "all",
-            },
-          })
+          onChange({ ...value, mode: mode === "any" ? "any" : "all" })
         }
       />
       <List
         label={copy("conditions")}
         itemLabel={copy("condition")}
-        items={draft.params.predicates}
+        items={value.predicates}
         min={1}
         max={12}
         make={predicate}
-        onChange={(predicates) =>
-          set({ ...draft, params: { ...draft.params, predicates } })
-        }
+        onChange={(predicates) => onChange({ ...value, predicates })}
         copy={copy}
         columns="sm:grid-cols-2"
         render={(p, index, edit) => (
           <>
-            {field(`${copy("field")} ${index + 1}`, p.fieldId, (fieldId) =>
+            {field(`${label} ${index + 1}`, p.fieldId, (fieldId) =>
               edit({ ...p, fieldId }),
             )}
             <Pick
@@ -194,6 +209,7 @@ export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
               options={choose("aggregation", [
                 "sum",
                 "avg",
+                "weightedAvg",
                 "min",
                 "max",
                 "countRows",
@@ -201,7 +217,10 @@ export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
                 "countDistinct",
               ])}
               onChange={(operator) => {
-                if (operator === "countRows") edit({ operator, as: m.as });
+                const { fieldId = "", weightFieldId = "", ...rest } = m;
+                if (operator === "countRows") edit({ ...rest, operator });
+                else if (operator === "weightedAvg")
+                  edit({ ...rest, operator, fieldId, weightFieldId });
                 else if (
                   operator === "sum" ||
                   operator === "avg" ||
@@ -210,7 +229,7 @@ export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
                   operator === "countPresent" ||
                   operator === "countDistinct"
                 )
-                  edit({ ...m, operator, fieldId: m.fieldId ?? "" });
+                  edit({ ...rest, operator, fieldId });
               }}
             />
             {m.operator !== "countRows" ? (
@@ -227,6 +246,42 @@ export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
               value={m.as}
               onChange={(as) => edit({ ...m, as })}
             />
+            {m.operator === "weightedAvg"
+              ? field(
+                  `${copy("weightBy")} ${index + 1}`,
+                  m.weightFieldId ?? "",
+                  (weightFieldId) => edit({ ...m, weightFieldId }),
+                )
+              : null}
+            <div className="grid gap-3 sm:col-span-3">
+              <Pick
+                label={`${copy("rowsIncluded")} ${index + 1}`}
+                value={m.where ? "matching" : "every"}
+                options={choose("rowsIncluded", ["every", "matching"])}
+                onChange={(rows) => {
+                  const { where, ...rest } = m;
+                  edit(
+                    rows === "matching"
+                      ? {
+                          ...rest,
+                          where: where ?? {
+                            mode: "all",
+                            predicates: [predicate()],
+                          },
+                        }
+                      : rest,
+                  );
+                }}
+              />
+              {m.where ? (
+                <ConditionParameters
+                  value={m.where}
+                  onChange={(where) => edit({ ...m, where })}
+                  kit={kit}
+                  label={`${copy("conditionField")} ${index + 1} ·`}
+                />
+              ) : null}
+            </div>
           </>
         )}
       />

@@ -281,6 +281,108 @@ export function conditionNativeVisitRows(
   };
 }
 
+/** Column identity, unit and aggregation are declarations, not a proof of an
+ * additive union. Labels are presentational (the left label is retained). */
+export function canvasAppendColumns(
+  left: CanvasColumns,
+  right: CanvasColumns,
+  location: CanvasColumnPath,
+) {
+  if (
+    left.columns.length !== right.columns.length ||
+    left.columns.some((a, i) => {
+      const b = right.columns[i];
+      return (
+        !b ||
+        a.id !== b.id ||
+        a.role !== b.role ||
+        a.type !== b.type ||
+        a.unit !== b.unit ||
+        a.nullable !== b.nullable ||
+        a.dimensionIdentity !== b.dimensionIdentity ||
+        a.semanticType !== b.semanticType ||
+        a.aggregation !== b.aggregation ||
+        a.additivity !== b.additivity
+      );
+    })
+  )
+    return failCanvasTransform(
+      "incompatible_keys",
+      [...location.path, "inputs"],
+      "Append requires the same ordered fields, types, units and statistical meaning",
+    );
+  return left.columns.map((column) =>
+    column.role === "measure"
+      ? { ...column, additivity: "non-additive" as const }
+      : column,
+  );
+}
+
+function compatibleAppendWindow(left: DatasetTable, right: DatasetTable) {
+  const lw = left.metadata.window,
+    rw = right.metadata.window;
+  return (
+    !!lw &&
+    !!rw &&
+    Number.isSafeInteger(lw.fromMs) &&
+    Number.isSafeInteger(lw.toMs) &&
+    lw.fromMs < lw.toMs &&
+    lw.fromMs === rw.fromMs &&
+    lw.toMs === rw.toMs &&
+    !!lw.timeZone &&
+    lw.timeZone === rw.timeZone &&
+    left.metadata.precision === "exact" &&
+    right.metadata.precision === "exact" &&
+    left.metadata.factSource === right.metadata.factSource &&
+    left.metadata.grain === right.metadata.grain
+  );
+}
+
+/** The caller checks the request-local root object before this routine. */
+export function appendCanvasRows(
+  node: CanvasRuntimeUnion,
+  left: DatasetTable,
+  right: DatasetTable,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  requireCompleteCanvasTable(left, meter);
+  requireCompleteCanvasTable(right, meter);
+  if (
+    left.metadata.factSource === "realtime" ||
+    !compatibleAppendWindow(left, right)
+  )
+    return failCanvasTransform(
+      "incompatible_keys",
+      [...meter.path, "inputs"],
+      "Append requires compatible exact inputs in the same reporting window and grain",
+    );
+  const columns = canvasAppendColumns(left, right, meter);
+  meter.reserve(left.rows.length + right.rows.length, columns.length);
+  for (const [index, table] of [left, right].entries()) {
+    const seen = new Set<string>();
+    for (const row of table.rows) {
+      meter.charge(Math.max(1, row.key.length));
+      const key = createDatasetKey(row.key);
+      if (seen.has(key))
+        return failCanvasTransform(
+          "non_unique_key",
+          [...meter.path, "inputs", index],
+          "Row keys must identify occurrences within each append input",
+        );
+      seen.add(key);
+    }
+  }
+  const output = materializeCanvasAppend(node, left, right, columns);
+  // Provider summaries and resource labels describe the original leaf, not
+  // this ordered multiset assembled from potentially overlapping selections.
+  // Both inputs are complete, so no occurrence is absent; what stays unproven is
+  // a population, which appendSelection and non-additive measures already state.
+  const metadata = { ...output.metadata, completeness: "complete" as const };
+  delete metadata.provider;
+  delete metadata.fixedResourceLabel;
+  return { ...output, metadata };
+}
+
 /** The runtime has already pinned both inputs to one authorized source. */
 export function appendNativeVisitRows(
   node: CanvasRuntimeUnion,
@@ -292,41 +394,18 @@ export function appendNativeVisitRows(
   requireCompleteCanvasTable(right, meter);
   const first = nativeVisitCountColumns(left.columns);
   const second = nativeVisitCountColumns(right.columns);
-  const lw = left.metadata.window;
-  const rw = right.metadata.window;
   if (
     !first ||
     !second ||
-    !lw ||
-    !rw ||
-    lw.fromMs !== rw.fromMs ||
-    lw.toMs !== rw.toMs ||
-    lw.timeZone !== rw.timeZone ||
-    left.metadata.precision !== "exact" ||
-    right.metadata.precision !== "exact" ||
     left.metadata.factSource !== "visit" ||
-    right.metadata.factSource !== "visit" ||
-    left.metadata.grain !== right.metadata.grain ||
-    left.columns.some((column, index) => {
-      const other = right.columns[index];
-      return (
-        !other ||
-        column.id !== other.id ||
-        column.role !== other.role ||
-        column.type !== other.type ||
-        column.unit !== other.unit ||
-        column.nullable !== other.nullable ||
-        column.dimensionIdentity !== other.dimensionIdentity ||
-        column.semanticType !== other.semanticType ||
-        column.aggregation !== other.aggregation
-      );
-    })
+    !compatibleAppendWindow(left, right)
   )
     return failCanvasTransform(
       "incompatible_keys",
       [...meter.path, "inputs"],
       "Append requires matching native Visit site fields, exactness and report window",
     );
+  const columns = canvasAppendColumns(left, right, meter);
   // Reserve the entire materialized result before allocating any row copies.
   meter.reserve(left.rows.length + right.rows.length, left.columns.length);
   verifyNativeVisitRows(
@@ -343,6 +422,15 @@ export function appendNativeVisitRows(
     [...meter.path, "inputs", 1],
     [...meter.path, "inputs", 1],
   );
+  return materializeCanvasAppend(node, left, right, columns);
+}
+
+function materializeCanvasAppend(
+  node: CanvasRuntimeUnion,
+  left: DatasetTable,
+  right: DatasetTable,
+  columns: readonly DatasetColumn[],
+): DatasetTable {
   const rows = [left, right].flatMap((input, side) => {
     const ordinal = datasetValue(side);
     return input.rows.map(({ key, values }) => ({
@@ -350,11 +438,6 @@ export function appendNativeVisitRows(
       values,
     }));
   });
-  const columns = left.columns.map((column) =>
-    column.role === "measure"
-      ? { ...column, additivity: "non-additive" as const }
-      : column,
-  );
   const output = deriveCanvasTable(node.id, left, columns, rows, {
     additionalInputs: [right],
   });
@@ -592,12 +675,12 @@ function filterColumn(
   return column;
 }
 
-export function filterCanvasRows(
-  node: Operation<"filter">,
-  input: DatasetTable,
+function rowMatcher(
+  conditions: Operation<"filter">["params"],
+  input: CanvasColumns,
   meter: CanvasTransformMeter,
-): DatasetTable {
-  const predicates = node.params.predicates.map((predicate) => {
+): (row: DatasetRow) => boolean {
+  const predicates = conditions.predicates.map((predicate) => {
     const column = filterColumn(predicate, input, meter);
     return (row: DatasetRow) => {
       meter.charge(1);
@@ -628,11 +711,18 @@ export function filterCanvasRows(
       }
     };
   });
-  const rows = input.rows.filter((row) =>
-    node.params.mode === "all"
+  return (row) =>
+    conditions.mode === "all"
       ? predicates.every((test) => test(row))
-      : predicates.some((test) => test(row)),
-  );
+      : predicates.some((test) => test(row));
+}
+
+export function filterCanvasRows(
+  node: Operation<"filter">,
+  input: DatasetTable,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  const rows = input.rows.filter(rowMatcher(node.params, input, meter));
   meter.reserve(rows.length, input.columns.length);
   return deriveCanvasTable(node.id, input, input.columns, rows);
 }
@@ -873,6 +963,15 @@ function groupColumns(
   meter: CanvasColumnPath,
 ) {
   const p = node.params;
+  // Two summaries of one field, a conditional one and one weighted by a second
+  // field go by the name their author gave them, not by an inherited label.
+  const inherited = (measure: (typeof p.measures)[number]) =>
+    measure.fieldId ?? "";
+  const ambiguous = (measure: (typeof p.measures)[number]) =>
+    measure.where !== undefined ||
+    measure.weightFieldId !== undefined ||
+    p.measures.filter((other) => inherited(other) === inherited(measure))
+      .length > 1;
   const measures = p.measures.map((measure) => {
     const source = measure.fieldId
       ? getCanvasColumn(input, measure.fieldId, meter)
@@ -888,9 +987,21 @@ function groupColumns(
         "Only explicitly additive results may be summed",
       );
     }
+    if (measure.weightFieldId !== undefined) {
+      const weight = getCanvasColumn(input, measure.weightFieldId, meter);
+      assertCanvasNumericColumn(weight, meter);
+      if (weight.additivity !== "additive")
+        failCanvasTransform(
+          "unsupported_shape",
+          meter.path,
+          "Weights must be explicitly additive results",
+        );
+    }
+    for (const predicate of measure.where?.predicates ?? [])
+      filterColumn(predicate, input, meter);
     const column: DatasetColumn = {
       id: measure.as,
-      label: source?.label ?? "Rows",
+      label: ambiguous(measure) ? measure.as : (source?.label ?? "Rows"),
       role: "measure",
       type: counted
         ? "integer"
@@ -917,6 +1028,40 @@ function groupColumns(
   return { columns, measures };
 }
 
+/** sum(value * weight) / sum(weight) over rows that carry both cells. */
+function weightedMean(
+  rows: readonly DatasetRow[],
+  fieldId: string,
+  weightFieldId: string,
+  meter: CanvasTransformMeter,
+): DatasetValue {
+  let total: CanvasNumeric | undefined;
+  let weights: CanvasNumeric | undefined;
+  for (const row of rows) {
+    meter.charge(1);
+    const value = numericCanvasValue(canvasValue(row, fieldId), meter);
+    const weight = numericCanvasValue(canvasValue(row, weightFieldId), meter);
+    if (!value || !weight) continue;
+    const sign = compareCanvasNumeric(weight, number(0));
+    if (!sign.ok || sign.value < 0)
+      return failCanvasTransform(
+        sign.ok ? "unsupported_shape" : "precision",
+        meter.path,
+        "Weights must be zero or greater",
+      );
+    // A zero weight contributes to neither sum.
+    if (sign.value === 0) continue;
+    const product = applyCanvasNumeric("*", value, weight, meter)!;
+    total = total ? applyCanvasNumeric("+", total, product, meter)! : product;
+    weights = weights
+      ? applyCanvasNumeric("+", weights, weight, meter)!
+      : weight;
+  }
+  if (!total || !weights) return NULL_DATASET_VALUE;
+  const mean = applyCanvasNumeric("/", total, weights, meter);
+  return mean ? numericCanvasResult(mean) : NULL_DATASET_VALUE;
+}
+
 export function groupCanvasRows(
   node: Operation<"group">,
   input: DatasetTable,
@@ -928,15 +1073,29 @@ export function groupCanvasRows(
   if (!p.keys.length && !groups.size)
     groups.set(createDatasetKey([]), { key: [], rows: [] });
   const { columns, measures } = groupColumns(node, input, meter);
+  const matchers = measures.map(({ measure }) =>
+    measure.where ? rowMatcher(measure.where, input, meter) : undefined,
+  );
   meter.reserve(groups.size, columns.length);
   const rows: DatasetRow[] = [];
   for (const group of groups.values()) {
-    const calculated = measures.map(({ measure }) => {
-      if (measure.operator === "countRows") return cell(group.rows.length);
-      const values = group.rows
+    const calculated = measures.map(({ measure }, index) => {
+      // Conditions narrow this summary only; the group and its other summaries
+      // stay, so a group without a match counts zero and has no sum or average.
+      const matcher = matchers[index];
+      const members = matcher ? group.rows.filter(matcher) : group.rows;
+      if (measure.operator === "countRows") return cell(members.length);
+      if (measure.operator === "weightedAvg")
+        return weightedMean(
+          members,
+          measure.fieldId!,
+          measure.weightFieldId!,
+          meter,
+        );
+      const values = members
         .map((row) => canvasValue(row, measure.fieldId!))
         .filter((value) => value.kind === "value");
-      meter.charge(group.rows.length);
+      meter.charge(members.length);
       if (measure.operator === "countPresent") return cell(values.length);
       if (measure.operator === "countDistinct")
         return cell(

@@ -241,6 +241,52 @@ describe("Canvas calculations", () => {
     });
   });
 
+  it("appends two different same-query branches and edits their order after reopening", async () => {
+    await harness(async ({ click, choose, contents, result }) => {
+      await click("Add calculation");
+      await choose("Calculation", "union");
+      await click("Add");
+      expect(result()).toEqual([]);
+      expect(contents()).toContain("two different branches of the same query");
+    });
+    const branches: CanvasTransform[] = ["first", "second"].map((id) => ({
+      id,
+      kind: "filter",
+      inputs: ["q"],
+      params: {
+        mode: "all",
+        predicates: [{ fieldId: "value", operator: "isPresent" }],
+      },
+    }));
+    let saved: CanvasTransform[] = [];
+    await harness(async ({ click, choose, contents, result }) => {
+      await click("Add calculation");
+      await choose("Calculation", "union");
+      await choose("Left data", "first");
+      await choose("Right data", "second");
+      expect(contents()).toContain("Overlapping rows appear twice");
+      await click("Add");
+      expect(result().at(-1)).toMatchObject({
+        kind: "union",
+        inputs: ["first", "second"],
+        params: { mode: "append" },
+      });
+      saved = dashboardCardV2Schema.parse(
+        JSON.parse(JSON.stringify({ ...fixture, transforms: result() })),
+      ).transforms;
+    }, branches);
+    await harness(async ({ click, choose, result }) => {
+      await click("Edit", 2);
+      await choose("Left data", "second");
+      await choose("Right data", "first");
+      await click("Save");
+      expect(result()).toEqual([
+        ...branches,
+        { ...saved[2], inputs: ["second", "first"] },
+      ]);
+    }, saved);
+  });
+
   it("authors an exact conversion without overwriting its source and reopens it for editing", async () => {
     let saved: CanvasTransform[] = [];
     await harness(async ({ click, fill, choose, contents, result }) => {
@@ -423,6 +469,79 @@ describe("Canvas calculations", () => {
       });
       expect(contents()).toContain("Step 2 · Filter rows");
     });
+  });
+
+  it("authors a conditional and a weighted summary, then reopens and clears them", async () => {
+    let saved: CanvasTransform[] = [];
+    await harness(async ({ click, fill, choose, contents, result }) => {
+      await click("Add calculation");
+      await choose("Calculation", "group");
+      await choose("Summarize as", "countRows");
+      await choose("Rows to include 1", "matching");
+      // An unfinished condition is not saved as "all rows".
+      await click("Add");
+      expect(result()).toEqual([]);
+      expect(contents()).toContain("#1 · Rows to include · Conditions · #1");
+      await choose("Condition field 1 · 1", "value");
+      await choose("Comparison", "ge");
+      await choose("Value type", "number");
+      await fill("Value", "2");
+      await fill("Result field name", "busy");
+      await click("Add summary");
+      await choose("Summarize as", "weightedAvg", 1);
+      await choose("Field 2", "value");
+      await fill("Result field name", "mean", 1);
+      await click("Add");
+      expect(result()).toEqual([]);
+      await choose("Weight by 2", "value");
+      await click("Add");
+      expect(result()).toMatchObject([
+        {
+          kind: "group",
+          params: {
+            keys: [],
+            measures: [
+              {
+                operator: "countRows",
+                as: "busy",
+                where: {
+                  mode: "all",
+                  predicates: [{ fieldId: "value", operator: "ge", value: 2 }],
+                },
+              },
+              {
+                operator: "weightedAvg",
+                fieldId: "value",
+                weightFieldId: "value",
+                as: "mean",
+              },
+            ],
+          },
+        },
+      ]);
+      saved = dashboardCardV2Schema.parse(
+        JSON.parse(JSON.stringify({ ...fixture, transforms: result() })),
+      ).transforms;
+    });
+    await harness(async ({ click, choose, result }) => {
+      await click("Edit");
+      await choose("Rows to include 1", "every");
+      // A weight never survives on a summary that cannot use it.
+      await choose("Summarize as", "max", 1);
+      await click("Save");
+      expect(result()).toEqual([
+        {
+          ...saved[0],
+          params: {
+            keys: [],
+            measures: [
+              { operator: "countRows", as: "busy" },
+              { operator: "max", fieldId: "value", as: "mean" },
+            ],
+          },
+        },
+      ]);
+    }, saved);
   });
 
   it("authors group, window, pivot, normalize, series and combine steps", async () => {

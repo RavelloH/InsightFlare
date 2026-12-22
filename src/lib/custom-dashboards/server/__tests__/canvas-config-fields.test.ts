@@ -52,6 +52,46 @@ describe("saving a Canvas card checks its field mappings statically", () => {
     ]);
   });
 
+  it("does not save a definitely incompatible append as an unknown chart field", () => {
+    const project = (id: string, fieldId: string) => ({
+      id,
+      kind: "project",
+      inputs: ["trend"],
+      params: { fields: [{ fieldId, as: "sample" }] },
+    });
+    const make = (fieldId: string) =>
+      config({
+        transforms: [
+          project("left", "value"),
+          project("right", fieldId),
+          {
+            id: "both",
+            kind: "union",
+            inputs: ["left", "right"],
+            params: { mode: "append" },
+          },
+        ],
+        visualization: {
+          mode: "preset",
+          presetId: "table",
+          presetVersion: 1,
+          bindings: { measures: [{ datasetId: "both", fieldId: "sample" }] },
+        },
+      });
+    expect(canvasConfigProblem(make("value"))).toBeNull();
+    const issues: VisualIssue[] = [];
+    expect(
+      canvasConfigProblem(make("time"), undefined, { visualIssues: issues }),
+    ).toBe("dashboard_incomplete_card");
+    expect(issues).toMatchObject([
+      { code: "FIELD_TYPE", path: ["cards", 0, "transforms", 2, "inputs"] },
+    ]);
+    // Preview reads may deliver the healthy source and both projections.
+    expect(
+      canvasConfigProblem(make("time"), undefined, { preview: true }),
+    ).toBeNull();
+  });
+
   it("accepts mappings to fixed fields and to transform outputs", () => {
     expect(
       canvasConfigProblem(

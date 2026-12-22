@@ -711,6 +711,217 @@ describe("persisted exact representational casts", () => {
   });
 });
 
+describe("ordinary same-query append", () => {
+  const select = (id: string, input: string, fields: string[]) =>
+    step({
+      kind: "project",
+      id,
+      inputs: [input],
+      params: { fields: fields.map((fieldId) => ({ fieldId })) },
+    });
+  const both = (left: string, right: string) =>
+    step({
+      id: "occurrences",
+      kind: "union",
+      inputs: [left, right],
+      params: { mode: "append" },
+    });
+  const fields = [dim("name"), measure("observed")];
+  const leaf = table(
+    "read",
+    fields,
+    [
+      row([v("empty")], { name: v("empty"), observed: nul }),
+      row([v("missing")], { name: v("missing"), observed: missing }),
+      row([v("zero")], { name: v("zero"), observed: v(0) }),
+    ],
+    { observed: v(0) },
+  );
+  const sorted = step({
+    id: "sorted",
+    kind: "sort",
+    inputs: ["read"],
+    params: {
+      order: [{ fieldId: "name", direction: "desc", absent: "last" }],
+    },
+  });
+  const zero = step({
+    id: "zero",
+    kind: "filter",
+    inputs: ["read"],
+    params: {
+      mode: "all",
+      predicates: [{ fieldId: "observed", operator: "eq", value: 0 }],
+    },
+  });
+  it("appends overlapping authorized subsets in declared order without inventing a population or replacing absent values", () => {
+    const result = read(
+      executeCanvasTransforms([leaf], [sorted, zero, both("sorted", "zero")]),
+      "occurrences",
+    );
+    expect(
+      result.rows.map(({ key, values }) => [key, values.observed]),
+    ).toEqual([
+      [[v(0), v("zero")], v(0)],
+      [[v(0), v("missing")], missing],
+      [[v(0), v("empty")], nul],
+      [[v(1), v("zero")], v(0)],
+    ]);
+    expect(result.columns).toEqual([
+      fields[0],
+      { ...fields[1], additivity: "non-additive" },
+    ]);
+    expect(result.totals).toBeUndefined();
+    expect(result.metadata).toMatchObject({
+      window: metadata.window,
+      completeness: "complete",
+      precision: "exact",
+      appendSelection: {
+        kind: "append",
+        order: "left-right",
+        leftRows: 3,
+        rightRows: 1,
+        siteKeyUniqueness: "not-proven",
+        population: "unproven",
+      },
+    });
+    expect(result.metadata.totalBasis).toBeUndefined();
+    expect(result.metadata.provider).toBeUndefined();
+    expect(result.metadata.analysis).toBeUndefined();
+    // Occurrences can be counted, but overlapping values cannot be totalled.
+    const count = (operator: string) =>
+      executeCanvasTransforms(
+        [leaf],
+        [
+          sorted,
+          zero,
+          both("sorted", "zero"),
+          step({
+            id: "count",
+            kind: "group",
+            inputs: ["occurrences"],
+            params: {
+              keys: ["name"],
+              measures: [{ as: "n", fieldId: "observed", operator }],
+            },
+          }),
+        ],
+      );
+    expect(read(count("countPresent"), "count").rows).toEqual([
+      row([v("zero")], { name: v("zero"), n: v(2) }),
+      row([v("missing")], { name: v("missing"), n: v(0) }),
+      row([v("empty")], { name: v("empty"), n: v(0) }),
+    ]);
+    expect(count("sum")).toMatchObject({
+      ok: false,
+      issue: { code: "unsupported_shape", path: ["transforms", 3] },
+    });
+    const empty = read(
+      executeCanvasTransforms(
+        [{ ...leaf, rows: [] }],
+        [sorted, zero, both("zero", "sorted")],
+      ),
+      "occurrences",
+    );
+    expect(empty.rows).toEqual([]);
+    expect(empty.totals).toBeUndefined();
+  });
+  it("rejects look-alike independent reads, key collisions within an input, and partial rows", () => {
+    const alias = select("copy", "read", ["name", "observed"]);
+    expect(
+      executeCanvasTransforms(
+        [leaf, { ...leaf, id: "other-site" }],
+        [both("read", "other-site")],
+      ),
+    ).toMatchObject({
+      ok: false,
+      issue: { code: "unsupported_shape", path: ["transforms", 0, "inputs"] },
+    });
+    const graph = [alias, both("read", "copy")];
+    expect(
+      executeCanvasTransforms(
+        [{ ...leaf, rows: [leaf.rows[0]!, leaf.rows[0]!] }],
+        graph,
+      ),
+    ).toMatchObject({
+      ok: false,
+      issue: { code: "non_unique_key", path: ["transforms", 1, "inputs", 0] },
+    });
+    for (const altered of [
+      { completeness: "partial" as const },
+      { cursor: "next" },
+    ])
+      expect(
+        executeCanvasTransforms(
+          [{ ...leaf, metadata: { ...metadata, ...altered } }],
+          graph,
+        ),
+      ).toMatchObject({
+        ok: false,
+        issue: { code: "incomplete_data" },
+      });
+    const differentOrder = select("reverse", "read", ["observed", "name"]);
+    expect(
+      executeCanvasTransforms(
+        [leaf],
+        [differentOrder, both("read", "reverse")],
+      ),
+    ).toMatchObject({
+      ok: false,
+      issue: { code: "incompatible_keys", path: ["transforms", 1, "inputs"] },
+    });
+    const unavailable = {
+      ...leaf,
+      metadata: { ...metadata, window: undefined },
+    };
+    expect(executeCanvasTransforms([unavailable], graph)).toMatchObject({
+      ok: false,
+      issue: { code: "incompatible_keys", path: ["transforms", 1, "inputs"] },
+    });
+  });
+  it("does not combine like-named measures of different units or grain-changing branches", () => {
+    const mixed = table(
+      "read",
+      [dim("name"), measure("views"), { ...measure("duration"), unit: "ms" }],
+      [row([v("a")], { name: v("a"), views: v(2), duration: v(10) })],
+    );
+    const rename = (id: string, fieldId: string) =>
+      step({
+        id,
+        kind: "project",
+        inputs: ["read"],
+        params: {
+          fields: [{ fieldId: "name" }, { fieldId, as: "value" }],
+        },
+      });
+    expect(
+      executeCanvasTransforms(
+        [mixed],
+        [
+          rename("first", "views"),
+          rename("second", "duration"),
+          both("first", "second"),
+        ],
+      ),
+    ).toMatchObject({ ok: false, issue: { code: "incompatible_keys" } });
+    const group = step({
+      id: "byName",
+      kind: "group",
+      inputs: ["read"],
+      params: {
+        keys: ["name"],
+        measures: [{ fieldId: "observed", operator: "sum", as: "observed" }],
+      },
+    });
+    expect(
+      executeCanvasTransforms([leaf], [group, both("read", "byName")]),
+    ).toMatchObject({
+      ok: false,
+      issue: { code: "unsupported_shape", path: ["transforms", 1, "inputs"] },
+    });
+  });
+});
+
 describe("internal native append eligibility", () => {
   const window = { fromMs: 0, toMs: 100, timeZone: "UTC" };
   const project = (id: string, fields = ["site", "views"]) => ({
@@ -735,7 +946,11 @@ describe("internal native append eligibility", () => {
       [{ siteId: "zero", count: 0 }],
     )!;
     const graph = [project("left"), project("right"), append];
-    expect(canvasTransformSchema.safeParse(append).success).toBe(false);
+    expect(canvasTransformSchema.safeParse(append).success).toBe(true);
+    // A public append description never accepts serialized runtime proof.
+    expect(
+      canvasTransformSchema.safeParse({ ...append, proof: "trusted" }).success,
+    ).toBe(false);
     const out = executeInternalScopedMetricDag(proof, graph);
     if (!out.ok) throw new Error(JSON.stringify(out.issue));
     expect(out.datasets.get("appended")?.rows).toEqual([
@@ -858,7 +1073,26 @@ describe("internal native append eligibility", () => {
         [proof.table],
         [append as unknown as CanvasTransform],
       ),
-    ).toMatchObject({ ok: false, issue: { code: "invalid_transform" } });
+    ).toMatchObject({ ok: false, issue: { code: "unknown_dataset" } });
+    // The public operator reaches the same rows, but not a derived population.
+    expect(
+      executeCanvasTransforms([proof.table], [
+        project("left"),
+        {
+          id: "right",
+          kind: "group",
+          inputs: ["root"],
+          params: {
+            keys: ["site"],
+            measures: [{ fieldId: "views", as: "views", operator: "max" }],
+          },
+        },
+        append,
+      ] as unknown as CanvasTransform[]),
+    ).toMatchObject({
+      ok: false,
+      issue: { code: "unsupported_shape", path: ["transforms", 2, "inputs"] },
+    });
 
     const sites = Array.from({ length: 501 }, (_, index) => "site-" + index);
     const many = RawVisitSiteMetricPartitions.fromCompleteCurrentRaw(
@@ -1162,6 +1396,198 @@ describe("bounded Canvas transform DAG", () => {
         [group],
       ),
     ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+  });
+
+  describe("conditional and weighted summaries", () => {
+    const summarize = (
+      measures: readonly Record<string, unknown>[],
+      keys: readonly string[] = ["k"],
+    ) =>
+      step({
+        id: "g",
+        kind: "group",
+        inputs: ["q"],
+        params: { keys, measures },
+      });
+    const where = (...predicates: unknown[]) => ({ mode: "all", predicates });
+    const run = (
+      input: DatasetTable,
+      measures: readonly Record<string, unknown>[],
+      keys?: readonly string[],
+    ) => executeCanvasTransforms([input], [summarize(measures, keys)]);
+
+    it("narrows one summary without dropping the group, and keeps zero, null and missing apart", () => {
+      const input = table(
+        "q",
+        [dim("k"), measure("value")],
+        [
+          row([v(0)], { k: v("a"), value: v(0) }),
+          row([v(1)], { k: v("a"), value: v(5) }),
+          row([v(2)], { k: v("a"), value: nul }),
+          row([v(3)], { k: v("a"), value: missing }),
+          row([v(4)], { k: v("b"), value: v(-1) }),
+        ],
+      );
+      const nonNegative = where({ fieldId: "value", operator: "ge", value: 0 });
+      const out = read(
+        run(input, [
+          { as: "all", operator: "countRows" },
+          { as: "matched", operator: "countRows", where: nonNegative },
+          { as: "sum", fieldId: "value", operator: "sum", where: nonNegative },
+          { as: "avg", fieldId: "value", operator: "avg", where: nonNegative },
+          {
+            as: "blank",
+            operator: "countRows",
+            where: where({ fieldId: "value", operator: "isNull" }),
+          },
+          {
+            as: "either",
+            operator: "countRows",
+            where: {
+              mode: "any",
+              predicates: [
+                { fieldId: "value", operator: "isMissing" },
+                { fieldId: "value", operator: "eq", value: 5 },
+              ],
+            },
+          },
+        ]),
+        "g",
+      );
+      expect(out.rows.map(({ values }) => values)).toEqual([
+        {
+          k: v("a"),
+          all: v(4),
+          matched: v(2),
+          sum: v(5),
+          avg: v(2.5),
+          blank: v(1),
+          either: v(2),
+        },
+        {
+          k: v("b"),
+          all: v(1),
+          matched: v(0),
+          sum: nul,
+          avg: nul,
+          blank: v(0),
+          either: v(0),
+        },
+      ]);
+      expect(out.columns.map(({ id, additivity }) => [id, additivity])).toEqual(
+        [
+          ["k", "unknown"],
+          ["all", "additive"],
+          ["matched", "additive"],
+          ["sum", "additive"],
+          ["avg", "non-additive"],
+          ["blank", "additive"],
+          ["either", "additive"],
+        ],
+      );
+      // Every choice stays distinguishable where fields are picked by label.
+      expect(out.columns.map(({ label }) => label)).toEqual(
+        out.columns.map(({ id }) => id),
+      );
+      expect(out.totals).toBeUndefined();
+    });
+
+    it("weights a mean by its denominator instead of averaging the averages", () => {
+      const mean = { ...measure("mean", false), unit: "ms" };
+      const input = table(
+        "q",
+        [dim("k"), mean, measure("weight")],
+        [
+          row([v(0)], { k: v("a"), mean: v(100), weight: v(3) }),
+          row([v(1)], { k: v("a"), mean: v(500), weight: v(1) }),
+          // Neither an unknown mean nor an unknown weight enters either sum.
+          row([v(2)], { k: v("a"), mean: nul, weight: v(100) }),
+          row([v(3)], { k: v("a"), mean: v(900), weight: missing }),
+          row([v(4)], { k: v("a"), mean: v(900), weight: v(0) }),
+          row([v(5)], { k: v("b"), mean: v(7), weight: v(0) }),
+        ],
+      );
+      const weighted = {
+        as: "weighted",
+        fieldId: "mean",
+        weightFieldId: "weight",
+        operator: "weightedAvg",
+      };
+      const out = read(
+        run(input, [
+          weighted,
+          {
+            ...weighted,
+            as: "large",
+            where: where({ fieldId: "weight", operator: "gt", value: 1 }),
+          },
+          { as: "naive", fieldId: "mean", operator: "avg" },
+        ]),
+        "g",
+      );
+      expect(out.rows.map(({ values }) => values)).toEqual([
+        { k: v("a"), weighted: v(200), large: v(100), naive: v(600) },
+        { k: v("b"), weighted: nul, large: nul, naive: v(7) },
+      ]);
+      expect(out.columns[1]).toMatchObject({
+        id: "weighted",
+        unit: "ms",
+        additivity: "non-additive",
+      });
+      // Two fields make this value, so neither field's label may name it.
+      expect(read(run(input, [weighted]), "g").columns[1]).toMatchObject({
+        label: "weighted",
+      });
+      // Only a count-like additive value can be a weight.
+      expect(
+        run(input, [{ ...weighted, weightFieldId: "mean" }]),
+      ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+      expect(
+        run(
+          {
+            ...input,
+            rows: [row([v(0)], { k: v("a"), mean: v(1), weight: v(-1) })],
+          },
+          [weighted],
+        ),
+      ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+    });
+
+    it("rejects conditions that do not fit the field, partial input and malformed parameters", () => {
+      const matched = {
+        as: "n",
+        operator: "countRows",
+        where: where({ fieldId: "value", operator: "eq", value: "4" }),
+      };
+      expect(run(items, [matched])).toMatchObject({
+        ok: false,
+        issue: { code: "incompatible_keys" },
+      });
+      expect(
+        run(items, [
+          { ...matched, where: where({ fieldId: "nope", operator: "isNull" }) },
+        ]),
+      ).toMatchObject({ ok: false, issue: { code: "unknown_field" } });
+      expect(
+        run({ ...items, metadata: { ...items.metadata, truncated: true } }, [
+          { as: "n", operator: "countRows" },
+        ]),
+      ).toMatchObject({ ok: false, issue: { code: "incomplete_data" } });
+      for (const bad of [
+        { as: "n", fieldId: "value", operator: "weightedAvg" },
+        { as: "n", fieldId: "value", operator: "avg", weightFieldId: "value" },
+        { as: "n", operator: "countRows", where: where() },
+        { as: "n", operator: "countRows", where: { mode: "all" } },
+      ])
+        expect(
+          canvasTransformSchema.safeParse({
+            id: "g",
+            kind: "group",
+            inputs: ["q"],
+            params: { keys: [], measures: [bad] },
+          }).success,
+        ).toBe(false);
+    });
   });
 
   it("uses full-window series totals, with verified Other separate from missing and real labels", () => {

@@ -222,6 +222,35 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
     expect(() => read({ cursor: "not-in-registry" })).toThrow("invalid_cursor");
   });
 
+  it("publishes one append-only Union with two inputs and explains how overlaps are counted", () => {
+    type Branch = { properties?: { kind?: { const?: string } } };
+    const help = describeMcpTool(principal, {
+      topic: "save_resource",
+      item: "dashboard_schema_transform",
+      detail: "schema",
+    }) as unknown as { schema: { oneOf?: Branch[]; anyOf?: Branch[] } };
+    const variants = (help.schema.oneOf ?? help.schema.anyOf ?? []).filter(
+      (v) => v.properties?.kind?.const === "union",
+    );
+    expect(variants).toHaveLength(1);
+    expect(variants[0]).toMatchObject({
+      additionalProperties: false,
+      properties: {
+        inputs: { minItems: 2, maxItems: 2 },
+        params: {
+          additionalProperties: false,
+          required: ["mode"],
+          properties: { mode: { const: "append" } },
+        },
+      },
+    });
+    expect(read({ limit: 1 })).toMatchObject({
+      computation: {
+        appendRows: expect.stringContaining("overlaps appear twice"),
+      },
+    });
+  });
+
   it("publishes the exact portable cast modes and unary input in the MCP write contract", () => {
     type Branch = { properties?: { kind?: { const?: string } } };
     type Contract = { oneOf?: Branch[]; anyOf?: Branch[] };

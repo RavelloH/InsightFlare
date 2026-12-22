@@ -405,6 +405,10 @@ export function domainHelp(
                       ]
                     : [];
                 }),
+                appendRows:
+                  "Union in append mode takes two distinct branches of one authorized query. Use only project, filter or sort before append. Both inputs must be complete and exact with the same report window, compatible row keys, and matching ordered field IDs, types, units and semantics. Rows from the left branch come first; overlaps appear twice. There is no distinct union, population total or additive measure proof.",
+                groupSummaries:
+                  "Each group summary may carry where (the same mode and predicates as filter). It narrows that summary only: countRows with where counts matching rows, sum with where adds matching values. A group with no match keeps its row, counts 0 and has a null sum or average. weightedAvg needs weightFieldId and returns sum(value * weight) / sum(weight) over rows that have both values; weights must be additive and not negative, and a zero total weight gives null. Weight an average by the count it was calculated from, such as average duration by its number of sessions. Conditions compare result rows, not raw events.",
                 sortLimit:
                   "For a sort on one complete result, set params.limit to return its first N rows after all order fields and absent-value policies are applied. Equal sort values use the ascending canonical typed row key (lexical, not natural numeric order); duplicate keys are rejected. Omitted rows mean partial/truncated with no overall totals. Without a limit, sort does not require complete input or unique row keys.",
                 notes:

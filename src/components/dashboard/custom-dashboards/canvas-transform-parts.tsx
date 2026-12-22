@@ -40,6 +40,7 @@ export const KINDS = [
   "seriesSplit",
   "project",
   "align",
+  "union",
 ] as const;
 export type Kind = (typeof KINDS)[number];
 export type Step = CanvasTransform;
@@ -178,6 +179,13 @@ export function initial(
         kind,
         inputs: first,
         params: { fields: [{ fieldId: "" }] },
+      };
+    case "union":
+      return {
+        id,
+        kind,
+        inputs: inputs.slice(0, 2),
+        params: { mode: "append" },
       };
     case "align":
       return {
