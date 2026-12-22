@@ -2219,6 +2219,68 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         expect((await getDetail(3)).payload.dashboard).toEqual(
           converted.payload.dashboard,
         );
+        // Same authenticated Canvas, author a table with a typed selector. Its normal
+        // dashboard window is seven days (unlike the older fixed-range scalar).
+        await page.goto(
+          dashboardPath + "?configVersion=3&range=7d&comparison=off",
+          { waitUntil: "domcontentloaded" },
+        );
+        const isCustom = record.id === records[0].id;
+        const eventKey = isCustom ? "custom:@purchase" : "system:@purchase";
+        const title = isCustom ? "Ordinary event sites" : "System event sites";
+        const canvas = page.locator("[data-private-scoped-canvas]");
+        await canvas
+          .getByRole("button", { name: "Add a multi-site card", exact: true })
+          .click();
+        await canvas
+          .getByRole("combobox", { name: "Metric", exact: true })
+          .click();
+        await page
+          .getByRole("option", { name: "Events by site", exact: true })
+          .click();
+        const saveRank = canvas.getByRole("button", {
+          name: "Save event ranking",
+          exact: true,
+        });
+        await expect(saveRank).toBeDisabled();
+        await canvas
+          .getByRole("textbox", { name: "Event key", exact: true })
+          .fill(eventKey);
+        await canvas
+          .getByRole("textbox", { name: "Card title (optional)", exact: true })
+          .fill(title);
+        const write = page.waitForResponse(
+          (r) =>
+            r.request().method() === "PATCH" &&
+            new URL(r.url()).pathname === detailPath &&
+            new URL(r.url()).searchParams.get("view") === "add-visit-card",
+        );
+        await saveRank.click();
+        const written = await write;
+        expect(written.status()).toBe(200);
+        expect(written.request().postDataJSON()).toMatchObject({
+          metric: "event.count_by_site",
+          eventKey,
+          source: scope,
+          expectedRevision: 2,
+        });
+        const table = canvas
+          .locator("[data-canvas-preset=table]")
+          .filter({
+            has: page.getByRole("heading", { name: title, exact: true }),
+          })
+          .getByRole("table");
+        const expected = isCustom
+          ? ["Event A", "4", "Event B", "1"]
+          : ["Event B", "4", "Event A", "1"];
+        await expect(table.locator("tbody tr td")).toHaveText(expected);
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await expect(table.locator("tbody tr td")).toHaveText(expected);
+        await expect(table).not.toContainText("Event C");
+        await expect(table).not.toContainText(c);
+        expect((await getDetail(3)).payload.dashboard).toMatchObject({
+          revision: 3,
+        });
       }
     } finally {
       await manager.close();
@@ -4422,7 +4484,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           return;
         }
         const add = canvas.getByRole("button", {
-          name: "Add a Visits card",
+          name: "Add a multi-site card",
           exact: true,
         });
         const title = canvas.getByRole("textbox", {

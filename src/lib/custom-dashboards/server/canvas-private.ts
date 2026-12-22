@@ -12,6 +12,7 @@ import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { SCOPED_EXPLORE_CAPABILITIES } from "@/lib/api-v1/contract/dto/explore";
 import {
   type DashboardCardV2,
+  privateCanvasEventSiteRanking,
   privateCanvasIndependentVisitMetric,
   privateCanvasObservedHistogram,
   type PrivateCanvasObservedQuery,
@@ -40,6 +41,7 @@ import {
   guardEventExploreExecution,
 } from "@/lib/edge/analytics/application/event-explore-policy";
 import {
+  createD1PrivateEventSiteRankingAdapter,
   createD1TeamQueryRuntime,
   executeD1PrivateVisitPair,
   planD1PrivateRawFixedViews,
@@ -330,7 +332,11 @@ export function readPrivateCanvasCardData(
   if (observed)
     return readSavedObservedHistogram(request, env, input, observed);
   const scoped =
-    (input.shareScopedBudget || batch) && scopedExploreFamily(input.card);
+    (input.shareScopedBudget ||
+      batch ||
+      (input.allowScopedExplore &&
+        privateCanvasEventSiteRanking(input.card))) &&
+    scopedExploreFamily(input.card);
   const state = scoped ? getScopedViewsRequest(request, env, input) : null;
   if (scoped && !state) throw new Error("inconsistent_scoped_read_context");
   const host =
@@ -1142,7 +1148,33 @@ function privateCanvasCardHost(
 
   const resolveScopedExplore = input.allowScopedExplore
     ? canvasScopedExploreResolver(async (source) => {
-        const scoped = await resolveScopedSubject(source);
+        const rank = Boolean(privateCanvasEventSiteRanking(input.card));
+        // Resolve all explicit sites against one authenticated membership snapshot;
+        // do not issue N per-site ACL or fact queries, or silently shrink a selection.
+        const scoped =
+          rank && source.type === "sites" && dashboardTenant
+            ? await (async () => {
+                const team = await readTeam(dashboardTenant);
+                if (!team) return null;
+                const requested = new Set<string>(source.siteIds);
+                const siteIds = team.subject.siteIds.filter((id) =>
+                  requested.has(id),
+                );
+                if (siteIds.length !== source.siteIds.length) return null;
+                const subject = createSemanticSubjectDomain({
+                  origin: "sites",
+                  teamId: dashboardTenant,
+                  siteIds,
+                });
+                return {
+                  subject,
+                  identity: semanticSubjectAuthorizationKey(subject, policy, [
+                    ...team.identity,
+                    "explicit-ranked-sites",
+                  ]),
+                };
+              })()
+            : await resolveScopedSubject(source);
         const teamId = scoped?.subject.teamId;
         if (!scoped || !teamId) return null;
         const { siteIds } = scoped.subject;
@@ -1150,6 +1182,14 @@ function privateCanvasCardHost(
           snapshot: scoped.subject,
           context: teamQueryContext(teamId, audience, siteIds),
           identity: scoped.identity,
+          ...(rank && eventRequest
+            ? {
+                rank: createD1PrivateEventSiteRankingAdapter({
+                  env,
+                  privateSharedEventRequest: eventRequest,
+                }),
+              }
+            : {}),
           executor: scopedViews
             ? createD1TeamQueryRuntime({
                 env,

@@ -22,6 +22,7 @@ import {
 } from "@/lib/custom-dashboards/contract/config";
 import {
   applyPrivateCanvasVisitProject,
+  buildPrivateCanvasEventRankingCard,
   buildPrivateCanvasVisitCard,
   CANVAS_CONFIG_LIMITS,
   DASHBOARD_CONFIG_VERSION_V2,
@@ -34,6 +35,7 @@ import {
   normalizePrivateCanvasConfig,
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
   privateCanvasConversionCard,
+  privateCanvasEventSiteRanking,
   privateCanvasObservedHistogram,
   type PrivateCanvasPreviewCard,
   privateCanvasSourcePreviewQuery,
@@ -117,6 +119,8 @@ import {
 } from "@/lib/db";
 import { D1_MAX_BOUND_PARAMETERS } from "@/lib/db/d1-budget";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
+import { createEdgeTeamAnalyticsRuntime } from "@/lib/edge/analytics/composition/edge-runtime";
+import { canRankScopedSites } from "@/lib/edge/analytics/contract/operations/explore";
 import { canAccessMemberSite } from "@/lib/edge/auth/member-site-access";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
 import {
@@ -1205,6 +1209,17 @@ async function savePrivateCanvasSource(
       ? fail(request, 413, "dashboard_too_large")
       : fail(request, 400, "invalid_dashboard");
 
+  const writeGrant = privateCanvasEventSiteRanking(card)
+    ? await privateEventRankWriteGrant(
+        request,
+        env,
+        session,
+        teamId,
+        saved,
+        candidate,
+      )
+    : undefined;
+  if (writeGrant instanceof Response) return writeGrant;
   if (
     !(await updatePrivateScopedCanvasConfig(
       env,
@@ -1214,6 +1229,7 @@ async function savePrivateCanvasSource(
       expectedRevision,
       configJson,
       "dashboards.private_scoped_source.update",
+      writeGrant,
     ))
   )
     return fail(request, 409, "dashboard_revision_conflict");
@@ -1341,6 +1357,43 @@ async function updatePrivateScopedCanvasConfig(
   return Number(updated.meta?.changes ?? 0) === 1;
 }
 
+async function privateEventRankWriteGrant(
+  request: Request,
+  env: Env,
+  session: EdgeSessionClaims,
+  teamId: string,
+  saved: PrivateScopedDashboardConfig | DashboardConfigV2,
+  source: DataSource,
+): Promise<PrivateCanvasWriteGrant | Response> {
+  // The authenticated dashboard loader checked old sources, and the new source was
+  // validated above. Bind every exact site and the fresh grant to the same durable CAS.
+  if (source.type === "site") return fail(request, 400, "invalid_dashboard");
+  const auth = await readTeamAccessSnapshot(env, teamId, session);
+  const siteIds = [
+    ...new Set(
+      [...configSources(saved).values(), source].flatMap((s) =>
+        s.type === "sites" ? s.siteIds : s.type === "site" ? [s.siteId] : [],
+      ),
+    ),
+  ];
+  const allowed = auth?.allowedSiteIds;
+  if (!auth || (allowed && siteIds.some((id) => !allowed.includes(id))))
+    return fail(request, 404, "dashboard_not_found");
+  const selectedSites =
+    source.type === "sites"
+      ? source.siteIds
+      : auth.allowedSiteIds?.length === 0
+        ? []
+        : await createEdgeTeamAnalyticsRuntime({
+            env,
+            teamId,
+            allowedSiteIds: auth.allowedSiteIds,
+          }).readAuthorizedSiteIds();
+  if (!canRankScopedSites(selectedSites.length))
+    return fail(request, 422, "invalid_dashboard");
+  return { grant: auth.grant, siteIds };
+}
+
 async function savePrivateCanvasVisitCard(
   request: Request,
   env: Env,
@@ -1353,7 +1406,7 @@ async function savePrivateCanvasVisitCard(
   if (body instanceof Response) return body;
   const parsed = privateCanvasAddVisitCardRequestSchema.safeParse(body);
   if (!parsed.success) return fail(request, 400, "invalid_dashboard");
-  const { expectedRevision, title, source, metric } = parsed.data;
+  const { expectedRevision, title, source } = parsed.data;
   if (row.revision !== expectedRevision)
     return fail(request, 409, "dashboard_revision_conflict", {
       currentRevision: row.revision,
@@ -1363,7 +1416,15 @@ async function savePrivateCanvasVisitCard(
   if (!(await validateSourceAccess(request, env, session, teamId, [source])))
     return fail(request, 400, "dashboard_source_out_of_scope");
   const cardId = crypto.randomUUID();
-  const card = buildPrivateCanvasVisitCard(cardId, title, source, metric);
+  const card =
+    parsed.data.metric === "event.count_by_site"
+      ? buildPrivateCanvasEventRankingCard(
+          cardId,
+          title,
+          source,
+          parsed.data.eventKey,
+        )
+      : buildPrivateCanvasVisitCard(cardId, title, source, parsed.data.metric);
   if (!card) return fail(request, 400, "invalid_dashboard");
   for (const query of card.queries) {
     const problem = canvasQueryConfigProblem(query);
@@ -1386,7 +1447,10 @@ async function savePrivateCanvasVisitCard(
   )
     return fail(request, 400, "invalid_dashboard");
   raw.cards.push(card);
-  raw.layout.items.push({ cardId, size: "cube" });
+  raw.layout.items.push({
+    cardId,
+    size: parsed.data.metric === "event.count_by_site" ? "bigCube" : "cube",
+  });
   const configJson = JSON.stringify(raw);
   const valid = normalizePrivateCanvasConfig(
     configJson,
@@ -1396,6 +1460,18 @@ async function savePrivateCanvasVisitCard(
     return valid.reason === "too_large"
       ? fail(request, 413, "dashboard_too_large")
       : fail(request, 400, "invalid_dashboard");
+  const writeGrant =
+    parsed.data.metric === "event.count_by_site"
+      ? await privateEventRankWriteGrant(
+          request,
+          env,
+          session,
+          teamId,
+          saved,
+          source,
+        )
+      : undefined;
+  if (writeGrant instanceof Response) return writeGrant;
   if (
     !(await updatePrivateScopedCanvasConfig(
       env,
@@ -1405,6 +1481,7 @@ async function savePrivateCanvasVisitCard(
       expectedRevision,
       configJson,
       "dashboards.private_visit_card.update",
+      writeGrant,
     ))
   )
     return fail(request, 409, "dashboard_revision_conflict");
@@ -2118,7 +2195,8 @@ async function readPrivateScopedDashboard(
   const shareScopedBudget = saved.config.cards.some(
     (card) =>
       cardIds.includes(card.id) &&
-      (Boolean(privateCanvasObservedHistogram(card)) ||
+      (Boolean(privateCanvasEventSiteRanking(card)) ||
+        Boolean(privateCanvasObservedHistogram(card)) ||
         (card.queries.length === 2 &&
           card.transforms.some((node) => node.kind === "align") &&
           compileScopedVisitAlignmentGraph(card).ok)),

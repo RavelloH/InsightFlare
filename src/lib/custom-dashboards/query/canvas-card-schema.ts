@@ -46,6 +46,7 @@ import {
   dashboardCardV2Schema,
   type DashboardQueryV2,
   isPrivateCanvasObservedQuery,
+  isPrivateEventRankQuery,
   type PrivateCanvasPreviewCard,
   privateCanvasPreviewCardSchema,
   type PrivateCanvasQuery,
@@ -57,7 +58,10 @@ import {
   visitExploreColumns,
 } from "@/lib/edge/analytics/contract/event-explore-presentation";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
-import { normalizeExploreEventTarget } from "@/lib/edge/analytics/contract/operations/explore";
+import {
+  EVENT_SITE_RANKING_COLUMN,
+  normalizeExploreEventTarget,
+} from "@/lib/edge/analytics/contract/operations/explore";
 
 import { canvasExploreColumns } from "./canvas-explore-dataset";
 import { fixedDatasetColumns } from "./canvas-fixed-dataset";
@@ -137,8 +141,15 @@ function queryColumns(query: PrivateCanvasQuery): {
           });
     return {
       kind: "table",
-      columns: canvasExploreColumns(definition, declared).all,
-      grain: definition.interval ?? definition.grain,
+      columns: canvasExploreColumns(
+        definition,
+        isPrivateEventRankQuery(query)
+          ? [EVENT_SITE_RANKING_COLUMN, ...declared]
+          : declared,
+      ).all,
+      grain: isPrivateEventRankQuery(query)
+        ? "site"
+        : (definition.interval ?? definition.grain),
     };
   }
   const dimension =

@@ -20,6 +20,7 @@ import {
   PRIVATE_CANVAS_OBSERVED_CAPABILITIES,
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
   privateCanvasAuthoredVisitMetrics,
+  privateCanvasEventKey,
   privateCanvasPreviewCardSchema,
   privateCanvasVisitProjectSchema,
   privateScopedDashboardConfigSchema,
@@ -230,7 +231,7 @@ export const privateCanvasSourceSaveResponseSchema = z.object({
 });
 
 /** Internal private V3 authoring only, not an arbitrary Canvas draft. */
-export const privateCanvasAddVisitCardRequestSchema = z.strictObject({
+const addScopedVisitCard = z.strictObject({
   metric: z.enum(privateCanvasAuthoredVisitMetrics).default("views"),
   expectedRevision: privateCanvasSourceSaveRequestSchema.shape.expectedRevision,
   title: z.string().trim().max(DASHBOARD_LIMITS.titleLength),
@@ -239,6 +240,13 @@ export const privateCanvasAddVisitCardRequestSchema = z.strictObject({
     dataSourceSchema.options[2],
   ]),
 });
+export const privateCanvasAddVisitCardRequestSchema = z.union([
+  addScopedVisitCard,
+  addScopedVisitCard.extend({
+    metric: z.literal("event.count_by_site"),
+    eventKey: privateCanvasEventKey,
+  }),
+]);
 export const privateCanvasAddVisitCardResponseSchema = z.object({
   cardId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
   revision: privateCanvasSourceSaveResponseSchema.shape.revision,

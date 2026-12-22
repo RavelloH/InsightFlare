@@ -6,6 +6,7 @@ import {
 } from "@/lib/analytics/dataset";
 import {
   type DashboardQueryV2,
+  privateCanvasEventSiteRanking,
   type PrivateCanvasPreviewCard,
   type PrivateCanvasQuery,
   privateCanvasSiteRanking,
@@ -196,7 +197,8 @@ export function presentPrivateSiteRanking(
   siteName: (id: string) => string | undefined,
   unknownLabel: string,
 ): readonly TypedDataset[] {
-  const rank = privateCanvasSiteRanking(card);
+  const rank =
+    privateCanvasSiteRanking(card) ?? privateCanvasEventSiteRanking(card);
   if (!rank) return datasets;
   return datasets.map((dataset) => {
     if (

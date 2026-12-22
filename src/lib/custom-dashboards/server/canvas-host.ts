@@ -3,6 +3,7 @@ import {
   executePrivateEventCountSubjectExplore,
   executePrivateVisitSubjectExplore,
   matchesPrivateVisitExploreSubject,
+  type PrivateEventRankingExecutor,
 } from "@/lib/api-v1/analytics/explore";
 import type { SiteExploreQueryDto } from "@/lib/api-v1/contract/dto/explore";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
@@ -75,6 +76,7 @@ type ScopedVisitPairResult = [
 ];
 
 export interface AuthorizedCanvasScopedExplore extends AuthorizedCanvasExploreSite {
+  readonly rank?: PrivateEventRankingExecutor;
   readonly snapshot: SemanticSubjectDomain;
   readonly executePair?: (
     run: (
@@ -91,6 +93,12 @@ export type CanvasExplorePage = {
 };
 
 export interface ResolvedCanvasScopedExplore {
+  readonly rank?: (
+    input: SiteExploreQueryDto,
+    filters: FilterDocument,
+    signal: AbortSignal,
+    factBrush?: ExploreFactBrush,
+  ) => Promise<ScopedVisitExploreResult>;
   readonly identity: readonly unknown[];
   readonly execute: (
     input: SiteExploreQueryDto,
@@ -144,6 +152,7 @@ export function canvasScopedExploreResolver(
       signal: AbortSignal,
       runtime = executor,
       deadlineMs?: number,
+      rank?: PrivateEventRankingExecutor,
     ) => {
       const options = {
         ...page,
@@ -158,11 +167,28 @@ export function canvasScopedExploreResolver(
       };
       return page.input.source === "visit"
         ? executePrivateVisitSubjectExplore(options)
-        : executePrivateEventCountSubjectExplore(options);
+        : executePrivateEventCountSubjectExplore({ ...options, rank });
     };
     const executePair = authority.executePair;
     return {
       identity,
+      ...(authority.rank
+        ? {
+            rank: (
+              input: SiteExploreQueryDto,
+              filters: FilterDocument,
+              signal: AbortSignal,
+              factBrush?: ExploreFactBrush,
+            ) =>
+              execute(
+                { input, filters, factBrush },
+                signal,
+                executor,
+                undefined,
+                authority.rank,
+              ),
+          }
+        : {}),
       execute: (input, filters, signal, factBrush) =>
         execute({ input, filters, factBrush }, signal),
       ...(executePair

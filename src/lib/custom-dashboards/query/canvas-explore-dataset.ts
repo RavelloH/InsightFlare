@@ -326,6 +326,7 @@ export function adaptExploreDatasets(
   result: ExploreResult,
   meta: QueryResultMeta,
   siteLocalDistinct = false,
+  eventSiteRanking = false,
 ): { current: DatasetTable; reference?: DatasetTable } {
   if (input.source !== result.source)
     throw new CanvasDatasetError("invalid-explore-result", "result.source");
@@ -390,6 +391,7 @@ export function adaptExploreDatasets(
       );
     const scalarTotals =
       !distribution &&
+      !eventSiteRanking &&
       !input.dimensions?.length &&
       converted.length === 1 &&
       !truncated
@@ -403,6 +405,7 @@ export function adaptExploreDatasets(
       !distribution &&
       !truncated &&
       !scalarTotals &&
+      !eventSiteRanking &&
       converted.length
         ? provenAdditiveTotals(columns, converted)
         : undefined;
@@ -429,7 +432,7 @@ export function adaptExploreDatasets(
           toMs: time.range.endExclusiveMs,
           timeZone: time.reportingTimeZone,
         },
-        grain: input.interval ?? input.grain,
+        grain: eventSiteRanking ? "site" : (input.interval ?? input.grain),
         truncated,
         cursor: reference ? null : result.pagination.nextCursor,
         provider: { query: meta, ...(statistics.length ? { statistics } : {}) },

@@ -105,6 +105,7 @@ import {
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
   type PrivateCanvasAuthoredVisitMetric,
   privateCanvasConversionCard,
+  privateCanvasEventKey,
   privateCanvasObservedHistogram,
   type PrivateCanvasPreviewCard,
   privateCanvasSourcePreviewQuery,
@@ -1732,7 +1733,8 @@ type PrivateVisitCardDraft = {
   readonly revision: number;
   readonly open: boolean;
   readonly title: string;
-  readonly metric: PrivateCanvasAuthoredVisitMetric;
+  readonly metric: PrivateCanvasAuthoredVisitMetric | "event.count_by_site";
+  readonly eventKey?: string;
   readonly choice: ScopedSourceChoice;
 };
 const defaultScopedSourceChoice: ScopedSourceChoice = {
@@ -2302,7 +2304,11 @@ function PrivateScopedCanvasBody({
       addPrivateCanvasVisitCard(dashboard.id, {
         expectedRevision: dashboard.revision,
         title: activeDraft.title.trim(),
-        ...(activeDraft.metric === "visitors" ? { metric: "visitors" } : {}),
+        ...(activeDraft.metric === "event.count_by_site"
+          ? { metric: activeDraft.metric, eventKey: activeDraft.eventKey ?? "" }
+          : activeDraft.metric === "visitors"
+            ? { metric: "visitors" as const }
+            : {}),
         source,
       }),
     onSuccess: async () => {
@@ -2469,12 +2475,39 @@ function PrivateScopedCanvasBody({
                   id: "visitors",
                   label: canvasCopy(locale, "siteLocalDistinctVisitors"),
                 },
+                {
+                  id: "event.count_by_site",
+                  label: canvasCopy(locale, "eventRankMetric"),
+                },
               ]}
               onChange={(metric) => {
-                if (isPrivateCanvasAuthoredVisitMetric(metric))
+                if (
+                  isPrivateCanvasAuthoredVisitMetric(metric) ||
+                  metric === "event.count_by_site"
+                )
                   onVisitDraftChange({ ...activeDraft, metric });
               }}
             />
+            {activeDraft.metric === "event.count_by_site" ? (
+              <Label className="grid gap-1.5">
+                {canvasCopy(locale, "eventRankKey")}
+                <Input
+                  aria-label={canvasCopy(locale, "eventRankKey")}
+                  placeholder="custom:signup"
+                  value={activeDraft.eventKey ?? ""}
+                  maxLength={255}
+                  onChange={(e) =>
+                    onVisitDraftChange({
+                      ...activeDraft,
+                      eventKey: e.target.value,
+                    })
+                  }
+                />
+                <span className="text-sm text-muted-foreground">
+                  {canvasCopy(locale, "eventRankHint")}
+                </span>
+              </Label>
+            ) : null}
             {activeDraft.metric === "visitors" ? (
               <p className="text-sm text-muted-foreground">
                 {canvasCopy(locale, "scopedVisitorsCardNote")}
@@ -2501,15 +2534,20 @@ function PrivateScopedCanvasBody({
               messages={messages}
               conversion
               previewDisabled={
+                (activeDraft.metric === "event.count_by_site" &&
+                  !privateCanvasEventKey.safeParse(activeDraft.eventKey)
+                    .success) ||
                 addVisit.isPending ||
                 saveSource.isPending ||
                 saveProject.isPending
               }
               actionLabel={canvasCopy(
                 locale,
-                activeDraft.metric === "visitors"
-                  ? "saveScopedVisitors"
-                  : "saveScopedVisits",
+                activeDraft.metric === "event.count_by_site"
+                  ? "eventRankSave"
+                  : activeDraft.metric === "visitors"
+                    ? "saveScopedVisitors"
+                    : "saveScopedVisits",
               )}
               controlledChoice={{
                 value: activeDraft.choice,

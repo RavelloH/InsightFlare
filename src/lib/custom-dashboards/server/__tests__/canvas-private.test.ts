@@ -11,6 +11,8 @@ import {
 } from "@/lib/custom-dashboards/contract/canvas-http";
 import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
 import {
+  buildPrivateCanvasEventRankingCard,
+  buildPrivateCanvasObservedCard,
   buildPrivateCanvasVisitCard,
   dashboardConfigV2Schema,
   type DashboardQueryV2,
@@ -234,6 +236,478 @@ function seedTargetedEventFacts(db: DatabaseSync) {
   event(2, "exclusive-system", -1, now, "server");
   event(1, "unselected", 56, now - 1, "server");
 }
+
+describe("private V3 typed Event rankings (schema-backed SQLite)", () => {
+  it("authors and reloads typed site ranks; single and batch use the same set-based facts as an independent SQL oracle", async () => {
+    const { db, env, trace } = fixture();
+    try {
+      seedTargetedEventFacts(db);
+      db.exec(
+        `UPDATE team_members SET site_ids_json='["a","b"]' WHERE user_id='limited'`,
+      );
+      const id = "00000000-0000-4000-8000-000000000034",
+        team = { type: "team", teamId: "t" } as const;
+      const ordinary = buildPrivateCanvasVisitCard("base", "", team)!;
+      const baseline = privateScopedDashboardConfigSchema.parse({
+        ...config("a"),
+        version: 3,
+        cards: [ordinary],
+        layout: { baseColumns: 6, items: [{ cardId: "base", size: "cube" }] },
+      });
+      db.prepare(
+        "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES (?,'limited','t','private','Site ranks',?,3,1)",
+      ).run(id, JSON.stringify(baseline));
+      const prefix = "/api/private/dashboards/" + id;
+      const run = (path: string, body?: unknown, who = "limited") =>
+        handleDashboards(
+          new Request(
+            "https://app.test" + path,
+            body === undefined
+              ? {}
+              : { method: "PATCH", body: JSON.stringify(body) },
+          ),
+          env,
+          { session: session(who), dashboardId: id },
+        );
+      const append = (
+        eventKey: string,
+        revision: number,
+        source: unknown = team,
+        who = "limited",
+      ) =>
+        run(
+          prefix + "?configVersion=3&view=add-visit-card",
+          {
+            metric: "event.count_by_site",
+            eventKey,
+            expectedRevision: revision,
+            title: eventKey,
+            source,
+          },
+          who,
+        );
+      const facts = () =>
+        trace.preparedSql.filter((sql) => /\bFROM\s+"?events\b/i.test(sql))
+          .length;
+      expect(
+        (await append("custom:@purchase", 1, team, "outside")).status,
+      ).toBe(404);
+      expect((await append("system:@unknown", 1)).status).toBe(400);
+      expect(
+        (
+          await append("custom:@purchase", 1, {
+            type: "sites",
+            siteIds: ["a", "c"],
+          })
+        ).status,
+      ).toBe(400);
+      const custom = await append("custom:@purchase", 1);
+      expect(custom.status).toBe(200);
+      const customId = ((await custom.json()) as { cardId: string }).cardId;
+      const system = await append("system:@purchase", 2);
+      expect(system.status).toBe(200);
+      const systemId = ((await system.json()) as { cardId: string }).cardId;
+      const empty = await append("custom:unknown", 3);
+      expect(empty.status).toBe(200);
+      const emptyId = ((await empty.json()) as { cardId: string }).cardId;
+      expect(facts()).toBe(0);
+      const read = (cardId: string, who?: string) => {
+        const { params } = canvasSavedCardRequest(
+          id,
+          cardId,
+          { timeRange },
+          "3",
+        );
+        return run(prefix + "?" + new URLSearchParams(params), undefined, who);
+      };
+      const sql = db.prepare(
+        `SELECT s.site_id AS site, COUNT(*) AS events FROM events AS e JOIN site_identities AS s ON e.site_pk=s.site_pk JOIN event_names AS n ON n.id=e.event_name_id WHERE s.site_id IN (SELECT value FROM json_each(?)) AND (n.id<0)=? AND n.name=? AND e.occurred_at>=? AND e.occurred_at<? GROUP BY s.site_id ORDER BY events DESC,s.site_id ASC`,
+      );
+      const oracle = (sites: string[], sys: boolean, name = "@purchase") =>
+        sql
+          .all(JSON.stringify(sites), Number(sys), name, now - 60000, now)
+          .map(({ site, events }) => ({
+            key: [{ kind: "value", value: site }],
+            values: {
+              site: { kind: "value", value: site },
+              events: { kind: "value", value: events },
+            },
+          }));
+      const verify = async (
+        cardId: string,
+        rows: ReturnType<typeof oracle>,
+      ) => {
+        const old = facts();
+        const res = await read(cardId);
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as {
+          data: { datasets: [{ metadata: unknown }] };
+        };
+        expect(body).toMatchObject({
+          data: {
+            status: "ok",
+            referenceDatasets: [],
+            datasets: [
+              {
+                id: "event-sites",
+                rows,
+                metadata: {
+                  grain: "site",
+                  factSource: "event",
+                  completeness: "complete",
+                  provenance: "raw",
+                  truncated: false,
+                },
+              },
+            ],
+          },
+        });
+        expect(body.data.datasets[0]).not.toHaveProperty("totals");
+        expect(body.data.datasets[0].metadata).not.toHaveProperty("totalBasis");
+        expect(facts() - old).toBe(2);
+      };
+      await verify(customId, oracle(["a", "b"], false));
+      await verify(systemId, oracle(["a", "b"], true));
+      await verify(emptyId, []);
+      const selected = canvasSavedCardBatchRequest(
+        id,
+        [systemId, customId],
+        { timeRange },
+        "3",
+      );
+      const before = facts();
+      expect(await (await run(selected)).json()).toMatchObject({
+        cards: [
+          {
+            cardId: systemId,
+            data: {
+              status: "ok",
+              datasets: [{ rows: oracle(["a", "b"], true) }],
+            },
+          },
+          {
+            cardId: customId,
+            data: {
+              status: "ok",
+              datasets: [{ rows: oracle(["a", "b"], false) }],
+            },
+          },
+        ],
+      });
+      expect(facts() - before).toBe(4);
+      // The same event ID is local to each site. A tie is ordered by site ID, never the label or insertion order.
+      db.exec("DELETE FROM events WHERE event_id='standalone-a'");
+      await verify(customId, oracle(["a", "b"], false));
+      db.exec(
+        `UPDATE team_members SET site_ids_json='["a"]' WHERE user_id='limited'`,
+      );
+      await verify(customId, oracle(["a"], false));
+      db.exec(
+        `UPDATE team_members SET site_ids_json='[]' WHERE user_id='limited'`,
+      );
+      const denied = facts();
+      const result = await (await read(customId)).json();
+      expect(result).toMatchObject({
+        data: { status: "unavailable", datasets: [] },
+      });
+      expect(facts()).toBe(denied);
+      expect((await read(systemId, "outside")).status).toBe(404);
+      expect(facts()).toBe(denied);
+      const extra = Array.from({ length: 49 }, (_, i) => "rank-extra-" + i);
+      const insertSite = db.prepare(
+        "INSERT INTO sites(id,team_id,name,domain) VALUES (?1,'t',?1,?2)",
+      );
+      for (const site of extra) insertSite.run(site, site + ".test");
+      db.prepare(
+        "UPDATE team_members SET site_ids_json=? WHERE user_id='limited'",
+      ).run(JSON.stringify(["a", "b", ...extra]));
+      expect(await (await read(customId)).json()).toMatchObject({
+        data: { status: "unavailable", datasets: [] },
+      });
+      expect((await append("custom:@purchase", 4)).status).toBe(422);
+      expect(facts()).toBe(denied);
+      db.exec(
+        `UPDATE team_members SET site_ids_json='["a","b"]' WHERE user_id='limited'`,
+      );
+      const explicit = await append("custom:@purchase", 4, {
+        type: "sites",
+        siteIds: ["b", "a"],
+      });
+      expect(explicit.status).toBe(200);
+      const explicitId = ((await explicit.json()) as { cardId: string }).cardId;
+      await verify(explicitId, oracle(["a", "b"], false));
+      const stored = privateScopedDashboardConfigSchema.parse(
+        JSON.parse(
+          String(
+            db.prepare("SELECT config_json FROM dashboards WHERE id=?").get(id)
+              ?.config_json,
+          ),
+        ),
+      );
+      const shared = new Request("https://app.test" + prefix);
+      const meter = (n: number) =>
+        readPrivateCanvasMeteredScopedCard(shared, env, {
+          session: session("limited"),
+          dashboardTeamId: "t",
+          cardId: explicitId,
+          config: stored,
+          nowMs: now,
+          timeRange: {
+            ...timeRange,
+            from: new Date(now - 60_000 - n).toISOString(),
+          },
+        });
+      const started = facts();
+      for (let n = 0; n < 12; n++) expect((await meter(n))?.status).toBe("ok");
+      expect(facts() - started).toBe(24);
+      expect(await meter(12)).toMatchObject({
+        queries: [{ status: "error", code: "query-cost-exceeded" }],
+      });
+      expect(facts() - started).toBe(24);
+      db.exec(
+        `UPDATE team_members SET site_ids_json='["a"]' WHERE user_id='limited'`,
+      );
+      expect((await read(explicitId)).status).toBe(404);
+      expect(facts() - started).toBe(24);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("ordinary V3 batch across independent DAG capabilities (SQLite)", () => {
+  it("separates typed Event site ranks, both report-only bands and the three jointly executed Visit scalars", async () => {
+    const { db, env, trace } = fixture();
+    try {
+      seedTargetedEventFacts(db);
+      db.exec(
+        `UPDATE team_members SET site_ids_json='["a","b"]' WHERE user_id='limited'; UPDATE visits SET session_id='same',visitor_id='same' WHERE site_id IN ('a','b');`,
+      );
+      db.prepare(
+        "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,duration_ms,device_type,status,last_activity_at,hostname) VALUES (2,'b','extra-visit','other','same','/b',?1,100,'desktop','complete',?1,'demo.test')",
+      ).run(now - 10);
+      const id = "00000000-0000-4000-8000-000000000035",
+        team = { type: "team", teamId: "t" } as const;
+      const scalar = (metric: "views" | "sessions" | "visitors") =>
+        privateCanvasPreviewCardSchema.parse({
+          id: metric,
+          title: metric,
+          queries: [
+            {
+              id: "src",
+              kind: "explore",
+              source: team,
+              context: { filterMode: "independent", comparison: "never" },
+              definition: {
+                source: "visit",
+                measures: [{ id: metric, metric, operation: "metric" }],
+              },
+            },
+          ],
+          transforms: [],
+          visualization: {
+            mode: "preset",
+            presetId: "metric",
+            presetVersion: 1,
+            bindings: { value: [{ datasetId: "src", fieldId: metric }] },
+          },
+        });
+      const rank = buildPrivateCanvasEventRankingCard(
+        "rank",
+        "Typed event",
+        team,
+        "custom:@purchase",
+      )!;
+      const sd = buildPrivateCanvasObservedCard(
+        "session-band",
+        "Session",
+        team,
+        "session.observed_views_histogram",
+        "table",
+        "src",
+      )!;
+      const vd = buildPrivateCanvasObservedCard(
+        "visitor-band",
+        "Visitor",
+        team,
+        "visitor.observed_sessions_histogram",
+        "table",
+        "src",
+      )!;
+      // No field re-interpretation: all are normal, separate cards within the same saved dashboard.
+      const cards = [
+        rank,
+        scalar("views"),
+        sd,
+        scalar("visitors"),
+        vd,
+        scalar("sessions"),
+      ];
+      const saved = privateScopedDashboardConfigSchema.parse({
+        ...config("a"),
+        version: 3,
+        cards,
+        layout: {
+          baseColumns: 6,
+          items: cards.map((c) => ({ cardId: c.id, size: "bigCube" })),
+        },
+      });
+      db.prepare(
+        "INSERT INTO dashboards(id,owner_user_id,team_id,visibility,name,config_json,config_version,revision) VALUES (?,'limited','t','private','Mixed',?,3,1)",
+      ).run(id, JSON.stringify(saved));
+      const path = canvasSavedCardBatchRequest(
+        id,
+        [
+          "rank",
+          "views",
+          "session-band",
+          "visitors",
+          "visitor-band",
+          "sessions",
+        ],
+        { timeRange },
+        "3",
+      );
+      const run = (user: string) =>
+        handleDashboards(new Request("https://app.test" + path), env, {
+          session: session(user),
+          dashboardId: id,
+        });
+      const factSql = () =>
+        trace.preparedSql.filter((sql) =>
+          /\b(?:visits|events|visit_hourly_rollups|event_hourly_rollups)\b/i.test(
+            sql,
+          ),
+        );
+      const cte =
+        "WITH v AS (SELECT site_pk,session_id,visitor_id FROM visits WHERE site_id IN ('a','b') AND started_at>=? AND started_at<?) ";
+      const counts = db
+        .prepare(
+          cte +
+            "SELECT count(*) AS views, count(DISTINCT json_array(site_pk,session_id)) AS sessions, count(DISTINCT json_array(site_pk,visitor_id)) AS visitors FROM v",
+        )
+        .get(now - 60_000, now)!;
+      expect(counts).toEqual({ views: 4, sessions: 3, visitors: 2 });
+      // The two native recipes use different bins: Session starts at one page,
+      // Visitor starts at zero distinct observed sessions. Compare named bins,
+      // not just an unlabeled numeric vector.
+      const bands = (
+        inner: string,
+        edges: readonly [string, number, number][],
+      ) => {
+        const rows = db.prepare(cte + inner).all(now - 60_000, now);
+        return Object.fromEntries(
+          edges.map(([key, min, max]) => [
+            key,
+            rows.filter(
+              (row) =>
+                typeof row.n === "number" && row.n >= min && row.n <= max,
+            ).length,
+          ]),
+        );
+      };
+      const sb = bands(
+        "SELECT count(*) AS n FROM v WHERE trim(session_id)<>'' GROUP BY site_pk,session_id",
+        [
+          ["one", 1, 1],
+          ["two", 2, 2],
+          ["threeToFive", 3, 5],
+          ["sixPlus", 6, Infinity],
+        ],
+      );
+      const vb = bands(
+        "SELECT count(DISTINCT CASE WHEN trim(session_id)<>'' THEN session_id END) AS n FROM v WHERE trim(visitor_id)<>'' GROUP BY site_pk,visitor_id",
+        [
+          ["zero", 0, 0],
+          ["one", 1, 1],
+          ["two", 2, 2],
+          ["threePlus", 3, Infinity],
+        ],
+      );
+      expect(sb).toEqual({ one: 2, two: 1, threeToFive: 0, sixPlus: 0 });
+      expect(vb).toEqual({ zero: 0, one: 1, two: 1, threePlus: 0 });
+      const expectedEvent = db
+        .prepare(
+          "SELECT s.site_id AS site,count(*) AS events FROM events e JOIN site_identities s USING(site_pk) JOIN event_names n ON n.id=e.event_name_id WHERE s.site_id IN ('a','b') AND n.id>0 AND n.name='@purchase' AND e.occurred_at>=? AND e.occurred_at<? GROUP BY s.site_id ORDER BY events DESC,s.site_id",
+        )
+        .all(now - 60_000, now);
+      const expectedScalar = (metric: string) => ({
+        status: "ok",
+        datasets: [
+          {
+            rows: [
+              {
+                values: { [metric]: { kind: "value", value: counts[metric] } },
+              },
+            ],
+          },
+        ],
+      });
+      const expectedBands = (
+        values: Record<string, number>,
+        field: string,
+        grain: string,
+      ) => ({
+        status: "ok",
+        datasets: [
+          {
+            rows: Object.entries(values).map(([band, n]) => ({
+              values: {
+                band: { kind: "value", value: band },
+                [field]: { kind: "value", value: n },
+              },
+            })),
+            metadata: { grain, provider: { basis: "report-only" } },
+          },
+        ],
+      });
+      const returned = await run("limited");
+      expect(returned.status).toBe(200);
+      expect(await returned.json()).toMatchObject({
+        cards: [
+          {
+            cardId: "rank",
+            data: {
+              status: "ok",
+              datasets: [
+                {
+                  rows: expectedEvent.map(({ site, events }) => ({
+                    values: {
+                      site: { kind: "value", value: site },
+                      events: { kind: "value", value: events },
+                    },
+                  })),
+                  metadata: { grain: "site", factSource: "event" },
+                },
+              ],
+            },
+          },
+          { cardId: "views", data: expectedScalar("views") },
+          {
+            cardId: "session-band",
+            data: expectedBands(sb, "observedSessions", "fixed-session-band"),
+          },
+          { cardId: "visitors", data: expectedScalar("visitors") },
+          {
+            cardId: "visitor-band",
+            data: expectedBands(vb, "observedVisitors", "fixed-visitor-band"),
+          },
+          { cardId: "sessions", data: expectedScalar("sessions") },
+        ],
+      });
+      // One set-based typed Event read (2), one fused Visit triple (2), one statement per observed recipe (2).
+      expect(factSql()).toHaveLength(6);
+      expect(
+        factSql().filter((s) => /AS sessions/.test(s) && /AS visitors/.test(s)),
+      ).toHaveLength(1);
+      trace.preparedSql.length = 0;
+      expect((await run("outside")).status).toBe(404);
+      expect(factSql()).toHaveLength(0);
+    } finally {
+      db.close();
+    }
+  });
+});
 
 describe("private targeted Event scalar (schema-backed SQLite)", () => {
   it("explicitly converts genuine V2 counts without altering targets, and reads only the authorized half-open event set", async () => {

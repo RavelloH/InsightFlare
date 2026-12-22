@@ -10,6 +10,8 @@ import {
   parseFormula,
 } from "@/lib/custom-dashboards/calc/formula";
 import { METRIC_THRESHOLDS } from "@/lib/dashboard/web-vitals-thresholds";
+import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity";
+import { EventTargetInputSchema } from "@/lib/edge/analytics/contract/operations/events";
 import {
   ExploreEventParamsSchema,
   ExploreVisitParamsSchema,
@@ -190,8 +192,19 @@ const privateScopedVisitExploreQuery = z.strictObject({
   }),
 });
 
+export const privateCanvasEventKey = z
+  .string()
+  .max(255)
+  .refine(
+    (key) => EventTargetInputSchema.safeParse(eventTargetFromKey(key)).success,
+    {
+      message:
+        "Use an explicit custom:<name> or registered system:<name> event key.",
+    },
+  );
 const privateScopedEventExploreQuery = z.strictObject({
   ...exploreQuery.shape,
+  scopedCapability: z.literal("event.count_by_site").optional(),
   source: privateScopedVisitExploreQuery.shape.source,
   definition: eventExploreDefinition.superRefine((value, ctx) => {
     validateExploreDefinition(value, ctx);
@@ -422,12 +435,16 @@ export const privateCanvasPreviewCardSchema = z
       }
       if (query.kind !== "explore" || query.source.type === "site") continue;
       if (query.definition.source === "event") {
-        if (!privateCanvasTargetedEventCount(card))
+        if (
+          !(isPrivateEventRankQuery(query)
+            ? privateCanvasEventSiteRanking(card)
+            : privateCanvasTargetedEventCount(card))
+        )
           ctx.addIssue({
             code: "custom",
             path: ["visualization"],
             message:
-              "Scoped Event requires an unfiltered direct scalar with comparison disabled.",
+              "Scoped Event requires a direct targeted count or an explicitly supported site ranking.",
           });
         continue;
       }
@@ -464,7 +481,8 @@ export function privateCanvasSourcePreviewQuery(
       ? privateScopedVisitExploreQuery.shape.definition.safeParse(
           query.definition,
         ).success
-      : privateCanvasTargetedEventCount(card))
+      : privateCanvasTargetedEventCount(card) ||
+        Boolean(privateCanvasEventSiteRanking(card)))
     ? query
     : null;
 }
@@ -889,6 +907,96 @@ export function privateCanvasPairedVisitViewsCard(
   )
     return null;
   return { queryId: query.id, fieldId: field.id };
+}
+
+export function isPrivateEventRankQuery(query: PrivateCanvasQuery): boolean {
+  return (
+    "scopedCapability" in query &&
+    query.scopedCapability === "event.count_by_site"
+  );
+}
+
+/** A rank is a closed authenticated capability; never infer it from a scalar or a public Event field. */
+export function privateCanvasEventSiteRanking(card: PrivateCanvasPreviewCard) {
+  const [q] = card.queries;
+  const v = card.visualization;
+  if (
+    !q ||
+    q.kind !== "explore" ||
+    q.source.type === "site" ||
+    !isPrivateEventRankQuery(q) ||
+    card.queries.length !== 1 ||
+    card.transforms.length ||
+    q.definition.source !== "event" ||
+    !isTargetedEventCount(q.definition) ||
+    q.definition.eventTargets?.length !== 1 ||
+    !privateCanvasEventKey.safeParse(q.definition.eventTargets[0]).success ||
+    q.definition.measures[0]?.id !== "events" ||
+    q.context.comparison !== "never" ||
+    q.context.filterMode !== "independent" ||
+    q.context.filterDsl ||
+    q.context.operandFilterDsl ||
+    q.context.range ||
+    !["auto", "event"].includes(q.context.scopePreference) ||
+    v.mode !== "preset" ||
+    v.presetId !== "table" ||
+    v.overrides.length ||
+    v.options.displayLimit ||
+    Object.keys(v.bindings).length !== 2
+  )
+    return null;
+  const dims = v.bindings.dimensions,
+    measures = v.bindings.measures;
+  return dims?.length === 1 &&
+    dims[0]?.datasetId === q.id &&
+    dims[0].fieldId === "site" &&
+    measures?.length === 1 &&
+    measures[0]?.datasetId === q.id &&
+    measures[0].fieldId === "events"
+    ? { queryId: q.id, siteFieldId: "site" }
+    : null;
+}
+
+export function buildPrivateCanvasEventRankingCard(
+  cardId: string,
+  title: string,
+  source: Exclude<DataSource, { type: "site" }>,
+  eventKey: string,
+): PrivateCanvasPreviewCard | null {
+  const id = "event-sites";
+  const parsed = privateCanvasPreviewCardSchema.safeParse({
+    id: cardId,
+    title,
+    queries: [
+      {
+        id,
+        kind: "explore",
+        scopedCapability: "event.count_by_site",
+        source:
+          source.type === "sites"
+            ? { ...source, siteIds: [...source.siteIds].sort() }
+            : source,
+        context: { filterMode: "independent", comparison: "never" },
+        definition: {
+          source: "event",
+          grain: "event",
+          eventTargets: [eventKey],
+          measures: [{ id: "events", operation: "count", entity: "event" }],
+        },
+      },
+    ],
+    transforms: [],
+    visualization: {
+      mode: "preset",
+      presetId: "table",
+      presetVersion: 1,
+      bindings: {
+        dimensions: [{ datasetId: id, fieldId: "site" }],
+        measures: [{ datasetId: id, fieldId: "events" }],
+      },
+    },
+  });
+  return parsed.success ? parsed.data : null;
 }
 
 function privateCanvasTargetedEventCount(card: PrivateCanvasPreviewCard) {

@@ -39,6 +39,7 @@ import {
   dashboardCardV2Schema,
   type DashboardConfigV2,
   type DashboardQueryV2,
+  isPrivateEventRankQuery,
   PRIVATE_HOURLY_VISIT_MAX_POINTS,
   PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
   privateCanvasHourlyVisit,
@@ -2162,20 +2163,24 @@ async function exploreCanvasQuery(
   );
   if (plan.status === "error") return plan;
   const { input, compare, filters, factBrush } = plan;
+  const rank = isPrivateEventRankQuery(query);
+  const dispatch = rank ? scoped?.rank : scoped?.execute;
+  if (rank && !dispatch)
+    return pairUnavailable("private_event_site_ranking_unavailable");
   const readPage = (
     pageInput: SiteExploreQueryDto,
   ): Promise<AnalyticsResult<ExploreResult>> => {
-    if (scoped)
+    if (scoped && dispatch)
       return runResolved(
         scoped.identity,
         [
-          "private-scoped-explore",
+          rank ? "private-scoped-event-rank" : "private-scoped-explore",
           pageInput,
           filters,
           options.nowMs,
           ...(factBrush ? [factBrush] : []),
         ],
-        (signal) => scoped.execute(pageInput, filters, signal, factBrush),
+        (signal) => dispatch(pageInput, filters, signal, factBrush),
       );
     if (siteId === undefined || !siteExecute)
       throw new Error("capability-denied");
@@ -2204,6 +2209,18 @@ async function exploreCanvasQuery(
         ? { path: result.error.issues[0].path }
         : {}),
     };
+  if (
+    rank &&
+    (result.data.pagination.hasMore ||
+      result.data.pagination.nextCursor ||
+      result.data.comparison ||
+      result.meta.source !== "raw" ||
+      result.data.columns.length !== 2 ||
+      result.data.columns[0]?.id !== "site" ||
+      result.data.columns[1]?.id !== "events" ||
+      result.data.rows.length > 50)
+  )
+    return pairUnavailable("private_event_site_ranking_incomplete");
   const rows = [...result.data.rows];
   let nextCursor = result.data.pagination.nextCursor;
   let hasMore = result.data.pagination.hasMore;
@@ -2298,6 +2315,7 @@ async function exploreCanvasQuery(
       source: provenance.size > 1 ? "mixed" : result.meta.source,
     },
     scoped != null,
+    rank,
   );
   return {
     status:

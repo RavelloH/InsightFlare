@@ -55,6 +55,15 @@ export {
   OBSERVED_VISITOR_SESSION_BANDS,
 } from "@/lib/analytics/calculation";
 
+// Closed site-rank projection shared by the provider and private schema inference.
+// This is not a public EventFieldRef.
+export const EVENT_SITE_RANKING_COLUMN = {
+  id: "site",
+  role: "dimension",
+  valueType: "string",
+  nullable: false,
+  unit: null,
+} as const satisfies EventExploreColumn;
 export const SCOPED_SITE_RANKING_MAX_SITES = 50;
 export const SCOPED_VISIT_HOURLY_MAX_BUCKETS = 100;
 

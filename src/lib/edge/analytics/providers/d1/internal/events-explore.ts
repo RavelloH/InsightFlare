@@ -25,7 +25,6 @@ import {
   eventTargetKey,
 } from "@/lib/edge/analytics/contract/event-identity";
 import {
-  type EventExploreColumn,
   type EventExploreDimensionValue,
   EventExploreParamsSchema,
   type EventExploreQuery,
@@ -33,7 +32,10 @@ import {
   type EventExploreRow,
   type EventFieldRef,
 } from "@/lib/edge/analytics/contract/operations/events";
-import { canRankScopedSites } from "@/lib/edge/analytics/contract/operations/explore";
+import {
+  canRankScopedSites,
+  EVENT_SITE_RANKING_COLUMN,
+} from "@/lib/edge/analytics/contract/operations/explore";
 import { exploreStatisticFields } from "@/lib/edge/analytics/contract/operations/explore-statistics";
 import {
   matchesScopedApiExploreSubject,
@@ -76,13 +78,6 @@ import {
 // The raw Event source resolves site_id from the Event's own site_pk.
 // Only closed provider call sites can request this projection; it is not a
 // generic EventFieldRef or a dimension on the published Explore contract.
-const EVENT_SITE_RANKING_COLUMN = {
-  id: "site",
-  role: "dimension",
-  valueType: "string",
-  nullable: false,
-  unit: null,
-} as const satisfies EventExploreColumn;
 type InternalEventProjection = "site-ranking";
 
 const MAX_FACTS = 20_000;
@@ -636,13 +631,16 @@ export async function queryAuthorizedEventExploreFromD1(
   validateEventExploreInput(checked);
   if (
     scopedRequest &&
-    (privateProjection ||
+    ((privateProjection === "site-ranking" &&
+      (!canRankScopedSites(siteIds.length) ||
+        checked.eventTargets?.length !== 1 ||
+        checked.measures[0]?.id !== "events")) ||
       checked.time.capturedAtMs !== scopedRequest.capturedAtMs ||
       !checked.eventTargets?.length ||
       checked.measures.length !== 1 ||
       checked.dimensions?.length ||
       checked.interval ||
-      checked.sort ||
+      (checked.sort && privateProjection !== "site-ranking") ||
       checked.statisticRollup ||
       checked.comparison ||
       checked.page?.cursor ||
@@ -1286,7 +1284,29 @@ async function presentEventExplore(
     typeof reader === "function" ? reader : reader.prepare(input, ref);
   const current = await read(input);
   guard();
-  const rows = orderExploreRows(current.rows, columns, input.sort);
+  let rows = orderExploreRows(current.rows, columns, input.sort);
+  if (privateProjection === "site-ranking") {
+    // The whole merged group set, before presentation or paging. Keep public and
+    // private ties identical even when lexical ID order differs from JSON row keys.
+    const ranked = presentScopedSiteRank(
+      rows,
+      siteIds,
+      EVENT_SITE_RANKING_COLUMN.id,
+      input.measures[0]!.id,
+    );
+    if (!ranked)
+      throw new AnalyticsProviderDomainError({
+        kind: "data-unavailable",
+        retryable: false,
+      });
+    const bySite = new Map(
+      rows.map((row) => {
+        const key = row.dimensions.site;
+        return [key?.kind === "value" ? key.value : null, row] as const;
+      }),
+    );
+    rows = ranked.map(({ siteId }) => bySite.get(siteId)!);
+  }
   const start = cursor ? rows.findIndex((r) => r.key === cursor.key) + 1 : 0;
   if (cursor && !start) throw new InvalidCursorError("event-explore");
   const page = rows.slice(start, start + limit);

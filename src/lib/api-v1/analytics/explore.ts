@@ -34,6 +34,7 @@ import {
   analyticsPageSnapshot,
   wrapAnalyticsPage,
 } from "@/lib/edge/analytics/application/page-snapshot";
+import type { createPrivateEventSiteRankingExecutor } from "@/lib/edge/analytics/application/query-validation";
 import {
   createEdgeSiteAnalyticsRuntime,
   createEdgeTeamAnalyticsRuntime,
@@ -188,16 +189,22 @@ export function executePrivateVisitSubjectExplore(
   });
 }
 
+export type PrivateEventRankingExecutor = ReturnType<
+  typeof createPrivateEventSiteRankingExecutor
+>;
+
 /** Only the private owner Canvas may execute this exact targeted scalar on
  * an already verified subject. Site REST/MCP continue to use the site adapter. */
 export function executePrivateEventCountSubjectExplore(
   options: AuthorizedExploreRequest & {
     readonly snapshot: SemanticSubjectDomain;
+    readonly rank?: PrivateEventRankingExecutor;
   },
 ): Promise<AnalyticsResult<ExploreResult>> {
   return executeExplore(options, {
     snapshot: options.snapshot,
     source: "event",
+    rank: options.rank,
   });
 }
 
@@ -206,6 +213,7 @@ async function executeExplore(
   privateSubject?: {
     readonly snapshot: SemanticSubjectDomain;
     readonly source: "visit" | "event";
+    readonly rank?: PrivateEventRankingExecutor;
   },
 ): Promise<AnalyticsResult<ExploreResult>> {
   const subjectSnapshot = privateSubject?.snapshot;
@@ -256,6 +264,13 @@ async function executeExplore(
   if (privateSubject?.source === "event" && input.source === "event") {
     if (!isTargetedEventCount(input) || input.comparison || input.page?.cursor)
       return invalid("source", "unsupported_private_event_count");
+    if (
+      privateSubject.rank &&
+      (!canRankScopedSites(privateSubject.snapshot.siteIds.length) ||
+        input.eventTargets?.length !== 1 ||
+        input.measures[0]?.id !== "events")
+    )
+      return invalid("source", "unsupported_private_event_site_ranking");
     const declaredScope = savedFilterScopePreferenceFromDocument(filters);
     if (
       factBrush ||
@@ -366,12 +381,26 @@ async function executeExplore(
         : {}),
     };
     guardEventExploreExecution({ signal, deadlineMs, now });
-    const result = await executor.execute("explore", query, {
+    const execution = {
       signal,
       deadlineMs,
       now,
       capturedAtMs: snapshot.capturedAtMs,
-    });
+    };
+    const result =
+      privateSubject?.rank && query.source === "event"
+        ? await privateSubject.rank(
+            {
+              snapshot: privateSubject.snapshot,
+              context,
+              time,
+              authorizationFingerprint,
+              eventTargets: query.eventTargets,
+              page: { limit: 50 },
+            },
+            execution,
+          )
+        : await executor.execute("explore", query, execution);
     guardEventExploreExecution({ signal, deadlineMs, now });
     return result.ok
       ? { ...result, data: await wrapAnalyticsPage(result.data, snapshot) }
