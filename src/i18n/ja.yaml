@@ -3767,6 +3767,7 @@ customDashboards:
     activeHours: アクティブな時間帯
     currentPeriod: 現在の期間
     newInPeriod: 新規
+    rangeReversed: "すべての行で下限が上限を上回っています"
   definitions:
     traffic.visitors: 訪問者
     traffic.views: 閲覧数
@@ -4373,6 +4374,7 @@ customDashboards:
         markNotSupported: "このマークには対応していません"
         invalidLayout: "レイアウトが無効です"
         mixedDatasets: "別々のデータの項目です。先に整列して結合してください"
+        ungroupedDimension: "クエリの分類軸がグラフで表示する軸より多くなっています"
       transform:
         invalidTransform: "変換の設定が無効です"
         unknownDataset: "参照しているクエリがありません"
@@ -4475,6 +4477,12 @@ customDashboards:
       thresholdWarn: "注意"
       thresholdBad: "危険"
     render:
+      comparison: "比較値"
+      outOfRange: "範囲外 {count}"
+      dailyOnly: "カレンダーには日単位のデータが必要です"
+      perArea: "単位面積あたり"
+      unmatched: "地図に対応しない項目 {count} 件"
+      pivotTooLarge: "行と列の組み合わせが 32000 セルを超えています。期間を短くするか分類軸を減らしてください"
       partial: "一部のデータ"
       approximate: "近似値"
       precision: "精度は未報告"

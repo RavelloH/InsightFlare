@@ -66,6 +66,8 @@ export interface CanvasXyScene {
   readonly yName?: string;
   readonly shown: readonly [number, number];
   readonly legend: readonly ChartLegendItem[];
+  /** Legend groups left out, shown as "+N". */
+  readonly more?: number;
 }
 
 export interface CanvasXyChartProps {
@@ -85,6 +87,7 @@ export function CanvasXyChart({ scene, bubble, showAxes }: CanvasXyChartProps) {
       xName={scene.xName}
       yName={scene.yName}
       legend={scene.legend}
+      more={scene.more}
       shown={scene.shown}
       flush={!showAxes}
     >

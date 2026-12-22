@@ -10,6 +10,7 @@ import {
   realtimeOnlineTrendSchema,
   type TypedDataset,
 } from "@/lib/analytics/dataset";
+import { pinExploreStatisticEdges } from "@/lib/analytics/explore-statistic-values";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { AnalyticsTimeRangeInputDtoSchema } from "@/lib/api-v1/contract/dto/analytics";
 import {
@@ -1628,7 +1629,7 @@ async function exploreCanvasQuery(
   global: TimeWindow,
   options: CanvasCardReadOptions,
   run: CanvasExecute,
-  hasContinuationBudget: () => boolean,
+  hasContinuationBudget: (reserve?: number) => boolean,
   // A rank or other window needs a reference period read as completely as the
   // current one, which a native comparison does not declare.
   windowed = false,
@@ -1666,13 +1667,19 @@ async function exploreCanvasQuery(
     // Both sides page under the card's own query budget, so comparing never
     // cuts the current period short. Alternate filters remain separate provider
     // inputs and ACL checks.
+    // Each page of the current period leaves one for the reference.
+    let pages = 1;
     const current = await exploreCanvasQuery(
       config,
       queryWithoutReference,
       currentWindow,
       noHeader,
       run,
-      hasContinuationBudget,
+      () => {
+        const more = hasContinuationBudget(pages + 1);
+        if (more) pages += 1;
+        return more;
+      },
     );
     if (current.status === "error") return current;
     if (!refWindow)
@@ -1681,14 +1688,50 @@ async function exploreCanvasQuery(
         status: "partial",
         referenceReason: "invalid_reference_range",
       };
-    const ref = await exploreCanvasQuery(
-      referenceConfig(config, header),
-      queryWithoutReference,
-      refWindow,
-      { ...noHeader, factBrush: undefined },
-      run,
-      hasContinuationBudget,
-    );
+    let ref: CanvasQueryRead;
+    try {
+      ref = await exploreCanvasQuery(
+        referenceConfig(config, header),
+        {
+          ...queryWithoutReference,
+          definition: {
+            ...query.definition,
+            // The reference is binned on the current period's edges.
+            ...("statistics" in query.definition && query.definition.statistics
+              ? {
+                  statistics: pinExploreStatisticEdges(
+                    query.definition.statistics as Parameters<
+                      typeof pinExploreStatisticEdges
+                    >[0],
+                    (
+                      current.current.metadata.provider as
+                        | {
+                            statistics?: Parameters<
+                              typeof pinExploreStatisticEdges
+                            >[1];
+                          }
+                        | undefined
+                    )?.statistics ?? [],
+                  ),
+                }
+              : {}),
+          } as typeof query.definition,
+        },
+        refWindow,
+        { ...noHeader, factBrush: undefined },
+        run,
+        hasContinuationBudget,
+      );
+    } catch (error) {
+      // Running out of reads for the reference keeps the current period.
+      if (!(error instanceof Error && error.message === "query_too_expensive"))
+        throw error;
+      return {
+        ...current,
+        status: "partial",
+        referenceReason: "query_budget_exceeded",
+      };
+    }
     return ref.status === "error"
       ? { ...current, status: "partial", referenceReason: ref.code }
       : {
@@ -1756,6 +1799,18 @@ async function exploreCanvasQuery(
     (signal) => execute(siteId, input, effective.filters, signal, factBrush),
   );
   options.signal?.throwIfAborted();
+  // A native comparison holds one page of each period; more groups than that
+  // are read period by period instead.
+  if (!result.ok && compare && result.error.kind === "query-cost-exceeded")
+    return exploreCanvasQuery(
+      config,
+      query,
+      global,
+      options,
+      run,
+      hasContinuationBudget,
+      true,
+    );
   if (!result.ok)
     return {
       queryId: query.id,
@@ -2123,8 +2178,8 @@ export async function readCanvasCardData(
             global,
             options,
             run,
-            () =>
-              cache.size + (card.queries.length - queryIndex - 1) <
+            (reserve = 0) =>
+              cache.size + (card.queries.length - queryIndex - 1) + reserve <
               DASHBOARD_CARD_QUERY_LIMIT,
             card.transforms.some(({ kind }) => kind === "window"),
           ),

@@ -386,9 +386,14 @@ describe("Canvas plot rendered coordinates", () => {
       [2, 8, [2, 8]],
       [9, 4, [4, 9]],
     ]);
-    expect(
-      sceneOf("range-bar", { category: "page", lower: "lo", upper: "hi" }),
-    ).toBeNull();
+    // A row whose lower end is above its upper end has no range: left out.
+    const bands = sceneOf("range-bar", {
+      category: "page",
+      lower: "lo",
+      upper: "hi",
+    });
+    expect(bands?.rows.map(({ range }) => range)).toEqual([[2, 8]]);
+    expect(bands?.shown).toEqual([1, 2]);
   });
 
   it("preserves all typed horizontal chart groups instead of picking the first measure", () => {

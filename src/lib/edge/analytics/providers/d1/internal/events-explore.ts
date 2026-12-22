@@ -1,3 +1,4 @@
+import { pinExploreStatisticEdges } from "@/lib/analytics/explore-statistic-values";
 import { createDatabaseRuntime } from "@/lib/db";
 import { exceedsQueryCost } from "@/lib/edge/analytics/application/cost";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
@@ -742,7 +743,15 @@ export async function queryEventExploreFromD1(
   let resultSource = current.source;
   if (reference && ref) {
     guard();
-    const referenceResult = await readResultRows(env, siteId, ref, guard);
+    const referenceResult = await readResultRows(
+      env,
+      siteId,
+      {
+        ...ref,
+        statistics: pinExploreStatisticEdges(ref.statistics, current.rows),
+      },
+      guard,
+    );
     guard();
     const refRows = orderEventExploreRows(referenceResult.rows, input);
     if (refRows.length > limit) tooExpensive();

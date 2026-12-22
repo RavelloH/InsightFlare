@@ -3876,6 +3876,7 @@ customDashboards:
     activeHours: Active hours
     currentPeriod: This period
     newInPeriod: New
+    rangeReversed: "The lower value is above the upper value in every row"
   definitions:
     traffic.visitors: Visitors
     traffic.views: Views
@@ -4482,6 +4483,7 @@ customDashboards:
         markNotSupported: "This mark isn't supported"
         invalidLayout: "The layout isn't valid"
         mixedDatasets: "Fields come from different data; align them first"
+        ungroupedDimension: "The query groups by more dimensions than the chart shows"
       transform:
         invalidTransform: "The transform settings aren't valid"
         unknownDataset: "The referenced query doesn't exist"
@@ -4584,6 +4586,12 @@ customDashboards:
       thresholdWarn: "Warning"
       thresholdBad: "Critical"
     render:
+      comparison: "Comparison"
+      outOfRange: "{count} outside range"
+      dailyOnly: "The calendar needs daily data"
+      perArea: "Per unit area"
+      unmatched: "{count} not on the map"
+      pivotTooLarge: "More than 32,000 cells. Narrow the date range or use fewer dimensions"
       partial: "Partial data"
       approximate: "Approximate"
       precision: "Precision not reported"

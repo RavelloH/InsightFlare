@@ -32,6 +32,7 @@ import {
 import type { CanvasPresetOptions } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { percentFormatWithOneDecimal } from "@/lib/dashboard/format";
 import type { DashboardInterval } from "@/lib/dashboard/query-state";
+import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import { cn } from "@/lib/utils";
 
 import {
@@ -45,6 +46,7 @@ import { canvasComparisonColor, resolveCanvasColor } from "./canvas-palette";
 import {
   referenceByRow,
   type ReferenceCell,
+  referenceTipRows,
   referenceTwin,
 } from "./canvas-plot-fields";
 import { PlotEmpty } from "./canvas-plot-recharts-kit";
@@ -59,7 +61,6 @@ import {
   canvasScalar,
   canvasShareWhole,
   canvasShownValue,
-  formatCanvasCell,
   formatCanvasFieldCell,
   hasCanvasCompletePartition,
   sameCanvasDataset,
@@ -83,7 +84,12 @@ function legend(
 ) {
   return (
     canvasValueText(field, row, props.locale, props.model.visual) ??
-    formatCanvasCell(canvasFieldValue(field, row), props.locale, field.column)
+    formatCanvasFieldCell(
+      canvasFieldValue(field, row),
+      props.locale,
+      field,
+      props.model.visual,
+    )
   );
 }
 
@@ -591,7 +597,12 @@ function metricHistory(
   return rows.sort((a, b) => a.timestampMs - b.timestampMs);
 }
 
-function radialData(props: CanvasPlotProps, reference = false) {
+function radialData(
+  props: CanvasPlotProps,
+  reference = false,
+  /** The categories the current ring names; the reference rest is all others. */
+  listed?: ReadonlySet<string>,
+) {
   const roles = reference ? props.model.referenceRoles : props.model.roles;
   const cat = roles.category?.[0];
   const weight = roles.weight?.[0];
@@ -616,8 +627,12 @@ function radialData(props: CanvasPlotProps, reference = false) {
   const total = share?.whole ?? 0;
   if (!share || !(Number.isFinite(total) && total > 0)) return [];
   const copy = props.messages.customDashboards;
+  const named = listed ? rows.filter(({ key }) => listed.has(key)) : rows;
+  const rest = listed
+    ? total - named.reduce((n, v) => n + v.value, 0)
+    : share.rest;
   return [
-    ...rows.map(({ key, value, label, content, typed }, i) => ({
+    ...named.map(({ key, value, label, content, typed }, i) => ({
       key,
       value,
       label,
@@ -626,17 +641,17 @@ function radialData(props: CanvasPlotProps, reference = false) {
       color: resolveCanvasColor(undefined, {
         scope: cat.column.dimensionIdentity ?? cat.column.id,
         key: [typed],
-        order: { index: i, count: rows.length },
+        order: { index: i, count: named.length },
       }),
     })),
     // The part of the whole no returned row covers.
-    ...(share.rest > 0
+    ...(rest > total * 1e-9
       ? [
           {
             key: "other:rest",
-            value: share.rest,
+            value: rest,
             label: share.unlisted ? copy.fullCategoryOther : copy.other,
-            share: share.rest / total,
+            share: rest / total,
             color: OTHER_COLOR,
           },
         ]
@@ -693,6 +708,226 @@ function ShareRing({
   );
 }
 
+/** Spokes and outlines a radar can tell apart. */
+const RADAR_AXES = 24;
+const RADAR_SERIES = 8;
+
+/** Whether a radar spoke without a row is a zero: a count or sum read whole. */
+function absentIsZero(field: CanvasBoundField, reference = false) {
+  const { column, dataset } = field;
+  const { completeness, truncated, cursor, provenance } = dataset.metadata;
+  return (
+    !truncated &&
+    !cursor &&
+    completeness !== "partial" &&
+    (reference || completeness === "complete") &&
+    provenance !== "derived" &&
+    column.semanticType !== "rank" &&
+    (column.additivity === "additive" || column.unit === "count")
+  );
+}
+
+/** The entries with the largest weight, in their own order. */
+function largest<T>(
+  entries: readonly T[],
+  cap: number,
+  weight: (entry: T) => number,
+): readonly T[] {
+  if (entries.length <= cap) return entries;
+  const kept = new Set(
+    [...entries].sort((a, b) => weight(b) - weight(a)).slice(0, cap),
+  );
+  return entries.filter((entry) => kept.has(entry));
+}
+
+function RadarPlot(props: CanvasPlotProps) {
+  const { model, locale } = props;
+  const dimension = model.roles.dimension?.[0],
+    value = model.roles.value?.[0],
+    series = model.roles.series?.[0];
+  const dataset = sameCanvasDataset([dimension, value, series]);
+  if (!dataset || !dimension || !value) return <NoPlot props={props} />;
+  const text = (cell: DatasetValue) =>
+    formatCanvasFieldCell(cell, locale, value, model.visual);
+  const point = (field: CanvasBoundField, row: DatasetRow) => {
+    const cell = canvasFieldValue(field, row);
+    const read = canvasNumber(cell, field.column);
+    return read ? { value: read.value, text: text(cell) } : null;
+  };
+  type Point = NonNullable<ReturnType<typeof point>>;
+  const axisById = new Map<
+    string,
+    { id: string; label: string; time: number }
+  >();
+  const bySeries = new Map<
+    string,
+    {
+      id: string;
+      serie: DatasetValue | null;
+      label: string;
+      points: Map<string, Point | null>;
+    }
+  >();
+  for (const row of dataset.rows) {
+    const category = canvasFieldValue(dimension, row);
+    const id = createDatasetKey([category]);
+    const serie = series ? canvasFieldValue(series, row) : null;
+    const sid = serie ? createDatasetKey([serie]) : "value";
+    let line = bySeries.get(sid);
+    if (!line) {
+      line = {
+        id: sid,
+        serie,
+        label: series ? legend(props, series, row) : "",
+        points: new Map(),
+      };
+      bySeries.set(sid, line);
+    }
+    if (line.points.has(id)) return <NoPlot props={props} />;
+    line.points.set(id, point(value, row));
+    if (!axisById.has(id))
+      axisById.set(id, {
+        id,
+        label: legend(props, dimension, row),
+        time: category.kind === "value" ? Number(category.value) : 0,
+      });
+  }
+  const shown = largest([...bySeries.values()], RADAR_SERIES, (line) =>
+    [...line.points.values()].reduce(
+      (sum, entry) => sum + Math.abs(entry?.value ?? 0),
+      0,
+    ),
+  );
+  const timed = dimension.column.type === "instant";
+  const spokes = [...axisById.values()];
+  if (timed) spokes.sort((a, b) => a.time - b.time);
+  const cap = props.focus ? RADAR_AXES * 2 : RADAR_AXES;
+  // Time keeps the latest spokes; other categories the largest.
+  const axes = timed
+    ? spokes.slice(-cap)
+    : largest(spokes, cap, ({ id }) =>
+        shown.reduce(
+          (sum, line) => sum + Math.abs(line.points.get(id)?.value ?? 0),
+          0,
+        ),
+      );
+  if (axes.length < 3 || !shown.length) return <NoPlot props={props} />;
+  // The header's previous period: each line's last-period outline, matched
+  // by category and series, drawn under it as a gold dashed polygon.
+  const refDimension = referenceTwin(props, dimension),
+    refValue = referenceTwin(props, value),
+    refSeries = series ? referenceTwin(props, series) : undefined;
+  const refDataset = sameCanvasDataset([refDimension, refValue, refSeries]);
+  const before = new Map<string, Map<string, Point>>();
+  if (refDataset && refDimension && refValue && (!series || refSeries))
+    for (const row of refDataset.rows) {
+      const entry = point(refValue, row);
+      if (!entry) continue;
+      const serie = refSeries ? canvasFieldValue(refSeries, row) : null;
+      const sid = serie ? createDatasetKey([serie]) : "value";
+      const points = before.get(sid) ?? new Map<string, Point>();
+      points.set(
+        createDatasetKey([canvasFieldValue(refDimension, row)]),
+        entry,
+      );
+      before.set(sid, points);
+    }
+  const zero = { value: 0, text: text(datasetValue(0)) };
+  const fill = absentIsZero(value);
+  const refFill = refValue ? absentIsZero(refValue, true) : false;
+  const lines = shown.map((line, i) => {
+    const prior = before.get(line.id);
+    const compared = axes.some(({ id }) => prior?.has(id));
+    return {
+      key: `series${i}`,
+      label: line.label,
+      color: resolveCanvasColor(
+        undefined,
+        line.serie
+          ? {
+              scope: series?.column.dimensionIdentity ?? "radar",
+              key: [line.serie],
+            }
+          : undefined,
+      ),
+      referenceColor: compared
+        ? canvasComparisonColor(i, shown.length)
+        : undefined,
+      at: (id: string) =>
+        line.points.has(id) ? line.points.get(id) : fill ? zero : undefined,
+      priorAt: (id: string) =>
+        compared ? (prior?.get(id) ?? (refFill ? zero : undefined)) : undefined,
+    };
+  });
+  const polarity = canvasMetricPolarity(value, model.visual);
+  // The V1 radar anatomy: hairline grid, 10px muted ticks, a 1.5px line
+  // over a light fill; several series add a legend underneath.
+  return (
+    <CanvasRadarChart
+      rows={axes.map(({ id, label }, index) => {
+        const row: Record<string, number | string> = { label, index };
+        for (const line of lines) {
+          const current = line.at(id);
+          const prior = line.priorAt(id);
+          if (current) row[line.key] = current.value;
+          if (prior) row[`${line.key}Reference`] = prior.value;
+        }
+        return row;
+      })}
+      tips={axes.map(({ id, label }) => ({
+        title: label,
+        rows: lines.flatMap((line) => {
+          const current = line.at(id);
+          const prior = line.priorAt(id);
+          const color = line.referenceColor;
+          return [
+            {
+              key: line.key,
+              label: line.label || value.column.label,
+              color: line.color,
+              value: current?.text ?? "—",
+            },
+            ...(!color
+              ? []
+              : current
+                ? referenceTipRows(
+                    props,
+                    line.key,
+                    current.value,
+                    prior,
+                    color,
+                    polarity,
+                  )
+                : prior
+                  ? [
+                      {
+                        key: `${line.key}:reference`,
+                        label:
+                          props.messages.dashboardHeader?.previousPeriod ?? "",
+                        color,
+                        value: prior.text,
+                      },
+                    ]
+                  : []),
+          ];
+        }),
+      }))}
+      lines={lines.map(({ key, color, label, referenceColor }) => ({
+        key,
+        color,
+        label,
+        referenceColor,
+      }))}
+      more={bySeries.size - shown.length}
+      note={
+        spokes.length > axes.length
+          ? `+${spokes.length - axes.length} ${dimension.column.label}`
+          : undefined
+      }
+    />
+  );
+}
+
 function RadialPlot(props: CanvasPlotProps) {
   const { model } = props;
   if (model.presetId === "gauge") return <MetricPlot {...props} />;
@@ -705,7 +940,11 @@ function RadialPlot(props: CanvasPlotProps) {
       <ShareRing
         props={props}
         data={data}
-        comparisonData={radialData(props, true).map((item) => ({
+        comparisonData={radialData(
+          props,
+          true,
+          order.has("other:rest") ? new Set(order.keys()) : undefined,
+        ).map((item) => ({
           ...item,
           color: comparisonColorAt(
             order.get(item.key) ?? data.length,
@@ -715,94 +954,7 @@ function RadialPlot(props: CanvasPlotProps) {
       />
     );
   }
-  if (model.presetId === "radar") {
-    const dimension = model.roles.dimension?.[0],
-      value = model.roles.value?.[0],
-      series = model.roles.series?.[0];
-    const dataset = sameCanvasDataset([dimension, value, series]);
-    if (!dataset || !dimension || !value) return <NoPlot props={props} />;
-    const lineKeys = new Map<
-      string,
-      { key: string; color: string; label: string }
-    >();
-    const byDimension = new Map<
-      string,
-      { label: string; [name: string]: number | string }
-    >();
-    const used = new Set<string>();
-    for (const row of dataset.rows) {
-      const val = canvasNumber(canvasFieldValue(value, row), value.column);
-      if (!val) continue;
-      const category = canvasFieldValue(dimension, row);
-      const id = createDatasetKey([category]);
-      const serie = series ? canvasFieldValue(series, row) : null;
-      const sid = serie ? createDatasetKey([serie]) : "value";
-      const duplicate = JSON.stringify([id, sid]);
-      if (used.has(duplicate)) return <NoPlot props={props} />;
-      used.add(duplicate);
-      let line = lineKeys.get(sid);
-      if (!line) {
-        if (lineKeys.size >= 8) return <NoPlot props={props} />;
-        line = {
-          key: `series${lineKeys.size}`,
-          label: series && serie ? legend(props, series, row) : "",
-          color: resolveCanvasColor(
-            undefined,
-            serie
-              ? {
-                  scope: series?.column.dimensionIdentity ?? "radar",
-                  key: [serie],
-                }
-              : undefined,
-          ),
-        };
-        lineKeys.set(sid, line);
-      }
-      const target = byDimension.get(id) ?? {
-        label: legend(props, dimension, row),
-      };
-      target[line.key] = val.value;
-      byDimension.set(id, target);
-    }
-    if (byDimension.size < 3 || !lineKeys.size) return <NoPlot props={props} />;
-    // The header's previous period: each line's last-period outline, matched
-    // by category and series, drawn under it as a gold dashed polygon.
-    const refDimension = referenceTwin(props, dimension),
-      refValue = referenceTwin(props, value),
-      refSeries = series ? referenceTwin(props, series) : undefined;
-    const refDataset = sameCanvasDataset([refDimension, refValue, refSeries]);
-    const compared = new Set<string>();
-    if (refDataset && refDimension && refValue && (!series || refSeries))
-      for (const row of refDataset.rows) {
-        const val = canvasNumber(
-          canvasFieldValue(refValue, row),
-          refValue.column,
-        );
-        if (!val) continue;
-        const target = byDimension.get(
-          createDatasetKey([canvasFieldValue(refDimension, row)]),
-        );
-        const serie = refSeries ? canvasFieldValue(refSeries, row) : null;
-        const line = lineKeys.get(serie ? createDatasetKey([serie]) : "value");
-        if (!target || !line) continue;
-        target[`${line.key}Reference`] = val.value;
-        compared.add(line.key);
-      }
-    const lines = [...lineKeys.values()];
-    // The V1 radar anatomy: hairline grid, 10px muted ticks, a 1.5px line
-    // over a light fill; several series add a legend underneath.
-    return (
-      <CanvasRadarChart
-        rows={[...byDimension.values()]}
-        lines={lines.map((line, i) => ({
-          ...line,
-          referenceColor: compared.has(line.key)
-            ? canvasComparisonColor(i, lines.length)
-            : undefined,
-        }))}
-      />
-    );
-  }
+  if (model.presetId === "radar") return <RadarPlot {...props} />;
   return <NoPlot props={props} />;
 }
 
@@ -1057,15 +1209,9 @@ export function CanvasDataTable({
       ),
     };
   });
-  // Rows rank by the first measure, as on the analysis pages, unless they
-  // run along time, which keeps its order until a header is pressed.
-  const applied: TabbedDataTableSortState<string> | null =
-    sort ??
-    (firstMeasure && labelField.column.type !== "instant"
-      ? { key: firstMeasure.ref.fieldId, direction: "desc" }
-      : null);
-  const appliedColumn = applied
-    ? columns.find((column) => column.key === applied.key)
+  // Rows keep the order their query gave them until a header is pressed.
+  const appliedColumn = sort
+    ? columns.find((column) => column.key === sort.key)
     : undefined;
   const tableRows = dataset.rows.map((row) => ({
     key: createDatasetKey(row.key),
@@ -1079,7 +1225,7 @@ export function CanvasDataTable({
         if (Number.isNaN(left) || Number.isNaN(right))
           return Number(Number.isNaN(left)) - Number(Number.isNaN(right));
         return (
-          (left - right) * (applied?.direction === "asc" ? 1 : -1) ||
+          (left - right) * (sort?.direction === "asc" ? 1 : -1) ||
           a.key.localeCompare(b.key)
         );
       })
@@ -1090,7 +1236,7 @@ export function CanvasDataTable({
       ? ordered.slice(0, options.displayLimit)
       : ordered;
   // Each row is shaded by its share of the sorted measure, or of the first
-  // measure while the order is the source's or a change column's.
+  // measure while the order is the query's or a change column's.
   const shadeField =
     model.presetId === "table" && options.shading !== "hide"
       ? (fields.find(
@@ -1103,7 +1249,8 @@ export function CanvasDataTable({
     model.presetId === "table" &&
     !active.reference &&
     labelField.column.role === "dimension" &&
-    labelField.column.type !== "instant"
+    labelField.column.type !== "instant" &&
+    labelField.column.dimensionIdentity
       ? onSelect
       : undefined;
   return (
@@ -1123,11 +1270,9 @@ export function CanvasDataTable({
         labelColumnLabel={labelField.column.label}
         loadingLabel={messages.common.loading}
         emptyLabel={messages.common.noData}
-        sortByTab={applied ? { [active.id]: applied } : undefined}
-        defaultSort={
-          applied ?? { key: labelField.ref.fieldId, direction: "desc" }
-        }
-        sortIdle={!applied}
+        sortByTab={sort ? { [active.id]: sort } : undefined}
+        defaultSort={sort ?? { key: labelField.ref.fieldId, direction: "desc" }}
+        sortIdle={!sort}
         onSortChange={(_tab, next) => {
           setSort(next);
           setShown(TABLE_BATCH);
@@ -1193,8 +1338,10 @@ function provenSubtotal(
     : datasetValue(undefined);
 }
 
+const PIVOT_CELLS = 32000;
+
 /** Pivots the card's rows into row × column cells, or undefined when the
- * roles are missing, a cell repeats or the grid would be too large. */
+ * roles are missing or a cell repeats. */
 function pivotGrid(props: CanvasPlotProps) {
   const rowFields = props.model.roles.rows ?? [],
     colFields = props.model.roles.columns ?? [];
@@ -1216,6 +1363,10 @@ function pivotGrid(props: CanvasPlotProps) {
     }
   >();
   const pivCols = new Map<string, string>();
+  // What orders each column: a time by its instant, anything else by where
+  // its value first appeared.
+  const colOrder = new Map<string, number[]>();
+  const seen = colFields.map(() => new Map<string, number>());
   for (const row of dataset.rows) {
     const rk = createDatasetKey(rowFields.map((f) => canvasFieldValue(f, row)));
     const ck = createDatasetKey(colFields.map((f) => canvasFieldValue(f, row)));
@@ -1231,26 +1382,46 @@ function pivotGrid(props: CanvasPlotProps) {
     );
     entry.keys.set(ck, createDatasetKey(row.key));
     pivRows.set(rk, entry);
-    pivCols.set(
+    pivCols.set(ck, colFields.map((f) => legend(props, f, row)).join(" · "));
+    colOrder.set(
       ck,
-      colFields
-        .map(
-          (f) =>
-            canvasValueText(f, row, props.locale, props.model.visual) ??
-            formatCanvasCell(canvasFieldValue(f, row), props.locale, f.column),
-        )
-        .join(" · "),
+      colFields.map((f, i) => {
+        const cell = canvasFieldValue(f, row);
+        if (f.column.type === "instant")
+          return cell.kind === "value" ? Number(cell.value) : Infinity;
+        const id = createDatasetKey([cell]);
+        const at = seen[i]!.get(id) ?? seen[i]!.size;
+        seen[i]!.set(id, at);
+        return at;
+      }),
     );
-    if (pivRows.size * pivCols.size * valueFields.length > 32000)
-      return undefined;
+    if (pivRows.size * pivCols.size * valueFields.length > PIVOT_CELLS)
+      return "too-large" as const;
   }
-  return { rowFields, valueFields, pivRows, pivCols };
+  const columns = colFields.some((f) => f.column.type === "instant")
+    ? [...pivCols].sort(([a], [b]) => {
+        const left = colOrder.get(a)!;
+        const right = colOrder.get(b)!;
+        const at = left.findIndex((value, i) => value !== right[i]);
+        return at < 0 ? 0 : left[at]! - right[at]!;
+      })
+    : [...pivCols];
+  return { rowFields, valueFields, pivRows, pivCols: new Map(columns) };
 }
 
 function PivotPlot(props: CanvasPlotProps) {
   const [shown, setShown] = useState(TABLE_BATCH);
   const pivot = pivotGrid(props);
   if (!pivot) return <NoPlot props={props} />;
+  if (pivot === "too-large")
+    return (
+      <CanvasChartEmpty
+        text={
+          getRuntimeMessages(props.locale).customDashboards.canvas.render
+            .pivotTooLarge
+        }
+      />
+    );
   const { rowFields, valueFields, pivRows, pivCols } = pivot;
   const more = pivRows.size > shown;
   const showCols = [...pivCols.entries()];

@@ -14,11 +14,17 @@ import {
   createDatasetKey,
   type DatasetRow,
   type DatasetValue,
+  datasetValue,
 } from "@/lib/analytics/dataset";
+import {
+  addZonedInterval,
+  startOfZonedInterval,
+} from "@/lib/analytics/time-zone";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { VisualizationV2 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 import { canvasChartLabel } from "./canvas-editor-copy";
 import {
@@ -34,7 +40,9 @@ import {
 import {
   referenceByRow,
   type ReferenceCell,
+  referenceRows,
   referenceTipRows,
+  referenceTwin,
 } from "./canvas-plot-fields";
 import {
   CanvasHierarchyPlot,
@@ -55,12 +63,13 @@ import {
   canvasFieldValue,
   canvasInterval,
   canvasNumber,
+  canvasShareWhole,
   type CanvasViewModel,
-  formatCanvasCell,
   formatCanvasFieldCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
 import { canvasValueText } from "./category-labels";
+import { OTHER_COLOR } from "./palette";
 
 interface CanvasSpatialProps {
   readonly model: CanvasViewModel;
@@ -138,6 +147,76 @@ function label(
     canvasValueText(field, row, locale, visual) ??
     formatCanvasFieldCell(canvasFieldValue(field, row), locale, field, visual)
   );
+}
+
+/** A computed number, shown the way the field shows its own. */
+function formatted(
+  props: CanvasSpatialProps,
+  field: CanvasBoundField,
+  value: number,
+): string {
+  return formatCanvasFieldCell(
+    datasetValue(value),
+    props.locale,
+    field,
+    props.model.visual,
+  );
+}
+
+/** Pairs a two-way histogram left outside its bins. */
+function outsideGrid(field: CanvasBoundField, locale: Locale): string[] {
+  const provider = field.dataset.metadata.provider as
+    | {
+        readonly statistics?: readonly {
+          readonly statistics: Readonly<
+            Record<string, { pairedValid?: number; inRange?: number }>
+          >;
+        }[];
+      }
+    | undefined;
+  const id = field.column.id.replace(/_frequency$/, "");
+  const count = (provider?.statistics ?? []).reduce((sum, { statistics }) => {
+    const { pairedValid = 0, inRange = pairedValid } = statistics[id] ?? {};
+    return sum + pairedValid - inRange;
+  }, 0);
+  return count
+    ? [
+        renderCopy(locale).outOfRange.replace(
+          "{count}",
+          new Intl.NumberFormat(locale).format(count),
+        ),
+      ]
+    : [];
+}
+
+function renderCopy(locale: Locale) {
+  return getRuntimeMessages(locale).customDashboards.canvas.render;
+}
+
+/** Buckets a time axis of a matrix holds at most. */
+const MAX_AXIS_BUCKETS = 400;
+const AXIS_GRAINS = ["minute", "hour", "day", "week", "month"] as const;
+
+/** Every bucket of the window, so a quiet one keeps its column; else null. */
+function axisBuckets(field: CanvasBoundField): readonly number[] | null {
+  const { window, grain } = field.dataset.metadata;
+  const interval = AXIS_GRAINS.find((item) => item === grain);
+  if (field.column.type !== "instant" || !window || !interval) return null;
+  const end = Math.min(window.toMs, Date.now());
+  const plan: number[] = [];
+  let at = startOfZonedInterval(window.fromMs, interval, window.timeZone);
+  while (at < end) {
+    const next = addZonedInterval(at, interval, window.timeZone);
+    if (plan.length >= MAX_AXIS_BUCKETS || !(next > at)) return null;
+    plan.push(at);
+    at = next;
+  }
+  const known = new Set(plan);
+  const onPlan = field.dataset.rows.every((row) => {
+    const time = rowValue(field, row);
+    return time === null || known.has(time);
+  });
+  return onPlan ? plan : null;
 }
 
 function fieldKey(field: CanvasBoundField, row: DatasetRow): string {
@@ -262,7 +341,13 @@ function matrixPlot(
   // Never aggregate duplicate cells implicitly. A pivot/group transform must name a valid reducer.
   if (new Set(all.map(({ key }) => key)).size !== all.length) return null;
 
-  const cap = focus ? 1000 : size === "fat" ? 180 : 360;
+  // A histogram's grid is at most 20 by 20 bins, and a cut one misleads.
+  const cap =
+    focus || model.presetId === "histogram-2d"
+      ? 1000
+      : size === "fat"
+        ? 180
+        : 360;
   const visible = all.slice(0, cap);
   const weekday = new Intl.DateTimeFormat(locale, {
     weekday: "short",
@@ -281,16 +366,31 @@ function matrixPlot(
     }
     return label(field, row, locale, visual);
   };
+  const samples = new Map<CanvasBoundField, Map<string, DatasetRow>>();
   const sortKeys = (field: CanvasBoundField) => {
-    const keys = [...new Set(visible.map(({ row }) => fieldKey(field, row)))];
-    if (!activeHours) return keys;
-    const order = new Map(
-      visible.map(({ row }) => [
-        fieldKey(field, row),
-        rowValue(field, row) ?? 0,
-      ]),
-    );
-    return keys.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+    const found = new Map<string, DatasetRow>();
+    for (const { row } of visible) {
+      const key = fieldKey(field, row);
+      if (!found.has(key)) found.set(key, row);
+    }
+    for (const time of axisBuckets(field) ?? []) {
+      const row: DatasetRow = {
+        key: [],
+        values: { [field.ref.fieldId]: datasetValue(time) },
+      };
+      const key = fieldKey(field, row);
+      if (!found.has(key)) found.set(key, row);
+    }
+    samples.set(field, found);
+    const keys = [...found.keys()];
+    // Times and numbers read in their own order, names in the data's.
+    const ordered =
+      activeHours ||
+      ["instant", "integer", "number", "decimal"].includes(field.column.type);
+    if (!ordered) return keys;
+    const at = (key: string) =>
+      rowValue(field, found.get(key)!) ?? Number.POSITIVE_INFINITY;
+    return keys.sort((a, b) => at(a) - at(b));
   };
   const xKeys = sortKeys(across);
   const yKeys = sortKeys(down);
@@ -317,6 +417,29 @@ function matrixPlot(
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   const min = Math.min(...values);
   const max = Math.max(...values);
+  // Bins of unequal size are shaded by what each unit of area holds.
+  const areaOf = (row: DatasetRow) => {
+    const a = canvasInterval(canvasFieldValue(x, row));
+    const b = canvasInterval(canvasFieldValue(y, row));
+    return a && b ? (a.upper - a.lower) * (b.upper - b.lower) : 0;
+  };
+  const areas =
+    model.presetId === "histogram-2d" ? all.map((c) => areaOf(c.row)) : [];
+  const perArea =
+    areas.length > 0 &&
+    areas.every((area) => area > 0) &&
+    Math.max(...areas) > Math.min(...areas) * 1.0001;
+  const densities = perArea
+    ? all.flatMap(({ row, value }) =>
+        value == null ? [] : [value / areaOf(row)],
+      )
+    : [];
+  const diverging = model.presetId === "heatmap" && min < 0;
+  const signColor = (value: number) =>
+    resolveCanvasColor({
+      kind: "semanticRole",
+      role: value < 0 ? "negative" : value > 0 ? "positive" : "neutral",
+    });
   const compactTick = new Intl.NumberFormat(locale, {
     notation: "compact",
     maximumFractionDigits: 2,
@@ -328,12 +451,12 @@ function matrixPlot(
 
   // Category labels for the down axis decide the left gutter (V1: auto width).
   const sampleOf = (field: CanvasBoundField, key: string) =>
-    visible.find(({ row }) => fieldKey(field, row) === key);
+    samples.get(field)?.get(key);
   const downLabels = ys.length
     ? []
     : yKeys.map((key) => {
         const sample = sampleOf(down, key);
-        return sample ? tickLabel(down, sample.row) : "";
+        return sample ? tickLabel(down, sample) : "";
       });
   const titled = !activeHours;
   const tickFont = activeHours ? 10 : SVG_AXIS_FONT;
@@ -383,7 +506,7 @@ function matrixPlot(
           ...keys.map((key) => {
             const sample = sampleOf(field, key);
             return sample
-              ? svgTextWidth(tickLabel(field, sample.row), tickFont) + 8
+              ? svgTextWidth(tickLabel(field, sample), tickFont) + 8
               : 0;
           }),
           16,
@@ -402,38 +525,87 @@ function matrixPlot(
     return keys.flatMap((key, i) => {
       const sample = sampleOf(field, key);
       if (i % stride !== 0 || !sample) return [];
-      const title = tickLabel(field, sample.row);
+      const title = tickLabel(field, sample);
       return [[(i + 0.5) / keys.length, title, svgFit(title, budget)] as const];
     });
   }
   const tips = new Tips();
-  const ramped = (value: number) =>
-    svgHeatColor(max > min ? (value - min) / (max - min) : value > 0 ? 1 : 0);
+  const ramped = (value: number, row: DatasetRow) => {
+    if (diverging) return signColor(value);
+    const [shade, low, high] = perArea
+      ? [value / areaOf(row), Math.min(...densities), Math.max(...densities)]
+      : [value, min, max];
+    return svgHeatColor(
+      high > low ? (shade - low) / (high - low) : shade > 0 ? 1 : 0,
+    );
+  };
   const gap = xs.length || ys.length ? 1 : 2;
-  const legendLabel = axisLabel(colorField ?? v);
+  const colorValues =
+    colorField &&
+    ["integer", "number", "decimal"].includes(colorField.column.type)
+      ? colorField.dataset.rows.flatMap((row) => {
+          const n = rowValue(colorField, row);
+          return n == null ? [] : [n];
+        })
+      : null;
+  const rampField = colorField ?? v;
+  const rampOf = (low: number, high: number) =>
+    Number.isFinite(low) && Number.isFinite(high)
+      ? {
+          min: formatted(props, rampField, low),
+          max: formatted(props, rampField, high),
+        }
+      : undefined;
+  const signSwatches = (low: number, high: number) =>
+    [low, 0, high]
+      .filter((value, i) => i === 1 || (i === 0 ? value < 0 : value > 0))
+      .map((value) => ({
+        text: formatted(props, rampField, value),
+        color: signColor(value),
+        opacity: 1,
+      }));
+  // A bubble's area carries its value, so only a colour field has a scale.
+  let ramp: { min: string; max: string } | undefined;
+  let swatches: { text: string; color: string; opacity: number }[] | undefined;
+  if (colorValues) {
+    const low = Math.min(...colorValues);
+    const high = Math.max(...colorValues);
+    if (low < 0) swatches = signSwatches(low, high);
+    else ramp = rampOf(low, high);
+  } else if (mapping) {
+    swatches = uniqueColors.slice(0, focus ? 12 : 4).map((appearance) => ({
+      text: appearance.text,
+      color: appearance.color,
+      opacity: appearance.opacity,
+    }));
+  } else if (model.presetId !== "bubble-matrix") {
+    if (diverging) swatches = signSwatches(min, max);
+    else if (perArea) {
+      const density = new Intl.NumberFormat(locale, {
+        notation: "compact",
+        maximumSignificantDigits: 2,
+      });
+      ramp = {
+        min: density.format(Math.min(...densities)),
+        max: density.format(Math.max(...densities)),
+      };
+    } else ramp = rampOf(min, max);
+  }
   const matrixLegend: CanvasSpatialLegend = {
     kind: "ramp",
-    label: legendLabel,
+    label: perArea
+      ? `${v.column.label} · ${renderCopy(locale).perArea}`
+      : axisLabel(rampField),
     scope: model.presetId ?? undefined,
     srOnly: activeHours,
-    ramp:
-      !mapping && Number.isFinite(min) && Number.isFinite(max)
-        ? { min: number.format(min), max: number.format(max) }
-        : undefined,
-    swatches: mapping
-      ? uniqueColors.slice(0, focus ? 12 : 4).map((appearance) => ({
-          text: appearance.text,
-          color: appearance.color,
-          opacity: appearance.opacity,
-        }))
-      : undefined,
+    ramp,
+    swatches,
     notes: [
       ...(all.length > cap ? [`${visible.length}/${all.length}`] : []),
       ...(values.length < all.length
-        ? [
-            `${all.length - values.length} × ${formatCanvasCell({ kind: "missing" }, locale, v.column)}`,
-          ]
+        ? [`${all.length - values.length} × —`]
         : []),
+      ...outsideGrid(v, locale),
     ],
   };
   const axisTexts: CanvasSpatialText[] = [];
@@ -569,7 +741,11 @@ function matrixPlot(
         y: posY,
         width,
         height,
-        color: value == null ? "var(--color-muted)" : ramped(value),
+        color: value == null ? "var(--color-muted)" : ramped(value, row),
+        opacity:
+          diverging && value != null && value !== 0
+            ? 0.3 + (0.7 * Math.abs(value)) / Math.max(-min, max)
+            : undefined,
         hatch: value == null,
         gap,
         tip,
@@ -614,43 +790,92 @@ function calendarIndex(epoch: number, zone: string): number | null {
     : null;
 }
 
+/**
+ * Whether a day without a row means zero: a count or a sum read whole. A
+ * native comparison reports its completeness as unknown, but is never cut.
+ */
+function zeroFilled(field: CanvasBoundField, reference = false) {
+  const { column, dataset } = field;
+  const { completeness, truncated, cursor, provenance } = dataset.metadata;
+  return (
+    !truncated &&
+    !cursor &&
+    completeness !== "partial" &&
+    (reference || completeness === "complete") &&
+    provenance !== "derived" &&
+    column.semanticType !== "rank" &&
+    (column.additivity === "additive" || column.unit === "count")
+  );
+}
+
+/** Rows by the civil day their time falls on. */
+function rowsByDay(
+  time: CanvasBoundField,
+  rows: readonly DatasetRow[],
+  zone: string,
+): Map<number, DatasetRow[]> {
+  const days = new Map<number, DatasetRow[]>();
+  for (const row of rows) {
+    const point = rowValue(time, row);
+    if (point == null) continue;
+    const civil = calendarIndex(point, zone);
+    if (civil == null) continue;
+    const list = days.get(civil);
+    if (list) list.push(row);
+    else days.set(civil, [row]);
+  }
+  return days;
+}
+
+/** A day's value: its one row, or the sum of an additive field's rows. */
+function dayValue(
+  field: CanvasBoundField,
+  rows: readonly DatasetRow[],
+): number | null {
+  return rows.reduce<number | null>((sum, row) => {
+    const value = rowValue(field, row);
+    return value === null ? sum : (sum ?? 0) + value;
+  }, null);
+}
+
+/** Why the data cannot be drawn a day at a time, if it cannot. */
+function calendarNotice(props: CanvasSpatialProps): string | null {
+  const time = props.model.roles.date?.[0];
+  const value = props.model.roles.value?.[0];
+  const window = time?.dataset.metadata.window;
+  if (!time || !value || !window) return null;
+  const { grain } = time.dataset.metadata;
+  const coarse = grain === "week" || grain === "month";
+  const fine =
+    grain === "minute" ||
+    grain === "hour" ||
+    [...rowsByDay(time, value.dataset.rows, window.timeZone).values()].some(
+      (rows) => rows.length > 1,
+    );
+  return coarse || (fine && value.column.additivity !== "additive")
+    ? renderCopy(props.locale).dailyOnly
+    : null;
+}
+
 function calendarPlot(
-  { model, focus, locale }: CanvasSpatialProps,
+  props: CanvasSpatialProps,
   name: string,
   box: CanvasSpatialBox,
 ): SpatialScene | null {
-  const visual = model.visual;
+  const { model, focus, locale } = props;
   const time = model.roles.date?.[0];
   const value = model.roles.value?.[0];
   if (!time || !value || !sameCanvasDataset([time, value])) return null;
   const window = time.dataset.metadata.window;
-  if (!window) return null;
-  const rows = new Map<number, ValueRow>();
-  for (const row of value.dataset.rows) {
-    const point = rowValue(time, row);
-    if (point == null) continue;
-    const civil = calendarIndex(point, window.timeZone);
-    if (civil == null || rows.has(civil)) return null;
-    rows.set(civil, {
-      row,
-      key: String(civil),
-      label: label(time, row, locale, visual),
-      exact: label(value, row, locale, visual),
-      value: rowValue(value, row),
-    });
-  }
+  if (!window || calendarNotice(props)) return null;
   const end = calendarIndex(window.toMs - 1, window.timeZone);
   const start = calendarIndex(window.fromMs, window.timeZone);
-  if (end == null || start == null || end < start) return null;
+  const today = calendarIndex(Date.now(), window.timeZone);
+  if (end == null || start == null || today == null || end < start) return null;
   const first = Math.max(start, end - (focus ? 366 : 84) + 1);
   const days = Array.from(
     { length: end - first + 1 },
     (_, index) => first + index,
-  );
-  const dayOffset = (new Date(first * DAY).getUTCDay() + 6) % 7;
-  const numberOfWeeks = Math.max(1, Math.ceil((days.length + dayOffset) / 7));
-  const stats = [...rows.values()].flatMap((row) =>
-    row.value == null ? [] : [row.value],
   );
   const nameDate = new Intl.DateTimeFormat(locale, {
     month: "short",
@@ -658,6 +883,58 @@ function calendarPlot(
     year: "numeric",
     timeZone: "UTC",
   });
+  const byDay = rowsByDay(time, value.dataset.rows, window.timeZone);
+  const fill = zeroFilled(value);
+  const rows = new Map<number, ValueRow>();
+  for (const day of days) {
+    const found = byDay.get(day);
+    // A day that has not begun is unknown, not zero.
+    if (!found && !(fill && day <= today)) continue;
+    const amount = found ? dayValue(value, found) : 0;
+    rows.set(day, {
+      row: found?.[0] ?? { key: [], values: {} },
+      key: String(day),
+      label: nameDate.format(day * DAY),
+      exact:
+        found?.length === 1
+          ? label(value, found[0]!, locale, model.visual)
+          : amount === null
+            ? "—"
+            : formatted(props, value, amount),
+      value: amount,
+    });
+  }
+  const twin = referenceTwin(props, value);
+  const priorRows = twin ? referenceRows(props, value, true) : null;
+  const priorDays = priorRows
+    ? rowsByDay(time, priorRows, window.timeZone)
+    : null;
+  const priorFill = twin ? zeroFilled(twin, true) : false;
+  const polarity = canvasMetricPolarity(value, model.visual);
+  const compared = (day: number, current: number) => {
+    if (!twin || !priorDays) return [];
+    const found = priorDays.get(day);
+    const amount = found
+      ? dayValue(twin, found)
+      : priorFill
+        ? 0
+        : (null as number | null);
+    return referenceTipRows(
+      props,
+      String(day),
+      current,
+      amount === null
+        ? undefined
+        : { value: amount, text: formatted(props, value, amount) },
+      canvasComparisonColor(0, 1),
+      polarity,
+    );
+  };
+  const dayOffset = (new Date(first * DAY).getUTCDay() + 6) % 7;
+  const numberOfWeeks = Math.max(1, Math.ceil((days.length + dayOffset) / 7));
+  const stats = [...rows.values()].flatMap((row) =>
+    row.value == null ? [] : [row.value],
+  );
   const monthName = new Intl.DateTimeFormat(locale, {
     month: "short",
     timeZone: "UTC",
@@ -690,7 +967,6 @@ function calendarPlot(
   const shownLabel = `${name} · ${nameDate.format(first * DAY)}–${nameDate.format(end * DAY)}`;
   const low = Math.min(...stats);
   const high = Math.max(...stats);
-  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   const tips = new Tips();
   const months = days.flatMap((day, index) => {
     const date = new Date(day * DAY);
@@ -706,11 +982,12 @@ function calendarPlot(
       anchor: "end" as const,
       text: weekday.format(WEEK_ORIGIN + day * DAY),
     })),
+    // A cut first month yields its place to the whole one right after it.
     ...months
-      .filter(
-        ({ column }, i, list) =>
-          i === 0 || column - (list[i - 1]?.column ?? 0) >= 3,
-      )
+      .filter(({ column }, i, list) => {
+        const next = list[i + 1];
+        return !next || next.column - column >= 3;
+      })
       .map(({ day, column, text }) => ({
         key: `month:${day}`,
         x: originX + column * cellSize,
@@ -738,7 +1015,10 @@ function calendarPlot(
         hatch: found?.value == null,
         tip: tips.add({
           title: nameDate.format(day * DAY),
-          rows: [{ label: value.column.label, value: found?.exact ?? "—" }],
+          rows: [
+            { label: value.column.label, value: found?.exact ?? "—" },
+            ...(found?.value == null ? [] : compared(day, found.value)),
+          ],
         }),
         text,
       };
@@ -758,7 +1038,10 @@ function calendarPlot(
             kind: "ramp",
             label: value.column.label,
             plain: true,
-            ramp: { min: number.format(low), max: number.format(high) },
+            ramp: {
+              min: formatted(props, value, low),
+              max: formatted(props, value, high),
+            },
           }
         : undefined,
   };
@@ -807,10 +1090,29 @@ function wafflePlot(
   const weight = model.roles.weight?.[0];
   const category = model.roles.category?.[0];
   if (!weight || !category) return null;
-  const rows = weightedRows([category], weight, locale, model.visual);
-  if (!rows) return null;
-  const total = rows.reduce((sum, row) => sum + row.weight, 0);
+  const listed = weightedRows([category], weight, locale, model.visual);
+  if (!listed) return null;
+  const returned = listed.reduce((sum, row) => sum + row.weight, 0);
+  // A ranked breakdown is a share of its whole, not of the rows it lists.
+  const whole = canvasShareWhole(weight, returned);
+  if (!whole) return null;
+  const total = whole.whole;
   if (!(total > 0) || !Number.isFinite(total)) return null;
+  const copy = props.messages.customDashboards;
+  const restLabel = whole.unlisted ? copy.fullCategoryOther : copy.other;
+  const rest: WeightedLeaf | null =
+    whole.rest > 0
+      ? {
+          key: "rest",
+          keyParts: [],
+          labels: [restLabel],
+          label: restLabel,
+          exact: formatted(props, weight, whole.rest),
+          weight: whole.rest,
+          source: { key: [], values: {} },
+        }
+      : null;
+  const rows = rest ? [...listed, rest] : listed;
   const count =
     model.visual.mode === "preset"
       ? (model.visual.options.waffleCells ?? 100)
@@ -840,15 +1142,34 @@ function wafflePlot(
   const scope = category.column.dimensionIdentity ?? category.column.id;
   const colorOf = canvasCategoryPalette(
     scope,
-    rows.map((row) => row.keyParts),
+    listed.map((row) => row.keyParts),
   );
-  const layerColor = (key: readonly DatasetValue[]) => colorOf(key).color;
+  const layerColor = (row: WeightedLeaf) =>
+    row === rest ? OTHER_COLOR : colorOf(row.keyParts).color;
   const share = new Intl.NumberFormat(locale, {
     style: "percent",
     maximumFractionDigits: 1,
   });
   const tips = new Tips();
   const previous = previousOf(props, weight);
+  // The previous rest is what its own whole leaves beside the same categories.
+  const priorRest = (): ReferenceCell | undefined => {
+    const twin = referenceTwin(props, weight);
+    if (!previous || !twin?.dataset.metadata.categoryShare) return undefined;
+    const all = twin.dataset.rows.reduce(
+      (sum, row) => sum + (rowValue(twin, row) ?? 0),
+      0,
+    );
+    const share = canvasShareWhole(twin, all);
+    if (!share) return undefined;
+    const value =
+      share.whole -
+      listed.reduce(
+        (sum, row) => sum + (previous.get(row.source)?.value ?? 0),
+        0,
+      );
+    return { value, text: formatted(props, weight, value) };
+  };
   const tipFor = new Map(
     rows.map((row) => [
       row.key,
@@ -858,11 +1179,15 @@ function wafflePlot(
           {
             label: weight.column.label,
             value: row.exact,
-            color: layerColor(row.keyParts),
+            color: layerColor(row),
           },
           { label: "%", value: share.format(row.weight / total) },
           ...(previous
-            ? previous.rows(row.key, row.weight, previous.get(row.source))
+            ? previous.rows(
+                row.key,
+                row.weight,
+                row === rest ? priorRest() : previous.get(row.source),
+              )
             : []),
         ],
       }),
@@ -881,19 +1206,21 @@ function wafflePlot(
         width: length,
         height: length,
         gap: Math.min(2, length / 5),
-        color: layerColor(item.keyParts),
+        color: layerColor(item),
         tip: tipFor.get(item.key),
         text: `${item.label}: ${item.exact}`,
       })),
     },
     legend: {
       kind: "items",
-      items: rows.slice(0, focus ? 20 : 6).map((row) => ({
-        key: row.key,
-        label: row.label,
-        color: layerColor(row.keyParts),
-      })),
-      more: Math.max(0, rows.length - (focus ? 20 : 6)),
+      items: [...listed.slice(0, focus ? 20 : 6), ...(rest ? [rest] : [])].map(
+        (row) => ({
+          key: row.key,
+          label: row.label,
+          color: layerColor(row),
+        }),
+      ),
+      more: Math.max(0, listed.length - (focus ? 20 : 6)),
     },
   };
 }
@@ -941,40 +1268,49 @@ function treeOf(rows: readonly WeightedLeaf[]): TreeNode {
 }
 
 /**
- * Last period's value for every node: a leaf's own row, a group's sum of the
- * leaves that have one. Nothing when the header comparison is off.
+ * Last period's value for every node, from a tree of the previous period's
+ * own rows, so what has since disappeared still counts towards its group.
+ * Nothing when the header comparison is off.
  */
 function previousNodes(
   props: CanvasSpatialProps,
   weight: CanvasBoundField,
-  rows: readonly WeightedLeaf[],
-  number: Intl.NumberFormat,
+  dimensions: readonly CanvasBoundField[],
 ) {
-  const previous = previousOf(props, weight);
-  if (!previous) return null;
-  const leaves = new Map(
-    rows.map((row) => [row.key, previous.get(row.source)]),
-  );
-  const sum = (node: TreeNode): number | undefined => {
-    if (node.children.size === 0) return leaves.get(node.key)?.value;
-    let total: number | undefined;
-    for (const child of node.children.values()) {
-      const value = sum(child);
-      if (value !== undefined) total = (total ?? 0) + value;
+  const prior = referenceRows(props, weight);
+  const twin = referenceTwin(props, weight);
+  const twins = dimensions.map((field) => referenceTwin(props, field));
+  if (!prior || !twin || twins.some((field) => !field)) return null;
+  const sums = new Map<string, number>();
+  let all: number | undefined;
+  for (const row of prior) {
+    const value = rowValue(twin, row);
+    if (value === null) continue;
+    all = (all ?? 0) + value;
+    const path = twins.map((field) => canvasFieldValue(field, row));
+    for (let depth = 1; depth <= path.length; depth++) {
+      const key = createDatasetKey(path.slice(0, depth));
+      sums.set(key, (sums.get(key) ?? 0) + value);
     }
-    return total;
-  };
-  const cell = (node: TreeNode): ReferenceCell | undefined => {
-    if (node.children.size === 0) return leaves.get(node.key);
-    const value = sum(node);
-    return value === undefined
-      ? undefined
-      : { value, text: number.format(value) };
-  };
+  }
+  const polarity = canvasMetricPolarity(weight, props.model.visual);
+  const color = canvasComparisonColor(0, 1);
   return {
-    polarity: previous.polarity,
-    total: sum,
-    rows: (node: TreeNode) => previous.rows(node.key, node.sum, cell(node)),
+    polarity,
+    total: all,
+    rows: (node: TreeNode) => {
+      const value = sums.get(node.key);
+      return referenceTipRows(
+        props,
+        node.key,
+        node.sum,
+        value === undefined
+          ? undefined
+          : { value, text: formatted(props, weight, value) },
+        color,
+        polarity,
+      );
+    },
   };
 }
 
@@ -1009,8 +1345,7 @@ function hierarchyPlot(
   const kind = model.presetId ?? "treemap";
   const depthLimit = Math.max(1, dimensions.length);
   const scope = dimensions[0]?.column.dimensionIdentity ?? "hierarchy";
-  const number = new Intl.NumberFormat(locale);
-  const previous = previousNodes(props, weight, rows, number);
+  const previous = previousNodes(props, weight, dimensions);
   const share = new Intl.NumberFormat(locale, {
     style: "percent",
     maximumFractionDigits: 1,
@@ -1022,15 +1357,19 @@ function hierarchyPlot(
     scope,
     [...tree.children.values()].map((item) => item.path.slice(0, 1)),
   );
-  const leafKeys: (readonly DatasetValue[])[] = [];
+  const leaves: TreeNode[] = [];
   const collectLeaves = (node: TreeNode): void => {
     for (const child of node.children.values()) {
-      if (child.children.size === 0) leafKeys.push(child.path.slice(-1));
+      if (child.children.size === 0) leaves.push(child);
       else collectLeaves(child);
     }
   };
   if (kind === "mosaic") collectLeaves(tree);
-  const leafColor = canvasCategoryPalette(scope, leafKeys);
+  // A mosaic's cells are coloured by their Y category.
+  const leafColor = canvasCategoryPalette(
+    dimensions[1]?.column.dimensionIdentity ?? scope,
+    leaves.map((leaf) => leaf.path.slice(-1)),
+  );
 
   function draw(
     parent: TreeNode,
@@ -1041,17 +1380,24 @@ function hierarchyPlot(
     height: number,
     angleStart: number,
     angleEnd: number,
+    parents: readonly string[] = [],
   ): void {
     let portion = 0;
     for (const item of parent.children.values()) {
       if (!(item.sum > 0)) continue;
       const fraction = item.sum / parent.sum;
-      const color = topColor(item.path.slice(0, 1)).color;
+      const color =
+        kind === "mosaic" && item.children.size === 0
+          ? leafColor(item.path.slice(-1)).color
+          : topColor(item.path.slice(0, 1)).color;
       const appearance = colorByKey.get(item.key);
-      const shown = item.exact ?? number.format(item.sum);
-      const text = `${item.label}: ${shown}${appearance ? `; ${appearance.text}` : ""}`;
+      const shown = item.exact ?? formatted(props, weight!, item.sum);
+      // Cells carry no group name of their own, so the tip gives the path.
+      const path = [...parents, item.label];
+      const title = path.join(" / ");
+      const text = `${title}: ${shown}${appearance ? `; ${appearance.text}` : ""}`;
       const tip = tips.add({
-        title: item.label,
+        title,
         rows: [
           {
             label: weight.column.label,
@@ -1104,6 +1450,7 @@ function hierarchyPlot(
           height,
           a,
           b,
+          path,
         );
       } else {
         const horizontal = depth % 2 === 0;
@@ -1118,11 +1465,7 @@ function hierarchyPlot(
             y: next[1],
             width: next[2],
             height: next[3],
-            color:
-              appearance?.color ??
-              (kind === "mosaic"
-                ? leafColor(item.path.slice(-1)).color
-                : topColor(item.path.slice(0, 1)).color),
+            color: appearance?.color ?? color,
             opacity: appearance?.opacity,
             pattern: appearance?.pattern,
             hatch: appearance?.missing,
@@ -1141,7 +1484,7 @@ function hierarchyPlot(
             value: shown,
           });
         }
-        draw(item, depth + 1, ...next, a, b);
+        draw(item, depth + 1, ...next, a, b, path);
       }
       portion += fraction;
     }
@@ -1157,13 +1500,30 @@ function hierarchyPlot(
     -Math.PI / 2,
     Math.PI * 1.5,
   );
-  const legendItems = [...tree.children.values()]
-    .slice(0, focus ? 20 : 5)
-    .map((item) => ({
-      key: item.key,
-      label: item.label,
-      color: topColor(item.path.slice(0, 1)).color,
-    }));
+  // A mosaic's legend names its cells' colours, the Y categories.
+  const named =
+    kind === "mosaic"
+      ? [
+          ...new Map(
+            leaves.map((leaf) => {
+              const key = createDatasetKey(leaf.path.slice(-1));
+              return [
+                key,
+                {
+                  key,
+                  label: leaf.label,
+                  color: leafColor(leaf.path.slice(-1)).color,
+                },
+              ];
+            }),
+          ).values(),
+        ]
+      : [...tree.children.values()].map((item) => ({
+          key: item.key,
+          label: item.label,
+          color: topColor(item.path.slice(0, 1)).color,
+        }));
+  const legendItems = named.slice(0, focus ? 20 : 5);
   return {
     name,
     cells: rows,
@@ -1171,13 +1531,12 @@ function hierarchyPlot(
       tips: tips.list,
       marks: [...marks, ...labels],
     },
-    // The mosaic colours its columns by the first level too, so it keeps the
-    // legend as well; its cells carry values, not names.
+    // Nested blocks carry values, not names, so their colours need a legend.
     legend: [...tree.children.values()].some((item) => item.children.size > 0)
       ? {
           kind: "items",
           items: legendItems,
-          more: Math.max(0, tree.children.size - legendItems.length),
+          more: Math.max(0, named.length - legendItems.length),
           attributes: { "data-canvas-hierarchy-legend": kind },
         }
       : undefined,
@@ -1209,8 +1568,7 @@ export function canvasHierarchyScene(
   const tree = treeOf(rows);
   if (!(tree.sum > 0) || !Number.isFinite(tree.sum)) return null;
   const scope = dimensions[0]?.column.dimensionIdentity ?? "hierarchy";
-  const number = new Intl.NumberFormat(locale);
-  const previous = previousNodes(props, weight, rows, number);
+  const previous = previousNodes(props, weight, dimensions);
   const share = new Intl.NumberFormat(locale, {
     style: "percent",
     maximumFractionDigits: 1,
@@ -1226,7 +1584,7 @@ export function canvasHierarchyScene(
   ): HierarchyNode => {
     const color = topColor(item.path.slice(0, 1)).color;
     const appearance = colorByKey.get(item.key);
-    const shown = item.exact ?? number.format(item.sum);
+    const shown = item.exact ?? formatted(props, weight, item.sum);
     const leaf = item.children.size === 0;
     const fill =
       kind === "treemap" && leaf ? (appearance?.color ?? color) : color;
@@ -1276,7 +1634,7 @@ export function canvasHierarchyScene(
       ),
     };
   };
-  const priorTotal = previous?.total(tree);
+  const priorTotal = previous?.total;
   const tops = [...tree.children.values()];
   const nested = tops.some((item) => item.children.size > 0);
   return {
@@ -1289,27 +1647,52 @@ export function canvasHierarchyScene(
         <CanvasChangeBadge
           change={(tree.sum - priorTotal) / Math.abs(priorTotal)}
           polarity={previous.polarity}
-          label={`${props.messages.dashboardHeader?.previousPeriod ?? ""} ${number.format(priorTotal)}`.trim()}
+          label={`${props.messages.dashboardHeader?.previousPeriod ?? ""} ${formatted(props, weight, priorTotal)}`.trim()}
           small
         />
       ) : undefined,
+    // Leaves coloured by a field are explained by that field's values; a
+    // numeric one has no swatches to list.
     legend:
-      kind === "sunburst" || nested
-        ? tops.slice(0, focus ? 20 : 5).map((item) => ({
-            key: item.key,
-            label: item.label,
-            color: topColor(item.path.slice(0, 1)).color,
-          }))
-        : [],
+      kind === "treemap" && colorField
+        ? ["integer", "number", "decimal"].includes(colorField.column.type)
+          ? []
+          : [
+              ...new Map(
+                rows.map((row) => {
+                  const key = fieldKey(colorField, row.source);
+                  return [
+                    key,
+                    {
+                      key,
+                      label: label(
+                        colorField,
+                        row.source,
+                        locale,
+                        model.visual,
+                      ),
+                      color: colorByKey.get(row.key)!.color,
+                    },
+                  ];
+                }),
+              ).values(),
+            ].slice(0, focus ? 20 : 5)
+        : kind === "sunburst" || nested
+          ? tops.slice(0, focus ? 20 : 5).map((item) => ({
+              key: item.key,
+              label: item.label,
+              color: topColor(item.path.slice(0, 1)).color,
+            }))
+          : [],
     cells: rows,
   };
 }
 
 /** The host's plain text for a plot that cannot be drawn. */
-function Unsupported() {
+function Unsupported({ reason = "—" }: { readonly reason?: string }) {
   return (
     <p className="p-3 text-sm text-muted-foreground" role="status">
-      —
+      {reason}
     </p>
   );
 }
@@ -1330,7 +1713,14 @@ function SpatialHost(props: CanvasSpatialProps & { readonly name: string }) {
           ? hierarchyPlot(props, name, box)
           : matrixPlot(props, name, box);
   const first = build(DESIGN);
-  if (!first) return <Unsupported />;
+  if (!first)
+    return (
+      <Unsupported
+        reason={
+          (model.family === "calendar" && calendarNotice(props)) || undefined
+        }
+      />
+    );
   return (
     <CanvasSpatialChart
       scene={{

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { resolveCanvasUnit } from "@/lib/analytics/canvas-units";
-import { columnRefSchema } from "@/lib/analytics/dataset";
+import { type ColumnRef, columnRefSchema } from "@/lib/analytics/dataset";
 
 import type { VisualizationType } from "./config";
 import type { CardSize } from "./sizes";
@@ -645,7 +645,6 @@ export const P3_PRESETS = [
       q3: { min: 1, max: 1, kind: "numeric" },
       lower: { min: 1, max: 1, kind: "numeric" },
       upper: { min: 1, max: 1, kind: "numeric" },
-      outliers: { min: 0, max: 1, kind: "numeric" },
     },
     statistical: true,
   },
@@ -661,6 +660,7 @@ export const P3_PRESETS = [
     roles: {
       value: { min: 1, max: 1, kind: "numeric" },
       cumulativeRatio: { min: 1, max: 1, kind: "numeric" },
+      series: { min: 0, max: 1, kind: "dimension" },
     },
     statistical: true,
   },
@@ -878,6 +878,23 @@ export const P3_PRESETS = [
 ] as const satisfies readonly CanvasPreset[];
 
 export type PresetId = (typeof P3_PRESETS)[number]["id"];
+/** Charts whose fields may come from different queries; the rest draw one. */
+export const CANVAS_MIXED_DATASET_PRESETS: ReadonlySet<string> = new Set([
+  "metric",
+  "metric-list",
+  "gauge",
+  "bullet",
+  "progress",
+  "line",
+  "step",
+  "area",
+  "streamgraph",
+  "time-bar",
+  "combo",
+  "bump",
+  "table",
+  "text",
+] satisfies PresetId[]);
 export const P3_PRESET_IDS = P3_PRESETS.map(({ id }) => id);
 const presetsById: ReadonlyMap<string, CanvasPreset> = new Map(
   P3_PRESETS.map((preset) => [preset.id, preset]),
@@ -1288,6 +1305,7 @@ export interface VisualIssue {
     | "SCALE_DOMAIN"
     | "INCOMPATIBLE_UNIT"
     | "MIXED_DATASETS"
+    | "UNGROUPED_DIMENSION"
     | "MARK_NOT_SUPPORTED"
     | "INVALID_LAYOUT";
   readonly suggestion: string;
@@ -1325,9 +1343,7 @@ export function canvasRoleAccepts(
     case "geo":
       return (
         field.semanticType === "geo" ||
-        ["country", "region", "city", "location"].includes(
-          field.semanticType ?? "",
-        )
+        ["country", "location"].includes(field.semanticType ?? "")
       );
     case "dimension":
       return field.type !== "interval";
@@ -1993,13 +2009,30 @@ export function compileCanvasVisualization(
           "Remove this unsupported role.",
         );
     }
-    if (input.presetId === "waterfall") {
-      const refs = ["order", "delta", "base", "total"].flatMap(
-        (role) => input.bindings[role] ?? [],
+    if (!CANVAS_MIXED_DATASET_PRESETS.has(input.presetId)) {
+      const bound = Object.entries(input.bindings).flatMap(([role, refs]) =>
+        refs.map((ref) => ({ role, ref })),
       );
-      if (refs.some((ref) => ref.datasetId !== refs[0]!.datasetId))
+      const { category, series } = input.bindings;
+      const anchor = (category?.[0] ?? bound[0]?.ref)?.datasetId;
+      // Category bars also set measures of other queries side by side, by
+      // the category field each query has.
+      const sharesCategory = (role: string, ref: ColumnRef) =>
+        input.presetId === "category-bar" &&
+        role === "value" &&
+        [category?.[0], series?.[0]].every(
+          (named) =>
+            !named ||
+            !resolve ||
+            resolve({ datasetId: ref.datasetId, fieldId: named.fieldId }),
+        );
+      const other = bound.find(
+        ({ role, ref }) =>
+          ref.datasetId !== anchor && !sharesCategory(role, ref),
+      );
+      if (other)
         issue(
-          ["bindings", "delta"],
+          ["bindings", other.role],
           "MIXED_DATASETS",
           "Align the datasets into one before drawing them.",
         );
@@ -2032,6 +2065,8 @@ export function compileCanvasVisualization(
         ["q1", "median", "q3", "lower", "upper"],
       ] as const;
       for (const roles of pairedRoles) {
+        // A value is only paired with a target; alone it may carry any units.
+        if (roles[0] === "value" && !input.bindings.target?.length) continue;
         const filled = roles.flatMap((role) =>
           (input.bindings[role] ?? []).flatMap((ref) => {
             const field = resolve(ref);

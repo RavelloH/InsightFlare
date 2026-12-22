@@ -6,6 +6,7 @@ import {
 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
   CANVAS_FIELD_STYLES,
+  CANVAS_MIXED_DATASET_PRESETS,
   type CanvasOptionKey,
   type CanvasPreset,
   canvasRoleAccepts,
@@ -133,7 +134,7 @@ const sameRef = (a: ColumnRef, b: ColumnRef) =>
 const ROLE_SEMANTICS: Readonly<Record<string, readonly string[]>> = {
   time: ["time-bucket"],
   date: ["time-bucket"],
-  location: ["country", "region", "city"],
+  location: ["country"],
   x: ["day-of-week"],
   y: ["hour-of-day"],
   cohort: ["cohort-start"],
@@ -169,6 +170,44 @@ function roleScore(
   return score;
 }
 
+/** Roles drawn against one another, so their fields share a unit. */
+const UNIT_PARTNERS: readonly (readonly string[])[] = [
+  ["lower", "upper"],
+  ["before", "after"],
+  ["actual", "target"],
+  ["value", "target"],
+  ["q1", "median", "q3", "lower", "upper"],
+];
+const TREND_PRESETS = new Set(["line", "step", "area", "time-bar", "combo"]);
+/** Charts that list their measures apart, whatever their units. */
+const UNIT_FREE_PRESETS = new Set(["metric-list", "table", "pivot-table"]);
+
+/** The dataset a single-query chart takes its fields from. */
+function primaryDataset(
+  preset: CanvasPreset,
+  bindings: Readonly<Record<string, readonly ColumnRef[]>>,
+  fields: readonly BindableField[],
+  preferDataset: string | undefined,
+): string | undefined {
+  const required = Object.entries(preset.roles).filter(
+    ([, rule]) => rule.min > 0,
+  );
+  for (const [role] of required) {
+    const bound = bindings[role]?.[0];
+    if (bound) return bound.datasetId;
+  }
+  const satisfied = (id: string) =>
+    required.filter(
+      ([, rule]) =>
+        fields.filter(
+          (field) => field.datasetId === id && isEligible(rule, field.column),
+        ).length >= rule.min,
+    ).length + (id === preferDataset ? 0.5 : 0);
+  return [...new Set(fields.map((field) => field.datasetId))].sort(
+    (a, b) => satisfied(b) - satisfied(a),
+  )[0];
+}
+
 /**
  * Fills a preset's field roles from the available fields. Refs to fields a
  * fresh read no longer has are dropped first. `required` fills each role up
@@ -199,14 +238,47 @@ export function autoBindVisual(
     if (kept.length !== refs.length) changed = true;
     bindings[role] = kept;
   }
+  const primary = CANVAS_MIXED_DATASET_PRESETS.has(preset.id)
+    ? undefined
+    : primaryDataset(preset, bindings, fields, preferDataset);
+  if (primary && fill === "all")
+    for (const [role, refs] of Object.entries(bindings)) {
+      const kept = refs.filter((ref) => ref.datasetId === primary);
+      if (kept.length !== refs.length) changed = true;
+      bindings[role] = kept;
+    }
+  const candidates = primary
+    ? fields.filter((field) => field.datasetId === primary)
+    : fields;
+  const unitOf = (ref: ColumnRef) =>
+    fields.find(
+      (field) =>
+        field.datasetId === ref.datasetId && field.column.id === ref.fieldId,
+    )?.column.unit ?? null;
   const used = () => Object.values(bindings).flat();
   const take = (role: string, rule: PresetRole, limit: number) => {
     const current = bindings[role] ?? [];
-    const ranked = fields
+    const partners = UNIT_PARTNERS.filter((group) => group.includes(role))
+      .flat()
+      .filter((other) => other !== role)
+      .flatMap((other) => bindings[other] ?? [])
+      .map(unitOf);
+    // A list filled past its minimum keeps to the units one scale can carry.
+    const units =
+      limit > rule.min &&
+      rule.kind === "numeric" &&
+      !UNIT_FREE_PRESETS.has(preset.id)
+        ? TREND_PRESETS.has(preset.id)
+          ? 2
+          : 1
+        : Number.POSITIVE_INFINITY;
+    const ranked = candidates
       .map((field, index) => ({
         field,
         index,
-        score: roleScore(role, field, preferDataset),
+        score:
+          roleScore(role, field, preferDataset) +
+          (partners.includes(field.column.unit ?? null) ? 15 : 0),
       }))
       .sort((a, b) => b.score - a.score || a.index - b.index)
       .map(({ field }) => field);
@@ -215,6 +287,9 @@ export function autoBindVisual(
       const ref = { datasetId: field.datasetId, fieldId: field.column.id };
       if (!isEligible(rule, field.column)) continue;
       if (used().some((item) => sameRef(item, ref))) continue;
+      const taken = new Set(current.map(unitOf));
+      if (!taken.has(field.column.unit ?? null) && taken.size >= units)
+        continue;
       current.push(ref);
       changed = true;
     }
@@ -226,6 +301,10 @@ export function autoBindVisual(
     for (const [role, rule] of roles)
       if (rule.max > 1 && rule.kind !== "any" && !rule.manual)
         take(role, rule, rule.max);
+  // A distribution of a grouped query is drawn once per group.
+  if (fill === "all" && preset.statistical)
+    for (const [role, rule] of roles)
+      if (role === "group" || role === "series") take(role, rule, 1);
   if (!changed) return visual;
   return {
     ...visual,

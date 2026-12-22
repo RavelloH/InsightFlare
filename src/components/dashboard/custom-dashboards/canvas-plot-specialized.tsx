@@ -14,6 +14,7 @@ import {
   type CohortDataset,
   createDatasetKey,
   type DatasetMetadata,
+  datasetValue,
 } from "@/lib/analytics/dataset";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import {
@@ -24,6 +25,7 @@ import { type TimeWindow } from "@/lib/dashboard/query-state";
 import { FILTER_DOCUMENT_VERSION } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import { buildFunnelVisualizationLabels } from "@/lib/product-ui-labels/funnel";
 import { buildRetentionLabels } from "@/lib/product-ui-labels/retention";
 
@@ -36,7 +38,7 @@ import {
   canvasFieldValue,
   canvasNumber,
   type CanvasViewModel,
-  formatCanvasCell,
+  formatCanvasFieldCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
 import { canvasValueText } from "./category-labels";
@@ -189,25 +191,29 @@ function CanvasGeo({ model, locale, messages, focus }: CanvasSpecializedProps) {
         : null;
     const locationLabel =
       canvasValueText(location, row, locale, model.visual) ??
-      formatCanvasCell(place, locale, location.column);
+      formatCanvasFieldCell(place, locale, location, model.visual);
     return {
       country,
       key: `${country ?? locationLabel}:${index}`,
       label: locationLabel,
-      exact: formatCanvasCell(measure, locale, value.column),
+      exact: formatCanvasFieldCell(measure, locale, value, model.visual),
       quantity: canvasNumber(measure, value.column)?.value ?? null,
       row,
     };
   });
   const measures = new Map<string, GeoPointsMapCountryMeasure>();
+  // Values the map has no country for are counted, not dropped unsaid.
+  let unmatched = 0;
   for (const row of rows) {
+    if (row.quantity == null) continue;
     if (
       !row.country ||
-      row.quantity == null ||
-      !/^[A-Z]{2,3}$/.test(row.country)
-    )
+      !/^[A-Z]{2}$/.test(row.country) ||
+      measures.has(row.country)
+    ) {
+      unmatched++;
       continue;
-    if (measures.has(row.country)) return null;
+    }
     const compared = previous
       ? referenceTipRows(
           { model, locale, messages },
@@ -238,7 +244,8 @@ function CanvasGeo({ model, locale, messages, focus }: CanvasSpecializedProps) {
   const quantities = [...measures.values()].map((measure) => measure.value);
   const max = Math.max(0, ...quantities.map(Math.abs));
   const signed = quantities.some((quantity) => quantity < 0);
-  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+  const shown = (quantity: number) =>
+    formatCanvasFieldCell(datasetValue(quantity), locale, value, model.visual);
   const axis = value.column.unit
     ? `${value.column.label} (${value.column.unit})`
     : value.column.label;
@@ -265,7 +272,7 @@ function CanvasGeo({ model, locale, messages, focus }: CanvasSpecializedProps) {
       >
         <span className="mr-1">{axis}</span>
         <span className="font-mono tabular-nums">
-          {number.format(signed ? -max : 0)}
+          {shown(signed ? -max : 0)}
         </span>
         {(signed
           ? [
@@ -282,7 +289,17 @@ function CanvasGeo({ model, locale, messages, focus }: CanvasSpecializedProps) {
             style={{ background: `var(${token})` }}
           />
         ))}
-        <span className="font-mono tabular-nums">{number.format(max)}</span>
+        <span className="font-mono tabular-nums">{shown(max)}</span>
+        {unmatched ? (
+          <span data-canvas-geo-unmatched className="ml-1">
+            {getRuntimeMessages(
+              locale,
+            ).customDashboards.canvas.render.unmatched.replace(
+              "{count}",
+              String(unmatched),
+            )}
+          </span>
+        ) : null}
       </div>
       <table className="sr-only">
         <caption>

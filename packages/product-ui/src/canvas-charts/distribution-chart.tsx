@@ -90,6 +90,10 @@ export interface CanvasDistributionScene {
   readonly yFormat: (value: number) => string;
   readonly xName?: string;
   readonly yName?: string;
+  /** Groups left out, shown as "+N" after the legend. */
+  readonly more?: number;
+  /** Already formatted, such as how many samples fall outside the bins. */
+  readonly note?: string;
 }
 
 export interface CanvasDistributionChartProps {
@@ -299,9 +303,15 @@ export function CanvasDistributionChart({
       xName={scene.xName}
       yName={scene.yName}
       legend={legend}
+      more={scene.more}
       flush={!showAxes}
     >
       <DistributionPlot scene={scene} showAxes={showAxes} />
+      {scene.note ? (
+        <p className="truncate px-2 text-right text-[11px] text-muted-foreground">
+          {scene.note}
+        </p>
+      ) : null}
     </CanvasChartFrame>
   );
 }

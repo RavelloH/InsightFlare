@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import {
+  CanvasChartEmpty,
   CanvasPairsChart,
   type CanvasPairsRow,
   type CanvasPairsScene,
@@ -112,7 +113,10 @@ export function canvasPairsScene(
       b = after ? number(after, row) : 0;
     return a == null || b == null ? [] : [{ row, a, b }];
   });
-  if (mode === "range-bar" && all.some(({ a, b }) => a > b)) return null;
+  // A row whose lower end is above its upper end has no range to draw; it is
+  // left out of the count shown.
+  const drawable =
+    mode === "range-bar" ? all.filter(({ a, b }) => a <= b) : all;
   // A colour the user gave a measure wins: each end of a dumbbell takes its
   // own; a lollipop or range bar has one.
   const own = (field: CanvasBoundField | undefined) => {
@@ -126,7 +130,7 @@ export function canvasPairsScene(
     (mode === "range-bar" ? own(before) : undefined) ??
     resolveCanvasColor();
   const neutral = (dumbbell ? own(before) : undefined) ?? NEUTRAL;
-  const shown = cappedRows(cat, all, dataCap(props, 16));
+  const shown = cappedRows(cat, drawable, dataCap(props, 16));
   const previousOf = (row: DatasetRow) => {
     const key = createDatasetKey(row.key);
     const a = previousA?.get(key);
@@ -181,13 +185,10 @@ export function canvasPairsScene(
     // Four steps fit beside the category labels without thinning.
     axis: plotValueAxis(domain, 4, false),
     format: (value) => tickText(props, before, value),
-    // A name the user gave a field in the editor wins over the column's own.
-    sides: [before, after].map((field) =>
-      field
-        ? (canvasFieldOverride(field, props.model.visual)?.label ??
-          field.column.label)
-        : "",
-    ) as [string, string],
+    sides: [before, after].map((field) => field?.column.label ?? "") as [
+      string,
+      string,
+    ],
     paired: Boolean(after),
     unitName: unit(before),
     previousLabel: chartReferenceLabels(props.messages).previous,
@@ -288,6 +289,13 @@ function pairsLegend(props: CanvasPlotProps, scene: CanvasPairsScene) {
  */
 export function CanvasPairsPlot(props: CanvasPlotProps) {
   const scene = useMemo(() => canvasPairsScene(props), [props]);
+  if (scene?.mode === "range-bar" && !scene.rows.length && scene.shown[1])
+    return (
+      <CanvasChartEmpty
+        unsupported
+        text={props.messages.customDashboards.card.rangeReversed}
+      />
+    );
   if (!scene || !scene.rows.length) return <PlotEmpty props={props} />;
   const { legend, more } = plotLegend(props, pairsLegend(props, scene));
   return (

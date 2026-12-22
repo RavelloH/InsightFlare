@@ -254,9 +254,13 @@ export function range(
   }
   return [lo, hi];
 }
-export function padded(domain: readonly [number, number]): [number, number] {
-  const pad = (domain[1] - domain[0]) * 0.04;
-  return [domain[0] - pad, domain[1] + pad];
+/** Room around the outer marks, never past zero into a sign the data lacks. */
+export function padded([lo, hi]: readonly [number, number]): [number, number] {
+  const pad = (hi - lo) * 0.04;
+  return [
+    lo >= 0 ? Math.max(0, lo - pad) : lo - pad,
+    hi <= 0 ? Math.min(0, hi + pad) : hi + pad,
+  ];
 }
 export function tickText(
   props: CanvasPlotProps,

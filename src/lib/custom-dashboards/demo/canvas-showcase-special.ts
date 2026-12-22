@@ -133,8 +133,10 @@ function make(
   });
 }
 
-function pairedMeasures() {
+/** Ranked by the first measure, unless another one is named. */
+function pairedMeasures(rankedBy?: string) {
   return events({
+    ...(rankedBy ? { sort: { id: rankedBy, direction: "desc" } } : {}),
     dimensions: [model, source],
     measures: [
       { id: "duration", operation: "avg", field: duration },
@@ -251,7 +253,7 @@ export const SPECIAL_CANVAS_CARDS: readonly DashboardCardV2[] = [
     fixed("retention.cohorts", "cohort-matrix", {}, { granularity: "week" }),
     { cohort: "cohort", age: "age", retention: "retention" },
   ),
-  make("table", "Model usage and duration", pairedMeasures(), {
+  make("table", "Model usage and duration", pairedMeasures(count.id), {
     dimensions: ["model", "source"],
     measures: ["runs", "tokens", "duration"],
   }),

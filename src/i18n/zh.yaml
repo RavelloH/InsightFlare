@@ -3751,6 +3751,7 @@ customDashboards:
     activeHours: 活跃时段
     currentPeriod: 本期
     newInPeriod: 新
+    rangeReversed: "每一行的下限都高于上限"
   definitions:
     traffic.visitors: 访客
     traffic.views: 浏览量
@@ -4357,6 +4358,7 @@ customDashboards:
         markNotSupported: "不支持这种图形"
         invalidLayout: "布局无效"
         mixedDatasets: "字段来自不同的数据，请先对齐合并"
+        ungroupedDimension: "查询的分组维度多于图表显示的维度"
       transform:
         invalidTransform: "转换的设置无效"
         unknownDataset: "引用的查询不存在"
@@ -4459,6 +4461,12 @@ customDashboards:
       thresholdWarn: "警告"
       thresholdBad: "危险"
     render:
+      comparison: "对比值"
+      outOfRange: "范围外 {count}"
+      dailyOnly: "日历图需要按天的数据"
+      perArea: "每单位面积"
+      unmatched: "{count} 项无法在地图上匹配"
+      pivotTooLarge: "行列组合超过 32000 个单元格，请缩小时间范围或减少维度"
       partial: "数据不完整"
       approximate: "近似值"
       precision: "未报告精度"

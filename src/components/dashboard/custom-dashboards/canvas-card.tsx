@@ -61,6 +61,15 @@ export function useCanvasCardSelection(): CanvasCardSelection {
   };
 }
 
+/** A text card draws no data, even when queries are left from another chart. */
+export function canvasCardReads(card: DashboardCardV2): boolean {
+  const { visualization } = card;
+  return (
+    card.queries.length > 0 &&
+    !(visualization.mode === "preset" && visualization.presetId === "text")
+  );
+}
+
 /** How often a card with a realtime figure reads again while it is shown. */
 export const CANVAS_REALTIME_REFRESH_MS = 30_000;
 
@@ -108,7 +117,7 @@ export function useCanvasCardData(input: {
         ? read()
         : scheduleCardRead(signal, read);
     },
-    enabled: input.enabled && input.card.queries.length > 0,
+    enabled: input.enabled && canvasCardReads(input.card),
     staleTime: realtime ? CANVAS_REALTIME_REFRESH_MS : 60_000,
     // A realtime figure keeps itself current; the rest of the card reads
     // with it, so a card is always one consistent read.
@@ -169,7 +178,7 @@ export function CanvasCard({
       relabelCanvasDatasets(card, read.data?.referenceDatasets ?? [], locale),
     [card, read.data?.referenceDatasets, locale],
   );
-  const noQuery = card.queries.length === 0;
+  const noQuery = !canvasCardReads(card);
   const issue = read.data?.queries.find((query) => query.status === "error");
   const transformIssue = read.data?.transformIssues[0];
   const referenceBudgetExceeded = read.data?.queries.some(
@@ -197,6 +206,7 @@ export function CanvasCard({
           visual={card.visualization}
           datasets={datasets}
           reference={reference}
+          sameWindow={selection.reference?.mode === "same"}
           size={size}
           locale={locale}
           messages={messages}

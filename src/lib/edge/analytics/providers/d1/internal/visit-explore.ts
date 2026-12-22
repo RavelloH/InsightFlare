@@ -1,4 +1,5 @@
 import { AGGREGATE_OPERATORS } from "@/lib/analytics/calculation";
+import { pinExploreStatisticEdges } from "@/lib/analytics/explore-statistic-values";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
   type EventExploreExecution,
@@ -521,7 +522,15 @@ export async function queryVisitExploreFromD1(
     );
     guard();
     const refRows = orderExploreRows(
-      await readRows(env, siteId, ref, guard),
+      await readRows(
+        env,
+        siteId,
+        {
+          ...ref,
+          statistics: pinExploreStatisticEdges(ref.statistics, rows),
+        },
+        guard,
+      ),
       columns,
       input.sort,
     );

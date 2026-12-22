@@ -101,6 +101,7 @@ function queryColumns(query: DashboardQueryV2): {
           : "table",
     columns,
     ...(query.shape === "matrix" ? { grain: "day-of-week/hour" } : {}),
+    ...(query.shape === "time-series" ? { grain: "interval" } : {}),
   };
 }
 
@@ -108,13 +109,19 @@ function emptyTable(
   id: string,
   columns: readonly DatasetColumn[],
   grain?: string,
+  range = 0,
 ): DatasetTable {
   return {
     id,
     kind: "table",
     columns: [...columns],
     rows: [],
-    metadata: { ...STATIC_METADATA, ...(grain ? { grain } : {}) },
+    metadata: {
+      ...STATIC_METADATA,
+      // Stands for the reporting window: queries with one range share it.
+      window: { fromMs: range, toMs: range + 1, timeZone: "UTC" },
+      ...(grain ? { grain } : {}),
+    },
   };
 }
 
@@ -139,7 +146,10 @@ export function inferCanvasCardSchema(
 ): Map<string, CanvasDatasetSchema> {
   const schemas = new Map<string, CanvasDatasetSchema>();
   const tables = new Map<string, DatasetTable>();
+  const ranges: string[] = [];
   for (const [index, query] of card.queries.entries()) {
+    const range = JSON.stringify(query.context?.range ?? null);
+    if (!ranges.includes(range)) ranges.push(range);
     try {
       const { kind, columns, grain } = queryColumns(query);
       schemas.set(query.id, {
@@ -152,7 +162,10 @@ export function inferCanvasCardSchema(
       // Funnel and cohort results are business datasets: transforms cannot
       // take them as tables, exactly as at read time.
       if (kind === "table")
-        tables.set(query.id, emptyTable(query.id, columns, grain));
+        tables.set(
+          query.id,
+          emptyTable(query.id, columns, grain, ranges.indexOf(range)),
+        );
     } catch (error) {
       schemas.set(query.id, errorOf(query.id, error, ["queries", index]));
     }

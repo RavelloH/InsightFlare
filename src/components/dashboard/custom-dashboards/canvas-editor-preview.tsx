@@ -17,7 +17,7 @@ import { putCanvasCard } from "@/lib/custom-dashboards/editor/canvas-draft";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
-import { useCanvasCardData } from "./canvas-card";
+import { canvasCardReads, useCanvasCardData } from "./canvas-card";
 import { relabelCanvasDatasets } from "./canvas-column-labels";
 import { type Copy, SizeChoice } from "./canvas-editor-fields";
 import { Reveal } from "./canvas-editor-motion";
@@ -121,7 +121,7 @@ export function useCanvasEditorPreview({
       ),
     [shownCard, read.data?.referenceDatasets, locale],
   );
-  const status = !shownCard.queries.length
+  const status = !canvasCardReads(shownCard)
     ? "ready"
     : read.isError
       ? "error"

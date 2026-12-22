@@ -289,6 +289,50 @@ export function resolveExploreStatisticEdges<F>(
   });
 }
 
+/**
+ * A compared window counts into the edges the current one resolved, so both
+ * line up; its samples outside them count as under- or overflow. Without
+ * current values it chooses its own.
+ */
+export function pinExploreStatisticEdges<S extends ExploreStatistic<unknown>>(
+  statistics: readonly S[] | undefined,
+  rows: readonly {
+    readonly statistics?: Readonly<Record<string, ExploreStatisticValue>>;
+  }[],
+): S[] | undefined {
+  return statistics?.map((stat) => {
+    if (
+      (stat.operation !== "histogram" &&
+        stat.operation !== "density" &&
+        stat.operation !== "cdf") ||
+      stat.edges
+    )
+      return stat;
+    for (const row of rows) {
+      const value: ExploreStatisticValue | undefined =
+        row.statistics?.[stat.id];
+      if (
+        !value ||
+        !("bins" in value) ||
+        value.operation === "histogram_2d" ||
+        !value.sample.valid
+      )
+        continue;
+      const first = value.bins[0];
+      if (!first) continue;
+      return {
+        ...stat,
+        bins: undefined,
+        edges: [
+          first.interval.lower,
+          ...value.bins.map(({ interval }) => interval.upper),
+        ],
+      } as S;
+    }
+    return stat;
+  });
+}
+
 export function evaluateExploreStatistic(
   stat: ExploreStatistic<unknown>,
   observations: ExploreStatisticObservations,

@@ -457,15 +457,15 @@ describe("Canvas presets in the V1 anatomy", () => {
     expect(single).not.toContain(">x</span>");
   });
 
-  it("ranks table rows by their first measure, shaded by share", () => {
+  it("keeps the query's row order in a table, shaded by share", () => {
     const bindings = { dimensions: [ref("c")], measures: [ref("v")] };
     const table = draw("table", bindings, "cube", three);
-    // C 4, A 3, B 1 of 8, in that order.
+    // A 3, B 1, C 4 of 8, as the query returned them.
     expect(table).toContain("background-size:50.00% 100%");
     expect(table).toContain("background-size:37.50% 100%");
     expect(table).toContain("background-size:12.50% 100%");
-    expect(table.indexOf(">C<")).toBeLessThan(table.indexOf(">A<"));
     expect(table.indexOf(">A<")).toBeLessThan(table.indexOf(">B<"));
+    expect(table.indexOf(">B<")).toBeLessThan(table.indexOf(">C<"));
     expect(table).toContain("text-right font-mono");
     // The fixed card layout: no column sized to its content.
     expect(table).not.toContain("w-px");
@@ -477,9 +477,9 @@ describe("Canvas presets in the V1 anatomy", () => {
     const top = draw("table", bindings, "cube", three, "cube", {
       displayLimit: 2,
     });
-    expect(top).toContain(">C<");
+    expect(top).toContain(">B<");
     expect(top).toContain(">A<");
-    expect(top).not.toContain(">B<");
+    expect(top).not.toContain(">C<");
   });
 
   it("reads table categories as the analysis pages do", () => {

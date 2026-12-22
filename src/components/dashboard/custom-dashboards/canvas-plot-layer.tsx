@@ -48,7 +48,6 @@ import {
   canvasFieldOverride,
   canvasFieldValue,
   canvasNumber,
-  formatCanvasCell,
   formatCanvasFieldCell,
   hasCanvasCompletePartition,
   sameCanvasDataset,
@@ -518,7 +517,7 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
       (row
         ? canvasValueText(x, row, props.locale, props.model.visual)
         : canvasCellText(x, cell, props.locale, props.model.visual)) ??
-        formatCanvasCell(cell, props.locale, x.column),
+        formatCanvasFieldCell(cell, props.locale, x, props.model.visual),
     );
   };
   if (preset === "range-band") {
@@ -813,7 +812,12 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
             const appearance = seriesAppearance(appearanceKey(group, v));
             const seriesName =
               canvasValueText(series, row, props.locale, props.model.visual) ??
-              formatCanvasCell(group, props.locale, series.column);
+              formatCanvasFieldCell(
+                group,
+                props.locale,
+                series,
+                props.model.visual,
+              );
             layer = {
               ...base,
               key: `${base.key}-${named.size}`,
@@ -1280,7 +1284,7 @@ export function specPlane(
       labels.set(
         id,
         canvasValueText(x, row, props.locale, props.model.visual) ??
-          formatCanvasCell(xCell, props.locale, x.column),
+          formatCanvasFieldCell(xCell, props.locale, x, props.model.visual),
       );
       exact.set(
         JSON.stringify([id, layer.id]),
@@ -1380,7 +1384,7 @@ function AxisChart({
                   key: createDatasetKey([cell]),
                   label:
                     canvasCellText(field, cell, props.locale, visual) ??
-                    formatCanvasCell(cell, props.locale, field.column),
+                    formatCanvasFieldCell(cell, props.locale, field, visual),
                   select: {
                     kind: "category" as const,
                     field: field.ref,
@@ -1505,7 +1509,13 @@ export function CanvasLayerPlot(props: CanvasPlotProps) {
                     value,
                     props.locale,
                     props.model.visual,
-                  ) ?? formatCanvasCell(value, props.locale, by.column)}
+                  ) ??
+                    formatCanvasFieldCell(
+                      value,
+                      props.locale,
+                      by,
+                      props.model.visual,
+                    )}
                 </h4>
                 <AxisChart plane={{ ...plane, sharedDomain }} props={props} />
               </div>

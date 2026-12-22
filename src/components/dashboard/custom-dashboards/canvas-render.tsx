@@ -52,6 +52,8 @@ interface CanvasRenderProps {
   readonly note?: string;
   readonly onSelect?: CanvasPlotProps["onSelect"];
   readonly seriesLabels?: CanvasPlotProps["seriesLabels"];
+  /** The reference is the same window under another filter, not a period before. */
+  readonly sameWindow?: boolean;
 }
 
 const EMPTY_DATASETS: readonly TypedDataset[] = [];
@@ -155,6 +157,7 @@ export function CanvasRender({
   note,
   onSelect,
   seriesLabels,
+  sameWindow,
 }: CanvasRenderProps) {
   const runtimeMessages: AppMessages = getRuntimeMessages(locale);
   const canvasMessages = runtimeMessages.customDashboards.canvas;
@@ -189,6 +192,38 @@ export function CanvasRender({
       : focus || width >= 520
         ? "detailed"
         : "standard";
+  // A category the reference lacks is new only when a period before was read
+  // whole.
+  const unknownReference =
+    sameWindow ||
+    model.reference.some(
+      ({ metadata }) =>
+        metadata.truncated ||
+        metadata.completeness === "partial" ||
+        Boolean(metadata.cursor),
+    );
+  const plotMessages = useMemo<AppMessages>(
+    () =>
+      unknownReference
+        ? {
+            ...messages,
+            dashboardHeader: sameWindow
+              ? {
+                  ...messages.dashboardHeader,
+                  previousPeriod: canvasMessages.render.comparison,
+                }
+              : messages.dashboardHeader,
+            customDashboards: {
+              ...messages.customDashboards,
+              card: {
+                ...messages.customDashboards?.card,
+                newInPeriod: "—",
+              },
+            },
+          }
+        : messages,
+    [messages, canvasMessages, sameWindow, unknownReference],
+  );
   const readyStatus = canvasReadyStatus(model, datasets);
   // Shares of only the returned rows of a breakdown, whose categories may
   // overlap, say so.
@@ -263,7 +298,7 @@ export function CanvasRender({
               title={title}
               size={size}
               locale={locale}
-              messages={messages}
+              messages={plotMessages}
               focus={focus}
               density={density}
               onSelect={selection}

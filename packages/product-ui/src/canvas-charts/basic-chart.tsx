@@ -33,6 +33,8 @@ import {
   CHART_COMPARISON_DASH,
   CHART_STROKE_WIDTH,
   ChartLegend,
+  ChartTooltipBox,
+  type ChartTooltipRow,
 } from "../charts/chart-chrome";
 import { DonutChart, type DonutChartDataPoint } from "../charts/donut-chart";
 import { HoverHint } from "../charts/hover-hint";
@@ -1037,16 +1039,32 @@ export interface CanvasRadarLine {
 }
 
 export interface CanvasRadarChartProps {
-  /** One row per axis: `label`, plus a number per line key (and `<key>Reference`). */
+  /** One row per axis: `label`, `index` into `tips`, plus a number per line
+   * key (and `<key>Reference`). */
   readonly rows: readonly Record<string, number | string>[];
   readonly lines: readonly CanvasRadarLine[];
+  /** The tooltip of each axis. */
+  readonly tips?: readonly {
+    readonly title: string;
+    readonly rows: readonly ChartTooltipRow[];
+  }[];
+  /** Series left out, counted at the end of the legend. */
+  readonly more?: number;
+  /** A short line under the chart, such as the count of axes left out. */
+  readonly note?: string;
 }
 
 /**
  * The V1 radar anatomy: hairline grid, 10px muted ticks, a 1.5px line over a
  * light fill; several series add a legend underneath.
  */
-export function CanvasRadarChart({ rows, lines }: CanvasRadarChartProps) {
+export function CanvasRadarChart({
+  rows,
+  lines,
+  tips,
+  more,
+  note,
+}: CanvasRadarChartProps) {
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col pb-3">
       <ChartContainer
@@ -1059,6 +1077,17 @@ export function CanvasRadarChart({ rows, lines }: CanvasRadarChartProps) {
             dataKey="label"
             tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
           />
+          {tips ? (
+            <ChartTooltip
+              cursor={false}
+              content={({ active, payload }) => {
+                const tip = tips[Number(payload?.[0]?.payload?.index)];
+                return active && tip ? (
+                  <ChartTooltipBox title={tip.title} rows={tip.rows} />
+                ) : null;
+              }}
+            />
+          ) : null}
           {lines.flatMap(({ key, referenceColor }) =>
             referenceColor
               ? [
@@ -1070,6 +1099,7 @@ export function CanvasRadarChart({ rows, lines }: CanvasRadarChartProps) {
                     stroke={referenceColor}
                     strokeWidth={CHART_STROKE_WIDTH}
                     strokeDasharray={CHART_COMPARISON_DASH}
+                    connectNulls
                     isAnimationActive={false}
                   />,
                 ]
@@ -1083,6 +1113,7 @@ export function CanvasRadarChart({ rows, lines }: CanvasRadarChartProps) {
               stroke={color}
               strokeWidth={1.5}
               fillOpacity={lines.length > 1 ? 0.12 : 0.2}
+              connectNulls
               isAnimationActive={false}
             />
           ))}
@@ -1096,7 +1127,13 @@ export function CanvasRadarChart({ rows, lines }: CanvasRadarChartProps) {
               color,
               label,
             }))}
+            more={more}
           />
+        </div>
+      ) : null}
+      {note ? (
+        <div className="px-4 text-right text-xs text-muted-foreground">
+          {note}
         </div>
       ) : null}
     </div>
