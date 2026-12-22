@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo } from "react";
 import { ChartContainer, ChartTooltip } from "@insightflare/ui/chart";
+import { VerticalScrollMask } from "@insightflare/ui/vertical-scroll-mask";
 import {
   Bar,
   CartesianGrid,
@@ -26,8 +27,11 @@ import {
   type ChartLegendItem,
   chartPlotMargin,
   useChartAnimation,
+  useHeldHighlight,
 } from "../charts/chart-chrome";
-import { SVG_MARK_GAP } from "../charts/chart-svg-kit";
+import { SvgTooltipLayer } from "../charts/chart-svg-kit";
+import { HoverHint } from "../charts/hover-hint";
+import { cn } from "../utils/cn";
 import {
   canvasAxisWidth,
   canvasCategoryTick,
@@ -110,14 +114,26 @@ export interface CanvasBarsColumn {
   readonly select?: unknown;
 }
 
+/** One part of a ratio bar, in both periods. */
 export interface CanvasBarsSegment {
   readonly key: string;
-  readonly share: number;
+  readonly label: string;
+  /** Drawn in place of the label text, such as an icon before the name. */
+  readonly content?: ReactNode;
   readonly color: string;
-  /** The previous period's share as [start, end] on the 0-1 strip. */
-  readonly reference?: readonly [number, number];
-  readonly refColor: string;
+  /** 0-1; a part with no share draws no segment. */
+  readonly share: number;
+  readonly shareText: string;
+  readonly valueText: string;
+  /** Its share of the previous period, when one is compared. */
+  readonly previousShare?: number;
+  readonly previousColor: string;
+  /** The previous segment keeps its own colour and is dashed. */
+  readonly dashed?: boolean;
+  /** How the share moved, in the list. */
+  readonly change?: ReactNode;
   readonly tip: CanvasChartTip;
+  /** Handed back on click, to filter by this part. */
   readonly select?: unknown;
 }
 
@@ -166,8 +182,16 @@ export type CanvasBarsScene =
   | {
       readonly kind: "ratio";
       readonly segments: readonly CanvasBarsSegment[];
-      /** The label at the strip's end. */
-      readonly end: string;
+      /** The bars alone; with names and shares; or with totals and values. */
+      readonly detail: "bar" | "legend" | "full";
+      /** False when the card hides its legend. */
+      readonly legend: boolean;
+      /** The measure's name, beside the total. */
+      readonly unit: string;
+      readonly total: string;
+      /** Set when there is a previous period, which draws a second bar. */
+      readonly previousTotal?: string;
+      readonly previousLabel: string;
     };
 
 export interface CanvasBarsChartProps {
@@ -771,120 +795,174 @@ function ColumnsChart({
   );
 }
 
-/** The previous period's shares: a thin segmented gold strip under the bar. */
-const RATIO_STRIP = 4;
-
-function ratioShape(segment: CanvasBarsSegment) {
-  return function RatioMark(raw: unknown) {
-    const shape = raw as MarkShapeProps;
-    const { y = 0, height = 0, background } = shape;
-    if (
-      !segment.reference ||
-      background?.x === undefined ||
-      background.width === undefined
-    )
-      return <Rectangle {...shape} />;
-    const px = axisPixel([0, 1], background.x, background.width);
-    const start = px(segment.reference[0]),
-      end = px(segment.reference[1]);
-    return (
-      <g>
-        <Rectangle {...shape} />
-        <rect
-          x={start}
-          y={y + height + RATIO_STRIP}
-          width={Math.max(0, end - start)}
-          height={RATIO_STRIP}
-          fill={segment.refColor}
-          stroke={SVG_MARK_GAP}
-          strokeWidth={1}
-        />
-      </g>
-    );
-  };
+interface RatioParts {
+  readonly scene: RatioScene;
+  readonly held: string | null;
+  readonly onHold: (key: string | null) => void;
+  readonly onSelect?: CanvasChartSelect;
 }
 
-function RatioChart({
+/** One period's bar: a segment per part, as wide as its share. */
+function RatioBar({
+  scene,
+  held,
+  onHold,
+  onSelect,
+  previous = false,
+}: RatioParts & { readonly previous?: boolean }) {
+  return (
+    <div
+      role="group"
+      aria-label={previous ? scene.previousLabel : scene.unit}
+      className={cn(
+        "flex w-full overflow-hidden bg-muted",
+        scene.detail === "legend" ? "h-6" : "h-8",
+      )}
+    >
+      {scene.segments.map((segment, index) => {
+        const share = previous ? (segment.previousShare ?? 0) : segment.share;
+        if (!(share > 0)) return null;
+        const color = previous ? segment.previousColor : segment.color;
+        const pick =
+          segment.select !== undefined && onSelect
+            ? () => onSelect(segment.select)
+            : undefined;
+        return (
+          <button
+            key={segment.key}
+            type="button"
+            data-canvas-tip={index}
+            aria-label={`${segment.label}: ${segment.shareText}`}
+            onClick={pick}
+            onPointerEnter={() => onHold(segment.key)}
+            onPointerLeave={() => onHold(null)}
+            onFocus={() => onHold(segment.key)}
+            onBlur={() => onHold(null)}
+            className={cn(
+              "h-full min-w-0 shrink-0 border-r border-background p-0 transition-opacity last:border-r-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              pick ? "cursor-pointer" : "cursor-default",
+              held !== null && held !== segment.key && "opacity-30",
+            )}
+            style={{
+              width: `${share * 100}%`,
+              ...(previous && segment.dashed
+                ? {
+                    background: `color-mix(in srgb, ${color} 25%, transparent)`,
+                    border: `1px dashed ${color}`,
+                  }
+                : { backgroundColor: color }),
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+/** Every part's name and share, and with room its value and change. */
+function RatioList({ scene, held, onHold }: RatioParts) {
+  const full = scene.detail === "full";
+  return (
+    <VerticalScrollMask
+      className="min-h-0 min-w-0 text-xs"
+      maskClassName="from-card via-card/80 to-transparent"
+      syncKey={scene.segments.length}
+    >
+      <ul
+        className={cn(
+          "@container grid gap-x-6",
+          full
+            ? "grid-cols-[repeat(auto-fill,minmax(min(16rem,100%),1fr))]"
+            : "grid-cols-[repeat(auto-fill,minmax(min(7.5rem,100%),1fr))]",
+        )}
+      >
+        {scene.segments.map((segment) => (
+          <li
+            key={segment.key}
+            onPointerEnter={() => onHold(segment.key)}
+            onPointerLeave={() => onHold(null)}
+            className={cn(
+              "flex min-w-0 items-center gap-2 transition-opacity",
+              full ? "h-7" : "h-5",
+              held !== null && held !== segment.key && "opacity-50",
+            )}
+          >
+            <span
+              aria-hidden="true"
+              className="size-2.5 shrink-0"
+              style={{ backgroundColor: segment.color }}
+            />
+            <HoverHint content={segment.label} whenTruncated>
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                {segment.content ?? segment.label}
+              </span>
+            </HoverHint>
+            {full ? (
+              <span className="hidden shrink-0 font-mono text-muted-foreground tabular-nums @[18rem]:inline">
+                {segment.valueText}
+              </span>
+            ) : null}
+            <span className="shrink-0 font-mono font-medium tabular-nums">
+              {segment.shareText}
+            </span>
+            {full && segment.change ? (
+              <span className="flex w-16 shrink-0 justify-end">
+                {segment.change}
+              </span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </VerticalScrollMask>
+  );
+}
+
+/** The V1 share anatomy: total, a bar per period, then the parts by name. */
+function RatioView({
   scene,
   onSelect,
 }: {
   readonly scene: RatioScene;
   readonly onSelect?: CanvasChartSelect;
 }) {
-  const animation = useChartAnimation();
-  const [hover, setHover] = useState<string | null>(null);
-  const data = useMemo(
-    () => [
-      Object.fromEntries([
-        ["key", "ratio"],
-        ...scene.segments.map((segment) => [segment.key, segment.share]),
-      ]),
-    ],
+  const [held, onHold] = useHeldHighlight();
+  const tips = useMemo(
+    () => scene.segments.map((segment) => segment.tip),
     [scene],
   );
-  const tip = scene.segments.find((segment) => segment.key === hover)?.tip;
-  const shapes = useMemo(
-    () =>
-      new Map(
-        scene.segments.some((segment) => segment.reference)
-          ? scene.segments.map((segment) => [segment.key, ratioShape(segment)])
-          : [],
-      ),
-    [scene],
-  );
+  const parts = { scene, held, onHold, onSelect };
   return (
-    <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
-      <ComposedChart
-        layout="vertical"
-        data={data}
-        // Only the two end labels: the bar keeps the title's 16px sides.
-        margin={{ top: 8, right: 8, bottom: 0, left: 8 }}
-        // One band: a 25% gap on each side leaves the bar half the height.
-        barCategoryGap="25%"
-        onMouseLeave={() => setHover(null)}
-      >
-        <XAxis
-          type="number"
-          domain={[0, 1]}
-          ticks={[0, 1]}
-          tickFormatter={(value: number) => (value ? scene.end : "0%")}
-          tick={CHART_TICK}
-          tickLine={false}
-          axisLine={false}
-        />
-        <YAxis type="category" dataKey="key" hide />
-        <ChartTooltip
-          cursor={false}
-          content={({ active }) =>
-            active ? <CanvasChartTipBox tip={tip} /> : null
-          }
-        />
-        {scene.segments.map((segment) => (
-          <Bar
-            key={segment.key}
-            dataKey={segment.key}
-            stackId="ratio"
-            fill={segment.color}
-            // A thin card-coloured seam keeps neighbouring segments apart.
-            stroke={SVG_MARK_GAP}
-            strokeWidth={1}
-            shape={shapes.get(segment.key)}
-            onMouseEnter={() => setHover(segment.key)}
-            onClick={
-              segment.select !== undefined && onSelect
-                ? () => onSelect(segment.select)
-                : undefined
-            }
-            className={
-              segment.select !== undefined && onSelect
-                ? "cursor-pointer"
-                : undefined
-            }
-            {...animation}
-          />
-        ))}
-      </ComposedChart>
-    </ChartContainer>
+    <SvgTooltipLayer
+      tips={tips}
+      className={cn(
+        "flex min-h-0 w-full min-w-0 flex-1 flex-col gap-3 px-4 pb-3",
+        scene.detail === "bar" && "justify-center",
+      )}
+    >
+      {scene.detail === "full" ? (
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+          <p className="max-w-full truncate text-xs text-muted-foreground">
+            <span className="mr-2 font-mono text-2xl font-semibold text-foreground tabular-nums">
+              {scene.total}
+            </span>
+            {scene.unit}
+          </p>
+          {scene.previousTotal ? (
+            <p className="shrink-0 text-xs text-muted-foreground">
+              {scene.previousLabel}
+              <span className="ml-2 font-mono text-foreground tabular-nums">
+                {scene.previousTotal}
+              </span>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="grid shrink-0 gap-1.5">
+        <RatioBar {...parts} />
+        {scene.previousTotal ? <RatioBar {...parts} previous /> : null}
+      </div>
+      {scene.legend && scene.detail !== "bar" ? <RatioList {...parts} /> : null}
+    </SvgTooltipLayer>
   );
 }
 
@@ -900,12 +978,7 @@ export function CanvasBarsChart({
   onSelect,
 }: CanvasBarsChartProps) {
   if (scene.kind === "ratio")
-    return (
-      // The bar has no labels of its own, so the legend names each colour.
-      <CanvasChartFrame legend={legend} more={more}>
-        <RatioChart scene={scene} onSelect={onSelect} />
-      </CanvasChartFrame>
-    );
+    return <RatioView scene={scene} onSelect={onSelect} />;
   if (scene.kind === "columns")
     return (
       <CanvasChartFrame

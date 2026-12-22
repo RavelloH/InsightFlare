@@ -464,6 +464,56 @@ describe("SVG scenes in the V1 chart language", () => {
     expect(scene.legend.at(-1)?.label).toBe("Σ % · Unlisted 50%");
   });
 
+  it("compares ratio shares, keeping what the previous bar no longer names", () => {
+    const table = (values: Record<string, number>): DatasetTable => {
+      const total = Object.values(values).reduce((a, b) => a + b, 0);
+      const data = source(
+        "ratio",
+        [col("model", "string"), col("runs", "integer", "measure")],
+        Object.entries(values).map(([name, runs]) => ({ model: name, runs })),
+        { runs: total },
+      );
+      return {
+        ...data,
+        rows: data.rows.map((row) => ({ ...row, key: [row.values.model!] })),
+      };
+    };
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "ratio-bar",
+      presetVersion: 1,
+      bindings: {
+        category: [{ datasetId: "ratio", fieldId: "model" }],
+        weight: [{ datasetId: "ratio", fieldId: "runs" }],
+      },
+    });
+    const scene = canvasBarsScene({
+      model: buildCanvasViewModel(
+        visual,
+        [table({ astra: 6, luna: 2 })],
+        [table({ astra: 5, gone: 5 })],
+        "cube",
+      ),
+      size: "cube",
+      locale: "en",
+      messages,
+    });
+    if (scene?.kind !== "ratio") throw new Error("expected a ratio bar");
+    expect(scene.detail).toBe("bar");
+    expect(
+      scene.segments.map(({ key, share, previousShare }) => [
+        key,
+        share,
+        previousShare,
+      ]),
+    ).toEqual([
+      ["s0", 0.75, 0.5],
+      ["s1", 0.25, 0],
+      ["rest", 0, 0.5],
+    ]);
+    expect(scene.segments[0]?.tip.rows.at(-1)?.value).toBe("+25.0%");
+  });
+
   it("draws the previous pareto share over the current column order", () => {
     const table = (values: Record<string, number>): DatasetTable => {
       const total = Object.values(values).reduce((a, b) => a + b, 0);

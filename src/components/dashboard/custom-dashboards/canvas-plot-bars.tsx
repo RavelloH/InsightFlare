@@ -21,7 +21,11 @@ import {
   chartReferenceLabels,
   chartShowsAxes,
 } from "./canvas-chart-chrome";
-import { canvasMetricPolarity } from "./canvas-metric-presentation";
+import {
+  canvasMetricPolarity,
+  CanvasShareChange,
+  formatCanvasSignedChange,
+} from "./canvas-metric-presentation";
 import {
   canvasCategoryAppearance,
   canvasCategoryPalette,
@@ -1138,6 +1142,13 @@ function pareto(props: CanvasPlotProps): CanvasBarsScene | null {
   };
 }
 
+/** How much a ratio bar has room to say: the bar, names, or everything. */
+function ratioDetail(props: CanvasPlotProps) {
+  if (props.focus) return "full";
+  if (props.size === "cube") return "bar";
+  return props.size === "fat" ? "legend" : "full";
+}
+
 function ratio(props: CanvasPlotProps): CanvasBarsScene | null {
   const base = measured(props);
   if (!base) return null;
@@ -1150,87 +1161,137 @@ function ratio(props: CanvasPlotProps): CanvasBarsScene | null {
   const total = share.whole;
   if (!(total > 0 && Number.isFinite(total))) return null;
   const copy = props.messages.customDashboards;
-  const restLabel = share.unlisted ? copy.fullCategoryOther : copy.other;
+  const previousName = chartReferenceLabels(props.messages).previous;
   // The previous period divides by its own whole, so both bars read alike.
   const previous = referenceByRow(props, value, true);
   const previousWhole = previousShareWhole(props, value, previous);
+  const compared = previousWhole > 0;
+  const gradient = canvasComparisonInGradient(rows.length);
   const polarity = polarityOf(props, value);
-  let previousRunning = 0;
-  // Called once the named segments have taken their part of the previous bar.
-  const restSegment = () => {
-    const before =
-      previousWhole > previousRunning
-        ? ([previousRunning / previousWhole, 1] as const)
+  const text = (count: number) =>
+    formatCanvasFieldCell(
+      datasetValue(count),
+      props.locale,
+      value,
+      props.model.visual,
+    );
+  const moved = (current: number, before: number | undefined) =>
+    compared ? (
+      <CanvasShareChange
+        current={current}
+        reference={before}
+        label={copy.comparedToPrevious}
+        fresh={copy.card?.newInPeriod}
+        polarity={polarity}
+      />
+    ) : undefined;
+  let listedBefore = 0;
+  const segments: CanvasBarsSegment[] = rows.map(
+    ({ row, key, count }, index) => {
+      const color = canvasCategoryAppearance(
+        cat.column.dimensionIdentity ?? cat.column.id,
+        [key],
+        { index, count: rows.length },
+      ).color;
+      // One gold would merge a gradient's segments, so there each previous
+      // segment keeps its current colour and is dashed.
+      const previousColor = gradient
+        ? color
+        : canvasComparisonColor(index, rows.length);
+      const cell = compared
+        ? previous?.get(createDatasetKey(row.key))
         : undefined;
-    return {
+      const before = cell ? cell.value / previousWhole : undefined;
+      listedBefore += cell?.value ?? 0;
+      const now = count / total;
+      return {
+        key: `s${index}`,
+        label: label(props, cat, row),
+        content: canvasValueContent(cat, row, props.locale, props.model.visual),
+        color,
+        share: now,
+        shareText: percent(props, now),
+        valueText: label(props, value, row),
+        previousShare: compared ? (before ?? 0) : undefined,
+        previousColor,
+        dashed: gradient,
+        change: moved(now, before),
+        tip: {
+          title: label(props, cat, row),
+          rows: [
+            {
+              label: value.column.label,
+              value: `${label(props, value, row)} · ${percent(props, now)}`,
+              color,
+            },
+            ...(cell && before !== undefined
+              ? [
+                  {
+                    label: previousName,
+                    value: `${cell.text} · ${percent(props, before)}`,
+                    color: previousColor,
+                  },
+                  {
+                    label: chartReferenceLabels(props.messages).change,
+                    value: formatCanvasSignedChange(now - before),
+                    color: "transparent",
+                  },
+                ]
+              : []),
+          ],
+        },
+        select: selectCategory(cat, row),
+      };
+    },
+  );
+  // What neither bar names: unlisted categories now, and in the previous
+  // period also the ones that have since gone.
+  const restNow = share.rest / total;
+  const left = compared ? (previousWhole - listedBefore) / previousWhole : 0;
+  const restBefore = left > 0.0005 ? left : 0;
+  if (share.rest > 0 || restBefore > 0) {
+    const title = share.unlisted ? copy.fullCategoryOther : copy.other;
+    segments.push({
       key: "rest",
-      share: share.rest / total,
+      label: title,
       color: OTHER_COLOR,
-      refColor: before ? COMPARISON : OTHER_COLOR,
-      reference: before,
+      share: restNow,
+      shareText: percent(props, restNow),
+      valueText: text(share.rest),
+      previousShare: compared ? restBefore : undefined,
+      previousColor: OTHER_COLOR,
+      dashed: gradient,
+      change: moved(restNow, restBefore || undefined),
       tip: {
-        title: restLabel,
+        title,
         rows: [
           {
-            label: "%",
-            value: percent(props, share.rest / total),
+            label: value.column.label,
+            value: `${text(share.rest)} · ${percent(props, restNow)}`,
             color: OTHER_COLOR,
           },
-          ...(before
+          ...(compared
             ? [
                 {
-                  label: chartReferenceLabels(props.messages).previous,
-                  value: percent(props, before[1] - before[0]),
-                  color: COMPARISON,
+                  label: previousName,
+                  value: percent(props, restBefore),
+                  color: OTHER_COLOR,
                 },
               ]
             : []),
         ],
-      } satisfies PlotTip,
-    };
-  };
+      },
+    });
+  }
   return {
     kind: "ratio",
-    end: "100%",
-    segments: [
-      ...rows.map(({ row, key, count }, index) => {
-        const color = canvasCategoryAppearance(
-          cat.column.dimensionIdentity ?? cat.column.id,
-          [key],
-          { index, count: rows.length },
-        ).color;
-        const refColor = canvasComparisonColor(index, rows.length);
-        const cell = previous?.get(createDatasetKey(row.key));
-        let reference: readonly [number, number] | undefined;
-        if (cell && previousWhole > 0) {
-          const from = previousRunning / previousWhole;
-          previousRunning += cell.value;
-          reference = [from, previousRunning / previousWhole];
-        }
-        return {
-          key: `s${index}`,
-          share: count / total,
-          color,
-          reference,
-          refColor,
-          tip: tipOf(props, label(props, cat, row), row, value, color, [
-            { label: "%", value: percent(props, count / total), color },
-            ...(previous
-              ? referenceTipRows(
-                  props,
-                  "value",
-                  count,
-                  cell,
-                  refColor,
-                  polarity,
-                )
-              : []),
-          ]),
-          select: selectCategory(cat, row),
-        };
-      }),
-      ...(share.rest > 0 ? [restSegment()] : []),
-    ],
+    segments,
+    detail: ratioDetail(props),
+    legend: options(props).legend !== "hide",
+    unit: value.column.label,
+    total: text(total),
+    previousTotal: compared ? text(previousWhole) : undefined,
+    previousLabel: previousName,
   };
 }
 
@@ -1259,33 +1320,8 @@ export function canvasBarsScene(
 
 /** The legend under each scene: ratio names its segments, columns their lines. */
 function barsLegend(props: CanvasPlotProps, scene: CanvasBarsScene) {
-  if (scene.kind === "ratio") {
-    // The bar has no labels of its own, so the legend names each colour,
-    // each row's segment as its list row reads.
-    const base = measured(props);
-    return plotLegend(
-      props,
-      scene.segments.map(({ key, color, tip }) => {
-        const row = /^s\d+$/.test(key)
-          ? base?.rows[Number(key.slice(1))]?.row
-          : undefined;
-        return {
-          key,
-          label: tip.title,
-          color,
-          content:
-            base && row
-              ? canvasValueContent(
-                  base.cat,
-                  row,
-                  props.locale,
-                  props.model.visual,
-                )
-              : undefined,
-        };
-      }),
-    );
-  }
+  // The ratio bar lists its own parts.
+  if (scene.kind === "ratio") return { legend: [], more: 0 };
   if (scene.kind === "columns") return { legend: scene.legend, more: 0 };
   if (options(props).legend === "hide") return { legend: [], more: 0 };
   const previous = chartReferenceLabels(props.messages).previous;

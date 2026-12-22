@@ -963,7 +963,11 @@ export function CanvasShareRingChart({
             <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
               {slice.shareText}
             </span>
-            {comparisonData.length ? slice.change : null}
+            {comparisonData.length ? (
+              <span className="flex w-16 shrink-0 justify-end">
+                {slice.change}
+              </span>
+            ) : null}
           </li>
         ))}
       </ul>

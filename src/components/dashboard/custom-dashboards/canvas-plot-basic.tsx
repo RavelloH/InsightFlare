@@ -41,6 +41,7 @@ import {
   canvasMetricPolarity,
   CanvasReferenceBars,
   CanvasReferenceChange,
+  CanvasShareChange,
 } from "./canvas-metric-presentation";
 import {
   canvasComparisonColor,
@@ -683,7 +684,7 @@ function ShareRing({
 }) {
   const { model, locale, size } = props;
   const previous = new Map(
-    comparisonData.map(({ key, value }) => [key, value] as const),
+    comparisonData.map(({ key, share }) => [key, share] as const),
   );
   const weight = model.roles.weight?.[0];
   const polarity = weight
@@ -695,8 +696,8 @@ function ShareRing({
         ...slice,
         shareText: percentFormatWithOneDecimal(locale, slice.share),
         change: (
-          <CanvasReferenceChange
-            current={slice.value}
+          <CanvasShareChange
+            current={slice.share}
             reference={previous.get(slice.key)}
             label={props.messages.customDashboards.comparedToPrevious}
             fresh={props.messages.customDashboards.card?.newInPeriod}

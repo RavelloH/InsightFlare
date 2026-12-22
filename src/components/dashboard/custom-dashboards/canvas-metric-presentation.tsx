@@ -139,8 +139,9 @@ export function CanvasChangeBadge({
         {Icon ? (
           <Icon
             className={cn(
-              "-translate-y-px self-center",
-              small ? "size-3" : "size-3.5",
+              "self-center",
+              // Only the larger text needs the arrow lifted to its digits.
+              small ? "size-3" : "size-3.5 -translate-y-px",
             )}
             aria-hidden
           />
@@ -149,6 +150,39 @@ export function CanvasChangeBadge({
       </span>
     </HoverHint>
   );
+}
+
+/**
+ * How a part's share of the whole moved, as the difference of the two shares:
+ * the change of its count would not say whether the part or the whole grew.
+ */
+export function CanvasShareChange({
+  current,
+  reference,
+  label,
+  fresh,
+  polarity = "neutral",
+}: {
+  readonly current: number;
+  readonly reference: number | null | undefined;
+  readonly label?: string;
+  readonly fresh?: string;
+  readonly polarity?: DataPolarity;
+}) {
+  if (reference)
+    return (
+      <CanvasChangeBadge
+        change={current - reference}
+        polarity={polarity}
+        label={label}
+        small
+      />
+    );
+  return current !== 0 && fresh ? (
+    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+      {fresh}
+    </span>
+  ) : null;
 }
 
 /** Relative change of a value against its reference, or null when the
