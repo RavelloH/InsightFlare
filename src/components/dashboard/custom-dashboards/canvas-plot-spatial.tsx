@@ -48,6 +48,7 @@ import {
   referenceRows,
   referenceTipRows,
   referenceTwin,
+  selectCategory,
   shareSlices,
 } from "./canvas-plot-fields";
 import {
@@ -71,11 +72,14 @@ import {
   canvasFieldValue,
   canvasInterval,
   canvasNumber,
+  canvasPreviousShareWhole,
+  canvasShareWhole,
   type CanvasViewModel,
   formatCanvasFieldCell,
   sameCanvasDataset,
 } from "./canvas-view-model";
 import { canvasValueText } from "./category-labels";
+import { OTHER_COLOR } from "./palette";
 
 interface CanvasSpatialProps {
   readonly model: CanvasViewModel;
@@ -1269,7 +1273,13 @@ function previousNodes(
   return {
     polarity,
     total: all,
-    rows: (node: TreeNode) => {
+    /** The whole before, when its categories' coverage is known. */
+    whole:
+      all !== undefined && twin.dataset.metadata.categoryShare
+        ? canvasPreviousShareWhole(twin, all)?.whole
+        : undefined,
+    sum: (key: string) => sums.get(key),
+    rows: (node: Pick<TreeNode, "key" | "sum">) => {
       const value = sums.get(node.key);
       return referenceTipRows(
         props,
@@ -1544,6 +1554,23 @@ export function canvasHierarchyScene(
     style: "percent",
     maximumFractionDigits: 1,
   });
+  // A ranked breakdown is a share of its whole, not of the rows it returned.
+  const whole = canvasShareWhole(weight, tree.sum);
+  const total = whole && whole.whole > 0 ? whole.whole : tree.sum;
+  const rest = whole && whole.rest > total * 1e-9 ? whole.rest : 0;
+  const percent = (value: number) =>
+    whole
+      ? [
+          {
+            label: "%",
+            value: share.format(value / total),
+            color: "transparent",
+          },
+        ]
+      : [];
+  const sourceByKey = new Map(rows.map((row) => [row.key, row.source]));
+  // One level names one category; a nested block would filter only its leaf.
+  const single = dimensions.length === 1 && Boolean(props.onSelect);
   const topColor = canvasCategoryPalette(
     scope,
     [...tree.children.values()].map((item) => item.path.slice(0, 1)),
@@ -1587,11 +1614,7 @@ export function canvasHierarchyScene(
             value: shown,
             color: appearance?.color ?? color,
           },
-          {
-            label: "%",
-            value: share.format(item.sum / tree.sum),
-            color: "transparent",
-          },
+          ...percent(item.sum),
           ...priorRows,
           ...(appearance
             ? [{ label: "", value: appearance.text, color: "transparent" }]
@@ -1600,62 +1623,142 @@ export function canvasHierarchyScene(
       },
       // The change printed inside large treemap blocks.
       change: priorRows.find((row) => row.key.endsWith(":change"))?.value,
+      select:
+        single && sourceByKey.has(item.key)
+          ? selectCategory(dimensions[0], sourceByKey.get(item.key)!)
+          : undefined,
       children: [...item.children.values()].map((child) =>
         build(child, depth + 1, [...parents, item.label]),
       ),
     };
   };
-  const priorTotal = previous?.total;
+  const priorTotal = previous?.whole ?? previous?.total;
   const tops = [...tree.children.values()];
   const nested = tops.some((item) => item.children.size > 0);
+  const restNode = (): HierarchyNode => {
+    const copy = props.messages.customDashboards;
+    const name = whole?.unlisted ? copy.fullCategoryOther : copy.other;
+    const shown = formatted(props, weight, rest);
+    // What the whole before leaves beside the categories listed now.
+    const before =
+      previous?.whole === undefined
+        ? undefined
+        : previous.whole -
+          rows.reduce((sum, row) => sum + (previous.sum(row.key) ?? 0), 0);
+    const priorRows =
+      previous && before !== undefined
+        ? referenceTipRows(
+            props,
+            "other:rest",
+            rest,
+            { value: before, text: formatted(props, weight, before) },
+            canvasComparisonColor(0, 1),
+            previous.polarity,
+          )
+        : [];
+    return {
+      key: "other:rest",
+      name,
+      size: rest,
+      shown,
+      color: OTHER_COLOR,
+      opacity: 1,
+      hatch: false,
+      tip: {
+        title: name,
+        rows: [
+          { label: weight.column.label, value: shown, color: OTHER_COLOR },
+          ...percent(rest),
+          ...priorRows,
+        ],
+      },
+      change: priorRows.find((row) => row.key.endsWith(":change"))?.value,
+      children: [],
+    };
+  };
+  const nodes = tops.map((item) => build(item, 0, []));
+  if (rest) nodes.push(restNode());
+  const numeric =
+    !!colorField &&
+    ["integer", "number", "decimal"].includes(colorField.column.type);
+  const named =
+    kind === "treemap" && colorField
+      ? numeric
+        ? []
+        : [
+            ...new Map(
+              rows.map((row) => {
+                const key = fieldKey(colorField, row.source);
+                return [
+                  key,
+                  {
+                    key,
+                    label: label(colorField, row.source, locale, model.visual),
+                    color: colorByKey.get(row.key)!.color,
+                  },
+                ];
+              }),
+            ).values(),
+          ]
+      : kind === "sunburst" || nested
+        ? nodes.map(({ key, name, color }) => ({ key, label: name, color }))
+        : [];
+  // A small tile is the chart alone, read by hovering.
+  const bare = props.size === "cube" && !focus;
+  const cap = focus ? 30 : props.size === "bigCube" ? 16 : 6;
   return {
     kind,
-    nodes: tops.map((item) => build(item, 0, [])),
+    nodes,
     depth: Math.max(1, dimensions.length),
     // The sunburst's hole carries the change of the whole.
     center:
       kind === "sunburst" && previous && priorTotal ? (
         <CanvasChangeBadge
-          change={(tree.sum - priorTotal) / Math.abs(priorTotal)}
+          change={(total - priorTotal) / Math.abs(priorTotal)}
           polarity={previous.polarity}
           label={`${props.messages.dashboardHeader?.previousPeriod ?? ""} ${formatted(props, weight, priorTotal)}`.trim()}
           small
         />
       ) : undefined,
-    // Leaves coloured by a field are explained by that field's values; a
-    // numeric one has no swatches to list.
-    legend:
-      kind === "treemap" && colorField
-        ? ["integer", "number", "decimal"].includes(colorField.column.type)
-          ? []
-          : [
-              ...new Map(
-                rows.map((row) => {
-                  const key = fieldKey(colorField, row.source);
-                  return [
-                    key,
-                    {
-                      key,
-                      label: label(
-                        colorField,
-                        row.source,
-                        locale,
-                        model.visual,
-                      ),
-                      color: colorByKey.get(row.key)!.color,
-                    },
-                  ];
-                }),
-              ).values(),
-            ].slice(0, focus ? 20 : 5)
-        : kind === "sunburst" || nested
-          ? tops.slice(0, focus ? 20 : 5).map((item) => ({
-              key: item.key,
-              label: item.label,
-              color: topColor(item.path.slice(0, 1)).color,
-            }))
-          : [],
+    // Leaves coloured by a field are explained by that field's values.
+    legend: bare ? [] : named.slice(0, cap),
+    more: bare ? 0 : Math.max(0, named.length - cap),
+    scale:
+      kind === "treemap" && colorField && numeric && !bare
+        ? numberScale(props, colorField)
+        : undefined,
     cells: rows,
+  };
+}
+
+/** The ramp, or the two signs, that blocks coloured by a number read by. */
+function numberScale(
+  props: CanvasSpatialProps,
+  field: CanvasBoundField,
+): CanvasSpatialLegend | undefined {
+  const values = field.dataset.rows.flatMap((row) => {
+    const value = rowValue(field, row);
+    return value == null ? [] : [value];
+  });
+  if (!values.length) return undefined;
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const text = (value: number) => formatted(props, field, value);
+  return {
+    kind: "ramp",
+    label: field.column.label,
+    ...(low < 0
+      ? {
+          swatches: [low, high].map((value) => ({
+            text: text(value),
+            color: resolveCanvasColor({
+              kind: "semanticRole",
+              role: value < 0 ? "negative" : "positive",
+            }),
+            opacity: 1,
+          })),
+        }
+      : { ramp: { min: text(low), max: text(high) } }),
   };
 }
 
@@ -1719,7 +1822,7 @@ function HierarchyHost(props: CanvasSpatialProps & { readonly name: string }) {
   if (!scene) return <Unsupported />;
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
-      <CanvasHierarchyPlot scene={scene} />
+      <CanvasHierarchyPlot scene={scene} onSelect={plotSelect(props)} />
       <CanvasAccessibleTable
         title={props.name}
         rows={scene.cells}

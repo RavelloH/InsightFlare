@@ -184,6 +184,67 @@ describe("Canvas plot rendered coordinates", () => {
     expect(first[0]?.tip.rows.map((row) => row.value)).toContain("status: red");
   });
 
+  it("shares a cut treemap against its whole and filters a single level", () => {
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "treemap",
+      presetVersion: 1,
+      bindings: {
+        hierarchy: [{ datasetId: "tree", fieldId: "name" }],
+        weight: [{ datasetId: "tree", fieldId: "weight" }],
+      },
+    });
+    const dataset = source(
+      "tree",
+      [col("name", "string"), col("weight", "number", "measure")],
+      [
+        { name: "A", weight: 30 },
+        { name: "B", weight: 20 },
+      ],
+    );
+    const cut: DatasetTable = {
+      ...dataset,
+      columns: dataset.columns.map((column) =>
+        column.id === "name"
+          ? { ...column, dimensionIdentity: '["event","key"]' }
+          : column,
+      ),
+      metadata: {
+        ...dataset.metadata,
+        truncated: true,
+        categoryShare: { basis: "site-total", denominator: 100 },
+      },
+    };
+    const draw = (size: "cube" | "bigCube") =>
+      canvasHierarchyScene({
+        model: buildCanvasViewModel(visual, [cut], [], size),
+        messages: {
+          ...messages,
+          customDashboards: {
+            ...messages.customDashboards,
+            other: "Other",
+          },
+        },
+        locale: "en",
+        size,
+        onSelect: () => undefined,
+      })!;
+    const scene = draw("bigCube");
+
+    expect(scene.nodes.map(({ name, size }) => [name, size])).toEqual([
+      ["A", 30],
+      ["B", 20],
+      ["Other", 50],
+    ]);
+    expect(scene.nodes[0]?.tip.rows.map((row) => row.value)).toContain("30%");
+    expect(scene.nodes.map((node) => node.select !== undefined)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(draw("cube").legend).toEqual([]);
+  });
+
   it("renders matrix color from the mapped field, including signed and missing marks", () => {
     const d = source(
       "matrix",

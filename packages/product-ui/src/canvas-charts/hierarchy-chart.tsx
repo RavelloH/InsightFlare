@@ -3,12 +3,19 @@ import { ChartContainer, ChartTooltip } from "@insightflare/ui/chart";
 import { Cell, Pie, PieChart, Treemap } from "recharts";
 
 import { useChartAnimation, useHeldHighlight } from "../charts/chart-chrome";
-import { SVG_AXIS_FONT, SVG_MARK_GAP, svgFit } from "../charts/chart-svg-kit";
+import {
+  SVG_AXIS_FONT,
+  SVG_MARK_GAP,
+  svgFit,
+  svgTextWidth,
+} from "../charts/chart-svg-kit";
 import {
   CanvasChartFrame,
+  type CanvasChartSelect,
   type CanvasChartTip,
   CanvasChartTipBox,
 } from "./plot-kit";
+import { type CanvasSpatialLegend, SpatialLegend } from "./spatial-chart";
 
 /**
  * Treemaps and sunbursts drawn with Recharts. The app builds the tree
@@ -32,6 +39,8 @@ export interface CanvasHierarchyNode {
   readonly tip: CanvasChartTip;
   /** The signed change against the header's previous period, if compared. */
   readonly change?: string;
+  /** What a click on this block or segment reports. */
+  readonly select?: unknown;
   readonly children: readonly CanvasHierarchyNode[];
 }
 
@@ -47,9 +56,21 @@ export interface CanvasHierarchyScene {
     readonly label: string;
     readonly color: string;
   }[];
+  /** Legend items left out, shown as "+N". */
+  readonly more?: number;
+  /** Explains blocks coloured by a number. */
+  readonly scale?: CanvasSpatialLegend;
 }
 
 const TEXT_ON_MARK = "white";
+
+/** White on a dark block, near black on a pale one. */
+function inkOn(node: CanvasHierarchyNode) {
+  // A faded block shows the card through it.
+  return node.opacity < 0.6
+    ? "var(--foreground)"
+    : `oklch(from ${node.color} clamp(0.25, (0.72 - l) * 1000, 1) 0 0)`;
+}
 /** Opacity of the blocks around the hovered one. */
 const DIMMED = 0.6;
 
@@ -62,6 +83,7 @@ interface TreemapCellProps {
   readonly children?: unknown;
   readonly node?: CanvasHierarchyNode;
   readonly hovered: string | null;
+  readonly selectable?: boolean;
 }
 
 /** One treemap leaf: inset by the card-coloured gap, with its name inside. */
@@ -74,6 +96,7 @@ function TreemapCell({
   children,
   node,
   hovered,
+  selectable,
 }: TreemapCellProps) {
   const hatchId = useId().replace(/:/g, "");
   // Recharts calls this for the root and every group too; only leaves draw.
@@ -109,7 +132,11 @@ function TreemapCell({
         stroke={node.dash || node.hatch ? "var(--color-border)" : SVG_MARK_GAP}
         strokeDasharray={node.dash}
         strokeWidth={1}
-        className="transition-[fill-opacity]"
+        className={
+          selectable && node.select !== undefined
+            ? "cursor-pointer transition-[fill-opacity]"
+            : "transition-[fill-opacity]"
+        }
       />
       {width >= 36 && height >= 18 && !node.hatch ? (
         <text
@@ -117,6 +144,7 @@ function TreemapCell({
           x={x + 5}
           y={y + 14}
           fill={TEXT_ON_MARK}
+          style={{ fill: inkOn(node) }}
           // Recharts sets a stroke on the chart; text must not inherit it.
           stroke="none"
           fontSize={SVG_AXIS_FONT}
@@ -128,7 +156,10 @@ function TreemapCell({
               {svgFit(node.shown, budget)}
             </tspan>
           ) : null}
-          {node.change && height >= 50 ? (
+          {node.change &&
+          height >= 50 &&
+          // A cut change reads as another number.
+          svgTextWidth(node.change) <= budget ? (
             <tspan
               data-canvas-reference
               x={x + 5}
@@ -136,7 +167,7 @@ function TreemapCell({
               fillOpacity={0.85}
               className="font-mono"
             >
-              {svgFit(node.change, budget)}
+              {node.change}
             </tspan>
           ) : null}
         </text>
@@ -166,7 +197,13 @@ function nodeOf(payload: unknown): CanvasHierarchyNode | undefined {
   return (payload as { node?: CanvasHierarchyNode } | undefined)?.node;
 }
 
-function TreemapChart({ scene }: { readonly scene: CanvasHierarchyScene }) {
+function TreemapChart({
+  scene,
+  onSelect,
+}: {
+  readonly scene: CanvasHierarchyScene;
+  readonly onSelect?: CanvasChartSelect;
+}) {
   const [hovered, setHovered] = useHeldHighlight();
   const data = useMemo(() => treemapData(scene.nodes), [scene]);
   return (
@@ -180,7 +217,13 @@ function TreemapChart({ scene }: { readonly scene: CanvasHierarchyScene }) {
         isAnimationActive={false}
         onMouseEnter={(item) => setHovered(nodeOf(item)?.key ?? null)}
         onMouseLeave={() => setHovered(null)}
-        content={<TreemapCell hovered={hovered} />}
+        onClick={(item) => {
+          const select = nodeOf(item)?.select;
+          if (select !== undefined) onSelect?.(select);
+        }}
+        content={
+          <TreemapCell hovered={hovered} selectable={Boolean(onSelect)} />
+        }
       >
         <ChartTooltip
           cursor={false}
@@ -226,7 +269,13 @@ function sunburstRings(
   return rings;
 }
 
-function SunburstChart({ scene }: { readonly scene: CanvasHierarchyScene }) {
+function SunburstChart({
+  scene,
+  onSelect,
+}: {
+  readonly scene: CanvasHierarchyScene;
+  readonly onSelect?: CanvasChartSelect;
+}) {
   const animation = useChartAnimation();
   const [hovered, setHovered] = useHeldHighlight();
   const rings = useMemo(() => sunburstRings(scene.nodes, scene.depth), [scene]);
@@ -264,6 +313,12 @@ function SunburstChart({ scene }: { readonly scene: CanvasHierarchyScene }) {
               )
             }
             onMouseLeave={() => setHovered(null)}
+            onClick={(entry: unknown) => {
+              const select = nodeOf(
+                (entry as { payload?: unknown })?.payload,
+              )?.select;
+              if (select !== undefined) onSelect?.(select);
+            }}
             {...animation}
           >
             {segments.map((segment) => (
@@ -282,7 +337,11 @@ function SunburstChart({ scene }: { readonly scene: CanvasHierarchyScene }) {
                     ? `${segment.node.name}: ${segment.node.shown}`
                     : undefined
                 }
-                className="outline-none transition-[fill-opacity]"
+                className={
+                  onSelect && segment.node?.select !== undefined
+                    ? "cursor-pointer outline-none transition-[fill-opacity]"
+                    : "outline-none transition-[fill-opacity]"
+                }
               />
             ))}
           </Pie>
@@ -306,8 +365,10 @@ function SunburstChart({ scene }: { readonly scene: CanvasHierarchyScene }) {
 /** Treemap or sunburst inside the shared plot frame and legend. */
 export function CanvasHierarchyChart({
   scene,
+  onSelect,
 }: {
   readonly scene: CanvasHierarchyScene;
+  readonly onSelect?: CanvasChartSelect;
 }) {
   return (
     <div
@@ -316,12 +377,13 @@ export function CanvasHierarchyChart({
         scene.legend.length ? scene.kind : undefined
       }
     >
-      <CanvasChartFrame legend={scene.legend}>
+      <CanvasChartFrame legend={scene.legend} more={scene.more}>
         {scene.kind === "sunburst" ? (
-          <SunburstChart scene={scene} />
+          <SunburstChart scene={scene} onSelect={onSelect} />
         ) : (
-          <TreemapChart scene={scene} />
+          <TreemapChart scene={scene} onSelect={onSelect} />
         )}
+        {scene.scale ? <SpatialLegend legend={scene.scale} /> : null}
       </CanvasChartFrame>
     </div>
   );

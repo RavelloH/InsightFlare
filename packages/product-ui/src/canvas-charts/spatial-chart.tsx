@@ -239,21 +239,25 @@ function BlockLabel({
 function Ramp({ min, max }: { readonly min: string; readonly max: string }) {
   return (
     <>
-      <span className="font-mono tabular-nums">{min}</span>
+      <span className="shrink-0 font-mono tabular-nums">{min}</span>
       {Array.from({ length: 5 }, (_, i) => (
         <span
           key={i}
           aria-hidden="true"
-          className="inline-block size-2"
+          className="inline-block size-2 shrink-0"
           style={{ background: svgHeatColor(i / 4) }}
         />
       ))}
-      <span className="font-mono tabular-nums">{max}</span>
+      <span className="shrink-0 font-mono tabular-nums">{max}</span>
     </>
   );
 }
 
-function SpatialLegend({ legend }: { readonly legend: CanvasSpatialLegend }) {
+export function SpatialLegend({
+  legend,
+}: {
+  readonly legend: CanvasSpatialLegend;
+}) {
   if (legend.kind === "items")
     return (
       <SvgLegend
