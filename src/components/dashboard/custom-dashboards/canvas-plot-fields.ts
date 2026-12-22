@@ -2,6 +2,7 @@ import {
   createDatasetKey,
   type DatasetRow,
   datasetValue,
+  readDatasetValue,
 } from "@/lib/analytics/dataset";
 import type { DataPolarity } from "@/lib/custom-dashboards/contract/definitions";
 import {
@@ -78,15 +79,117 @@ export interface ReferenceCell {
   readonly text: string;
 }
 
+/** Nominal bucket lengths; a month is matched to the nearest one. */
+const BUCKET_MS: Readonly<Record<string, number>> = {
+  minute: 60_000,
+  hour: 3_600_000,
+  day: 86_400_000,
+  week: 604_800_000,
+  month: 2_629_800_000,
+};
+
+/**
+ * The reference twin's rows as the current period would key them. A time
+ * dimension is moved on by the offset between the two windows, in whole
+ * buckets, onto the nearest current bucket (rows without one are left out);
+ * other rows are as they are. Null when nothing is compared, or the windows
+ * cannot be matched bucket by bucket.
+ */
+export function referenceRows(
+  props: Pick<CanvasPlotProps, "model">,
+  field: CanvasBoundField | undefined,
+): readonly DatasetRow[] | null {
+  const twin = referenceTwin(props, field);
+  if (!field || !twin) return null;
+  const column = twin.dataset.columns.find(
+    ({ role, type }) => role === "dimension" && type === "instant",
+  );
+  const now = field.dataset.metadata.window,
+    before = twin.dataset.metadata.window;
+  if (!column || !now || !before) return twin.dataset.rows;
+  if (
+    now.timeZone !== before.timeZone ||
+    now.toMs - now.fromMs !== before.toMs - before.fromMs
+  )
+    return null;
+  const timeOf = (row: DatasetRow) => {
+    const cell = readDatasetValue(row, column.id);
+    return cell.kind === "value" && typeof cell.value === "number"
+      ? cell.value
+      : null;
+  };
+  const known = new Set(field.dataset.rows.flatMap((row) => timeOf(row) ?? []));
+  const times = [...known].sort((a, b) => a - b);
+  let step = BUCKET_MS[field.dataset.metadata.grain ?? ""] ?? Infinity;
+  if (step === Infinity)
+    for (let i = 1; i < times.length; i++)
+      step = Math.min(step, times[i]! - times[i - 1]!);
+  // One bucket and no grain: only a lone previous bucket can be its twin.
+  const lone =
+    step === Infinity &&
+    times.length === 1 &&
+    new Set(twin.dataset.rows.map(timeOf)).size === 1;
+  const offset = now.fromMs - before.fromMs;
+  const align = (time: number) => {
+    if (step === Infinity) return lone ? times[0] : undefined;
+    const target = time + Math.round(offset / step) * step;
+    if (known.has(target)) return target;
+    let best: number | undefined;
+    let distance = step / 2;
+    for (const candidate of times) {
+      const gap = Math.abs(candidate - target);
+      if (gap < distance) {
+        best = candidate;
+        distance = gap;
+      }
+    }
+    return best;
+  };
+  return twin.dataset.rows.flatMap((row) => {
+    const time = timeOf(row);
+    if (time === null) return [row];
+    const next = align(time);
+    if (next === undefined) return [];
+    const cell = datasetValue(next);
+    return [
+      {
+        key: row.key.map((part) =>
+          part.kind === "value" && part.value === time ? cell : part,
+        ),
+        values: { ...row.values, [column.id]: cell },
+      },
+    ];
+  });
+}
+
+/** Past the cap, time buckets keep the latest; other categories the first. */
+export function cappedRows<T extends { readonly row: DatasetRow }>(
+  category: CanvasBoundField,
+  rows: readonly T[],
+  cap: number,
+): readonly T[] {
+  if (rows.length <= cap) return rows;
+  if (category.column.type !== "instant") return rows.slice(0, cap);
+  const time = (entry: T) => {
+    const cell = canvasFieldValue(category, entry.row);
+    return cell.kind === "value" ? Number(cell.value) : -Infinity;
+  };
+  const latest = new Set(
+    [...rows].sort((a, b) => time(b) - time(a)).slice(0, cap),
+  );
+  return rows.filter((entry) => latest.has(entry));
+}
+
 /** Reference values of a field by row key; null when nothing is compared. */
 export function referenceByRow(
   props: ReferenceProps,
   field: CanvasBoundField | undefined,
 ): ReadonlyMap<string, ReferenceCell> | null {
   const twin = referenceTwin(props, field);
-  if (!twin) return null;
+  const rows = referenceRows(props, field);
+  if (!twin || !rows) return null;
   const out = new Map<string, ReferenceCell>();
-  for (const row of twin.dataset.rows) {
+  for (const row of rows) {
     const value = number(twin, row);
     if (value !== null)
       out.set(createDatasetKey(row.key), {

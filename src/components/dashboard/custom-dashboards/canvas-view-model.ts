@@ -41,8 +41,12 @@ export interface CanvasViewModel {
   readonly family: RenderFamily;
   readonly presetId: PresetId | null;
   readonly roles: Readonly<Record<string, readonly CanvasBoundField[]>>;
+  /**
+   * The reference-period fields, position for position with `roles`: a
+   * binding without reference data leaves its place empty.
+   */
   readonly referenceRoles: Readonly<
-    Record<string, readonly CanvasBoundField[]>
+    Record<string, readonly (CanvasBoundField | undefined)[]>
   >;
   readonly datasets: readonly TypedDataset[];
   readonly reference: readonly TypedDataset[];
@@ -75,6 +79,64 @@ function resolveRoles(
         const field = boundCanvasField(datasets, ref);
         return field ? [field] : [];
       }),
+    ]),
+  );
+}
+
+/** The server's category rows per period. */
+const CATEGORY_HEAD_ROWS = 20;
+
+/**
+ * A fixed report reads more categories for the previous period, to find where
+ * the current ones ranked then. Only those and the previous top rows are
+ * kept, so its totals and "Other" cover what the current period's do.
+ */
+function trimReference(
+  datasets: readonly TypedDataset[],
+  reference: readonly TypedDataset[],
+): readonly TypedDataset[] {
+  return reference.map((dataset) => {
+    const current = datasets.find(({ id }) => id === dataset.id);
+    if (!current?.metadata.categoryShare) return dataset;
+    if (dataset.rows.length <= CATEGORY_HEAD_ROWS) return dataset;
+    const keys = new Set(current.rows.map(({ key }) => createDatasetKey(key)));
+    return {
+      ...dataset,
+      rows: dataset.rows.filter(
+        ({ key }, index) =>
+          index < CATEGORY_HEAD_ROWS || keys.has(createDatasetKey(key)),
+      ),
+    };
+  });
+}
+
+/** One slot per field in `roles`, matched to the reference by its binding. */
+function resolveReferenceRoles(
+  roles: Readonly<Record<string, readonly CanvasBoundField[]>>,
+  reference: readonly TypedDataset[],
+): CanvasViewModel["referenceRoles"] {
+  return Object.fromEntries(
+    Object.entries(roles).map(([role, fields]) => [
+      role,
+      fields.map(({ ref }) => boundCanvasField(reference, ref)),
+    ]),
+  );
+}
+
+/**
+ * The reference fields as a role map, to read the previous period by the same
+ * rules as the current one. A role with a gap is left out whole, so fields
+ * never move to another's place.
+ */
+export function completeReferenceRoles(
+  model: Pick<CanvasViewModel, "referenceRoles">,
+): CanvasViewModel["roles"] {
+  return Object.fromEntries(
+    Object.entries(model.referenceRoles).map(([role, fields]) => [
+      role,
+      fields.every((field): field is CanvasBoundField => field !== undefined)
+        ? fields
+        : [],
     ]),
   );
 }
@@ -370,9 +432,10 @@ function sharePreset(visual: VisualizationV2) {
 export function buildCanvasViewModel(
   stored: VisualizationV2,
   datasets: readonly TypedDataset[],
-  reference: readonly TypedDataset[],
+  fetched: readonly TypedDataset[],
   size: CardSize,
 ): CanvasViewModel {
+  const reference = trimReference(datasets, fetched);
   // Compile against the chart as saved (its own roles, sizes and options);
   // render the form it is of (step as a line, violin as a density...).
   const saved = withoutUnreadOptionalFields(stored, datasets);
@@ -448,7 +511,7 @@ export function buildCanvasViewModel(
     presetId:
       visual.mode === "preset" ? visual.presetId : (project?.presetId ?? null),
     roles,
-    referenceRoles: resolveRoles(bindings, reference),
+    referenceRoles: resolveReferenceRoles(roles, reference),
     contentText: project?.text,
     datasets,
     reference,

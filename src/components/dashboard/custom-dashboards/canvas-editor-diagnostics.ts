@@ -78,7 +78,13 @@ export interface DiagnosticInput {
   readonly labels: DiagnosticLabels;
 }
 
-const SINGLE_VALUE = new Set(["metric", "metric-list", "bullet", "progress"]);
+const SINGLE_VALUE = new Set([
+  "metric",
+  "metric-list",
+  "gauge",
+  "bullet",
+  "progress",
+]);
 const RANK = { error: 0, warning: 1, info: 2 } as const;
 
 /**

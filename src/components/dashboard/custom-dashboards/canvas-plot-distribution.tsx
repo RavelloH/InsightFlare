@@ -36,6 +36,7 @@ import {
   type CanvasBoundField,
   canvasFieldValue,
   canvasInterval,
+  completeReferenceRoles,
   sameCanvasDataset,
 } from "./canvas-view-model";
 
@@ -247,7 +248,7 @@ export function canvasDistributionScene(
   // current groups; a group that only existed last period is left out.
   const prior = canvasDistributionGroups({
     ...props,
-    model: { ...props.model, roles: props.model.referenceRoles },
+    model: { ...props.model, roles: completeReferenceRoles(props.model) },
   });
   const keyOf = new Map(
     data.groups.map((group, index) => [group.key, `g${index}`] as const),

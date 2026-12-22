@@ -388,7 +388,13 @@ export async function readDashboardCardData(
   canvasV2 = false,
   privateDashboard = false,
   requestedInterval?: DashboardInterval,
+  referenceRead = false,
 ): Promise<CardRead> {
+  // A previous period reads deeper than the current top rows, so a category
+  // that ranked lower then is not mistaken for a new one.
+  const categoryRows = referenceRead
+    ? CARD_DATA_LIMITS.geoRows
+    : CARD_DATA_LIMITS.categoryRows;
   const requested =
     timeRange === undefined
       ? undefined
@@ -463,6 +469,7 @@ export async function readDashboardCardData(
       canvasV2,
       privateDashboard,
       requestedInterval,
+      referenceRead || comparisonOff,
     );
     return result.bindings[0];
   }
@@ -986,7 +993,7 @@ export async function readDashboardCardData(
                 await query({
                   ...args,
                   type: "team_sites",
-                  params: { limit: CARD_DATA_LIMITS.categoryRows },
+                  params: { limit: categoryRows },
                 }),
               );
             const items = team.data.items
@@ -1047,7 +1054,7 @@ export async function readDashboardCardData(
               await query({
                 ...args,
                 type: "event_types",
-                params: { limit: CARD_DATA_LIMITS.categoryRows },
+                params: { limit: categoryRows },
               }),
             );
             const series = projectCategory(
@@ -1073,7 +1080,7 @@ export async function readDashboardCardData(
                 type: "breakdown",
                 params: {
                   dimension,
-                  limit: CARD_DATA_LIMITS.categoryRows,
+                  limit: categoryRows,
                   dashboardCategory: true,
                   sort: measure,
                   includeTotalViews:
@@ -1109,7 +1116,7 @@ export async function readDashboardCardData(
               await query({
                 ...args,
                 type: "breakdown",
-                params: { dimension, limit: CARD_DATA_LIMITS.categoryRows },
+                params: { dimension, limit: categoryRows },
               }),
             );
             const measure = categoryMeasure(definitionId);
@@ -1441,6 +1448,8 @@ export interface CanvasHeaderReference {
 }
 
 export interface CanvasCardReadOptions {
+  /** Set while reading the header's previous period. */
+  readonly referenceRead?: boolean;
   readonly nowMs: number;
   readonly timeRange?: unknown;
   readonly signal?: AbortSignal;
@@ -1593,6 +1602,26 @@ function absoluteCanvasRange(window: TimeWindow) {
   };
 }
 
+/**
+ * A card keeps the first rows of a category query, so without an authored
+ * sort the largest categories come first; time buckets keep their own order.
+ */
+function rankedDefinition(
+  definition: Extract<DashboardQueryV2, { kind: "explore" }>["definition"],
+) {
+  const measure = definition.measures?.[0];
+  if (definition.sort || !measure || !definition.dimensions?.length)
+    return definition;
+  const timed = definition.dimensions.some(
+    ({ field }) =>
+      "field" in field &&
+      (field.field === "visitedAt" || field.field === "occurredAt"),
+  );
+  return timed
+    ? definition
+    : { ...definition, sort: { id: measure.id, direction: "desc" as const } };
+}
+
 async function exploreCanvasQuery(
   config: DashboardConfigV2,
   query: Extract<DashboardQueryV2, { kind: "explore" }>,
@@ -1600,6 +1629,9 @@ async function exploreCanvasQuery(
   options: CanvasCardReadOptions,
   run: CanvasExecute,
   hasContinuationBudget: () => boolean,
+  // A rank or other window needs a reference period read as completely as the
+  // current one, which a native comparison does not declare.
+  windowed = false,
 ): Promise<CanvasQueryRead> {
   if (!options.executeExplore)
     return {
@@ -1610,7 +1642,11 @@ async function exploreCanvasQuery(
   const globalFilter = parseBindingFilter(config.defaults.filterDsl);
   if (!globalFilter)
     return { queryId: query.id, status: "error", code: "invalid_filter" };
-  const header = headerReference(query, options);
+  const header =
+    headerReference(query, options) ??
+    (windowed && comparisonMode(config, query) === "previous"
+      ? { mode: "previous" as const }
+      : undefined);
   if (header) {
     const currentWindow = bindingWindow(
       global,
@@ -1627,16 +1663,16 @@ async function exploreCanvasQuery(
         range: undefined,
       },
     };
-    // As with native Explore comparison, both sides are bounded first-page
-    // reads. Alternate filters remain separate provider inputs and ACL checks.
-    const firstPage = () => false;
+    // Both sides page under the card's own query budget, so comparing never
+    // cuts the current period short. Alternate filters remain separate provider
+    // inputs and ACL checks.
     const current = await exploreCanvasQuery(
       config,
       queryWithoutReference,
       currentWindow,
       noHeader,
       run,
-      firstPage,
+      hasContinuationBudget,
     );
     if (current.status === "error") return current;
     if (!refWindow)
@@ -1651,7 +1687,7 @@ async function exploreCanvasQuery(
       refWindow,
       { ...noHeader, factBrush: undefined },
       run,
-      firstPage,
+      hasContinuationBudget,
     );
     return ref.status === "error"
       ? { ...current, status: "partial", referenceReason: ref.code }
@@ -1659,8 +1695,8 @@ async function exploreCanvasQuery(
           ...current,
           ...(ref.status === "partial" ? { status: "partial" as const } : {}),
           reference: ref.current,
-          ...(current.continuationReason || ref.continuationReason
-            ? { continuationReason: "comparison_first_page" }
+          ...(!current.continuationReason && ref.continuationReason
+            ? { continuationReason: ref.continuationReason }
             : {}),
         };
   }
@@ -1681,7 +1717,7 @@ async function exploreCanvasQuery(
       code: "invalid_reference_range",
     };
   const parsed = SiteExploreQueryDtoSchema.safeParse({
-    ...query.definition,
+    ...rankedDefinition(query.definition),
     timeRange: { kind: "absolute", ...absoluteCanvasRange(window) },
     scope: filterScopePreferenceFromDocument(effective.filters) ?? "auto",
     ...(effective.filters.root
@@ -1882,6 +1918,7 @@ async function fixedCanvasQuery(
         ...noHeader,
         timeRange: { kind: "absolute", ...absoluteCanvasRange(refWindow) },
         interval: refWindow.interval,
+        referenceRead: true,
       },
       run,
     );
@@ -1953,6 +1990,7 @@ async function fixedCanvasQuery(
     true,
     options.privateDashboard,
     options.interval,
+    options.referenceRead,
   );
   options.signal?.throwIfAborted();
   const binding = read.bindings[0];
@@ -2088,6 +2126,7 @@ export async function readCanvasCardData(
             () =>
               cache.size + (card.queries.length - queryIndex - 1) <
               DASHBOARD_CARD_QUERY_LIMIT,
+            card.transforms.some(({ kind }) => kind === "window"),
           ),
         );
         continue;

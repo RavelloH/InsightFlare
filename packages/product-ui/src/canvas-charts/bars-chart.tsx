@@ -114,6 +114,8 @@ export type CanvasBarsScene =
       readonly kind: "rows";
       readonly mode: "category-bar" | "diverging-bar";
       readonly parts: readonly CanvasBarsPart[];
+      /** Side-by-side parts past the limit, not drawn. */
+      readonly omitted?: number;
       readonly rows: readonly CanvasBarsRow[];
       readonly stack?: "stacked" | "percent";
       readonly axis: Axis;
@@ -269,8 +271,9 @@ function RowsChart({
     if (showAxes || !vertical || scene.stack === "percent") return [low, high];
     const sum = (values: Readonly<Record<string, number>>) =>
       Object.values(values).reduce((total, value) => total + value, 0);
+    // Never below zero, so bars that all hang down keep their baseline.
     const tallest = Math.max(
-      low,
+      0,
       ...scene.rows.flatMap((row) =>
         scene.stack
           ? [sum(row.values), sum(row.previous ?? {})]
@@ -280,7 +283,7 @@ function RowsChart({
             ],
       ),
     );
-    return [low, chartFlushBarTop(low, tallest)];
+    return [low, tallest > 0 ? chartFlushBarTop(low, tallest) : high];
   }, [scene, showAxes, vertical]);
   const categoryWidth = canvasAxisWidth(
     scene.rows.map((row) => row.label),
@@ -345,7 +348,10 @@ function RowsChart({
           fill={scene.stack ? "var(--background)" : CHART_TICK.fill}
           fontSize={CHART_TICK.fontSize}
           formatter={(value: unknown) =>
-            typeof value === "number" ? scene.format(value) : ""
+            // An empty segment has no room for its "0".
+            typeof value === "number" && (value !== 0 || !scene.stack)
+              ? scene.format(value)
+              : ""
           }
         />
       ) : null}

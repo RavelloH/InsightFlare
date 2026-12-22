@@ -148,13 +148,20 @@ function MetricPlot(props: CanvasPlotProps) {
       (targetValue != null && targetValue > 0
         ? { min: 0, max: targetValue }
         : null);
-    if (!a || !domain) return <NoPlot props={props} />;
-    const ratio = (a.value - domain.min) / (domain.max - domain.min);
-    const clamped = Math.min(1, Math.max(0, ratio));
-    const targetRatio =
-      targetValue == null
-        ? null
-        : (targetValue - domain.min) / (domain.max - domain.min);
+    // A gauge is its scale; a bar without one (a target of zero or less and
+    // no range) still shows its figure and target.
+    if (!a || (!domain && model.presetId === "gauge"))
+      return <NoPlot props={props} />;
+    const position = (value: number | undefined) =>
+      domain && value !== undefined
+        ? (value - domain.min) / (domain.max - domain.min)
+        : null;
+    const ratio = position(a.value);
+    const clamped = ratio === null ? 0 : Math.min(1, Math.max(0, ratio));
+    const targetRatio = position(targetValue);
+    // The card's own numbers (target, range ends) read as the actual does.
+    const onScale = (value: number) =>
+      formatCanvasFieldCell(datasetValue(value), locale, lead, model.visual);
     const exactActual = canvasRawNumericLabel(canvasScalar(lead), lead);
     const actualText = formatCanvasFieldCell(
       canvasScalar(lead),
@@ -170,7 +177,9 @@ function MetricPlot(props: CanvasPlotProps) {
           target,
           model.visual,
         )
-      : targetValue;
+      : targetValue === undefined
+        ? undefined
+        : onScale(targetValue);
     // The header's previous period: a gold mark at last period's value and
     // the change beside the figure; the target keeps its dark mark.
     const priorField = referenceTwin(props, lead);
@@ -178,13 +187,11 @@ function MetricPlot(props: CanvasPlotProps) {
       priorField && priorField.column.unit === lead.column.unit
         ? canvasNumber(canvasScalar(priorField), priorField.column)?.value
         : undefined;
-    const priorRatio =
-      prior === undefined
-        ? null
-        : (prior - domain.min) / (domain.max - domain.min);
+    // A previous value off the scale has no mark; its label still says it.
+    const priorRatio = position(prior);
     const priorMark =
-      priorRatio !== null && Number.isFinite(priorRatio)
-        ? Math.min(1, Math.max(0, priorRatio))
+      priorRatio !== null && priorRatio >= 0 && priorRatio <= 1
+        ? priorRatio
         : null;
     const priorLabel =
       priorField && prior !== undefined
@@ -235,10 +242,14 @@ function MetricPlot(props: CanvasPlotProps) {
         large={props.size === "bigCube"}
         compact={compact}
         badge={priorBadge}
-        min={domain.min}
-        max={domain.max}
+        actual={a.value}
+        min={domain?.min ?? 0}
+        max={domain?.max ?? 0}
+        minText={domain ? onScale(domain.min) : undefined}
+        maxText={domain ? onScale(domain.max) : undefined}
+        unscaled={!domain}
         clamped={clamped}
-        outOfRange={ratio < 0 || ratio > 1}
+        outOfRange={ratio !== null && (ratio < 0 || ratio > 1)}
         targetRatio={targetRatio}
         priorMark={priorMark}
         priorColor={priorColor}
@@ -301,12 +312,21 @@ function MetricPlot(props: CanvasPlotProps) {
   const copy = props.messages.customDashboards;
   const rows = fields.map((field, i) => {
     const value = canvasScalar(field);
+    // A bound comparison field is what the card was authored against, so it
+    // stands in place of the header's previous period and goes by its own
+    // name.
+    const compare = roles.compare?.[i];
     const ref =
-      model.referenceRoles[roles.values ? "values" : "value"]?.[i] ??
-      roles.compare?.[i];
+      compare ?? model.referenceRoles[roles.values ? "values" : "value"]?.[i];
     const base = ref
       ? canvasMetricDisplay(canvasScalar(ref), locale, ref, model.visual)
       : null;
+    const baseLabel = !compare
+      ? (props.messages.dashboardHeader?.previousPeriod ?? "")
+      : (canvasFieldOverride(compare, model.visual)?.label ??
+        (compare.column.label !== field.column.label
+          ? compare.column.label
+          : props.messages.customDashboards.canvas.roles.compare));
     const curNum = canvasNumber(value, field.column)?.value,
       prevNum = ref
         ? canvasNumber(canvasScalar(ref), ref.column)?.value
@@ -334,6 +354,8 @@ function MetricPlot(props: CanvasPlotProps) {
       ),
       exact: canvasRawNumericLabel(value, field),
       base: base && base !== "—" && base !== "∅" ? base : null,
+      baseLabel,
+      compared: Boolean(compare),
       change,
       polarity: canvasMetricPolarity(field, model.visual),
       current: curNum,
@@ -350,8 +372,8 @@ function MetricPlot(props: CanvasPlotProps) {
   const trendColor = band ? resolveCanvasColor(band.color) : color;
   const showTrend = trueTrend.length > 1 && plotOptions.trend !== "off";
   // A tile's trend has no axes, so it is always a filled area (spec rule
-  // 1); "sparkline" only differs by fitting the value range, which the
-  // non-count domain below already does.
+  // 1); "sparkline" only differs by fitting the value range, which counts
+  // otherwise anchor at zero and every other unit fits already.
   const areaTrend =
     showTrend && allExact && isBucket && trendDataset && lead ? (
       <MetricAreaChart
@@ -365,7 +387,11 @@ function MetricPlot(props: CanvasPlotProps) {
             : onlineTrend?.timeZone) ?? "UTC"
         }
         interval={interval}
-        valueDomain={lead.column.unit === "count" ? "zero" : "data"}
+        valueDomain={
+          lead.column.unit === "count" && plotOptions.trend !== "sparkline"
+            ? "zero"
+            : "data"
+        }
         edgeFade={false}
         mark={realtime ? "bar" : "area"}
         animationKey={createDatasetKey([
@@ -393,11 +419,17 @@ function MetricPlot(props: CanvasPlotProps) {
       <CanvasChangeBadge
         change={row.change}
         polarity={row.polarity}
-        label={copy.comparedToPrevious}
+        label={
+          row.compared
+            ? `${row.baseLabel} ${row.base}`
+            : copy.comparedToPrevious
+        }
         small={small}
       />
     ) : row.base !== null ? (
-      <span className="shrink-0 text-xs text-muted-foreground">{row.base}</span>
+      <span className="shrink-0 text-xs text-muted-foreground">
+        {`${row.baseLabel} ${row.base}`.trim()}
+      </span>
     ) : null;
   const sceneRows = rows.map((row) => ({
     key: row.key,
@@ -439,16 +471,19 @@ function MetricPlot(props: CanvasPlotProps) {
                 timeZone: covered.timeZone,
               }).formatRange(covered.fromMs, covered.toMs - 1)
             : null,
-          row.base !== null
-            ? `${props.messages.dashboardHeader?.previousPeriod ?? ""} ${row.base}`.trim()
-            : null,
+          row.base !== null ? `${row.baseLabel} ${row.base}`.trim() : null,
         ]
           .filter(Boolean)
           .join(" · ") || null;
   return (
     <CanvasMetricTileChart
       layout="tile"
-      rows={sceneRows.slice(0, 1)}
+      // The footnote already names the previous value; say it once.
+      rows={sceneRows
+        .slice(0, 1)
+        .map((scene) =>
+          footnote && row.change === null ? { ...scene, delta: null } : scene,
+        )}
       compact={compact}
       bigCube={props.size === "bigCube"}
       hideLabel={row.label === props.title}
@@ -477,14 +512,16 @@ function MetricPlot(props: CanvasPlotProps) {
             rows={[
               {
                 key: "current",
-                label: copy.card?.currentPeriod ?? "",
+                label: row.compared
+                  ? row.label
+                  : (copy.card?.currentPeriod ?? ""),
                 value: row.current!,
                 text: row.text,
                 color,
               },
               {
                 key: "reference",
-                label: props.messages.dashboardHeader?.previousPeriod ?? "",
+                label: row.baseLabel,
                 value: row.reference!,
                 text: row.base!,
                 color: comparisonColor,
@@ -757,10 +794,11 @@ function tableFields(
   reference: boolean,
 ): readonly CanvasBoundField[] {
   const roles = reference ? model.referenceRoles : model.roles;
-  const chosen =
+  const chosen = (
     model.presetId === "table"
       ? [...(roles.dimensions ?? []), ...(roles.measures ?? [])]
-      : Object.values(roles).flat();
+      : Object.values(roles).flat()
+  ).filter((field): field is CanvasBoundField => field !== undefined);
   if (chosen.length)
     return [
       ...new Map(

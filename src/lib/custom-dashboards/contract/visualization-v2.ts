@@ -195,7 +195,6 @@ export const P3_PRESETS = [
     defaultSize: "fat",
     fieldStyles: ["axis", "lineStyle", "color"],
     options: {
-      stack: ["none", "stacked", "percent"],
       labels: true,
       legend: true,
       zeroBaseline: true,
@@ -346,13 +345,12 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "fat",
-    fieldStyles: ["axis", "lineStyle", "color"],
+    fieldStyles: ["color"],
     options: {
       orientation: true,
       stack: ["none", "grouped", "stacked", "percent"],
       labels: true,
       legend: true,
-      zeroBaseline: true,
       displayLimit: true,
     },
     roles: {
@@ -386,7 +384,6 @@ export const P3_PRESETS = [
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "bigCube",
     drawAs: { preset: "dumbbell", options: { pairLayout: "slope" } },
-    fieldStyles: ["color"],
     options: { displayLimit: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
@@ -1995,6 +1992,7 @@ export function compileCanvasVisualization(
         ["lower", "upper"],
         ["before", "after"],
         ["actual", "target"],
+        ["value", "target"],
         ["q1", "median", "q3", "lower", "upper"],
       ] as const;
       for (const roles of pairedRoles) {
@@ -2011,6 +2009,36 @@ export function compileCanvasVisualization(
             "INCOMPATIBLE_UNIT",
             "Align paired values to a common compatible unit.",
           );
+      }
+      // Trend values share at most two axes, one unit each; the renderer
+      // cannot place a third.
+      if (
+        ["line", "step", "area", "time-bar", "combo"].includes(input.presetId)
+      ) {
+        const axisUnits = new Map<string, string | null>();
+        for (const ref of input.bindings.value ?? []) {
+          const field = resolve(ref);
+          if (!field) continue;
+          const unit = field.unit ?? null;
+          const axis =
+            input.overrides.find(
+              (item) =>
+                item.ref.datasetId === ref.datasetId &&
+                item.ref.fieldId === ref.fieldId,
+            )?.style.axis ??
+            (axisUnits.has("left") && axisUnits.get("left") !== unit
+              ? "right"
+              : "left");
+          if (axisUnits.has(axis) && axisUnits.get(axis) !== unit) {
+            issue(
+              ["bindings", "value"],
+              "INCOMPATIBLE_UNIT",
+              "Use at most two units, one for each axis.",
+            );
+            break;
+          }
+          axisUnits.set(axis, unit);
+        }
       }
       const sizeRef = input.bindings.size?.[0];
       if (sizeRef && (resolve(sizeRef)?.extent?.[0] ?? 0) < 0)

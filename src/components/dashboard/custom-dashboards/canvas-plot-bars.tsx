@@ -8,7 +8,11 @@ import {
   type CanvasBarsSegment,
 } from "@insightflare/product-ui/canvas-charts";
 
-import { createDatasetKey, type DatasetRow } from "@/lib/analytics/dataset";
+import {
+  createDatasetKey,
+  type DatasetRow,
+  type DatasetValue,
+} from "@/lib/analytics/dataset";
 import type { DataPolarity } from "@/lib/custom-dashboards/contract/definitions";
 
 import {
@@ -25,6 +29,7 @@ import {
   resolveCanvasColor,
 } from "./canvas-palette";
 import {
+  cappedRows,
   dataCap,
   label,
   number,
@@ -32,7 +37,9 @@ import {
   range,
   referenceByRow,
   type ReferenceCell,
+  referenceRows,
   referenceTipRows,
+  referenceTwin,
   role,
   selectCategory,
   tickLabel,
@@ -131,6 +138,61 @@ function percent(props: CanvasPlotProps, share: number) {
   }).format(share);
 }
 
+/** The most bars or segments one category draws by name. */
+const PART_LIMIT = 8;
+/** The stacked segment standing for every series past the limit. */
+const REST = "rest";
+
+/** A series, a measure, or both: one bar or segment of each category. */
+interface PartSource {
+  readonly field: CanvasBoundField;
+  readonly seriesCell: DatasetValue | null;
+  readonly name: string;
+}
+
+interface CategoryGroup {
+  readonly row: DatasetRow;
+  /** Current values by part id. */
+  readonly current: Map<string, ReferenceCell>;
+  /** Parts with a current row, whether or not it holds a number. */
+  readonly listed: Set<string>;
+  readonly previous: Map<string, ReferenceCell>;
+}
+
+function partId(field: CanvasBoundField, seriesCell: DatasetValue | null) {
+  return JSON.stringify([
+    field.ref.fieldId,
+    seriesCell ? createDatasetKey([seriesCell]) : null,
+  ]);
+}
+
+/**
+ * Split by series, a ranking's rows are ordered by single segments, so the
+ * categories are ranked again by their totals, the same way up. Data not
+ * sorted by the measure, and measures that do not add up, keep their order.
+ */
+function rankedByTotal<T extends { readonly key: string }>(
+  entries: readonly T[],
+  category: CanvasBoundField,
+  field: CanvasBoundField,
+  rows: readonly DatasetRow[],
+): readonly T[] {
+  if (field.column.additivity !== "additive") return entries;
+  const values = rows.flatMap((row) => number(field, row) ?? []);
+  const down = values.every((v, i) => i === 0 || v <= values[i - 1]!);
+  if (!down && !values.every((v, i) => i === 0 || v >= values[i - 1]!))
+    return entries;
+  const totals = new Map<string, number>();
+  for (const row of rows) {
+    const key = createDatasetKey([canvasFieldValue(category, row)]);
+    totals.set(key, (totals.get(key) ?? 0) + (number(field, row) ?? 0));
+  }
+  return [...entries].sort(
+    (a, b) =>
+      (down ? -1 : 1) * ((totals.get(a.key) ?? 0) - (totals.get(b.key) ?? 0)),
+  );
+}
+
 /** Category bars, either way up: grouped, stacked or 100% stacked. */
 function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
   const cat = role(props, "category"),
@@ -144,100 +206,240 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
     fields.some((f) => f.column.unit !== fields[0]?.column.unit)
   )
     return null;
+  const first = fields[0];
   const option = options(props).stack;
   const stack =
     option === "stacked" || option === "percent" ? option : undefined;
   if (
     stack &&
-    (!series || fields.length !== 1 || !hasCanvasCompletePartition(fields[0]))
+    (!series || fields.length !== 1 || !hasCanvasCompletePartition(first))
   )
     return null;
-  const partColor = canvasCategoryPalette(
-    series?.column.dimensionIdentity ??
-      cat.column.dimensionIdentity ??
-      cat.column.id,
-    dataset.rows.flatMap((row) => {
-      if (canvasFieldValue(cat, row).kind !== "value") return [];
-      const seriesCell = series ? canvasFieldValue(series, row) : null;
-      return fields.flatMap((field) =>
-        number(field, row) === null
-          ? []
-          : [
-              seriesCell
-                ? [seriesCell]
-                : [{ kind: "value" as const, value: field.ref.fieldId }],
-            ],
-      );
-    }),
-  );
-  const refMaps = fields.map((field) => referenceByRow(props, field));
-  const compared = refMaps.some(Boolean);
-  const parts = new Map<
-    string,
-    Omit<CanvasBarsPart, "refColor"> & { polarity: DataPolarity }
-  >();
-  const groups = new Map<
-    string,
-    {
-      row: DatasetRow;
-      values: Record<string, number>;
-      exact: Record<string, string>;
-      reference: Record<string, ReferenceCell>;
-    }
-  >();
+
+  const sources = new Map<string, PartSource>();
+  const register = (
+    id: string,
+    field: CanvasBoundField,
+    seriesField: CanvasBoundField | undefined,
+    row: DatasetRow,
+  ) => {
+    if (sources.has(id)) return;
+    const name = seriesField ? label(props, seriesField, row) : "";
+    sources.set(id, {
+      field,
+      seriesCell: seriesField ? canvasFieldValue(seriesField, row) : null,
+      name: !seriesField
+        ? field.column.label
+        : fields.length > 1
+          ? `${name} / ${field.column.label}`
+          : name,
+    });
+  };
+  const groups = new Map<string, CategoryGroup>();
   for (const row of dataset.rows) {
     const catCell = canvasFieldValue(cat, row);
     if (catCell.kind !== "value") continue;
     const groupKey = createDatasetKey([catCell]);
-    const group = groups.get(groupKey) ?? {
-      row,
-      values: {},
-      exact: {},
-      reference: {},
-    };
+    let group = groups.get(groupKey);
+    if (!group) {
+      group = {
+        row,
+        current: new Map(),
+        listed: new Set(),
+        previous: new Map(),
+      };
+      groups.set(groupKey, group);
+    }
     const seriesCell = series ? canvasFieldValue(series, row) : null;
-    for (const [index, field] of fields.entries()) {
+    for (const field of fields) {
+      const id = partId(field, seriesCell);
+      group.listed.add(id);
       const value = number(field, row);
       if (value === null) continue;
-      if (stack && value < 0) return null;
-      const id = JSON.stringify([
-        field.ref.fieldId,
-        seriesCell ? createDatasetKey([seriesCell]) : null,
-      ]);
-      let part = parts.get(id);
-      if (!part) {
-        if (parts.size >= 8) return null;
-        const typedKey = seriesCell
-          ? [seriesCell]
-          : [{ kind: "value" as const, value: field.ref.fieldId }];
-        part = {
-          key: `p${parts.size}`,
-          name: series
-            ? fields.length > 1
-              ? `${label(props, series, row)} / ${field.column.label}`
-              : label(props, series, row)
-            : field.column.label,
-          color:
-            fields.length === 1 && !series
-              ? PRIMARY
-              : partColor(typedKey).color,
-          polarity: polarityOf(props, field),
-        };
-        parts.set(id, part);
-      }
-      if (part.key in group.values) return null;
-      group.values[part.key] = value;
-      group.exact[part.key] = label(props, field, row);
-      const previous = refMaps[index]?.get(createDatasetKey(row.key));
-      if (previous) group.reference[part.key] = previous;
+      if ((stack && value < 0) || group.current.has(id)) return null;
+      register(id, field, series, row);
+      group.current.set(id, { value, text: label(props, field, row) });
     }
-    groups.set(groupKey, group);
   }
-  const all = [...groups.entries()];
-  const shown = all.slice(0, dataCap(props, 16));
+  // The previous period is read by category and series from its own rows, so
+  // a series gone this period still counts in its category's previous bars.
+  let compared = false;
+  const twinCat = referenceTwin(props, cat),
+    twinSeries = referenceTwin(props, series);
+  for (const field of fields) {
+    const rows = referenceRows(props, field);
+    const twin = referenceTwin(props, field);
+    if (!rows || !twin || !twinCat || (series && !twinSeries)) continue;
+    compared = true;
+    for (const row of rows) {
+      const group = groups.get(
+        createDatasetKey([canvasFieldValue(twinCat, row)]),
+      );
+      const value = number(twin, row);
+      if (!group || value === null) continue;
+      const id = partId(
+        field,
+        twinSeries ? canvasFieldValue(twinSeries, row) : null,
+      );
+      register(id, field, twinSeries, row);
+      group.previous.set(id, { value, text: label(props, twin, row) });
+    }
+  }
+
+  const entries = [...groups].map(([key, group]) => ({
+    key,
+    row: group.row,
+    group,
+  }));
+  const shown = cappedRows(
+    cat,
+    series && cat.column.type !== "instant"
+      ? rankedByTotal(entries, cat, first, dataset.rows)
+      : entries,
+    dataCap(props, 16),
+  );
+  // Only the categories drawn decide which parts there are.
+  const weights = new Map<string, { current: number; previous: number }>();
+  const weigh = (id: string, side: "current" | "previous", value: number) => {
+    const weight = weights.get(id) ?? { current: 0, previous: 0 };
+    weight[side] += value;
+    weights.set(id, weight);
+  };
+  for (const { group } of shown) {
+    for (const [id, { value }] of group.current) weigh(id, "current", value);
+    for (const [id, { value }] of group.previous) weigh(id, "previous", value);
+  }
+  const used = [...sources.keys()].filter((id) => weights.has(id));
+  const kept = new Set(
+    used.length > PART_LIMIT
+      ? [...used]
+          .sort(
+            (a, b) =>
+              weights.get(b)!.current - weights.get(a)!.current ||
+              weights.get(b)!.previous - weights.get(a)!.previous,
+          )
+          .slice(0, PART_LIMIT)
+      : used,
+  );
+  const drawn = used.filter((id) => kept.has(id));
+  const omitted = used.length - drawn.length;
+
+  const colorKey = ({ field, seriesCell }: PartSource): DatasetValue[] => {
+    const measure = { kind: "value" as const, value: field.ref.fieldId };
+    if (!seriesCell) return [measure];
+    return fields.length > 1 ? [seriesCell, measure] : [seriesCell];
+  };
+  const palette = canvasCategoryPalette(
+    series?.column.dimensionIdentity ??
+      cat.column.dimensionIdentity ??
+      cat.column.id,
+    drawn.map((id) => colorKey(sources.get(id)!)),
+  );
+  const other = props.messages.customDashboards.other;
+  const partList = drawn.map((id, index) => {
+    const source = sources.get(id)!;
+    // A field's own colour paints its bars; series keep one colour each.
+    const own = series
+      ? undefined
+      : canvasFieldOverride(source.field, props.model.visual)?.color;
+    return {
+      id,
+      key: `p${index}`,
+      field: source.field,
+      name: source.name,
+      color: own
+        ? resolveCanvasColor(own)
+        : fields.length === 1 && !series
+          ? PRIMARY
+          : palette(colorKey(source)).color,
+    };
+  });
+  // A stack keeps every series in its total, so shares stay honest.
+  if (stack && omitted)
+    partList.push({
+      id: REST,
+      key: `p${partList.length}`,
+      field: first,
+      name: `${other} (+${omitted})`,
+      color: OTHER_COLOR,
+    });
+  // The previous period stands beside each bar or stack; once the parts take
+  // the gradient, a gold tick on each bar keeps the band readable.
+  const compare: "pair" | "tick" | undefined = compared
+    ? canvasComparisonInGradient(partList.length)
+      ? "tick"
+      : "pair"
+    : undefined;
+  const refColors = new Map(
+    partList.map((part, index) => [
+      part.key,
+      canvasComparisonColor(index, partList.length),
+    ]),
+  );
+  const sumLeft = (cells: ReadonlyMap<string, ReferenceCell>) => {
+    const left = [...cells].filter(([id]) => !kept.has(id));
+    if (!left.length) return undefined;
+    const value = left.reduce((sum, [, cell]) => sum + cell.value, 0);
+    return { value, text: tickText(props, first, value) };
+  };
+
+  const filled = shown.map(({ key, row, group }) => {
+    const values: Record<string, number> = {};
+    const reference: Record<string, ReferenceCell> = {};
+    const tipRows: PlotTip["rows"][number][] = [];
+    for (const part of partList) {
+      const rest = part.id === REST;
+      const cell = rest ? sumLeft(group.current) : group.current.get(part.id);
+      const prior = rest
+        ? sumLeft(group.previous)
+        : group.previous.get(part.id);
+      if (!cell && !prior) continue;
+      // A count with no row at all is zero; anything else is unknown.
+      const value =
+        cell?.value ??
+        (part.field.column.additivity === "additive" &&
+        !dataset.metadata.truncated &&
+        !group.listed.has(part.id)
+          ? 0
+          : undefined);
+      if (value !== undefined) values[part.key] = value;
+      if (prior) reference[part.key] = prior;
+      tipRows.push({
+        label: part.name,
+        color: part.color,
+        value:
+          cell?.text ??
+          (value === undefined ? "—" : tickText(props, part.field, value)),
+      });
+      if (!compare) continue;
+      const changes = referenceTipRows(
+        props,
+        part.key,
+        value ?? prior?.value ?? 0,
+        prior,
+        refColors.get(part.key) ?? COMPARISON,
+        polarityOf(props, part.field),
+      );
+      // Without a current value there is no change to name.
+      tipRows.push(...(value === undefined ? changes.slice(0, 1) : changes));
+    }
+    const unnamed = new Set(
+      [...group.current.keys(), ...group.previous.keys()].filter(
+        (id) => !kept.has(id),
+      ),
+    ).size;
+    if (!stack && unnamed)
+      tipRows.push({
+        label: other,
+        color: OTHER_COLOR,
+        value: `+${unnamed}`,
+      });
+    return { key, row, values, reference, tipRows };
+  });
+
   let min = 0,
     max = 0;
-  for (const [, { values, reference }] of shown) {
+  for (const { values, reference } of filled) {
     const lists = [
       Object.values(values),
       Object.values(reference).map((cell) => cell.value),
@@ -255,31 +457,20 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
         }
   }
   if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
-  const partList = [...parts.values()];
   const order = partList.map((part) => part.key);
-  // The previous period stands beside each bar or stack; once the parts take
-  // the gradient, a gold tick on each bar keeps the band readable.
-  const compare: "pair" | "tick" | undefined = compared
-    ? canvasComparisonInGradient(partList.length)
-      ? "tick"
-      : "pair"
-    : undefined;
-  const refColors = new Map(
-    partList.map((part, index) => [
-      part.key,
-      canvasComparisonColor(index, partList.length),
-    ]),
-  );
   return {
     kind: "rows",
     mode: "category-bar",
     orientation:
       options(props).orientation === "horizontal" ? "horizontal" : "vertical",
     valueLabels: options(props).labels === "always",
-    parts: partList.map(({ polarity: _polarity, ...part }) => ({
-      ...part,
-      refColor: refColors.get(part.key) ?? COMPARISON,
+    parts: partList.map(({ key, name, color }) => ({
+      key,
+      name,
+      color,
+      refColor: refColors.get(key) ?? COMPARISON,
     })),
+    omitted: stack ? 0 : omitted,
     stack,
     compare,
     axis: plotValueAxis(
@@ -287,10 +478,10 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
       4,
       false,
     ),
-    format: (value) => tickText(props, fields[0], value, stack === "percent"),
-    unitName: stack === "percent" ? "%" : unit(fields[0]),
-    shown: [shown.length, all.length],
-    rows: shown.map(([key, { row, values, exact, reference }]) => {
+    format: (value) => tickText(props, first, value, stack === "percent"),
+    unitName: stack === "percent" ? "%" : unit(first),
+    shown: [shown.length, entries.length],
+    rows: filled.map(({ key, row, values, reference, tipRows }) => {
       const total = Object.values(values).reduce((sum, v) => sum + v, 0);
       const priorTotal = Object.values(reference).reduce(
         (sum, cell) => sum + cell.value,
@@ -299,30 +490,7 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
       return {
         key,
         label: tickLabel(props, cat, row),
-        tip: {
-          title: label(props, cat, row),
-          rows: partList.flatMap((part) =>
-            part.key in exact
-              ? [
-                  {
-                    label: part.name,
-                    color: part.color,
-                    value: exact[part.key] ?? "",
-                  },
-                  ...(compare
-                    ? referenceTipRows(
-                        props,
-                        part.key,
-                        values[part.key] ?? 0,
-                        reference[part.key],
-                        refColors.get(part.key) ?? COMPARISON,
-                        part.polarity,
-                      )
-                    : []),
-                ]
-              : [],
-          ),
-        },
+        tip: { title: label(props, cat, row), rows: tipRows },
         values:
           stack === "percent"
             ? Object.fromEntries(
@@ -389,22 +557,6 @@ function measured(props: CanvasPlotProps) {
       : [];
   });
   return { cat, value, dat, rows };
-}
-
-/** Past the cap, time buckets keep the latest; other categories the first. */
-function cappedRows<T extends { readonly row: DatasetRow }>(
-  category: CanvasBoundField,
-  rows: readonly T[],
-  cap: number,
-): readonly T[] {
-  const time = (entry: T | undefined) => {
-    const cell = entry && canvasFieldValue(category, entry.row);
-    return cell?.kind === "value" ? Number(cell.value) : 0;
-  };
-  const oldestFirst =
-    category.column.type === "instant" &&
-    time(rows[0]) <= time(rows[rows.length - 1]);
-  return oldestFirst ? rows.slice(-cap) : rows.slice(0, cap);
 }
 
 function divergingRows(props: CanvasPlotProps): CanvasBarsScene | null {
@@ -525,7 +677,7 @@ function columns(props: CanvasPlotProps): CanvasBarsScene | null {
     return { ...entry, from, to, cumulative };
   });
   if (bounded.some(({ from, to }) => !Number.isFinite(from + to))) return null;
-  const shown = bounded.slice(0, dataCap(props, 18));
+  const shown = cappedRows(cat, bounded, dataCap(props, 18));
   // The axis fits the columns drawn.
   return {
     kind: "columns",
@@ -741,7 +893,7 @@ function barsLegend(props: CanvasPlotProps, scene: CanvasBarsScene) {
   // Each part names its bar and, side by side, its previous period; ticks in
   // a gradient share one gold, named once.
   const items: ChartLegendItem[] =
-    scene.parts.length > 1 || scene.compare
+    scene.parts.length > 1 || scene.compare || options(props).legend === "show"
       ? scene.parts.flatMap(({ key, name, color, refColor }) => [
           { key, label: name, color },
           ...(scene.compare === "pair"
@@ -762,7 +914,9 @@ function barsLegend(props: CanvasPlotProps, scene: CanvasBarsScene) {
       color: scene.parts[0]?.refColor ?? COMPARISON,
       line: true,
     });
-  return plotLegend(props, items);
+  const { legend, more } = plotLegend(props, items);
+  // Bars left out side by side are counted in the legend's "+N".
+  return { legend, more: more + (scene.omitted ?? 0) };
 }
 
 /** The bar presets that have no time axis, drawn by product-ui's CanvasBarsChart. */

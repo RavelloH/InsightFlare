@@ -1070,6 +1070,85 @@ const optionSamples = {
   [K in CanvasOptionKey]: readonly Preset["options"][K][];
 }>;
 
+/** Charts whose automatic setting shows no value labels. */
+const UI_LABELS_OFF: readonly string[] = [
+  "line",
+  "area",
+  "step",
+  "time-bar",
+  "combo",
+  "category-bar",
+];
+/** Charts whose automatic setting already shows the series legend. */
+const UI_LEGEND_ON: readonly string[] = [
+  ...UI_LABELS_OFF,
+  "range-band",
+  "bump",
+  "streamgraph",
+];
+/** Charts whose sampled counts start at zero with or without the baseline. */
+const UI_ZERO_BASED: readonly string[] = [
+  "line",
+  "area",
+  "step",
+  "time-bar",
+  "range-band",
+];
+
+/**
+ * A value that draws the same as leaving the option unset on the sample data,
+ * so a card for it would only repeat another.
+ */
+function uiRepeatsDefault(
+  id: string,
+  key: CanvasOptionKey,
+  value: unknown,
+): boolean {
+  switch (key) {
+    case "labels":
+      return value === "never" && UI_LABELS_OFF.includes(id);
+    case "legend":
+      return value === "show" && UI_LEGEND_ON.includes(id);
+    case "stack":
+      return value === "none" && (id === "category-bar" || id === "time-bar");
+    case "zeroBaseline":
+      return value === true && UI_ZERO_BASED.includes(id);
+    case "trend":
+      return value === "sparkline";
+    case "shading":
+      return value === "show";
+    case "displayLimit":
+      return value === 10;
+    case "waffleCells":
+      return value === 100;
+    default:
+      return false;
+  }
+}
+
+/** A card's picture: options written out at their default do not change it. */
+function uiCardKey(card: DashboardCardV2): string {
+  const visual = preset(card);
+  const { target, range } = visual.options;
+  const options = Object.fromEntries(
+    Object.entries(visual.options).filter(
+      ([key, value]) =>
+        value !== "auto" &&
+        !(key === "waffleCells" && value === 100) &&
+        !(key === "interpolation" && value === "linear") &&
+        !(key === "zeroBaseline" && value === false) &&
+        !(key === "range" && range?.min === 0 && range.max === target),
+    ),
+  );
+  // Fitted to counts from zero, a sparkline and an area look alike.
+  if (options.trend === "sparkline") options.trend = "area";
+  return JSON.stringify([
+    card.queries,
+    card.transforms,
+    { ...visual, options },
+  ]);
+}
+
 function uiOptionMatrix(
   chart: CanvasPreset,
   sample: DashboardCardV2,
@@ -1090,7 +1169,7 @@ function uiOptionMatrix(
       undefined,
       [
         {
-          value: target / 2,
+          value: target / 10,
           color: { kind: "semanticRole", role: "threshold-warn" },
         },
       ],
@@ -1117,7 +1196,8 @@ function uiOptionMatrix(
       values
         .filter(
           (value) =>
-            value === undefined || presetSupportsOption(chart, key, value),
+            (value === undefined || presetSupportsOption(chart, key, value)) &&
+            !uiRepeatsDefault(chart.id, key, value),
         )
         .map((value) => [JSON.stringify(value), value]),
     );
@@ -1156,10 +1236,22 @@ function uiDataStates(base: DashboardCardV2): DashboardCardV2[] {
   ];
 }
 
+/**
+ * One mark per category: the query still splits its rows by this field, so
+ * the chart cannot draw them once the field is left out.
+ */
+const UI_SPLIT_ROLES: Readonly<Record<string, string>> = {
+  "category-bar": "series",
+  violin: "group",
+};
+
 function uiOptionalBindings(chart: CanvasPreset, card: DashboardCardV2) {
   const visual = preset(card);
   const optional = Object.keys(visual.bindings).filter(
-    (role) => chart.roles[role]?.min === 0 && visual.bindings[role]?.length,
+    (role) =>
+      role !== UI_SPLIT_ROLES[chart.id] &&
+      chart.roles[role]?.min === 0 &&
+      visual.bindings[role]?.length,
   );
   const omissions = optional.reduce<string[][]>(
     (sets, role) => [...sets, ...sets.map((set) => [...set, role])],
@@ -1239,7 +1331,7 @@ export function canvasUiTestFixtures(
       add(primary, base, "默认");
       if (chart.id === "line" && sizeIndex === 0) {
         const visual = preset(sample);
-        for (const interpolation of ["linear", "monotone"] as const) {
+        for (const interpolation of ["monotone"] as const) {
           add(
             primary,
             {
@@ -1250,7 +1342,7 @@ export function canvasUiTestFixtures(
                 options: { ...visual.options, interpolation },
               },
             },
-            interpolation === "linear" ? "线性插值" : "单调插值",
+            "单调插值",
           );
         }
       }
@@ -1260,17 +1352,11 @@ export function canvasUiTestFixtures(
       const seen = new Set(
         primary
           .filter(([, itemSize]) => itemSize === size)
-          .map(([card]) =>
-            JSON.stringify([card.queries, card.transforms, card.visualization]),
-          ),
+          .map(([card]) => uiCardKey(card)),
       );
       const validCases: UiLayout = [];
       const addUnique = (card: DashboardCardV2, title: string) => {
-        const key = JSON.stringify([
-          card.queries,
-          card.transforms,
-          card.visualization,
-        ]);
+        const key = uiCardKey(card);
         if (
           seen.has(key) ||
           !compileCanvasVisualization(card.visualization, size).ok

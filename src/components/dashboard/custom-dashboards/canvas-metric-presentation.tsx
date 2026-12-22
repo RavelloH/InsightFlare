@@ -77,7 +77,19 @@ export function canvasMetricDisplay(
   );
 }
 
-/** A user override wins; a fixed figure keeps its definition's polarity. */
+/** Explore visit metrics that count what a fixed figure defines. */
+const EXPLORE_METRIC_DEFINITIONS: Readonly<Record<string, string>> = {
+  views: "traffic.views",
+  visitors: "traffic.visitors",
+  sessions: "traffic.sessions",
+  bounces: "traffic.bounces",
+  bounceRate: "traffic.bounce-rate",
+  avgDurationMs: "traffic.avg-duration",
+  viewsPerSession: "traffic.views-per-session",
+};
+
+/** A user override wins; otherwise the figure's definition says which way is
+ * good, whether a fixed report or an explore query read it. */
 export function canvasMetricPolarity(
   field: CanvasBoundField,
   visual: VisualizationV2,
@@ -86,7 +98,11 @@ export function canvasMetricPolarity(
   if (polarity === "positive-up") return "higher-better";
   if (polarity === "negative-up") return "lower-better";
   if (polarity === "neutral") return "neutral";
-  return dataDefinition(field.column.aggregation ?? "")?.polarity ?? "neutral";
+  const aggregation = field.column.aggregation ?? "";
+  const definition = Object.hasOwn(EXPLORE_METRIC_DEFINITIONS, aggregation)
+    ? EXPLORE_METRIC_DEFINITIONS[aggregation]!
+    : aggregation;
+  return dataDefinition(definition)?.polarity ?? "neutral";
 }
 
 /** The V1 change badge: arrow, signed percentage and polarity colour. */

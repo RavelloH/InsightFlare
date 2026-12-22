@@ -104,6 +104,8 @@ export interface CanvasLayer {
   readonly referenceOf?: string;
   /** A previous-period time series paired with its current series in legends. */
   readonly comparisonOf?: string;
+  /** Another layer whose legend entry also hides this one. */
+  readonly hiddenWith?: string;
   /**
    * False keeps a comparison out of the legend: each series' comparison in
    * its own colour reads as that series, which the legend already names.
@@ -149,10 +151,14 @@ export interface CanvasLayerPlane {
   >;
   readonly reverse?: boolean;
   readonly stack?: "expand" | "wiggle" | "none";
+  /** Series drawn out of those read, when some are left out. */
+  readonly shown?: readonly [number, number];
   /**
-   * Previous-period values of category bars by JSON [x, layer]. `tick` bars
-   * carry a gold tick at `mark`, measured like the bar: `below` and `mark` in
-   * the bar's own units, `scale` turning its raw value into them.
+   * Previous-period values by JSON [x, layer], read in the layer's tooltip:
+   * those of category bars, and of stacked series, which draw no comparison of
+   * their own. `tick` bars carry a gold tick at `mark`, measured like the bar:
+   * `below` and `mark` in the bar's own units, `scale` turning its raw value
+   * into them.
    */
   readonly referenceMarks?: ReadonlyMap<string, CanvasLayerReferenceMark>;
   readonly axisOptions?: Readonly<
@@ -276,6 +282,16 @@ function tickedBar(
       </g>
     );
   };
+}
+
+/** A row's numbers for one layer, a range giving both its ends. */
+function layerValues(row: CanvasLayerRow, key: string): readonly number[] {
+  const value = row[key];
+  return typeof value === "number"
+    ? [value]
+    : Array.isArray(value)
+      ? value
+      : [];
 }
 
 /**
@@ -405,6 +421,7 @@ export function CanvasLayerChart({
   const hiddenKeys = new Set(
     plane.layers.flatMap((layer) =>
       hidden.has(layer.key) ||
+      hidden.has(layer.hiddenWith ?? "") ||
       hidden.has(layer.comparisonOf ?? layer.referenceOf ?? "")
         ? [layer.key]
         : [],
@@ -444,11 +461,6 @@ export function CanvasLayerChart({
     visible.some(({ axis }) => axis === "right") ||
     plane.referenceLines?.some(({ axis }) => axis === "right");
   const xDomain = plane.axisOptions?.x?.domain;
-  const hasSignedBars =
-    visible.some(({ mark }) => mark === "bar") &&
-    plane.rows.some((r) =>
-      visible.some((l) => typeof r[l.key] === "number" && Number(r[l.key]) < 0),
-    );
   // A fitted domain is not handed to the axis as fixed numbers, which would
   // give uneven ticks; the axis keeps Recharts' own nice ticks and reaches the
   // fitted bounds through invisible lines that extend its domain.
@@ -469,12 +481,24 @@ export function CanvasLayerChart({
         projectChecked(axes[axis], shared[0]),
         projectChecked(axes[axis], shared[1]),
       ];
-    if (visible.some((l) => l.axis === axis && l.mark === "bar"))
+    const axisLayers = visible.filter((l) => l.axis === axis);
+    if (axisLayers.some((l) => l.mark === "bar")) {
+      // Bars stand on zero, and each axis reads only its own signs.
+      const values = plane.rows.flatMap((row) =>
+        axisLayers.flatMap((l) => layerValues(row, l.key)),
+      );
+      const negative = values.some((value) => value < 0);
+      const positive = values.some((value) => value > 0);
       return [
-        hasSignedBars ? "dataMin" : 0,
+        negative ? "auto" : 0,
         // Without axes the tallest bar stops short of the card's top.
-        showAxes ? "auto" : (max: number) => chartFlushBarTop(0, max),
+        negative && !positive
+          ? 0
+          : showAxes
+            ? "auto"
+            : (max: number) => chartFlushBarTop(0, max),
       ];
+    }
     if (plane.stack === "none") return [0, "auto"];
     // Ranks: whole positions from the best to the last observed.
     if (plane.reverse) return ["dataMin", "dataMax"];
@@ -538,11 +562,12 @@ export function CanvasLayerChart({
                   ? value
                   : [];
             });
+            // Only a drawn tick reaches the axis; other marks are tooltip text.
             const comparisonValues = axisLayers.flatMap((layer) => {
-              const value = plane.referenceMarks?.get(
+              const mark = plane.referenceMarks?.get(
                 JSON.stringify([row.x, layer.key]),
-              )?.cell?.value;
-              return typeof value === "number" ? [value] : [];
+              );
+              return mark?.tick && mark.cell ? [mark.cell.value] : [];
             });
             return plane.stack
               ? [
@@ -583,15 +608,30 @@ export function CanvasLayerChart({
   const rightWidth = axisWidth("right");
   const curve = (l: CanvasLayer) =>
     l.step ? "stepAfter" : l.smooth ? "monotone" : "linear";
+  // A percent stack labels each mark with the share it draws.
+  const shareOf = (l: CanvasLayer) => (row: CanvasLayerRow) => {
+    const total = layers.reduce(
+      (sum, other) =>
+        other.overlay || other.axis !== l.axis
+          ? sum
+          : sum + Number(row[other.key] ?? 0),
+      0,
+    );
+    const value = row[l.key];
+    return typeof value === "number" && total > 0 ? value / total : null;
+  };
   const labelsFor = (l: CanvasLayer, inside: boolean) =>
-    valueLabels && !l.overlay && l.mark !== "band" ? (
+    valueLabels && !l.overlay && l.mark !== "band" && !hiddenKeys.has(l.key) ? (
       <LabelList
-        dataKey={l.key}
+        dataKey={plane.stack === "expand" ? shareOf(l) : l.key}
         position={inside ? "center" : "top"}
         fill={inside ? "var(--background)" : CHART_TICK.fill}
         fontSize={CHART_TICK.fontSize}
+        // An empty slice of a stack has no room for its zero.
         formatter={(v: unknown) =>
-          typeof v === "number" ? formatTick(v, l.axis) : ""
+          typeof v === "number" && (v !== 0 || !plane.stack)
+            ? formatTick(v, l.axis)
+            : ""
         }
       />
     ) : null;
@@ -641,6 +681,33 @@ export function CanvasLayerChart({
         : [],
     ),
   );
+  // A point between two gaps draws no segment: mark it, or it cannot be seen.
+  const isolatedDots = (l: CanvasLayer) => {
+    if (hiddenKeys.has(l.key) || bandEdges.has(l.key)) return false;
+    const has = (row: CanvasLayerRow | undefined) => row?.[l.key] != null;
+    const alone = new Set<unknown>(
+      chartRows.filter(
+        (row, i) =>
+          has(row) && !has(chartRows[i - 1]) && !has(chartRows[i + 1]),
+      ),
+    );
+    if (!alone.size) return false;
+    return function IsolatedDot(raw: unknown) {
+      const { key, cx, cy, payload } = raw as {
+        key?: string;
+        cx?: number;
+        cy?: number;
+        payload?: unknown;
+      };
+      return alone.has(payload) &&
+        typeof cx === "number" &&
+        typeof cy === "number" ? (
+        <circle key={key} cx={cx} cy={cy} r={2} fill={l.color} />
+      ) : (
+        <g key={key} />
+      );
+    };
+  };
   // A previous-period bar stands before its own bar (or, in a stack, the
   // previous stack before the current one), as on the overview's trend.
   const isPreviousBar = (layer: CanvasLayer) =>
@@ -691,11 +758,15 @@ export function CanvasLayerChart({
   );
   const legendShown =
     shouldLegend && legend.legend.length + Number(legend.more > 0) > 1;
+  const counted =
+    plane.shown && plane.shown[0] < plane.shown[1]
+      ? `${plane.shown[0]}/${plane.shown[1]}`
+      : undefined;
   if (invalid) return <CanvasChartEmpty text={unsupported} unsupported />;
   return (
     <div
       className={`flex min-h-0 flex-1 flex-col ${
-        flush ? (legendShown ? "pb-3" : "") : "px-2 pb-3"
+        flush ? (legendShown || counted ? "pb-3" : "") : "px-2 pb-3"
       }`}
     >
       <ChartContainer
@@ -730,6 +801,8 @@ export function CanvasLayerChart({
             domain={
               shownX ?? (isContinuous ? ["dataMin", "dataMax"] : undefined)
             }
+            // A set domain narrower than the data clips it.
+            allowDataOverflow={Boolean(xDomain)}
             hide={!showAxes}
             // Keep the first and last bar of a time axis inside the plot.
             padding={
@@ -748,6 +821,7 @@ export function CanvasLayerChart({
               yAxisId="left"
               hide={!showAxes}
               domain={leftDomain}
+              allowDataOverflow={Boolean(plane.axisOptions?.left?.domain)}
               tickFormatter={(v: unknown) => formatTick(v, "left")}
               allowDecimals={axisUnit("left") !== "count"}
               reversed={plane.reverse}
@@ -764,8 +838,10 @@ export function CanvasLayerChart({
               orientation="right"
               hide={!showAxes}
               domain={rightDomain}
+              allowDataOverflow={Boolean(plane.axisOptions?.right?.domain)}
               tickFormatter={(v: unknown) => formatTick(v, "right")}
               allowDecimals={axisUnit("right") !== "count"}
+              reversed={plane.reverse}
               tick={CHART_TICK}
               tickLine={false}
               axisLine={false}
@@ -793,6 +869,12 @@ export function CanvasLayerChart({
               y={r.projected}
               stroke={r.color}
               strokeWidth={1}
+              // A target past the data widens the axis, unless its range is set.
+              ifOverflow={
+                plane.axisOptions?.[r.axis]?.domain || plane.stack === "expand"
+                  ? "discard"
+                  : "extendDomain"
+              }
               label={{
                 value: r.label,
                 position: "insideTopRight",
@@ -936,9 +1018,11 @@ export function CanvasLayerChart({
                   stackId={stack}
                   strokeDasharray={l.dash}
                   type={curve(l)}
-                  dot={false}
+                  dot={isolatedDots(l)}
                   activeDot={
-                    l.mark === "band" ? false : chartActiveDot(l.color)
+                    l.mark === "band" || !alpha
+                      ? false
+                      : chartActiveDot(l.color)
                   }
                   connectNulls={false}
                   {...animation}
@@ -1101,9 +1185,12 @@ export function CanvasLayerChart({
                 }
                 strokeDasharray={l.dash}
                 type={curve(l)}
-                dot={false}
+                opacity={alpha ? undefined : 0}
+                dot={isolatedDots(l)}
                 activeDot={
-                  bandEdges.has(l.key) ? false : chartActiveDot(l.color)
+                  bandEdges.has(l.key) || !alpha
+                    ? false
+                    : chartActiveDot(l.color)
                 }
                 strokeWidth={CHART_STROKE_WIDTH}
                 connectNulls={false}
@@ -1133,10 +1220,11 @@ export function CanvasLayerChart({
           {rangeLabel}
         </button>
       ) : null}
-      {legendShown ? (
+      {legendShown || counted ? (
         <ChartLegend
-          items={legend.legend}
-          more={legend.more}
+          items={legendShown ? legend.legend : []}
+          more={legendShown ? legend.more : 0}
+          trailing={counted}
           onToggle={(key) =>
             setHidden((prev) => {
               const next = new Set(prev);

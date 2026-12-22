@@ -79,8 +79,15 @@ export interface CanvasMeterChartProps {
   readonly compact?: boolean;
   /** Change against the previous period, drawn beside the figure. */
   readonly badge?: ReactNode;
+  /** The actual value itself, which thresholds are compared with. */
+  readonly actual: number;
   readonly min: number;
   readonly max: number;
+  /** The formatted range ends; the raw numbers when absent. */
+  readonly minText?: string;
+  readonly maxText?: string;
+  /** No scale to draw on: a bar or progress shows its figure and labels only. */
+  readonly unscaled?: boolean;
   /** The actual value's position in the domain, clamped to 0..1. */
   readonly clamped: number;
   /** True when the actual value lies outside the domain. */
@@ -227,8 +234,12 @@ export function CanvasMeterChart({
   large = false,
   compact = false,
   badge,
+  actual,
   min,
   max,
+  minText = String(min),
+  maxText = String(max),
+  unscaled = false,
   clamped,
   outOfRange,
   targetRatio,
@@ -240,12 +251,10 @@ export function CanvasMeterChart({
   if (kind === "gauge") {
     const bandStarts = new Map([[0, color]]);
     let actualColor: string | undefined;
-    const actual = clamped * (max - min) + min;
     for (const threshold of [...thresholds].sort((a, b) => a.value - b.value)) {
       const ratio = (threshold.value - min) / (max - min);
       if (ratio < 1) bandStarts.set(Math.max(0, ratio), threshold.color);
-      if (threshold.value <= actual && !(outOfRange && clamped === 0))
-        actualColor = threshold.color;
+      if (threshold.value <= actual) actualColor = threshold.color;
     }
     const bands = [...bandStarts];
     const segments = bands.flatMap(([start, bandColor], index) => {
@@ -310,7 +319,7 @@ export function CanvasMeterChart({
             },
           ]
         : []),
-      ...(priorMark !== null && priorLegendLabel
+      ...(priorLegendLabel
         ? [
             {
               dataKey: "previous",
@@ -321,7 +330,7 @@ export function CanvasMeterChart({
         : []),
     ];
     const compactPriorLabel = large ? undefined : priorLegendLabel;
-    const rangeDescription = `${min} – ${max}${(!large || !hasTargetMarker) && targetCaption != null ? ` · ${targetCaption}` : ""}`;
+    const rangeDescription = `${minText} – ${maxText}${(!large || !hasTargetMarker) && targetCaption != null ? ` · ${targetCaption}` : ""}`;
     return (
       <div className="relative min-h-0 flex-1">
         <div
@@ -505,12 +514,12 @@ export function CanvasMeterChart({
               ) : null}
               {outOfRange ? (
                 <span className="shrink-0">
-                  {min} – {max}
+                  {minText} – {maxText}
                 </span>
               ) : null}
             </div>
           ) : null}
-          {priorMark !== null ? (
+          {priorMark !== null && !unscaled ? (
             <ChartContainer className="aspect-auto h-1 min-h-0 w-full min-w-0">
               <BarChart
                 data={[{ key: "previous", actual: priorMark * 100 }]}
@@ -538,45 +547,48 @@ export function CanvasMeterChart({
               </BarChart>
             </ChartContainer>
           ) : null}
-          <ChartContainer className="aspect-auto h-6 min-h-0 w-full min-w-0">
-            <BarChart
-              data={[
-                {
-                  key: "meter",
-                  ...Object.fromEntries(
-                    meterSegments.map(({ key, length }) => [key, length]),
-                  ),
-                },
-              ]}
-              layout="vertical"
-              margin={{ top: 0, right: 0, bottom: 0, left: 0 }}
-              barCategoryGap={0}
-            >
-              <XAxis type="number" domain={[0, 100]} hide />
-              <YAxis type="category" dataKey="key" hide />
-              {meterSegments.map(({ key, fill }) => (
-                <Bar
-                  key={key}
-                  dataKey={key}
-                  fill={fill}
-                  stackId="meter"
-                  barSize={meterThickness}
-                  isAnimationActive={false}
-                />
-              ))}
-              {kind !== "progress" &&
-              targetRatio != null &&
-              targetRatio >= 0 &&
-              targetRatio <= 1 ? (
-                <ReferenceLine
-                  x={targetRatio * 100}
-                  stroke="var(--foreground)"
-                  strokeWidth={2}
-                  isFront
-                />
-              ) : null}
-            </BarChart>
-          </ChartContainer>
+          {unscaled ? null : (
+            <ChartContainer className="aspect-auto h-6 min-h-0 w-full min-w-0">
+              <BarChart
+                data={[
+                  {
+                    key: "meter",
+                    ...Object.fromEntries(
+                      meterSegments.map(({ key, length }) => [key, length]),
+                    ),
+                  },
+                ]}
+                layout="vertical"
+                margin={{ top: 0, right: 0, bottom: 0, left: 0 }}
+                barCategoryGap={0}
+              >
+                <XAxis type="number" domain={[0, 100]} hide />
+                <YAxis type="category" dataKey="key" hide />
+                {meterSegments.map(({ key, fill }) => (
+                  <Bar
+                    key={key}
+                    dataKey={key}
+                    fill={fill}
+                    stackId="meter"
+                    barSize={meterThickness}
+                    isAnimationActive={false}
+                  />
+                ))}
+                {/* A progress bar ends at its target unless a range says
+                    otherwise, so only a target short of the end is marked. */}
+                {targetRatio != null &&
+                targetRatio >= 0 &&
+                (kind === "progress" ? targetRatio < 1 : targetRatio <= 1) ? (
+                  <ReferenceLine
+                    x={targetRatio * 100}
+                    stroke="var(--foreground)"
+                    strokeWidth={2}
+                    isFront
+                  />
+                ) : null}
+              </BarChart>
+            </ChartContainer>
+          )}
         </div>
       </HoverHint>
     </div>

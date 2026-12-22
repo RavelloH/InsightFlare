@@ -36,7 +36,11 @@ import { PlotEmpty, plotSelect } from "./canvas-plot-recharts-kit";
 import { svgNiceTicks, type SvgTip } from "./canvas-plot-svg-kit";
 import { CanvasXyPlot } from "./canvas-plot-xy";
 import type { CanvasPlotProps } from "./canvas-render";
-import { type CanvasBoundField, sameCanvasDataset } from "./canvas-view-model";
+import {
+  type CanvasBoundField,
+  completeReferenceRoles,
+  sameCanvasDataset,
+} from "./canvas-view-model";
 
 const PRIMARY = resolveCanvasColor();
 const EMPHASIS = "var(--foreground)";
@@ -113,7 +117,7 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
   // The header's previous period, read by the same rules and matched by group.
   const prior = canvasDistributionGroups({
     ...props,
-    model: { ...props.model, roles: props.model.referenceRoles },
+    model: { ...props.model, roles: completeReferenceRoles(props.model) },
   });
   const priorOf = new Map(prior?.groups.map((group) => [group.key, group]));
   const polarity = canvasMetricPolarity(y, props.model.visual);

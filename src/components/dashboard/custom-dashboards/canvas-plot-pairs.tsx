@@ -17,6 +17,7 @@ import {
   resolveCanvasColor,
 } from "./canvas-palette";
 import {
+  cappedRows,
   dataCap,
   drawMode,
   label,
@@ -59,17 +60,17 @@ function tipOf(
   title: string,
   row: DatasetRow,
   fields: readonly (CanvasBoundField | undefined)[],
-  color: string,
+  colors: readonly string[],
 ): PlotTip {
   return {
     title,
-    rows: fields.flatMap((field) =>
+    rows: fields.flatMap((field, index) =>
       field
         ? [
             {
               label: field.column.label,
               value: label(props, field, row),
-              color,
+              color: colors[index] ?? NEUTRAL,
             },
           ]
         : [],
@@ -112,11 +113,20 @@ export function canvasPairsScene(
     return a == null || b == null ? [] : [{ row, a, b }];
   });
   if (mode === "range-bar" && all.some(({ a, b }) => a > b)) return null;
-  // A colour the user gave the measure (the "after" end of a pair) wins.
-  const primary = resolveCanvasColor(
-    canvasFieldOverride(after ?? before, props.model.visual)?.color,
-  );
-  const shown = all.slice(0, dataCap(props, 16));
+  // A colour the user gave a measure wins: each end of a dumbbell takes its
+  // own; a lollipop or range bar has one.
+  const own = (field: CanvasBoundField | undefined) => {
+    const color =
+      field && canvasFieldOverride(field, props.model.visual)?.color;
+    return color ? resolveCanvasColor(color) : undefined;
+  };
+  const dumbbell = mode === "dumbbell" && Boolean(after);
+  const primary =
+    own(after ?? before) ??
+    (mode === "range-bar" ? own(before) : undefined) ??
+    resolveCanvasColor();
+  const neutral = (dumbbell ? own(before) : undefined) ?? NEUTRAL;
+  const shown = cappedRows(cat, all, dataCap(props, 16));
   const previousOf = (row: DatasetRow) => {
     const key = createDatasetKey(row.key);
     const a = previousA?.get(key);
@@ -165,7 +175,7 @@ export function canvasPairsScene(
   return {
     mode,
     primary,
-    neutral: NEUTRAL,
+    neutral,
     comparison: COMPARISON,
     // Nice-rounded only, as before: latency ranges should not dip below 0.
     // Four steps fit beside the category labels without thinning.
@@ -194,7 +204,13 @@ export function canvasPairsScene(
             ).color
           : primary;
       const title = label(props, cat, row);
-      const tip = tipOf(props, title, row, [before, after], color);
+      const tip = tipOf(
+        props,
+        title,
+        row,
+        [before, after],
+        dumbbell ? [neutral, color] : [color, color],
+      );
       const extra = tipRows(row, a, b);
       return {
         key: createDatasetKey(row.key),

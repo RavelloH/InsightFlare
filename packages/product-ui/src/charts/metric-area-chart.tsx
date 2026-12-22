@@ -146,7 +146,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
     const normalized = points.map((point, index) => ({
       index,
       timestampMs: Number.isFinite(point.timestampMs) ? point.timestampMs : 0,
-      value: Number.isFinite(point.value) ? Math.max(0, point.value) : 0,
+      value: Number.isFinite(point.value) ? point.value : 0,
     }));
 
     if (normalized.length >= 2) return normalized;
@@ -172,11 +172,11 @@ export const MetricAreaChart = memo(function MetricAreaChart({
     return chartData.map((point, index) => ({
       ...point,
       comparisonValue: Number.isFinite(comparisonPoints[index]?.value)
-        ? Math.max(0, comparisonPoints[index]?.value ?? 0)
+        ? (comparisonPoints[index]?.value ?? 0)
         : null,
     }));
   }, [chartData, comparisonPoints]);
-  const fittedDomain = useMemo((): [number, number] => {
+  const { min, max } = useMemo(() => {
     const values = chartDataWithComparison.flatMap((point) => {
       const comparison = (point as { comparisonValue?: number | null })
         .comparisonValue;
@@ -184,16 +184,31 @@ export const MetricAreaChart = memo(function MetricAreaChart({
         ? [point.value, comparison]
         : [point.value];
     });
-    const min = Math.min(...values);
-    const max = Math.max(...values);
+    return { min: Math.min(...values), max: Math.max(...values) };
+  }, [chartDataWithComparison]);
+  const fittedDomain = useMemo((): [number, number] => {
     // At least a quarter of the peak as range: small wobbles stay small,
     // and flat series sit mid-chart instead of on an edge.
-    const span = Math.max(max - min, Math.abs(max) * 0.25) || 1;
+    const span =
+      Math.max(max - min, Math.max(Math.abs(min), Math.abs(max)) * 0.25) || 1;
     // Any range added beyond the data is split evenly above and below, so a
     // near-flat line runs through the middle of the tile, not along its foot.
     const slack = (span - (max - min)) / 2;
-    return [Math.max(0, min - slack - span * 0.25), max + slack + span * 0.15];
-  }, [chartDataWithComparison]);
+    const floor = min - slack - span * 0.25;
+    // Room below a series that never goes negative stops at zero.
+    return [min < 0 ? floor : Math.max(0, floor), max + slack + span * 0.15];
+  }, [min, max]);
+  // A "zero" area with values below zero keeps zero inside its range, so the
+  // fill still runs from the zero line.
+  const signedZeroAxis =
+    valueDomain === "zero" && min < 0 ? (
+      <YAxis hide domain={[min, Math.max(0, max)]} />
+    ) : null;
+  // A fitted series wholly below zero fills from the bottom, not from the top.
+  const baseValue =
+    valueDomain === "data" && chartData.every((point) => point.value < 0)
+      ? ("dataMin" as const)
+      : undefined;
   const areaChartSwitchKey = useMemo(() => {
     const firstTimestamp = chartData[0]?.timestampMs ?? 0;
     const lastTimestamp = chartData[chartData.length - 1]?.timestampMs ?? 0;
@@ -222,6 +237,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
               margin={{ ...CHART_FLUSH_MARGIN, left: 6, right: 6 }}
               barCategoryGap="18%"
             >
+              {signedZeroAxis}
               <ChartTooltip
                 cursor={false}
                 allowEscapeViewBox={{ x: false, y: true }}
@@ -260,7 +276,9 @@ export const MetricAreaChart = memo(function MetricAreaChart({
               </defs>
               {valueDomain === "data" ? (
                 <YAxis hide domain={fittedDomain} />
-              ) : null}
+              ) : (
+                signedZeroAxis
+              )}
               <ChartTooltip
                 cursor={false}
                 allowEscapeViewBox={{ x: false, y: true }}
@@ -282,6 +300,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
                 name={label}
                 stroke={color}
                 fill={`url(#${gradientId})`}
+                baseValue={baseValue}
                 strokeWidth={1.5}
                 dot={false}
                 activeDot={{ r: 2, stroke: color, fill: color }}

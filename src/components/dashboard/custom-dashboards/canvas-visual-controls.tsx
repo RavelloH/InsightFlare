@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { Button } from "@insightflare/ui/button";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
@@ -31,6 +31,7 @@ import {
   type CanvasChoice,
   canvasChoiceLabel,
   canvasCopy,
+  canvasRoleLabel,
 } from "./canvas-editor-copy";
 
 type Preset = Extract<VisualizationV2, { mode: "preset" }>;
@@ -132,6 +133,8 @@ function NumberOption({
   min,
   max,
   placeholder,
+  disabled,
+  hint,
   onChange,
 }: {
   readonly label: string;
@@ -139,6 +142,9 @@ function NumberOption({
   readonly min?: number;
   readonly max?: number;
   readonly placeholder?: string;
+  readonly disabled?: boolean;
+  /** Why the box cannot be typed in. */
+  readonly hint?: string;
   readonly onChange: (value: number | undefined) => void;
 }) {
   return (
@@ -150,6 +156,7 @@ function NumberOption({
         min={min}
         max={max}
         placeholder={placeholder}
+        disabled={disabled}
         value={value ?? ""}
         onChange={(event) => {
           const raw = event.target.value;
@@ -158,7 +165,87 @@ function NumberOption({
           if (Number.isFinite(next)) onChange(next);
         }}
       />
+      {hint ? (
+        <span className="text-xs text-muted-foreground">{hint}</span>
+      ) : null}
     </Label>
+  );
+}
+
+type Range = NonNullable<Preset["options"]["range"]>;
+const rangeText = (range: Range | undefined) => ({
+  min: range ? String(range.min) : "",
+  max: range ? String(range.max) : "",
+});
+const boxValue = (text: string) => (text === "" ? undefined : Number(text));
+
+/**
+ * The two ends of a range, typed independently. The boxes hold a draft that is
+ * saved once both read as min < max (or both are empty), so a half-typed
+ * number never rewrites the other end. Leaving the pair with an unusable
+ * draft puts the saved range back.
+ */
+function RangeOption({
+  range,
+  locale,
+  onChange,
+}: {
+  readonly range: Range | undefined;
+  readonly locale: Locale;
+  readonly onChange: (range: Range | undefined) => void;
+}) {
+  const [draft, setDraft] = useState(() => rangeText(range));
+  const saved = `${range?.min}:${range?.max}`;
+  const [seen, setSeen] = useState(saved);
+  // A range changed from outside (undo, another card) replaces the draft.
+  if (seen !== saved) {
+    setSeen(saved);
+    if (
+      boxValue(draft.min) !== range?.min ||
+      boxValue(draft.max) !== range?.max
+    )
+      setDraft(rangeText(range));
+  }
+  const usable = (next: typeof draft): Range | null => {
+    const min = boxValue(next.min),
+      max = boxValue(next.max);
+    return min !== undefined && max !== undefined && min < max
+      ? { min, max }
+      : null;
+  };
+  const reversed = draft.min !== "" && draft.max !== "" && !usable(draft);
+  const edit = (next: typeof draft) => {
+    setDraft(next);
+    if (next.min === "" && next.max === "") return onChange(undefined);
+    const typed = usable(next);
+    if (typed) onChange(typed);
+  };
+  return (
+    <div
+      className="grid grid-cols-2 gap-2"
+      onBlur={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget)) return;
+        if (range && !usable(draft)) setDraft(rangeText(range));
+      }}
+    >
+      {(["min", "max"] as const).map((end) => {
+        const label = canvasCopy(locale, end === "min" ? "minimum" : "maximum");
+        return (
+          <Label key={end} className="grid gap-1.5">
+            <span>{label}</span>
+            <Input
+              type="number"
+              inputMode="decimal"
+              aria-invalid={reversed || undefined}
+              value={draft[end]}
+              onChange={(event) =>
+                edit({ ...draft, [end]: event.target.value })
+              }
+            />
+          </Label>
+        );
+      })}
+    </div>
   );
 }
 
@@ -266,55 +353,32 @@ export function CanvasPresetControls({
                 }
               />
             );
-          case "target":
+          case "target": {
+            // A mapped target field is what the chart draws.
+            const mapped = Boolean(visual.bindings.target?.length);
             return (
               <NumberOption
                 key={key}
                 label={canvasCopy(locale, "target")}
-                value={options.target}
+                value={mapped ? undefined : options.target}
+                disabled={mapped}
+                hint={
+                  mapped
+                    ? `${canvasCopy(locale, "mapping")} · ${canvasRoleLabel("target", locale)}`
+                    : undefined
+                }
                 onChange={(target) => set({ target })}
               />
             );
+          }
           case "range":
             return (
-              <div key={key} className="grid grid-cols-2 gap-2">
-                <NumberOption
-                  label={canvasCopy(locale, "minimum")}
-                  value={options.range?.min}
-                  onChange={(min) =>
-                    set({
-                      range:
-                        min === undefined
-                          ? undefined
-                          : {
-                              min,
-                              max: Math.max(
-                                options.range?.max ?? min + 1,
-                                min + Number.EPSILON,
-                              ),
-                            },
-                    })
-                  }
-                />
-                <NumberOption
-                  label={canvasCopy(locale, "maximum")}
-                  value={options.range?.max}
-                  onChange={(max) =>
-                    set({
-                      range:
-                        max === undefined
-                          ? undefined
-                          : {
-                              min: Math.min(
-                                options.range?.min ?? Math.min(0, max - 1),
-                                max - Number.EPSILON,
-                              ),
-                              max,
-                            },
-                    })
-                  }
-                />
-              </div>
+              <RangeOption
+                key={key}
+                range={options.range}
+                locale={locale}
+                onChange={(range) => set({ range })}
+              />
             );
           case "threshold": {
             const bands = options.threshold ?? [];
