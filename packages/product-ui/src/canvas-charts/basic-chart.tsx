@@ -915,7 +915,10 @@ function ShareList({
   onHold,
   compared,
   onSelect,
+  tiled = false,
 }: {
+  /** Short rows in as many columns as fit, for a list under a chart. */
+  readonly tiled?: boolean;
   readonly slices: readonly CanvasShareSlice[];
   readonly held: string | null;
   readonly onHold: (key: string | null) => void;
@@ -928,7 +931,12 @@ function ShareList({
       maskClassName="from-card via-card/80 to-transparent"
       syncKey={slices.length}
     >
-      <ul>
+      <ul
+        className={cn(
+          tiled &&
+            "grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-4",
+        )}
+      >
         {slices.map((slice) => {
           const pick =
             slice.select !== undefined && onSelect
@@ -948,7 +956,8 @@ function ShareList({
               <Row
                 {...(pick ? { type: "button" as const, onClick: pick } : {})}
                 className={cn(
-                  "flex h-7 w-full items-center gap-2 px-1 text-left",
+                  "flex w-full items-center gap-2 px-1 text-left",
+                  tiled ? "h-6" : "h-7",
                   pick && "cursor-pointer",
                 )}
               >
@@ -969,7 +978,12 @@ function ShareList({
                   {slice.shareText}
                 </span>
                 {compared ? (
-                  <span className="flex w-16 shrink-0 justify-end">
+                  <span
+                    className={cn(
+                      "flex shrink-0 justify-end",
+                      tiled ? "w-14" : "w-16",
+                    )}
+                  >
                     {slice.change}
                   </span>
                 ) : null}
@@ -997,7 +1011,7 @@ export interface CanvasWaffleChartProps {
   readonly onSelect?: CanvasChartSelect;
 }
 
-/** Waffle in the share anatomy: the squares beside the list of their parts. */
+/** Waffle in the share anatomy: the squares over the list of their parts. */
 export function CanvasWaffleChart({
   slices,
   cells,
@@ -1012,13 +1026,10 @@ export function CanvasWaffleChart({
   return (
     <SvgTooltipLayer
       tips={slices.map((slice) => slice.tip)}
-      className="flex min-h-0 w-full min-w-0 flex-1 items-center gap-4 px-4 pb-4"
+      className="flex min-h-0 w-full min-w-0 flex-1 flex-col gap-3 px-4 pb-4"
     >
       <div
-        className={cn(
-          "flex h-full min-h-0 items-center justify-center",
-          compact ? "min-w-0 flex-1" : "w-[45%] shrink-0",
-        )}
+        className="flex min-h-0 w-full flex-1 items-center justify-center"
         style={{ containerType: "size" }}
       >
         <div
@@ -1028,8 +1039,10 @@ export function CanvasWaffleChart({
             .join(", ")}`}
           className="grid gap-0.5"
           style={{
-            width: `min(100cqw, ${(100 * columns) / lines}cqh)`,
-            aspectRatio: `${columns} / ${lines}`,
+            // A tile read by counting stays square; the list lets a larger one
+            // take the room it is given, short of flat strips.
+            width: compact ? "min(100cqw, 100cqh)" : "min(100cqw, 160cqh)",
+            height: "min(100cqh, 100cqw)",
             gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
             gridTemplateRows: `repeat(${lines}, minmax(0, 1fr))`,
           }}
@@ -1059,8 +1072,9 @@ export function CanvasWaffleChart({
         </div>
       </div>
       {compact ? null : (
-        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col justify-center">
+        <div className="flex max-h-[40%] min-h-0 shrink-0 flex-col">
           <ShareList
+            tiled
             slices={slices}
             held={held}
             onHold={onHold}
