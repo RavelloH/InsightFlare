@@ -117,8 +117,8 @@ describe("applyWranglerEnvOverrides", () => {
       INGEST_ENGINE: "v1",
       INGEST_ENGINE_V2_SITES: "",
     });
-    expect(root.content).toContain('INGEST_ENGINE = "v1"');
-    expect(root.content).toContain('INGEST_ENGINE_V2_SITES = ""');
+    expect(root.content).not.toContain('INGEST_ENGINE = "v1"');
+    expect(root.content).not.toContain('INGEST_ENGINE_V2_SITES = ""');
 
     const scoped = applyWranglerEnvOverrides(
       BASE_CONFIG,
@@ -128,13 +128,13 @@ describe("applyWranglerEnvOverrides", () => {
       },
       "production",
     );
-    expect(scoped.content).toContain('INGEST_ENGINE_V2_SITES = ""');
+    expect(scoped.content).not.toContain('INGEST_ENGINE_V2_SITES = ""');
     expect(scoped.content).not.toContain('INGEST_ENGINE_V2_SITES = "*"');
 
     const prefixed = applyWranglerEnvOverrides(BASE_CONFIG, {
       INSIGHTFLARE_VAR_INGEST_ENGINE_V2_SITES: "",
     });
-    expect(prefixed.content).toContain('INGEST_ENGINE_V2_SITES = ""');
+    expect(prefixed.content).not.toContain('INGEST_ENGINE_V2_SITES = ""');
   });
 
   it("replaces an existing CRLF variable without duplicating it", () => {

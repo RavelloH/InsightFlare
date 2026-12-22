@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,7 +40,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@insightflare/ui/select";
-import { Slider } from "@insightflare/ui/slider";
 import { Spinner } from "@insightflare/ui/spinner";
 import {
   RiArrowRightLine,
@@ -51,14 +50,13 @@ import {
   RiFileCopyLine,
   RiGlobalLine,
   RiLinksLine,
-  RiRouteLine,
+  RiListSettingsLine,
   RiSave3Line,
   RiSettings3Line,
   RiShareForwardLine,
-  RiSpeedUpLine,
   RiTestTubeLine,
 } from "@remixicon/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { HighlightedCode } from "@/components/code/highlighted-code";
@@ -74,6 +72,8 @@ import {
 } from "@/lib/dashboard/management-data";
 import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { SiteData } from "@/lib/dashboard-api/client/edge";
+import type { IngestPathRules } from "@/lib/ingest-path-rules";
+import type { OrdinaryEventRuleConfig } from "@/lib/ordinary-event-rules";
 import { navigateWithTransition } from "@/lib/page-transition";
 import { normalizeWebDomain } from "@/lib/project-type";
 import { useRouter } from "@/lib/router";
@@ -82,21 +82,32 @@ import {
   type SiteSettingsConfig,
   type TrackingStrength,
 } from "@/lib/site-settings";
+import { normalizeTrackerFeatureSettings } from "@/lib/tracker-settings";
 import { cn } from "@/lib/utils";
 
 import { BlockingRuleEditorCard } from "./blocking-rule-controls";
+import {
+  formatOrdinaryEventRules,
+  OrdinaryEventProjectionSettings,
+} from "./ordinary-event-projection-settings";
+import {
+  PageUrlHookOption,
+  pageUrlHookPatch,
+  readPageUrlHookSettings,
+} from "./page-url-hook-option";
+import { formatPathAliases, PathAliasSettings } from "./path-alias-settings";
 import {
   BLOCKING_RULE_FIELD_DEFINITIONS,
   blockingEditorLines,
   type BlockingEditorValues,
   blockingEditorValues,
   blockingRuleErrorMessage,
-  formatSampleRateValue,
   postJson,
   randomPublicSlug,
   resolveSiteSlug,
   type SiteSettingsClientPageProps,
 } from "./settings-model";
+import { TrackerPlugins } from "./tracker-plugins";
 function SettingsSection({
   id,
   title,
@@ -122,7 +133,7 @@ function SettingsSection({
         <h2
           id={id}
           className={cn(
-            "text-base font-semibold",
+            "scroll-mt-28 text-base font-semibold",
             danger && "text-destructive",
           )}
         >
@@ -190,8 +201,12 @@ export function SettingsClientPage({
 }: SiteSettingsClientPageProps) {
   const router = useRouter();
   const copy = messages.siteSettings;
-  const initialTrackerSettings = normalizeSiteScriptSettings(
-    initialData?.config,
+  const initialTrackerSettings = useMemo(
+    () => ({
+      ...normalizeSiteScriptSettings(initialData?.config),
+      ...readPageUrlHookSettings(initialData?.config),
+    }),
+    [initialData?.config],
   );
   const [name, setName] = useState(site.name);
   const [domain, setDomain] = useState(site.domain);
@@ -219,8 +234,9 @@ export function SettingsClientPage({
   const [savingHostingProxyBlocking, setSavingHostingProxyBlocking] =
     useState(false);
   const [savingQueryHash, setSavingQueryHash] = useState(false);
-  const [savingPerformanceTracking, setSavingPerformanceTracking] =
-    useState(false);
+  const [savingPlugins, setSavingPlugins] = useState(false);
+  const [savingPathAliases, setSavingPathAliases] = useState(false);
+  const [savingOrdinaryEvents, setSavingOrdinaryEvents] = useState(false);
   const [savingBlockingField, setSavingBlockingField] =
     useState<BlockingFieldId | null>(null);
   const [transferring, setTransferring] = useState(false);
@@ -240,13 +256,15 @@ export function SettingsClientPage({
     initialTrackerSettings.trackQueryParams,
   );
   const [trackHash, setTrackHash] = useState(initialTrackerSettings.trackHash);
+  const [pageUrlHookEnabled, setPageUrlHookEnabled] = useState(
+    initialTrackerSettings.pageUrlHookEnabled,
+  );
   const [ignoreDoNotTrack, setIgnoreDoNotTrack] = useState(
     initialTrackerSettings.ignoreDoNotTrack,
   );
   const [autoTrackOutboundLinks, setAutoTrackOutboundLinks] = useState(
     initialTrackerSettings.autoTrackOutboundLinks,
   );
-  const [savingAutoTracking, setSavingAutoTracking] = useState(false);
   const [performanceSampleRate, setPerformanceSampleRate] = useState(
     initialTrackerSettings.performanceSampleRate,
   );
@@ -260,21 +278,32 @@ export function SettingsClientPage({
   const [persistedSettings, setPersistedSettings] = useState(
     initialTrackerSettings,
   );
+  const [pathAliases, setPathAliases] = useState(() =>
+    formatPathAliases(initialData?.config?.ingestPathRules),
+  );
+  const [savedPathAliases, setSavedPathAliases] = useState(pathAliases);
+  const savedPathAliasesRef = useRef(pathAliases);
+  const [ordinaryEvents, setOrdinaryEvents] = useState(() =>
+    formatOrdinaryEventRules(initialData?.config?.ingestEventRules),
+  );
+  const [savedOrdinaryEvents, setSavedOrdinaryEvents] =
+    useState(ordinaryEvents);
+  const savedOrdinaryEventsRef = useRef(ordinaryEvents);
+  const [pathAliasPolicy, setPathAliasPolicy] =
+    useState<SiteSettingsConfig | null>(initialData?.config ?? null);
   const [origin, setOrigin] = useState(initialData?.origin ?? "");
   const appliedConfigSiteIdRef = useRef<string | null>(null);
   const appliedSnippetSiteIdRef = useRef<string | null>(null);
-
-  const hasAutoTrackingChanges =
-    autoTrackOutboundLinks !== persistedSettings.autoTrackOutboundLinks;
 
   const trackingSaving =
     savingTrackingStrength ||
     savingBotProtection ||
     savingHostingProxyBlocking ||
     savingQueryHash ||
-    savingPerformanceTracking ||
-    savingBlockingField !== null ||
-    savingAutoTracking;
+    savingPlugins ||
+    savingPathAliases ||
+    savingOrdinaryEvents ||
+    savingBlockingField !== null;
 
   const hasDomainChanges = domain.trim() !== persistedDomain.trim();
   const hasProjectSlugChanges =
@@ -290,7 +319,8 @@ export function SettingsClientPage({
     publicSlug.trim() !== persistedPublicSlug.trim();
 
   const hasTrackingStrengthChanges =
-    trackingStrength !== persistedSettings.trackingStrength;
+    trackingStrength !== persistedSettings.trackingStrength ||
+    ignoreDoNotTrack !== persistedSettings.ignoreDoNotTrack;
 
   const hasBotProtectionChanges =
     botProtectionEnabled !== persistedSettings.botProtectionEnabled;
@@ -299,17 +329,18 @@ export function SettingsClientPage({
     hostingProxyBlockingEnabled !==
     persistedSettings.hostingProxyBlockingEnabled;
 
+  const urlHookPatch: ReturnType<typeof pageUrlHookPatch> =
+    browserTrackingDisabled
+      ? {}
+      : pageUrlHookPatch(pageUrlHookEnabled, persistedSettings);
   const hasQueryHashChanges =
     trackQueryParams !== persistedSettings.trackQueryParams ||
     trackHash !== persistedSettings.trackHash ||
-    ignoreDoNotTrack !== persistedSettings.ignoreDoNotTrack;
+    urlHookPatch.pageUrlHookEnabled !== undefined;
 
   const normalizedPerformanceSampleRate = normalizeSiteScriptSettings({
     performanceSampleRate,
   }).performanceSampleRate;
-
-  const hasPerformanceTrackingChanges =
-    normalizedPerformanceSampleRate !== persistedSettings.performanceSampleRate;
 
   const blockingValidation = useMemo(
     () =>
@@ -332,22 +363,120 @@ export function SettingsClientPage({
     [blockingInputs],
   );
 
-  function applyTrackerSettings(raw: unknown) {
-    const normalized = normalizeSiteScriptSettings(raw);
-    setPersistedSettings(normalized);
-    setTrackingStrength(normalized.trackingStrength);
-    setBotProtectionEnabled(normalized.botProtectionEnabled);
-    setHostingProxyBlockingEnabled(normalized.hostingProxyBlockingEnabled);
-    setTrackQueryParams(normalized.trackQueryParams);
-    setTrackHash(normalized.trackHash);
-    setIgnoreDoNotTrack(normalized.ignoreDoNotTrack);
-    setAutoTrackOutboundLinks(normalized.autoTrackOutboundLinks);
-    setPerformanceSampleRate(normalized.performanceSampleRate);
-    const nextBlockingInputs = blockingEditorValues(raw);
-    setBlockingInputs(nextBlockingInputs);
-    setPersistedBlockingInputs(nextBlockingInputs);
-  }
+  const [pluginSettings, setPluginSettings] = useState(() =>
+    normalizeTrackerFeatureSettings(initialData?.config?.trackerFeatures),
+  );
+  const [savedPlugins, setSavedPlugins] = useState(pluginSettings);
+  const savedPluginsRef = useRef(pluginSettings);
+  const persistedTrackerRef = useRef(initialTrackerSettings);
 
+  const applyPathAliasSettings = useCallback(
+    (raw: SiteSettingsConfig | null, wroteAliases = false) => {
+      const next = formatPathAliases(raw?.ingestPathRules);
+      const previous = savedPathAliasesRef.current;
+      savedPathAliasesRef.current = next;
+      setSavedPathAliases(next);
+      setPathAliasPolicy(raw);
+      setPathAliases((draft) =>
+        wroteAliases || draft === previous ? next : draft,
+      );
+    },
+    [],
+  );
+
+  const applyOrdinaryEventSettings = useCallback(
+    (raw: SiteSettingsConfig | null, wroteRules = false) => {
+      const next = formatOrdinaryEventRules(raw?.ingestEventRules);
+      const previous = savedOrdinaryEventsRef.current;
+      savedOrdinaryEventsRef.current = next;
+      setSavedOrdinaryEvents(next);
+      setOrdinaryEvents((draft) =>
+        wroteRules || draft === previous ? next : draft,
+      );
+    },
+    [],
+  );
+
+  const applyTrackerSettings = useCallback(
+    (raw: unknown, written: Record<string, unknown> = {}) => {
+      applyPathAliasSettings(
+        raw as SiteSettingsConfig | null,
+        written.ingestPathRules !== undefined,
+      );
+      applyOrdinaryEventSettings(
+        raw as SiteSettingsConfig | null,
+        written.ingestEventRules !== undefined,
+      );
+      const plugins = normalizeTrackerFeatureSettings(
+        (raw as SiteSettingsConfig | null)?.trackerFeatures,
+      );
+      const previous = savedPluginsRef.current;
+      savedPluginsRef.current = plugins;
+      setPluginSettings((draft) =>
+        written.trackerFeatures !== undefined ||
+        JSON.stringify(draft) === JSON.stringify(previous)
+          ? plugins
+          : draft,
+      );
+      setSavedPlugins(plugins);
+      const normalized = {
+        ...normalizeSiteScriptSettings(raw),
+        ...readPageUrlHookSettings(raw),
+      };
+      const previousSettings = persistedTrackerRef.current;
+      persistedTrackerRef.current = normalized;
+      setPersistedSettings(normalized);
+      setTrackingStrength((draft) =>
+        written.trackingStrength !== undefined ||
+        draft === previousSettings.trackingStrength
+          ? normalized.trackingStrength
+          : draft,
+      );
+      setBotProtectionEnabled(normalized.botProtectionEnabled);
+      setHostingProxyBlockingEnabled(normalized.hostingProxyBlockingEnabled);
+      setTrackQueryParams((draft) =>
+        written.trackQueryParams !== undefined ||
+        draft === previousSettings.trackQueryParams
+          ? normalized.trackQueryParams
+          : draft,
+      );
+      setTrackHash((draft) =>
+        written.trackHash !== undefined || draft === previousSettings.trackHash
+          ? normalized.trackHash
+          : draft,
+      );
+      setPageUrlHookEnabled((draft) =>
+        written.pageUrlHookEnabled !== undefined ||
+        draft === previousSettings.pageUrlHookEnabled
+          ? normalized.pageUrlHookEnabled
+          : draft,
+      );
+      setIgnoreDoNotTrack((draft) =>
+        written.ignoreDoNotTrack !== undefined ||
+        draft === previousSettings.ignoreDoNotTrack
+          ? normalized.ignoreDoNotTrack
+          : draft,
+      );
+      setAutoTrackOutboundLinks((draft) =>
+        written.autoTrackOutboundLinks !== undefined ||
+        draft === previousSettings.autoTrackOutboundLinks
+          ? normalized.autoTrackOutboundLinks
+          : draft,
+      );
+      setPerformanceSampleRate((draft) =>
+        written.performanceSampleRate !== undefined ||
+        draft === previousSettings.performanceSampleRate
+          ? normalized.performanceSampleRate
+          : draft,
+      );
+      const nextBlockingInputs = blockingEditorValues(raw);
+      setBlockingInputs(nextBlockingInputs);
+      setPersistedBlockingInputs(nextBlockingInputs);
+    },
+    [applyOrdinaryEventSettings, applyPathAliasSettings],
+  );
+
+  const queryClient = useQueryClient();
   const siteConfigQuery = useQuery({
     ...siteConfigQueryOptions(userId, site.id, deferredConfig),
     initialData: initialData?.config,
@@ -392,6 +521,7 @@ export function SettingsClientPage({
     appliedConfigSiteIdRef.current = site.id;
     setConfigApplied(true);
   }, [
+    applyTrackerSettings,
     copy.toasts.settingsLoadFailed,
     site.id,
     siteConfigQuery.data,
@@ -414,6 +544,20 @@ export function SettingsClientPage({
     scriptSnippetQuery.isPending,
     site.id,
   ]);
+
+  // Returning to this page within the cache lifetime must start from what was
+  // saved, not from the response this visit loaded: plugins save as a whole.
+  async function saveSiteConfig(config: Record<string, unknown>) {
+    const response = await postJson<SiteSettingsConfig>("site-config", {
+      siteId: site.id,
+      config,
+    });
+    queryClient.setQueryData(
+      siteConfigQueryOptions(userId, site.id).queryKey,
+      response,
+    );
+    return response;
+  }
 
   async function handleSave() {
     if (name.trim().length < 2) {
@@ -516,14 +660,43 @@ export function SettingsClientPage({
   }
 
   async function persistTrackingSettings(input: Record<string, unknown>) {
-    const savedSettings = await postJson<SiteSettingsConfig>("site-config", {
-      siteId: site.id,
-      config: input,
-    });
-    applyTrackerSettings(savedSettings);
+    const savedSettings = await saveSiteConfig(input);
+    applyTrackerSettings(savedSettings, input);
     toast.success(
       `${copy.toasts.saved} ${copy.toasts.settingsPropagationHint}`,
     );
+  }
+
+  async function handleSavePathAliases(ingestPathRules: IngestPathRules) {
+    if (settingsLocked || browserTrackingDisabled || trackingSaving) return;
+    setSavingPathAliases(true);
+    try {
+      const response = await saveSiteConfig({ ingestPathRules });
+      // Updating aliases must not discard unsaved tracking and plugin edits.
+      applyPathAliasSettings(response, true);
+      toast.success(copy.toasts.saved);
+    } catch {
+      toast.error(copy.toasts.saveFailed);
+    } finally {
+      setSavingPathAliases(false);
+    }
+  }
+
+  async function handleSaveOrdinaryEvents(
+    ingestEventRules: OrdinaryEventRuleConfig,
+  ) {
+    if (settingsLocked || browserTrackingDisabled || trackingSaving) return;
+    setSavingOrdinaryEvents(true);
+    try {
+      const response = await saveSiteConfig({ ingestEventRules });
+      // Do not update unrelated unsaved tracker or plugin fields.
+      applyOrdinaryEventSettings(response, true);
+      toast.success(copy.toasts.saved);
+    } catch {
+      toast.error(copy.toasts.saveFailed);
+    } finally {
+      setSavingOrdinaryEvents(false);
+    }
   }
 
   async function handleSaveTrackingStrength() {
@@ -533,6 +706,7 @@ export function SettingsClientPage({
     try {
       await persistTrackingSettings({
         trackingStrength,
+        ignoreDoNotTrack,
       });
     } catch (error) {
       const message =
@@ -589,7 +763,7 @@ export function SettingsClientPage({
       await persistTrackingSettings({
         trackQueryParams,
         trackHash,
-        ignoreDoNotTrack,
+        ...urlHookPatch,
       });
     } catch (error) {
       const message =
@@ -600,37 +774,28 @@ export function SettingsClientPage({
     }
   }
 
-  async function handleSaveAutoTracking() {
-    if (settingsLocked) return;
-    if (!hasAutoTrackingChanges) return;
-    setSavingAutoTracking(true);
+  async function handleSavePlugins() {
+    if (settingsLocked || browserTrackingDisabled || trackingSaving) return;
+    setSavingPlugins(true);
     try {
       await persistTrackingSettings({
-        autoTrackOutboundLinks,
+        ...(JSON.stringify(pluginSettings) !== JSON.stringify(savedPlugins)
+          ? { trackerFeatures: pluginSettings }
+          : {}),
+        ...(autoTrackOutboundLinks !== persistedSettings.autoTrackOutboundLinks
+          ? { autoTrackOutboundLinks }
+          : {}),
+        ...(normalizedPerformanceSampleRate !==
+        persistedSettings.performanceSampleRate
+          ? { performanceSampleRate: normalizedPerformanceSampleRate }
+          : {}),
       });
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : copy.toasts.saveFailed;
-      toast.error(message || copy.toasts.saveFailed);
+      toast.error(
+        error instanceof Error ? error.message : copy.toasts.saveFailed,
+      );
     } finally {
-      setSavingAutoTracking(false);
-    }
-  }
-
-  async function handleSavePerformanceTracking() {
-    if (settingsLocked) return;
-    if (!hasPerformanceTrackingChanges) return;
-    setSavingPerformanceTracking(true);
-    try {
-      await persistTrackingSettings({
-        performanceSampleRate: normalizedPerformanceSampleRate,
-      });
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : copy.toasts.saveFailed;
-      toast.error(message || copy.toasts.saveFailed);
-    } finally {
-      setSavingPerformanceTracking(false);
+      setSavingPlugins(false);
     }
   }
 
@@ -1098,6 +1263,7 @@ export function SettingsClientPage({
                       {scriptSnippet ? (
                         <HighlightedCode
                           source={scriptSnippet}
+                          language="html"
                           className="font-mono whitespace-pre"
                         />
                       ) : (
@@ -1230,6 +1396,37 @@ export function SettingsClientPage({
                         );
                       })}
                     </RadioGroup>
+                    <div className="space-y-2">
+                      <Label htmlFor="site-settings-ignore-dnt">
+                        {copy.ignoreDoNotTrackLabel}
+                      </Label>
+                      <Select
+                        value={ignoreDoNotTrack ? "true" : "false"}
+                        onValueChange={(value) => {
+                          setIgnoreDoNotTrack(value === "true");
+                        }}
+                        disabled={
+                          saving ||
+                          trackingSaving ||
+                          transferring ||
+                          deleting ||
+                          settingsLocked
+                        }
+                      >
+                        <SelectTrigger
+                          id="site-settings-ignore-dnt"
+                          className="w-full"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="true">{copy.booleanOn}</SelectItem>
+                          <SelectItem value="false">
+                            {copy.booleanOff}
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
                     <Button
                       type="button"
                       className="mt-auto self-start"
@@ -1371,36 +1568,38 @@ export function SettingsClientPage({
                         </SelectContent>
                       </Select>
                     </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="site-settings-ignore-dnt">
-                        {copy.ignoreDoNotTrackLabel}
-                      </Label>
-                      <Select
-                        value={ignoreDoNotTrack ? "true" : "false"}
-                        onValueChange={(value) => {
-                          setIgnoreDoNotTrack(value === "true");
-                        }}
-                        disabled={
-                          saving ||
-                          trackingSaving ||
-                          transferring ||
-                          deleting ||
-                          settingsLocked
-                        }
-                      >
-                        <SelectTrigger
-                          id="site-settings-ignore-dnt"
-                          className="w-full"
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="true">{copy.booleanOn}</SelectItem>
-                          <SelectItem value="false">
-                            {copy.booleanOff}
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
+                    <PageUrlHookOption
+                      checked={pageUrlHookEnabled}
+                      allowed={persistedSettings.pageUrlHookAllowed}
+                      locked={
+                        saving ||
+                        trackingSaving ||
+                        transferring ||
+                        deleting ||
+                        settingsLocked ||
+                        browserTrackingDisabled
+                      }
+                      onCheckedChange={setPageUrlHookEnabled}
+                      copy={copy}
+                    />
+                    <div className="space-y-2 border bg-muted/25 p-3">
+                      <div className="space-y-1">
+                        <p className="text-xs text-muted-foreground">
+                          {copy.queryHashPreviewOriginal}
+                        </p>
+                        <code className="block break-all text-xs">
+                          /products?category=books#reviews
+                        </code>
+                      </div>
+                      <div className="space-y-1">
+                        <p className="text-xs text-muted-foreground">
+                          {copy.queryHashPreviewResult}
+                        </p>
+                        <code className="block break-all text-xs font-medium text-primary">
+                          /products{trackQueryParams ? "?category=books" : ""}
+                          {trackHash ? "#reviews" : ""}
+                        </code>
+                      </div>
                     </div>
                     <Button
                       type="button"
@@ -1446,237 +1645,94 @@ export function SettingsClientPage({
             </AutoResizer>
           </CardContent>
         </Card>
+        {!browserTrackingDisabled && (
+          <Card className="gap-4 pb-0 lg:col-span-2">
+            <CardHeader>
+              <CardTitle className="inline-flex items-center gap-2">
+                <RiListSettingsLine className="size-4" />
+                {copy.advanced.title}
+              </CardTitle>
+              <CardDescription>{copy.advanced.description}</CardDescription>
+            </CardHeader>
+            <div>
+              <PathAliasSettings
+                key={`aliases-${site.id}`}
+                copy={copy.pathAliases}
+                advancedCopy={copy.advanced}
+                locked={settingsLocked}
+                value={pathAliases}
+                saved={savedPathAliases}
+                policy={pathAliasPolicy}
+                disabled={saving || trackingSaving || transferring || deleting}
+                saving={savingPathAliases}
+                onChange={setPathAliases}
+                onSave={(config) => void handleSavePathAliases(config)}
+              />
+              <OrdinaryEventProjectionSettings
+                key={`events-${site.id}`}
+                copy={copy.ordinaryEvents}
+                advancedCopy={copy.advanced}
+                locked={settingsLocked}
+                value={ordinaryEvents}
+                saved={savedOrdinaryEvents}
+                features={savedPlugins}
+                disabled={saving || trackingSaving || transferring || deleting}
+                saving={savingOrdinaryEvents}
+                onChange={setOrdinaryEvents}
+                onSave={(config) => void handleSaveOrdinaryEvents(config)}
+              />
+            </div>
+          </Card>
+        )}
+      </SettingsSection>
 
-        <Card className="h-full">
-          <CardHeader>
-            <CardTitle className="inline-flex items-center gap-2">
-              <RiRouteLine className="size-4" />
-              {copy.autoTrackGroupTitle}
-            </CardTitle>
-            <CardDescription>{copy.autoTrackGroupDescription}</CardDescription>
-          </CardHeader>
-          <CardContent className="flex h-full flex-col gap-4">
-            <AutoResizer initial={false}>
-              <AutoTransition
-                initial={false}
-                duration={0.2}
-                transitionKey={
-                  loadingSettings
-                    ? "loading"
-                    : settingsUnavailable
-                      ? "error"
-                      : "ready"
-                }
-              >
-                {settingsLocked ? (
-                  <div className="flex h-28 items-center justify-center gap-2 text-sm text-muted-foreground">
-                    {settingsUnavailable ? (
-                      copy.toasts.settingsLoadFailed
-                    ) : (
-                      <Spinner
-                        className="size-5"
-                        aria-label={messages.common.loading}
-                      />
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex h-full flex-col gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="site-settings-auto-track-outbound">
-                        {copy.autoTrackOutboundLinksLabel}
-                      </Label>
-                      <Select
-                        value={autoTrackOutboundLinks ? "true" : "false"}
-                        onValueChange={(value) => {
-                          setAutoTrackOutboundLinks(value === "true");
-                        }}
-                        disabled={
-                          saving ||
-                          trackingSaving ||
-                          transferring ||
-                          deleting ||
-                          settingsLocked
-                        }
-                      >
-                        <SelectTrigger
-                          id="site-settings-auto-track-outbound"
-                          className="w-full"
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="true">{copy.booleanOn}</SelectItem>
-                          <SelectItem value="false">
-                            {copy.booleanOff}
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <p className="text-xs text-muted-foreground">
-                        {copy.autoTrackOutboundLinksHint}
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      className="mt-auto self-start"
-                      onClick={() => {
-                        void handleSaveAutoTracking();
-                      }}
-                      disabled={
-                        saving ||
-                        trackingSaving ||
-                        transferring ||
-                        deleting ||
-                        settingsLocked ||
-                        !hasAutoTrackingChanges
-                      }
-                    >
-                      <AutoTransition
-                        initial={false}
-                        className="inline-flex items-center gap-[var(--button-content-gap)]"
-                      >
-                        {savingAutoTracking ? (
-                          <span
-                            key="saving-auto-tracking"
-                            className="inline-flex items-center gap-[var(--button-content-gap)]"
-                          >
-                            <Spinner data-icon="inline-start" />
-                            {copy.savingTracking}
-                          </span>
-                        ) : (
-                          <span
-                            key="save-auto-tracking"
-                            className="inline-flex items-center gap-[var(--button-content-gap)]"
-                          >
-                            <RiSave3Line data-icon="inline-start" />
-                            {copy.saveTracking}
-                          </span>
-                        )}
-                      </AutoTransition>
-                    </Button>
-                  </div>
-                )}
-              </AutoTransition>
-            </AutoResizer>
-          </CardContent>
-        </Card>
-
-        <Card className="h-full">
-          <CardHeader>
-            <CardTitle className="inline-flex items-center gap-2">
-              <RiSpeedUpLine className="size-4" />
-              {copy.performanceGroupTitle}
-            </CardTitle>
-            <CardDescription>
-              {copy.performanceGroupDescription}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex h-full flex-col gap-4">
-            <AutoResizer initial={false}>
-              <AutoTransition
-                initial={false}
-                duration={0.2}
-                transitionKey={
-                  loadingSettings
-                    ? "loading"
-                    : settingsUnavailable
-                      ? "error"
-                      : "ready"
-                }
-              >
-                {settingsLocked ? (
-                  <div className="flex h-28 items-center justify-center gap-2 text-sm text-muted-foreground">
-                    {settingsUnavailable ? (
-                      copy.toasts.settingsLoadFailed
-                    ) : (
-                      <Spinner
-                        className="size-5"
-                        aria-label={messages.common.loading}
-                      />
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex h-full flex-col gap-4">
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-3">
-                        <Label htmlFor="site-settings-performance-sample-rate">
-                          {copy.performanceSampleRateLabel}
-                        </Label>
-                        <span className="text-xs tabular-nums text-muted-foreground">
-                          {formatSampleRateValue(
-                            normalizedPerformanceSampleRate,
-                          )}
-                        </span>
-                      </div>
-                      <Slider
-                        id="site-settings-performance-sample-rate"
-                        min={0}
-                        max={100}
-                        step={1}
-                        value={[normalizedPerformanceSampleRate]}
-                        onValueChange={(value) => {
-                          setPerformanceSampleRate(value[0] ?? 0);
-                        }}
-                        aria-label={copy.performanceSampleRateLabel}
-                        disabled={
-                          saving ||
-                          trackingSaving ||
-                          transferring ||
-                          deleting ||
-                          settingsLocked
-                        }
-                      />
-                      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                        <span>0%</span>
-                        <span>100%</span>
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        {copy.performanceSampleRateHint}
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      className="mt-auto self-start"
-                      onClick={() => {
-                        void handleSavePerformanceTracking();
-                      }}
-                      disabled={
-                        saving ||
-                        trackingSaving ||
-                        transferring ||
-                        deleting ||
-                        settingsLocked ||
-                        !hasPerformanceTrackingChanges
-                      }
-                    >
-                      <AutoTransition
-                        initial={false}
-                        className="inline-flex items-center gap-[var(--button-content-gap)]"
-                      >
-                        {savingPerformanceTracking ? (
-                          <span
-                            key="saving-performance"
-                            className="inline-flex items-center gap-[var(--button-content-gap)]"
-                          >
-                            <Spinner data-icon="inline-start" />
-                            {copy.savingTracking}
-                          </span>
-                        ) : (
-                          <span
-                            key="save-performance"
-                            className="inline-flex items-center gap-[var(--button-content-gap)]"
-                          >
-                            <RiSave3Line data-icon="inline-start" />
-                            {copy.saveTracking}
-                          </span>
-                        )}
-                      </AutoTransition>
-                    </Button>
-                  </div>
-                )}
-              </AutoTransition>
-            </AutoResizer>
-          </CardContent>
-        </Card>
+      <SettingsSection
+        id="site-settings-plugins"
+        title={copy.plugins.title}
+        description={copy.plugins.description}
+      >
+        <TrackerPlugins
+          key={site.id}
+          value={pluginSettings}
+          saved={savedPlugins}
+          onChange={setPluginSettings}
+          outbound={autoTrackOutboundLinks}
+          savedOutbound={persistedSettings.autoTrackOutboundLinks}
+          onOutboundChange={setAutoTrackOutboundLinks}
+          outboundUrlHookAvailable={
+            persistedSettings.pageUrlHookEnabled &&
+            persistedSettings.pageUrlHookAllowed
+          }
+          withheldUrlsAllowed={persistedSettings.pageUrlHookAllowed}
+          sampleRate={normalizedPerformanceSampleRate}
+          savedSampleRate={persistedSettings.performanceSampleRate}
+          onSampleRateChange={setPerformanceSampleRate}
+          trackingStrength={persistedSettings.trackingStrength}
+          onSave={() => void handleSavePlugins()}
+          saving={savingPlugins}
+          locked={
+            saving ||
+            trackingSaving ||
+            transferring ||
+            deleting ||
+            settingsLocked
+          }
+          unavailable={browserTrackingDisabled}
+          ready={!settingsLocked}
+          copy={copy.plugins}
+          loading={
+            <div className="flex min-h-28 items-center justify-center text-sm text-muted-foreground">
+              {settingsUnavailable ? (
+                copy.toasts.settingsLoadFailed
+              ) : (
+                <Spinner
+                  className="size-5"
+                  aria-label={messages.common.loading}
+                />
+              )}
+            </div>
+          }
+        />
       </SettingsSection>
 
       <SettingsSection

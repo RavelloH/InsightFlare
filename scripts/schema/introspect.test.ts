@@ -251,8 +251,13 @@ describe("SQLite schema introspection", () => {
 
 describe("Event M3 foundation migration", () => {
   it("keeps system names shared and isolates ordinary names and paths", () => {
-    const db = createMigratedDatabase();
+    // This is the historical 0059 payload CHECK, not P9's generic schema.
+    const db = new DatabaseSync(":memory:");
     try {
+      for (const migration of loadMigrations().filter(
+        ({ file }) => file <= "0059_event_m3_foundation.sql",
+      ))
+        db.exec(migration.sql);
       db.exec(
         "INSERT INTO site_identities(site_pk, site_id) VALUES (101, 'm3-one'), (102, 'm3-two')",
       );
@@ -408,7 +413,7 @@ describe("Event M3 foundation migration", () => {
       const m3 = migrations.find(
         (m) => m.file === "0059_event_m3_foundation.sql",
       )!;
-      for (const migration of migrations.filter((m) => m.file !== m3.file))
+      for (const migration of migrations.filter((m) => m.file < m3.file))
         db.exec(migration.sql);
       const before = db
         .prepare(

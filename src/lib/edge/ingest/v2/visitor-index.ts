@@ -27,6 +27,8 @@ export interface VisitorQuery {
   startedAt: number;
   sessionWindowMs: number;
   routePreviousHostname?: string;
+  /** Set by the authorized /submit path only; an empty ID cannot match. */
+  routePreviousVisitId?: string;
   routePreviousPathname?: string;
   routePreviousQueryString?: string;
   routePreviousHashFragment?: string;
@@ -45,11 +47,21 @@ export function routeMatch(
     !query.routePreviousHostname ||
     !query.routePreviousPathname ||
     (candidate.status !== "open" && candidate.status !== "hidden_pending") ||
-    candidate.hostname !== query.routePreviousHostname ||
-    candidate.pathname !== query.routePreviousPathname
+    candidate.hostname !== query.routePreviousHostname
   ) {
     return 0;
   }
+  if (query.routePreviousVisitId !== undefined) {
+    // The collector enabled aliasing. A pathname can no longer uniquely
+    // identify an open tab, or match after a rule change. Only an explicitly
+    // linked, earlier Visit may take the route-closing effect.
+    return query.routePreviousVisitId === candidate.visitId &&
+      candidate.startedAt <= query.startedAt &&
+      candidate.lastActivityAt <= query.startedAt
+      ? 2
+      : 0;
+  }
+  if (candidate.pathname !== query.routePreviousPathname) return 0;
   const previousQuery = query.routePreviousQueryString || "";
   const previousHash = query.routePreviousHashFragment || "";
   if (
@@ -96,7 +108,9 @@ export function findVisitorCandidate(
       candidate.visitorId !== query.visitorId ||
       candidate.visitId === query.visitId ||
       candidate.sessionId === "" ||
-      !(candidate.lastActivityAt >= cutoff)
+      !(candidate.lastActivityAt >= cutoff) ||
+      (query.routePreviousVisitId !== undefined &&
+        candidate.startedAt > query.startedAt)
     )
       continue;
     const match = { candidate, routeMatch: routeMatch(candidate, query) };

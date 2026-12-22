@@ -67,6 +67,30 @@ const principal = {
   ],
 };
 const basic = { kind: "oauth" as const, scopes: ["analytics:read"] };
+
+it("requires an authorized site context and analytics scope for the system Registry catalog", () => {
+  const input = {
+    subject: { type: "site", id: "site" },
+    search: "system:#print",
+  };
+  expect(() => describeMcpDiscovery("system_event", basic)).toThrow(
+    "invalid_input",
+  );
+  expect(() =>
+    describeMcpDiscovery("system_event", { ...basic, scopes: [] }, input),
+  ).toThrow("denied");
+  expect(describeMcpDiscovery("system_event", basic, input)).toMatchObject({
+    items: [
+      {
+        eventKey: "system:#print",
+        target: { system: true, name: "#print" },
+        siteAvailability: "unknown",
+        observation: "not_checked",
+      },
+    ],
+    hasMore: false,
+  });
+});
 function help(
   args: object,
   p: Parameters<typeof describeMcpTool>[0] = principal,

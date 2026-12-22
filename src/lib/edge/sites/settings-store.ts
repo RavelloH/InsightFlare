@@ -1,5 +1,7 @@
 import { applyBlockingRulesPatch, parseBlockingRules } from "@/lib/blocking";
+import { assertIngestPathRules } from "@/lib/edge/ingest/processing/path-rules";
 import type { Env } from "@/lib/edge/types";
+import { compileOrdinaryEventRules } from "@/lib/ordinary-event-rules";
 import {
   assertExpectedVersion,
   contentVersion,
@@ -11,6 +13,22 @@ import {
   type SiteScriptSettings,
   type SiteTrackingConfig,
 } from "@/lib/site-settings";
+import { hasConflictingBridgeMappings } from "@/lib/tracker-settings";
+
+export class ConflictingBridgeMappingsError extends Error {
+  constructor() {
+    super(
+      "Data Layer and Commerce mappings must use distinct sources and destinations",
+    );
+  }
+}
+
+export class UrlParameterPolicyUnavailableError extends Error {
+  constructor() {
+    super("URL parameter filtering is not available for live collection");
+  }
+}
+
 const SITE_SETTINGS_CACHE_NAME = "insightflare-site-settings-cache";
 const SITE_SETTINGS_CACHE_TTL_SECONDS = 60 * 60;
 const SITE_SETTINGS_MAX_ID_LENGTH = 120;
@@ -100,6 +118,8 @@ function serializeSiteTrackingConfig(
     ignoreDoNotTrack: settings.ignoreDoNotTrack,
   };
 
+  if (settings.pageUrlHookEnabled !== undefined)
+    payload.pageUrlHookEnabled = settings.pageUrlHookEnabled;
   const parsedBlockingRules = parseBlockingRules(settings);
   if (parsedBlockingRules.fields.domains.source !== "versioned") {
     payload.domainWhitelist = settings.domainWhitelist;
@@ -109,6 +129,14 @@ function serializeSiteTrackingConfig(
   }
   if (settings.blockingRules !== undefined) {
     payload.blockingRules = settings.blockingRules;
+  }
+  if (settings.ingestEventRules !== undefined)
+    payload.ingestEventRules = settings.ingestEventRules;
+  if (settings.ingestPathRules !== undefined) {
+    payload.ingestPathRules = settings.ingestPathRules;
+  }
+  if (settings.trackerFeatures !== undefined) {
+    payload.trackerFeatures = settings.trackerFeatures;
   }
 
   if (
@@ -211,6 +239,16 @@ export function previewSiteTrackingConfig(
   existing: SiteTrackingConfig | null,
   input: { siteDomain?: unknown; settings?: unknown; blockingPatch?: unknown },
 ): SiteTrackingConfig {
+  const requested = input.settings;
+  if (
+    requested &&
+    typeof requested === "object" &&
+    "urlParameterPolicy" in requested &&
+    requested.urlParameterPolicy !== undefined &&
+    requested.urlParameterPolicy !== false
+  )
+    throw new UrlParameterPolicyUnavailableError();
+
   let source: Record<string, unknown> = {
     ...(existing ?? {}),
     ...(input.settings && typeof input.settings === "object"
@@ -223,12 +261,102 @@ export function previewSiteTrackingConfig(
     siteId: normalizedSiteId,
     siteDomain: input.siteDomain ?? existing?.siteDomain ?? "",
   };
+  if (
+    input.settings &&
+    typeof input.settings === "object" &&
+    "ingestPathRules" in input.settings
+  ) {
+    const rules = input.settings.ingestPathRules;
+    if (rules !== undefined) assertIngestPathRules(rules);
+  }
+  // Legacy plugin editors write the old object shape as a whole. Omission of a
+  // newer plugin is not a request to disable it; explicit false still is.
+  const submittedFeatures = source.trackerFeatures;
+  if (
+    submittedFeatures &&
+    typeof submittedFeatures === "object" &&
+    !Array.isArray(submittedFeatures)
+  ) {
+    const preserved = { ...submittedFeatures } as Record<string, unknown>;
+    for (const feature of [
+      "notFound",
+      "commerce",
+      "customDom",
+      "dataLayer",
+      "webMcp",
+      "internalLinks",
+      "contactLinks",
+      "shareTracking",
+      "cmp",
+      "pwa",
+      "printTracking",
+      "networkConnectivity",
+      "fileSelection",
+      "outboundUrlHookTargets",
+      "anchorNavigation",
+      "uiInteraction",
+      "engagement",
+      "elementClick",
+      "elementImpression",
+      "htmlMedia",
+      "siteSearch",
+      "youtube",
+      "vimeo",
+    ] as const) {
+      const previous = existing?.trackerFeatures?.[feature];
+      if (previous !== undefined && !Object.hasOwn(submittedFeatures, feature))
+        preserved[feature] = previous;
+    }
+    source.trackerFeatures = preserved;
+  }
+  const previousDownloads = existing?.trackerFeatures?.fileDownloads;
+  const updated = source.trackerFeatures;
+  if (
+    previousDownloads !== undefined &&
+    updated &&
+    typeof updated === "object" &&
+    !Array.isArray(updated) &&
+    !Object.hasOwn(updated, "fileDownloads")
+  ) {
+    source.trackerFeatures = { ...updated, fileDownloads: previousDownloads };
+  }
+  for (const f of ["formInteraction", "clipboard", "formField"] as const) {
+    const old = existing?.trackerFeatures?.[f];
+    if (
+      old !== undefined &&
+      source.trackerFeatures &&
+      typeof source.trackerFeatures === "object" &&
+      !Object.hasOwn(source.trackerFeatures, f)
+    )
+      source.trackerFeatures = { ...source.trackerFeatures, [f]: old };
+  }
   if (input.blockingPatch !== undefined) {
     source = applyBlockingRulesPatch(source, input.blockingPatch);
   }
   // Preserve historic records missing a domain until repaired. Collection and
   // script endpoints retain their fail-closed domain guards.
-  return normalizeSiteTrackingConfig(source);
+  const normalized = normalizeSiteTrackingConfig(source);
+  if (normalized.ingestEventRules !== undefined)
+    compileOrdinaryEventRules(
+      normalized.ingestEventRules,
+      normalized.trackerFeatures,
+    );
+
+  const submitted =
+    input.settings && typeof input.settings === "object"
+      ? (input.settings as Record<string, unknown>).trackerFeatures
+      : undefined;
+  if (
+    submitted &&
+    typeof submitted === "object" &&
+    (Object.hasOwn(submitted, "commerce") ||
+      Object.hasOwn(submitted, "dataLayer") ||
+      Object.hasOwn(submitted, "customDom")) &&
+    normalized.trackerFeatures &&
+    hasConflictingBridgeMappings(normalized.trackerFeatures)
+  )
+    throw new ConflictingBridgeMappingsError();
+  return normalized;
 }
 export async function upsertSiteTrackingConfig(
   env: Env,

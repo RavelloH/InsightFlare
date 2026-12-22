@@ -1,7 +1,7 @@
 import type { AnalyticsSessionState } from "@/lib/edge/ingest/session-state";
 import type { NormalizedPageview } from "@/lib/edge/types";
 
-import type { FrozenVisit } from "./lines";
+import type { CoreLine, FrozenVisit } from "./lines";
 import type { VisitorCandidate } from "./visitor-index";
 
 export interface ColdVisitReference {
@@ -43,6 +43,8 @@ export interface VisitState {
   perfLcpMs: number | null;
   perfCls: number | null;
   perfInpMs: number | null;
+  /** Highest applied POST /submit revision per mutable report kind. */
+  revisions?: { vis?: number; id?: number; perf?: number };
 }
 
 export interface EventState {
@@ -68,7 +70,17 @@ export interface DependencyState {
   nextDueAt: number;
 }
 
+export type PendingLifecycleLine = Extract<CoreLine, { k: "vis" | "leave" }>;
+export interface PendingSubmitVisit {
+  expiresAt: number;
+  visibility?: Extract<PendingLifecycleLine, { k: "vis" }>;
+  leave?: Extract<PendingLifecycleLine, { k: "leave" }>;
+}
+
 export interface ReducerState {
+  pendingSubmitVisits: Map<string, PendingSubmitVisit>;
+  /** WAL progress for admitted patches that produced no Visit row yet. */
+  submitPendingThrough: number;
   seq: number;
   visits: Map<string, VisitState>;
   coldDirectory: Map<string, ColdVisitReference>;
@@ -81,7 +93,7 @@ export interface ReducerState {
   pendingEventsByVisit: Map<string, string[]>;
   pendingIdentitiesByVisit: Map<
     string,
-    { userId: string; userName: string; seq: number }
+    { userId: string; userName: string; seq: number; revision?: number }
   >;
   pendingPerformanceByVisit: Map<
     string,
@@ -94,6 +106,7 @@ export interface ReducerState {
         inp?: number;
       };
       seq: number;
+      revision?: number;
     }
   >;
   cursor: number;
@@ -113,6 +126,8 @@ export function createReducerState(): ReducerState {
     dependencies: new Map(),
     dirtyWatermark: new Map(),
     detachedVisitorCandidates: new Map(),
+    pendingSubmitVisits: new Map(),
+    submitPendingThrough: 0,
     pendingEventsByVisit: new Map(),
     pendingIdentitiesByVisit: new Map(),
     pendingPerformanceByVisit: new Map(),
@@ -124,6 +139,8 @@ export function createReducerState(): ReducerState {
 }
 
 export interface SerializedReducerState {
+  pendingSubmitVisits?: Array<[string, PendingSubmitVisit]>;
+  submitPendingThrough?: number;
   seq: number;
   visits: Array<[string, VisitState]>;
   coldDirectory: Array<[string, ColdVisitReference]>;
@@ -134,7 +151,10 @@ export interface SerializedReducerState {
   detachedVisitorCandidates: Array<[string, VisitorCandidate]>;
   pendingEventsByVisit: Array<[string, string[]]>;
   pendingIdentitiesByVisit: Array<
-    [string, { userId: string; userName: string; seq: number }]
+    [
+      string,
+      { userId: string; userName: string; seq: number; revision?: number },
+    ]
   >;
   pendingPerformanceByVisit: Array<
     [
@@ -148,6 +168,7 @@ export interface SerializedReducerState {
           inp?: number;
         };
         seq: number;
+        revision?: number;
       },
     ]
   >;
@@ -169,6 +190,12 @@ export function serializeReducerState(
     dependencies: [...state.dependencies],
     dirtyWatermark: [...state.dirtyWatermark],
     detachedVisitorCandidates: [...state.detachedVisitorCandidates],
+    ...(state.pendingSubmitVisits.size
+      ? { pendingSubmitVisits: [...state.pendingSubmitVisits] }
+      : {}),
+    ...(state.submitPendingThrough
+      ? { submitPendingThrough: state.submitPendingThrough }
+      : {}),
     pendingEventsByVisit: [...state.pendingEventsByVisit],
     pendingIdentitiesByVisit: [...state.pendingIdentitiesByVisit],
     pendingPerformanceByVisit: [...state.pendingPerformanceByVisit],
@@ -205,6 +232,8 @@ export function restoreReducerState(
     dependencies: new Map(data.dependencies ?? []),
     dirtyWatermark: new Map(data.dirtyWatermark ?? []),
     detachedVisitorCandidates: new Map(data.detachedVisitorCandidates ?? []),
+    pendingSubmitVisits: new Map(data.pendingSubmitVisits ?? []),
+    submitPendingThrough: data.submitPendingThrough ?? 0,
     pendingEventsByVisit: new Map(data.pendingEventsByVisit),
     pendingIdentitiesByVisit: new Map(data.pendingIdentitiesByVisit),
     pendingPerformanceByVisit: new Map(data.pendingPerformanceByVisit),

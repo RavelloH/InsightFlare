@@ -18,6 +18,7 @@ import { integrations } from "@/lib/hono/routes/integrations";
 import { v1Routes } from "@/lib/hono/routes/v1";
 
 import { runAgentKnowledgeWorkflow } from "./__tests__/agent-knowledge-smoke";
+import { checkConfiguredSystemEvents } from "./__tests__/configured-system-events";
 import { digest, opaque } from "./core";
 import { callback, oauthEndpoint, registered, registration } from "./http";
 import { connectionScope, supported } from "./scopes";
@@ -981,6 +982,120 @@ for (const method of ["none", "client_secret_post"]) {
           targetCapabilities.items.map((x: { id: string }) => x.id),
         ).not.toContain("team_sites");
         expect(targetCapabilities.effectiveScopes).toContain("analytics:read");
+        const systemDiscovery = { type: "system_event", subject };
+        await checkConfiguredSystemEvents({
+          tool,
+          keyCall: async (args) =>
+            (
+              await rpc(
+                "tools/call",
+                { name: "discover", arguments: args },
+                "2026-07-28",
+                "tools/call",
+                key.apiKey,
+              )
+            ).text(),
+          elevated,
+          env,
+          settings,
+        });
+        const registered = await callResult("discover", {
+          ...systemDiscovery,
+          limit: 100,
+        });
+        expect(registered.subject).toEqual(subject);
+        for (const [name, registryId] of [
+          ["#404", -102],
+          ["#site_search", -115],
+          ["#print", -125],
+        ] as const) {
+          expect(registered.items).toContainEqual({
+            id: "system:" + name,
+            eventKey: "system:" + name,
+            name,
+            registryId,
+            kind: "observation",
+            allowedSources: ["browser"],
+            schemaVersion: 1,
+            target: { system: true, name },
+            siteAvailability: "unknown",
+            observation: "not_checked",
+          });
+        }
+        expect(registered.availability).toContain(
+          "Site configuration and actual delivery are not read",
+        );
+        const pageOne = await callResult("discover", {
+          ...systemDiscovery,
+          search: "system:#",
+          limit: 1,
+        });
+        expect(pageOne).toMatchObject({
+          items: [expect.anything()],
+          hasMore: true,
+          cursor: expect.any(String),
+        });
+        const pageTwo = await callResult("discover", {
+          ...systemDiscovery,
+          search: "system:#",
+          limit: 1,
+          cursor: pageOne.cursor,
+        });
+        expect(pageTwo.items[0].eventKey).not.toBe(pageOne.items[0].eventKey);
+        const keyRegistry = await rpc(
+          "tools/call",
+          {
+            name: "discover",
+            arguments: {
+              ...systemDiscovery,
+              search: "system:#site_search",
+              limit: 2,
+            },
+          },
+          "2026-07-28",
+          "tools/call",
+          key.apiKey,
+        );
+        expect(
+          JSON.parse(await keyRegistry.text()).result.structuredContent.items,
+        ).toMatchObject([
+          {
+            eventKey: "system:#site_search",
+            siteAvailability: "unknown",
+            observation: "not_checked",
+          },
+        ]);
+        for (const [input, code] of [
+          [{ type: "system_event" }, "invalid_input"],
+          [
+            { type: "system_event", subject: { type: "team", id: "t" } },
+            "invalid_input",
+          ],
+          [
+            {
+              type: "system_event",
+              subject: { type: "site", id: "nonexistent-site" },
+            },
+            "unavailable",
+          ],
+        ] as const) {
+          const response = await rpc("tools/call", {
+            name: "discover",
+            arguments: input,
+          });
+          const failure = JSON.parse(await response.text()).result;
+          expect(failure.isError).toBe(true);
+          expect(JSON.stringify(failure)).toContain(code);
+          expect(JSON.stringify(failure)).not.toContain("system:#site_search");
+        }
+        const catalogHelp = await callResult("get_help", {
+          topic: "discover",
+          detail: "full",
+        });
+        expect(JSON.stringify(catalogHelp)).toContain(
+          "not evidence of site enablement",
+        );
+
         const unauthorizedDiscovery = await rpc("tools/call", {
           name: "discover",
           arguments: {

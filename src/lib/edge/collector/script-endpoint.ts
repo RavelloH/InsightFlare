@@ -1,3 +1,4 @@
+import { matchBlockingRules, parseBlockingRules } from "@/lib/blocking";
 import {
   COLLECT_TOKEN_TTL_SECONDS,
   issueCollectToken,
@@ -6,16 +7,24 @@ import {
 import {
   normalizeSiteSettingsKey,
   readSiteTrackingConfig,
+  readSiteTrackingConfigDirect,
 } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
 import { resolveSessionWindowMinutes } from "@/lib/edge/utils";
-import { SDK_MIN as SDK_FULL } from "@/tracker/sdk.min";
-import { SDK_MIN as SDK_NO_PERF } from "@/tracker/sdk.no-perf.min";
+import { sha256Hex } from "@/lib/sha256";
+import {
+  allowsPathless404,
+  DEFAULT_TRACKER_FEATURE_SETTINGS,
+  planTrackerBuild,
+} from "@/lib/tracker-settings";
+import { assembleTracker } from "@/tracker/next/assemble";
+import {
+  TRACKER_BUILD,
+  TRACKER_FRAGMENTS,
+} from "@/tracker/next/fragments.generated";
 const SCRIPT_RESPONSE_CACHE_NAME = "insightflare-script-cache";
 const SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 10 * 60;
-const SCRIPT_CACHE_VERSION = "sdk-prebuilt-v1";
 const MAX_SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 24 * 60 * 60;
-const TRACKER_RUNTIME_CONFIG_KEY = "__insightflare_tracker_runtime_config__";
 function isEUCountry(request: Request): boolean {
   const cf = (request as Request & { cf?: { isEUCountry?: boolean } }).cf;
   return Boolean(cf?.isEUCountry);
@@ -59,26 +68,6 @@ function determineEuMode(
   if (trackingStrength === "weak") return true;
   return requestEuMode;
 }
-function applyConfigToSdk(
-  template: string,
-  config: {
-    siteId: string;
-    isEUMode: boolean;
-    trackQueryParams: boolean;
-    trackHash: boolean;
-    ignoreDoNotTrack: boolean;
-    autoTrackOutboundLinks: boolean;
-    performanceSampleRate: number;
-    sessionWindowMs: number;
-    collectToken: string;
-  },
-): string {
-  const assignment = `globalThis[${JSON.stringify(TRACKER_RUNTIME_CONFIG_KEY)}] = ${JSON.stringify(config)};\n`;
-  const strictDirective = '"use strict";';
-  return template.startsWith(strictDirective)
-    ? `${strictDirective}${assignment}${template.slice(strictDirective.length)}`
-    : `${assignment}${template}`;
-}
 function settingsFingerprint(input: {
   trackingStrength: "strong" | "smart" | "weak";
   trackQueryParams: boolean;
@@ -88,7 +77,6 @@ function settingsFingerprint(input: {
   performanceSampleRate: number;
   siteDomain: string;
   sessionWindowMinutes: number;
-  requestIp: string;
 }): string {
   return [
     input.trackingStrength,
@@ -99,7 +87,6 @@ function settingsFingerprint(input: {
     String(input.performanceSampleRate),
     input.siteDomain,
     String(input.sessionWindowMinutes),
-    input.requestIp,
   ].join("|");
 }
 function scriptCacheKeyRequest(
@@ -108,9 +95,8 @@ function scriptCacheKeyRequest(
   fingerprint: string,
 ): Request {
   const encodedSiteId = encodeURIComponent(siteId);
-  const encodedFingerprint = encodeURIComponent(fingerprint);
   return new Request(
-    `https://insightflare.internal/__script/${encodedSiteId}?eu=${euMode ? "1" : "0"}&fp=${encodedFingerprint}`,
+    `https://insightflare.internal/__script/${encodedSiteId}?eu=${euMode ? "1" : "0"}&fp=${fingerprint}`,
   );
 }
 function resolveScriptCacheTtlSeconds(env: Env): number {
@@ -155,9 +141,12 @@ export async function handleTrackerScriptRequest(
     return responseBadRequest("Missing siteId");
   }
 
+  const refresh = incomingUrl.searchParams.get("if_refresh") === "1";
   let settings;
   try {
-    settings = await readSiteTrackingConfig(env, siteId);
+    settings = await (
+      refresh ? readSiteTrackingConfigDirect : readSiteTrackingConfig
+    )(env, siteId);
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "site_settings_unavailable";
@@ -176,18 +165,36 @@ export async function handleTrackerScriptRequest(
     0,
     Math.min(100, Number(settings.performanceSampleRate || 0)),
   );
+  const trackerFeatures =
+    settings.trackerFeatures ?? DEFAULT_TRACKER_FEATURE_SETTINGS;
   const fingerprint = [
-    SCRIPT_CACHE_VERSION,
+    `sdk-v7-${TRACKER_BUILD}`,
+    JSON.stringify(trackerFeatures),
+    JSON.stringify([
+      settings.allowedHostnames,
+      settings.domainWhitelist,
+      settings.pathBlacklist,
+      settings.pageUrlHookEnabled === true,
+      settings.blockingRules,
+      settings.botProtectionEnabled,
+      settings.hostingProxyBlockingEnabled,
+    ]),
     settingsFingerprint({
       ...settings,
       autoTrackOutboundLinks: settings.autoTrackOutboundLinks,
       performanceSampleRate,
       sessionWindowMinutes,
-      requestIp: clientIp,
     }),
   ].join("|");
-  const cacheKey = scriptCacheKeyRequest(siteId, euMode, fingerprint);
-  const scriptCache = await openEdgeCache(SCRIPT_RESPONSE_CACHE_NAME);
+  const cacheKey = scriptCacheKeyRequest(
+    siteId,
+    euMode,
+    // A long rule list must not outgrow the URL length of a cache key.
+    await sha256Hex(fingerprint + "|" + clientIp),
+  );
+  const scriptCache = refresh
+    ? null
+    : await openEdgeCache(SCRIPT_RESPONSE_CACHE_NAME);
   if (scriptCache) {
     const cached = await scriptCache.match(cacheKey);
     if (cached) {
@@ -210,18 +217,77 @@ export async function handleTrackerScriptRequest(
     return responseInternalServerError(message);
   }
 
-  const sdkTemplate = performanceSampleRate > 0 ? SDK_FULL : SDK_NO_PERF;
-  const script = applyConfigToSdk(sdkTemplate, {
+  let script: string;
+  let policy: string;
+  const notFound = trackerFeatures.notFound;
+  let allowed404Paths: string[] | undefined;
+  const rule = parseBlockingRules(settings);
+  // A URL rewrite can hide a pathname, query or prior page/referrer from a
+  // blocking rule just as a pathless observation can. Reuse that check.
+  const allowsWithheldUrl = allowsPathless404(rule);
+  const allowPageUrlHook =
+    settings.pageUrlHookEnabled === true && allowsWithheldUrl;
+  let pathless404 = false;
+  if (
+    notFound ||
+    trackerFeatures.commerce ||
+    trackerFeatures.customDom ||
+    trackerFeatures.dataLayer ||
+    trackerFeatures.webMcp ||
+    trackerFeatures.pwa ||
+    trackerFeatures.printTracking ||
+    trackerFeatures.networkConnectivity ||
+    trackerFeatures.anchorNavigation ||
+    trackerFeatures.uiInteraction ||
+    trackerFeatures.engagement ||
+    trackerFeatures.elementClick ||
+    trackerFeatures.elementImpression ||
+    trackerFeatures.internalLinks ||
+    trackerFeatures.contactLinks ||
+    trackerFeatures.shareTracking ||
+    trackerFeatures.fileSelection ||
+    trackerFeatures.fileDownloads ||
+    trackerFeatures.formInteraction ||
+    trackerFeatures.clipboard ||
+    trackerFeatures.htmlMedia ||
+    trackerFeatures.siteSearch ||
+    trackerFeatures.formField ||
+    trackerFeatures.youtube ||
+    trackerFeatures.vimeo
+  ) {
+    pathless404 = allowsWithheldUrl;
+    if (rule.ok && typeof notFound === "object") {
+      allowed404Paths = notFound.configuredPaths.filter(
+        (pathname) =>
+          matchBlockingRules(rule, { pathname }).fields.paths.decision ===
+          "allow",
+      );
+    }
+  }
+  const plan = planTrackerBuild({
     siteId,
-    isEUMode: euMode,
-    trackQueryParams: settings.trackQueryParams,
-    trackHash: settings.trackHash,
-    ignoreDoNotTrack: settings.ignoreDoNotTrack,
-    autoTrackOutboundLinks: settings.autoTrackOutboundLinks,
-    performanceSampleRate,
-    sessionWindowMs,
     collectToken,
+    settings: { ...settings, performanceSampleRate },
+    features: trackerFeatures,
+    euMode,
+    sessionWindowMs,
+    ...(allowed404Paths ? { allowed404Paths } : {}),
+    pathless404,
+    allowPageUrlHook,
+    allowPathlessDownloads: !!trackerFeatures.fileDownloads && pathless404,
   });
+  try {
+    policy = (
+      await sha256Hex(JSON.stringify([siteId, euMode, fingerprint]))
+    ).slice(0, 16);
+    script = assembleTracker(TRACKER_FRAGMENTS, plan.features, {
+      ...plan.config,
+      policy,
+    });
+  } catch {
+    return responseInternalServerError("tracker_assembly_failed");
+  }
+  const sdkHeader = `7; build=${TRACKER_BUILD}; features=${plan.features.join(",")}`;
 
   const response = new Response(script, {
     status: 200,
@@ -229,6 +295,15 @@ export async function handleTrackerScriptRequest(
       "content-type": "application/javascript; charset=utf-8",
       "cache-control": `public, max-age=${ttlSeconds}, s-maxage=${ttlSeconds}`,
       "access-control-allow-origin": "*",
+      "x-insightflare-sdk": sdkHeader,
+      ...(refresh
+        ? {
+            "access-control-expose-headers":
+              "X-InsightFlare-Collect-Token, X-InsightFlare-Tracker-Policy",
+            "x-insightflare-collect-token": collectToken,
+            "x-insightflare-tracker-policy": policy,
+          }
+        : {}),
     },
   });
 

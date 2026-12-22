@@ -37,14 +37,16 @@ const observation = (
 
 const registry = new SystemEventRegistry([
   ...systemEventRegistry.definitions,
-  observation("#outbound_click", -100, ["browser", "server"]),
   observation("#browser_only", -101, ["browser"]),
 ]);
 
 function server(
   name: string,
   scopes: { write: boolean; systemWrite: boolean },
-  properties: Record<string, unknown> = { url: "https://x.test" },
+  properties: Record<string, unknown> = {
+    url: "https://x.test",
+    domain: "x.test",
+  },
 ) {
   return validateServerEvent(
     { eventId: "e", name, properties },
@@ -86,7 +88,7 @@ describe("system event registry", () => {
     expect(namespaceOfEventId(7, registry)).toBe("custom");
     expect(namespaceOfEventId(-1, registry)).toBe("business");
     expect(namespaceOfEventId(-100, registry)).toBe("observation");
-    expect(namespaceOfEventId(-999, registry)).toBe("custom");
+    expect(namespaceOfEventId(-999, registry)).toBeNull();
   });
 
   it("authorizes each server event by its registered kind", () => {
@@ -95,6 +97,23 @@ describe("system event registry", () => {
     expect(server("#outbound_click", write)).toMatchObject({
       ok: true,
       envelope: { systemId: -100, source: "server" },
+    });
+    expect(server("outbound_click", write)).toMatchObject({
+      ok: true,
+      envelope: { name: "outbound_click", systemId: null, source: "server" },
+    });
+    expect(server("Outbound_click", write)).toMatchObject({
+      ok: true,
+      envelope: { name: "Outbound_click", systemId: null },
+    });
+    expect(
+      server("#outbound_click", write, {
+        url: "https://x.test",
+        domain: "y.test",
+      }),
+    ).toEqual({
+      ok: false,
+      error: "invalid_system_properties",
     });
     expect(server("#outbound_click", system)).toEqual({
       ok: false,
@@ -150,8 +169,138 @@ describe("system event registry", () => {
     expect(businessKeyPath(-100, registry)).toBeNull();
   });
 
+  it("resolves 404 only for the browser ingress, with a closed observation schema", () => {
+    expect(resolveEventName("#file_download", "browser")).toMatchObject({
+      ok: true,
+      systemId: -103,
+    });
+    expect(resolveEventName("#file_download", "server")).toMatchObject({
+      ok: false,
+      error: "system_event_source_forbidden",
+    });
+    const resolution = resolveEventName("#404", "browser");
+    expect(resolution).toMatchObject({ ok: true, systemId: -102 });
+    expect(resolveEventName("#404", "server")).toEqual({
+      ok: false,
+      error: "system_event_source_forbidden",
+    });
+    if (!resolution.ok || !resolution.definition)
+      throw Error("404 definition missing");
+    const validate = (properties: Record<string, unknown>) =>
+      resolution.definition!.validate(properties, () => undefined);
+    expect(
+      validate({ status: 404, detection: "marker", requestedPath: "/missing" }),
+    ).toBe(true);
+    expect(
+      validate({
+        status: 404,
+        detection: "configured_path",
+        requestedPath: "/invented",
+      }),
+    ).toBe(false);
+    expect(
+      validate({
+        status: 404,
+        detection: "router",
+        requestedPath: "/docs?token=secret",
+      }),
+    ).toBe(false);
+    expect(
+      validate({ status: 404, detection: "router", field: "not-declared" }),
+    ).toBe(false);
+    expect(validate({ status: 200, detection: "router" })).toBe(false);
+  });
+
   it("describes registered events for catalogs and SDKs", () => {
     expect(describeSystemEvents()).toEqual([
+      ...[
+        ["#media_start", -110],
+        ["#media_pause", -111],
+        ["#media_progress", -112],
+        ["#media_end", -113],
+        ["#media_error", -114],
+        ["#pwa_install_prompt", -116],
+        ["#pwa_install", -117],
+        ["#pwa_launch", -118],
+        ["#print", -125],
+        ["#network_change", -126],
+        ["#engagement", -130],
+      ].map(([name, id]) => ({
+        name,
+        id,
+        kind: "observation",
+        allowedSources: ["browser"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      })),
+      {
+        name: "#webmcp_call",
+        id: -109,
+        kind: "observation",
+        allowedSources: ["browser"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      },
+      {
+        name: "#site_search",
+        id: -115,
+        kind: "observation",
+        allowedSources: ["browser"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      },
+      {
+        name: "#outbound_click",
+        id: -100,
+        kind: "observation",
+        allowedSources: ["browser", "server"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      },
+      {
+        name: "#file_download",
+        id: -103,
+        kind: "observation",
+        allowedSources: ["browser"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      },
+      {
+        name: "#404",
+        id: -102,
+        kind: "observation",
+        allowedSources: ["browser"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      },
+      ...[
+        ["#element_click", -104],
+        ["#element_impression", -105],
+        ["#internal_click", -121],
+        ["#contact_click", -122],
+        ["#share", -123],
+        ["#anchor_navigation", -128],
+        ["#ui_interaction", -129],
+        ["#form_field", -124],
+        ["#form_start", -106],
+        ["#form_submit", -107],
+        ["#copy", -108],
+      ].map(([name, id]) => ({
+        name,
+        id,
+        kind: "observation",
+        allowedSources: ["browser"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      })),
+      {
+        name: "#file_select",
+        id: -127,
+        kind: "observation",
+        allowedSources: ["browser"],
+        schemaVersion: 1,
+        writeScope: "events:write",
+      },
       {
         name: "@purchase",
         id: -1,

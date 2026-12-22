@@ -40,15 +40,19 @@ import {
 } from "@/lib/edge/admin/response";
 import { readTeamAccessForIdentity } from "@/lib/edge/auth/site-access";
 import { deleteLegacyEventCopies } from "@/lib/edge/events/deletion";
+import { IngestPathRulesValidationError } from "@/lib/edge/ingest/processing/path-rules";
 import {
+  ConflictingBridgeMappingsError,
   deleteSiteScriptSettings,
-  readSiteTrackingConfig,
+  readSiteTrackingConfigDirect,
   upsertSiteScriptSettings,
   upsertSiteTrackingConfig,
+  UrlParameterPolicyUnavailableError,
 } from "@/lib/edge/sites/settings-store";
 import { siteDeletionMutations } from "@/lib/edge/sites/site-deletion";
 import type { Env } from "@/lib/edge/types";
 import { clampString } from "@/lib/edge/utils";
+import { OrdinaryEventRulesValidationError } from "@/lib/ordinary-event-rules";
 import {
   createProjectSlug,
   getProjectSlug,
@@ -60,6 +64,7 @@ import {
   normalizeWebDomain,
 } from "@/lib/project-type";
 import { DEFAULT_SITE_SCRIPT_SETTINGS } from "@/lib/site-settings";
+import { isTrackerFeatureSettings } from "@/lib/tracker-settings";
 
 function database(env: Env) {
   return createD1DatabaseClient(env.DB);
@@ -456,7 +461,8 @@ export async function handleSiteConfigAdmin(
     if (!(await canReadSite(env, a, siteId)))
       return forb("Site access denied", undefined, req);
     try {
-      const settings = await readSiteTrackingConfig(env, siteId);
+      // Editors save whole plugin sets: never hand them a stale edge copy.
+      const settings = await readSiteTrackingConfigDirect(env, siteId);
       return jsonResponseFor(req, {
         ok: true,
         data: settings ?? {
@@ -481,6 +487,25 @@ export async function handleSiteConfigAdmin(
     const cfg = (
       body.config && typeof body.config === "object" ? body.config : {}
     ) as JsonRecord;
+    if (
+      cfg.pageUrlHookEnabled !== undefined &&
+      typeof cfg.pageUrlHookEnabled !== "boolean"
+    )
+      return jsonResponseFor(
+        req,
+        { ok: false, error: "Invalid page URL hook setting" },
+        422,
+      );
+    if (
+      cfg.trackerFeatures !== undefined &&
+      !isTrackerFeatureSettings(cfg.trackerFeatures)
+    ) {
+      return jsonResponseFor(
+        req,
+        { ok: false, error: "Invalid tracker feature settings" },
+        422,
+      );
+    }
     try {
       const sites = scan(schema.sites);
       const siteRows = filter(sites, eq(sites.columns.id, param(siteId)));
@@ -489,6 +514,13 @@ export async function handleSiteConfigAdmin(
         compileD1Query(limit(siteDomain, 1), { tag: "admin.sites.first" }),
       );
       if (!site) return nf("Site not found", undefined, req);
+      if (cfg.trackerFeatures !== undefined && !site.domain.trim()) {
+        return jsonResponseFor(
+          req,
+          { ok: false, error: "Browser plugins require a site domain" },
+          422,
+        );
+      }
       const next = await upsertSiteTrackingConfig(env, siteId, {
         siteDomain: site.domain,
         settings: cfg,
@@ -503,7 +535,13 @@ export async function handleSiteConfigAdmin(
       return jsonResponseFor(
         req,
         { ok: false, error: message },
-        error instanceof BlockingRulesValidationError ? 422 : 500,
+        error instanceof BlockingRulesValidationError ||
+          error instanceof ConflictingBridgeMappingsError ||
+          error instanceof IngestPathRulesValidationError ||
+          error instanceof UrlParameterPolicyUnavailableError ||
+          error instanceof OrdinaryEventRulesValidationError
+          ? 422
+          : 500,
       );
     }
   }

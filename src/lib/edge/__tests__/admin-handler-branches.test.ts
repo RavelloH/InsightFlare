@@ -32,7 +32,7 @@ import {
 import {
   deleteSiteScriptSettings,
   readSiteScriptSettings,
-  readSiteTrackingConfig,
+  readSiteTrackingConfigDirect,
   upsertSiteScriptSettings,
   upsertSiteTrackingConfig,
 } from "@/lib/edge/sites/settings-store";
@@ -85,9 +85,10 @@ vi.mock("@/lib/edge/admin/access", () => ({
       .slice(0, 80),
   uniqueTeamSlug: vi.fn(),
 }));
-vi.mock("@/lib/edge/sites/settings-store", () => ({
+vi.mock(import("@/lib/edge/sites/settings-store"), async (importOriginal) => ({
+  ...(await importOriginal()),
   deleteSiteScriptSettings: vi.fn(),
-  readSiteTrackingConfig: vi.fn(),
+  readSiteTrackingConfigDirect: vi.fn(),
   readSiteScriptSettings: vi.fn(),
   upsertSiteTrackingConfig: vi.fn(),
   upsertSiteScriptSettings: vi.fn(),
@@ -154,7 +155,7 @@ const teamGroupsForSessionMock = vi.mocked(teamGroupsForSession);
 const teamsForMock = vi.mocked(teamsFor);
 const verifyPasswordMock = vi.mocked(verifyPassword);
 const deleteSiteScriptSettingsMock = vi.mocked(deleteSiteScriptSettings);
-const readSiteTrackingConfigMock = vi.mocked(readSiteTrackingConfig);
+const readSiteTrackingConfigMock = vi.mocked(readSiteTrackingConfigDirect);
 const readSiteScriptSettingsMock = vi.mocked(readSiteScriptSettings);
 const upsertSiteTrackingConfigMock = vi.mocked(upsertSiteTrackingConfig);
 const upsertSiteScriptSettingsMock = vi.mocked(upsertSiteScriptSettings);
@@ -815,6 +816,51 @@ describe("admin handler low branches", () => {
     await expect(jsonOf(snippet)).resolves.toMatchObject({
       data: { src: "", snippet: "" },
     });
+  });
+
+  it("preserves the ordinary event mapping owner gate and only forwards the explicit rules patch", async () => {
+    const { handleSiteConfigAdmin } =
+      await import("@/lib/edge/admin/sites/handler");
+    const { OrdinaryEventRulesValidationError } =
+      await import("@/lib/ordinary-event-rules");
+    const route = "/admin/site-config";
+    const url = new URL("https://edge.test" + route);
+    const config = { ingestEventRules: { rules: [] } };
+    const called = () => request(route, jsonInit({ siteId: "site-1", config }));
+    canManageSiteMock.mockResolvedValueOnce(false);
+    const denied = createEnv();
+    expect(
+      (await handleSiteConfigAdmin(called(), denied.env, url)).status,
+    ).toBe(403);
+    expect(denied.prepare).not.toHaveBeenCalled();
+    expect(upsertSiteTrackingConfigMock).not.toHaveBeenCalled();
+
+    upsertSiteTrackingConfigMock.mockRejectedValueOnce(
+      new OrdinaryEventRulesValidationError(),
+    );
+    const invalid = createEnv([
+      statement({ first: { domain: "example.com" } }),
+    ]);
+    const badResult = await handleSiteConfigAdmin(called(), invalid.env, url);
+    expect(badResult.status).toBe(422);
+    await expect(jsonOf(badResult)).resolves.toMatchObject({
+      ok: false,
+      error: "Invalid ordinary event rules",
+    });
+
+    const accepted = createEnv([
+      statement({ first: { domain: "example.com" } }),
+    ]);
+    const good = await handleSiteConfigAdmin(called(), accepted.env, url);
+    expect(good.status).toBe(200);
+    expect(upsertSiteTrackingConfigMock).toHaveBeenLastCalledWith(
+      accepted.env,
+      "site-1",
+      {
+        siteDomain: "example.com",
+        settings: { ingestEventRules: { rules: [] } },
+      },
+    );
   });
 
   it("returns default site config and builds script snippets from trimmed edge base URLs", async () => {

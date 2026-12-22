@@ -82,6 +82,73 @@ const purchase = {
 };
 
 describe("POST /api/v1/events", () => {
+  it("preserves trusted ordinary and business facts when browser projection is configured", async () => {
+    const { env, calls } = environment();
+    const properties = { plan: "pro", channel: "newsletter" };
+    const configured = {
+      ...env,
+      SITE_SETTINGS_KV: {
+        get: async () =>
+          JSON.stringify({
+            ingestEventRules: {
+              rules: [
+                {
+                  from: "signup",
+                  to: "signup_public",
+                  fields: [
+                    {
+                      from: "plan",
+                      to: "tier",
+                      values: [{ from: "pro", to: "paid" }],
+                    },
+                  ],
+                },
+              ],
+            },
+          }),
+      },
+    } as unknown as typeof env;
+    const response = await handleServerEventIngest({
+      request: request({
+        siteId: "site-a",
+        events: [
+          { eventId: "trusted-ordinary", name: "signup", properties },
+          purchase,
+        ],
+      }),
+      env: configured,
+      principal: principal(["events:write", "events:system:write"]),
+      now: NOW,
+    });
+    expect(response.status).toBe(202);
+    await expect(response.json()).resolves.toMatchObject({
+      data: { durability: "accepted", accepted: 2, rejected: 0 },
+    });
+    expect(calls).toHaveLength(1);
+    const { events } = calls[0]!.body as {
+      events: Array<{
+        eventId: string;
+        name: string;
+        systemId: number | null;
+        source: string;
+        properties: string;
+      }>;
+    };
+    expect(events).toHaveLength(2);
+    for (const [index, id, name, systemId, data] of [
+      [0, "trusted-ordinary", "signup", null, properties],
+      [1, purchase.eventId, "@purchase", -1, purchase.properties],
+    ] as const) {
+      expect(events[index]).toMatchObject({
+        eventId: id,
+        name,
+        systemId,
+        source: "server",
+      });
+      expect(JSON.parse(events[index]!.properties)).toEqual(data);
+    }
+  });
+
   it("accepts a single ordinary event and stores it in the site LogDO", async () => {
     const { response, json, calls } = await call({
       siteId: "site-a",

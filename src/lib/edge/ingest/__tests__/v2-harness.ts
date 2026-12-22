@@ -149,7 +149,7 @@ export class D1StatementHarness {
 
 /** D1 batch is atomic; a thrown guard rolls back every statement. */
 export class D1Harness {
-  readonly db = new DatabaseSync(":memory:");
+  constructor(readonly db = new DatabaseSync(":memory:")) {}
   batchCalls = 0;
   failBeforeBatch = false;
   loseResponseAfterCommit = false;
