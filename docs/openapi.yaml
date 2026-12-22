@@ -2848,7 +2848,7 @@ paths:
                               - overrides
                             additionalProperties: false
                           cards:
-                            maxItems: 48
+                            maxItems: 256
                             type: array
                             items:
                               type: object
@@ -5524,6 +5524,8 @@ paths:
                                                           - kind
                                                           - token
                                                         additionalProperties: false
+                                                  subtract:
+                                                    type: boolean
                                                 additionalProperties: false
                                             required:
                                               - ref
@@ -5988,6 +5990,8 @@ paths:
                                                           - kind
                                                           - token
                                                         additionalProperties: false
+                                                  subtract:
+                                                    type: boolean
                                                 additionalProperties: false
                                             required:
                                               - ref
@@ -54740,6 +54744,8 @@ components:
                       - kind
                       - token
                     additionalProperties: false
+              subtract:
+                type: boolean
             additionalProperties: false
         required:
           - ref

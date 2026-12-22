@@ -196,6 +196,23 @@ export function FieldDisplay({
                   maxLength={120}
                   onChange={(label) => setStyle(ref, { label })}
                 />
+                {drawn.includes("subtract") &&
+                visual.bindings.delta?.some((item) => sameRef(item, ref)) ? (
+                  <Choice
+                    label={`${copy("fieldDirection")} · ${heading}`}
+                    shownLabel={copy("fieldDirection")}
+                    value={style.subtract ? "subtract" : "add"}
+                    options={[
+                      { id: "add", label: copy("directionAdd") },
+                      { id: "subtract", label: copy("directionSubtract") },
+                    ]}
+                    onChange={(direction) =>
+                      setStyle(ref, {
+                        subtract: direction === "subtract" ? true : undefined,
+                      })
+                    }
+                  />
+                ) : null}
                 {field?.column.type === "string" ? (
                   <Choice
                     label={`${copy("valueDisplay")} · ${heading}`}

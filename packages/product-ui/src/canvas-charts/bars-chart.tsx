@@ -92,6 +92,15 @@ export interface CanvasBarsColumn {
   readonly color: string;
   /** Pareto's cumulative share, 0-1. */
   readonly share?: number;
+  /**
+   * Several changes sharing this column, side by side as one running total;
+   * the column's from, to and range then span them all.
+   */
+  readonly steps?: readonly {
+    readonly from: number;
+    readonly to: number;
+    readonly color: string;
+  }[];
   /** The previous period's [from, to], a thin gold bar beside it. */
   readonly reference?: readonly [number, number];
   readonly tip: CanvasChartTip;
@@ -465,11 +474,36 @@ interface ColumnShapeProps {
   readonly background?: { readonly y?: number; readonly height?: number };
 }
 
+interface DrawnBar {
+  readonly x: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+/** A level line from start to end that passes behind the bars it crosses. */
+function behindPath(
+  start: number,
+  end: number,
+  y: number,
+  bars: readonly DrawnBar[],
+) {
+  let at = start,
+    path = "";
+  for (const bar of bars) {
+    if (y <= bar.top || y >= bar.bottom) continue;
+    if (bar.x > at) path += `M${at},${y}H${bar.x}`;
+    at = bar.right;
+  }
+  return end > at ? `${path}M${at},${y}H${end}` : path;
+}
+
 /**
- * A floating bar per column. On a waterfall each bar also draws the dashed
- * step from the previous bar's end, read from the bar drawn just before it.
- * Under comparison, a thin gold bar left of each column shows its previous
- * period, with its own steps so its direction reads without up/down colours.
+ * A floating bar per column, or one per step when changes share a column. On a
+ * waterfall each column also draws the dashed step from the previous one's
+ * end, read from the column drawn just before it. Under comparison, a thin
+ * gold bar left of each column shows its previous period, with its own steps
+ * so its direction reads without up/down colours.
  */
 function columnShape(
   connect: boolean,
@@ -479,10 +513,8 @@ function columnShape(
   const drawn = new Map<
     number,
     {
-      readonly left: number;
+      readonly bars: readonly DrawnBar[];
       readonly right: number;
-      readonly top: number;
-      readonly bottom: number;
       readonly end: number;
       readonly goldRight?: number;
     }
@@ -499,13 +531,13 @@ function columnShape(
     if (!payload) return <g />;
     const top = Math.min(y, y + height),
       bottom = Math.max(y, y + height);
-    const level = (value: number) =>
-      value === payload.range[1] ? top : bottom;
     const bg = (raw as ColumnShapeProps).background;
     const axis =
-      payload.reference && bg?.y !== undefined && bg.height !== undefined
+      bg?.y !== undefined && bg.height !== undefined
         ? axisPixel(domain, bg.y + bg.height, -bg.height)
         : null;
+    const pixel = (value: number) =>
+      axis ? axis(value) : value === payload.range[1] ? top : bottom;
     // [from, to] of the previous period, in pixels.
     const reference =
       axis && payload.reference
@@ -515,13 +547,28 @@ function columnShape(
     const current = reference ? Math.max(2, Math.round(width * 0.64)) : width;
     const gold = Math.max(2, width - current - 1);
     const left = reference ? x + width - current : x;
+    const steps = payload.steps ?? [payload];
+    const slot = Math.max(1, (current - (steps.length - 1)) / steps.length);
+    const bars = steps.map((part, at) => {
+      const from = pixel(part.from),
+        to = pixel(part.to),
+        barX = left + at * (slot + 1);
+      return {
+        x: barX,
+        right: barX + slot,
+        top: Math.min(from, to),
+        bottom: Math.max(from, to),
+        from,
+        to,
+        color: part.color,
+      };
+    });
     const prior = drawn.get(index - 1);
+    const last = bars[bars.length - 1]!;
     drawn.set(index, {
-      left,
-      right: left + current,
-      top,
-      bottom,
-      end: level(payload.to),
+      bars,
+      right: last.right,
+      end: last.to,
       goldRight: reference ? x + gold : undefined,
     });
     const step = {
@@ -535,22 +582,15 @@ function columnShape(
             x1={prior.right}
             x2={left}
             y1={prior.end}
-            y2={level(payload.from)}
+            y2={bars[0]!.from}
             stroke={CHART_TICK.fill}
             {...step}
           />
         ) : null}
         {connect && reference && prior?.goldRight !== undefined ? (
-          <line
-            // It passes behind the current column between the two gold bars.
-            x1={
-              reference[0] > prior.top && reference[0] < prior.bottom
-                ? prior.right
-                : prior.goldRight
-            }
-            x2={x}
-            y1={reference[0]}
-            y2={reference[0]}
+          <path
+            d={behindPath(prior.goldRight, x, reference[0], prior.bars)}
+            fill="none"
             stroke={comparison}
             {...step}
           />
@@ -565,13 +605,16 @@ function columnShape(
             fill={comparison}
           />
         ) : null}
-        <rect
-          x={left}
-          y={top}
-          width={current}
-          height={Math.max(1, bottom - top)}
-          fill={payload.color}
-        />
+        {bars.map((bar) => (
+          <rect
+            key={bar.x}
+            x={bar.x}
+            y={bar.top}
+            width={slot}
+            height={Math.max(1, bar.bottom - bar.top)}
+            fill={bar.color}
+          />
+        ))}
       </g>
     );
   };
@@ -609,6 +652,10 @@ function ColumnsChart({
     [scene.mode, domain, scene.comparison],
   );
   const share = scene.columns.some((column) => column.share !== undefined);
+  const stepCount = Math.max(
+    1,
+    ...scene.columns.map((column) => column.steps?.length ?? 1),
+  );
   const shareWidth = canvasAxisWidth(SHARE_TICKS.map(scene.shareFormat));
   // Value axes and grid only on big cards; column names always show.
   return (
@@ -681,7 +728,7 @@ function ColumnsChart({
           yAxisId="value"
           dataKey="range"
           fill={scene.primary}
-          maxBarSize={CHART_MAX_BAR_SIZE}
+          maxBarSize={CHART_MAX_BAR_SIZE * stepCount}
           shape={shape}
           activeBar={false}
           {...animation}

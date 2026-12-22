@@ -1271,6 +1271,54 @@ function uiOptionalBindings(chart: CanvasPreset, card: DashboardCardV2) {
   }));
 }
 
+/** Several changes per day. The demo numbers only stand in for money. */
+function groupedWaterfalls(): DashboardCardV2[] {
+  const query = canvasEventQuery({
+    dimensions: [canvasTime()],
+    interval: "day",
+    measures: [
+      canvasNumeric("income", "sum", "/tokens"),
+      canvasNumeric("refunds", "sum", "/durationMs"),
+      canvasNumeric("fees", "max", "/tokens"),
+    ],
+  });
+  const styles = {
+    income: { label: "收入" },
+    refunds: { label: "退款", subtract: true },
+    fees: { label: "手续费", subtract: true },
+  } as const;
+  const groups: (keyof typeof styles)[][] = [
+    ["income", "refunds"],
+    ["income", "refunds", "fees"],
+  ];
+  return groups.flatMap((delta) => {
+    const title = `分组 · ${delta.length} 项`;
+    const card: DashboardCardV2 = {
+      ...canvasCard(
+        "waterfall",
+        title,
+        [query],
+        { order: ["time"], delta },
+        {
+          overrides: delta.map((fieldId) => ({
+            ref: { datasetId: "q", fieldId },
+            style: styles[fieldId],
+          })),
+        },
+      ),
+      id: `waterfall_grouped_${delta.length}`,
+    };
+    return [
+      card,
+      {
+        ...withComparison(card, "previous"),
+        id: `${card.id}_previous`,
+        title: `上期 · ${title}`,
+      },
+    ];
+  });
+}
+
 export function canvasUiTestFixtures(
   cards: readonly DashboardCardV2[],
   variants: readonly DashboardCardV2[],
@@ -1307,6 +1355,7 @@ export function canvasUiTestFixtures(
           visualization: { ...preset(line), presetId: "step" },
         });
     }
+    if (chart.id === "waterfall") cases.push(...groupedWaterfalls());
     // Legends and stacks need a series to make their options visible.
     const seriesExample = cases.find(
       (card) => preset(card).bindings.series?.length,

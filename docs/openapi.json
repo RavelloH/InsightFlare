@@ -4076,7 +4076,7 @@
                               "additionalProperties": false
                             },
                             "cards": {
-                              "maxItems": 48,
+                              "maxItems": 256,
                               "type": "array",
                               "items": {
                                 "type": "object",
@@ -7726,6 +7726,9 @@
                                                           "additionalProperties": false
                                                         }
                                                       ]
+                                                    },
+                                                    "subtract": {
+                                                      "type": "boolean"
                                                     }
                                                   },
                                                   "additionalProperties": false
@@ -8338,6 +8341,9 @@
                                                           "additionalProperties": false
                                                         }
                                                       ]
+                                                    },
+                                                    "subtract": {
+                                                      "type": "boolean"
                                                     }
                                                   },
                                                   "additionalProperties": false
@@ -76745,6 +76751,9 @@
                       "additionalProperties": false
                     }
                   ]
+                },
+                "subtract": {
+                  "type": "boolean"
                 }
               },
               "additionalProperties": false

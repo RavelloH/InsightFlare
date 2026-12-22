@@ -33,7 +33,7 @@ const familySchema = z.enum(RENDER_FAMILIES);
 export type RenderFamily = (typeof RENDER_FAMILIES)[number];
 export type RoleKind =
   "numeric" | "instant" | "interval" | "geo" | "dimension" | "any";
-export type CanvasFieldStyle = "axis" | "lineStyle" | "color";
+export type CanvasFieldStyle = "axis" | "lineStyle" | "color" | "subtract";
 export interface PresetRole {
   readonly min: number;
   readonly max: number;
@@ -444,10 +444,11 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    fieldStyles: ["subtract"],
     options: { displayLimit: true },
     roles: {
       order: { min: 1, max: 1, kind: "any" },
-      delta: { min: 1, max: 1, kind: "numeric" },
+      delta: { min: 1, max: 8, kind: "numeric" },
       base: { min: 0, max: 1, kind: "numeric" },
       total: { min: 0, max: 1, kind: "numeric" },
     },
@@ -1029,6 +1030,8 @@ const overrideSchema = z.strictObject({
   lineStyle: z.enum(["solid", "dash", "dot"]).optional(),
   polarity: z.enum(["positive-up", "negative-up", "neutral"]).optional(),
   color: colorReferenceSchema.optional(),
+  /** A waterfall takes this measure away from its running total. */
+  subtract: z.boolean().optional(),
 });
 
 const overridesSchema = z
@@ -1866,7 +1869,7 @@ export function compileCanvasVisualization(
       ? (presetsById.get(input.presetId)?.fieldStyles ?? [])
       : ["axis", "lineStyle", "color"];
   for (const [index, { style }] of input.overrides.entries())
-    for (const key of ["axis", "lineStyle", "color"] as const)
+    for (const key of ["axis", "lineStyle", "color", "subtract"] as const)
       if (style[key] !== undefined && !drawnStyles.includes(key))
         issue(
           ["overrides", index, "style", key],
@@ -1981,6 +1984,18 @@ export function compileCanvasVisualization(
           "Remove this unsupported role.",
         );
     }
+    // A given start or end belongs to one change, not to a group of them.
+    if (
+      input.presetId === "waterfall" &&
+      (input.bindings.delta?.length ?? 0) > 1
+    )
+      for (const role of ["base", "total"])
+        if (input.bindings[role]?.length)
+          issue(
+            ["bindings", role],
+            "ROLE_FORBIDDEN",
+            "Use a start or total field with a single change only.",
+          );
     if (
       input.presetId === "table" &&
       !input.bindings.dimensions?.length &&
@@ -1993,6 +2008,7 @@ export function compileCanvasVisualization(
         ["before", "after"],
         ["actual", "target"],
         ["value", "target"],
+        ["delta", "base", "total"],
         ["q1", "median", "q3", "lower", "upper"],
       ] as const;
       for (const roles of pairedRoles) {

@@ -12,6 +12,7 @@ import {
   createDatasetKey,
   type DatasetRow,
   type DatasetValue,
+  datasetValue,
 } from "@/lib/analytics/dataset";
 import type { DataPolarity } from "@/lib/custom-dashboards/contract/definitions";
 
@@ -59,6 +60,7 @@ import {
   canvasFieldOverride,
   canvasFieldValue,
   canvasShareWhole,
+  formatCanvasFieldCell,
   hasCanvasCompletePartition,
   sameCanvasDataset,
 } from "./canvas-view-model";
@@ -522,26 +524,13 @@ function categoryRows(props: CanvasPlotProps): CanvasBarsScene | null {
 /** Category, value and the rows that carry a number, for the other modes. */
 function measured(props: CanvasPlotProps) {
   const mode = props.model.presetId;
-  const cat = role(props, mode === "waterfall" ? "order" : "category");
+  const cat = role(props, "category");
   const value = role(
     props,
-    mode === "waterfall"
-      ? "delta"
-      : mode === "pareto" || mode === "ratio-bar"
-        ? "weight"
-        : "signedValue",
+    mode === "pareto" || mode === "ratio-bar" ? "weight" : "signedValue",
   );
-  const baseField = role(props, "base"),
-    totalField = role(props, "total");
-  const dat = sameCanvasDataset([cat, value, baseField, totalField]);
-  if (
-    !cat ||
-    !value ||
-    !dat ||
-    (baseField && baseField.column.unit !== value.column.unit) ||
-    (totalField && totalField.column.unit !== value.column.unit)
-  )
-    return null;
+  const dat = sameCanvasDataset([cat, value]);
+  if (!cat || !value || !dat) return null;
   const rows = dat.rows.flatMap((row) => {
     const count = number(value, row);
     return count != null
@@ -550,8 +539,6 @@ function measured(props: CanvasPlotProps) {
             row,
             key: canvasFieldValue(cat, row),
             count,
-            start: number(baseField, row),
-            end: number(totalField, row),
           },
         ]
       : [];
@@ -632,85 +619,323 @@ function divergingRows(props: CanvasPlotProps): CanvasBarsScene | null {
   };
 }
 
-function columns(props: CanvasPlotProps): CanvasBarsScene | null {
-  const mode = props.model.presetId;
-  if (mode !== "waterfall" && mode !== "pareto") return null;
+/** Shades for measures that move the same way, so their steps stay apart. */
+const STEP_SHADES = [100, 62, 40, 26];
+
+function stepShade(color: string, rank: number) {
+  const share = STEP_SHADES[Math.min(rank, STEP_SHADES.length - 1)];
+  return rank ? `color-mix(in srgb, ${color} ${share}%, var(--card))` : color;
+}
+
+/** Text of an amount the chart worked out, read as its measure does. */
+function amountText(
+  props: CanvasPlotProps,
+  field: CanvasBoundField,
+  amount: number,
+) {
+  return formatCanvasFieldCell(
+    datasetValue(amount),
+    props.locale,
+    field,
+    props.model.visual,
+  );
+}
+
+/**
+ * A waterfall column per step of the order field. Several change measures
+ * share a column as consecutive steps of one running total; under comparison
+ * the column carries the previous period's net change.
+ */
+function waterfall(props: CanvasPlotProps): CanvasBarsScene | null {
+  const cat = role(props, "order");
+  const deltas = props.model.roles.delta ?? [];
+  const value = deltas[0];
+  const single = deltas.length === 1;
+  const baseField = single ? role(props, "base") : undefined,
+    totalField = single ? role(props, "total") : undefined;
+  const dat = sameCanvasDataset([cat, ...deltas, baseField, totalField]);
+  if (
+    !cat ||
+    !value ||
+    !dat ||
+    [...deltas, baseField, totalField].some(
+      (field) => field && field.column.unit !== value.column.unit,
+    )
+  )
+    return null;
+  const measures = deltas.map((field) => {
+    const style = canvasFieldOverride(field, props.model.visual);
+    return {
+      field,
+      sign: style?.subtract ? -1 : 1,
+      name: style?.label ?? field.column.label,
+      previous: referenceByRow(props, field),
+    };
+  });
+  const rows = dat.rows.flatMap((row) => {
+    const amounts = measures.map(({ field, sign }) => {
+      const count = number(field, row);
+      return count === null ? null : count * sign;
+    });
+    return amounts.some((amount) => amount !== null)
+      ? [
+          {
+            row,
+            key: canvasFieldValue(cat, row),
+            amounts,
+            start: number(baseField, row),
+            end: number(totalField, row),
+          },
+        ]
+      : [];
+  });
+  rows.sort((a, b) => {
+    const ca = a.key,
+      cb = b.key;
+    if (
+      ca.kind === "value" &&
+      cb.kind === "value" &&
+      typeof ca.value === "number" &&
+      typeof cb.value === "number"
+    )
+      return ca.value - cb.value;
+    return createDatasetKey([ca]).localeCompare(createDatasetKey([cb]));
+  });
+  // Each measure takes a shade by its place among those moving the same way.
+  const directions = measures.map((_, index) =>
+    rows.reduce((sum, { amounts }) => sum + (amounts[index] ?? 0), 0) < 0
+      ? NEGATIVE
+      : POSITIVE,
+  );
+  const ranks = directions.map(
+    (color, index) =>
+      directions.slice(0, index).filter((other) => other === color).length,
+  );
+  const colorOf = (amount: number, index: number) =>
+    stepShade(amount < 0 ? NEGATIVE : POSITIVE, ranks[index] ?? 0);
+
+  // Both periods run over every row, so a capped view starts where it left off.
+  const bases = referenceByRow(props, baseField),
+    totals = referenceByRow(props, totalField);
+  let running = 0,
+    previousRunning = 0;
+  const bounded = rows.map((entry) => {
+    const from = entry.start ?? running;
+    let at = from;
+    const steps = entry.amounts.flatMap((amount, index) =>
+      amount === null ? [] : [{ index, amount, from: at, to: (at += amount) }],
+    );
+    if (entry.end !== null && steps[0]) steps[0].to = entry.end;
+    running = entry.end ?? at;
+    const key = createDatasetKey(entry.row.key);
+    const cells = measures.map(({ previous }) => previous?.get(key));
+    let reference: readonly [number, number] | undefined;
+    if (cells.some(Boolean)) {
+      const begin = bases?.get(key)?.value ?? previousRunning;
+      previousRunning =
+        totals?.get(key)?.value ??
+        cells.reduce(
+          (sum, cell, index) =>
+            sum + (cell ? cell.value * measures[index]!.sign : 0),
+          begin,
+        );
+      reference = [begin, previousRunning];
+    }
+    return { ...entry, from, to: running, steps, cells, reference };
+  });
+  if (
+    bounded.some(
+      ({ from, to, reference }) =>
+        !Number.isFinite(from + to + (reference?.[1] ?? 0)),
+    )
+  )
+    return null;
+  const shown = cappedRows(cat, bounded, dataCap(props, 18));
+  const compared = shown.some(({ reference }) => reference);
+  const previousName = chartReferenceLabels(props.messages).previous;
+  const netName = props.messages.customDashboards.canvas.editor.netChange;
+  return {
+    kind: "columns",
+    mode: "waterfall",
+    // The axis fits the columns drawn.
+    axis: plotValueAxis(
+      range(
+        shown.flatMap(({ from, to, steps, reference }) => [
+          from,
+          to,
+          ...steps.map((step) => step.to),
+          ...(reference ?? []),
+        ]),
+        true,
+      ),
+      5,
+      false,
+    ),
+    format: (v) => tickText(props, value, v),
+    shareFormat: (v) =>
+      new Intl.NumberFormat(props.locale, { style: "percent" }).format(v),
+    // Several measures share the axis, so it names no single one.
+    unitName: single ? unit(value) : (value.column.unit ?? undefined),
+    primary: PRIMARY,
+    shareColor: SHARE,
+    comparison: COMPARISON,
+    legend:
+      !single || compared
+        ? [
+            ...measures.map(({ name }, index) => ({
+              key: `delta-${index}`,
+              label: name,
+              color: single
+                ? POSITIVE
+                : stepShade(directions[index]!, ranks[index]!),
+            })),
+            ...(compared
+              ? [
+                  {
+                    key: "previous",
+                    label: previousName ?? netName,
+                    color: COMPARISON,
+                  },
+                ]
+              : []),
+          ]
+        : [],
+    shown: [shown.length, rows.length],
+    columns: shown.map(
+      ({ row, amounts, from, to, steps, cells, reference }) => {
+        const title = label(props, cat, row);
+        const ends = [from, to, ...steps.map((step) => step.to)];
+        const first = steps[0]!;
+        const color = colorOf(first.amount, first.index);
+        const net = steps.reduce((sum, step) => sum + step.amount, 0);
+        const previousNet = reference ? reference[1] - reference[0] : 0;
+        return {
+          key: createDatasetKey(row.key),
+          label: tickLabel(props, cat, row),
+          from,
+          to,
+          range: [Math.min(...ends), Math.max(...ends)] as const,
+          color,
+          steps: single
+            ? undefined
+            : steps.map((step) => ({
+                from: step.from,
+                to: step.to,
+                color: colorOf(step.amount, step.index),
+              })),
+          reference,
+          tip: single
+            ? tipOf(
+                props,
+                title,
+                row,
+                value,
+                color,
+                compared
+                  ? referenceTipRows(
+                      props,
+                      "value",
+                      number(value, row)!,
+                      cells[0],
+                      COMPARISON,
+                      polarityOf(props, value),
+                    )
+                  : [],
+              )
+            : {
+                title,
+                rows: [
+                  ...measures.flatMap(({ field, name, sign }, index) => {
+                    const amount = amounts[index] ?? null;
+                    const cell = cells[index];
+                    return [
+                      ...(amount === null
+                        ? []
+                        : [
+                            {
+                              label: name,
+                              value: amountText(props, field, amount),
+                              color: colorOf(amount, index),
+                            },
+                          ]),
+                      ...(cell
+                        ? [
+                            {
+                              label: `${name} · ${previousName}`,
+                              value: amountText(
+                                props,
+                                field,
+                                cell.value * sign,
+                              ),
+                              color: COMPARISON,
+                            },
+                          ]
+                        : []),
+                    ];
+                  }),
+                  {
+                    label: netName,
+                    value: amountText(props, value, net),
+                    color: "transparent",
+                  },
+                  ...(reference
+                    ? referenceTipRows(
+                        props,
+                        "net",
+                        net,
+                        {
+                          value: previousNet,
+                          text: amountText(props, value, previousNet),
+                        },
+                        COMPARISON,
+                      )
+                    : []),
+                ],
+              },
+          select: selectCategory(cat, row),
+        };
+      },
+    ),
+  };
+}
+
+/** Categories by size with their cumulative share. */
+function pareto(props: CanvasPlotProps): CanvasBarsScene | null {
   const base = measured(props);
   if (!base) return null;
   const { cat, value, dat, rows } = base;
-  if (mode === "pareto") {
-    if (!hasCanvasCompletePartition(value)) return null;
-    if (rows.length !== dat.rows.length || rows.some(({ count }) => count < 0))
-      return null;
-    rows.sort(
-      (a, b) =>
-        b.count - a.count ||
-        createDatasetKey([a.key]).localeCompare(createDatasetKey([b.key])),
-    );
-  } else
-    rows.sort((a, b) => {
-      const ca = a.key,
-        cb = b.key;
-      if (
-        ca.kind === "value" &&
-        cb.kind === "value" &&
-        typeof ca.value === "number" &&
-        typeof cb.value === "number"
-      )
-        return ca.value - cb.value;
-      return createDatasetKey([ca]).localeCompare(createDatasetKey([cb]));
-    });
-  const total =
-    mode === "pareto" ? rows.reduce((sum, { count }) => sum + count, 0) : 0;
-  const share = mode === "pareto" && total > 0;
+  if (!hasCanvasCompletePartition(value)) return null;
+  if (rows.length !== dat.rows.length || rows.some(({ count }) => count < 0))
+    return null;
+  rows.sort(
+    (a, b) =>
+      b.count - a.count ||
+      createDatasetKey([a.key]).localeCompare(createDatasetKey([b.key])),
+  );
+  const total = rows.reduce((sum, { count }) => sum + count, 0);
+  const share = total > 0;
   const previous = referenceByRow(props, value);
   const previousOf = (row: DatasetRow) =>
     previous ? previous.get(createDatasetKey(row.key)) : undefined;
-  let running = 0,
-    cumulative = 0;
+  let cumulative = 0;
   const bounded = rows.map((entry) => {
-    const from = mode === "waterfall" ? (entry.start ?? running) : 0;
-    const to =
-      mode === "waterfall" ? (entry.end ?? from + entry.count) : entry.count;
-    running = to;
     cumulative += entry.count;
-    return { ...entry, from, to, cumulative };
+    return { ...entry, cumulative };
   });
-  if (bounded.some(({ from, to }) => !Number.isFinite(from + to))) return null;
   const shown = cappedRows(cat, bounded, dataCap(props, 18));
-  // The previous period's columns: a waterfall steps through its own running
-  // total, over every row so a capped view starts where it left off.
-  const referenced = new Map<DatasetRow, readonly [number, number]>();
-  const bases = referenceByRow(props, role(props, "base")),
-    totals = referenceByRow(props, role(props, "total"));
-  let previousRunning = 0;
-  for (const { row } of bounded) {
-    const cell = previousOf(row);
-    if (!cell) continue;
-    const key = createDatasetKey(row.key);
-    const from =
-      mode === "waterfall" ? (bases?.get(key)?.value ?? previousRunning) : 0;
-    const to =
-      mode === "waterfall"
-        ? (totals?.get(key)?.value ?? from + cell.value)
-        : cell.value;
-    previousRunning = to;
-    if (Number.isFinite(from + to)) referenced.set(row, [from, to]);
-  }
+  const compared = shown.some(({ row }) => previousOf(row));
   const valueName =
     canvasFieldOverride(value, props.model.visual)?.label ?? value.column.label;
   const previousName = chartReferenceLabels(props.messages).previous;
-  // The axis fits the columns drawn.
   return {
     kind: "columns",
-    mode,
+    mode: "pareto",
     axis: plotValueAxis(
       range(
-        shown.flatMap(({ row, from, to }) => [
-          from,
-          to,
-          ...(referenced.get(row) ?? []),
-        ]),
+        shown.flatMap(({ row, count }) => {
+          const cell = previousOf(row);
+          return cell ? [0, count, cell.value] : [0, count];
+        }),
         true,
       ),
       5,
@@ -724,15 +949,10 @@ function columns(props: CanvasPlotProps): CanvasBarsScene | null {
     shareColor: SHARE,
     comparison: COMPARISON,
     legend:
-      share || referenced.size
+      share || compared
         ? [
-            // A name the user gave the field in the editor wins.
-            {
-              key: "value",
-              label: valueName,
-              color: mode === "waterfall" ? POSITIVE : PRIMARY,
-            },
-            ...(referenced.size
+            { key: "value", label: valueName, color: PRIMARY },
+            ...(compared
               ? [
                   {
                     key: "previous",
@@ -745,25 +965,24 @@ function columns(props: CanvasPlotProps): CanvasBarsScene | null {
           ]
         : [],
     shown: [shown.length, rows.length],
-    columns: shown.map(({ row, count, from, to, cumulative: sum }) => {
-      const color =
-        mode === "waterfall" ? (count < 0 ? NEGATIVE : POSITIVE) : PRIMARY;
+    columns: shown.map(({ row, count, cumulative: sum }) => {
+      const cell = previousOf(row);
       return {
         key: createDatasetKey(row.key),
         label: tickLabel(props, cat, row),
-        from,
-        to,
-        range: from <= to ? [from, to] : [to, from],
-        color,
+        from: 0,
+        to: count,
+        range: [0, count] as const,
+        color: PRIMARY,
         share: share ? sum / total : undefined,
-        reference: referenced.get(row),
-        tip: tipOf(props, label(props, cat, row), row, value, color, [
+        reference: cell ? ([0, cell.value] as const) : undefined,
+        tip: tipOf(props, label(props, cat, row), row, value, PRIMARY, [
           ...(previous
             ? referenceTipRows(
                 props,
                 "value",
                 count,
-                previousOf(row),
+                cell,
                 COMPARISON,
                 polarityOf(props, value),
               )
@@ -880,8 +1099,9 @@ export function canvasBarsScene(
     case "diverging-bar":
       return divergingRows(props);
     case "waterfall":
+      return waterfall(props);
     case "pareto":
-      return columns(props);
+      return pareto(props);
     case "ratio-bar":
       return ratio(props);
     default:
