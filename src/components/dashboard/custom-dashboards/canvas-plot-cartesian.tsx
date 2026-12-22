@@ -10,6 +10,7 @@ import {
 
 import { createDatasetKey, type DatasetRow } from "@/lib/analytics/dataset";
 
+import { chartReferenceLabels } from "./canvas-chart-chrome";
 import { canvasMetricPolarity } from "./canvas-metric-presentation";
 import { canvasComparisonColor, resolveCanvasColor } from "./canvas-palette";
 import { CanvasBarsPlot } from "./canvas-plot-bars";
@@ -30,7 +31,6 @@ import {
   role,
   tickLabel,
   tickText,
-  unit,
 } from "./canvas-plot-fields";
 import { CanvasLayerPlot } from "./canvas-plot-layer";
 import { CanvasPairsPlot } from "./canvas-plot-pairs";
@@ -141,6 +141,8 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
     );
   const x = scale(xd, [f.L, f.R]);
   const items: Item[] = [];
+  // Compared, each lane splits: this period above its axis, the last below.
+  const compared = priorFull.length > 0;
   const bandHeight = (f.B - f.T) / groups.length;
   const groupTicks = groups.map((group, i) => ({
     point: f.T + bandHeight * (i + 0.5),
@@ -163,6 +165,7 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
             half: halfOf(cell.height),
           })),
           axis,
+          compared ? "top" : "both",
         ),
       });
     const previous = priorOf.get(group.key);
@@ -184,6 +187,7 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
             half: halfOf(cell.height),
           })),
           axis,
+          "bottom",
         ),
       });
     for (const [i, v] of group.rows.entries()) {
@@ -254,7 +258,7 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
           color: group.color,
           text,
           tip,
-          path: `M${x(prev.last)},${axis - previousHalf}L${x(v.last)},${axis - half}L${x(v.last)},${axis + half}L${x(prev.last)},${axis + previousHalf}Z`,
+          path: `M${x(prev.last)},${axis - previousHalf}L${x(v.last)},${axis - half}L${x(v.last)},${axis + (compared ? 0 : half)}L${x(prev.last)},${axis + (compared ? 0 : previousHalf)}Z`,
         });
       }
     }
@@ -268,27 +272,45 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
     // Ticks are values of the sampled field, written in its format.
     x: ticks(props, f, true, xd, x, valueField),
     y: groupTicks,
+    allY: true,
     grid: "x",
     xName: [
-      (xInterval ?? example)?.column.label,
+      axisName(props, xInterval ?? example),
       data.hidden ? `+${data.hidden}` : "",
       distributionNote(props, xInterval, prior?.xInterval),
     ]
       .filter(Boolean)
       .join(" · "),
-    yName: unit(y),
     items,
+    ...(compared
+      ? {
+          legend: [
+            {
+              key: "current",
+              label: props.messages.customDashboards.card.currentPeriod,
+              color: PRIMARY,
+            },
+            {
+              key: "previous",
+              label: chartReferenceLabels(props.messages).previous,
+              color: canvasComparisonColor(0, 1),
+              dashed: true,
+            },
+          ],
+        }
+      : {}),
   };
 }
 
 /**
- * One smooth, mirrored violin outline through the bin midpoints. Quadratic
+ * One smooth violin outline through the bin midpoints, mirrored or one half. Quadratic
  * segments between midpoints stay inside the points' hull, so the edge never
  * crosses the axis.
  */
 function violinOutline(
   bins: readonly { from: number; to: number; half: number }[],
   axis: number,
+  side: "both" | "top" | "bottom",
 ): string {
   const first = bins[0],
     last = bins[bins.length - 1];
@@ -307,6 +329,8 @@ function violinOutline(
       })
       .join("");
   const bottom = [...top].reverse();
+  if (side === "top") return `M${first.from},${axis}${edge(top, -1)}Z`;
+  if (side === "bottom") return `M${last.to},${axis}${edge(bottom, 1)}Z`;
   return `M${first.from},${axis}${edge(top, -1)}L${last.to},${axis}${edge(bottom, 1)}Z`;
 }
 
@@ -493,6 +517,7 @@ function box(props: CanvasPlotProps, f: Frame): Scene | null {
       point: f.T + (i + 0.5) * h,
       text: names.length === 1 ? tickLabel(props, names[0], row) : nameOf(row),
     })),
+    allY: true,
     xName: axisName(props, lo),
     items,
     shown: [visible.length, summaries.length],
