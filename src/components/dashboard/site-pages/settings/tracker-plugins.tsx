@@ -393,6 +393,7 @@ type PluginsCopy = {
   sampleHint: string;
   downloadFields: Record<keyof FileDownloadConfig, string>;
   outboundUrlHook: { label: string; hint: string; blocked: string };
+  linkFields: Record<"paths" | "hosts" | "keys" | "channels", string>;
   htmlMediaFields: {
     mediaKeys: string;
     hint: string;
@@ -437,6 +438,8 @@ type PluginsCopy = {
   bindingRulesHint: string;
   fieldRulesHint: string;
   bindingTriggers: string;
+  bindingTriggerOptions: Record<"input" | "change" | "focus", string>;
+  fileSelectionHint: string;
   notFoundPaths: string;
   notFoundPathsHint: string;
 };
@@ -1059,6 +1062,7 @@ export function TrackerPlugins({
               id={id}
               rows={3}
               aria-invalid={!valid}
+              aria-describedby={id + "-hint"}
               disabled={locked || saving}
               className="border-input bg-transparent w-full border px-3 py-2 text-sm"
               value={text}
@@ -1068,6 +1072,9 @@ export function TrackerPlugins({
                 onChange({ ...value, fileSelection: { rules: parse(next) } });
               }}
             />
+            <p id={id + "-hint"} className="text-xs text-muted-foreground">
+              {copy.fileSelectionHint}
+            </p>
           </div>
         </TrackerPluginCard>
       );
@@ -1090,8 +1097,10 @@ export function TrackerPlugins({
           {Object.entries(config).map(([field, items]) => {
             const id = feature + "-" + field;
             return (
-              <div key={id}>
-                <Label htmlFor={id}>{field}</Label>
+              <div key={id} className="mt-4 space-y-2 first:mt-0">
+                <Label htmlFor={id}>
+                  {copy.linkFields[field as keyof typeof copy.linkFields]}
+                </Label>
                 <textarea
                   id={id}
                   rows={3}
@@ -1382,7 +1391,7 @@ export function TrackerPlugins({
             ).map(([field, raw, hint]) => {
               const id = "site-settings-site-search-" + field;
               return (
-                <div key={field} className="space-y-2">
+                <div key={field} className="mt-4 space-y-2 first:mt-0">
                   <Label htmlFor={id}>{fields[field]}</Label>
                   <textarea
                     id={id}
@@ -2044,7 +2053,7 @@ export function TrackerPlugins({
                         });
                       }}
                     />
-                    {t}
+                    {copy.bindingTriggerOptions[t]}
                   </label>
                 ))}
               </fieldset>

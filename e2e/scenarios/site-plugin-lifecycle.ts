@@ -458,7 +458,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         await expect(card.locator("[data-plugin-metadata]")).toBeVisible();
         await expect(
           card.getByRole("button", {
-            name: "Plugin documentation",
+            name: "Learn more",
             exact: true,
           }),
         ).toBeVisible();
@@ -469,15 +469,15 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       await expect(
         webMcpCard.locator('[data-plugin-status="invalid"]'),
       ).toBeVisible();
-      await webMcpCard.getByLabel("Allowed tool keys").fill("search_docs");
+      await webMcpCard.getByLabel("Tool names").fill("search_docs");
       await expect(
         webMcpCard.locator('[data-plugin-status="pendingEnable"]'),
       ).toBeVisible();
       await expect(
-        webMcpCard.getByLabel("Concurrent calls (1–32)"),
+        webMcpCard.getByLabel("Max concurrent calls (1–32)"),
       ).toHaveValue("4");
       await expect(
-        webMcpCard.getByLabel("Include classified failure reasons"),
+        webMcpCard.getByLabel("Record failure reasons"),
       ).not.toBeChecked();
       await webToggle.click();
       await expect(webMcpCard.locator("[data-plugin-status]")).toHaveCount(0);
@@ -489,7 +489,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         "[data-slot=disclosure-content] #tracker-plugin-click-documentation",
       );
       await clickDocs
-        .getByRole("button", { name: "Plugin documentation", exact: true })
+        .getByRole("button", { name: "Learn more", exact: true })
         .click();
       await expect(documentation.locator("pre").first()).toContainText(
         'data-insightflare-event="cta_click"',
@@ -512,7 +512,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         )
         .toBeGreaterThan(collapsedHeight + 100);
       await clickDocs
-        .getByRole("button", { name: "Hide documentation", exact: true })
+        .getByRole("button", { name: "Show less", exact: true })
         .click();
       await expect(documentation).toHaveCount(0);
       await expect
@@ -538,10 +538,12 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         plugins.locator("#tracker-plugin-deferred"),
       ).not.toBeChecked();
       await plugins.locator("#tracker-plugin-queue").click();
-      await plugins.getByLabel("Wait (ms)", { exact: true }).fill("240");
+      await plugins.getByLabel("Max wait (ms)", { exact: true }).fill("240");
       await plugins.locator("#tracker-plugin-deferred").click();
-      await plugins.getByLabel("Expiry (seconds)", { exact: true }).fill("90");
-      const paths404 = plugins.getByLabel("Exact error-page paths", {
+      await plugins
+        .getByLabel("Keep for (seconds)", { exact: true })
+        .fill("90");
+      const paths404 = plugins.getByLabel("Error page paths (optional)", {
         exact: true,
       });
       await expect(paths404).toHaveValue(browserRoute);
@@ -559,10 +561,10 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       expect((await saved).status()).toBe(200);
       await page.reload();
       await expect(
-        plugins.getByLabel("Wait (ms)", { exact: true }),
+        plugins.getByLabel("Max wait (ms)", { exact: true }),
       ).toHaveValue("240");
       await expect(
-        plugins.getByLabel("Expiry (seconds)", { exact: true }),
+        plugins.getByLabel("Keep for (seconds)", { exact: true }),
       ).toHaveValue("90");
 
       await expect(paths404).toHaveValue("");

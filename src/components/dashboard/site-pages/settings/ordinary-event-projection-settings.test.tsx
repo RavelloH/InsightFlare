@@ -72,10 +72,8 @@ describe("Tracking Settings ordinary event mapping", () => {
           )!.set!.call(field, text);
           field.dispatchEvent(new Event("input", { bubbles: true }));
         });
-      expect(container.textContent).toContain(
-        "v7 events linked to a visit through /submit",
-      );
-      expect(container.textContent).toContain("Standalone events");
+      expect(container.textContent).toContain(copy.scope);
+      expect(container.textContent).toContain(copy.destination);
       expect(save.disabled).toBe(true);
       expect(JSON.parse(output.textContent!)).toEqual({
         name: "signup_intent",
