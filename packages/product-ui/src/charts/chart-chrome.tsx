@@ -1,5 +1,6 @@
 import {
   type ReactNode,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -120,6 +121,22 @@ export function chartAnimation(reducedMotion: boolean) {
 }
 
 /** 280 ms series animation, off for prefers-reduced-motion. */
+/**
+ * The hovered key of a chart with several parts. Clearing waits a moment, so
+ * crossing the gap between two parts does not flash every part back.
+ */
+export function useHeldHighlight() {
+  const [key, setKey] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const set = useCallback((next: string | null) => {
+    clearTimeout(timer.current);
+    if (next === null) timer.current = setTimeout(() => setKey(null), 120);
+    else setKey(next);
+  }, []);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return [key, set] as const;
+}
+
 export function useChartAnimation() {
   return chartAnimation(useReducedMotion() ?? false);
 }

@@ -42,7 +42,11 @@ import {
   CanvasReferenceBars,
   CanvasReferenceChange,
 } from "./canvas-metric-presentation";
-import { canvasComparisonColor, resolveCanvasColor } from "./canvas-palette";
+import {
+  canvasComparisonColor,
+  canvasComparisonInGradient,
+  resolveCanvasColor,
+} from "./canvas-palette";
 import {
   referenceByRow,
   type ReferenceCell,
@@ -57,6 +61,7 @@ import {
   canvasFieldOverride,
   canvasFieldValue,
   canvasNumber,
+  canvasPreviousShareWhole,
   canvasRawNumericLabel,
   canvasScalar,
   canvasShareWhole,
@@ -623,7 +628,10 @@ function radialData(
   });
   if (rows.length !== weight.dataset.rows.length) return [];
   const returned = rows.reduce((n, v) => n + v.value, 0);
-  const share = canvasShareWhole(weight, returned);
+  const share = (reference ? canvasPreviousShareWhole : canvasShareWhole)(
+    weight,
+    returned,
+  );
   const total = share?.whole ?? 0;
   if (!share || !(Number.isFinite(total) && total > 0)) return [];
   const copy = props.messages.customDashboards;
@@ -661,8 +669,8 @@ function radialData(
 
 /**
  * Pie and donut in the V1 share anatomy: the ring beside (or above, when
- * tall) a legend of swatch, label and share; a bare ring with the hovered
- * slice in its centre on a small tile.
+ * tall) a legend of swatch, label and share; a small tile is the bare ring,
+ * read by hovering.
  */
 function ShareRing({
   props,
@@ -947,13 +955,21 @@ function RadialPlot(props: CanvasPlotProps) {
           props,
           true,
           order.has("other:rest") ? new Set(order.keys()) : undefined,
-        ).map((item) => ({
-          ...item,
-          color: comparisonColorAt(
-            order.get(item.key) ?? data.length,
-            data.length,
-          ),
-        }))}
+        ).map((item) => {
+          const at = order.get(item.key);
+          // One gold would merge a gradient's slices, so there each previous
+          // slice keeps its current colour and is dashed.
+          return canvasComparisonInGradient(data.length)
+            ? {
+                ...item,
+                color: data[at ?? -1]?.color ?? OTHER_COLOR,
+                dashed: true,
+              }
+            : {
+                ...item,
+                color: comparisonColorAt(at ?? data.length, data.length),
+              };
+        })}
       />
     );
   }

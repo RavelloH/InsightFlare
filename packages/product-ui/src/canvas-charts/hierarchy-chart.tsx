@@ -1,8 +1,8 @@
-import { type ReactNode, useId, useMemo, useState } from "react";
+import { type ReactNode, useId, useMemo } from "react";
 import { ChartContainer, ChartTooltip } from "@insightflare/ui/chart";
 import { Cell, Pie, PieChart, Treemap } from "recharts";
 
-import { useChartAnimation } from "../charts/chart-chrome";
+import { useChartAnimation, useHeldHighlight } from "../charts/chart-chrome";
 import { SVG_AXIS_FONT, SVG_MARK_GAP, svgFit } from "../charts/chart-svg-kit";
 import {
   CanvasChartFrame,
@@ -167,7 +167,7 @@ function nodeOf(payload: unknown): CanvasHierarchyNode | undefined {
 }
 
 function TreemapChart({ scene }: { readonly scene: CanvasHierarchyScene }) {
-  const [hovered, setHovered] = useState<string | null>(null);
+  const [hovered, setHovered] = useHeldHighlight();
   const data = useMemo(() => treemapData(scene.nodes), [scene]);
   return (
     <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">
@@ -228,7 +228,7 @@ function sunburstRings(
 
 function SunburstChart({ scene }: { readonly scene: CanvasHierarchyScene }) {
   const animation = useChartAnimation();
-  const [hovered, setHovered] = useState<string | null>(null);
+  const [hovered, setHovered] = useHeldHighlight();
   const rings = useMemo(() => sunburstRings(scene.nodes, scene.depth), [scene]);
   // A hole of about a quarter, then equal rings out to the edge.
   const hole = 28;

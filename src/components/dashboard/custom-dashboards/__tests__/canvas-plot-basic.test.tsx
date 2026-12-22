@@ -317,7 +317,7 @@ describe("Canvas presets in the V1 anatomy", () => {
     );
   };
 
-  it("draws pie and donut as a ring with the full share list, under it on a small tile", () => {
+  it("draws pie and donut as a ring with the full share list, bare on a small tile", () => {
     const rows = three;
     const bindings = { category: [ref("c")], weight: [ref("v")] };
     const fat = draw("donut", bindings, "fat", rows);
@@ -328,12 +328,13 @@ describe("Canvas presets in the V1 anatomy", () => {
     expect(draw("pie", bindings, "bigCube", rows, "tall")).toContain(
       "pb-4 flex-col",
     );
-    // A small tile lists every slice under the ring, shares included.
-    const cube = draw("pie", bindings, "cube", rows);
-    expect(cube.match(/<li/g)).toHaveLength(3);
-    expect(cube).toContain("37.5%");
+    // A small tile is read by hovering; a donut names one slice in its centre.
+    expect(draw("pie", bindings, "cube", rows)).not.toContain("<li");
+    const cube = draw("donut", bindings, "cube", rows);
+    expect(cube).not.toContain("<li");
+    expect(cube).toContain("%</span>");
     // Nothing folds into "+N": a long list scrolls in its masked frame.
-    expect(cube).toContain("os-scrollbar-viewport");
+    expect(fat).toContain("os-scrollbar-viewport");
     expect(fat).not.toMatch(/>\+\d/);
   });
 
@@ -425,6 +426,7 @@ describe("Canvas presets in the V1 anatomy", () => {
       });
       expect(items[1]?.className).toContain("opacity-50");
       expect(items[0]?.className).not.toContain("opacity-50");
+      vi.useFakeTimers();
       act(() => {
         items[0]?.dispatchEvent(
           new MouseEvent("mouseout", {
@@ -433,8 +435,12 @@ describe("Canvas presets in the V1 anatomy", () => {
           }),
         );
       });
+      // Held a moment, so a gap between two parts does not flash.
+      expect(items[1]?.className).toContain("opacity-50");
+      act(() => void vi.advanceTimersByTime(120));
       expect(items[1]?.className).not.toContain("opacity-50");
     } finally {
+      vi.useRealTimers();
       act(() => root.unmount());
       el.remove();
     }

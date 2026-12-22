@@ -60,6 +60,7 @@ import {
   type CanvasBoundField,
   canvasFieldOverride,
   canvasFieldValue,
+  canvasPreviousShareWhole,
   canvasShareWhole,
   formatCanvasFieldCell,
   hasCanvasCompletePartition,
@@ -991,12 +992,7 @@ function previousShareWhole(
     (sum, cell) => sum + cell.value,
     0,
   );
-  // A native comparison reads the whole reference without stating a total, so
-  // its rows are the whole unless it says it was cut.
-  const cut =
-    twin.dataset.metadata.truncated ||
-    twin.dataset.metadata.completeness === "partial";
-  return canvasShareWhole(twin, listed)?.whole ?? (cut ? 0 : listed);
+  return canvasPreviousShareWhole(twin, listed)?.whole ?? 0;
 }
 
 function pareto(props: CanvasPlotProps): CanvasBarsScene | null {

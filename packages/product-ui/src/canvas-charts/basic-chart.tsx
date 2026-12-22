@@ -35,6 +35,7 @@ import {
   ChartLegend,
   ChartTooltipBox,
   type ChartTooltipRow,
+  useHeldHighlight,
 } from "../charts/chart-chrome";
 import { DonutChart, type DonutChartDataPoint } from "../charts/donut-chart";
 import { HoverHint } from "../charts/hover-hint";
@@ -888,7 +889,7 @@ export interface CanvasShareRingChartProps {
   readonly slices: readonly CanvasShareSlice[];
   readonly comparisonData: readonly DonutChartDataPoint[];
   readonly pie: boolean;
-  /** "cube" without focus puts the list under the ring; "tall" stacks. */
+  /** "cube" without focus draws the ring alone; "tall" stacks. */
   readonly size?: string;
   readonly focus?: boolean;
   readonly locale: ChartLocale;
@@ -899,8 +900,8 @@ export interface CanvasShareRingChartProps {
 
 /**
  * Pie and donut in the V1 share anatomy: the ring beside (or above, when
- * tall) a legend of swatch, label and share; a bare ring with the hovered
- * slice in its centre on a small tile.
+ * tall) a legend of swatch, label and share; a small tile is the bare ring,
+ * read by hovering, a donut naming the hovered slice in its centre.
  */
 export function CanvasShareRingChart({
   slices,
@@ -913,7 +914,7 @@ export function CanvasShareRingChart({
   currentLabel,
   comparisonLabel,
 }: CanvasShareRingChartProps) {
-  const [highlight, setHighlight] = useState<string | null>(null);
+  const [highlight, setHighlight] = useHeldHighlight();
   const ring = (
     <DonutChart
       data={slices}
@@ -931,12 +932,9 @@ export function CanvasShareRingChart({
   );
   // Every slice is listed; a list longer than its room scrolls under the
   // fading masks instead of folding the rest into "+N".
-  const list = (compact: boolean) => (
+  const list = () => (
     <VerticalScrollMask
-      className={cn(
-        "min-w-0 text-xs",
-        compact ? "max-h-[4.5rem] shrink-0" : "max-h-full min-h-0",
-      )}
+      className="max-h-full min-h-0 min-w-0 text-xs"
       maskClassName="from-card via-card/80 to-transparent"
       syncKey={slices.length}
     >
@@ -947,8 +945,7 @@ export function CanvasShareRingChart({
             onMouseEnter={() => setHighlight(slice.key)}
             onMouseLeave={() => setHighlight(null)}
             className={cn(
-              "flex w-full items-center gap-2 px-1 transition-opacity",
-              compact ? "h-6" : "h-7",
+              "flex h-7 w-full items-center gap-2 px-1 transition-opacity",
               highlight && highlight !== slice.key && "opacity-50",
             )}
           >
@@ -966,7 +963,7 @@ export function CanvasShareRingChart({
             <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
               {slice.shareText}
             </span>
-            {comparisonData.length && !compact ? slice.change : null}
+            {comparisonData.length ? slice.change : null}
           </li>
         ))}
       </ul>
@@ -976,7 +973,6 @@ export function CanvasShareRingChart({
     const centered = pie
       ? undefined
       : (slices.find(({ key }) => key === highlight) ?? slices[0]);
-    // No room beside the ring: the full list sits under it.
     return (
       <div className="flex h-full min-h-0 w-full flex-1 flex-col px-2 pb-3">
         <div
@@ -1000,7 +996,6 @@ export function CanvasShareRingChart({
             ) : null}
           </div>
         </div>
-        {list(true)}
       </div>
     );
   }
@@ -1021,7 +1016,7 @@ export function CanvasShareRingChart({
         {ring}
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col justify-center self-stretch">
-        {list(false)}
+        {list()}
       </div>
     </div>
   );

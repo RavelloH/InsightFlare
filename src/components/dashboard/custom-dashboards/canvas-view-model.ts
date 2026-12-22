@@ -322,6 +322,23 @@ export function canvasShareWhole(
   };
 }
 
+/**
+ * The same for the previous period. A native comparison reads the whole
+ * reference without stating a total, so its rows are the whole unless it says
+ * it was cut.
+ */
+export function canvasPreviousShareWhole(
+  field: CanvasBoundField,
+  returned: number,
+): ReturnType<typeof canvasShareWhole> {
+  const share = canvasShareWhole(field, returned);
+  if (share) return share;
+  const { truncated, completeness } = field.dataset.metadata;
+  return truncated || completeness === "partial"
+    ? null
+    : { whole: returned, rest: 0, unlisted: false };
+}
+
 export function hasCanvasCompletePartition(field: CanvasBoundField): boolean {
   const { dataset, column } = field;
   const {
