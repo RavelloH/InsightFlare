@@ -3026,7 +3026,7 @@ describe("dashboard resource API", () => {
     const dashboardId = "12345678-1234-4123-8123-123456789ae3";
     const team = { type: "team", teamId: "team-a" } as const;
     const subset = { type: "sites", siteIds: ["site-a1", "site-a2"] } as const;
-    const fresh = { type: "sites", siteIds: ["site-a4", "site-a5"] } as const;
+    const fresh = { type: "sites" as const, siteIds: ["site-a4", "site-a5"] };
     const from = Date.UTC(2026, 10, 1, 5);
     const to = from + 2 * 3_600_000;
     const timeRange = {
@@ -3098,6 +3098,7 @@ describe("dashboard resource API", () => {
     });
     if (!chart || !chosen)
       throw new Error("Expected the existing authored Views shape");
+    const chartId = chart.id;
     type ExplicitScope = {
       readonly type: "sites";
       readonly siteIds: readonly string[];
@@ -3293,7 +3294,7 @@ describe("dashboard resource API", () => {
       return privateScopedDashboardConfigSchema.parse({
         ...config,
         cards: config.cards.map((card) =>
-          card.id !== chart.id
+          card.id !== chartId
             ? card
             : {
                 ...card,
@@ -3620,7 +3621,7 @@ describe("dashboard resource API", () => {
     );
     const original = record.get(dashboardId);
     const path = "https://app.test/api/private/dashboards/" + dashboardId;
-    async function preview(body: unknown, viewer = "member", id = chart.id) {
+    async function preview(body: unknown, viewer = "member", id = chartId) {
       const response = await handleDashboards(
         new Request(path + "?configVersion=3&view=data&cardId=" + id, {
           method: "POST",
@@ -4007,24 +4008,20 @@ describe("dashboard resource API", () => {
       change.before();
       let candidateChanges: number | undefined;
       const dbBinding = createSqliteD1Database(database, trace);
-      const raceEnv = {
-        ...actual,
-        DB: {
-          ...dbBinding,
-          prepare(sql: string) {
-            const stmt = dbBinding.prepare(sql);
-            if (!writeSql.test(sql)) return stmt;
-            change.mutate();
-            const run = stmt.run.bind(stmt);
-            stmt.run = async <T>() => {
-              const output = await run<T>();
-              candidateChanges = output.meta.changes;
-              return output;
-            };
-            return stmt;
-          },
-        },
+      const prepare = dbBinding.prepare.bind(dbBinding);
+      dbBinding.prepare = (sql: string) => {
+        const stmt = prepare(sql);
+        if (!writeSql.test(sql)) return stmt;
+        change.mutate();
+        const run = stmt.run.bind(stmt);
+        stmt.run = async <T>() => {
+          const output = await run<T>();
+          candidateChanges = output.meta.changes;
+          return output;
+        };
+        return stmt;
       };
+      const raceEnv = { ...actual, DB: dbBinding };
       try {
         expect(
           await saveAuthored(payload, change.actor, raceEnv),

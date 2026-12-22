@@ -323,7 +323,7 @@ it("authors a reversible second scoped source and saves only the exact accepted 
     ),
   );
   const button = (name: string) => {
-    const found = [...node.querySelectorAll("button")].find(
+    const found = Array.from(node.querySelectorAll("button")).find(
       (b) =>
         b.getAttribute("aria-label") === name || b.textContent?.trim() === name,
     );

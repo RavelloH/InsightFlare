@@ -320,7 +320,7 @@ describe("private targeted Event scalar (schema-backed SQLite)", () => {
         ],
       });
       const [custom, system, missing] = ids;
-      const team = { type: "team", teamId: "t" };
+      const team = { type: "team", teamId: "t" } as const;
       const explicit = { type: "sites", siteIds: ["b", "a"] };
       for (const [i, count] of [2, 1, 0].entries()) {
         const response = await read(ids[i]!, "2");

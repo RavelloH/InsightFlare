@@ -366,7 +366,10 @@ describe("dashboard resources with actual SQLite providers and OAuth grant", () 
       const check = async (search: string, expected: object) => {
         const response = await get(search);
         expect(response.status).toBe(200);
-        const raw: unknown = (await response.json()).data;
+        const envelope: unknown = await response.json();
+        if (!envelope || typeof envelope !== "object" || !("data" in envelope))
+          throw new Error("Expected dashboard detail envelope");
+        const raw = envelope.data;
         expect(TeamDashboardDetailSchema.parse(raw)).toEqual(raw);
         expect(raw).toMatchObject(expected);
         return raw;
