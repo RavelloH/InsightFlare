@@ -4479,6 +4479,7 @@ customDashboards:
     render:
       comparison: "比較値"
       outOfRange: "範囲外 {count}"
+      perWidth: "{value} / 単位幅"
       dailyOnly: "カレンダーには日単位のデータが必要です"
       perArea: "単位面積あたり"
       unmatched: "地図に対応しない項目 {count} 件"

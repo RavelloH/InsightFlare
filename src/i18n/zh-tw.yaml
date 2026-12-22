@@ -4466,6 +4466,7 @@ customDashboards:
     render:
       comparison: "比較值"
       outOfRange: "範圍外 {count}"
+      perWidth: "{value} / 單位寬度"
       dailyOnly: "日曆圖需要按天的資料"
       perArea: "每單位面積"
       unmatched: "{count} 項無法在地圖上對應"

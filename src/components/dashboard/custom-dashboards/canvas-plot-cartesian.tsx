@@ -19,6 +19,7 @@ import {
   distributionNote,
 } from "./canvas-plot-distribution";
 import {
+  axisName,
   dataCap,
   drawMode,
   label,
@@ -327,6 +328,21 @@ function box(props: CanvasPlotProps, f: Frame): Scene | null {
     [hi, q1, q3, m].some((f) => f.column.unit !== lo.column.unit)
   )
     return null;
+  // Without a bound group, the query's own categories still name each box.
+  const names: CanvasBoundField[] = group
+    ? [group]
+    : dataset.columns
+        .filter(
+          ({ role, semanticType }) =>
+            role === "dimension" && semanticType !== "distribution-bin",
+        )
+        .map((column) => ({
+          ref: { datasetId: dataset.id, fieldId: column.id },
+          column,
+          dataset,
+        }));
+  const nameOf = (row: DatasetRow) =>
+    names.map((field) => label(props, field, row)).join(" / ");
   const items: Item[] = [];
   const summaries = dataset.rows.flatMap((row) => {
     const lower = number(lo, row),
@@ -395,17 +411,11 @@ function box(props: CanvasPlotProps, f: Frame): Scene | null {
     const key = createDatasetKey(row.key),
       mid = f.T + (i + 0.5) * h,
       labelText = [
-        label(props, group, row),
+        nameOf(row),
         ...([lo, q1, m, q3, hi] as const).map((f) => label(props, f, row)),
       ].join(" · ");
     const was = priorOf(row);
-    const base = tipOf(props, label(props, group, row), row, [
-      lo,
-      q1,
-      m,
-      q3,
-      hi,
-    ]);
+    const base = tipOf(props, nameOf(row), row, [lo, q1, m, q3, hi]);
     const tip = previous.median
       ? {
           ...base,
@@ -481,9 +491,9 @@ function box(props: CanvasPlotProps, f: Frame): Scene | null {
     grid: "x",
     y: visible.map(({ row }, i) => ({
       point: f.T + (i + 0.5) * h,
-      text: tickLabel(props, group, row),
+      text: names.length === 1 ? tickLabel(props, names[0], row) : nameOf(row),
     })),
-    xName: lo.column.label,
+    xName: axisName(props, lo),
     items,
     shown: [visible.length, summaries.length],
   };

@@ -69,6 +69,8 @@ export interface CanvasDistributionScene {
     readonly color: string;
     /** The group's previous-period colour (the comparison gold). */
     readonly reference: string;
+    /** Where a step curve leaves zero. */
+    readonly start?: number;
   }[];
   readonly bins: readonly CanvasDistributionBin[];
   readonly rows: readonly CanvasDistributionRow[];
@@ -125,6 +127,11 @@ function DistributionPlot({
           point[`${key}Reference`] = value;
         byPoint.set(row.x, point);
       }
+    if (scene.shape === "step")
+      for (const { key, start } of scene.groups) {
+        if (start === undefined) continue;
+        byPoint.set(start, { x: start, ...byPoint.get(start), [key]: 0 });
+      }
     return [...byPoint.values()].sort((a, b) => (a.x ?? 0) - (b.x ?? 0));
   }, [scene]);
   const byX = useMemo(
@@ -149,7 +156,11 @@ function DistributionPlot({
         data={data}
         // Room for half of the top tick, so the even thinning below never
         // has to drop it and skip most of the axis.
-        margin={chartPlotMargin(showAxes, 12)}
+        // The right side holds half of the last x tick's label.
+        margin={{
+          ...chartPlotMargin(showAxes, 12),
+          ...(showAxes ? { right: 24 } : {}),
+        }}
         onMouseMove={(state) =>
           setActive(
             typeof state?.activeTooltipIndex === "number"
@@ -212,10 +223,15 @@ function DistributionPlot({
                   fill={colors.get(bin.group) ?? scene.primary}
                   // Solid bins; the hovered one stays solid while the rest dim.
                   fillOpacity={
-                    several ? (lit ? 0.8 : 0.5) : activeRow && !lit ? 0.6 : 1
+                    several ? (lit ? 0.6 : 0.25) : activeRow && !lit ? 0.6 : 1
                   }
-                  // A thin card-coloured seam keeps neighbouring bins apart.
-                  stroke={SVG_MARK_GAP}
+                  // Overlapping groups are told apart by their outlines; a
+                  // lone group keeps a thin card-coloured seam between bins.
+                  stroke={
+                    several
+                      ? (colors.get(bin.group) ?? scene.primary)
+                      : SVG_MARK_GAP
+                  }
                   strokeWidth={1}
                   ifOverflow="visible"
                 />
@@ -279,7 +295,23 @@ function DistributionPlot({
               connectNulls
               dot={
                 scene.shape === "step"
-                  ? { r: 2, fill: group.color, stroke: group.color }
+                  ? ({ key, cx, cy, payload }) =>
+                      // The zero the curve rises from is not a reading, and a
+                      // dot there would be cut by the card's edge.
+                      payload.x === group.start ||
+                      typeof cx !== "number" ||
+                      typeof cy !== "number" ? (
+                        <g key={key} />
+                      ) : (
+                        <circle
+                          key={key}
+                          cx={cx}
+                          cy={cy}
+                          r={2}
+                          fill={group.color}
+                          stroke={group.color}
+                        />
+                      )
                   : false
               }
               activeDot={chartActiveDot(group.color)}

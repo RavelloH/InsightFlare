@@ -4588,6 +4588,7 @@ customDashboards:
     render:
       comparison: "Comparison"
       outOfRange: "{count} outside range"
+      perWidth: "{value} per unit width"
       dailyOnly: "The calendar needs daily data"
       perArea: "Per unit area"
       unmatched: "{count} not on the map"

@@ -26,7 +26,10 @@ import type { AppMessages } from "@/lib/i18n/messages";
 
 const messages = {
   common: { noData: "Empty" },
-  customDashboards: { card: { unsupported: "Unsupported" } },
+  customDashboards: {
+    card: { unsupported: "Unsupported" },
+    canvas: { render: { perWidth: "{value} per unit width" } },
+  },
 } as AppMessages;
 
 const col = (

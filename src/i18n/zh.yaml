@@ -4463,6 +4463,7 @@ customDashboards:
     render:
       comparison: "对比值"
       outOfRange: "范围外 {count}"
+      perWidth: "{value} / 单位宽度"
       dailyOnly: "日历图需要按天的数据"
       perArea: "每单位面积"
       unmatched: "{count} 项无法在地图上匹配"

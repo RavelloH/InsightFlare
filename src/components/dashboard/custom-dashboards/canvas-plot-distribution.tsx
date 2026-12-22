@@ -22,6 +22,7 @@ import {
   resolveCanvasColor,
 } from "./canvas-palette";
 import {
+  axisName,
   drawMode,
   label,
   number,
@@ -419,11 +420,15 @@ export function canvasDistributionScene(
     mode,
     shape,
     primary: PRIMARY,
-    groups: groups.map(({ key, name, color }) => ({
+    groups: groups.map(({ key, name, color, rows }) => ({
       key,
       name,
       color,
       reference: gold.get(key) ?? PRIMARY,
+      // A cumulative curve rises from nothing at its first bin's lower edge.
+      ...(percent && rows[0] && rows[0].first < rows[0].last
+        ? { start: rows[0].first }
+        : {}),
     })),
     bins,
     rows: [...rows.values()]
@@ -457,14 +462,21 @@ export function canvasDistributionScene(
     xFormat: (value) => tickText(props, xField && numericField(xField), value),
     yFormat: (value) => tickText(props, y, value, percent),
     // The ticks already carry the unit, so the axis is named for its field.
-    xName: xField?.column.label,
-    yName:
-      mode === "histogram"
-        ? evenBins || !xInterval
+    xName: axisName(props, xField),
+    yName: percent
+      ? // The ticks already read as percentages.
+        undefined
+      : mode !== "histogram"
+        ? unit(y)
+        : evenBins || !xInterval
           ? y.column.label
           : // Uneven bins plot count per unit of width, so say so.
-            `${y.column.label} / ${xInterval.column.unit || xInterval.column.label}`
-        : unit(y),
+            xInterval.column.unit
+            ? `${y.column.label} / ${xInterval.column.unit}`
+            : props.messages.customDashboards.canvas.render.perWidth.replace(
+                "{value}",
+                y.column.label,
+              ),
     ...(data.hidden ? { more: data.hidden } : {}),
     ...(note ? { note } : {}),
   };

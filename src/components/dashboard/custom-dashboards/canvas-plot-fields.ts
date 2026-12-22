@@ -9,7 +9,12 @@ import {
   type CanvasDrawMode,
   canvasDrawMode,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
+import {
+  CANVAS_STATISTIC_DEFAULT_LABELS,
+  canvasStatisticOutput,
+} from "@/lib/custom-dashboards/query/canvas-statistic-labels";
 import { intlLocale } from "@/lib/dashboard/format";
+import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 import {
   chartReferenceLabels,
@@ -294,6 +299,29 @@ export function tickText(
 export function unit(field: CanvasBoundField | undefined) {
   return field?.column.unit ?? field?.column.label;
 }
+/**
+ * An axis title for a field. A statistic column is named after its statistic
+ * ("Bin", "Lower bound"), which says nothing about what was measured, so it
+ * gives its unit instead, or no title.
+ */
+export function axisName(
+  props: Pick<CanvasPlotProps, "locale">,
+  field: CanvasBoundField | undefined,
+): string | undefined {
+  if (!field) return undefined;
+  const { column } = field;
+  const output = canvasStatisticOutput(column);
+  if (!output) return column.label;
+  const generic = [
+    column.id,
+    CANVAS_STATISTIC_DEFAULT_LABELS[output],
+    getRuntimeMessages(props.locale).customDashboards.canvas.statistics[output],
+  ];
+  return generic.includes(column.label)
+    ? column.unit || undefined
+    : column.label;
+}
+
 export function dataCap(props: CanvasPlotProps, base: number) {
   const choice = options(props).displayLimit;
   return props.focus
