@@ -1331,6 +1331,26 @@ export function CanvasRadarChart({
 
 /** Pivot headers share the data table's 32px header height. */
 const PIVOT_HEAD = "h-8";
+/** The first column stays put while the others scroll sideways under it. */
+const PIVOT_PINNED =
+  "[&_tr>*:first-child]:sticky [&_tr>*:first-child]:left-0 [&_tr>*:first-child]:z-[1] [&_tr>*:first-child]:bg-card";
+
+/** A figure with its change on a second line, when there is one. */
+function PivotFigure({
+  text,
+  change,
+}: {
+  readonly text: string;
+  readonly change?: ReactNode;
+}) {
+  if (!change) return text;
+  return (
+    <span className="flex flex-col items-end">
+      <span>{text}</span>
+      {change}
+    </span>
+  );
+}
 
 export interface CanvasPivotCell {
   readonly key: string;
@@ -1339,6 +1359,14 @@ export interface CanvasPivotCell {
   readonly state: string;
   /** Tooltip with the previous period's value, when compared. */
   readonly hint?: ReactNode;
+  /** The change against the previous period, shown under the value. */
+  readonly change?: ReactNode;
+}
+
+export interface CanvasPivotTotal {
+  readonly key: string;
+  readonly text: string;
+  readonly change?: ReactNode;
 }
 
 export interface CanvasPivotRow {
@@ -1346,7 +1374,7 @@ export interface CanvasPivotRow {
   readonly label: string;
   readonly cells: readonly CanvasPivotCell[];
   /** Per-value subtotals, present only when the table shows totals. */
-  readonly subtotals: readonly { key: string; text: string }[];
+  readonly subtotals: readonly CanvasPivotTotal[];
 }
 
 export interface CanvasPivotTableChartProps {
@@ -1360,8 +1388,8 @@ export interface CanvasPivotTableChartProps {
   /** Footer totals; absent without totals. */
   readonly footer?: {
     readonly label: string;
-    readonly cells: readonly { key: string; text: string }[];
-    readonly grand: readonly { key: string; text: string }[];
+    readonly cells: readonly CanvasPivotTotal[];
+    readonly grand: readonly CanvasPivotTotal[];
   };
   readonly ariaRowCount: number;
   readonly ariaColCount: number;
@@ -1416,14 +1444,18 @@ export function CanvasPivotTableChart({
   const sentinel = useRevealSentinel(more, step, onLoadMore);
   const totals = subtotalHeaders.length > 0;
   return (
-    <div className="flex min-h-0 flex-1 flex-col pb-3">
+    // The pinned first column needs no left edge fade.
+    <div className="flex min-h-0 flex-1 flex-col pb-3 [&_.bg-gradient-to-r]:hidden">
       <VerticalScrollMask
         className="min-h-0 flex-1"
         maskClassName="from-card via-card/80 to-transparent"
         syncKey={rows.length}
       >
         <Table
-          className="tabular-nums [&_tr>*:first-child]:pl-4 [&_tr>*:last-child]:pr-4"
+          className={cn(
+            "tabular-nums [&_tr>*:first-child]:pl-4 [&_tr>*:last-child]:pr-4",
+            PIVOT_PINNED,
+          )}
           aria-rowcount={ariaRowCount}
           aria-colcount={ariaColCount}
         >
@@ -1468,7 +1500,7 @@ export function CanvasPivotTableChart({
                       data-value-state={cell.state}
                       className="text-right leading-5"
                     >
-                      {cell.text}
+                      <PivotFigure text={cell.text} change={cell.change} />
                     </TableCell>
                   </HoverHint>
                 ))}
@@ -1478,7 +1510,7 @@ export function CanvasPivotTableChart({
                     adjustCheckboxPadding={false}
                     className="border-l border-border text-right leading-5"
                   >
-                    {sub.text}
+                    <PivotFigure text={sub.text} change={sub.change} />
                   </TableCell>
                 ))}
               </TableRow>
@@ -1506,7 +1538,7 @@ export function CanvasPivotTableChart({
                     adjustCheckboxPadding={false}
                     className="text-right leading-5"
                   >
-                    {cell.text}
+                    <PivotFigure text={cell.text} change={cell.change} />
                   </TableCell>
                 ))}
                 {footer.grand.map((cell) => (
@@ -1515,7 +1547,7 @@ export function CanvasPivotTableChart({
                     adjustCheckboxPadding={false}
                     className="border-l border-border text-right leading-5"
                   >
-                    {cell.text}
+                    <PivotFigure text={cell.text} change={cell.change} />
                   </TableCell>
                 ))}
               </TableRow>
@@ -1530,8 +1562,14 @@ export function CanvasPivotTableChart({
 /** The text card: the author's text, wrapped and scrollable. */
 export function CanvasTextBlock({ text }: { readonly text?: string }) {
   return (
-    <p className="h-full overflow-auto whitespace-pre-wrap break-words px-3 pb-3 text-sm text-foreground/90">
-      {text}
-    </p>
+    <VerticalScrollMask
+      className="h-full min-h-0"
+      maskClassName="from-card via-card/80 to-transparent"
+      syncKey={text}
+    >
+      <p className="whitespace-pre-wrap break-words px-3 pb-3 text-sm text-foreground/90">
+        {text}
+      </p>
+    </VerticalScrollMask>
   );
 }

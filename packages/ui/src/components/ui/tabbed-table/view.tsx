@@ -183,7 +183,7 @@ export function TabbedDataTableHeader<
                   sortable ? sortActionLabel?.(column.label) : undefined
                 }
                 className={cn(
-                  "inline-flex items-center gap-1 whitespace-nowrap transition-colors",
+                  "inline-flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap transition-colors",
                   active ? "text-foreground" : "text-muted-foreground",
                   !sortable && "cursor-default",
                   column.headerClassName,
@@ -197,7 +197,9 @@ export function TabbedDataTableHeader<
                   });
                 }}
               >
-                {column.label}
+                <span className="truncate" title={column.label}>
+                  {column.label}
+                </span>
                 {sortable ? (
                   active ? (
                     sort.direction === "desc" ? (

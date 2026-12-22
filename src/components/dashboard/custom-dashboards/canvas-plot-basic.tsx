@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { type CSSProperties, useMemo, useState } from "react";
 import {
   CanvasChartEmpty,
   CanvasMeterChart,
@@ -51,6 +51,7 @@ import {
 import {
   referenceByRow,
   type ReferenceCell,
+  referenceRows,
   referenceTipRows,
   referenceTwin,
   shareSlices,
@@ -986,6 +987,24 @@ function groupTableFields(
   }));
 }
 
+/** Table widths in rem: the least the first column keeps, then the others. */
+const TABLE_LABEL_REM = 8;
+/** A header's room in Latin characters; a CJK character takes two. */
+const headerUnits = (label: string) =>
+  [...label].reduce((sum, char) => sum + (char.charCodeAt(0) > 255 ? 2 : 1), 0);
+
+/** The narrowest column that shows a header whole, the last one regardless. */
+const TABLE_COLUMNS = [
+  { units: 6, rem: 5, width: "w-20" },
+  { units: 12, rem: 7, width: "w-28" },
+  { units: Infinity, rem: 11, width: "w-44" },
+] as const;
+
+/** The first column stays put while the others scroll sideways under it, with
+ * no left edge fade over it. Its cells turn opaque only once scrolled. */
+const CANVAS_TABLE_CLASS =
+  "[&_table]:min-w-(--canvas-table-min) [&_.bg-gradient-to-r]:hidden [&_thead_th]:z-[2] [&_thead_th:first-child]:left-0 [&_thead_th:first-child]:z-[3] [&_tbody_td:first-child]:sticky [&_tbody_td:first-child]:left-0 [&_tbody_td:first-child]:z-[1] in-data-scrolled-x:[&_tbody_td:first-child]:bg-card";
+
 /** A row's previous share: a thin gold line along the row's foot. */
 const TABLE_REFERENCE = canvasComparisonColor(0, 1);
 
@@ -1013,7 +1032,9 @@ function CanvasTableText({
   const cell = canvasFieldValue(field, row);
   const shown = canvasShownValue(field, row);
   const display = canvasValueDisplay(field, model.visual);
-  if (shown.kind === "value" && typeof shown.value === "string")
+  // Queries return exact decimals as text, which still format as numbers.
+  const numeric = /^(integer|number|decimal)$/.test(field.column.type);
+  if (!numeric && shown.kind === "value" && typeof shown.value === "string")
     return display === "plain" ? (
       <HoverHint content={shown.value} whenTruncated>
         <span data-value-state={shown.kind} className="block truncate">
@@ -1126,6 +1147,7 @@ export function CanvasDataTable({
     if (change)
       return {
         key: `${f.ref.fieldId}:change`,
+        widthClassName: "w-20",
         label: messages.common.change,
         getValue: (row) => changeOf(f, row),
         format: (_value, row) => {
@@ -1151,6 +1173,9 @@ export function CanvasDataTable({
       label: f.column.label,
       getValue: (row) => (measure ? (measureOf(f, row.row) ?? NaN) : NaN),
       sortable: measure,
+      widthClassName: TABLE_COLUMNS.find(
+        ({ units }) => headerUnits(f.column.label) <= units,
+      )!.width,
       align: measure ? "end" : "start",
       className: measure ? "font-mono tabular-nums" : undefined,
       format: (_value, row) => (
@@ -1164,6 +1189,12 @@ export function CanvasDataTable({
       ),
     };
   });
+  const minWidth = columns.reduce(
+    (sum, column) =>
+      sum +
+      TABLE_COLUMNS.find(({ width }) => width === column.widthClassName)!.rem,
+    TABLE_LABEL_REM,
+  );
   // Rows keep the order their query gave them until a header is pressed.
   const appliedColumn = sort
     ? columns.find((column) => column.key === sort.key)
@@ -1209,7 +1240,22 @@ export function CanvasDataTable({
       ? onSelect
       : undefined;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      style={{ "--canvas-table-min": `${minWidth}rem` } as CSSProperties}
+      onScrollCapture={(event) => {
+        const scroller = event.target as HTMLElement;
+        if (
+          scroller.scrollWidth <= scroller.clientWidth ||
+          !scroller.querySelector("table")
+        )
+          return;
+        event.currentTarget.toggleAttribute(
+          "data-scrolled-x",
+          scroller.scrollLeft > 0,
+        );
+      }}
+    >
       <TabbedDataTableView
         tabs={tabs}
         value={active.id}
@@ -1239,7 +1285,7 @@ export function CanvasDataTable({
           shadeField ? (row) => priorOf(shadeField, row.key)?.value : undefined
         }
         progressReferenceColor={TABLE_REFERENCE}
-        className={cn("min-h-0 flex-1", CARD_TABLE_CLASS)}
+        className={cn("min-h-0 flex-1", CARD_TABLE_CLASS, CANVAS_TABLE_CLASS)}
         viewportClassName="min-h-0 flex-1 max-h-none"
         getRowKey={(row) => row.key}
         getRowInteractive={() => filterable !== undefined}
@@ -1378,6 +1424,7 @@ function PivotPlot(props: CanvasPlotProps) {
       />
     );
   const { rowFields, valueFields, pivRows, pivCols } = pivot;
+  const colFields = props.model.roles.columns ?? [];
   const more = pivRows.size > shown;
   const showCols = [...pivCols.entries()];
   const proof = valueFields.map(hasCanvasCompletePartition);
@@ -1411,20 +1458,75 @@ function PivotPlot(props: CanvasPlotProps) {
   };
   const text = (cell: DatasetValue, f: CanvasBoundField) =>
     formatCanvasFieldCell(cell, props.locale, f, props.model.visual);
+  // A one-column card has no room for a second line; the tooltip still has it.
+  const narrow = props.size === "cube" || props.size === "tall";
+  // Previous totals by row, by column and by row and column together.
+  const before = valueFields.map((f, i) => {
+    const twin = referenceTwin(props, f);
+    const rows = referenceRows(props, f);
+    if (narrow || !twin || !rows) return null;
+    const rowSums = new Map<string, number>();
+    const colSums = new Map<string, number>();
+    let all = 0;
+    for (const row of rows) {
+      const value = canvasNumber(canvasFieldValue(f, row), f.column)?.value;
+      if (value == null) continue;
+      const rk = createDatasetKey(
+        rowFields.map((d) => canvasFieldValue(d, row)),
+      );
+      const ck = createDatasetKey(
+        colFields.map((d) => canvasFieldValue(d, row)),
+      );
+      rowSums.set(rk, (rowSums.get(rk) ?? 0) + value);
+      colSums.set(ck, (colSums.get(ck) ?? 0) + value);
+      all += value;
+    }
+    // A period before is never proven complete, only known to be cut.
+    const { completeness, truncated, cursor } = twin.dataset.metadata;
+    const complete =
+      proof[i] === true && completeness !== "partial" && !truncated && !cursor;
+    return { rowSums, colSums, all, complete };
+  });
+  const changeLine = (
+    f: CanvasBoundField,
+    current: DatasetValue,
+    reference: number | undefined,
+  ) =>
+    narrow ? undefined : (
+      <CanvasReferenceChange
+        current={canvasNumber(current, f.column)?.value}
+        reference={reference}
+        fresh={props.messages.customDashboards.card.newInPeriod}
+        polarity={canvasMetricPolarity(f, props.model.visual)}
+      />
+    );
+  const total = (
+    key: string,
+    f: CanvasBoundField,
+    i: number,
+    current: DatasetValue,
+    reference: number | undefined,
+  ) => ({
+    key,
+    text: text(current, f),
+    change: before[i]?.complete ? changeLine(f, current, reference) : undefined,
+  });
+  const single = valueFields.length === 1 ? valueFields[0]!.column.label : null;
+  const rowNames = rowFields.map(({ column }) => column.label).join(" · ");
   return (
     <CanvasPivotTableChart
-      rowHeader={rowFields.map(({ column }) => column.label).join(" · ")}
+      rowHeader={single ? `${rowNames} · ${single}` : rowNames}
       columnHeaders={showCols.flatMap(([key, label]) =>
         valueFields.map((f) => ({
           key: `${key}${f.ref.fieldId}`,
-          label: `${label} · ${f.column.label}`,
+          label: single ? label : `${label} · ${f.column.label}`,
         })),
       )}
       subtotalHeaders={
         totals
           ? valueFields.map((f) => ({
               key: "subtotal-" + f.ref.fieldId,
-              label: "Σ " + f.column.label,
+              label: single ? "Σ" : "Σ " + f.column.label,
             }))
           : []
       }
@@ -1441,17 +1543,26 @@ function PivotPlot(props: CanvasPlotProps) {
               text: text(cell, f),
               state: cell.kind,
               hint: previousHint(f, i, cell, row.keys.get(ck)),
+              change: previous[i]
+                ? changeLine(
+                    f,
+                    cell,
+                    previous[i]?.get(row.keys.get(ck) ?? "")?.value,
+                  )
+                : undefined,
             };
           }),
         ),
         subtotals: totals
-          ? valueFields.map((f, i) => ({
-              key: "subtotal-" + f.ref.fieldId,
-              text: text(
-                provenSubtotal(f, row.cells.values(), i, proof[i] === true),
+          ? valueFields.map((f, i) =>
+              total(
+                "subtotal-" + f.ref.fieldId,
                 f,
+                i,
+                provenSubtotal(f, row.cells.values(), i, proof[i] === true),
+                before[i]?.rowSums.get(key),
               ),
-            }))
+            )
           : [],
       }))}
       footer={
@@ -1464,22 +1575,24 @@ function PivotPlot(props: CanvasPlotProps) {
                     const values = row.cells.get(key);
                     return values ? [values] : [];
                   });
-                  return {
-                    key: key + "-total-" + f.ref.fieldId,
-                    text: text(
-                      provenSubtotal(f, entries, i, proof[i] === true),
-                      f,
-                    ),
-                  };
+                  return total(
+                    key + "-total-" + f.ref.fieldId,
+                    f,
+                    i,
+                    provenSubtotal(f, entries, i, proof[i] === true),
+                    before[i]?.colSums.get(key),
+                  );
                 }),
               ),
-              grand: valueFields.map((f, i) => ({
-                key: "grand-" + f.ref.fieldId,
-                text: text(
-                  proof[i] === true ? canvasScalar(f) : datasetValue(undefined),
+              grand: valueFields.map((f, i) =>
+                total(
+                  "grand-" + f.ref.fieldId,
                   f,
+                  i,
+                  proof[i] === true ? canvasScalar(f) : datasetValue(undefined),
+                  before[i]?.all,
                 ),
-              })),
+              ),
             }
           : undefined
       }
