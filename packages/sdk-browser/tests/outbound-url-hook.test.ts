@@ -50,7 +50,7 @@ it("only exposes exact trusted outbound targets and sends a projected event", as
       beforeSend(row: any) {
         row.properties.url = "https://unapproved.test/injected";
         row.properties.domain = "unapproved.test";
-        row.context.query = "secret-injected";
+        row.context.title = "secret-injected";
         return row;
       },
     },

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { type InsightFlareV7Client, loadInsightFlare } from "../src/index";
+import { type InsightFlareClient, loadInsightFlare } from "../src/index";
 
 class FakeScript extends EventTarget {
   src = "";
@@ -10,7 +10,7 @@ class FakeScript extends EventTarget {
   remove = vi.fn();
 }
 
-function client(siteId = "demo"): InsightFlareV7Client {
+function client(siteId = "demo"): InsightFlareClient {
   return {
     version: "7",
     siteId,
@@ -31,7 +31,7 @@ function client(siteId = "demo"): InsightFlareV7Client {
 function browser() {
   const scripts: FakeScript[] = [];
   const window = Object.assign(new EventTarget(), {
-    insightflare: undefined as InsightFlareV7Client | undefined,
+    insightflare: undefined as InsightFlareClient | undefined,
   });
   const append = vi.fn((script: FakeScript) => {
     scripts.push(script);

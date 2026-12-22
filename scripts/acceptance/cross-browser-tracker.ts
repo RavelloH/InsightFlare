@@ -44,7 +44,7 @@ const config: RuntimeConfig = {
   query: true,
   hash: true,
   window: 30000,
-  ignoreDnt: true,
+  respectPrivacySignals: false,
   internalLinks: { paths: ["/docs"], hosts: [], keys: [] },
   formField: {
     rules: [

@@ -32,7 +32,7 @@ describe("explicit WebMCP application observation", () => {
       options: {
         beforeSend(r: any) {
           r.properties.secret = "hidden";
-          r.context.pathname = "/secret";
+          r.context.title = "hidden";
           return r;
         },
       },

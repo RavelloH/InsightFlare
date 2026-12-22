@@ -99,19 +99,23 @@ describe("assembly", () => {
         ...features.map((name) => TRACKER_FRAGMENTS[name]),
         TRACKER_FRAGMENTS.boot,
       ];
-      for (const ignoreDnt of [true, false]) {
-        const site = { ...config, ignoreDnt };
-        const fragments = ignoreDnt
-          ? expected
-          : [expected[0], TRACKER_FRAGMENTS.dnt, ...expected.slice(1)];
+      for (const respectPrivacySignals of [false, true]) {
+        const site = { ...config, respectPrivacySignals };
+        const fragments = respectPrivacySignals
+          ? [
+              expected[0],
+              TRACKER_FRAGMENTS.privacySignals,
+              ...expected.slice(1),
+            ]
+          : expected;
         const payload: Partial<typeof site> = { ...site };
-        delete payload.ignoreDnt;
+        delete payload.respectPrivacySignals;
         if (!features.includes("lifecycle")) delete payload.window;
         if (!features.includes("vitals")) delete payload.vitals;
         if (!features.includes("notFound")) delete payload.notFound;
         if (!features.includes("debug")) delete payload.features;
         const code = assembleTracker(TRACKER_FRAGMENTS, features, site);
-        expect(code, `${features} (ignoreDnt=${ignoreDnt})`).toBe(
+        expect(code, `${features} (respected=${respectPrivacySignals})`).toBe(
           `(cfg=>{${fragments.join("")}})(${scriptJson(payload)});\n`,
         );
         expect(() => new Function(code)).not.toThrow();
@@ -139,7 +143,7 @@ describe("assembly", () => {
         64,
     );
     for (const selection of cases) {
-      for (const respectDnt of [true, false]) {
+      for (const respectSignals of [true, false]) {
         // Independent fixed-point traversal; the production assembler scans
         // feature order in reverse. Compare the complete admitted module set.
         const closure = new Set<TrackerModule>([
@@ -147,7 +151,7 @@ describe("assembly", () => {
           "boot",
           ...selection,
         ]);
-        if (respectDnt) closure.add("dnt");
+        if (respectSignals) closure.add("privacySignals");
         let previous = -1;
         while (previous !== closure.size) {
           previous = closure.size;
@@ -157,8 +161,8 @@ describe("assembly", () => {
               closure.add(child);
           }
         }
-        const actual = trackerModules([...selection].reverse(), respectDnt);
-        expect(actual, `${selection} (respectDnt=${respectDnt})`).toEqual(
+        const actual = trackerModules([...selection].reverse(), respectSignals);
+        expect(actual, `${selection} (respected=${respectSignals})`).toEqual(
           order.filter((module) => closure.has(module)),
         );
       }
@@ -188,8 +192,9 @@ describe("assembly", () => {
     }
   });
 
-  it("preserves ordinary no-CMP delivery under the default privacy settings", async () => {
+  it("ignores both privacy signals only when the site turned them off", async () => {
     const t = load([], {
+      config: { respectPrivacySignals: false },
       doNotTrack: "1",
       before: (w) =>
         Object.defineProperty(w.navigator, "globalPrivacyControl", {
@@ -206,7 +211,7 @@ describe("assembly", () => {
   it("rereads opted-in DNT at the existing capture checkpoint", async () => {
     let active = false;
     const t = load([], {
-      config: { ignoreDnt: false },
+      config: { respectPrivacySignals: true },
       before: (w) =>
         Object.defineProperty(w.navigator, "doNotTrack", {
           get: () => (active ? "1" : null),
@@ -223,16 +228,20 @@ describe("assembly", () => {
     ]);
   });
 
-  it("ships no browser DNT probe when configured to ignore DNT", async () => {
-    const ignored = assembleTracker(TRACKER_FRAGMENTS, [], BASE_CONFIG);
-    const strict = assembleTracker(TRACKER_FRAGMENTS, [], {
-      ...BASE_CONFIG,
-      ignoreDnt: false,
-    });
-    expect(ignored).not.toContain("doNotTrack");
-    expect(strict).toContain("doNotTrack");
+  it("ships the privacy probe unless the site explicitly turned it off", async () => {
+    const assemble = (respectPrivacySignals?: boolean) =>
+      assembleTracker(TRACKER_FRAGMENTS, [], {
+        ...BASE_CONFIG,
+        respectPrivacySignals,
+      });
+    for (const signal of ["doNotTrack", "globalPrivacyControl"]) {
+      expect(assemble(false)).not.toContain(signal);
+      expect(assemble(true)).toContain(signal);
+      // A missing setting must never read as permission to ignore a signal.
+      expect(assemble(undefined)).toContain(signal);
+    }
     const t = load([], {
-      config: { ignoreDnt: false },
+      config: { respectPrivacySignals: true },
       doNotTrack: " YES ",
       options: { mode: "active" },
     });

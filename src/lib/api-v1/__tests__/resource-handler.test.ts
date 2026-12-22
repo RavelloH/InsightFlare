@@ -65,7 +65,7 @@ const scriptSettings = {
   autoTrackOutboundLinks: false,
   domainWhitelist: [],
   pathBlacklist: [],
-  ignoreDoNotTrack: true,
+  respectPrivacySignals: false,
   performanceSampleRate: 100,
 };
 const funnelRow = {
@@ -857,7 +857,7 @@ describe("typed API v1 resource boundary", () => {
     resourceDependencies.upsertSiteScriptSettings.mockResolvedValueOnce({
       ...scriptSettings,
       trackingStrength: "weak",
-      ignoreDoNotTrack: false,
+      respectPrivacySignals: true,
       performanceSampleRate: 0,
     });
     const service = createResourceApplicationService(db.env);
@@ -887,7 +887,7 @@ describe("typed API v1 resource boundary", () => {
       "site-1",
       expect.objectContaining({
         settings: {
-          ignoreDoNotTrack: true,
+          respectPrivacySignals: false,
           trackingStrength: "strong",
         },
       }),

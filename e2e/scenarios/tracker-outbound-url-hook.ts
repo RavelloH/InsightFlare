@@ -67,7 +67,7 @@ function fixture(siteId: string, strict: boolean) {
         },
         beforeSend(row) {
           row.properties.url = "${alpha}/not-approved-before-send";
-          row.context.referrerUrl = "https://not-approved.example.test/";
+          row.context.title = "not-approved title";
           return row;
         },
       }`

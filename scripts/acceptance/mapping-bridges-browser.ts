@@ -10,7 +10,7 @@ const config = {
   query: false,
   hash: false,
   window: 1000,
-  ignoreDnt: true,
+  respectPrivacySignals: false,
   dataLayer: {
     maxPerMinute: 10,
     rules: [

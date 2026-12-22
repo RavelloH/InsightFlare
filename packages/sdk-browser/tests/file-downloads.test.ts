@@ -42,7 +42,7 @@ it("emits intent once per activation without sending filenames, URL secrets or p
     options: {
       beforeSend(row: any) {
         row.properties.inject = "bad";
-        row.context.query = "bad";
+        row.context.title = "bad";
         return row;
       },
     },

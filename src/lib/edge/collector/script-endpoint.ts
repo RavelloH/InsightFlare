@@ -73,7 +73,7 @@ function settingsFingerprint(input: {
   trackingStrength: "strong" | "smart" | "weak";
   trackQueryParams: boolean;
   trackHash: boolean;
-  ignoreDoNotTrack: boolean;
+  respectPrivacySignals: boolean;
   autoTrackOutboundLinks: boolean;
   performanceSampleRate: number;
   siteDomain: string;
@@ -83,7 +83,7 @@ function settingsFingerprint(input: {
     input.trackingStrength,
     input.trackQueryParams ? "1" : "0",
     input.trackHash ? "1" : "0",
-    input.ignoreDoNotTrack ? "1" : "0",
+    input.respectPrivacySignals ? "1" : "0",
     input.autoTrackOutboundLinks ? "1" : "0",
     String(input.performanceSampleRate),
     input.siteDomain,

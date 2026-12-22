@@ -5,12 +5,7 @@ import "./observation";
 declare const cfg: RuntimeConfig;
 const selection = cfg.fileSelection;
 const processed = new WeakSet<Event>();
-const consent = () =>
-  S.mode_ === "active" &&
-  !off("fileSelection") &&
-  !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-  (navigator as Navigator & { globalPrivacyControl?: boolean })
-    .globalPrivacyControl !== true;
+const consent = () => live(S.epoch_) && !off("fileSelection");
 const privateRegion = "[data-insightflare-private],[data-insightflare-ignore]";
 function coarseMime(value: string) {
   const t = value.toLowerCase();

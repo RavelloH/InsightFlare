@@ -47,7 +47,7 @@ const asFeature = (name: Fragment) =>
 // A slice is named after everything it refers to: dependencies come first.
 const COMMON: readonly Fragment[] = [
   "kernel",
-  "dnt",
+  "privacySignals",
   "hide",
   "delegate",
   "listen",
@@ -448,7 +448,7 @@ async function build() {
     query: false,
     hash: false,
     window: 1,
-    ignoreDnt: false,
+    respectPrivacySignals: true,
   });
   const digest = createHash("sha256")
     .update(

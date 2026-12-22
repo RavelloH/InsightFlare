@@ -1,4 +1,4 @@
-import type { InsightFlareV7Client } from "@insightflare/sdk-browser/client";
+import type { InsightFlareClient } from "@insightflare/sdk-browser/client";
 import { expect, test } from "@playwright/test";
 
 import type { EventTypeDetailData } from "../../src/lib/dashboard-api/contract/types/events";
@@ -182,7 +182,7 @@ export function registerTrackerExpansionSupplemental(x: E2eContext) {
             const sdk = Reflect.get(
               window,
               "insightflare",
-            ) as InsightFlareV7Client;
+            ) as InsightFlareClient;
             return [
               typeof sdk?.reportAnchorNavigation,
               typeof sdk?.beginUiInteraction,

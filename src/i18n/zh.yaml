@@ -2287,7 +2287,7 @@ siteSettings:
       debug:
         behavior: "在控制台输出 SDK 的发送内容类型和服务器响应，需要手动开启。"
         impact: "访客不会看到日志。调试完成后可以关闭。"
-        usage: "在浏览器控制台运行 insightflare.debug()，或在脚本加载前将 insightflareOptions.debug 设为 true。"
+        usage: "在浏览器控制台运行 insightflare.debug()。"
       deferred:
         behavior: "等待同意期间，记录只保存在页面内存中。访客同意后发送，拒绝则删除。"
         impact: "访客关闭页面后，暂存的记录会丢失。请确认你的隐私政策允许在同意前暂存数据。"
@@ -2635,7 +2635,8 @@ siteSettings:
       testLabel: 地区代码
       testPlaceholder: US-CA
       testHint: 输入 metadata 中的 COUNTRY-REGION_CODE 值。
-  ignoreDoNotTrackLabel: 忽略浏览器 Do Not Track
+  respectPrivacySignalsLabel: "尊重浏览器隐私偏好"
+  respectPrivacySignalsDescription: "访客的浏览器开启“请勿跟踪”（DNT）或全球隐私控制（GPC）时，不记录该访客的任何数据。关闭后，这些访客会照常被记录。"
   autoTrackGroupTitle: 自动跟踪
   autoTrackGroupDescription: 控制自动事件捕获行为。
   autoTrackOutboundLinksLabel: 自动跟踪外链点击

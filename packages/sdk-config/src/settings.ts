@@ -502,7 +502,7 @@ export function isTrackerFeatureSettings(
 export interface TrackerSiteSettings {
   trackQueryParams: boolean;
   trackHash: boolean;
-  ignoreDoNotTrack: boolean;
+  respectPrivacySignals: boolean;
   autoTrackOutboundLinks: boolean;
   performanceSampleRate: number;
 }
@@ -656,7 +656,7 @@ export function planTrackerBuild(input: {
       hash: settings.trackHash,
       ...(input.allowPageUrlHook ? { allowPageUrlHook: true } : {}),
       window: input.sessionWindowMs,
-      ignoreDnt: settings.ignoreDoNotTrack,
+      respectPrivacySignals: settings.respectPrivacySignals,
       ...(vitals > 0 ? { vitals } : {}),
       ...(queue ? { queue } : {}),
       ...(deferred ? { deferred } : {}),

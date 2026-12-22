@@ -116,7 +116,7 @@ function serializeSiteTrackingConfig(
     trackQueryParams: settings.trackQueryParams,
     trackHash: settings.trackHash,
     autoTrackOutboundLinks: settings.autoTrackOutboundLinks,
-    ignoreDoNotTrack: settings.ignoreDoNotTrack,
+    respectPrivacySignals: settings.respectPrivacySignals,
   };
 
   if (settings.pageUrlHookEnabled !== undefined)

@@ -422,7 +422,7 @@ describe("declarative tracking", () => {
 });
 
 describe("debug", () => {
-  it("logs sanitized summaries only after debug() or options.debug", async () => {
+  it("logs sanitized summaries only after debug()", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const t = load(["pageview", "debug"]);
     expect(log).not.toHaveBeenCalled();
@@ -437,7 +437,7 @@ describe("debug", () => {
     log.mockClear();
     const quiet = load(["debug"], { options: { debug: true } });
     quiet.api().track("x");
-    expect(log).toHaveBeenCalledWith("[InsightFlare]", "event", "");
+    expect(log).not.toHaveBeenCalled();
     log.mockRestore();
   });
 });

@@ -119,7 +119,7 @@ describe("opt-in form and clipboard observations", () => {
     }
   });
   it.each([false, true])(
-    "queues captured form/copy facts beyond their DOM snapshot without ignoring GPC (%s)",
+    "queues captured form/copy facts beyond their DOM snapshot until GPC stops everything (%s)",
     async (revoked) => {
       const t = load(["formInteraction", "clipboard", "queue"], { config });
       try {
@@ -140,11 +140,10 @@ describe("opt-in form and clipboard observations", () => {
         t.api().track("ordinary");
         t.api().flush();
         expect((await t.records()).map((r) => r.name)).toEqual(
-          revoked
-            ? ["ordinary"]
-            : ["#form_start", "#form_submit", "#copy", "ordinary"],
+          revoked ? [] : ["#form_start", "#form_submit", "#copy", "ordinary"],
         );
-        expect(t.sent[0].init?.referrerPolicy).toBe("no-referrer");
+        if (revoked) expect(t.sent).toHaveLength(0);
+        else expect(t.sent[0].init?.referrerPolicy).toBe("no-referrer");
       } finally {
         t.win.close();
       }

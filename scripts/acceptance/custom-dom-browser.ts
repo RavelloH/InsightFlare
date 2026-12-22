@@ -28,7 +28,7 @@ const config = {
   token: "synthetic",
   query: false,
   hash: false,
-  ignoreDnt: true,
+  respectPrivacySignals: false,
   window: 3000,
   customDom,
 };

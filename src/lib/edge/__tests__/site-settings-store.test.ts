@@ -346,7 +346,7 @@ describe("edge site settings store", () => {
       siteId: "site-1",
       siteDomain: "",
       trackingStrength: "smart",
-      ignoreDoNotTrack: true,
+      respectPrivacySignals: true,
     });
     expect(cache.put).toHaveBeenCalledTimes(1);
     expect((cache.put.mock.calls[0]![0] as Request).url).toBe(

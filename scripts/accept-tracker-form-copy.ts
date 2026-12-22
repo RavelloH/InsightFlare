@@ -17,7 +17,7 @@ async function main() {
       token: "fixture",
       hash: true,
       query: true,
-      ignoreDnt: true,
+      respectPrivacySignals: false,
       window: 30000,
       formInteraction: { rules: [{ key: "signup", type: "signup" }] },
       clipboard: { rules: [{ key: "sample", type: "code" }] },

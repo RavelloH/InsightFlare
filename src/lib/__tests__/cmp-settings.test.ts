@@ -37,7 +37,7 @@ it("validates only an explicit provider; old editor cannot silently remove the p
     settings: {
       trackQueryParams: false,
       trackHash: false,
-      ignoreDoNotTrack: false,
+      respectPrivacySignals: true,
       autoTrackOutboundLinks: false,
       performanceSampleRate: 0,
     },

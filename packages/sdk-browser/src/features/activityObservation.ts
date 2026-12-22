@@ -1,10 +1,6 @@
 import { capture, live, off, S } from "../kernel";
 export const activityPermitted = (feature: string) =>
-  S.mode_ === "active" &&
-  !off(feature) &&
-  !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-  (navigator as Navigator & { globalPrivacyControl?: boolean })
-    .globalPrivacyControl !== true;
+  live(S.epoch_) && !off(feature);
 export function recordActivity(
   feature: string,
   name: string,

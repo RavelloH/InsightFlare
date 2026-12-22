@@ -339,7 +339,7 @@ export function privacySettings(
   settings: typeof DEFAULT_SITE_SCRIPT_SETTINGS,
 ): PrivacySettings {
   return {
-    respectDoNotTrack: !settings.ignoreDoNotTrack,
+    respectDoNotTrack: settings.respectPrivacySignals,
     anonymizeIp: true,
     euMode: settings.trackingStrength === "weak",
     visitorTokenMode: "daily",
@@ -957,7 +957,7 @@ export function createResourceApplicationService(
             settings: {
               ...(value.respectDoNotTrack === undefined
                 ? {}
-                : { ignoreDoNotTrack: !value.respectDoNotTrack }),
+                : { respectPrivacySignals: value.respectDoNotTrack }),
               ...(value.euMode === undefined
                 ? {}
                 : { trackingStrength: value.euMode ? "weak" : "strong" }),

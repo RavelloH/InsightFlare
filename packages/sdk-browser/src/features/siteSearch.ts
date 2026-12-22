@@ -8,12 +8,7 @@ const executions = new Set<string>();
 let fallback = false;
 let handledByApp = false;
 
-const permitted = () =>
-  S.mode_ === "active" &&
-  !off("siteSearch") &&
-  !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-  (navigator as Navigator & { globalPrivacyControl?: boolean })
-    .globalPrivacyControl !== true;
+const permitted = () => live(S.epoch_) && !off("siteSearch");
 
 function emitSearch(properties: Record<string, number | string>) {
   const epoch = S.epoch_;

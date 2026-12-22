@@ -71,12 +71,7 @@ function watch(media: HTMLMediaElement) {
   return true;
 }
 const config = cfg.htmlMedia!;
-const permitted = () =>
-  S.mode_ === "active" &&
-  !off("htmlMedia") &&
-  !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-  (navigator as Navigator & { globalPrivacyControl?: boolean })
-    .globalPrivacyControl !== true;
+const permitted = () => live(S.epoch_) && !off("htmlMedia");
 
 function timeMs(seconds: number): number | undefined {
   const ms = Math.round(seconds * 1000);

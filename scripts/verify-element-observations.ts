@@ -15,7 +15,7 @@ async function main() {
     site: "demo",
     token: "fixture",
     window: 60000,
-    ignoreDnt: true,
+    respectPrivacySignals: false,
     query: true,
     hash: true,
     elementClick: { markers },

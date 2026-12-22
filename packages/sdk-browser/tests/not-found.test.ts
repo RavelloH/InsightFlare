@@ -10,8 +10,7 @@ describe("opt-in 404 browser observations", () => {
       options: {
         beforeSend(record: any) {
           if (record.name === "#404") {
-            record.context.query = "private";
-            record.context.pathname = "/invalid";
+            record.context.title = "private";
             record.properties.secret = "not permitted";
           }
           return record;

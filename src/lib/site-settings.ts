@@ -10,7 +10,8 @@ export interface SiteScriptSettings {
   autoTrackOutboundLinks: boolean;
   domainWhitelist: string[];
   pathBlacklist: string[];
-  ignoreDoNotTrack: boolean;
+  /** Do Not Track and Global Privacy Control, as one opt-out. */
+  respectPrivacySignals: boolean;
   performanceSampleRate: number;
   botProtectionEnabled: boolean;
   hostingProxyBlockingEnabled: boolean;
@@ -57,7 +58,7 @@ export const DEFAULT_SITE_SCRIPT_SETTINGS: SiteScriptSettings = {
   autoTrackOutboundLinks: false,
   domainWhitelist: [],
   pathBlacklist: [],
-  ignoreDoNotTrack: true,
+  respectPrivacySignals: true,
   performanceSampleRate: 100,
   botProtectionEnabled: true,
   hostingProxyBlockingEnabled: false,
@@ -233,9 +234,11 @@ export function normalizeSiteScriptSettings(
     ),
     domainWhitelist: parseDomainWhitelist(record.domainWhitelist),
     pathBlacklist: parsePathBlacklist(record.pathBlacklist),
-    ignoreDoNotTrack: normalizeBoolean(
-      record.ignoreDoNotTrack ?? record.ignoreDnt,
-      DEFAULT_SITE_SCRIPT_SETTINGS.ignoreDoNotTrack,
+    // The former ignoreDoNotTrack is not read: every saved site stored its
+    // default, so it cannot tell a choice from that default.
+    respectPrivacySignals: normalizeBoolean(
+      record.respectPrivacySignals,
+      DEFAULT_SITE_SCRIPT_SETTINGS.respectPrivacySignals,
     ),
     performanceSampleRate: legacyPerformanceTrackingDisabled
       ? 0

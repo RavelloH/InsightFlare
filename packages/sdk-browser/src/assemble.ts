@@ -31,13 +31,13 @@ export class TrackerAssemblyFailure extends Error {
 /** Include each selected feature and its earlier dependencies only once. */
 export function trackerModules(
   features: readonly string[],
-  respectDnt = false,
+  respectSignals = false,
   strictOutbound = false,
   urlParameters = false,
 ): TrackerModule[] {
   const selected = new Set<TrackerModule>(["kernel", "boot"]);
   if (urlParameters) selected.add("urlParameters");
-  if (respectDnt) selected.add("dnt");
+  if (respectSignals) selected.add("privacySignals");
   for (const feature of features) {
     if (!(TRACKER_FEATURES as readonly string[]).includes(feature))
       throw new TrackerAssemblyFailure("unknown_feature");
@@ -112,7 +112,7 @@ export function assembleTracker(
   const urlParameterPolicy = query || hash ? { query, hash } : undefined;
   const modules = trackerModules(
     features,
-    !config.ignoreDnt,
+    config.respectPrivacySignals !== false,
     strictOutbound,
     !!urlParameterPolicy,
   );
@@ -171,7 +171,7 @@ export function assembleTracker(
     // Absent and false mean the same to the browser.
     query: config.query || undefined,
     hash: config.hash || undefined,
-    ignoreDnt: undefined,
+    respectPrivacySignals: undefined,
     allowPageUrlHook: undefined,
     anchorNavigation: features.includes("anchorNavigation")
       ? config.anchorNavigation

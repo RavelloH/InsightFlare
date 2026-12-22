@@ -90,7 +90,9 @@ describe("site settings helpers", () => {
         trackQueryParams: "off",
         trackHash: 0,
         autoTrackOutboundLinks: "yes",
-        ignoreDnt: "false",
+        // Former settings: a stored value is not a choice, so it is ignored.
+        ignoreDnt: true,
+        ignoreDoNotTrack: true,
         performanceSamplingRate: "12.345",
         tracking: {
           trackingStrength: "strong",
@@ -107,7 +109,7 @@ describe("site settings helpers", () => {
       autoTrackOutboundLinks: true,
       domainWhitelist: ["example.com", "docs.example.com"],
       pathBlacklist: ["/admin", "/settings"],
-      ignoreDoNotTrack: false,
+      respectPrivacySignals: true,
       performanceSampleRate: 0,
       botProtectionEnabled: true,
       hostingProxyBlockingEnabled: false,
@@ -144,12 +146,12 @@ describe("site settings helpers", () => {
     ).toBe(DEFAULT_SITE_SCRIPT_SETTINGS.performanceSampleRate);
     expect(
       normalizeSiteScriptSettings({
-        ignoreDoNotTrack: " yes ",
+        respectPrivacySignals: " no ",
         trackHash: "maybe",
         performanceSampleRate: "12.345",
       }),
     ).toMatchObject({
-      ignoreDoNotTrack: true,
+      respectPrivacySignals: false,
       trackHash: DEFAULT_SITE_SCRIPT_SETTINGS.trackHash,
       performanceSampleRate: 12.35,
     });

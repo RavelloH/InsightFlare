@@ -31,11 +31,7 @@ S.modes_.push((mode) => {
   }
 });
 export const activeBinding = (feature: BindingFeature) =>
-  S.mode_ === "active" &&
-  !off(feature) &&
-  !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-  (navigator as Navigator & { globalPrivacyControl?: boolean })
-    .globalPrivacyControl !== true;
+  live(S.epoch_) && !off(feature);
 
 // This callback outlives the capture view. Create it outside bindInteraction
 // so delayed delivery need not retain its DOM/marker capture scope.

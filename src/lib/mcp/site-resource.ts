@@ -449,7 +449,7 @@ export async function updateTrackingSettings(
   if (signal?.aborted) throw Error("cancelled");
   const settings: Record<string, unknown> = {};
   if (data.respectDoNotTrack !== undefined)
-    settings.ignoreDoNotTrack = !data.respectDoNotTrack;
+    settings.respectPrivacySignals = data.respectDoNotTrack;
   if (data.euMode !== undefined)
     settings.trackingStrength = data.euMode ? "weak" : "strong";
   if (input.dryRun)

@@ -5,12 +5,7 @@ import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 declare const cfg: RuntimeConfig;
 let starts: number[] = [];
 let seen = new WeakMap<object, Set<string>>();
-const permit = () =>
-  S.mode_ === "active" &&
-  !off("dataLayer") &&
-  !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-  !(navigator as Navigator & { globalPrivacyControl?: boolean })
-    .globalPrivacyControl;
+const permit = () => live(S.epoch_) && !off("dataLayer");
 api.reportDataLayer = (source, input) => {
   settle();
   if (
