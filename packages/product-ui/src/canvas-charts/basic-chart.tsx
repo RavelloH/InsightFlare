@@ -1052,13 +1052,23 @@ export interface CanvasRadarChartProps {
   readonly more?: number;
   /** A short line under the chart, such as the count of axes left out. */
   readonly note?: string;
+  /** A one-cell card: a wider web and shorter axis names. */
+  readonly compact?: boolean;
 }
 
 /**
  * The V1 radar anatomy: hairline grid, 10px muted ticks, a 1.5px line over a
  * light fill; several series add a legend underneath.
  */
+/** Longest axis name a one-cell radar draws; the tooltip has it whole. */
+const RADAR_COMPACT_LABEL = 8;
+const radarTick = (label: string) =>
+  label.length > RADAR_COMPACT_LABEL
+    ? `${label.slice(0, RADAR_COMPACT_LABEL - 1)}…`
+    : label;
+
 export function CanvasRadarChart({
+  compact = false,
   rows,
   lines,
   tips,
@@ -1066,15 +1076,26 @@ export function CanvasRadarChart({
   note,
 }: CanvasRadarChartProps) {
   return (
-    <div className="flex min-h-0 w-full flex-1 flex-col pb-3">
+    <div
+      className={`flex min-h-0 w-full flex-1 flex-col ${compact ? "pb-1" : "pb-3"}`}
+    >
       <ChartContainer
         config={{}}
-        className="aspect-auto min-h-0 w-full flex-1 px-2"
+        className={`aspect-auto min-h-0 w-full flex-1 ${compact ? "px-1" : "px-2"}`}
       >
-        <RadarChart data={[...rows]} outerRadius="68%">
+        {/* An odd web reaches less far down than up, so it sits lower. */}
+        <RadarChart
+          data={[...rows]}
+          outerRadius={compact ? "78%" : "68%"}
+          cy={compact && rows.length % 2 ? "54%" : "50%"}
+          margin={
+            compact ? { top: 0, right: 0, bottom: 0, left: 0 } : undefined
+          }
+        >
           <PolarGrid stroke="var(--color-border)" />
           <PolarAngleAxis
             dataKey="label"
+            tickFormatter={compact ? radarTick : undefined}
             tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
           />
           {tips ? (

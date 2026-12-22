@@ -847,6 +847,8 @@ function RadarPlot(props: CanvasPlotProps) {
           ? {
               scope: series?.column.dimensionIdentity ?? "radar",
               key: [line.serie],
+              // Series take greens in turn, so two never share one.
+              order: { index: i, count: shown.length },
             }
           : undefined,
       ),
@@ -864,6 +866,7 @@ function RadarPlot(props: CanvasPlotProps) {
   // over a light fill; several series add a legend underneath.
   return (
     <CanvasRadarChart
+      compact={props.size === "cube" && !props.focus}
       rows={axes.map(({ id, label }, index) => {
         const row: Record<string, number | string> = { label, index };
         for (const line of lines) {
