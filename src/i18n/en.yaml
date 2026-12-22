@@ -4595,6 +4595,7 @@ customDashboards:
       dailyOnly: "The calendar needs daily data"
       perArea: "Per unit area"
       unmatched: "{count} not on the map"
+      hiddenSteps: "{count} more steps"
       pivotTooLarge: "More than 32,000 cells. Narrow the date range or use fewer dimensions"
       partial: "Partial data"
       approximate: "Approximate"

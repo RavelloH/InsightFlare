@@ -3,6 +3,7 @@ import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Skeleton } from "@insightflare/ui/skeleton";
 import { RiArrowDownLine, RiArrowUpLine } from "@remixicon/react";
 
+import { SvgTooltipLayer, useSvgBox } from "../charts/chart-svg-kit";
 import {
   numberFormat,
   percentFormat,
@@ -25,6 +26,8 @@ export interface FunnelVisualizationStepDefinition {
 }
 
 export interface FunnelVisualizationReadyStep extends FunnelVisualizationStepDefinition {
+  /** The label a narrow funnel shows instead. */
+  readonly shortLabel?: string;
   readonly metrics?: FunnelStepMetrics;
 }
 
@@ -46,6 +49,12 @@ interface FunnelVisualizationBaseProps {
   readonly locale: string;
   readonly labels: FunnelVisualizationLabels;
   readonly comparison?: FunnelComparisonState;
+  /** How a change against the comparison reads: of the rate, or in points. */
+  readonly change?: "relative" | "difference";
+  /** Mark each step with its index, for a tooltip layer around the funnel. */
+  readonly tipped?: boolean;
+  /** For a narrow container: a small step number beside the label. */
+  readonly narrow?: boolean;
 }
 
 export type FunnelVisualizationProps =
@@ -90,6 +99,13 @@ function changeRateClass(value: number | null): string {
   return value >= 0 ? "text-metric-positive" : "text-metric-negative";
 }
 
+/** The difference of two rates, in points written as a percentage. */
+function rateDifference(current?: number, comparison?: number) {
+  return current === undefined || comparison === undefined
+    ? null
+    : (current - comparison) * 100;
+}
+
 export function FunnelChangeRateInline({
   value,
   locale = "en-US",
@@ -120,7 +136,9 @@ export function FunnelVisualization(props: FunnelVisualizationProps) {
     comparison?.state === "ready" ? comparison.summary : undefined;
   const comparisonLoading = comparison?.state === "loading";
   const hasComparison = Boolean(comparison);
-  const overallComparisonChange = funnelComparisonChange(
+  const overallComparisonChange = (
+    props.change === "difference" ? rateDifference : funnelComparisonChange
+  )(
     currentSummary?.overallConversionRate,
     comparisonSummary?.overallConversionRate,
   );
@@ -156,7 +174,9 @@ export function FunnelVisualization(props: FunnelVisualizationProps) {
                 <span>{labels.overallConversion}</span>
               </span>
               <span className="inline-flex items-baseline gap-x-2">
-                <span className="font-mono text-lg font-semibold leading-7 text-muted-foreground">
+                <span
+                  className={`font-mono font-semibold leading-7 text-muted-foreground ${props.narrow ? "text-sm" : "text-lg"}`}
+                >
                   {numberFormat(locale, convertedProgressions)}/
                   {numberFormat(locale, totalProgressions)}
                 </span>
@@ -208,14 +228,31 @@ export function FunnelVisualization(props: FunnelVisualizationProps) {
         const comparisonHasStep = Boolean(comparisonMetrics);
 
         return (
-          <div key={step.id} className="min-w-0 space-y-2">
-            <div className="grid min-w-0 grid-cols-[2rem_minmax(0,1fr)] items-start gap-x-2 text-sm">
-              <span className="flex h-full items-center justify-center pt-0.5 font-mono text-2xl font-semibold leading-none tracking-tight text-muted-foreground tabular-nums">
-                {numberFormat(locale, index + 1)}
-              </span>
+          <div
+            key={step.id}
+            data-canvas-tip={props.tipped ? index : undefined}
+            className="min-w-0 space-y-2"
+          >
+            <div
+              className={
+                props.narrow
+                  ? "min-w-0 text-sm"
+                  : "grid min-w-0 grid-cols-[2rem_minmax(0,1fr)] items-start gap-x-2 text-sm"
+              }
+            >
+              {props.narrow ? null : (
+                <span className="flex h-full items-center justify-center pt-0.5 font-mono text-2xl font-semibold leading-none tracking-tight text-muted-foreground tabular-nums">
+                  {numberFormat(locale, index + 1)}
+                </span>
+              )}
               <div className="min-w-0 space-y-2">
                 <div className="flex min-w-0 items-start gap-2">
                   <div className="flex min-w-0 flex-1 items-center gap-2">
+                    {props.narrow ? (
+                      <span className="shrink-0 font-mono text-xs font-semibold text-muted-foreground tabular-nums">
+                        {numberFormat(locale, index + 1)}
+                      </span>
+                    ) : null}
                     <AutoTransition
                       initial={false}
                       transitionKey={loading ? "loading" : step.id}
@@ -234,7 +271,10 @@ export function FunnelVisualization(props: FunnelVisualizationProps) {
                           key="ready"
                           className="block min-w-0 truncate font-medium"
                         >
-                          {step.label}
+                          {(props.narrow &&
+                            (step as FunnelVisualizationReadyStep)
+                              .shortLabel) ||
+                            step.label}
                         </span>
                       )}
                     </AutoTransition>
@@ -340,5 +380,229 @@ export function FunnelVisualization(props: FunnelVisualizationProps) {
         );
       })}
     </div>
+  );
+}
+
+export interface FittedFunnelLabels {
+  readonly conversion: string;
+  readonly dropOff: string;
+  readonly previous: string;
+  readonly change: string;
+  /** A row standing for steps left out, with `{count}`. */
+  readonly hidden: string;
+}
+
+/** Heights in pixels of the full layout's parts, to know whether it fits. */
+const FULL = { header: 28, change: 20, step: 44, comparison: 8, gap: 16 };
+/** A compact row with its gap, and the one-line header above the rows. */
+const ROW = 24;
+const HEADER = 28;
+/** Narrower than this, the full header wraps to a second line. */
+const WRAP_WIDTH = 300;
+
+/**
+ * The steps to list when not all fit: the first, the last and those losing the
+ * most, with each run left out taking a row of its own.
+ */
+export function fittedFunnelSteps(
+  dropOffs: readonly number[],
+  rows: number,
+): (number | { readonly hidden: number })[] {
+  const count = dropOffs.length;
+  if (count <= rows) return dropOffs.map((_, index) => index);
+  const chosen = new Set([0, count - 1]);
+  const list = () => {
+    const out: (number | { hidden: number })[] = [];
+    let last = -1;
+    for (const index of [...chosen].sort((a, b) => a - b)) {
+      if (index > last + 1) out.push({ hidden: index - last - 1 });
+      out.push(index);
+      last = index;
+    }
+    return out;
+  };
+  // Too short even to say what is left out: the two ends alone.
+  if (list().length > rows) return [0, count - 1];
+  const ranked = dropOffs
+    .map((_, index) => index)
+    .sort((a, b) => dropOffs[b]! - dropOffs[a]!);
+  for (const index of ranked) {
+    if (chosen.has(index)) continue;
+    chosen.add(index);
+    if (list().length > rows) chosen.delete(index);
+  }
+  return list();
+}
+
+/**
+ * A funnel that fits its container without scrolling: the full layout when
+ * there is room, otherwise one row per step, folding steps if even those do
+ * not fit. `expanded` always shows the full layout and scrolls.
+ */
+export function FittedFunnelVisualization({
+  expanded,
+  tipLabels,
+  ...props
+}: Extract<FunnelVisualizationProps, { state: "ready" }> & {
+  readonly expanded?: boolean;
+  readonly tipLabels: FittedFunnelLabels;
+}) {
+  const { ref, box } = useSvgBox({ width: 400, height: 2000 });
+  const { steps, summary, locale, labels, comparison } = props;
+  const before = comparison?.state === "ready" ? comparison : undefined;
+  const previous = new Map(
+    before?.steps.map((step) => [step.id, step.metrics]),
+  );
+  const count = steps.length;
+  const fullHeight =
+    FULL.header +
+    (box.width < WRAP_WIDTH ? FULL.header : 0) +
+    (comparison ? FULL.change : 0) +
+    count * (FULL.step + FULL.gap + (comparison ? FULL.comparison : 0));
+  const full = expanded || fullHeight <= box.height;
+  const percent = (value: number) => percentFormat(locale, value);
+  const tips = steps.map((step, index) => {
+    const now = step.metrics;
+    const was = previous.get(step.id);
+    const difference = rateDifference(now?.conversionRate, was?.conversionRate);
+    return {
+      title: `${index + 1}. ${step.label}`,
+      rows: [
+        {
+          label: tipLabels.conversion,
+          value: percent(now?.conversionRate ?? 0),
+          color: "var(--primary)",
+        },
+        ...(comparison
+          ? [
+              {
+                label: tipLabels.previous,
+                value: was ? percent(was.conversionRate) : "—",
+                color: "var(--data-comparison)",
+              },
+              ...(difference === null
+                ? []
+                : [
+                    {
+                      label: tipLabels.change,
+                      value: signedPercentFormat(locale, difference),
+                      tone:
+                        difference >= 0
+                          ? ("positive" as const)
+                          : ("negative" as const),
+                    },
+                  ]),
+            ]
+          : []),
+        ...(index
+          ? [
+              {
+                label: tipLabels.dropOff,
+                value: percent(now?.dropOffRate ?? 0),
+              },
+            ]
+          : []),
+      ],
+    };
+  });
+  // The header takes one row's worth above the steps.
+  const rows = Math.max(2, Math.floor((box.height - HEADER) / ROW));
+  const listed = full
+    ? []
+    : fittedFunnelSteps(
+        steps.map((step, index) =>
+          index ? (step.metrics?.dropOffRate ?? 0) : 0,
+        ),
+        rows,
+      );
+  const overall = before
+    ? rateDifference(
+        summary?.overallConversionRate,
+        before.summary?.overallConversionRate,
+      )
+    : null;
+
+  return (
+    <SvgTooltipLayer tips={tips} className="h-full min-h-0">
+      <div
+        ref={ref}
+        data-funnel-density={full ? "full" : "compact"}
+        className={
+          "absolute inset-0 " + (expanded ? "overflow-auto" : "overflow-hidden")
+        }
+      >
+        {full ? (
+          <FunnelVisualization
+            {...props}
+            change="difference"
+            tipped
+            narrow={box.width < WRAP_WIDTH}
+          />
+        ) : (
+          <div className="min-w-0">
+            {summary ? (
+              <div className="flex h-7 min-w-0 items-baseline gap-2 overflow-hidden whitespace-nowrap text-xs text-muted-foreground">
+                <span className="font-mono text-base font-semibold text-foreground">
+                  {percent(summary.overallConversionRate)}
+                </span>
+                <span className="truncate">{labels.overallConversion}</span>
+                <FunnelChangeRateInline value={overall} locale={locale} />
+              </div>
+            ) : null}
+            <div className="space-y-1">
+              {listed.map((entry) => {
+                if (typeof entry !== "number")
+                  return (
+                    <div
+                      key={`hidden:${entry.hidden}`}
+                      className="h-5 pl-7 text-xs leading-5 text-muted-foreground"
+                    >
+                      {tipLabels.hidden.replace(
+                        "{count}",
+                        String(entry.hidden),
+                      )}
+                    </div>
+                  );
+                const step = steps[entry]!;
+                const rate = step.metrics?.conversionRate ?? 0;
+                const was = previous.get(step.id)?.conversionRate;
+                const width = (value: number) =>
+                  `${Math.max(0, Math.min(1, value)) * 100}%`;
+                return (
+                  <div
+                    key={step.id}
+                    data-canvas-tip={entry}
+                    className="grid h-5 min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_3rem] items-center gap-x-2 text-xs"
+                  >
+                    <span className="text-center font-mono font-semibold text-muted-foreground">
+                      {entry + 1}
+                    </span>
+                    <div className="relative h-5 min-w-0 overflow-hidden bg-muted">
+                      <div
+                        className="absolute inset-y-0 left-0 bg-primary/25"
+                        style={{ width: width(rate) }}
+                      />
+                      {was === undefined ? null : (
+                        <div
+                          data-canvas-reference
+                          className="absolute bottom-0 left-0 h-0.5 bg-data-comparison"
+                          style={{ width: width(was) }}
+                        />
+                      )}
+                      <span className="relative block truncate px-1.5 leading-5">
+                        {step.label}
+                      </span>
+                    </div>
+                    <span className="text-right font-mono tabular-nums">
+                      {percent(rate)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </SvgTooltipLayer>
   );
 }

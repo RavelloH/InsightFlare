@@ -4486,6 +4486,7 @@ customDashboards:
       dailyOnly: "カレンダーには日単位のデータが必要です"
       perArea: "単位面積あたり"
       unmatched: "地図に対応しない項目 {count} 件"
+      hiddenSteps: "ほか {count} ステップ"
       pivotTooLarge: "行と列の組み合わせが 32000 セルを超えています。期間を短くするか分類軸を減らしてください"
       partial: "一部のデータ"
       approximate: "近似値"

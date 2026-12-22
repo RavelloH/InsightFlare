@@ -4473,6 +4473,7 @@ customDashboards:
       dailyOnly: "日曆圖需要按天的資料"
       perArea: "每單位面積"
       unmatched: "{count} 項無法在地圖上對應"
+      hiddenSteps: "另有 {count} 步"
       pivotTooLarge: "列欄組合超過 32000 個儲存格，請縮小時間範圍或減少維度"
       partial: "資料不完整"
       approximate: "近似值"

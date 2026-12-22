@@ -4470,6 +4470,7 @@ customDashboards:
       dailyOnly: "日历图需要按天的数据"
       perArea: "每单位面积"
       unmatched: "{count} 项无法在地图上匹配"
+      hiddenSteps: "另有 {count} 步"
       pivotTooLarge: "行列组合超过 32000 个单元格，请缩小时间范围或减少维度"
       partial: "数据不完整"
       approximate: "近似值"

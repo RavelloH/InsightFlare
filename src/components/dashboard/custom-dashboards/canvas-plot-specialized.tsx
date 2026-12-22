@@ -1,5 +1,5 @@
 import { CanvasGeoChart } from "@insightflare/product-ui/canvas-charts";
-import { FunnelVisualization } from "@insightflare/product-ui/funnel";
+import { FittedFunnelVisualization } from "@insightflare/product-ui/funnel";
 import { RetentionMatrix } from "@insightflare/product-ui/retention";
 
 import {
@@ -63,7 +63,12 @@ function datasetWindow(metadata: DatasetMetadata): TimeWindow | null {
     : null;
 }
 
-function CanvasFunnel({ model, locale, messages }: CanvasSpecializedProps) {
+function CanvasFunnel({
+  model,
+  locale,
+  messages,
+  focus,
+}: CanvasSpecializedProps) {
   const selectedId =
     model.visual.mode === "spec"
       ? model.visual.specialized?.datasetId
@@ -80,8 +85,16 @@ function CanvasFunnel({ model, locale, messages }: CanvasSpecializedProps) {
   const scope =
     data.business.progressionScope === "visitor" ? "visitors" : "sessions";
   return (
-    <div className="h-full min-h-0 overflow-auto px-4 pb-4">
-      <FunnelVisualization
+    <div className="h-full min-h-0 px-4 pb-3">
+      <FittedFunnelVisualization
+        expanded={focus}
+        tipLabels={{
+          conversion: messages.funnels.conversion,
+          dropOff: messages.funnels.dropOff,
+          previous: chartReferenceLabels(messages).previous,
+          change: messages.common.change,
+          hidden: messages.customDashboards.canvas.render.hiddenSteps,
+        }}
         state="ready"
         locale={locale}
         labels={buildFunnelVisualizationLabels(messages.funnels)[scope]}

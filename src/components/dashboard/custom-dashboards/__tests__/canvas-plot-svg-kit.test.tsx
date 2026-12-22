@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { fittedFunnelSteps } from "@insightflare/product-ui/funnel";
 import { describe, expect, it } from "vitest";
 
 import { canvasBarsScene } from "@/components/dashboard/custom-dashboards/canvas-plot-bars";
@@ -294,6 +295,22 @@ describe("SVG scenes in the V1 chart language", () => {
     expect(html).toContain(">a</text>");
     expect(html).not.toContain(">site</text>");
     expect(html).not.toContain(">day</text>");
+  });
+
+  it("folds funnel steps around the ends and the largest losses", () => {
+    const drops = [0, 0.1, 0.6, 0.1, 0.1, 0.4, 0.1, 0.2];
+    expect(fittedFunnelSteps(drops, 8)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    // Both large losses stay; a lone step is listed rather than folded.
+    expect(fittedFunnelSteps(drops, 7)).toEqual([
+      0,
+      1,
+      2,
+      { hidden: 2 },
+      5,
+      6,
+      7,
+    ]);
+    expect(fittedFunnelSteps(drops, 2)).toEqual([0, 7]);
   });
 
   it("lays out a calendar with weekday rows and a ramp legend", () => {
