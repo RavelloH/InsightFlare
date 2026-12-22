@@ -485,6 +485,21 @@ describe("Canvas authored coordinate projection and display invariants", () => {
     });
   });
 
+  it("calls a comparison partial only when the period before is known to be cut", () => {
+    const before = (metadata: Partial<typeof dataset.metadata>) =>
+      buildCanvasViewModel(
+        config,
+        [dataset],
+        [{ ...dataset, metadata: { ...dataset.metadata, ...metadata } }],
+        "cube",
+      ).partial;
+
+    expect(before({ completeness: "unknown" })).toBe(false);
+    expect(before({ completeness: "partial" })).toBe(true);
+    expect(before({ truncated: true })).toBe(true);
+    expect(before({ cursor: "next" })).toBe(true);
+  });
+
   it("reports only the current and reference caveats of fields actually bound to a freeform table", () => {
     const table = spec("table", [], {
       overrides: [

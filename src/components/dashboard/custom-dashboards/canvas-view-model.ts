@@ -703,12 +703,16 @@ export function buildCanvasViewModel(
     datasets,
     reference,
     issues,
-    partial: selected.some(
-      ({ metadata }) =>
-        metadata.truncated ||
-        metadata.completeness !== "complete" ||
-        Boolean(metadata.cursor),
-    ),
+    partial: selected.some((dataset) => {
+      const { truncated, completeness, cursor } = dataset.metadata;
+      return (
+        truncated ||
+        Boolean(cursor) ||
+        completeness === "partial" ||
+        // A period before is never proven complete, only known to be cut.
+        (completeness !== "complete" && !reference.includes(dataset))
+      );
+    }),
     approximate:
       approxGeometry ||
       selected.some(({ metadata }) => metadata.precision === "approximate"),
