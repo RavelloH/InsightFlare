@@ -32,6 +32,7 @@ import {
 import {
   CHART_COMPARISON_DASH,
   CHART_STROKE_WIDTH,
+  ChartLegend,
 } from "../charts/chart-chrome";
 import { DonutChart, type DonutChartDataPoint } from "../charts/donut-chart";
 import { HoverHint } from "../charts/hover-hint";
@@ -998,10 +999,10 @@ export interface CanvasRadarChartProps {
  */
 export function CanvasRadarChart({ rows, lines }: CanvasRadarChartProps) {
   return (
-    <div className="flex min-h-0 w-full flex-1 flex-col">
+    <div className="flex min-h-0 w-full flex-1 flex-col pb-3">
       <ChartContainer
         config={{}}
-        className="aspect-auto min-h-0 w-full flex-1 px-2 pb-3"
+        className="aspect-auto min-h-0 w-full flex-1 px-2"
       >
         <RadarChart data={[...rows]} outerRadius="68%">
           <PolarGrid stroke="var(--color-border)" />
@@ -1039,16 +1040,14 @@ export function CanvasRadarChart({ rows, lines }: CanvasRadarChartProps) {
         </RadarChart>
       </ChartContainer>
       {lines.length > 1 ? (
-        <div className="flex shrink-0 flex-wrap gap-x-3 gap-y-1 px-4 pb-3 text-xs text-muted-foreground">
-          {lines.map(({ key, color, label }) => (
-            <span
-              key={key}
-              className="inline-flex min-w-0 items-center gap-1.5"
-            >
-              <span className="size-2 shrink-0" style={{ background: color }} />
-              <span className="truncate">{label}</span>
-            </span>
-          ))}
+        <div className="px-2">
+          <ChartLegend
+            items={lines.map(({ key, color, label }) => ({
+              key,
+              color,
+              label,
+            }))}
+          />
         </div>
       ) : null}
     </div>

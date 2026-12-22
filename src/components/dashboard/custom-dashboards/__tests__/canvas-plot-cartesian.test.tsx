@@ -1,4 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import {
+  type CanvasLayer,
+  CanvasLayerChart,
+} from "@insightflare/product-ui/canvas-charts";
 import { describe, expect, it } from "vitest";
 
 import { canvasBarsScene } from "@/components/dashboard/custom-dashboards/canvas-plot-bars";
@@ -451,12 +455,10 @@ describe("Canvas plot rendered coordinates", () => {
       time: ["at"],
       value: ["views", "visits"],
     });
-    const legend = line.slice(line.indexOf("<ul"));
-    expect(legend).toContain(
-      "flex shrink-0 flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-2 text-xs text-muted-foreground",
-    );
+    const legend = line.slice(line.indexOf('role="list"'));
+    expect(legend).toContain("px-2 pt-2 text-xs text-muted-foreground");
     expect(legend.match(/<button[^>]*aria-pressed="true"/g)).toHaveLength(2);
-    expect(legend.match(/width:8px;height:8px/g)).toHaveLength(2);
+    expect(legend.match(/size-2/g)).toHaveLength(2);
     // V1 dashes only comparison series, never a second measure.
     expect(legend).not.toContain("dashed");
 
@@ -478,10 +480,90 @@ describe("Canvas plot rendered coordinates", () => {
       value: ["value"],
       series: ["series"],
     });
-    const barLegend = bars.slice(bars.indexOf("<ul"));
+    const barLegend = bars.slice(bars.indexOf('role="list"'));
     expect(barLegend).toContain(">web</span>");
     expect(barLegend).toContain(">mobile</span>");
     // Hover hints use the app tooltip, never the browser's native title.
     expect(barLegend).not.toContain("title=");
+  });
+
+  it("names each comparison but leaves gradient ones to their series", () => {
+    const series = (key: string, color: string): CanvasLayer => ({
+      key,
+      label: key,
+      color,
+      axis: "left",
+      unit: null,
+      mark: "line",
+    });
+    const comparison = (
+      of: string,
+      label: string,
+      color: string,
+      legend?: false,
+    ): CanvasLayer => ({
+      ...series(`ref-${of}`, color),
+      label,
+      overlay: true,
+      comparisonOf: of,
+      dash: "4 4",
+      ...(legend === false ? { legend } : {}),
+    });
+    const chart = (layers: readonly CanvasLayer[]) => (
+      <CanvasLayerChart
+        plane={{
+          layers,
+          rows: [
+            { x: 1, web: 3, app: 2, "ref-web": 1, "ref-app": 1 },
+            { x: 2, web: 4, app: 3, "ref-web": 2, "ref-app": 2 },
+          ],
+          exact: new Map(),
+          temporal: true,
+        }}
+        locale="en"
+        formatX={String}
+        showAxes
+        preset
+        legend
+        tooltip={false}
+        compact={false}
+        focus={false}
+        polarity="neutral"
+        referenceLabels={{
+          previous: "Previous",
+          change: "Change",
+          fresh: "New",
+        }}
+        unsupported="Unsupported"
+        brushColor="gray"
+      />
+    );
+    const items = (html: string) =>
+      html
+        .slice(html.indexOf('role="list"'))
+        .match(/<button[^>]*>[\s\S]*?<\/button>/g)
+        ?.map((button) => button.replace(/<[^>]+>/g, "")) ?? [];
+
+    // One series: its comparison is a grey dashed "· Previous" entry.
+    const lone = renderToStaticMarkup(
+      chart([
+        series("web", "green"),
+        comparison("web", "web · Previous", "grey"),
+      ]),
+    );
+    expect(items(lone)).toEqual(["web", "web · Previous"]);
+    expect(lone).toContain("dashed grey");
+
+    // In a gradient each comparison reads by its series colour and stays out.
+    const several = renderToStaticMarkup(
+      chart([
+        series("web", "green"),
+        series("app", "blue"),
+        comparison("web", "web", "gold", false),
+        comparison("app", "app", "amber", false),
+      ]),
+    );
+    expect(items(several)).toEqual(["web", "app"]);
+    expect(several).not.toContain("dashed gold");
   });
 });

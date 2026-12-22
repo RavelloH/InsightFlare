@@ -3,6 +3,7 @@ import { CanvasLayerChart } from "@insightflare/product-ui/canvas-charts";
 
 import {
   createDatasetKey,
+  type DatasetRow,
   type DatasetValue,
   datasetValue,
 } from "@/lib/analytics/dataset";
@@ -21,6 +22,7 @@ import { canvasMetricPolarity } from "./canvas-metric-presentation";
 import {
   canvasCategoryPalette,
   canvasComparisonColor,
+  canvasComparisonInGradient,
   canvasContinuousColor,
   canvasSeriesComparisonColor,
   canvasSlotColor,
@@ -78,6 +80,8 @@ interface Layer {
   /** A category bar's previous period, read through its own layer's tooltip. */
   readonly referenceOf?: string;
   readonly comparisonOf?: string;
+  readonly legend?: false;
+  readonly tooltip?: false;
   readonly dynamic?: ReadonlyMap<
     Scalar,
     {
@@ -351,10 +355,8 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
   if (model.visual.mode !== "preset") return null;
   const { options } = model.visual;
   const previousLabel = chartReferenceLabels(props.messages).previous;
-  const comparisonLayerLabel = (label: string, includePeriod = true) => {
-    if (!includePeriod) return label;
-    return previousLabel ? `${label} · ${previousLabel}` : `${label} · −`;
-  };
+  const comparisonLayerLabel = (label: string) =>
+    previousLabel ? `${label} · ${previousLabel}` : `${label} · −`;
   const preset = model.presetId;
   const isTime = preset !== "category-bar";
   const x = dataRole(props, isTime ? "time" : "category");
@@ -411,10 +413,8 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
     const name = (field: CanvasBoundField) =>
       canvasFieldOverride(field, props.model.visual)?.label ??
       field.column.label;
-    layers.push({
-      ...band,
-      label: `${name(lower)} – ${name(upper)}`,
-    });
+    const bandLabel = `${name(lower)} – ${name(upper)}`;
+    layers.push({ ...band, label: bandLabel });
     if (center)
       layers.push({
         key: "center",
@@ -452,6 +452,91 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
           ),
         );
       }
+    }
+    // The previous period: its range as two dashed edges, and its centre.
+    const refLower = model.referenceRoles.lower?.[0],
+      refUpper = model.referenceRoles.upper?.[0],
+      refCenter = center ? model.referenceRoles.center?.[0] : undefined;
+    const oldX = refLower ? xFieldFor(x, refLower) : undefined;
+    const prev = refLower?.dataset.metadata.window,
+      current = x.dataset.metadata.window;
+    if (
+      refLower &&
+      refUpper &&
+      oldX &&
+      refUpper.dataset === refLower.dataset &&
+      (!refCenter || refCenter.dataset === refLower.dataset) &&
+      prev &&
+      current &&
+      prev.timeZone === current.timeZone &&
+      prev.toMs - prev.fromMs === current.toMs - current.fromMs
+    ) {
+      const toCurrentBucket = previousBucketAligner(
+        [...allRows.keys()],
+        current.fromMs - prev.fromMs,
+        refLower.dataset.rows.length,
+      );
+      const text = (field: CanvasBoundField, row: DatasetRow) =>
+        formatCanvasFieldCell(
+          canvasFieldValue(field, row),
+          props.locale,
+          field,
+          props.model.visual,
+        );
+      let ranged = false,
+        centred = false;
+      for (const row of refLower.dataset.rows) {
+        const time = canvasFieldValue(oldX, row);
+        const next =
+          time.kind === "value" && typeof time.value === "number"
+            ? toCurrentBucket(time.value)
+            : null;
+        if (next == null || typeof next !== "number" || !allRows.has(next))
+          continue;
+        const lo = plotValue(refLower, row),
+          hi = plotValue(refUpper, row);
+        if (lo != null && hi != null && lo <= hi) {
+          if (!set(next, "ref-upper", hi) || !set(next, "ref-lower", lo))
+            return null;
+          exact.set(
+            JSON.stringify([next, "ref-upper"]),
+            `${text(refLower, row)} – ${text(refUpper, row)}`,
+          );
+          ranged = true;
+        }
+        const mid = refCenter ? plotValue(refCenter, row) : null;
+        if (refCenter && mid != null) {
+          if (!set(next, "ref-center", mid)) return null;
+          exact.set(JSON.stringify([next, "ref-center"]), text(refCenter, row));
+          centred = true;
+        }
+      }
+      const previous = (
+        key: string,
+        label: string,
+        of: string,
+        rest: Partial<Layer> = {},
+      ) =>
+        layers.push({
+          ...band,
+          key,
+          label: comparisonLayerLabel(label),
+          color: COMPARISON,
+          mark: "line",
+          overlay: true,
+          comparisonOf: of,
+          dash: CHART_COMPARISON_DASH,
+          ...rest,
+        });
+      // One legend entry and one tooltip row name the previous range.
+      if (ranged) {
+        previous("ref-upper", bandLabel, band.key);
+        previous("ref-lower", bandLabel, band.key, {
+          legend: false,
+          tooltip: false,
+        });
+      }
+      if (centred && center) previous("ref-center", name(center), "center");
     }
   } else {
     const seed = makeLayers(props, values, mark);
@@ -575,7 +660,11 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
           overlay: true,
           referenceOf: base.key,
           color,
-          label: comparisonLayerLabel(base.label, values.length <= 1),
+          // In a gradient the comparison reads by its colour; up to five each
+          // keeps its own "· previous" entry.
+          ...(canvasComparisonInGradient(values.length)
+            ? { label: base.label, legend: false as const }
+            : { label: comparisonLayerLabel(base.label) }),
         });
       }
       const ref = model.referenceRoles.value?.[idx];
@@ -655,10 +744,13 @@ function presetPlane(props: CanvasPlotProps): Plane | null {
               comparisonOf: layer.key,
               dash: CHART_COMPARISON_DASH,
               color: comparisonColor,
-              label: comparisonLayerLabel(
-                layer.label,
-                currentLayers.length <= 1 && values.length <= 1,
-              ),
+              // In a gradient the comparison reads by its series' colour; up
+              // to five each keeps its own "· previous" entry.
+              ...(canvasComparisonInGradient(
+                series ? currentLayers.length : values.length,
+              )
+                ? { label: layer.label, legend: false as const }
+                : { label: comparisonLayerLabel(layer.label) }),
             });
           }
         }

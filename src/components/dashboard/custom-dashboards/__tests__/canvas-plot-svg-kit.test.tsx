@@ -173,11 +173,14 @@ describe("SVG chart kit", () => {
           { key: "a", label: "Value", color: "red" },
           { key: "b", label: "Previous", color: "blue", dashed: true },
         ]}
+        more={3}
       />,
     );
     expect(html).toContain('data-test-legend="x"');
-    expect(html).toContain("width:8px;height:8px;background:red");
+    expect(html).toContain('role="list"');
+    expect(html).toContain("background:red");
     expect(html).toContain("border-top:2px dashed blue");
+    expect(html).toContain(">+3</div>");
   });
 
   it("shows the hovered mark's tooltip in the V1 box and hides it on leave", async () => {

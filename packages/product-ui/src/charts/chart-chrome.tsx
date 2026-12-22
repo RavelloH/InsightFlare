@@ -1,4 +1,11 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useReducedMotion } from "motion/react";
 
 import {
@@ -301,20 +308,18 @@ export interface ChartLegendItem {
   readonly dashed?: boolean;
   /** A solid line or comparison tick: a short line, not a square. */
   readonly line?: boolean;
+  /** A lighter swatch, as a faded mark draws. */
+  readonly opacity?: number;
   /** With onToggle the item is a toggle button reporting this state. */
   readonly pressed?: boolean;
 }
 
 const CHART_LEGEND_COLUMN_GAP = 16;
-const CHART_LEGEND_ITEM_GAP = 6;
-const CHART_LEGEND_SWATCH_WIDTH = 10;
-const CHART_LEGEND_MAX_LABEL_WIDTH = 192;
+/** The list's own side padding (px-2 on each side). */
+const CHART_LEGEND_INSET = 16;
 
-interface ChartLegendLayout {
-  readonly signature: string;
-  readonly itemWidths: readonly number[];
-  readonly rowSizes: readonly number[];
-}
+const useIsomorphicLayoutEffect =
+  typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /**
  * Pack the measured legend entries with the smallest horizontal gap, then
@@ -389,42 +394,17 @@ function balancedLegendRows(
   return itemWidths.map(() => 1);
 }
 
-function legendEntryWidths(
-  labels: readonly string[],
-  swatchCount: number,
-  list: HTMLElement,
-) {
-  const style = window.getComputedStyle(list);
-  const fontSize = Number.parseFloat(style.fontSize) || 12;
-  const canvas = document.createElement("canvas");
-  const context = canvas.getContext("2d");
-  if (context) {
-    context.font =
-      style.font || `${fontSize}px ${style.fontFamily || "sans-serif"}`;
-  }
-
-  return labels.map((label, index) => {
-    const measuredTextWidth = context
-      ? context.measureText(label).width
-      : label.length * fontSize * 0.6;
-    const textWidth = Math.min(CHART_LEGEND_MAX_LABEL_WIDTH, measuredTextWidth);
-    const swatchWidth =
-      index < swatchCount
-        ? CHART_LEGEND_SWATCH_WIDTH + CHART_LEGEND_ITEM_GAP
-        : 0;
-    return textWidth + swatchWidth;
-  });
-}
-
 /** The legend swatch alone: an 8x8 square or a 10px solid/dashed line. */
 export function ChartLegendSwatch({
   color,
   dashed = false,
   line = false,
+  opacity,
 }: {
   readonly color: string;
   readonly dashed?: boolean;
   readonly line?: boolean;
+  readonly opacity?: number;
 }) {
   return (
     <span
@@ -434,12 +414,15 @@ export function ChartLegendSwatch({
       {dashed || line ? (
         <span
           className="absolute inset-x-0 top-1/2 block -translate-y-1/2"
-          style={{ borderTop: `2px ${dashed ? "dashed" : "solid"} ${color}` }}
+          style={{
+            borderTop: `2px ${dashed ? "dashed" : "solid"} ${color}`,
+            opacity,
+          }}
         />
       ) : (
         <span
           className="absolute left-1/2 top-1/2 size-2 -translate-x-1/2 -translate-y-1/2"
-          style={{ background: color }}
+          style={{ background: color, opacity }}
         />
       )}
     </span>
@@ -454,74 +437,102 @@ export function ChartLegendSwatch({
 export const CHART_LEGEND_CONTENT_CLASS =
   "flex-wrap justify-center gap-x-4 gap-y-1 text-muted-foreground [&>div]:gap-1.5 [&>div]:font-normal [&>div>div]:size-2 [&>div>div]:shrink-0 [&>div>div]:rounded-none";
 
-/** The V1 legend under the chart: centred, muted text-xs. */
+/**
+ * The legend under a chart: centred, muted text-xs. Each entry is measured as
+ * drawn (an icon in its content included), then the entries are packed into
+ * the fewest rows and balanced across them; a resize only re-packs.
+ */
 export function ChartLegend({
   items,
   more = 0,
   onToggle,
+  attributes,
 }: {
   readonly items: readonly ChartLegendItem[];
   /** Count of items left out, shown as "+N". */
   readonly more?: number;
   readonly onToggle?: (key: string) => void;
+  /** Extra attributes on the list, such as a data- hook. */
+  readonly attributes?: Readonly<Record<string, string>>;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   const entryCount = items.length + Number(more > 0);
-  const signature =
-    JSON.stringify([
-      ...items.map((item) => [item.key, item.label]),
-      more > 0 ? `+${more}` : null,
-    ]) ?? "";
-  const [layout, setLayout] = useState<ChartLegendLayout | null>(null);
-  useEffect(() => {
+  const signature = JSON.stringify([
+    ...items.map((item) => [
+      item.key,
+      item.label,
+      Boolean(item.content),
+      Boolean(item.dashed || item.line),
+    ]),
+    more,
+  ]);
+  const [measured, setMeasured] = useState<{
+    readonly signature: string;
+    readonly widths: readonly number[];
+  } | null>(null);
+  const [listWidth, setListWidth] = useState(0);
+  const widths =
+    measured?.signature === signature && measured.widths.length === entryCount
+      ? measured.widths
+      : null;
+  const shown = items.length > 0;
+
+  // Entries are drawn at their natural width until measured.
+  useIsomorphicLayoutEffect(() => {
     const list = listRef.current;
-    if (!list) return;
-    const update = () => {
-      const availableWidth = Math.max(0, list.clientWidth - 16);
-      const labels = [
-        ...items.map((item) => item.label),
-        ...(more > 0 ? [`+${more}`] : []),
-      ];
-      const widths = legendEntryWidths(labels, items.length, list);
-      const next = {
-        signature,
-        itemWidths: widths,
-        rowSizes: balancedLegendRows(widths, availableWidth),
-      };
-      setLayout((current) => {
-        if (
-          current?.signature === next.signature &&
-          current.itemWidths.length === next.itemWidths.length &&
-          current.rowSizes.length === next.rowSizes.length &&
-          current.itemWidths.every(
-            (width, index) => width === next.itemWidths[index],
-          ) &&
-          current.rowSizes.every((size, index) => size === next.rowSizes[index])
-        ) {
-          return current;
-        }
-        return next;
-      });
-    };
+    if (widths || !list) return;
+    setMeasured({
+      signature,
+      widths: Array.from(
+        list.querySelectorAll<HTMLElement>("[data-chart-legend-entry]"),
+        (entry) => Math.ceil(entry.getBoundingClientRect().width),
+      ),
+    });
+  }, [widths, signature]);
+
+  useIsomorphicLayoutEffect(() => {
+    const list = listRef.current;
+    if (!shown || !list) return;
+    const update = () => setListWidth(list.clientWidth);
     update();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(update);
     observer.observe(list);
     return () => observer.disconnect();
-  }, [items, more, signature]);
-  if (!items.length) return null;
-  const layoutIsCurrent =
-    layout?.signature === signature &&
-    layout.itemWidths.length === entryCount &&
-    layout.rowSizes.reduce((sum, size) => sum + size, 0) === entryCount;
-  const rowSizes = layoutIsCurrent ? layout.rowSizes : [entryCount];
-  const itemWidths = layoutIsCurrent ? layout.itemWidths : null;
+  }, [shown]);
+
+  // A web font arriving after the first measure changes every width.
+  useEffect(() => {
+    const fonts = typeof document === "undefined" ? undefined : document.fonts;
+    if (!fonts || fonts.status === "loaded") return;
+    let live = true;
+    void fonts.ready.then(() => {
+      if (live) setMeasured(null);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const rowSizes = useMemo(
+    () =>
+      widths && listWidth > 0
+        ? balancedLegendRows(
+            widths,
+            Math.max(0, listWidth - CHART_LEGEND_INSET),
+          )
+        : null,
+    [widths, listWidth],
+  );
+  if (!shown) return null;
+
+  const measuring = widths === null;
   const entries = [
     ...items.map((item) => ({ type: "item" as const, item })),
     ...(more > 0 ? [{ type: "more" as const, count: more }] : []),
   ];
   let rowStart = 0;
-  const rows = rowSizes.map((size) => {
+  const rows = (rowSizes ?? [entryCount]).map((size) => {
     const row = {
       start: rowStart,
       entries: entries.slice(rowStart, rowStart + size),
@@ -529,45 +540,45 @@ export function ChartLegend({
     rowStart += size;
     return row;
   });
+  const inner = `inline-flex min-w-0 items-center justify-center gap-1.5${
+    measuring ? "" : " max-w-full"
+  }`;
+
   return (
     <div
       ref={listRef}
       role="list"
       className="flex w-full shrink-0 flex-col gap-y-1 px-2 pt-2 text-xs text-muted-foreground"
+      {...attributes}
     >
       {rows.map((row, rowIndex) => (
         <div
           key={rowIndex}
           role="presentation"
           className={
-            layoutIsCurrent
+            rowSizes
               ? "flex w-full gap-x-4"
               : "flex w-full flex-wrap justify-center gap-x-4 gap-y-1"
           }
         >
           {row.entries.map((entry, indexInRow) => {
-            const index = row.start + indexInRow;
-            const measuredWidth = itemWidths?.[index];
-            const itemStyle =
-              measuredWidth === undefined
-                ? undefined
-                : {
-                    flexBasis: `${measuredWidth}px`,
-                    flexGrow: 1,
-                    flexShrink: 1,
-                  };
-            if (entry.type === "more") {
+            const width = rowSizes
+              ? widths?.[row.start + indexInRow]
+              : undefined;
+            // Laid out, each entry grows from its own width to share the row.
+            const cell = {
+              role: "listitem",
+              "data-chart-legend-entry": "",
+              className: `flex justify-center ${measuring ? "flex-none" : "min-w-0"}`,
+              style:
+                width === undefined ? undefined : { flex: `1 1 ${width}px` },
+            } as const;
+            if (entry.type === "more")
               return (
-                <div
-                  key="more"
-                  role="listitem"
-                  className="flex min-w-0 justify-center"
-                  style={itemStyle}
-                >
+                <div key="more" {...cell}>
                   +{entry.count}
                 </div>
               );
-            }
 
             const { item } = entry;
             const content = (
@@ -576,6 +587,7 @@ export function ChartLegend({
                   color={item.color}
                   dashed={item.dashed}
                   line={item.line}
+                  opacity={item.opacity}
                 />
                 {item.content ? (
                   <span className="max-w-48 min-w-0">{item.content}</span>
@@ -589,17 +601,12 @@ export function ChartLegend({
               </>
             );
             return (
-              <div
-                key={item.key}
-                role="listitem"
-                className="flex min-w-0 justify-center"
-                style={itemStyle}
-              >
+              <div key={item.key} {...cell}>
                 {onToggle ? (
                   <button
                     type="button"
                     className={
-                      "inline-flex w-full max-w-full min-w-0 items-center justify-center gap-1.5" +
+                      `${inner} w-full` +
                       (item.pressed === false ? " opacity-50" : "")
                     }
                     aria-pressed={item.pressed ?? true}
@@ -608,9 +615,7 @@ export function ChartLegend({
                     {content}
                   </button>
                 ) : (
-                  <span className="inline-flex max-w-full min-w-0 items-center justify-center gap-1.5">
-                    {content}
-                  </span>
+                  <span className={inner}>{content}</span>
                 )}
               </div>
             );

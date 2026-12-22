@@ -83,6 +83,9 @@ export type CanvasLayerScale =
   | "quantize"
   | "quantile";
 
+/** A band's edges are context; its centre line carries it. */
+const BAND_EDGE_OPACITY = 0.4;
+
 export interface CanvasLayer {
   readonly key: string;
   readonly label: string;
@@ -101,6 +104,13 @@ export interface CanvasLayer {
   readonly referenceOf?: string;
   /** A previous-period time series paired with its current series in legends. */
   readonly comparisonOf?: string;
+  /**
+   * False keeps a comparison out of the legend: each series' comparison in
+   * its own colour reads as that series, which the legend already names.
+   */
+  readonly legend?: false;
+  /** False leaves the layer out of the tooltip, as a range's second edge. */
+  readonly tooltip?: false;
   readonly dynamic?: ReadonlyMap<
     CanvasLayerScalar,
     {
@@ -391,6 +401,15 @@ export function CanvasLayerChart({
   };
 
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  // A hidden series hides its comparison too.
+  const hiddenKeys = new Set(
+    plane.layers.flatMap((layer) =>
+      hidden.has(layer.key) ||
+      hidden.has(layer.comparisonOf ?? layer.referenceOf ?? "")
+        ? [layer.key]
+        : [],
+    ),
+  );
   const [pendingBrush, setBrush] = useState<{
     readonly data: readonly CanvasLayerRow[];
     readonly indices: readonly [number, number];
@@ -411,10 +430,12 @@ export function CanvasLayerChart({
   );
   const visible = plane.stack
     ? plane.layers
-    : plane.layers.filter(({ key }) => !hidden.has(key));
+    : plane.layers.filter(({ key }) => !hiddenKeys.has(key));
   // A category bar's gold twin speaks through its own bar's tooltip rows.
   const referenceLayers = new Set(
-    plane.layers.flatMap((l) => (l.referenceOf ? [l.key] : [])),
+    plane.layers.flatMap((l) =>
+      l.referenceOf || l.tooltip === false ? [l.key] : [],
+    ),
   );
   const left =
     visible.some(({ axis }) => axis === "left") ||
@@ -569,19 +590,22 @@ export function CanvasLayerChart({
   const hasComparisonLegend = Boolean(
     comparisonMark && !plane.layers.some(({ referenceOf }) => referenceOf),
   );
-  const legendShown =
-    shouldLegend && (plane.layers.length > 1 || hasComparisonLegend);
+  // A series' first comparison speaks for all of them (a range's two edges).
   const comparisonLayers = new Map<string, CanvasLayer>();
   for (const layer of plane.layers) {
     const currentKey = layer.comparisonOf ?? layer.referenceOf;
-    if (currentKey) comparisonLayers.set(currentKey, layer);
+    if (currentKey && !comparisonLayers.has(currentKey))
+      comparisonLayers.set(currentKey, layer);
   }
-  const comparisonLayerKeys = new Set(comparisonLayers.values());
+  const comparisonLayerKeys = new Set(
+    plane.layers.filter((layer) => layer.comparisonOf ?? layer.referenceOf),
+  );
   const legendLayers = plane.layers
     .filter((layer) => !comparisonLayerKeys.has(layer))
     .flatMap((layer) => {
       const comparison = comparisonLayers.get(layer.key);
-      if (!comparison) return [{ layer, dashed: Boolean(layer.dash) }];
+      if (!comparison || comparison.legend === false)
+        return [{ layer, dashed: Boolean(layer.dash) }];
       return [
         { layer, dashed: Boolean(layer.dash) },
         {
@@ -592,6 +616,17 @@ export function CanvasLayerChart({
     });
   const colorOf = new Map(
     plane.layers.map((layer) => [layer.key, layer.color]),
+  );
+  // A band's previous edges read as faintly as its own.
+  const bandEdges = new Set(
+    plane.layers.flatMap((layer) =>
+      layer.comparisonOf &&
+      plane.layers.some(
+        ({ key, mark }) => key === layer.comparisonOf && mark === "band",
+      )
+        ? [layer.key]
+        : [],
+    ),
   );
   const gradientScope = chartGradientId(id, "fill");
   const filled = visible.filter((l) => {
@@ -620,6 +655,8 @@ export function CanvasLayerChart({
     ],
     compact && !focus,
   );
+  const legendShown =
+    shouldLegend && legend.legend.length + Number(legend.more > 0) > 1;
   if (invalid)
     return (
       <p role="status" className="px-4 text-xs text-muted-foreground">
@@ -731,7 +768,7 @@ export function CanvasLayerChart({
                       const key = String(item.dataKey);
                       if (
                         item.value == null ||
-                        hidden.has(key) ||
+                        hiddenKeys.has(key) ||
                         referenceLayers.has(key)
                       )
                         return [];
@@ -793,7 +830,7 @@ export function CanvasLayerChart({
             />
           ) : null}
           {visible.map((l) => {
-            const alpha = hidden.has(l.key) ? 0 : 1;
+            const alpha = hiddenKeys.has(l.key) ? 0 : 1;
             const key = l.key,
               graphicId = `${id}-${key}`;
             const stack =
@@ -842,8 +879,9 @@ export function CanvasLayerChart({
                   dataKey={key}
                   stroke={l.color}
                   strokeWidth={CHART_STROKE_WIDTH}
-                  // A band's edges are context; its centre line carries it.
-                  strokeOpacity={l.mark === "band" ? 0.4 : undefined}
+                  strokeOpacity={
+                    l.mark === "band" ? BAND_EDGE_OPACITY : undefined
+                  }
                   fill={`url(#${chartGradientId(gradientScope, key)})`}
                   opacity={alpha}
                   stackId={stack}
@@ -1009,10 +1047,15 @@ export function CanvasLayerChart({
                 yAxisId={l.axis}
                 dataKey={key}
                 stroke={l.color}
+                strokeOpacity={
+                  bandEdges.has(l.key) ? BAND_EDGE_OPACITY : undefined
+                }
                 strokeDasharray={l.dash}
                 type={curve(l)}
                 dot={false}
-                activeDot={chartActiveDot(l.color)}
+                activeDot={
+                  bandEdges.has(l.key) ? false : chartActiveDot(l.color)
+                }
                 strokeWidth={CHART_STROKE_WIDTH}
                 connectNulls={false}
                 {...animation}

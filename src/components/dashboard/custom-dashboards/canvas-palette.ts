@@ -151,13 +151,21 @@ export function canvasComparisonColor(index: number, count: number): string {
     : comparisonColorAt(index, count);
 }
 
+/**
+ * Past the chart-1..5 palette the series take a gradient, and each comparison
+ * is read by its series' colour rather than named on its own.
+ */
+export function canvasComparisonInGradient(count: number): boolean {
+  return count > FEW_CATEGORY_LIMIT;
+}
+
 /** Larger gradients reuse each series colour for its comparison line. */
 export function canvasSeriesComparisonColor(
   index: number,
   count: number,
   seriesColor: string,
 ): string {
-  return count > FEW_CATEGORY_LIMIT
+  return canvasComparisonInGradient(count)
     ? seriesColor
     : canvasComparisonColor(index, count);
 }

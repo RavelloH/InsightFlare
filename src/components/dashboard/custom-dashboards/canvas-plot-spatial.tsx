@@ -893,6 +893,7 @@ function wafflePlot(
         label: row.label,
         color: layerColor(row.keyParts),
       })),
+      more: Math.max(0, rows.length - (focus ? 20 : 6)),
     },
   };
 }
@@ -1176,6 +1177,7 @@ function hierarchyPlot(
       ? {
           kind: "items",
           items: legendItems,
+          more: Math.max(0, tree.children.size - legendItems.length),
           attributes: { "data-canvas-hierarchy-legend": kind },
         }
       : undefined,

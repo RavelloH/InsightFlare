@@ -134,6 +134,8 @@ export type CanvasSpatialLegend =
   | {
       readonly kind: "items";
       readonly items: readonly SvgLegendItem[];
+      /** Items left out, shown as "+N". */
+      readonly more?: number;
       readonly attributes?: Readonly<Record<string, string>>;
     };
 
@@ -253,7 +255,13 @@ function Ramp({ min, max }: { readonly min: string; readonly max: string }) {
 
 function SpatialLegend({ legend }: { readonly legend: CanvasSpatialLegend }) {
   if (legend.kind === "items")
-    return <SvgLegend items={legend.items} attributes={legend.attributes} />;
+    return (
+      <SvgLegend
+        items={legend.items}
+        more={legend.more}
+        attributes={legend.attributes}
+      />
+    );
   return (
     <div
       data-canvas-spatial-legend={legend.scope}
