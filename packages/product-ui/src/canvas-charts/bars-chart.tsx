@@ -92,8 +92,8 @@ export interface CanvasBarsColumn {
   readonly color: string;
   /** Pareto's cumulative share, 0-1. */
   readonly share?: number;
-  /** Pareto's previous-period value, drawn as a thin gold bar beside it. */
-  readonly reference?: number;
+  /** The previous period's [from, to], a thin gold bar beside it. */
+  readonly reference?: readonly [number, number];
   readonly tip: CanvasChartTip;
   readonly select?: unknown;
 }
@@ -468,15 +468,25 @@ interface ColumnShapeProps {
 /**
  * A floating bar per column. On a waterfall each bar also draws the dashed
  * step from the previous bar's end, read from the bar drawn just before it.
- * On a Pareto chart under comparison, a thin gold bar beside each column
- * shows its previous period.
+ * Under comparison, a thin gold bar left of each column shows its previous
+ * period, with its own steps so its direction reads without up/down colours.
  */
 function columnShape(
   connect: boolean,
   domain: readonly [number, number],
   comparison: string,
 ) {
-  const ends = new Map<number, { right: number; y: number }>();
+  const drawn = new Map<
+    number,
+    {
+      readonly left: number;
+      readonly right: number;
+      readonly top: number;
+      readonly bottom: number;
+      readonly end: number;
+      readonly goldRight?: number;
+    }
+  >();
   return function ColumnMark(raw: unknown) {
     const {
       x = 0,
@@ -491,41 +501,72 @@ function columnShape(
       bottom = Math.max(y, y + height);
     const level = (value: number) =>
       value === payload.range[1] ? top : bottom;
-    const prior = ends.get(index - 1);
-    ends.set(index, { right: x + width, y: level(payload.to) });
     const bg = (raw as ColumnShapeProps).background;
-    const reference =
-      payload.reference !== undefined &&
-      bg?.y !== undefined &&
-      bg.height !== undefined
+    const axis =
+      payload.reference && bg?.y !== undefined && bg.height !== undefined
         ? axisPixel(domain, bg.y + bg.height, -bg.height)
         : null;
-    // The current column keeps two thirds of its slot; the gold one sits beside.
+    // [from, to] of the previous period, in pixels.
+    const reference =
+      axis && payload.reference
+        ? ([axis(payload.reference[0]), axis(payload.reference[1])] as const)
+        : null;
+    // The current column keeps two thirds of its slot; the gold one sits left.
     const current = reference ? Math.max(2, Math.round(width * 0.64)) : width;
+    const gold = Math.max(2, width - current - 1);
+    const left = reference ? x + width - current : x;
+    const prior = drawn.get(index - 1);
+    drawn.set(index, {
+      left,
+      right: left + current,
+      top,
+      bottom,
+      end: level(payload.to),
+      goldRight: reference ? x + gold : undefined,
+    });
+    const step = {
+      strokeWidth: 1,
+      strokeDasharray: CHART_GRID.strokeDasharray,
+    };
     return (
       <g>
-        {reference && payload.reference !== undefined ? (
-          <rect
-            x={x + current + 1}
-            y={Math.min(reference(0), reference(payload.reference))}
-            width={Math.max(2, width - current - 1)}
-            height={Math.abs(reference(payload.reference) - reference(0))}
-            fill={comparison}
-          />
-        ) : null}
         {connect && prior ? (
           <line
             x1={prior.right}
-            x2={x}
-            y1={prior.y}
+            x2={left}
+            y1={prior.end}
             y2={level(payload.from)}
             stroke={CHART_TICK.fill}
-            strokeWidth={1}
-            strokeDasharray={CHART_GRID.strokeDasharray}
+            {...step}
+          />
+        ) : null}
+        {connect && reference && prior?.goldRight !== undefined ? (
+          <line
+            // It passes behind the current column between the two gold bars.
+            x1={
+              reference[0] > prior.top && reference[0] < prior.bottom
+                ? prior.right
+                : prior.goldRight
+            }
+            x2={x}
+            y1={reference[0]}
+            y2={reference[0]}
+            stroke={comparison}
+            {...step}
+          />
+        ) : null}
+        {reference ? (
+          <rect
+            data-canvas-reference
+            x={x}
+            y={Math.min(...reference)}
+            width={gold}
+            height={Math.max(1, Math.abs(reference[1] - reference[0]))}
+            fill={comparison}
           />
         ) : null}
         <rect
-          x={x}
+          x={left}
           y={top}
           width={current}
           height={Math.max(1, bottom - top)}
@@ -558,7 +599,7 @@ function ColumnsChart({
       low,
       ...scene.columns.flatMap((column) => [
         ...column.range,
-        column.reference ?? low,
+        ...(column.reference ?? []),
       ]),
     );
     return [low, chartFlushBarTop(low, tallest)];
@@ -567,7 +608,7 @@ function ColumnsChart({
     () => columnShape(scene.mode === "waterfall", domain, scene.comparison),
     [scene.mode, domain, scene.comparison],
   );
-  const share = scene.legend.length > 0;
+  const share = scene.columns.some((column) => column.share !== undefined);
   const shareWidth = canvasAxisWidth(SHARE_TICKS.map(scene.shareFormat));
   // Value axes and grid only on big cards; column names always show.
   return (

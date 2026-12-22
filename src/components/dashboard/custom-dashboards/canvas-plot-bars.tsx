@@ -678,16 +678,39 @@ function columns(props: CanvasPlotProps): CanvasBarsScene | null {
   });
   if (bounded.some(({ from, to }) => !Number.isFinite(from + to))) return null;
   const shown = cappedRows(cat, bounded, dataCap(props, 18));
+  // The previous period's columns: a waterfall steps through its own running
+  // total, over every row so a capped view starts where it left off.
+  const referenced = new Map<DatasetRow, readonly [number, number]>();
+  const bases = referenceByRow(props, role(props, "base")),
+    totals = referenceByRow(props, role(props, "total"));
+  let previousRunning = 0;
+  for (const { row } of bounded) {
+    const cell = previousOf(row);
+    if (!cell) continue;
+    const key = createDatasetKey(row.key);
+    const from =
+      mode === "waterfall" ? (bases?.get(key)?.value ?? previousRunning) : 0;
+    const to =
+      mode === "waterfall"
+        ? (totals?.get(key)?.value ?? from + cell.value)
+        : cell.value;
+    previousRunning = to;
+    if (Number.isFinite(from + to)) referenced.set(row, [from, to]);
+  }
+  const valueName =
+    canvasFieldOverride(value, props.model.visual)?.label ?? value.column.label;
+  const previousName = chartReferenceLabels(props.messages).previous;
   // The axis fits the columns drawn.
   return {
     kind: "columns",
     mode,
     axis: plotValueAxis(
       range(
-        shown.flatMap(({ row, from, to }) => {
-          const cell = mode === "pareto" ? previousOf(row) : undefined;
-          return cell ? [from, to, cell.value] : [from, to];
-        }),
+        shown.flatMap(({ row, from, to }) => [
+          from,
+          to,
+          ...(referenced.get(row) ?? []),
+        ]),
         true,
       ),
       5,
@@ -700,19 +723,27 @@ function columns(props: CanvasPlotProps): CanvasBarsScene | null {
     primary: PRIMARY,
     shareColor: SHARE,
     comparison: COMPARISON,
-    legend: share
-      ? [
-          {
-            key: "value",
+    legend:
+      share || referenced.size
+        ? [
             // A name the user gave the field in the editor wins.
-            label:
-              canvasFieldOverride(value, props.model.visual)?.label ??
-              value.column.label,
-            color: PRIMARY,
-          },
-          { key: "share", label: "Σ %", color: SHARE },
-        ]
-      : [],
+            {
+              key: "value",
+              label: valueName,
+              color: mode === "waterfall" ? POSITIVE : PRIMARY,
+            },
+            ...(referenced.size
+              ? [
+                  {
+                    key: "previous",
+                    label: previousName ?? valueName,
+                    color: COMPARISON,
+                  },
+                ]
+              : []),
+            ...(share ? [{ key: "share", label: "Σ %", color: SHARE }] : []),
+          ]
+        : [],
     shown: [shown.length, rows.length],
     columns: shown.map(({ row, count, from, to, cumulative: sum }) => {
       const color =
@@ -725,7 +756,7 @@ function columns(props: CanvasPlotProps): CanvasBarsScene | null {
         range: from <= to ? [from, to] : [to, from],
         color,
         share: share ? sum / total : undefined,
-        reference: mode === "pareto" ? previousOf(row)?.value : undefined,
+        reference: referenced.get(row),
         tip: tipOf(props, label(props, cat, row), row, value, color, [
           ...(previous
             ? referenceTipRows(
