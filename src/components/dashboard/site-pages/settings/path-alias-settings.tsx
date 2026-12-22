@@ -2,13 +2,6 @@ import { useId, useMemo, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@insightflare/ui/card";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import { RiLinksLine } from "@remixicon/react";
@@ -25,6 +18,7 @@ import {
 } from "@/lib/ingest-path-rules";
 
 import { AnimatedMessage } from "./animated-message";
+import { RuleDisclosure } from "./rule-disclosure";
 import { SaveButtonLabel } from "./save-button-label";
 import { SettingsTextarea } from "./settings-textarea";
 
@@ -65,6 +59,8 @@ function parseAliases(text: string) {
 
 export function PathAliasSettings({
   copy,
+  advancedCopy,
+  locked = false,
   value,
   saved,
   policy,
@@ -74,6 +70,8 @@ export function PathAliasSettings({
   onSave,
 }: {
   copy: AppMessages["siteSettings"]["pathAliases"];
+  advancedCopy: AppMessages["siteSettings"]["advanced"];
+  locked?: boolean;
   value: string;
   saved: string;
   policy: unknown;
@@ -106,15 +104,21 @@ export function PathAliasSettings({
     draft && JSON.stringify(draft.config) !== JSON.stringify(baseline?.config);
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="inline-flex items-center gap-2">
-          <RiLinksLine className="size-4" /> {copy.title}
-        </CardTitle>
-        <CardDescription>{copy.description}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="grid gap-2">
+    <RuleDisclosure
+      icon={<RiLinksLine className="size-4" />}
+      title={copy.title}
+      description={copy.description}
+      copy={advancedCopy}
+      count={
+        (baseline?.config.pathAliases.length ?? 0) +
+        (baseline?.config.numericPathRules?.length ?? 0)
+      }
+      valid={Boolean(draft)}
+      changed={Boolean(changed)}
+      locked={locked}
+    >
+      <div className="grid gap-x-6 gap-y-4 lg:grid-cols-2">
+        <div className="grid content-start gap-2">
           <Label htmlFor={id + "-lines"}>{copy.rules}</Label>
           <SettingsTextarea
             id={id + "-lines"}
@@ -139,7 +143,7 @@ export function PathAliasSettings({
             </AnimatedMessage>
           </div>
         </div>
-        <div className="grid gap-2">
+        <div className="grid content-start gap-2">
           <Label htmlFor={id + "-sample"}>{copy.sample}</Label>
           <Input
             id={id + "-sample"}
@@ -167,20 +171,20 @@ export function PathAliasSettings({
           </div>
           <p className="text-xs text-muted-foreground">{copy.previewHint}</p>
         </div>
-        <Button
-          type="button"
-          disabled={disabled || saving || !draft || !changed}
-          onClick={() => {
-            if (draft) onSave(draft.config);
-          }}
-        >
-          <SaveButtonLabel
-            saving={saving}
-            save={copy.save}
-            savingLabel={copy.saving}
-          />
-        </Button>
-      </CardContent>
-    </Card>
+      </div>
+      <Button
+        type="button"
+        disabled={disabled || saving || !draft || !changed}
+        onClick={() => {
+          if (draft) onSave(draft.config);
+        }}
+      >
+        <SaveButtonLabel
+          saving={saving}
+          save={copy.save}
+          savingLabel={copy.saving}
+        />
+      </Button>
+    </RuleDisclosure>
   );
 }

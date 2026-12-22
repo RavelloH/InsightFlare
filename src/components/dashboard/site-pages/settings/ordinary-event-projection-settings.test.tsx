@@ -50,6 +50,7 @@ describe("Tracking Settings ordinary event mapping", () => {
       return (
         <OrdinaryEventProjectionSettings
           copy={copy}
+          advancedCopy={getMessages("en").siteSettings.advanced}
           value={value}
           saved={saved}
           features={features}
@@ -65,12 +66,15 @@ describe("Tracking Settings ordinary event mapping", () => {
     const root = createRoot(container);
     try {
       await act(async () => root.render(<TestEditor />));
+      await act(async () => container.querySelector("button")!.click());
       const [editor, sample] = Array.from(
         container.querySelectorAll("textarea"),
       );
       const name = container.querySelector("input")!;
       const output = container.querySelector("output")!;
-      const save = container.querySelector("button")!;
+      const save = container.querySelector<HTMLButtonElement>(
+        "[data-slot=disclosure-content] button",
+      )!;
       const type = async (field: HTMLElement, text: string) =>
         act(async () => {
           Object.getOwnPropertyDescriptor(

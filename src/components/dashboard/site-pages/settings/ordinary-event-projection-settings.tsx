@@ -2,13 +2,6 @@ import { useId, useMemo, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@insightflare/ui/card";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import { RiFilter3Line } from "@remixicon/react";
@@ -25,6 +18,7 @@ import {
 import type { TrackerFeatureSettings } from "@/lib/tracker-settings";
 
 import { AnimatedMessage } from "./animated-message";
+import { RuleDisclosure } from "./rule-disclosure";
 import { SaveButtonLabel } from "./save-button-label";
 import { SettingsTextarea } from "./settings-textarea";
 
@@ -98,6 +92,8 @@ function parseRules(input: string, features: TrackerFeatureSettings) {
 
 export function OrdinaryEventProjectionSettings({
   copy,
+  advancedCopy,
+  locked = false,
   value,
   saved,
   features,
@@ -107,6 +103,8 @@ export function OrdinaryEventProjectionSettings({
   onSave,
 }: {
   copy: AppMessages["siteSettings"]["ordinaryEvents"];
+  advancedCopy: AppMessages["siteSettings"]["advanced"];
+  locked?: boolean;
   value: string;
   saved: string;
   features: TrackerFeatureSettings;
@@ -148,19 +146,22 @@ export function OrdinaryEventProjectionSettings({
     }
   }, [copy, draft, sampleName, sampleProps]);
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="inline-flex items-center gap-2">
-          <RiFilter3Line className="size-4" /> {copy.title}
-        </CardTitle>
-        <CardDescription>{copy.description}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="space-y-2 text-xs text-muted-foreground">
-          <p>{copy.scope}</p>
-          <p>{copy.destination}</p>
-        </div>
-        <div className="grid gap-2">
+    <RuleDisclosure
+      icon={<RiFilter3Line className="size-4" />}
+      title={copy.title}
+      description={copy.description}
+      copy={advancedCopy}
+      count={baseline?.config.rules.length ?? 0}
+      valid={Boolean(draft)}
+      changed={Boolean(changed)}
+      locked={locked}
+    >
+      <div className="space-y-2 text-xs text-muted-foreground">
+        <p>{copy.scope}</p>
+        <p>{copy.destination}</p>
+      </div>
+      <div className="grid gap-x-6 gap-y-4 lg:grid-cols-2">
+        <div className="grid content-start gap-2">
           <Label htmlFor={id + "-rules"}>{copy.rules}</Label>
           <SettingsTextarea
             id={id + "-rules"}
@@ -185,7 +186,7 @@ export function OrdinaryEventProjectionSettings({
             </AnimatedMessage>
           </div>
         </div>
-        <div className="grid gap-2">
+        <div className="grid content-start gap-2">
           <Label htmlFor={id + "-sample-name"}>{copy.sampleName}</Label>
           <Input
             id={id + "-sample-name"}
@@ -232,20 +233,20 @@ export function OrdinaryEventProjectionSettings({
           </div>
           <p className="text-xs text-muted-foreground">{copy.previewHint}</p>
         </div>
-        <Button
-          type="button"
-          disabled={disabled || saving || !draft || !changed}
-          onClick={() => {
-            if (draft && changed && !disabled && !saving) onSave(draft.config);
-          }}
-        >
-          <SaveButtonLabel
-            saving={saving}
-            save={copy.save}
-            savingLabel={copy.saving}
-          />
-        </Button>
-      </CardContent>
-    </Card>
+      </div>
+      <Button
+        type="button"
+        disabled={disabled || saving || !draft || !changed}
+        onClick={() => {
+          if (draft && changed && !disabled && !saving) onSave(draft.config);
+        }}
+      >
+        <SaveButtonLabel
+          saving={saving}
+          save={copy.save}
+          savingLabel={copy.saving}
+        />
+      </Button>
+    </RuleDisclosure>
   );
 }

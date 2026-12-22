@@ -1852,6 +1852,12 @@ performance:
   statusColumn: 状態
 share: {}
 siteSettings:
+  advanced:
+    title: "詳細設定"
+    description: "ほとんどのサイトでは設定不要です。レポートのページパスやイベント名を整理したいときに使います。"
+    ruleCount: "ルール {count} 件"
+    modified: "未保存の変更があります"
+    invalid: "設定の確認が必要"
   pathAliases:
     title: "パスの統合"
     description: "複数のパスを 1 つのページとして集計し、レポートを見やすくします。ルールは新しい訪問から適用されます。"
@@ -1885,19 +1891,19 @@ siteSettings:
     saving: "保存中…"
   plugins:
     outboundUrlHook:
-      label: "URL フックで書き換えるリンク（任意）"
-      hint: "https://docs.example.com/guide のように、クエリとハッシュを除いた URL を 1 行に 1 件入力します。"
-      blocked: "外部リンクの計測は一時停止中です。ページ URL フックを有効にし、ブロックルールで実行が許可されているか確認してください。"
+      label: "コードで書き換える外部リンク（任意）"
+      hint: "transformUrl 関数で外部リンクを書き換える場合に入力します。書き換え前と書き換え後の URL を、クエリとハッシュを除いて 1 行に 1 件ずつ入力してください（例：https://docs.example.com/guide）。入力すると、ここにあるリンクだけを計測します。"
+      blocked: "外部リンクの計測は一時停止中です。「コードでページ URL を書き換える」を有効にし、ブロックルールで実行が許可されているか確認してください。"
     linkFields:
       paths: "ページのパス（1 行に 1 件）"
-      hosts: "自社のほかのドメイン（任意）"
-      keys: "レポート用の名前（任意）"
+      hosts: "自社のほかのドメイン（1 行に 1 件、任意）"
+      keys: "リンクの名前（1 行に 1 件、任意）"
       channels: "チャネル（1 行に 1 件）"
     downloadFields:
-      extensions: "ファイル拡張子"
-      allowedPaths: "計測するファイルのパス（任意）"
-      excludedPaths: "除外するファイルのパス（任意）"
-      fileKeys: "レポート用のファイル名（任意）"
+      extensions: "ファイル拡張子（1 行に 1 件）"
+      allowedPaths: "計測するファイルのパス（1 行に 1 件、任意）"
+      excludedPaths: "除外するファイルのパス（1 行に 1 件、任意）"
+      fileKeys: "ファイルの名前（1 行に 1 件、任意）"
     htmlMediaFields:
       mediaKeys: "メディア名"
       hint: "intro_video のように 1 行に 1 件、最大 32 件まで入力できます。この名前がレポートに表示されます。"
@@ -2108,7 +2114,7 @@ siteSettings:
       shareTracking:
         behavior: "共有ボタンのクリックを記録します。共有の完了、キャンセル、失敗をコードから送信することもできます。"
         impact: "クリックは「共有しようとした」操作として数えます。完了した共有を数えるには、コードから結果を送信してください。"
-        usage: "共有ボタンに、チャネル名を値にした data-insightflare-share を追加します。結果を送信するには、共有の開始時に beginShare(channel) を呼び出し、返された関数に completed、cancelled、failed のいずれかを渡します。"
+        usage: "共有ボタンに data-insightflare-share を追加し、値にチャネル名を指定します。結果をコードから送信する場合は、そのボタンにはこの属性を付けず、共有の開始時に beginShare(channel) を呼び出し、返された関数を completed、cancelled、failed のいずれかで呼び出します。"
       fileSelection:
         behavior: "選択されたファイルの数と、画像、文書、アーカイブなどの種類を記録します。"
         impact: "ファイル名や中身は収集しません。アップロードの有無にかかわらず、選択した時点で数えます。"
@@ -2143,10 +2149,10 @@ siteSettings:
         usage: "計測する操作を有効にし、商品の識別名またはカテゴリを入力します。操作が行われたら reportCommerce を呼び出してください。金額を含めるには通貨を入力し、セントなどの最小単位で送信します。"
       customDom:
         behavior: "指定したブラウザーイベントを監視し、設定した名前で記録します。"
-        impact: "指定した項目だけを記録します。"
+        impact: "指定したプロパティだけを記録します。"
         usage: "ここにイベントを追加し、window に対して CustomEvent を発行します。名前は if:analytics: に、入力したイベント名を続けたものです。データは detail に入れてください。"
       dataLayer:
-        behavior: "データレイヤーのイベントを、指定した名前と項目で記録します。"
+        behavior: "データレイヤーのイベントを、指定した名前とプロパティで記録します。"
         impact: "データレイヤーは自動では読み取られません。イベントごとに reportDataLayer で送信してください。"
         usage: "イベントを追加し、レポートでの名前と残すプロパティを指定します。その後、既存の dataLayer.push の近くで reportDataLayer を呼び出します。"
       pwa:
@@ -2339,8 +2345,8 @@ siteSettings:
   queryHashGroupDescription: "ページ URL を記録するときに、クエリパラメータとハッシュを残すかどうかを選びます。"
   queryHashPreviewOriginal: "アクセスしたパス"
   queryHashPreviewResult: "記録される内容"
-  pageUrlHookLabel: "ページ URL フック"
-  pageUrlHookDescription: "サイトに追加した transformUrl 関数で、記録する前のページ URL を書き換えます。先にこの設定を有効にしてから、関数を追加してください。"
+  pageUrlHookLabel: "コードでページ URL を書き換える"
+  pageUrlHookDescription: "サイトに transformUrl 関数を追加すると、注文番号を取り除くなど、記録する前にページ URL を変更できます。先にこの設定を有効にしてから、関数を追加してください。"
   pageUrlHookPolicy: "パス、クエリパラメータ、参照元のブロックルールとは併用できません。"
   pageUrlHookBlocked: "パス、クエリパラメータ、参照元のブロックルールがあるため使用できません。transformUrl を使っているページの訪問は、ルールか関数のどちらかを削除するまで記録されません。"
   trackQueryParamsLabel: クエリパラメータを追跡

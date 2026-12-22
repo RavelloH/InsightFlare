@@ -236,6 +236,19 @@ const pluginExamples: Partial<
       '<form data-insightflare-event="signup_submit"\n  data-insightflare-event-trigger="submit">\n  <button type="submit">Submit</button>\n</form>',
     language: "html",
   },
+  internalLinks: {
+    source:
+      '<a href="/pricing" data-insightflare-key="header_pricing">Pricing</a>',
+    language: "html",
+  },
+  contactLinks: {
+    source: '<button data-insightflare-contact="email">Email us</button>',
+    language: "html",
+  },
+  shareTracking: {
+    source: '<button data-insightflare-share="copy_link">Copy link</button>',
+    language: "html",
+  },
   fileSelection: {
     source: `<input type="file" data-insightflare-file-input="attachment">`,
     language: "html",
@@ -246,13 +259,21 @@ const pluginExamples: Partial<
     language: "html",
   },
   youtube: {
-    source:
-      'const o = window.insightflare?.observeYouTubePlayer?.(iframe, "intro_video");\n// Inside the existing player PLAYING callback:\no?.observe({ kind: "playing" });\n// When the iframe is disposed: o?.destroy();',
+    source: `const video = window.insightflare?.observeYouTubePlayer?.(iframe, "intro_video");
+
+// When the player starts playing:
+video?.observe({ kind: "playing" });
+
+// When you remove the player:
+video?.destroy();`,
     language: "javascript",
   },
   vimeo: {
-    source:
-      'const o = window.insightflare?.observeVimeoPlayer?.(iframe, "intro_video");\nplayer.on("playing", () => o?.observe({ kind: "playing" }));\n// When the iframe is disposed: o?.destroy();',
+    source: `const video = window.insightflare?.observeVimeoPlayer?.(iframe, "intro_video");
+player.on("playing", () => video?.observe({ kind: "playing" }));
+
+// When you remove the player:
+video?.destroy();`,
     language: "javascript",
   },
   htmlMedia: {
@@ -266,7 +287,11 @@ const pluginExamples: Partial<
     language: "javascript",
   },
   cmp: {
-    source: 'window.insightflare?.setAnalyticsConsent?.("analytics", state);',
+    source: `// The visitor accepts analytics:
+window.insightflare?.setAnalyticsConsent?.("analytics", "granted");
+
+// The visitor declines or withdraws consent:
+window.insightflare?.setAnalyticsConsent?.("analytics", "denied");`,
     language: "javascript",
   },
   commerce: {
@@ -285,13 +310,20 @@ const pluginExamples: Partial<
     language: "javascript",
   },
   pwa: {
-    source:
-      'sdk.reportPwaPrompt?.(prompt, "shown");\nsdk.reportPwaPrompt?.(prompt, outcome);',
+    source: `// installEvent is the saved beforeinstallprompt event.
+window.insightflare?.reportPwaPrompt?.(installEvent, "shown");
+
+// After the visitor chooses:
+const { outcome } = await installEvent.userChoice;
+window.insightflare?.reportPwaPrompt?.(installEvent, outcome);`,
     language: "javascript",
   },
   printTracking: {
-    source:
-      'sdk.reportPrintDialog?.("dialog_opened", "invoice");\n// Report closure, not success.\nsdk.reportPrintDialog?.("dialog_closed", "invoice");',
+    source: `// When you open the print window:
+window.insightflare?.reportPrintDialog?.("dialog_opened", "invoice");
+
+// When it closes:
+window.insightflare?.reportPrintDialog?.("dialog_closed", "invoice");`,
     language: "javascript",
   },
   webMcp: {
@@ -305,8 +337,11 @@ const pluginExamples: Partial<
     language: "html",
   },
   uiInteraction: {
-    source:
-      'const finish = window.insightflare?.beginUiInteraction?.("faq", false);\n// The application later confirms that its panel expanded.\nfinish?.("expand", true);',
+    source: `// Before the change. false means the panel is closed:
+const finish = window.insightflare?.beginUiInteraction?.("faq", false);
+
+// After the panel has opened:
+finish?.("expand", true);`,
     language: "javascript",
   },
   elementClick: {
@@ -319,8 +354,16 @@ const pluginExamples: Partial<
     language: "html",
   },
   formInteraction: {
-    source:
-      '<form data-insightflare-form="signup">…</form>\n<script>\n// Inside your existing submit handler, before awaiting the result:\nconst finish = window.insightflare?.beginFormAttempt?.(form, event);\n// Only after the app confirms success:\nfinish?.("success");\n</script>',
+    source: `<form data-insightflare-form="signup">…</form>
+
+<script>
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const finish = window.insightflare?.beginFormAttempt?.(form, event);
+    const saved = await submitForm(form);
+    finish?.(saved ? "success" : "failure");
+  });
+</script>`,
     language: "html",
   },
   formField: {
@@ -329,8 +372,16 @@ const pluginExamples: Partial<
     language: "html",
   },
   clipboard: {
-    source:
-      '<pre data-insightflare-copy="snippet">…</pre>\n<!-- Or use data-insightflare-copy-app on a marked button and call beginCopy(button) before writing. -->',
+    source: `<pre data-insightflare-copy="snippet">…</pre>
+
+<button data-insightflare-copy="snippet" data-insightflare-copy-app>Copy</button>
+<script>
+  button.addEventListener("click", async () => {
+    const finish = window.insightflare?.beginCopy?.(button);
+    await navigator.clipboard.writeText(code);
+    finish?.("confirmed");
+  });
+</script>`,
     language: "html",
   },
   notFound: {

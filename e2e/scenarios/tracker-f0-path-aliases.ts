@@ -186,13 +186,16 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
       await page.goto(
         origin + "/en/app/" + username + "/path-alias-a/settings",
       );
+      const openRules = () =>
+        page.getByRole("button", { name: /^Path grouping/ }).click();
+      await openRules();
       const editor = page.getByRole("textbox", {
-        name: "Aliases",
+        name: "Rules",
         exact: true,
       });
       await editor.fill(savedText);
       const sample = page.getByRole("textbox", {
-        name: "Sample path",
+        name: "Try a path",
         exact: true,
       });
       await sample.fill(start);
@@ -205,7 +208,9 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
       ).toHaveText(numericA);
       await sample.fill(mapsToBlocked);
       await expect(
-        page.getByText("Blocked by the saved path rules.", { exact: true }),
+        page.getByText("This path is blocked and won't be recorded.", {
+          exact: true,
+        }),
       ).toBeVisible();
       const [saved] = await Promise.all([
         page.waitForResponse(
@@ -213,9 +218,7 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
             new URL(r.url()).pathname === configEndpoint &&
             r.request().method() === "POST",
         ),
-        page
-          .getByRole("button", { name: "Save path rules", exact: true })
-          .click(),
+        page.getByRole("button", { name: "Save rules", exact: true }).click(),
       ]);
       expect(saved.status()).toBe(200);
       expect(saved.request().postDataJSON()).toEqual({
@@ -241,6 +244,7 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
         ).status,
       ).toBe(200);
       await page.reload();
+      await openRules();
       await expect(editor).toHaveValue(savedText);
       await sample.fill(numericPeer);
       await expect(

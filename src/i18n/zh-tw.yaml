@@ -1850,6 +1850,12 @@ performance:
   statusColumn: 狀態
 share: {}
 siteSettings:
+  advanced:
+    title: "進階設定"
+    description: "多數網站無需設定。需要整理報表中的頁面路徑或事件名稱時再使用。"
+    ruleCount: "{count} 條規則"
+    modified: "有未儲存的變更"
+    invalid: "設定需要調整"
   pathAliases:
     title: "路徑合併"
     description: "將多個路徑算作同一個頁面，讓報表更清楚。規則會套用到新的造訪。"
@@ -1883,19 +1889,19 @@ siteSettings:
     saving: "正在儲存…"
   plugins:
     outboundUrlHook:
-      label: "由網址掛鉤改寫的連結（選填）"
-      hint: "每行一個完整網址，不含查詢參數與 Hash，例如 https://docs.example.com/guide。"
-      blocked: "外部連結統計已暫停。請開啟頁面網址掛鉤，並確認封鎖規則允許它執行。"
+      label: "由程式碼改寫的外部連結（選填）"
+      hint: "transformUrl 函式會改寫外部連結時填寫。每行一個網址，改寫前與改寫後的都要列出，不含查詢參數與 Hash，例如 https://docs.example.com/guide。填寫後只統計這裡列出的連結。"
+      blocked: "外部連結統計已暫停。請開啟「用程式碼改寫頁面網址」，並確認封鎖規則允許它執行。"
     linkFields:
       paths: "頁面路徑，每行一個"
-      hosts: "你的其他網域（選填）"
-      keys: "報表中的名稱（選填）"
+      hosts: "你的其他網域，每行一個（選填）"
+      keys: "連結名稱，每行一個（選填）"
       channels: "管道，每行一個"
     downloadFields:
-      extensions: "檔案副檔名"
-      allowedPaths: "要統計的檔案路徑（選填）"
-      excludedPaths: "要排除的檔案路徑（選填）"
-      fileKeys: "報表中的檔案名稱（選填）"
+      extensions: "檔案副檔名，每行一個"
+      allowedPaths: "要統計的檔案路徑，每行一個（選填）"
+      excludedPaths: "要排除的檔案路徑，每行一個（選填）"
+      fileKeys: "檔案名稱，每行一個（選填）"
     htmlMediaFields:
       mediaKeys: "媒體名稱"
       hint: "每行一個，最多 32 個，例如 intro_video。報表會顯示這些名稱。"
@@ -2106,7 +2112,7 @@ siteSettings:
       shareTracking:
         behavior: "記錄訪客點擊分享按鈕的操作。你的程式碼也可以回報分享是完成、取消還是失敗。"
         impact: "點擊按鈕算作分享意向。要統計實際完成的分享，請在程式碼中回報結果。"
-        usage: "為分享按鈕加上 data-insightflare-share，值為管道名稱。要回報結果，請在開始分享時呼叫 beginShare(channel)，再以 completed、cancelled 或 failed 呼叫它傳回的函式。"
+        usage: "為分享按鈕加上 data-insightflare-share，值為管道名稱。如果要在程式碼中回報結果，該按鈕就不要加上此屬性，改為在開始分享時呼叫 beginShare(channel)，再以 completed、cancelled 或 failed 呼叫它回傳的函式。"
       fileSelection:
         behavior: "記錄選擇的檔案數量與類型，例如圖片、文件或壓縮檔。"
         impact: "不會收集檔案名稱與檔案內容。選取檔案時即計入，與之後是否上傳無關。"
@@ -2141,10 +2147,10 @@ siteSettings:
         usage: "開啟要統計的操作，填寫商品識別碼或分類，然後在操作發生時呼叫 reportCommerce。要附帶金額，請填寫幣別，並以最小貨幣單位（如「分」）回報。"
       customDom:
         behavior: "監聽你列出的瀏覽器事件，並以你指定的名稱記錄。"
-        impact: "只記錄你列出的欄位。"
+        impact: "只記錄你列出的屬性。"
         usage: "在此新增事件，然後在 window 上派發 CustomEvent，名稱為 if:analytics: 加上你填寫的事件名稱，資料放在 detail 中。"
       dataLayer:
-        behavior: "以你指定的名稱與欄位記錄資料層事件。"
+        behavior: "以你指定的名稱與屬性記錄資料層事件。"
         impact: "不會自動讀取資料層，每個事件都需要透過 reportDataLayer 傳送。"
         usage: "逐一新增事件，指定報表中的名稱與要保留的屬性，然後在原有的 dataLayer.push 旁呼叫 reportDataLayer。"
       pwa:
@@ -2337,8 +2343,8 @@ siteSettings:
   queryHashGroupDescription: "選擇記錄頁面網址時，是否保留查詢參數與 Hash。"
   queryHashPreviewOriginal: "造訪的路徑"
   queryHashPreviewResult: "將記錄為"
-  pageUrlHookLabel: "頁面網址掛鉤"
-  pageUrlHookDescription: "使用網站上的 transformUrl 函式，在記錄前改寫頁面網址。請先開啟此項，再加入函式。"
+  pageUrlHookLabel: "用程式碼改寫頁面網址"
+  pageUrlHookDescription: "在網站上加入 transformUrl 函式，即可在記錄前修改頁面網址，例如移除其中的訂單編號。請先開啟此項，再加入函式。"
   pageUrlHookPolicy: "不能與路徑、查詢參數或來源封鎖規則同時使用。"
   pageUrlHookBlocked: "已設定路徑、查詢參數或來源封鎖規則，此項暫時無法使用。如果頁面仍在使用 transformUrl，請移除這些規則或該函式，否則造訪不會被記錄。"
   trackQueryParamsLabel: 開啟查詢參數追蹤

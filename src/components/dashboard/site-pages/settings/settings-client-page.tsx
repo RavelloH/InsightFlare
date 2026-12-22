@@ -50,6 +50,7 @@ import {
   RiFileCopyLine,
   RiGlobalLine,
   RiLinksLine,
+  RiListSettingsLine,
   RiSave3Line,
   RiSettings3Line,
   RiShareForwardLine,
@@ -1644,31 +1645,44 @@ export function SettingsClientPage({
             </AutoResizer>
           </CardContent>
         </Card>
-        {!settingsLocked && !browserTrackingDisabled && (
-          <PathAliasSettings
-            key={`aliases-${site.id}`}
-            copy={copy.pathAliases}
-            value={pathAliases}
-            saved={savedPathAliases}
-            policy={pathAliasPolicy}
-            disabled={saving || trackingSaving || transferring || deleting}
-            saving={savingPathAliases}
-            onChange={setPathAliases}
-            onSave={(config) => void handleSavePathAliases(config)}
-          />
-        )}
-        {!settingsLocked && !browserTrackingDisabled && (
-          <OrdinaryEventProjectionSettings
-            key={`events-${site.id}`}
-            copy={copy.ordinaryEvents}
-            value={ordinaryEvents}
-            saved={savedOrdinaryEvents}
-            features={savedPlugins}
-            disabled={saving || trackingSaving || transferring || deleting}
-            saving={savingOrdinaryEvents}
-            onChange={setOrdinaryEvents}
-            onSave={(config) => void handleSaveOrdinaryEvents(config)}
-          />
+        {!browserTrackingDisabled && (
+          <Card className="gap-4 pb-0 lg:col-span-2">
+            <CardHeader>
+              <CardTitle className="inline-flex items-center gap-2">
+                <RiListSettingsLine className="size-4" />
+                {copy.advanced.title}
+              </CardTitle>
+              <CardDescription>{copy.advanced.description}</CardDescription>
+            </CardHeader>
+            <div>
+              <PathAliasSettings
+                key={`aliases-${site.id}`}
+                copy={copy.pathAliases}
+                advancedCopy={copy.advanced}
+                locked={settingsLocked}
+                value={pathAliases}
+                saved={savedPathAliases}
+                policy={pathAliasPolicy}
+                disabled={saving || trackingSaving || transferring || deleting}
+                saving={savingPathAliases}
+                onChange={setPathAliases}
+                onSave={(config) => void handleSavePathAliases(config)}
+              />
+              <OrdinaryEventProjectionSettings
+                key={`events-${site.id}`}
+                copy={copy.ordinaryEvents}
+                advancedCopy={copy.advanced}
+                locked={settingsLocked}
+                value={ordinaryEvents}
+                saved={savedOrdinaryEvents}
+                features={savedPlugins}
+                disabled={saving || trackingSaving || transferring || deleting}
+                saving={savingOrdinaryEvents}
+                onChange={setOrdinaryEvents}
+                onSave={(config) => void handleSaveOrdinaryEvents(config)}
+              />
+            </div>
+          </Card>
         )}
       </SettingsSection>
 

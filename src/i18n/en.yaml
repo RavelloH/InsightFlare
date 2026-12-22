@@ -1879,6 +1879,12 @@ performance:
   statusColumn: Status
 share: {}
 siteSettings:
+  advanced:
+    title: "Advanced"
+    description: "Most sites can skip these. Use them to tidy up page paths and event names in your reports."
+    ruleCount: "Rules: {count}"
+    modified: "Unsaved changes"
+    invalid: "Needs attention"
   pathAliases:
     title: "Path grouping"
     description: "Count several paths as one page in your reports. Rules apply to new visits."
@@ -1912,19 +1918,19 @@ siteSettings:
     saving: "Saving…"
   plugins:
     outboundUrlHook:
-      label: "Links to rewrite with the URL hook (optional)"
-      hint: "One full URL per line, without query parameters or a hash, such as https://docs.example.com/guide."
-      blocked: "Outbound tracking is paused. Turn on the page URL hook and make sure your blocking rules allow it to run."
+      label: "External links your code rewrites (optional)"
+      hint: "Fill this in if your transformUrl function changes external links. List each link's URL both before and after the change, one per line, without query parameters or a hash, such as https://docs.example.com/guide. Only the links listed here are then tracked."
+      blocked: "Outbound tracking is paused. Turn on “Rewrite page URLs in code” and make sure your blocking rules allow it to run."
     linkFields:
       paths: "Page paths, one per line"
-      hosts: "Your other domains (optional)"
-      keys: "Names for reports (optional)"
+      hosts: "Your other domains, one per line (optional)"
+      keys: "Link names, one per line (optional)"
       channels: "Channels, one per line"
     downloadFields:
-      extensions: "File extensions"
-      allowedPaths: "Files to track (optional)"
-      excludedPaths: "Files to skip (optional)"
-      fileKeys: "File names for reports (optional)"
+      extensions: "File extensions, one per line"
+      allowedPaths: "File paths to track, one per line (optional)"
+      excludedPaths: "File paths to skip, one per line (optional)"
+      fileKeys: "File names, one per line (optional)"
     htmlMediaFields:
       mediaKeys: "Media names"
       hint: "One name per line, up to 32, such as intro_video. These names appear in your reports."
@@ -2135,7 +2141,7 @@ siteSettings:
       shareTracking:
         behavior: "Records when a visitor clicks a share button. Your code can also report whether the share was completed, canceled or failed."
         impact: "A click counts as an intent to share. Report the result from your code to count completed shares."
-        usage: "Add data-insightflare-share with the channel to each share button. To report results, call beginShare(channel) when sharing starts, then call the function it returns with completed, cancelled or failed."
+        usage: "Add data-insightflare-share to your share buttons, set to the channel name. To report results from code instead, leave the attribute off that button and call beginShare(channel) when sharing starts, then call the function it returns with completed, cancelled or failed."
       fileSelection:
         behavior: "Records the number and type of files chosen, such as image, document or archive."
         impact: "File names and contents are never collected. Files count when chosen, before any upload starts."
@@ -2170,10 +2176,10 @@ siteSettings:
         usage: "Turn on the actions you want, and list your products or categories. Then call reportCommerce when the action happens. To include a price, enter the currency and send the amount in the smallest unit, such as cents."
       customDom:
         behavior: "Listens for the browser events you list and records each one under the name you choose."
-        impact: "Only the fields you list are recorded."
+        impact: "Only the properties you list are recorded."
         usage: "Add the event here, then dispatch a CustomEvent on window. Its name is if:analytics: followed by the name you entered. Put any data in detail."
       dataLayer:
-        behavior: "Records data layer events under the names you choose, with the fields you select."
+        behavior: "Records data layer events under the names you choose, with the properties you select."
         impact: "Your data layer isn't read automatically. Send each event with reportDataLayer."
         usage: "Add each event, then choose its name in reports and the properties to keep. Then call reportDataLayer next to your existing dataLayer.push."
       pwa:
@@ -2374,8 +2380,8 @@ siteSettings:
   queryHashGroupDescription: "Choose whether query parameters and hashes are kept when page URLs are recorded."
   queryHashPreviewOriginal: "Visited"
   queryHashPreviewResult: "Recorded as"
-  pageUrlHookLabel: "Page URL hook"
-  pageUrlHookDescription: "Rewrite page URLs before they're recorded, using a transformUrl function on your site. Turn this on first, then add the function."
+  pageUrlHookLabel: "Rewrite page URLs in code"
+  pageUrlHookDescription: "Add a transformUrl function to your site to change page URLs before they're recorded, for example to remove an order number. Turn this on first, then add the function."
   pageUrlHookPolicy: "Can't be used together with path, query parameter or referrer blocking rules."
   pageUrlHookBlocked: "Unavailable while path, query parameter or referrer blocking rules are set. Visits to pages that still use transformUrl aren't recorded until you remove the rules or the function."
   trackQueryParamsLabel: Track Query Parameters

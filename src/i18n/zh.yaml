@@ -1847,6 +1847,12 @@ performance:
   statusColumn: 状态
 share: {}
 siteSettings:
+  advanced:
+    title: "高级设置"
+    description: "多数网站无需设置。需要整理报表中的页面路径或事件名称时再使用。"
+    ruleCount: "{count} 条规则"
+    modified: "有未保存的修改"
+    invalid: "设置需要调整"
   pathAliases:
     title: "路径合并"
     description: "把多个路径算作同一个页面，让报表更清晰。规则对新访问生效。"
@@ -1880,19 +1886,19 @@ siteSettings:
     saving: "正在保存…"
   plugins:
     outboundUrlHook:
-      label: "由网址钩子改写的链接（可选）"
-      hint: "每行一个完整网址，不含查询参数和 Hash，例如 https://docs.example.com/guide。"
-      blocked: "外链统计已暂停。请开启页面网址钩子，并确认屏蔽规则允许它运行。"
+      label: "由代码改写的外链（可选）"
+      hint: "transformUrl 函数会改写外链时填写。每行一个网址，改写前和改写后的都要列出，不含查询参数和 Hash，例如 https://docs.example.com/guide。填写后只统计这里列出的链接。"
+      blocked: "外链统计已暂停。请开启“用代码改写页面网址”，并确认屏蔽规则允许它运行。"
     linkFields:
       paths: "页面路径，每行一个"
-      hosts: "你的其他域名（可选）"
-      keys: "报表中的名称（可选）"
+      hosts: "你的其他域名，每行一个（可选）"
+      keys: "链接名称，每行一个（可选）"
       channels: "渠道，每行一个"
     downloadFields:
-      extensions: "文件扩展名"
-      allowedPaths: "要统计的文件路径（可选）"
-      excludedPaths: "要排除的文件路径（可选）"
-      fileKeys: "报表中的文件名称（可选）"
+      extensions: "文件扩展名，每行一个"
+      allowedPaths: "要统计的文件路径，每行一个（可选）"
+      excludedPaths: "要排除的文件路径，每行一个（可选）"
+      fileKeys: "文件名称，每行一个（可选）"
     htmlMediaFields:
       mediaKeys: "媒体名称"
       hint: "每行一个，最多 32 个，例如 intro_video。报表会显示这些名称。"
@@ -2103,7 +2109,7 @@ siteSettings:
       shareTracking:
         behavior: "记录访客点击分享按钮的操作。你的代码还可以上报分享是完成、取消还是失败。"
         impact: "点击按钮算作分享意向。要统计实际完成的分享，请在代码中上报结果。"
-        usage: "为分享按钮添加 data-insightflare-share，值为渠道名称。要上报结果，请在开始分享时调用 beginShare(channel)，再用 completed、cancelled 或 failed 调用它返回的函数。"
+        usage: "为分享按钮添加 data-insightflare-share，值为渠道名称。如果要在代码中上报结果，该按钮就不要添加此属性，改为在开始分享时调用 beginShare(channel)，再用 completed、cancelled 或 failed 调用它返回的函数。"
       fileSelection:
         behavior: "记录选择的文件数量和类型，例如图片、文档或压缩包。"
         impact: "不会收集文件名和文件内容。选中文件时即计入，与之后是否上传无关。"
@@ -2138,10 +2144,10 @@ siteSettings:
         usage: "开启要统计的操作，填写商品标识或分类，然后在操作发生时调用 reportCommerce。要附带金额，请填写币种，并以最小货币单位（如“分”）上报。"
       customDom:
         behavior: "监听你列出的浏览器事件，并用你指定的名称记录。"
-        impact: "只记录你列出的字段。"
+        impact: "只记录你列出的属性。"
         usage: "在此添加事件，然后在 window 上派发 CustomEvent，名称为 if:analytics: 加上你填写的事件名，数据放在 detail 中。"
       dataLayer:
-        behavior: "用你指定的名称和字段记录数据层事件。"
+        behavior: "用你指定的名称和属性记录数据层事件。"
         impact: "不会自动读取数据层，每个事件都需要通过 reportDataLayer 发送。"
         usage: "逐个添加事件，指定报表中的名称和要保留的属性，然后在原有的 dataLayer.push 旁调用 reportDataLayer。"
       pwa:
@@ -2334,8 +2340,8 @@ siteSettings:
   queryHashGroupDescription: "选择记录页面网址时，是否保留查询参数和 Hash。"
   queryHashPreviewOriginal: "访问的路径"
   queryHashPreviewResult: "将记录为"
-  pageUrlHookLabel: "页面网址钩子"
-  pageUrlHookDescription: "用网站上的 transformUrl 函数，在记录前改写页面网址。请先开启此项，再添加函数。"
+  pageUrlHookLabel: "用代码改写页面网址"
+  pageUrlHookDescription: "在网站上添加 transformUrl 函数，即可在记录前修改页面网址，例如去掉其中的订单号。请先开启此项，再添加函数。"
   pageUrlHookPolicy: "不能与路径、查询参数或来源屏蔽规则同时使用。"
   pageUrlHookBlocked: "已设置路径、查询参数或来源屏蔽规则，此项暂不可用。如果页面仍在使用 transformUrl，请移除这些规则或该函数，否则访问不会被记录。"
   trackQueryParamsLabel: 开启查询参数跟踪

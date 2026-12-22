@@ -28,6 +28,7 @@ describe("Tracking Settings path aliases", () => {
       return (
         <PathAliasSettings
           copy={copy}
+          advancedCopy={getMessages("en").siteSettings.advanced}
           value={value}
           saved={persisted}
           policy={{ pathBlacklist: ["/blocked", "/private"] }}
@@ -41,12 +42,25 @@ describe("Tracking Settings path aliases", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
+    const expand = () =>
+      act(async () => container.querySelector("button")!.click());
+    const status = () =>
+      container
+        .querySelector("[data-rule-status]")
+        ?.getAttribute("data-rule-status");
     try {
       await act(async () => root.render(<Settings />));
+      expect(container.querySelector("textarea")).toBeNull();
+      expect(container.querySelector("[data-rule-status]")?.textContent).toBe(
+        "Rules: 1",
+      );
+      await expand();
       const sample = container.querySelector("input")!;
       const editor = container.querySelector("textarea")!;
       const preview = container.querySelector("output")!;
-      const button = container.querySelector("button")!;
+      const button = container.querySelector<HTMLButtonElement>(
+        "[data-slot=disclosure-content] button",
+      )!;
       expect(preview.textContent).toBe("/docs");
       expect(button.disabled).toBe(true);
       const type = async (
@@ -73,8 +87,10 @@ describe("Tracking Settings path aliases", () => {
       expect(preview.textContent).toBe(copy.previewBlocked);
       await type(editor, "/a | /b\n/b | /a");
       expect(editor.getAttribute("aria-invalid")).toBe("true");
+      expect(status()).toBe("invalid");
       expect(button.disabled).toBe(true);
       await type(editor, "/docs/old | /guide");
+      expect(status()).toBe("modified");
       await act(async () => button.click());
       expect(onSave).toHaveBeenLastCalledWith({
         pathAliases: [{ from: "/docs/old", to: "/guide" }],
@@ -103,10 +119,13 @@ describe("Tracking Settings path aliases", () => {
       expect(onSave).toHaveBeenLastCalledWith({ pathAliases: [] });
       persisted = formatPathAliases(numericAndExact);
       await act(async () => root.render(<Settings key="reopened" />));
+      await expand();
       const reopenedEditor = container.querySelector("textarea")!;
       const reopenedSample = container.querySelector("input")!;
       const reopenedPreview = container.querySelector("output")!;
-      const reopenedSave = container.querySelector("button")!;
+      const reopenedSave = container.querySelector<HTMLButtonElement>(
+        "[data-slot=disclosure-content] button",
+      )!;
       expect(reopenedEditor.value).toBe(persisted);
       expect(reopenedSave.disabled).toBe(true);
       await type(reopenedSample, "/products/18");
