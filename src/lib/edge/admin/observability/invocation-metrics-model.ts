@@ -128,6 +128,7 @@ export type InvocationSafePhase =
   | "dashboard.bootstrap"
   | "dashboard.profile"
   | "dashboard.team_snapshot"
+  | "dashboard.ssr.analytics"
   | "do.fetch.handler"
   | "do.schema_ready"
   | "do.maintenance"
@@ -144,7 +145,10 @@ export type InvocationSafePhase =
   | "event_type_context"
   | "event_type_detail.overview"
   | "event_type_detail.trend"
-  | "event_type_detail.context_cards";
+  | "event_type_detail.context_cards"
+  | "event_type_detail.not_found_report"
+  | "event_type_detail.download_report"
+  | "event_type_detail.site_search_report";
 
 export interface InvocationSafeDetails {
   version: 2;
@@ -251,6 +255,7 @@ const SAFE_PHASES = new Set<InvocationSafePhase>([
   "dashboard.bootstrap",
   "dashboard.profile",
   "dashboard.team_snapshot",
+  "dashboard.ssr.analytics",
   "do.fetch.handler",
   "do.schema_ready",
   "do.maintenance",
@@ -268,6 +273,9 @@ const SAFE_PHASES = new Set<InvocationSafePhase>([
   "event_type_detail.overview",
   "event_type_detail.trend",
   "event_type_detail.context_cards",
+  "event_type_detail.not_found_report",
+  "event_type_detail.download_report",
+  "event_type_detail.site_search_report",
 ]);
 const COVERED_METRICS: readonly InvocationCoveredMetricName[] = [
   "d1RowsRead",
