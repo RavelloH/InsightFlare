@@ -61,12 +61,11 @@ function append(
   rows.push({ key: row.key, values: { ...row.values, [fieldId]: value } });
 }
 
-export function windowCanvasRows(
+function planWindowColumns(
   node: Extract<CanvasTransform, { kind: "window" }>,
-  input: DatasetTable,
-  meter: CanvasTransformMeter,
-): DatasetTable {
-  requireCompleteCanvasTable(input, meter);
+  input: Pick<DatasetTable, "columns">,
+  meter: Pick<CanvasTransformMeter, "path">,
+) {
   const p = node.params;
   const field = getCanvasColumn(input, p.fieldId, meter);
   const summing =
@@ -101,6 +100,31 @@ export function windowCanvasRows(
   };
   const columns = [...input.columns, column];
   uniqueCanvasColumns(columns, meter);
+  for (const id of p.partitionBy) getCanvasColumn(input, id, meter);
+  for (const { fieldId } of p.order) getCanvasColumn(input, fieldId, meter);
+  if (p.gap === "contiguous") {
+    if (
+      getCanvasColumn(input, p.order[0]!.fieldId, meter).type !== "instant" ||
+      getCanvasColumn(input, p.bucketEndField!, meter).type !== "instant"
+    ) {
+      failCanvasTransform(
+        "incompatible_keys",
+        meter.path,
+        "Contiguous windows require exact calendar bucket boundaries",
+      );
+    }
+  }
+  return { field, columns };
+}
+
+export function windowCanvasRows(
+  node: Extract<CanvasTransform, { kind: "window" }>,
+  input: DatasetTable,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  requireCompleteCanvasTable(input, meter);
+  const p = node.params;
+  const { field, columns } = planWindowColumns(node, input, meter);
   meter.reserve(input.rows.length, columns.length);
   const partitions = partitionCanvasRows(input, p.partitionBy, meter);
   const compare = makeCanvasRowOrder(input, p.order, meter);
@@ -119,8 +143,6 @@ export function windowCanvasRows(
       const end = canvasValue(row, p.bucketEndField!);
       if (
         !input.metadata.window ||
-        getCanvasColumn(input, p.order[0]!.fieldId, meter).type !== "instant" ||
-        getCanvasColumn(input, p.bucketEndField!, meter).type !== "instant" ||
         start.kind !== "value" ||
         end.kind !== "value" ||
         typeof start.value !== "number" ||
@@ -540,12 +562,11 @@ export function compareCoveredVisitPeriods(
   };
 }
 
-export function normalizeCanvasRows(
+function planNormalizeColumns(
   node: Extract<CanvasTransform, { kind: "normalize" }>,
-  input: DatasetTable,
-  meter: CanvasTransformMeter,
-): DatasetTable {
-  requireCompleteCanvasTable(input, meter);
+  input: Pick<DatasetTable, "columns">,
+  meter: Pick<CanvasTransformMeter, "path">,
+) {
   const p = node.params;
   const field = getCanvasColumn(input, p.fieldId, meter);
   assertCanvasNumericColumn(field, meter);
@@ -569,6 +590,20 @@ export function normalizeCanvasRows(
   };
   const columns = [...input.columns, column];
   uniqueCanvasColumns(columns, meter);
+  for (const id of p.partitionBy) getCanvasColumn(input, id, meter);
+  for (const { fieldId } of p.order ?? [])
+    getCanvasColumn(input, fieldId, meter);
+  return { field, columns };
+}
+
+export function normalizeCanvasRows(
+  node: Extract<CanvasTransform, { kind: "normalize" }>,
+  input: DatasetTable,
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  requireCompleteCanvasTable(input, meter);
+  const p = node.params;
+  const { field, columns } = planNormalizeColumns(node, input, meter);
   meter.reserve(input.rows.length, columns.length);
   const groups = partitionCanvasRows(input, p.partitionBy, meter);
   const rows: DatasetRow[] = [];
@@ -656,4 +691,16 @@ export function normalizeCanvasRows(
   return deriveCanvasTable(node.id, input, columns, rows, {
     totals: input.totals,
   });
+}
+
+/** Declared columns and field constraints only. Actual order ties, bucket
+ * continuity, denominator proof, and numeric precision belong to execution. */
+export function inferCanvasWindowColumns(
+  node: Extract<CanvasTransform, { kind: "window" | "normalize" }>,
+  input: Pick<DatasetTable, "columns">,
+  location: Pick<CanvasTransformMeter, "path">,
+): readonly DatasetColumn[] {
+  return node.kind === "window"
+    ? planWindowColumns(node, input, location).columns
+    : planNormalizeColumns(node, input, location).columns;
 }

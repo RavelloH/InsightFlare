@@ -26,6 +26,164 @@ function pageRow(page: Page, pathname: string) {
   });
 }
 
+/** Ordinary V2 UI + real authenticated D1 fixed-count provider. The seed has
+ * nine in-window facts across the granted sites; extra, outside and denied
+ * facts must not be counted. No Demo data, intercepted responses or draft SQL. */
+async function verifyPortableExactCast(
+  page: Page,
+  detailPath: string,
+  cardId: string,
+) {
+  const detail = detailPath + "?configVersion=2";
+  const card = page.locator('[data-card-id="' + cardId + '"]');
+  const boardMetric = card.locator("[data-canvas-scalar-display]");
+  const dialog = page.getByRole("dialog", { name: "Edit card", exact: true });
+  const steps = dialog.locator('[data-editor-section="pipeline"]');
+  const mapping = dialog.locator('[data-editor-section="mapping"]');
+  const choose = async (label: string, option: string | RegExp) => {
+    await steps.getByRole("combobox", { name: label, exact: true }).click();
+    await page
+      .getByRole("option", { name: option, exact: typeof option === "string" })
+      .click();
+  };
+  const open = async () => {
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await card.locator('section[data-slot="card"]').dblclick();
+    await expect(
+      dialog.locator("[data-card-editor-preview] [data-canvas-scalar-display]"),
+    ).toHaveText("9");
+  };
+  const add = async (field: string | RegExp, mode: string, as: string) => {
+    await steps
+      .getByRole("button", { name: "Add calculation", exact: true })
+      .click();
+    await choose("Calculation", "Convert field type");
+    await choose("Field", field);
+    await choose("Conversion", mode);
+    await steps
+      .getByRole("textbox", { name: "Result field name", exact: true })
+      .fill(as);
+    await steps.getByRole("button", { name: "Add", exact: true }).click();
+  };
+  type Node = {
+    id: string;
+    kind: string;
+    inputs: string[];
+    params: Record<string, string>;
+  };
+  type Board = {
+    revision: number;
+    config: {
+      cards: {
+        id: string;
+        transforms: Node[];
+        visualization: { bindings: unknown };
+      }[];
+    };
+  };
+  const read = () => apiRequest<{ dashboard: Board }>(page, "GET", detail);
+  const before = (await read()).payload.dashboard;
+  if (!before) throw Error("Missing signed-in fixed dashboard");
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "PATCH" &&
+      new URL(request.url()).pathname === detailPath
+    )
+      writes.push(request.method());
+  });
+  await open();
+  await steps
+    .getByRole("button", { name: "Advanced options", exact: true })
+    .click();
+  await add(/^(?:value|.+\(value\))$/i, "Integer to text", "canonical_views");
+  const authored = steps.getByText(/Step 1.*Convert field type/);
+  await expect(authored).toBeVisible();
+  await dialog.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(authored).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Redo", exact: true }).click();
+  await expect(authored).toBeVisible();
+  // A string measure cannot bind to a numeric display; explicitly convert it
+  // back, then bind the new column rather than continuing to render raw "value".
+  await add("canonical_views", "Text to integer", "roundtrip_views");
+  await mapping.getByRole("combobox", { name: "Value", exact: true }).click();
+  await page.getByRole("option", { name: /roundtrip_views$/ }).click();
+  await expect(
+    dialog.locator("[data-card-editor-preview] [data-canvas-scalar-display]"),
+  ).toHaveText("9");
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect((await read()).payload.dashboard).toEqual(before);
+  expect(writes).toEqual([]);
+  const patch = page.waitForResponse(
+    (res) =>
+      res.request().method() === "PATCH" &&
+      new URL(res.url()).pathname === detailPath,
+  );
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  expect((await patch).status()).toBe(200);
+  const stored = (await read()).payload.dashboard;
+  const saved = stored?.config.cards.find((c) => c.id === cardId);
+  expect(stored?.revision).toBe(before.revision + 1);
+  expect(saved?.transforms).toHaveLength(2);
+  const [out, back] = saved!.transforms;
+  expect(out).toMatchObject({
+    kind: "cast",
+    inputs: ["visit-count"],
+    params: {
+      fieldId: "value",
+      as: "canonical_views",
+      mode: "integer-to-text",
+    },
+  });
+  expect(back).toMatchObject({
+    kind: "cast",
+    inputs: [out!.id],
+    params: {
+      fieldId: "canonical_views",
+      as: "roundtrip_views",
+      mode: "text-to-integer",
+    },
+  });
+  expect(saved!.visualization.bindings).toMatchObject({
+    value: [{ datasetId: back!.id, fieldId: "roundtrip_views" }],
+  });
+  const result = await apiRequest<{
+    data: { status: string; datasets: { id: string }[] };
+  }>(page, "GET", detail + "&view=data&cardId=" + cardId);
+  expect(result.status).toBe(200);
+  expect(result.payload.data?.status).toBe("ok");
+  expect(
+    result.payload.data?.datasets.find((dataset) => dataset.id === back!.id),
+  ).toMatchObject({
+    columns: expect.arrayContaining([
+      expect.objectContaining({ id: "canonical_views", type: "string" }),
+      expect.objectContaining({
+        id: "roundtrip_views",
+        type: "integer",
+        additivity: "non-additive",
+      }),
+    ]),
+    rows: [
+      {
+        values: {
+          canonical_views: { kind: "value", value: "9" },
+          roundtrip_views: { kind: "value", value: 9 },
+        },
+      },
+    ],
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(boardMetric).toHaveText("9");
+  await open();
+  await expect(steps.getByText(/Step 2.*Convert field type/)).toBeVisible();
+  await expect(
+    mapping.getByRole("combobox", { name: "Value", exact: true }),
+  ).toContainText("roundtrip_views");
+  expect((await read()).payload.dashboard).toEqual(stored);
+  expect(writes).toEqual(["PATCH"]);
+}
+
 /** Existing, independent Worker harness; no prior serial-test fixtures needed. */
 export function registerP2AnalyticsScenario(context: E2eContext) {
   test("P2 isolated: advanced event filters and saved dashboard formulas", async ({
@@ -843,6 +1001,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     page,
   }) => {
     await privateCanvasScenario({ baseURL, browser, page }, "fixed-views");
+  });
+
+  test("DAG A5 portable exact Cast is authored, undone, saved and read back from D1", async ({
+    baseURL,
+    browser,
+    page,
+  }) => {
+    await privateCanvasScenario({ baseURL, browser, page }, "portable-cast");
   });
 
   test("DAG A1 scoped REST and raw MCP share exact local Worker results", async ({
@@ -2697,6 +2863,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       | "hourly-bars"
       | "paired"
       | "fixed-views"
+      | "portable-cast"
       | "author-visits"
       | "author-focus"
       | "author-visitors"
@@ -2705,7 +2872,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
   ) {
     test.setTimeout(180_000);
     const paired = scenario === "paired";
-    const fixedViews = scenario === "fixed-views";
+    const portableCast = scenario === "portable-cast";
+    const fixedViews = portableCast || scenario === "fixed-views";
     const authorFocus = scenario === "author-focus";
     const authorVisitors = scenario === "author-visitors";
     const authorProject = scenario === "author-project";
@@ -2745,7 +2913,11 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
                   : convert
                     ? "a1-convert"
                     : "a1-canvas";
-    const slug = authorDifference ? "a6-author-difference" : scenarioSlug;
+    const slug = portableCast
+      ? "a5-portable-cast"
+      : authorDifference
+        ? "a6-author-difference"
+        : scenarioSlug;
     const scenarioDashboardId = authorVisits
       ? authorFocus
         ? "34567890-1234-4234-8234-123456789ab1"
@@ -2769,9 +2941,11 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
                   : convert
                     ? "34567890-1234-4234-8234-123456789abf"
                     : "34567890-1234-4234-8234-123456789abc";
-    const dashboardId = authorDifference
-      ? "34567890-1234-4234-8234-123456789abe"
-      : scenarioDashboardId;
+    const dashboardId = portableCast
+      ? "34567890-1234-4234-8234-123456789ac1"
+      : authorDifference
+        ? "34567890-1234-4234-8234-123456789abe"
+        : scenarioDashboardId;
     const scenarioDashboardName = authorVisits
       ? authorVisitors
         ? "A6 scoped Visitors creation"
@@ -3270,6 +3444,10 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         ).toBeVisible();
         await expect(metric).toHaveText("9");
         await verifyData();
+        if (portableCast) {
+          await verifyPortableExactCast(page, detailPath, cardId);
+          return;
+        }
         await page.reload({ waitUntil: "domcontentloaded" });
         await expect(metric).toHaveText("9");
         await verifyData();

@@ -13,6 +13,7 @@ import {
   privateCanvasVisitProjectState,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
+  canvasSchemaResolvers,
   compileInternalCanvasDemand,
   compileScopedVisitAlignment,
   inferCanvasCardSchema,
@@ -83,6 +84,374 @@ function scopedAlignmentCard() {
 }
 
 describe("static card schema", () => {
+  it("declares each exact Cast once from input metadata; cells still need runtime checks", () => {
+    const context = { filterMode: "inherit", scopePreference: "auto" };
+    const site = { type: "site", siteId: "s1" };
+    const leaf = {
+      kind: "fixed",
+      source: site,
+      context,
+      definitionId: "traffic.views",
+    };
+    const make = (
+      id: string,
+      input: string,
+      fieldId: string,
+      as: string,
+      mode: string,
+    ) => ({ id, kind: "cast", inputs: [input], params: { fieldId, as, mode } });
+    const card = dashboardCardV2Schema.parse({
+      ...scopedAlignmentCard(),
+      queries: [
+        { ...leaf, id: "trend", shape: "time-series" },
+        {
+          ...leaf,
+          id: "category",
+          shape: "category-series",
+          semanticParams: { dimension: "geo.country" },
+        },
+      ],
+      transforms: [
+        make("iso", "trend", "time", "utc", "epoch-ms-to-utc"),
+        make("epoch", "iso", "utc", "epoch", "utc-to-epoch-ms"),
+        make("int", "category", "category", "as-int", "text-to-integer"),
+        make("text", "int", "as-int", "as-text", "integer-to-text"),
+        make("bad-type", "trend", "time", "wrong", "integer-to-text"),
+        make("duplicate", "trend", "time", "time", "epoch-ms-to-utc"),
+        make("unknown", "trend", "gone", "out", "epoch-ms-to-utc"),
+        {
+          id: "wide",
+          kind: "pivot",
+          inputs: ["category"],
+          params: {
+            rowFields: ["label"],
+            columnField: "category",
+            measures: ["value"],
+          },
+        },
+        make(
+          "late",
+          "wide",
+          "p-0123456789abcdef",
+          "as-text",
+          "integer-to-text",
+        ),
+      ],
+      visualization: {
+        mode: "preset",
+        presetId: "table",
+        presetVersion: 1,
+        bindings: {},
+      },
+    });
+    const schemas = inferCanvasCardSchema(card),
+      field = canvasSchemaResolvers(schemas).field;
+    for (const [datasetId, fieldId, type, unit] of [
+      ["iso", "utc", "string", "iso-utc-ms"],
+      ["epoch", "epoch", "instant", "epoch-ms"],
+      ["int", "as-int", "integer", null],
+      ["text", "as-text", "string", null],
+    ] as const) {
+      expect(schemas.get(datasetId)?.status).toBe("known");
+      expect(field({ datasetId, fieldId })).toMatchObject({
+        id: fieldId,
+        type,
+        unit,
+        role: "dimension",
+        nullable: false,
+        aggregation: null,
+      });
+    }
+    for (const [id, index, code, param] of [
+      ["bad-type", 4, "incompatible_keys", "fieldId"],
+      ["duplicate", 5, "duplicate_field", "as"],
+      ["unknown", 6, "unknown_field", "fieldId"],
+    ] as const)
+      expect(schemas.get(id)).toMatchObject({
+        status: "error",
+        code,
+        path: ["transforms", index, "params", param],
+      });
+    expect(schemas.get("late")).toMatchObject({
+      status: "dynamic",
+      columns: [{ id: "label" }],
+    });
+    expect(field({ datasetId: "late", fieldId: "as-text" })).toEqual({
+      type: "unknown",
+    });
+    expect(field({ datasetId: "late", fieldId: "typo" })).toBeUndefined();
+  });
+
+  it("infers existing operators from declarations, without executing an empty dataset or claiming row-level evidence", () => {
+    const execute = vi
+      .spyOn(canvasRuntime, "executeCanvasTransforms")
+      .mockImplementation(() => {
+        throw new Error("Schema inference attempted to materialize rows");
+      });
+    try {
+      const base = scopedAlignmentCard();
+      const scalar = inferCanvasCardSchema(base);
+      expect(scalar.get("aligned")).toMatchObject({
+        status: "known",
+        columns: [
+          { id: "team-views", type: "integer" },
+          { id: "chosen-views", type: "integer" },
+        ],
+      });
+      const context = { filterMode: "inherit", scopePreference: "auto" };
+      const card = dashboardCardV2Schema.parse({
+        ...base,
+        queries: [
+          {
+            id: "q",
+            kind: "fixed",
+            definitionId: "traffic.views",
+            shape: "time-series",
+            source: { type: "site", siteId: "s1" },
+            context,
+          },
+        ],
+        transforms: [
+          {
+            id: "share",
+            kind: "normalize",
+            inputs: ["q"],
+            params: {
+              method: "percentOfTotal",
+              fieldId: "value",
+              as: "rate",
+              partitionBy: [],
+            },
+          },
+          {
+            id: "bad",
+            kind: "project",
+            inputs: ["q"],
+            params: { fields: [{ fieldId: "typo" }] },
+          },
+          {
+            id: "blocked",
+            kind: "project",
+            inputs: ["bad"],
+            params: { fields: [{ fieldId: "typo" }] },
+          },
+          {
+            id: "good",
+            kind: "sort",
+            inputs: ["q"],
+            params: {
+              order: [{ fieldId: "time", direction: "asc", absent: "last" }],
+            },
+          },
+        ],
+        visualization: {
+          mode: "preset",
+          presetId: "table",
+          presetVersion: 1,
+          bindings: {},
+        },
+      });
+      const shapes = inferCanvasCardSchema(card);
+      // Only the eventual facts can establish the denominator. Declaring
+      // the column here neither rejects nor authorizes row evaluation.
+      expect(shapes.get("share")).toMatchObject({
+        status: "known",
+        columns: [
+          { id: "time" },
+          { id: "value" },
+          { id: "rate", nullable: true },
+        ],
+      });
+      expect(shapes.get("bad")).toMatchObject({
+        status: "error",
+        code: "unknown_field",
+        path: ["transforms", 1],
+      });
+      expect(shapes.get("blocked")).toMatchObject({
+        status: "error",
+        code: "input_unavailable",
+        path: ["transforms", 2, "inputs"],
+      });
+      expect(shapes.get("good")).toMatchObject({
+        status: "known",
+        columns: [{ id: "time" }, { id: "value" }],
+      });
+      expect(execute).not.toHaveBeenCalled();
+    } finally {
+      execute.mockRestore();
+    }
+  });
+
+  it("uses only the legacy formula's referenced source and inherits that source's grain", () => {
+    const site = { type: "site", siteId: "s1" };
+    const card = dashboardCardV2Schema.parse({
+      ...scopedAlignmentCard(),
+      queries: [
+        {
+          id: "visits",
+          kind: "explore",
+          source: site,
+          context: { filterMode: "inherit", scopePreference: "auto" },
+          definition: {
+            source: "visit",
+            dimensions: [],
+            measures: [{ id: "views", operation: "metric", metric: "views" }],
+          },
+        },
+      ],
+      transforms: [
+        {
+          id: "unused",
+          kind: "project",
+          inputs: ["visits"],
+          params: { fields: [{ fieldId: "gone" }] },
+        },
+        {
+          id: "legacy",
+          kind: "formula",
+          inputs: ["unused", "visits"],
+          params: {
+            dialect: "legacy-af",
+            outputs: [
+              {
+                fieldId: "out",
+                expression: "A",
+                variables: [
+                  { name: "A", ref: { datasetId: "visits", fieldId: "views" } },
+                  { name: "B", ref: { datasetId: "unused", fieldId: "gone" } },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      visualization: {
+        mode: "preset",
+        presetId: "table",
+        presetVersion: 1,
+        bindings: {},
+      },
+    });
+    const shapes = inferCanvasCardSchema(card),
+      source = shapes.get("visits");
+    if (source?.status !== "known" || !source.grain)
+      throw new Error("Expected declared Visit grain");
+    expect(shapes.get("unused")).toMatchObject({
+      status: "error",
+      code: "unknown_field",
+    });
+    expect(shapes.get("legacy")).toMatchObject({
+      status: "known",
+      grain: source.grain,
+      columns: [{ id: "out", type: "number" }],
+    });
+  });
+
+  it("defers a pivot-generated projection until the read, without admitting a typo or an unrelated alias", () => {
+    const generated = "p-0123456789abcdef";
+    const expression = (id: string, expression: string) => ({
+      id,
+      kind: "formula",
+      inputs: ["wide"],
+      params: {
+        dialect: "expr-v1",
+        outputs: [
+          {
+            fieldId: "derived",
+            expression,
+            variables: [
+              { name: "x", ref: { datasetId: "wide", fieldId: generated } },
+            ],
+          },
+        ],
+      },
+    });
+    const card = dashboardCardV2Schema.parse({
+      ...scopedAlignmentCard(),
+      queries: [
+        {
+          id: "q",
+          kind: "fixed",
+          shape: "category-series",
+          definitionId: "traffic.views",
+          semanticParams: { dimension: "geo.country" },
+          source: { type: "site", siteId: "s1" },
+          context: { filterMode: "inherit", scopePreference: "auto" },
+        },
+      ],
+      transforms: [
+        {
+          id: "wide",
+          kind: "pivot",
+          inputs: ["q"],
+          params: {
+            rowFields: ["label"],
+            columnField: "category",
+            measures: ["value"],
+          },
+        },
+        {
+          id: "renamed",
+          kind: "project",
+          inputs: ["wide"],
+          params: {
+            fields: [
+              { fieldId: "label", as: "country" },
+              { fieldId: generated, as: "candidate" },
+            ],
+          },
+        },
+        {
+          id: "bad",
+          kind: "project",
+          inputs: ["wide"],
+          params: {
+            fields: [
+              { fieldId: generated },
+              { fieldId: "not-a-generated-key" },
+            ],
+          },
+        },
+        expression("malformed", "x + )"),
+        expression("missing-variable", "x + typo"),
+      ],
+      visualization: {
+        mode: "preset",
+        presetId: "table",
+        presetVersion: 1,
+        bindings: {},
+      },
+    });
+    const schemas = inferCanvasCardSchema(card);
+    expect(schemas.get("wide")).toMatchObject({
+      status: "dynamic",
+      columns: [{ id: "label" }],
+    });
+    expect(schemas.get("renamed")).toMatchObject({
+      status: "dynamic",
+      columns: [{ id: "country" }],
+    });
+    expect(schemas.get("bad")).toMatchObject({
+      status: "error",
+      code: "unknown_field",
+    });
+    for (const [datasetId, index] of [
+      ["malformed", 3],
+      ["missing-variable", 4],
+    ] as const)
+      expect(schemas.get(datasetId)).toMatchObject({
+        status: "error",
+        code: "invalid_formula",
+        path: ["transforms", index, "params", "outputs", 0, "expression"],
+      });
+    const resolve = canvasSchemaResolvers(schemas).field;
+    expect(resolve({ datasetId: "renamed", fieldId: "candidate" })).toEqual({
+      type: "unknown",
+    });
+    expect(resolve({ datasetId: "renamed", fieldId: "typo" })).toBeUndefined();
+    expect(resolve({ datasetId: "wide", fieldId: "typo" })).toBeUndefined();
+  });
+
   it("pinpoints missing Pivot row, category and measure fields only when the corresponding dataset is demanded", () => {
     const site = { type: "site", siteId: "s1" };
     const context = { filterMode: "inherit", scopePreference: "auto" };

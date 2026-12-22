@@ -116,7 +116,7 @@ export function getCanvasColumn(
 
 export function assertCanvasNumericColumn(
   column: DatasetColumn,
-  meter: CanvasTransformMeter,
+  meter: Pick<CanvasTransformMeter, "path">,
 ): void {
   if (
     column.type !== "number" &&

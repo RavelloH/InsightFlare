@@ -5,7 +5,6 @@ import {
   canvasTransformSchema,
   executeCanvasComparisonTransforms,
   executeCanvasTransforms,
-  executeInternalCanvasCastDag,
   executeInternalDemandedTransforms,
   executeInternalScopedMetricDag,
 } from "@/lib/analytics/canvas-transforms";
@@ -364,7 +363,7 @@ describe("closed native conditional result aggregation", () => {
   });
 });
 
-describe("closed representational casts", () => {
+describe("persisted exact representational casts", () => {
   type Mode = Parameters<typeof canonicalCastColumn>[2];
   const cast = (
     mode: Mode,
@@ -397,7 +396,7 @@ describe("closed representational casts", () => {
       missing,
       nul,
     ]);
-    const read = executeInternalCanvasCastDag(
+    const read = executeCanvasTransforms(
       [native],
       [
         cast("integer-to-text"),
@@ -428,14 +427,17 @@ describe("closed representational casts", () => {
     });
     expect(restored.columns[2]?.dimensionIdentity).toBeUndefined();
     expect(restored.totals).toBeUndefined();
+    expect(canvasTransformSchema.parse(cast("integer-to-text"))).toEqual(
+      cast("integer-to-text"),
+    );
     expect(
-      canvasTransformSchema.safeParse(cast("integer-to-text")).success,
+      canvasTransformSchema.safeParse({
+        ...cast("integer-to-text"),
+        params: { ...cast("integer-to-text").params, proof: true },
+      }).success,
     ).toBe(false);
     expect(
-      executeInternalCanvasCastDag(
-        [native],
-        [cast("integer-to-text", "in", "in")],
-      ),
+      executeCanvasTransforms([native], [cast("integer-to-text", "in", "in")]),
     ).toMatchObject({
       ok: false,
       issue: {
@@ -454,7 +456,7 @@ describe("closed representational casts", () => {
       nul,
       missing,
     ]);
-    const result = executeInternalCanvasCastDag(
+    const result = executeCanvasTransforms(
       [native],
       [
         cast("epoch-ms-to-utc"),
@@ -534,10 +536,7 @@ describe("closed representational casts", () => {
     ];
     for (const [mode, column, value] of invalid)
       expect(
-        executeInternalCanvasCastDag(
-          [tagged(column, [nul, value])],
-          [cast(mode)],
-        ),
+        executeCanvasTransforms([tagged(column, [nul, value])], [cast(mode)]),
       ).toMatchObject({
         ok: false,
         issue: {
@@ -546,7 +545,7 @@ describe("closed representational casts", () => {
         },
       });
     expect(
-      executeInternalCanvasCastDag(
+      executeCanvasTransforms(
         [tagged(count, [v(1000)])],
         [cast("epoch-ms-to-utc")],
       ),
@@ -558,7 +557,7 @@ describe("closed representational casts", () => {
       },
     });
     const approximate = tagged(count, [v(3)]);
-    const result = executeInternalCanvasCastDag(
+    const result = executeCanvasTransforms(
       [
         {
           ...approximate,

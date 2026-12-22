@@ -1,24 +1,31 @@
 import { z } from "zod";
 
+import { canvasFormulaDeclarationIssue } from "@/lib/analytics/canvas-formula";
 import {
-  executeCanvasTransforms,
+  canvasDeclaredSources,
+  inferCanvasFormulaColumns,
   planNamedCanvasFormulaOutput,
 } from "@/lib/analytics/canvas-transforms";
 import {
   CANVAS_TRANSFORM_LIMITS,
   type CanvasDemandTransform,
+  type CanvasTransform,
+  canvasTransformSchema,
   isCanvasDemandTransform,
 } from "@/lib/analytics/canvas-transforms-schema";
 import {
   CanvasTransformFailure,
   type CanvasTransformIssue,
   failCanvasTransform,
+  uniqueCanvasColumns,
 } from "@/lib/analytics/canvas-transforms-support";
 import {
   alignCanvasColumns,
+  inferCanvasTableColumns,
   isCanvasPivotGeneratedFieldId,
   projectCanvasColumns,
 } from "@/lib/analytics/canvas-transforms-table";
+import { inferCanvasWindowColumns } from "@/lib/analytics/canvas-transforms-window";
 import {
   type ColumnRef,
   columnRefSchema,
@@ -27,6 +34,7 @@ import {
   type DatasetTable,
   type DatasetWindow,
 } from "@/lib/analytics/dataset";
+import { parseFormula } from "@/lib/custom-dashboards/calc/formula";
 import { DASHBOARD_LIMITS } from "@/lib/custom-dashboards/contract/config";
 import {
   type DashboardCardV2,
@@ -53,8 +61,7 @@ import { fixedDatasetColumns } from "./canvas-fixed-dataset";
  * which fields each query and transform produces and what they mean.
  *
  * Fixed and Explore columns come from the same builders the reads use, and
- * transforms run through the real executor on empty tables, so the schema
- * cannot drift from execution. A pivot's columns are named after data values
+ * operators share their pure column contracts with the row executor. A pivot's columns are named after data values
  * and are only known after a read. A member-site breakdown is assumed to be
  * the complete additive partition it normally is; a read that comes back
  * truncated downgrades it, and the renderer reports that.
@@ -74,6 +81,8 @@ export type CanvasDatasetSchema =
       readonly kind: "table";
       readonly columns: readonly DatasetColumn[];
       readonly reason: "pivot";
+      readonly deferred: DeferredFields;
+      readonly grain?: string;
     }
   | {
       readonly status: "error";
@@ -723,91 +732,512 @@ const errorOf = (
   message: error instanceof Error ? error.message : String(error),
 });
 
-/** Schemas of every query and transform output, in card order. */
+type DeferredFields = {
+  readonly generated: boolean;
+  readonly ids: readonly string[];
+};
+
+interface StaticTable {
+  readonly id: string;
+  readonly columns: readonly DatasetColumn[];
+  readonly grain?: string;
+  readonly deferred?: DeferredFields;
+}
+
+function declaredColumns(
+  node: CanvasTransform,
+  inputs: readonly StaticTable[],
+  path: CanvasTransformIssue["path"],
+): readonly DatasetColumn[] {
+  switch (node.kind) {
+    case "formula":
+      return inferCanvasFormulaColumns(node, inputs, { path });
+    case "normalize":
+    case "window":
+      return inferCanvasWindowColumns(node, inputs[0]!, { path });
+    default:
+      return inferCanvasTableColumns(node, inputs, { path });
+  }
+}
+
+/** Only pivot can introduce variable field names. Its descendants may rename one
+ * to a fixed alias. A spelling outside these sets is a static error, not an
+ * excuse to defer the entire node or all of its visualization bindings. */
+function inferDynamicCanvasColumns(
+  node: CanvasTransform,
+  inputs: readonly StaticTable[],
+  path: CanvasTransformIssue["path"],
+  infer: () => readonly DatasetColumn[],
+): { columns: readonly DatasetColumn[]; deferred?: DeferredFields } {
+  const finish = (
+    columns: readonly DatasetColumn[],
+    generated = false,
+    ids: readonly string[] = [],
+  ) => {
+    const names = [...columns.map((c) => c.id), ...ids];
+    if (new Set(names).size !== names.length)
+      failCanvasTransform("duplicate_field", path, "Duplicate output field");
+    if (names.length > CANVAS_TRANSFORM_LIMITS.columns)
+      failCanvasTransform("budget", path, "Too many output columns");
+    return {
+      columns,
+      ...(generated || ids.length ? { deferred: { generated, ids } } : {}),
+    };
+  };
+  if (!inputs.some((t) => t.deferred))
+    return finish(infer(), node.kind === "pivot");
+  const first = inputs[0]!;
+  const possible = (table: StaticTable, id: string) =>
+    !!table.deferred &&
+    (table.deferred.ids.includes(id) ||
+      (table.deferred.generated && isCanvasPivotGeneratedFieldId(id)));
+  const read = (
+    table: StaticTable,
+    id: string,
+    at: readonly (string | number)[],
+  ) => {
+    const column = table.columns.find((c) => c.id === id);
+    if (!column && !possible(table, id))
+      failCanvasTransform(
+        "unknown_field",
+        [...path, "params", ...at],
+        "Unknown field " + id,
+      );
+    return column;
+  };
+  const locate = { path };
+  const columns: DatasetColumn[] = [];
+  const ids: string[] = [];
+  const append = (id: string, col?: DatasetColumn) => {
+    if (col) columns.push(col.id === id ? col : { ...col, id });
+    else ids.push(id);
+  };
+  const pass = () => {
+    columns.push(...first.columns);
+    ids.push(...(first.deferred?.ids ?? []));
+  };
+  const wildcard = first.deferred?.generated ?? false;
+  switch (node.kind) {
+    case "cast": {
+      const { fieldId, as } = node.params;
+      const source = read(first, fieldId, ["fieldId"]);
+      if (first.deferred?.ids.includes(as))
+        failCanvasTransform(
+          "duplicate_field",
+          [...path, "params", "as"],
+          "A cast requires a fresh output field",
+        );
+      if (source) return finish(infer(), wildcard, first.deferred?.ids);
+      if (first.columns.some((column) => column.id === as))
+        failCanvasTransform(
+          "duplicate_field",
+          [...path, "params", "as"],
+          "A cast requires a fresh output field",
+        );
+      return finish(first.columns, wildcard, [
+        ...(first.deferred?.ids ?? []),
+        as,
+      ]);
+    }
+    case "project":
+      for (const [i, field] of node.params.fields.entries()) {
+        const col = read(first, field.fieldId, ["fields", i, "fieldId"]);
+        append(
+          field.as ?? field.fieldId,
+          col &&
+            (field.label !== undefined ? { ...col, label: field.label } : col),
+        );
+      }
+      return finish(columns, false, ids);
+    case "sort":
+      node.params.order.forEach((order, i) =>
+        read(first, order.fieldId, ["order", i, "fieldId"]),
+      );
+      return finish(first.columns, wildcard, first.deferred?.ids);
+    case "filter": {
+      const predicates = node.params.predicates.filter((predicate, i) =>
+        read(first, predicate.fieldId, ["predicates", i, "fieldId"]),
+      );
+      // Keep the real literal/type checks for all statically resolved predicates.
+      inferCanvasTableColumns(
+        { ...node, params: { ...node.params, predicates } },
+        inputs,
+        locate,
+      );
+      return finish(first.columns, wildcard, first.deferred?.ids);
+    }
+    case "pivot":
+      node.params.rowFields.forEach((id, i) =>
+        append(id, read(first, id, ["rowFields", i])),
+      );
+      read(first, node.params.columnField, ["columnField"]);
+      node.params.measures.forEach((id, i) => read(first, id, ["measures", i]));
+      return finish(columns, true, ids);
+    case "group": {
+      const keys = node.params.keys.filter((id, i) => {
+        if (read(first, id, ["keys", i])) return true;
+        ids.push(id);
+        return false;
+      });
+      const measures = node.params.measures.filter((m, i) => {
+        if (
+          m.fieldId === undefined ||
+          read(first, m.fieldId, ["measures", i, "fieldId"])
+        )
+          return true;
+        ids.push(m.as);
+        return false;
+      });
+      return finish(
+        inferCanvasTableColumns(
+          { ...node, params: { keys, measures } },
+          inputs,
+          locate,
+        ),
+        false,
+        ids,
+      );
+    }
+    case "align": {
+      const right = inputs[1]!;
+      const keys = node.params.keys.filter((key, i) => {
+        const leftKey = read(first, key.left, ["keys", i, "left"]);
+        const rightKey = read(right, key.right, ["keys", i, "right"]);
+        return !!leftKey && !!rightKey;
+      });
+      ids.push(...(first.deferred?.ids ?? []));
+      const explicit = node.params.rightFields;
+      const rightFields = explicit?.filter((f, i) => {
+        if (read(right, f.fieldId, ["rightFields", i, "fieldId"])) return true;
+        ids.push(f.as);
+        return false;
+      });
+      if (!explicit) ids.push(...(right.deferred?.ids ?? []));
+      return finish(
+        inferCanvasTableColumns(
+          { ...node, params: { ...node.params, keys, rightFields } },
+          inputs,
+          locate,
+        ),
+        wildcard || (!explicit && !!right.deferred?.generated),
+        ids,
+      );
+    }
+    case "unpivot": {
+      const keys = node.params.keyFields.filter((id, i) => {
+        if (read(first, id, ["keyFields", i])) return true;
+        ids.push(id);
+        return false;
+      });
+      const known = node.params.fields.filter((id, i) =>
+        read(first, id, ["fields", i]),
+      );
+      if (!known.length) {
+        // No sample has declared metadata; neither copy a guessed type nor
+        // widen the result to arbitrary names.
+        return finish(
+          keys.map((id) => first.columns.find((c) => c.id === id)!),
+          false,
+          [...ids, node.params.nameField, node.params.valueField],
+        );
+      }
+      const result = inferCanvasTableColumns(
+        { ...node, params: { ...node.params, keyFields: keys, fields: known } },
+        inputs,
+        locate,
+      );
+      // Runtime takes the first column's label and complete metadata, not that
+      // of an arbitrary later known operand.
+      const sampleKnown = known[0] === node.params.fields[0];
+      return finish(
+        sampleKnown
+          ? result
+          : result.filter((c) => c.id !== node.params.valueField),
+        false,
+        sampleKnown ? ids : [...ids, node.params.valueField],
+      );
+    }
+    case "formula": {
+      if (node.params.dialect === "legacy-af") {
+        const output = node.params.outputs[0]!;
+        const parsed = parseFormula(output.expression);
+        if (!parsed.ok)
+          return failCanvasTransform(
+            "invalid_formula",
+            [...path, "params", "outputs", 0, "expression"],
+            "Invalid legacy formula",
+          );
+        let axisSource: StaticTable | undefined;
+        let unresolved = false;
+        for (const operand of parsed.operands) {
+          const ix = output.variables.findIndex((v) => v.name === operand);
+          const ref = output.variables[ix]?.ref;
+          const source = ref && inputs.find((t) => t.id === ref.datasetId);
+          if (!source || !ref)
+            return failCanvasTransform(
+              "unknown_dataset",
+              path,
+              "Missing legacy operand " + operand,
+            );
+          axisSource ??= source;
+          const field = read(source, ref.fieldId, [
+            "outputs",
+            0,
+            "variables",
+            ix,
+            "ref",
+            "fieldId",
+          ]);
+          unresolved ||= !field || !!source.deferred;
+        }
+        if (!unresolved || !axisSource) return finish(infer());
+        // Legacy keeps only its first operand's first instant dimension and
+        // the formula. It never passes arbitrary non-time fields through.
+        const axis = axisSource.columns.filter(
+          (c) => c.type === "instant" && c.role === "dimension",
+        );
+        if (!axisSource.deferred)
+          return finish(axis.slice(0, 1), false, [output.fieldId]);
+        return finish([], axisSource.deferred.generated, [
+          ...new Set([
+            ...axis.map((c) => c.id),
+            ...axisSource.deferred.ids,
+            output.fieldId,
+          ]),
+        ]);
+      }
+      pass();
+      for (const [i, output] of node.params.outputs.entries()) {
+        let complete = true;
+        for (const [v, variable] of output.variables.entries()) {
+          const source =
+            variable.ref.datasetId === node.id
+              ? { id: node.id, columns, deferred: { generated: false, ids } }
+              : first;
+          const col = read(source, variable.ref.fieldId, [
+            "outputs",
+            i,
+            "variables",
+            v,
+            "ref",
+            "fieldId",
+          ]);
+          if (!col) complete = false;
+        }
+        if (!complete) {
+          const issue = canvasFormulaDeclarationIssue(
+            output.expression,
+            output.variables.map((v) => v.name),
+          );
+          if (issue)
+            failCanvasTransform(
+              "invalid_formula",
+              [...path, "params", "outputs", i, "expression"],
+              issue.code + " at character " + issue.offset,
+            );
+        }
+        append(
+          output.fieldId,
+          complete
+            ? planNamedCanvasFormulaOutput(columns, output, i, path).column(
+                false,
+              )
+            : undefined,
+        );
+      }
+      return finish(columns, wildcard, ids);
+    }
+    case "window":
+    case "normalize": {
+      const p = node.params;
+      const field = read(first, p.fieldId, ["fieldId"]);
+      p.partitionBy.forEach((id, i) => read(first, id, ["partitionBy", i]));
+      const order = (p.order ?? []).filter((o, i) =>
+        read(first, o.fieldId, ["order", i, "fieldId"]),
+      );
+      const end =
+        node.kind === "window" ? node.params.bucketEndField : undefined;
+      const endColumn = end ? read(first, end, ["bucketEndField"]) : undefined;
+      // The assumptions of a contiguous window apply to a known endpoint even
+      // if the other endpoint is dynamic.
+      if (node.kind === "window" && node.params.gap === "contiguous") {
+        const firstOrder = p.order?.[0];
+        const start =
+          firstOrder && first.columns.find((c) => c.id === firstOrder.fieldId);
+        if (
+          (endColumn && endColumn.type !== "instant") ||
+          (start && start.type !== "instant")
+        )
+          failCanvasTransform(
+            "incompatible_keys",
+            path,
+            "Contiguous windows require exact calendar bucket boundaries",
+          );
+      }
+      if (!field)
+        return finish(first.columns, wildcard, [
+          ...(first.deferred?.ids ?? []),
+          p.as,
+        ]);
+      const projected =
+        node.kind === "window"
+          ? {
+              ...node,
+              params: {
+                ...node.params,
+                partitionBy: [],
+                order,
+                // Bucket continuity is a runtime obligation when boundary columns are unknown.
+                gap: "availableOnly" as const,
+              },
+            }
+          : { ...node, params: { ...node.params, partitionBy: [], order } };
+      return finish(
+        inferCanvasWindowColumns(projected, first, locate),
+        wildcard,
+        first.deferred?.ids,
+      );
+    }
+    case "seriesSplit": {
+      const p = node.params;
+      const spec = p.ranking;
+      const series = read(first, p.seriesField, ["seriesField"]);
+      const weight = read(first, p.weightField, ["weightField"]);
+      const periods = p.periodKeys.map((id, i) =>
+        read(first, id, ["periodKeys", i]),
+      );
+      let rankReady = true;
+      if (spec) {
+        const key = read(inputs[1]!, spec.seriesField, [
+          "ranking",
+          "seriesField",
+        ]);
+        const w = read(inputs[1]!, spec.weightField, [
+          "ranking",
+          "weightField",
+        ]);
+        rankReady = !!key && !!w;
+      }
+      if (series && weight && periods.every(Boolean) && rankReady)
+        return finish(
+          infer(),
+          p.other === "off" && wildcard,
+          p.other === "off" ? first.deferred?.ids : [],
+        );
+      if (p.other === "off")
+        return finish(first.columns, wildcard, first.deferred?.ids);
+      for (const [i, id] of p.periodKeys.entries()) append(id, periods[i]);
+      append(p.seriesField, series);
+      append(p.weightField, weight);
+      // Restrict the optional marker to its declared name even pending the read.
+      ids.push("canvas-other");
+      return finish(columns, false, ids);
+    }
+  }
+}
+
+/** Pure declarations only: no sample rows, execution budget, or synthetic
+ * completeness, report window or totals. Runtime must still prove cardinality,
+ * partition coverage, actual values and temporal coincidence. */
 export function inferCanvasCardSchema(
   card: Pick<PrivateCanvasPreviewCard, "queries" | "transforms">,
 ): Map<string, CanvasDatasetSchema> {
   const schemas = new Map<string, CanvasDatasetSchema>();
-  const tables = new Map<string, DatasetTable>();
+  const tables = new Map<string, StaticTable>();
+  const depths = new Map<string, number>();
   for (const [index, query] of card.queries.entries()) {
     try {
       const { kind, columns, grain } = queryColumns(query);
-      schemas.set(query.id, {
-        status: "known",
-        id: query.id,
-        kind,
-        columns,
-        ...(grain ? { grain } : {}),
-      });
-      // Funnel and cohort results are business datasets: transforms cannot
-      // take them as tables, exactly as at read time.
-      if (kind === "table")
-        tables.set(query.id, emptyTable(query.id, columns, grain));
+      const table = { id: query.id, columns, ...(grain ? { grain } : {}) };
+      schemas.set(query.id, { ...table, status: "known", kind });
+      if (kind === "table") tables.set(query.id, table);
+      depths.set(query.id, 0);
     } catch (error) {
       schemas.set(query.id, errorOf(query.id, error, ["queries", index]));
     }
   }
-  for (const [index, transform] of card.transforms.entries()) {
-    const inputs = transform.inputs.flatMap((id) => {
-      const table = tables.get(id);
-      return table ? [table] : [];
-    });
-    const blocked = transform.inputs.find((id) => !tables.has(id));
-    if (blocked !== undefined) {
-      const upstream = schemas.get(blocked);
-      schemas.set(transform.id, {
-        status: "error",
-        id: transform.id,
-        code: upstream ? "input_unavailable" : "unknown_dataset",
-        path: ["transforms", index, "inputs"],
-        message: upstream
-          ? `Input ${blocked} has no usable schema`
-          : `Unknown input ${blocked}`,
-      });
-      continue;
+  for (const [index, raw] of card.transforms.entries()) {
+    const path = ["transforms", index] as const;
+    try {
+      const parsed = canvasTransformSchema.safeParse(raw);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        failCanvasTransform(
+          "invalid_transform",
+          [...path, ...(issue?.path.map(String) ?? [])],
+          issue?.message ?? "Invalid transform",
+        );
+      }
+      const node = parsed.data;
+      if (schemas.has(node.id))
+        failCanvasTransform(
+          "invalid_transform",
+          [...path, "id"],
+          "Duplicate dataset ID",
+        );
+      const { ids, grainSource } = canvasDeclaredSources(node, { path });
+      const blocked = ids.find((id) => !tables.has(id));
+      if (blocked !== undefined) {
+        const known = schemas.has(blocked);
+        schemas.set(node.id, {
+          status: "error",
+          id: node.id,
+          code: known ? "input_unavailable" : "unknown_dataset",
+          path: [...path, "inputs"],
+          message: known
+            ? `Input ${blocked} has no usable schema`
+            : `Unknown input ${blocked}`,
+        });
+        continue;
+      }
+      const inputs = ids.map((id) => tables.get(id)!);
+      const depth = 1 + Math.max(0, ...ids.map((id) => depths.get(id) ?? 0));
+      if (
+        depth > CANVAS_TRANSFORM_LIMITS.depth ||
+        index >= CANVAS_TRANSFORM_LIMITS.nodes
+      )
+        failCanvasTransform(
+          "budget",
+          path,
+          "Transform graph exceeds the depth or node limit",
+        );
+      for (const input of inputs) {
+        if (input.columns.length > CANVAS_TRANSFORM_LIMITS.columns)
+          failCanvasTransform(
+            "budget",
+            path,
+            "Input table exceeds transform limits",
+          );
+        uniqueCanvasColumns(input.columns, { path });
+      }
+      const { columns, deferred } = inferDynamicCanvasColumns(
+        node,
+        inputs,
+        path,
+        () => declaredColumns(node, inputs, path),
+      );
+      const grain = grainSource ? tables.get(grainSource)?.grain : undefined;
+      const table = { id: node.id, columns, ...(grain ? { grain } : {}) };
+      tables.set(node.id, { ...table, deferred });
+      depths.set(node.id, depth);
+      schemas.set(
+        node.id,
+        deferred
+          ? {
+              ...table,
+              status: "dynamic",
+              kind: "table",
+              reason: "pivot",
+              deferred,
+            }
+          : { ...table, status: "known", kind: "table" },
+      );
+    } catch (error) {
+      if (!(error instanceof CanvasTransformFailure)) throw error;
+      tables.delete(raw.id);
+      depths.delete(raw.id);
+      schemas.set(raw.id, { status: "error", id: raw.id, ...error.issue });
     }
-    const result = executeCanvasTransforms(inputs, [transform]);
-    if (!result.ok) {
-      schemas.set(transform.id, {
-        status: "error",
-        id: transform.id,
-        code: result.issue.code,
-        path: ["transforms", index, ...result.issue.path.slice(2)],
-        message: result.issue.message,
-      });
-      continue;
-    }
-    const output = result.datasets.get(transform.id);
-    if (!output || output.kind !== "table") {
-      schemas.set(transform.id, {
-        status: "error",
-        id: transform.id,
-        code: "unsupported_shape",
-        path: ["transforms", index],
-        message: "Transform produced no table",
-      });
-      continue;
-    }
-    const grain = output.metadata.grain;
-    tables.set(transform.id, emptyTable(transform.id, output.columns, grain));
-    schemas.set(
-      transform.id,
-      transform.kind === "pivot"
-        ? {
-            status: "dynamic",
-            id: transform.id,
-            kind: "table",
-            columns: output.columns,
-            reason: "pivot",
-          }
-        : {
-            status: "known",
-            id: transform.id,
-            kind: "table",
-            columns: output.columns,
-            ...(grain ? { grain } : {}),
-          },
-    );
   }
   return schemas;
 }
@@ -832,7 +1262,12 @@ export function canvasSchemaResolvers(
       if (schema.status === "error") return { type: "unknown" };
       const column = schema.columns.find((item) => item.id === fieldId);
       if (!column)
-        return schema.status === "dynamic" ? { type: "unknown" } : undefined;
+        return schema.status === "dynamic" &&
+          (schema.deferred.ids.includes(fieldId) ||
+            (schema.deferred.generated &&
+              isCanvasPivotGeneratedFieldId(fieldId)))
+          ? { type: "unknown" }
+          : undefined;
       return {
         ...column,
         ...(schema.status === "known" && schema.grain
@@ -885,7 +1320,12 @@ export function canvasSchemaKey(
     [...schemas.values()].map((schema) =>
       schema.status === "error"
         ? [schema.id, "error"]
-        : [schema.id, schema.columns.map((column) => column.id)],
+        : [
+            schema.id,
+            schema.status,
+            schema.columns.map((column) => column.id),
+            ...(schema.status === "dynamic" ? [schema.deferred] : []),
+          ],
     ),
   );
 }

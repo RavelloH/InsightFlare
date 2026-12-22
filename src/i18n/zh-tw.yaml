@@ -4538,6 +4538,11 @@ customDashboards:
       leftInput: "左側資料"
       rightInput: "右側資料"
       rankingInput: "排名依據資料"
+      cast: "轉換欄位類型"
+      castMode: "轉換方式"
+      chooseCast: "選擇轉換方式"
+      castIncompatible: "請選擇類型與單位適用於此轉換的欄位。"
+      castNameUsed: "請使用新的結果欄位名稱，輸入資料中已有此欄位。"
       rankingSame: "與輸入資料相同"
       inputMissing: "請選擇排在這一步之前的資料。"
       stepLabel: "計算 {index}"
@@ -4598,6 +4603,7 @@ customDashboards:
       project: "選擇欄位"
       align: "合併兩份資料"
       about:
+        cast: "新增轉換後的欄位，保留原欄位。預覽時會檢查每個值能否精確轉換。"
         formula: "以變數參照欄位，計算出新欄位，例如轉換率 = 轉換 / 訪客 × 100。"
         filter: "只保留符合條件的列。"
         sort: "依一個或多個欄位排序。"
@@ -4610,6 +4616,11 @@ customDashboards:
         project: "只保留需要的欄位，並可重新命名。"
         align: "將兩份資料依相同欄位對齊，方便在公式中一起計算。"
       options:
+        cast:
+          integer-to-text: "整數轉文字"
+          text-to-integer: "文字轉整數"
+          epoch-ms-to-utc: "Unix 毫秒時間戳記轉 UTC 文字"
+          utc-to-epoch-ms: "UTC 文字轉 Unix 毫秒時間戳記"
         direction:
           asc: "遞增"
           desc: "遞減"

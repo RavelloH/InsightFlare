@@ -241,6 +241,68 @@ describe("Canvas calculations", () => {
     });
   });
 
+  it("authors an exact conversion without overwriting its source and reopens it for editing", async () => {
+    let saved: CanvasTransform[] = [];
+    await harness(async ({ click, fill, choose, contents, result }) => {
+      await click("Add calculation");
+      await choose("Calculation", "cast");
+      await choose("Field", "page");
+      // The draft started as integer → text. Changing the field must not silently
+      // change its meaning, nor allow this mode to pass for a string column.
+      await click("Add");
+      expect(contents()).toContain("compatible types and units");
+      expect(result()).toEqual([]);
+      await choose("Conversion", "text-to-integer");
+      await fill("Result field name", "value");
+      await click("Add");
+      expect(contents()).toContain("input already has this field");
+      expect(result()).toEqual([]);
+      await fill("Result field name", "page_as_number");
+      await click("Add");
+      expect(result()).toEqual([
+        {
+          id: expect.any(String),
+          kind: "cast",
+          inputs: ["q"],
+          params: {
+            fieldId: "page",
+            mode: "text-to-integer",
+            as: "page_as_number",
+          },
+        },
+      ]);
+      // Reopen the ordinary persisted config shape, not a retained React draft.
+      saved = dashboardCardV2Schema.parse(
+        JSON.parse(
+          JSON.stringify({
+            ...fixture,
+            transforms: result(),
+          }),
+        ),
+      ).transforms;
+    });
+    await harness(async ({ click, fill, choose, contents, result }) => {
+      expect(contents()).toContain("Convert field type");
+      await click("Edit");
+      await choose("Field", "value");
+      await choose("Conversion", "integer-to-text");
+      await fill("Result field name", "views_as_text");
+      await click("Save");
+      expect(result()).toEqual([
+        {
+          id: saved[0]!.id,
+          kind: "cast",
+          inputs: ["q"],
+          params: {
+            fieldId: "value",
+            mode: "integer-to-text",
+            as: "views_as_text",
+          },
+        },
+      ]);
+    }, saved);
+  });
+
   it("lets a later result read an earlier one", async () => {
     await harness(async ({ click, fill, choose, result }) => {
       await click("Add calculation");

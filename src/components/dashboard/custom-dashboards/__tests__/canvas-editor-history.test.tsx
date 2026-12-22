@@ -210,6 +210,49 @@ describe("editing the data behind a chart", () => {
     return () => session;
   }
 
+  it("undoes an added exact cast and restores the same saved field on redo", () => {
+    const initial = dashboardCardV2Schema.parse({
+      id: "cast-card",
+      queries: [
+        {
+          id: "q",
+          kind: "fixed",
+          shape: "scalar",
+          definitionId: "traffic.views",
+          source: { type: "site", siteId: "site-a" },
+          context: { filterMode: "inherit" },
+        },
+      ],
+      transforms: [],
+      visualization: {
+        mode: "preset",
+        presetId: "metric",
+        presetVersion: 1,
+        bindings: { value: [{ datasetId: "q", fieldId: "value" }] },
+      },
+    });
+    const api = mount(initial);
+    const step = {
+      id: "converted_views",
+      kind: "cast" as const,
+      inputs: ["q"],
+      params: {
+        fieldId: "value",
+        as: "views_text",
+        mode: "integer-to-text" as const,
+      },
+    };
+    act(() => api().actions.changeTransforms([step]));
+    expect(api().draft.card.transforms).toEqual([step]);
+    act(() => api().draft.history.undo());
+    expect(api().draft.card).toEqual(initial);
+    act(() => api().draft.history.redo());
+    const restored = dashboardCardV2Schema.parse(
+      JSON.parse(JSON.stringify(api().draft.card)),
+    );
+    expect(restored).toEqual({ ...initial, transforms: [step] });
+  });
+
   it("moves an example to the selected event source, but preserves an authored query when switching charts", () => {
     const api = mount();
     const original = api().draft.card.queries[0]!;

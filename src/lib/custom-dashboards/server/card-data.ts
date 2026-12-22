@@ -3,7 +3,7 @@ import { z } from "zod";
 import {
   type CanvasTransformIssue,
   createInternalReadyCanvasDemand,
-  executeCanvasComparisonTransforms,
+  executeCanvasCardTransforms,
   executeCanvasTransforms,
   executeInternalDemandedTransforms,
   executeInternalScopedMetricDag,
@@ -3424,34 +3424,23 @@ export async function readCanvasCardData(
   const reference = queries.flatMap((query) =>
     query.status !== "error" && query.reference ? [query.reference] : [],
   );
-  const transforms = reference.length
-    ? executeCanvasComparisonTransforms(
-        inputs,
-        reference,
-        card.transforms,
-        signal,
-      )
-    : {
-        current: executeCanvasTransforms(inputs, card.transforms, signal),
-        reference: undefined,
-      };
-  const datasets = transforms.current.ok
-    ? [...transforms.current.datasets.values()]
-    : inputs;
-  const referenceDatasets = transforms.reference?.ok
-    ? [...transforms.reference.datasets.values()]
-    : reference;
+  const transforms = executeCanvasCardTransforms(
+    inputs,
+    reference,
+    card.transforms,
+    signal,
+  );
+  const datasets = transforms.current.datasets;
+  const referenceDatasets = transforms.reference?.datasets ?? reference;
   const transformIssues: CanvasCardRead["transformIssues"] = [
-    ...(transforms.current.ok
-      ? transforms.current.issues
-      : [transforms.current.issue]
-    ).map((issue) => ({ side: "current" as const, issue })),
-    ...(transforms.reference
-      ? (transforms.reference.ok
-          ? transforms.reference.issues
-          : [transforms.reference.issue]
-        ).map((issue) => ({ side: "reference" as const, issue }))
-      : []),
+    ...transforms.current.issues.map((issue) => ({
+      side: "current" as const,
+      issue,
+    })),
+    ...(transforms.reference?.issues ?? []).map((issue) => ({
+      side: "reference" as const,
+      issue,
+    })),
   ];
   const text =
     card.visualization.mode === "preset" &&
@@ -3469,8 +3458,8 @@ export async function readCanvasCardData(
         ? "not_applicable"
         : "unavailable"
       : queries.every((query) => query.status === "ok") &&
-          transforms.current.ok &&
-          (!transforms.reference || transforms.reference.ok)
+          transforms.current.complete &&
+          (!transforms.reference || transforms.reference.complete)
         ? "ok"
         : queries.some((query) => query.status !== "error")
           ? "partial"

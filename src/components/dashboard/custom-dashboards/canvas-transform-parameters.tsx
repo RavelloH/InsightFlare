@@ -1,6 +1,7 @@
 import { AlignParameters, FormulaParameters } from "./canvas-transform-combine";
 import { parameterKit, type ParameterProps } from "./canvas-transform-kit";
 import {
+  CastParameters,
   NormalizeParameters,
   PivotParameters,
   ProjectParameters,
@@ -31,6 +32,8 @@ export function Parameters(
       return <GroupParameters draft={draft} set={set} kit={kit} />;
     case "window":
       return <WindowParameters draft={draft} set={set} kit={kit} />;
+    case "cast":
+      return <CastParameters draft={draft} set={set} kit={kit} />;
     case "normalize":
       return <NormalizeParameters draft={draft} set={set} kit={kit} />;
     case "pivot":

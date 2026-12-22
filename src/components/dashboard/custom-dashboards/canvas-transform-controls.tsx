@@ -3,6 +3,7 @@ import { Button } from "@insightflare/ui/button";
 import { RiAddLine, RiDeleteBinLine, RiEditLine } from "@remixicon/react";
 
 import {
+  canCastCanvasColumn,
   type CanvasTransform,
   canvasTransformSchema,
 } from "@/lib/analytics/canvas-transforms-schema";
@@ -212,6 +213,27 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
     if (draft.inputs.some((input) => !available.includes(input))) {
       setIssues([{ where: copy("input"), what: copy("inputMissing") }]);
       return;
+    }
+    if (parsed.data.kind === "cast") {
+      const { fieldId, as, mode } = parsed.data.params;
+      const inputFields = fields.filter((f) => f.datasetId === draft.inputs[0]);
+      const source = inputFields.find(({ column }) => column.id === fieldId);
+      if (
+        source?.column.unit !== undefined &&
+        !canCastCanvasColumn(source.column, mode)
+      ) {
+        setIssues([
+          { where: copy("castMode"), what: copy("castIncompatible") },
+        ]);
+        return;
+      }
+      if (
+        as === fieldId ||
+        inputFields.some(({ column }) => column.id === as)
+      ) {
+        setIssues([{ where: copy("outputName"), what: copy("castNameUsed") }]);
+        return;
+      }
     }
     let applied = parsed.data;
     if (!portable) {

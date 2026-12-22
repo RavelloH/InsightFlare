@@ -1,3 +1,8 @@
+import {
+  canCastCanvasColumn,
+  canvasRuntimeCastSchema,
+} from "@/lib/analytics/canvas-transforms-schema";
+
 import type { ParameterKit } from "./canvas-transform-kit";
 import type { ProjectField, Step } from "./canvas-transform-parts";
 import { asc, List, NumberField, Pick, Text } from "./canvas-transform-parts";
@@ -7,6 +12,46 @@ type KindProps<K extends Step["kind"]> = {
   readonly set: (step: Step) => void;
   readonly kit: ParameterKit;
 };
+
+export function CastParameters({ draft, set, kit }: KindProps<"cast">) {
+  const { field, fields, choose, copy } = kit;
+  const p = draft.params;
+  const source = fields.find(
+    ({ datasetId, column }) =>
+      datasetId === draft.inputs[0] && column.id === p.fieldId,
+  )?.column;
+  // An unread or data-named field can still be entered; preview checks its cells.
+  const modes = canvasRuntimeCastSchema.shape.params.shape.mode.options.filter(
+    (mode) => source?.unit === undefined || canCastCanvasColumn(source, mode),
+  );
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      {field(copy("field"), p.fieldId, (fieldId) =>
+        set({ ...draft, params: { ...p, fieldId } }),
+      )}
+      <Pick
+        label={copy("castMode")}
+        placeholder={copy("chooseCast")}
+        value={modes.includes(p.mode) ? p.mode : ""}
+        options={choose("cast", modes)}
+        onChange={(value) => {
+          const mode = modes.find((item) => item === value);
+          if (mode) set({ ...draft, params: { ...p, mode } });
+        }}
+      />
+      <Text
+        label={copy("outputName")}
+        value={p.as}
+        onChange={(as) => set({ ...draft, params: { ...p, as } })}
+      />
+      {modes.length === 0 && (
+        <p className="text-xs text-muted-foreground">
+          {copy("castIncompatible")}
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function NormalizeParameters({
   draft,

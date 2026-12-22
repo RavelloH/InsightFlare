@@ -142,7 +142,7 @@ export function isCanvasFormulaVariable(name: string): boolean {
   );
 }
 
-function parse(source: string): Node {
+function parse(source: string, declarations?: ReadonlySet<string>): Node {
   if (source.length > CANVAS_FORMULA_LIMITS.length)
     fail("formula_limit", CANVAS_FORMULA_LIMITS.length);
   const tokens: { text: string; offset: number }[] = [];
@@ -222,8 +222,11 @@ function parse(source: string): Node {
       if (args.length < min || args.length > max) return fail("syntax", offset);
       return create({ kind: "call", name, args, offset });
     }
-    if (isCanvasFormulaVariable(text))
+    if (isCanvasFormulaVariable(text)) {
+      if (declarations && !declarations.has(text))
+        return fail("unknown_variable", offset);
       return create({ kind: "name", name: text, offset });
+    }
     return fail("syntax", offset);
   }
   function expression(min: number, depth: number): Node {
@@ -396,6 +399,20 @@ const fnum = (value: number, unit = CANVAS_DIMENSIONLESS): FormulaValue => ({
   unit,
 });
 const bool = (value: boolean): FormulaValue => ({ kind: "boolean", value });
+
+/** Syntax, arity, limits and binding names are knowable before dynamic
+ * pivot fields supply types/units; use the same parser in either case. */
+export function canvasFormulaDeclarationIssue(
+  expression: string,
+  names: readonly string[],
+): CanvasFormulaIssue | undefined {
+  try {
+    parse(expression, new Set(names));
+  } catch (error) {
+    if (error instanceof FormulaFailure) return error.issue;
+    throw error;
+  }
+}
 
 export function compileCanvasFormula(
   expression: string,

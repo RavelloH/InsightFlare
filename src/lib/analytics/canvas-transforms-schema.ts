@@ -4,7 +4,7 @@ import {
   CANVAS_FORMULA_LIMITS,
   isCanvasFormulaVariable,
 } from "./canvas-formula";
-import { columnRefSchema } from "./dataset";
+import { columnRefSchema, type DatasetColumn } from "./dataset";
 
 export const CANVAS_TRANSFORM_LIMITS = {
   nodes: 16,
@@ -127,7 +127,7 @@ export const canvasRuntimeUnionSchema = transform(
 
 export type CanvasRuntimeUnion = z.output<typeof canvasRuntimeUnionSchema>;
 
-/** Explicit representational casts for the internal DAG only. */
+/** The saved and executed operator share one exact cast contract. */
 export const canvasRuntimeCastSchema = transform(
   "cast",
   1,
@@ -144,6 +144,34 @@ export const canvasRuntimeCastSchema = transform(
 );
 
 export type CanvasRuntimeCast = z.output<typeof canvasRuntimeCastSchema>;
+
+/** Only proven physical column representations are offered for authoring.
+ * Values (including canonical text and UTC precision) are checked on execution. */
+export function canCastCanvasColumn(
+  source: Pick<DatasetColumn, "type" | "role"> &
+    Partial<Pick<DatasetColumn, "unit">>,
+  mode: CanvasRuntimeCast["params"]["mode"],
+): boolean {
+  const { type, role, unit } = source;
+  if (unit === undefined) return false;
+  switch (mode) {
+    case "integer-to-text":
+    case "text-to-integer":
+      return (
+        type === (mode === "integer-to-text" ? "integer" : "string") &&
+        unit !== "epoch-ms" &&
+        unit !== "iso-utc-ms"
+      );
+    case "epoch-ms-to-utc":
+      return type === "instant" && role === "dimension" && unit === "epoch-ms";
+    case "utc-to-epoch-ms":
+      return (
+        type === "string" &&
+        role === "dimension" &&
+        (unit === null || unit === "iso-utc-ms")
+      );
+  }
+}
 
 /** The condition applies to already finalized native site-result rows. */
 export const canvasRuntimeConditionalSchema = transform(
@@ -283,6 +311,7 @@ export const canvasTransformSchema = z
   .discriminatedUnion("kind", [
     demandOperatorSchemas.align,
     demandOperatorSchemas.project,
+    canvasRuntimeCastSchema,
     transform("sort", 1, z.strictObject({ order: orderedFields })),
     transform(
       "filter",

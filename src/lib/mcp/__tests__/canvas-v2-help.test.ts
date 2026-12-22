@@ -222,6 +222,43 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
     expect(() => read({ cursor: "not-in-registry" })).toThrow("invalid_cursor");
   });
 
+  it("publishes the exact portable cast modes and unary input in the MCP write contract", () => {
+    type Branch = { properties?: { kind?: { const?: string } } };
+    type Contract = { oneOf?: Branch[]; anyOf?: Branch[] };
+    const help = describeMcpTool(principal, {
+      topic: "save_resource",
+      item: "dashboard_schema_transform",
+      detail: "schema",
+    }) as unknown as { schema: Contract };
+    const variants = help.schema.oneOf ?? help.schema.anyOf ?? [];
+    const cast = variants.filter(
+      (variant) => variant.properties?.kind?.const === "cast",
+    );
+    expect(cast).toHaveLength(1);
+    expect(cast[0]).toMatchObject({
+      additionalProperties: false,
+      properties: {
+        inputs: { minItems: 1, maxItems: 1 },
+        params: {
+          additionalProperties: false,
+          required: expect.arrayContaining(["fieldId", "as", "mode"]),
+          properties: {
+            fieldId: { type: "string" },
+            as: { type: "string" },
+            mode: {
+              enum: [
+                "integer-to-text",
+                "text-to-integer",
+                "epoch-ms-to-utc",
+                "utc-to-epoch-ms",
+              ],
+            },
+          },
+        },
+      },
+    });
+  });
+
   it("uses actual persisted option and executable computation definitions", () => {
     expect(
       describeMcpTool(principal, {

@@ -1,11 +1,16 @@
 // @vitest-environment node
 import type { DatabaseSync } from "node:sqlite";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { dispatchApiV1CoreRoute } from "@/lib/api-v1/application/core-dispatcher";
 import { TeamDashboardDetailSchema } from "@/lib/api-v1/application/core-registry";
+import {
+  getCanvasDashboard,
+  readCanvasCard,
+  updateCanvasDashboard,
+} from "@/lib/custom-dashboards/client/api";
 import {
   DASHBOARD_LIMITS,
   dashboardConfigSchema,
@@ -199,6 +204,211 @@ function renderFixtureFacts(db: DatabaseSync, now: number) {
 }
 
 describe("dashboard resources with actual SQLite providers and OAuth grant", () => {
+  it("previews, CAS-saves and reloads an exact cast in a portable private card through the normal client and OAuth tool", async () => {
+    const { database, env, execute } = fixture();
+    const id = "00000000-0000-4000-8000-000000000715";
+    const now = Date.now();
+    const timeRange = {
+      kind: "absolute" as const,
+      from: new Date(now - 10000).toISOString(),
+      to: new Date(now).toISOString(),
+      timeZone: "UTC",
+    };
+    let actor = "owner";
+    const transport = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((url, init) =>
+        handleDashboards(
+          new Request(new URL(String(url), "https://app.example.test"), init),
+          env,
+          {
+            session: {
+              userId: actor,
+              username: actor,
+              displayName: actor,
+              systemRole: "user",
+              exp: 9_999_999_999,
+            },
+            dashboardId: id,
+          },
+        ),
+      );
+    try {
+      renderFixtureFacts(database, now);
+      const source = nativeExplore("site-a");
+      insertRow(database, id, source, 2, "private");
+      const initial = snapshot(database, id);
+      const card = source.cards[0]!;
+      const transforms = [
+        {
+          kind: "cast",
+          id: "labels",
+          inputs: ["visit-query"],
+          params: {
+            fieldId: "count",
+            as: "countLabel",
+            mode: "integer-to-text",
+          },
+        },
+        {
+          kind: "cast",
+          id: "numeric",
+          inputs: ["labels"],
+          params: {
+            fieldId: "countLabel",
+            as: "countAgain",
+            mode: "text-to-integer",
+          },
+        },
+      ];
+      const bindings = {
+        value: [{ datasetId: "numeric", fieldId: "countAgain" }],
+      };
+      const draft = dashboardConfigV2Schema.parse({
+        ...source,
+        cards: [
+          {
+            ...card,
+            transforms,
+            visualization: { ...card.visualization, bindings },
+          },
+        ],
+      });
+      const sqlOracle = database.prepare(
+        "SELECT count(*) AS n, printf('%d', count(*)) AS label FROM visits WHERE site_id = 'site-a' AND started_at >= ? AND started_at < ?",
+      );
+      const expected = () => {
+        const oracle = sqlOracle.get(now - 10000, now)!;
+        return {
+          status: "ok",
+          datasets: expect.arrayContaining([
+            expect.objectContaining({
+              id: "labels",
+              columns: expect.arrayContaining([
+                expect.objectContaining({
+                  id: "countLabel",
+                  type: "string",
+                  role: "measure",
+                }),
+              ]),
+              rows: [
+                expect.objectContaining({
+                  values: expect.objectContaining({
+                    countLabel: { kind: "value", value: oracle.label },
+                  }),
+                }),
+              ],
+            }),
+            expect.objectContaining({
+              id: "numeric",
+              columns: expect.arrayContaining([
+                expect.objectContaining({
+                  id: "countAgain",
+                  type: "integer",
+                  role: "measure",
+                  aggregation: null,
+                  additivity: "non-additive",
+                }),
+              ]),
+              rows: [
+                expect.objectContaining({
+                  values: expect.objectContaining({
+                    countAgain: { kind: "value", value: oracle.n },
+                  }),
+                }),
+              ],
+            }),
+          ]),
+        };
+      };
+      expect(sqlOracle.get(now - 10000, now)).toEqual({ n: 2, label: "2" });
+      const preview = await readCanvasCard(
+        id,
+        card.id,
+        { timeRange },
+        undefined,
+        draft,
+      );
+      expect(transport.mock.calls.at(-1)?.[1]?.method).toBe("POST");
+      expect(preview).toMatchObject(expected());
+      expect(snapshot(database, id)).toEqual(initial);
+      const saved = await updateCanvasDashboard(id, {
+        expectedRevision: 1,
+        config: draft,
+      });
+      expect(saved.dashboard).toMatchObject({
+        revision: 2,
+        storedConfigVersion: 2,
+      });
+      await expect(
+        updateCanvasDashboard(id, { expectedRevision: 1, config: source }),
+      ).rejects.toMatchObject({ status: 409, currentRevision: 2 });
+      const persisted = snapshot(database, id);
+      expect(persisted).toMatchObject({ config_version: 2, revision: 2 });
+      expect(JSON.parse(String(persisted!.config_json))).toMatchObject({
+        cards: [{ transforms, visualization: { bindings } }],
+      });
+      const reloaded = await getCanvasDashboard(id);
+      expect(reloaded.dashboard.config).toMatchObject({
+        cards: [{ transforms, visualization: { bindings } }],
+      });
+
+      // New fact after Save: subsequent reads must execute the saved graph, not echo draft cells.
+      database
+        .prepare(
+          "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname) SELECT site_pk,site_id,'late','late','late','/check',?1,?1,'complete','demo.test' FROM site_identities WHERE site_id='site-a'",
+        )
+        .run(now - 500);
+      expect(sqlOracle.get(now - 10000, now)).toEqual({ n: 3, label: "3" });
+      const selection = { timeRange };
+      const single = await readCanvasCard(id, card.id, selection);
+      expect(single).toMatchObject(expected());
+      const batchUrl = new URL(
+        "https://app.example.test/api/private/dashboards/" + id,
+      );
+      batchUrl.searchParams.set("configVersion", "2");
+      batchUrl.searchParams.set("view", "data-batch");
+      batchUrl.searchParams.set("cardId", card.id);
+      batchUrl.searchParams.set("timeRange", JSON.stringify(timeRange));
+      const batch = await fetch(batchUrl);
+      expect(batch.status).toBe(200);
+      expect(await batch.json()).toMatchObject({
+        cards: [{ cardId: card.id, data: expected() }],
+      });
+
+      const read = {
+        subject: team,
+        type: "dashboard",
+        id,
+        cardId: card.id,
+        configVersion: 2,
+        view: "data",
+        timeRange,
+      } as const;
+      await expect(execute("get_resource", read)).resolves.toMatchObject({
+        version: "2",
+        data: { ...expected(), datasetEncoding: "typed-dataset-refs-v1" },
+      });
+      actor = "other";
+      await expect(
+        readCanvasCard(id, card.id, selection),
+      ).rejects.toMatchObject({ status: 404 });
+      expect((await fetch(batchUrl)).status).toBe(404);
+      database
+        .prepare(
+          "UPDATE team_members SET site_ids_json=? WHERE user_id='owner'",
+        )
+        .run('["site-b"]');
+      await expect(execute("get_resource", read)).rejects.toThrow(
+        "unavailable",
+      );
+      expect(snapshot(database, id)).toEqual(persisted);
+    } finally {
+      transport.mockRestore();
+      database.close();
+    }
+  });
+
   it("normalizes old Card Data without writing, creates one V2 receipt on replay, and reads exact scoped P2 facts", async () => {
     const { database, env, execute } = fixture();
     try {

@@ -8,8 +8,6 @@ import { compileCanvasFormula } from "./canvas-formula";
 import {
   CANVAS_TRANSFORM_LIMITS,
   type CanvasDemandTransform,
-  type CanvasRuntimeCast,
-  canvasRuntimeCastSchema,
   type CanvasRuntimeConditional,
   canvasRuntimeConditionalSchema,
   type CanvasRuntimeCumulativeMean,
@@ -104,7 +102,6 @@ type CanvasRuntimeNode =
   | CanvasRuntimeReaggregate
   | CanvasRuntimeTop
   | CanvasRuntimeUnion
-  | CanvasRuntimeCast
   | CanvasRuntimeConditional
   | CanvasRuntimeZeroFill
   | CanvasRuntimeResample
@@ -292,11 +289,13 @@ function namedFormula(
     : table;
 }
 
-function legacyFormula(
+type FormulaSchemaInput = Pick<DatasetTable, "id" | "columns">;
+
+function planLegacyCanvasFormula<T extends FormulaSchemaInput>(
   node: FormulaNode,
-  inputs: readonly DatasetTable[],
-  meter: CanvasTransformMeter,
-): DatasetTable {
+  inputs: readonly T[],
+  meter: Pick<CanvasTransformMeter, "path">,
+) {
   // Continue to use the exact pre-V2 parser and evaluator for migrated A–F.
   const output = node.params.outputs[0]!;
   const parsed = parseFormula(output.expression);
@@ -338,7 +337,7 @@ function legacyFormula(
     },
   ];
   uniqueCanvasColumns(columns, meter);
-  const timeField = (table: DatasetTable) =>
+  const timeField = (table: FormulaSchemaInput) =>
     table.columns.find(
       (column) => column.type === "instant" && column.role === "dimension",
     );
@@ -353,6 +352,38 @@ function legacyFormula(
       "Legacy time series and scalar formulas cannot be mixed",
     );
   }
+  return { parsed, used, first, time, output, columns, timeField };
+}
+
+/** Describe derived fields without looking at table rows or totals. Named
+ * formula numeric representations can be refined to decimal by execution. */
+export function inferCanvasFormulaColumns(
+  node: FormulaNode,
+  inputs: readonly FormulaSchemaInput[],
+  location: Pick<CanvasTransformMeter, "path">,
+): readonly DatasetColumn[] {
+  if (node.params.dialect === "legacy-af")
+    return planLegacyCanvasFormula(node, inputs, location).columns;
+  const columns = [...inputs[0]!.columns];
+  for (const [index, output] of node.params.outputs.entries()) {
+    const planned = planNamedCanvasFormulaOutput(
+      columns,
+      output,
+      index,
+      location.path,
+    );
+    columns.push(planned.column(false));
+  }
+  return columns;
+}
+
+function legacyFormula(
+  node: FormulaNode,
+  inputs: readonly DatasetTable[],
+  meter: CanvasTransformMeter,
+): DatasetTable {
+  const { parsed, used, first, time, output, columns, timeField } =
+    planLegacyCanvasFormula(node, inputs, meter);
   const ticks = new Map<
     string,
     {
@@ -500,12 +531,10 @@ function reaggregateScopedMetric(
   );
 }
 
-function resolveNodeInputs(
+export function canvasDeclaredSources(
   node: CanvasRuntimeNode,
-  available: ReadonlyMap<string, TypedDataset>,
-  meter: CanvasTransformMeter,
-): DatasetTable[] {
-  let ids = node.inputs;
+  meter: Pick<CanvasTransformMeter, "path">,
+): { ids: readonly string[]; grainSource: string | undefined } {
   if (node.kind === "formula" && node.params.dialect === "legacy-af") {
     const output = node.params.outputs[0]!;
     const parsed = parseFormula(output.expression);
@@ -520,8 +549,27 @@ function resolveNodeInputs(
         .filter(({ name }) => parsed.operands.includes(name as OperandKey))
         .map(({ ref }) => ref.datasetId),
     );
-    ids = node.inputs.filter((id) => used.has(id));
+    return {
+      ids: node.inputs.filter((id) => used.has(id)),
+      grainSource: output.variables.find((v) => v.name === parsed.operands[0])
+        ?.ref.datasetId,
+    };
   }
+  return {
+    ids: node.inputs,
+    grainSource:
+      node.inputs[
+        node.kind === "align" && node.params.broadcast === "left" ? 1 : 0
+      ],
+  };
+}
+
+function resolveNodeInputs(
+  node: CanvasRuntimeNode,
+  available: ReadonlyMap<string, TypedDataset>,
+  meter: CanvasTransformMeter,
+): DatasetTable[] {
+  const { ids } = canvasDeclaredSources(node, meter);
   return ids.map((id) => {
     const dataset = available.get(id);
     if (!dataset)
@@ -792,7 +840,7 @@ function run(
   transforms: readonly CanvasRuntimeNode[],
   makeMeter: ReturnType<typeof makeCanvasTransformMeter>,
   proof?: InternalMetricProof,
-  internalCast = false,
+  isolateNodeFailures = false,
 ): Extract<CanvasTransformExecution, { ok: true }> {
   if (transforms.length > CANVAS_TRANSFORM_LIMITS.nodes)
     failCanvasTransform("budget", ["transforms"], "Too many transforms");
@@ -809,7 +857,21 @@ function run(
   const sameNativeSource = new Set<DatasetTable>();
   if (proof && isOriginalNativeVisitRows(proof, proof.table))
     sameNativeSource.add(proof.table);
-  for (const [index, raw] of transforms.entries()) {
+  // A stored graph rejects duplicate IDs at admission. Fail a malformed
+  // whole graph rather than letting a later sibling reuse an ambiguous name.
+  if (isolateNodeFailures) {
+    const ids = new Set(available.keys());
+    for (const [index, raw] of transforms.entries()) {
+      if (ids.has(raw.id))
+        failCanvasTransform(
+          "invalid_transform",
+          ["transforms", index, "id"],
+          "Duplicate dataset ID",
+        );
+      ids.add(raw.id);
+    }
+  }
+  function evaluateStep(index: number, raw: CanvasRuntimeNode) {
     const meter = makeMeter(index);
     meter.charge(0);
     const parsed =
@@ -836,9 +898,7 @@ function run(
                       : proof instanceof RawVisitPeriodPair &&
                           raw?.kind === "compareVisitPeriod"
                         ? canvasRuntimeVisitPeriodSchema.safeParse(raw)
-                        : internalCast && raw?.kind === "cast"
-                          ? canvasRuntimeCastSchema.safeParse(raw)
-                          : canvasTransformSchema.safeParse(raw);
+                        : canvasTransformSchema.safeParse(raw);
     if (!parsed.success) {
       const first = parsed.error.issues[0];
       return failCanvasTransform(
@@ -885,6 +945,19 @@ function run(
       sameNativeSource.add(table);
     available.set(node.id, table);
     depths.set(node.id, depth);
+  }
+  for (const [index, raw] of transforms.entries()) {
+    try {
+      evaluateStep(index, raw);
+    } catch (error) {
+      if (!isolateNodeFailures || !(error instanceof CanvasTransformFailure))
+        throw error;
+      if (error.issue.code === "aborted") throw error;
+      if (issues.length < CANVAS_TRANSFORM_LIMITS.issues)
+        issues.push(error.issue);
+      // No placeholder: a consumer of this missing output is itself blocked;
+      // other outputs still evaluate against the SAME verifier and work meter.
+    }
   }
   return { ok: true, datasets: available, issues };
 }
@@ -1054,22 +1127,34 @@ export function executeCanvasTransforms(
   }
 }
 
-/** Existing evaluator, after an authorized host supplies table data. No
- * provider calls, scope change, proof capabilities or saved cast admission. */
-export function executeInternalCanvasCastDag(
-  inputs: readonly TypedDataset[],
-  transforms: readonly (CanvasTransform | CanvasRuntimeCast)[],
+/** The card envelope exposes independent successful branches on each side.
+ * Their physical evaluation still spends a single shared comparison budget. */
+export function executeCanvasCardTransforms(
+  current: readonly TypedDataset[],
+  reference: readonly TypedDataset[],
+  transforms: readonly CanvasTransform[],
   signal?: AbortSignal,
-): CanvasTransformExecution {
-  try {
-    const meter = makeCanvasTransformMeter(signal);
-    meter(0).charge(0);
-    return run(inputs, transforms, meter, undefined, true);
-  } catch (error) {
-    if (error instanceof CanvasTransformFailure)
-      return { ok: false, issue: error.issue };
-    throw error;
+) {
+  const meter = makeCanvasTransformMeter(signal);
+  function evaluate(tables: readonly TypedDataset[]) {
+    try {
+      if (signal?.aborted)
+        failCanvasTransform("aborted", ["transforms"], "Transform cancelled");
+      const result = run(tables, transforms, meter, undefined, true);
+      return {
+        datasets: [...result.datasets.values()],
+        issues: result.issues,
+        complete: result.datasets.size === tables.length + transforms.length,
+      };
+    } catch (error) {
+      if (!(error instanceof CanvasTransformFailure)) throw error;
+      return { datasets: tables, issues: [error.issue], complete: false };
+    }
   }
+  return {
+    current: evaluate(current),
+    reference: reference.length ? evaluate(reference) : undefined,
+  };
 }
 
 /** Run through the existing Canvas DAG, with only one trusted current query

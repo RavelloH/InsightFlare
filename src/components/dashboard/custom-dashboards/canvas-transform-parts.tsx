@@ -34,6 +34,7 @@ export const KINDS = [
   "group",
   "window",
   "normalize",
+  "cast",
   "pivot",
   "unpivot",
   "seriesSplit",
@@ -131,6 +132,13 @@ export function initial(
           as: "share",
           partitionBy: [],
         },
+      };
+    case "cast":
+      return {
+        id,
+        kind,
+        inputs: first,
+        params: { fieldId: "", as: "converted", mode: "integer-to-text" },
       };
     case "pivot":
       return {

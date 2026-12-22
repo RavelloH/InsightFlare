@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { executeInternalCanvasCastDag } from "@/lib/analytics/canvas-transforms";
+import { executeCanvasTransforms } from "@/lib/analytics/canvas-transforms";
 import { datasetValue, type TypedDataset } from "@/lib/analytics/dataset";
 import {
   dashboardConfigV2Schema,
@@ -604,7 +604,7 @@ describe("exact explicit Canvas casts over native SQLite data", () => {
       const views = native.columns.find(({ id }) => id === "Views")!;
       expect(views).toMatchObject({ type: "integer", unit: null });
       const before = trace.preparedSql.length;
-      const read = executeInternalCanvasCastDag(
+      const read = executeCanvasTransforms(
         [native],
         [
           cast("Text", "Native", "Views", "Canonical", "integer-to-text"),
@@ -703,7 +703,7 @@ describe("exact explicit Canvas casts over native SQLite data", () => {
       );
       const native = get(source.datasets, "Hourly");
       const before = trace.preparedSql.length;
-      const read = executeInternalCanvasCastDag(
+      const read = executeCanvasTransforms(
         [native],
         [
           cast("UTC", "Hourly", "Hour", "Iso", "epoch-ms-to-utc"),
@@ -806,7 +806,7 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
     fieldId: string,
     as?: string,
   ) => ({
-    kind: "project",
+    kind: "project" as const,
     id,
     inputs: [input],
     params: { fields: [{ fieldId, ...(as ? { as } : {}) }] },
@@ -944,8 +944,8 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
         datasetValue(1),
       ]);
 
-      // The existing reader did not start pruning card queries or changing
-      // its first-transform-failure fallback.
+      // The ordinary full editor read still materializes all queries, but a
+      // failed transformation cannot erase independent, authorized results.
       const original = await readPrivateCanvasCardData(ownRequest(), env, {
         ...principal,
         config: chosen,
@@ -961,13 +961,55 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
         ["dead", "error"],
         ["unusedLive", "ok"],
       ]);
+      expect(original.status).toBe("partial");
       expect(original.datasets.map(({ id }) => id)).toEqual([
         "visits",
         "twin",
         "unusedLive",
+        "shared",
+        "pivoted",
+        "us",
+        "onlyPaths",
       ]);
-      expect(original.transformIssues[0]?.issue.code).toBe("non_unique_key");
+      expect(get(original.datasets, "us").rows).toEqual(actual.dataset.rows);
+      expect(
+        original.transformIssues.map(({ side, issue: { path, code } }) => [
+          side,
+          path[1],
+          code,
+        ]),
+      ).toEqual([
+        ["current", 4, "non_unique_key"],
+        ["current", 5, "unknown_dataset"],
+        ["current", 6, "unknown_field"],
+        ["current", 7, "unknown_dataset"],
+        ["current", 8, "unknown_dataset"],
+      ]);
       expect(doRead).toHaveBeenCalledTimes(1);
+      // A valid sibling authored after both a failure and its blocked child
+      // must produce the same signed, typed result, not a zero or an empty table.
+      const originalCard = chosen.cards[0]!;
+      const late = await readPrivateCanvasCardData(ownRequest(), env, {
+        ...principal,
+        config: chosen,
+        card: {
+          ...originalCard,
+          transforms: [
+            ...originalCard.transforms,
+            project("late", "shared", "Path", "PathAfterFailure"),
+          ],
+        },
+      });
+      expect(late.status).toBe("partial");
+      expect(
+        get(late.datasets, "late").rows.map(
+          ({ values }) => values.PathAfterFailure,
+        ),
+      ).toEqual(
+        get(original.datasets, "onlyPaths").rows.map(
+          ({ values }) => values.Path,
+        ),
+      );
     } finally {
       db.close();
     }

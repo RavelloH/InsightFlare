@@ -4551,6 +4551,11 @@ customDashboards:
       leftInput: "左側のデータ"
       rightInput: "右側のデータ"
       rankingInput: "順位の基準データ"
+      cast: "フィールドの型を変換"
+      castMode: "変換方法"
+      chooseCast: "変換方法を選択"
+      castIncompatible: "変換に適した型と単位のフィールドを選んでください。"
+      castNameUsed: "入力データに同じ名前のフィールドがあります。別の名前を指定してください。"
       rankingSame: "入力データと同じ"
       inputMissing: "このステップより前のデータを選択してください。"
       stepLabel: "計算 {index}"
@@ -4611,6 +4616,7 @@ customDashboards:
       project: "フィールドの選択"
       align: "2 つのデータを結合"
       about:
+        cast: "元のフィールドを残し、変換した値を新しいフィールドに追加します。各値を正確に変換できるかはプレビューで確認できます。"
         formula: "変数でフィールドを参照し、新しいフィールドを計算します。例：コンバージョン率 = コンバージョン / 訪問者 × 100。"
         filter: "条件に一致する行だけを残します。"
         sort: "1 つ以上のフィールドで並べ替えます。"
@@ -4623,6 +4629,11 @@ customDashboards:
         project: "必要なフィールドだけを残し、名前を変更することもできます。"
         align: "2 つのデータを共通のフィールドでそろえ、数式で一緒に使えるようにします。"
       options:
+        cast:
+          integer-to-text: "整数からテキストへ"
+          text-to-integer: "テキストから整数へ"
+          epoch-ms-to-utc: "Unix ミリ秒から UTC テキストへ"
+          utc-to-epoch-ms: "UTC テキストから Unix ミリ秒へ"
         direction:
           asc: "昇順"
           desc: "降順"

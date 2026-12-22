@@ -4535,6 +4535,11 @@ customDashboards:
       leftInput: "左侧数据"
       rightInput: "右侧数据"
       rankingInput: "排名依据数据"
+      cast: "转换字段类型"
+      castMode: "转换方式"
+      chooseCast: "选择转换方式"
+      castIncompatible: "请选择类型和单位适用于此转换的字段。"
+      castNameUsed: "请使用新的结果字段名，输入数据中已有此字段。"
       rankingSame: "与输入数据相同"
       inputMissing: "请选择排在这一步之前的数据。"
       stepLabel: "计算 {index}"
@@ -4595,6 +4600,7 @@ customDashboards:
       project: "选择字段"
       align: "合并两份数据"
       about:
+        cast: "添加转换后的字段，保留原字段。预览时会检查每个值能否精确转换。"
         formula: "用变量引用字段，计算出新的字段，例如转化率 = 转化 / 访客 × 100。"
         filter: "只保留满足条件的行。"
         sort: "按一个或多个字段排序。"
@@ -4607,6 +4613,11 @@ customDashboards:
         project: "只保留需要的字段，并可重新命名。"
         align: "把两份数据按相同的字段对齐，便于在公式中一起计算。"
       options:
+        cast:
+          integer-to-text: "整数转文本"
+          text-to-integer: "文本转整数"
+          epoch-ms-to-utc: "Unix 毫秒时间戳转 UTC 文本"
+          utc-to-epoch-ms: "UTC 文本转 Unix 毫秒时间戳"
         direction:
           asc: "升序"
           desc: "降序"
