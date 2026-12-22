@@ -124,7 +124,7 @@ export type CanvasBarsScene =
       /** Each current bar names its value. */
       readonly valueLabels?: boolean;
       /**
-       * How the previous period shows: its own gold bar or stack before the
+       * How the previous period shows: its own gold bar or stack beside the
        * current one (pair), or a gold tick across each bar when too many
        * parts would crowd the band (tick). Absent without comparison.
        */
@@ -361,13 +361,15 @@ function RowsChart({
       {...animation}
     />
   );
-  // The previous period sits before the current one, as on the overview's
-  // trend: a stack beside a stack, or each part's pair side by side.
+  // The previous period stands left of the current one, as on the overview's
+  // trend, or beneath it on horizontal bars, as on the paired marks: a stack
+  // beside a stack, or each part's pair side by side.
+  const pair = vertical ? [previous, current] : [current, previous];
   const bars = !paired
     ? scene.parts.map(current)
     : scene.stack
-      ? [...scene.parts.map(previous), ...scene.parts.map(current)]
-      : scene.parts.flatMap((part) => [previous(part), current(part)]);
+      ? pair.flatMap((bar) => scene.parts.map(bar))
+      : scene.parts.flatMap((part) => pair.map((bar) => bar(part)));
   // The value axis and its grid only on big cards; category names always show.
   return (
     <ChartContainer className="aspect-auto min-h-0 w-full min-w-0 flex-1">

@@ -33,7 +33,7 @@ import {
 } from "./plot-kit";
 
 const DOT = 3;
-/** How far a paired dumbbell and its previous period sit off the row centre. */
+/** How far a mark and its previous period sit off the row centre, at most. */
 const PAIR_OFFSET = 4;
 
 export interface CanvasPairsRow {
@@ -104,9 +104,8 @@ interface BarShapeProps {
 /**
  * Marks drawn over each row's bar slot: a plain bar for the range bar, a
  * stem with end dots for the lollipop and dumbbell. Under the header
- * comparison a range bar gains a thin bar beneath for the previous period,
- * a lollipop a hollow dot at its previous value, and a dumbbell of two
- * measures a thin gold dumbbell beneath.
+ * comparison each row gains the previous period beneath: a thin gold bar,
+ * lollipop or dumbbell with hollow dots.
  */
 function pairShape(scene: CanvasPairsScene) {
   const { mode, paired, neutral, comparison } = scene;
@@ -159,9 +158,15 @@ function pairShape(scene: CanvasPairsScene) {
       );
     }
     const at = (value: number) => (value === payload.range[0] ? x : x + width);
-    const pairedPrevious = previous && mode === "dumbbell" && paired;
-    const cy = y + height / 2 - (pairedPrevious ? PAIR_OFFSET : 0);
-    const previousY = cy + 2 * PAIR_OFFSET;
+    // Short rows draw the two closer, so they keep clear of their neighbours.
+    const offset = previous ? Math.min(PAIR_OFFSET, height / 4) : 0;
+    const cy = y + height / 2 - offset;
+    const previousY = cy + 2 * offset;
+    // A lollipop's previous stem starts at zero, like its current one.
+    const zero =
+      (background?.x ?? 0) - (domain[0] / span) * (background?.width ?? 0);
+    const ends = previous && (paired ? previous : [zero, previous[0]]);
+    const dots = previous && (paired ? previous : [previous[0]]);
     const ax = at(payload.a),
       bx = payload.a === payload.b ? ax : at(payload.b);
     const stem = paired ? neutral : payload.color;
@@ -175,17 +180,17 @@ function pairShape(scene: CanvasPairsScene) {
           stroke={stem}
           strokeWidth={CHART_STROKE_WIDTH}
         />
-        {pairedPrevious ? (
+        {ends && dots ? (
           <g>
             <line
-              x1={previous[0]}
-              x2={previous[1]}
+              x1={ends[0]}
+              x2={ends[1]}
               y1={previousY}
               y2={previousY}
               stroke={comparison}
               strokeWidth={1}
             />
-            {previous.map((px, index) => (
+            {dots.map((px, index) => (
               <circle
                 key={index}
                 cx={px}
@@ -197,16 +202,6 @@ function pairShape(scene: CanvasPairsScene) {
               />
             ))}
           </g>
-        ) : null}
-        {previous && mode === "lollipop" ? (
-          <circle
-            cx={previous[0]}
-            cy={cy}
-            r={DOT}
-            fill={SVG_MARK_GAP}
-            stroke={comparison}
-            strokeWidth={CHART_STROKE_WIDTH}
-          />
         ) : null}
         <circle cx={ax} cy={cy} r={DOT} fill={stem} />
         {paired ? (
