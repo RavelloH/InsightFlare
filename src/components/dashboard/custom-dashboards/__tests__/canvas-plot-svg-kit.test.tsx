@@ -463,4 +463,56 @@ describe("SVG scenes in the V1 chart language", () => {
     ]);
     expect(scene.legend.at(-1)?.label).toBe("Σ % · Unlisted 50%");
   });
+
+  it("draws the previous pareto share over the current column order", () => {
+    const table = (values: Record<string, number>): DatasetTable => {
+      const total = Object.values(values).reduce((a, b) => a + b, 0);
+      const data = source(
+        "pareto",
+        [col("model", "string"), col("runs", "integer", "measure")],
+        Object.entries(values).map(([name, runs]) => ({ model: name, runs })),
+        { runs: total },
+      );
+      return {
+        ...data,
+        rows: data.rows.map((row) => ({
+          ...row,
+          key: [row.values.model!],
+        })),
+      };
+    };
+    const current = table({ astra: 5, luna: 3 });
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "pareto",
+      presetVersion: 1,
+      bindings: {
+        category: [{ datasetId: "pareto", fieldId: "model" }],
+        weight: [{ datasetId: "pareto", fieldId: "runs" }],
+      },
+    });
+    const scene = canvasBarsScene({
+      model: buildCanvasViewModel(
+        visual,
+        [current],
+        [table({ luna: 6, gone: 2 })],
+        "bigCube",
+      ),
+      size: "bigCube",
+      locale: "en",
+      messages,
+    });
+    if (scene?.kind !== "columns") throw new Error("expected columns");
+    // astra is new, so the line starts at nothing; gone is not drawn.
+    expect(scene.columns.map((column) => column.referenceShare)).toEqual([
+      0,
+      6 / 8,
+    ]);
+    expect(scene.legend.map(({ key }) => key)).toEqual([
+      "value",
+      "previous",
+      "share",
+      "previous-share",
+    ]);
+  });
 });

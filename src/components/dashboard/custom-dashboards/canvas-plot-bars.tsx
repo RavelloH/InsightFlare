@@ -979,6 +979,26 @@ function waterfall(props: CanvasPlotProps): CanvasBarsScene | null {
 }
 
 /** Categories by size with their cumulative share. */
+/** What the previous period's shares divide by; 0 when it cannot say. */
+function previousShareWhole(
+  props: CanvasPlotProps,
+  value: CanvasBoundField,
+  previous: ReadonlyMap<string, ReferenceCell> | null,
+): number {
+  const twin = referenceTwin(props, value);
+  if (!previous || !twin) return 0;
+  const listed = [...previous.values()].reduce(
+    (sum, cell) => sum + cell.value,
+    0,
+  );
+  // A native comparison reads the whole reference without stating a total, so
+  // its rows are the whole unless it says it was cut.
+  const cut =
+    twin.dataset.metadata.truncated ||
+    twin.dataset.metadata.completeness === "partial";
+  return canvasShareWhole(twin, listed)?.whole ?? (cut ? 0 : listed);
+}
+
 function pareto(props: CanvasPlotProps): CanvasBarsScene | null {
   const base = measured(props);
   if (!base) return null;
@@ -1002,18 +1022,28 @@ function pareto(props: CanvasPlotProps): CanvasBarsScene | null {
     share && ranked.rest > 0
       ? ` · ${ranked.unlisted ? copy.fullCategoryOther : copy.other} ${percent(props, ranked.rest / total)}`
       : "";
-  const previous = referenceByRow(props, value);
+  const previous = referenceByRow(props, value, true);
   const previousOf = (row: DatasetRow) =>
     previous ? previous.get(createDatasetKey(row.key)) : undefined;
+  // The previous line follows the current column order, so each point reads
+  // as what the categories named up to there held before.
+  const previousWhole = share ? previousShareWhole(props, value, previous) : 0;
   let cumulative = 0;
+  let before = 0;
   const bounded = rows.map((entry) => {
     cumulative += entry.count;
-    return { ...entry, cumulative };
+    before += previousOf(entry.row)?.value ?? 0;
+    return {
+      ...entry,
+      cumulative,
+      referenceShare: previousWhole > 0 ? before / previousWhole : undefined,
+    };
   });
   const shown = cappedRows(cat, bounded, dataCap(props, 18));
   const compared = shown.some(({ row }) => previousOf(row));
   const valueName = value.column.label;
   const previousName = chartReferenceLabels(props.messages).previous;
+  const previousShareName = previousName ? `Σ % · ${previousName}` : "Σ %";
   return {
     kind: "columns",
     mode: "pareto",
@@ -1051,10 +1081,20 @@ function pareto(props: CanvasPlotProps): CanvasBarsScene | null {
             ...(share
               ? [{ key: "share", label: `Σ %${rest}`, color: SHARE }]
               : []),
+            ...(previousWhole > 0
+              ? [
+                  {
+                    key: "previous-share",
+                    label: previousShareName,
+                    color: COMPARISON,
+                    dashed: true,
+                  },
+                ]
+              : []),
           ]
         : [],
     shown: [shown.length, rows.length],
-    columns: shown.map(({ row, count, cumulative: sum }) => {
+    columns: shown.map(({ row, count, cumulative: sum, referenceShare }) => {
       const cell = previousOf(row);
       return {
         key: createDatasetKey(row.key),
@@ -1064,6 +1104,7 @@ function pareto(props: CanvasPlotProps): CanvasBarsScene | null {
         range: [0, count] as const,
         color: PRIMARY,
         share: share ? sum / total : undefined,
+        referenceShare,
         reference: cell ? ([0, cell.value] as const) : undefined,
         tip: tipOf(props, label(props, cat, row), row, value, PRIMARY, [
           ...(previous
@@ -1082,6 +1123,15 @@ function pareto(props: CanvasPlotProps): CanvasBarsScene | null {
                   label: "Σ %",
                   value: percent(props, sum / total),
                   color: SHARE,
+                },
+              ]
+            : []),
+          ...(referenceShare !== undefined
+            ? [
+                {
+                  label: previousShareName,
+                  value: percent(props, referenceShare),
+                  color: COMPARISON,
                 },
               ]
             : []),
@@ -1107,21 +1157,7 @@ function ratio(props: CanvasPlotProps): CanvasBarsScene | null {
   const restLabel = share.unlisted ? copy.fullCategoryOther : copy.other;
   // The previous period divides by its own whole, so both bars read alike.
   const previous = referenceByRow(props, value, true);
-  const twin = referenceTwin(props, value);
-  const listedBefore = [...(previous?.values() ?? [])].reduce(
-    (sum, cell) => sum + cell.value,
-    0,
-  );
-  // A native comparison reads the whole reference without stating a total, so
-  // its rows are the whole unless it says it was cut.
-  const cut =
-    twin?.dataset.metadata.truncated ||
-    twin?.dataset.metadata.completeness === "partial";
-  const previousWhole =
-    previous && twin
-      ? (canvasShareWhole(twin, listedBefore)?.whole ??
-        (cut ? 0 : listedBefore))
-      : 0;
+  const previousWhole = previousShareWhole(props, value, previous);
   const polarity = polarityOf(props, value);
   let previousRunning = 0;
   // Called once the named segments have taken their part of the previous bar.

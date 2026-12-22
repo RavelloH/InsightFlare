@@ -15,6 +15,7 @@ import {
 } from "recharts";
 
 import {
+  CHART_COMPARISON_DASH,
   CHART_GRID,
   CHART_MAX_BAR_SIZE,
   CHART_MIN_TICK_GAP,
@@ -92,6 +93,8 @@ export interface CanvasBarsColumn {
   readonly color: string;
   /** Pareto's cumulative share, 0-1. */
   readonly share?: number;
+  /** The same columns' share of the previous period, a dashed gold line. */
+  readonly referenceShare?: number;
   /**
    * Several changes sharing this column, side by side as one running total;
    * the column's from, to and range then span them all.
@@ -733,6 +736,24 @@ function ColumnsChart({
           activeBar={false}
           {...animation}
         />
+        {share ? (
+          <Line
+            yAxisId="share"
+            dataKey="referenceShare"
+            type="linear"
+            stroke={scene.comparison}
+            strokeWidth={CHART_STROKE_WIDTH}
+            strokeDasharray={CHART_COMPARISON_DASH}
+            dot={{
+              r: DOT,
+              fill: scene.comparison,
+              stroke: scene.comparison,
+              strokeDasharray: "0",
+            }}
+            activeDot={chartActiveDot(scene.comparison)}
+            {...animation}
+          />
+        ) : null}
         {share ? (
           <Line
             yAxisId="share"
