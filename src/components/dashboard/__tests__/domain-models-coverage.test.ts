@@ -380,10 +380,13 @@ describe("dashboard domain model helpers", () => {
       totalVisitors: 4,
       periodOneBase: 4,
       periodOneRate: 0.5,
-      strongestCohort: { rate: 0.25 },
+      // Period two has only just begun, so no average counts it.
+      strongestCohort: { rate: 0.5 },
     });
     expect(empty.summary.strongestCohort).toBeNull();
     expect(current.cohorts[0]?.cells[2]?.available).toBe(true);
+    expect(current.cohorts[0]?.cells[2]?.partial).toBe(true);
+    expect(current.cohorts[0]?.cells[1]?.partial).toBeUndefined();
     expect(retentionCohortPosition(window, "day", start)).toBe(0);
     expect(retentionCohortPosition(window, "day", start - 1)).toBeNull();
     expect(retentionCohortPosition(window, "day", Number.NaN)).toBeNull();

@@ -1697,6 +1697,7 @@ retention:
   emptyHint: より広い範囲を使うか、上部セレクターでより粗い間隔を選ぶと、リテンションの形が早く見えます。
   loadError: リテンションデータを読み込めません。
   unavailableCell: このコホートはまだこの期間に到達していません。
+  partialPeriod: "期間が未完了のため平均に含めません"
   visitorsDetail: 訪問者
   rateDetail: リテンション
   cohortDetail: コホート日付

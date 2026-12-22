@@ -22,6 +22,7 @@ export function buildRetentionLabels(
     unavailableCell: retention.unavailableCell,
     compareCurrentPeriod: messages.dashboardHeader.compareCurrentPeriod,
     cohortsMetric: retention.cohortsMetric,
+    partialPeriod: retention.partialPeriod,
     visitorsMetric: retention.visitorsMetric,
     periodOneMetric: retention.periodOneMetric,
     averageReturnMetric: retention.averageReturnMetric,

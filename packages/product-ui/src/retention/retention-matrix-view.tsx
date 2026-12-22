@@ -77,6 +77,8 @@ function DetailsTooltipTarget({
     </AnalyticsTooltipTarget>
   );
 }
+/** An unfinished period: faded, with a dashed edge. */
+const PARTIAL_CELL = "border border-dashed border-foreground/40 opacity-60";
 const RETENTION_TABLE_COLUMNS =
   "[--retention-cohort-width:6rem] [--retention-size-width:4rem] [--retention-period-width:4.5rem]";
 const RETENTION_COHORT_COLUMN =
@@ -250,6 +252,9 @@ const RetentionCell = memo(function RetentionCell({
           label: labels.rateDetail,
           value: percentFormat(locale, cell.rate),
         },
+        ...(cell.partial && labels.partialPeriod
+          ? [{ label: labels.partialPeriod, value: "" }]
+          : []),
       ]
     : [{ label: labels.unavailableCell, value: "" }];
   const tooltip = cell.available
@@ -274,7 +279,11 @@ const RetentionCell = memo(function RetentionCell({
         {cell.available ? (
           <button
             type="button"
-            className="flex h-8 w-full items-center justify-center font-mono text-[11px] tabular-nums outline-none ring-0 transition-transform hover:scale-[1.035] focus-visible:ring-2 focus-visible:ring-ring/70"
+            className={cn(
+              "flex h-8 w-full items-center justify-center font-mono text-[11px] tabular-nums outline-none ring-0 transition-transform hover:scale-[1.035] focus-visible:ring-2 focus-visible:ring-ring/70",
+              cell.partial && PARTIAL_CELL,
+            )}
+            data-retention-partial={cell.partial || undefined}
             style={retentionCellStyle(cell.rate, cell.available)}
             aria-label={tooltip}
           >
@@ -328,6 +337,9 @@ const RetentionComparisonCell = memo(function RetentionComparisonCell({
       label: comparisonLabel,
       value: comparisonTooltipValue,
     },
+    ...((currentCell.partial || comparisonCell.partial) && labels.partialPeriod
+      ? [{ label: labels.partialPeriod, value: "" }]
+      : []),
   ];
   const tooltip = tooltipItems
     .map((item) => `${item.label}: ${item.value}`)
@@ -342,7 +354,11 @@ const RetentionComparisonCell = memo(function RetentionComparisonCell({
       <button
         key={key}
         type="button"
-        className="flex h-full min-h-0 w-full flex-1 items-center justify-center font-mono text-[10px] tabular-nums outline-none ring-0 focus-visible:ring-2 focus-visible:ring-ring/70"
+        className={cn(
+          "flex h-full min-h-0 w-full flex-1 items-center justify-center font-mono text-[10px] tabular-nums outline-none ring-0 focus-visible:ring-2 focus-visible:ring-ring/70",
+          cell.partial && PARTIAL_CELL,
+        )}
+        data-retention-partial={cell.partial || undefined}
         style={retentionCellStyle(cell.rate, true, colorVariable)}
         aria-label={`${key === "current" ? currentLabel : comparisonLabel}: ${percentFormat(locale, cell.rate)}`}
       >

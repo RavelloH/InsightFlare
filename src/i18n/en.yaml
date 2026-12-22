@@ -1713,6 +1713,7 @@ retention:
     to reveal the retention shape sooner.
   loadError: Unable to load retention data.
   unavailableCell: This cohort has not reached this period yet.
+  partialPeriod: "Period still running, left out of averages"
   visitorsDetail: Visitors
   rateDetail: Retention
   cohortDetail: Cohort date

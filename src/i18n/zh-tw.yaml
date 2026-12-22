@@ -1697,6 +1697,7 @@ retention:
   emptyHint: 擴大時間範圍，或在頂部選擇更粗的時間間隔，可以更快看到留存形態。
   loadError: 無法載入留存資料。
   unavailableCell: 該群組還沒有進入這個週期。
+  partialPeriod: "週期尚未結束，不計入平均"
   visitorsDetail: 訪客
   rateDetail: 留存率
   cohortDetail: 群組
