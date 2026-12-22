@@ -48,18 +48,8 @@ import {
   HighlightedCode,
   type HighlightedCodeLanguage,
 } from "@/components/code/highlighted-code";
-import {
-  type AnchorConfig,
-  type UiConfig,
-  validAnchor,
-  validUi,
-} from "@/lib/events/anchor-ui";
-import {
-  type CommerceConfig,
-  validCommerce,
-} from "@/lib/events/commerce-bridge";
-import { validCustomDom } from "@/lib/events/custom-dom";
-import { validDataLayer } from "@/lib/events/data-layer";
+import { validAnchor, validUi } from "@/lib/events/anchor-ui";
+import type { CommerceConfig } from "@/lib/events/commerce-bridge";
 import { DEFAULT_ENGAGEMENT } from "@/lib/events/engagement";
 import {
   DEFAULT_FILE_DOWNLOADS,
@@ -74,6 +64,7 @@ import {
   DEFAULT_CMP,
   DEFAULT_DEFERRED,
   DEFAULT_QUEUE,
+  hasConflictingBridgeMappings,
   isTrackerFeatureSettings,
   pausedByBlockingRules,
   type TrackerFeatureSettings,
@@ -85,6 +76,17 @@ import {
   type TrackerFeature,
 } from "@/tracker/next/config";
 import { TRACKER_PLUGIN_BYTES } from "@/tracker/next/plugin-sizes.generated";
+
+import { AnimatedMessage } from "./animated-message";
+import { SettingsTextarea } from "./settings-textarea";
+import {
+  AnchorEditor,
+  CommerceEditor,
+  MappingEditor,
+  type RuleFieldsCopy,
+  SwitchField,
+  UiEditor,
+} from "./tracker-rule-editors";
 
 type PluginCardFeature = TrackerFeature;
 
@@ -186,7 +188,7 @@ const pluginUsage = {
   shareTracking: "declarative",
   fileDownloads: "automatic",
   commerce: "onDemand",
-  customDom: "declarative",
+  customDom: "onDemand",
   dataLayer: "onDemand",
   pwa: "automatic",
   printTracking: "automatic",
@@ -440,6 +442,7 @@ type PluginsCopy = {
   bindingTriggers: string;
   bindingTriggerOptions: Record<"input" | "change" | "focus", string>;
   fileSelectionHint: string;
+  ruleFields: RuleFieldsCopy;
   notFoundPaths: string;
   notFoundPathsHint: string;
 };
@@ -488,6 +491,7 @@ function TrackerPluginCard({
         ? "modified"
         : undefined;
   const hasPrivacy = Boolean(privacy && enabled);
+  const open = enabled && Boolean(children);
   return (
     <Card
       role="group"
@@ -607,19 +611,18 @@ function TrackerPluginCard({
           </div>
         </div>
       </CardHeader>
-      {children !== undefined && (
-        <AutoResizer initial={false}>
-          <AutoTransition
-            initial={false}
-            duration={0.2}
-            transitionKey={enabled ? "enabled" : "disabled"}
-          >
-            {enabled && (
-              <CardContent className="border-t py-4">{children}</CardContent>
-            )}
-          </AutoTransition>
-        </AutoResizer>
-      )}
+      {/* Stays mounted while closed: opening needs a height to grow from. */}
+      <AutoResizer initial={false}>
+        <AutoTransition
+          initial={false}
+          duration={0.2}
+          transitionKey={open ? "open" : "closed"}
+        >
+          {open && (
+            <CardContent className="border-t py-4">{children}</CardContent>
+          )}
+        </AutoTransition>
+      </AutoResizer>
       <Disclosure
         title={
           <AutoTransition
@@ -792,9 +795,6 @@ export function TrackerPlugins({
     }
     return undefined;
   }
-  const [commerceDraft, setCommerceDraft] = useState<string>();
-  const [domDraft, setDomDraft] = useState<string>();
-  const [mappingDraft, setMappingDraft] = useState<string>();
   const deferredDraft = useRef<typeof value.deferred>(false);
   const queueDraft = useRef<typeof value.queue>(false);
   type MediaCard = "htmlMedia" | "youtube" | "vimeo";
@@ -830,9 +830,6 @@ export function TrackerPlugins({
           : configured404Paths(downloadDraft[field]!),
       ]),
     ) as unknown as FileDownloadConfig;
-  const [anchorUiDraft, setAnchorUiDraft] = useState<
-    Partial<Record<"anchorNavigation" | "uiInteraction", string>>
-  >({});
   const [ruleDraft, setRuleDraft] = useState<
     Partial<Record<"elementClick" | "elementImpression", string>>
   >({});
@@ -884,6 +881,22 @@ export function TrackerPlugins({
       (feature === "outbound" && outboundTargetsChanged),
   ).length;
   const valid = isTrackerFeatureSettings(value);
+  /** Its own settings are complete and no other plugin claims the same event. */
+  function bridgeValid<K extends "commerce" | "dataLayer" | "customDom">(
+    key: K,
+    config: Exclude<TrackerFeatureSettings[K], undefined>,
+  ) {
+    const { commerce, dataLayer, customDom } = value;
+    return (
+      isTrackerFeatureSettings({
+        ...saved,
+        commerce: false,
+        dataLayer: false,
+        customDom: false,
+        [key]: config,
+      }) && !hasConflictingBridgeMappings({ commerce, dataLayer, customDom })
+    );
+  }
 
   function renderPlugin(feature: PluginCardFeature) {
     const current = pluginValue(feature, false);
@@ -927,10 +940,9 @@ export function TrackerPlugins({
             <Label htmlFor="outbound-url-hook-targets">
               {copy.outboundUrlHook.label}
             </Label>
-            <textarea
+            <SettingsTextarea
               id="outbound-url-hook-targets"
               rows={3}
-              className="border-input bg-transparent w-full border px-3 py-2 text-sm"
               aria-describedby="outbound-url-hook-hint"
               disabled={locked || saving}
               value={
@@ -947,18 +959,19 @@ export function TrackerPlugins({
                 });
               }}
             />
-            <p
-              id="outbound-url-hook-hint"
-              className="text-xs text-muted-foreground"
-            >
-              {copy.outboundUrlHook.hint}
-            </p>
-            {!!value.outboundUrlHookTargets?.length &&
-              !outboundUrlHookAvailable && (
-                <p className="text-xs text-muted-foreground">
-                  {copy.outboundUrlHook.blocked}
-                </p>
-              )}
+            <div>
+              <p
+                id="outbound-url-hook-hint"
+                className="text-xs text-muted-foreground"
+              >
+                {copy.outboundUrlHook.hint}
+              </p>
+              <AnimatedMessage>
+                {!!value.outboundUrlHookTargets?.length &&
+                  !outboundUrlHookAvailable &&
+                  copy.outboundUrlHook.blocked}
+              </AnimatedMessage>
+            </div>
           </div>
         </TrackerPluginCard>
       );
@@ -1058,13 +1071,12 @@ export function TrackerPlugins({
         >
           <div className="space-y-2">
             <Label htmlFor={id}>{copy.bindingRules}</Label>
-            <textarea
+            <SettingsTextarea
               id={id}
               rows={3}
               aria-invalid={!valid}
               aria-describedby={id + "-hint"}
               disabled={locked || saving}
-              className="border-input bg-transparent w-full border px-3 py-2 text-sm"
               value={text}
               onChange={(event) => {
                 const next = event.currentTarget.value;
@@ -1101,10 +1113,9 @@ export function TrackerPlugins({
                 <Label htmlFor={id}>
                   {copy.linkFields[field as keyof typeof copy.linkFields]}
                 </Label>
-                <textarea
+                <SettingsTextarea
                   id={id}
                   rows={3}
-                  className="border-input bg-transparent w-full border px-3 py-2 text-sm"
                   disabled={locked || saving}
                   value={linkDraft[id] ?? items.join("\n")}
                   onChange={(event) => {
@@ -1143,11 +1154,10 @@ export function TrackerPlugins({
             return (
               <div className="space-y-2" key={field}>
                 <Label htmlFor={id}>{copy.downloadFields[field]}</Label>
-                <textarea
+                <SettingsTextarea
                   id={id}
                   rows={3}
                   disabled={locked || saving}
-                  className="border-input bg-transparent w-full border px-3 py-2 text-sm"
                   value={downloadDraft[field] ?? downloads[field].join("\n")}
                   onChange={(event) => {
                     const text = event.currentTarget.value;
@@ -1217,12 +1227,11 @@ export function TrackerPlugins({
           {config && (
             <div className="grid gap-3">
               <Label htmlFor={textId}>{fields.mediaKeys}</Label>
-              <textarea
+              <SettingsTextarea
                 id={textId}
                 rows={3}
                 placeholder="intro_video"
                 aria-describedby={textId + "-hint"}
-                className="border-input bg-transparent w-full border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 value={mediaKeysDraft[feature] ?? config.mediaKeys.join("\n")}
                 onChange={(e) => {
                   const text = e.currentTarget.value;
@@ -1393,13 +1402,12 @@ export function TrackerPlugins({
               return (
                 <div key={field} className="mt-4 space-y-2 first:mt-0">
                   <Label htmlFor={id}>{fields[field]}</Label>
-                  <textarea
+                  <SettingsTextarea
                     id={id}
                     rows={3}
                     disabled={locked || saving}
                     aria-invalid={!valid}
                     aria-describedby={hint ? id + "-hint" : undefined}
-                    className="border-input bg-transparent w-full border px-3 py-2 text-sm"
                     value={siteSearchDraft[field] ?? raw}
                     onChange={(event) => {
                       const text = event.currentTarget.value;
@@ -1496,36 +1504,20 @@ export function TrackerPlugins({
         <TrackerPluginCard
           key={feature}
           {...cardProps}
-          valid={!cfg || isTrackerFeatureSettings({ ...saved, dataLayer: cfg })}
+          valid={!cfg || bridgeValid("dataLayer", cfg)}
           onToggle={(checked) => {
-            setMappingDraft(undefined);
             onChange({
               ...value,
               dataLayer: checked ? (remembered("dataLayer") ?? example) : false,
             });
           }}
         >
-          {enabled && (
-            <textarea
-              aria-label={copy.labels.dataLayer + " JSON"}
-              rows={8}
-              className="w-full border bg-transparent p-2 font-mono text-xs"
-              disabled={locked || saving}
-              value={mappingDraft ?? JSON.stringify(cfg, null, 2)}
-              onChange={(e) => {
-                const raw = e.currentTarget.value;
-                setMappingDraft(raw);
-                let candidate: unknown;
-                try {
-                  candidate = JSON.parse(raw);
-                } catch {}
-                onChange({
-                  ...value,
-                  dataLayer: validDataLayer(candidate)
-                    ? candidate
-                    : { maxPerMinute: 20, rules: [] },
-                });
-              }}
+          {cfg && (
+            <MappingEditor
+              value={cfg}
+              valid={bridgeValid("dataLayer", cfg)}
+              copy={copy.ruleFields}
+              onChange={(dataLayer) => onChange({ ...value, dataLayer })}
             />
           )}
         </TrackerPluginCard>
@@ -1554,36 +1546,21 @@ export function TrackerPlugins({
         <TrackerPluginCard
           key={feature}
           {...cardProps}
-          valid={!cfg || isTrackerFeatureSettings({ ...saved, customDom: cfg })}
+          valid={!cfg || bridgeValid("customDom", cfg)}
           onToggle={(checked) => {
-            setDomDraft(undefined);
             onChange({
               ...value,
               customDom: checked ? (remembered("customDom") ?? example) : false,
             });
           }}
         >
-          {enabled && (
-            <textarea
-              aria-label={copy.labels.customDom + " JSON"}
-              rows={8}
-              className="w-full border bg-transparent p-2 font-mono text-xs"
-              disabled={locked || saving}
-              value={domDraft ?? JSON.stringify(cfg, null, 2)}
-              onChange={(e) => {
-                const raw = e.currentTarget.value;
-                setDomDraft(raw);
-                let candidate: unknown;
-                try {
-                  candidate = JSON.parse(raw);
-                } catch {}
-                onChange({
-                  ...value,
-                  customDom: validCustomDom(candidate)
-                    ? candidate
-                    : { maxPerMinute: 20, rules: [] },
-                });
-              }}
+          {cfg && (
+            <MappingEditor
+              dom
+              value={cfg}
+              valid={bridgeValid("customDom", cfg)}
+              copy={copy.ruleFields}
+              onChange={(customDom) => onChange({ ...value, customDom })}
             />
           )}
         </TrackerPluginCard>
@@ -1605,36 +1582,20 @@ export function TrackerPlugins({
         <TrackerPluginCard
           key={feature}
           {...cardProps}
-          valid={!cfg || isTrackerFeatureSettings({ ...saved, commerce: cfg })}
+          valid={!cfg || bridgeValid("commerce", cfg)}
           onToggle={(checked) => {
-            setCommerceDraft(undefined);
             onChange({
               ...value,
               commerce: checked ? (remembered("commerce") ?? example) : false,
             });
           }}
         >
-          {enabled && (
-            <textarea
-              aria-label={copy.labels.commerce + " JSON"}
-              rows={8}
-              className="w-full border bg-transparent p-2 font-mono text-xs"
-              disabled={locked || saving}
-              value={commerceDraft ?? JSON.stringify(cfg, null, 2)}
-              onChange={(e) => {
-                const raw = e.currentTarget.value;
-                setCommerceDraft(raw);
-                let candidate: unknown;
-                try {
-                  candidate = JSON.parse(raw);
-                } catch {}
-                onChange({
-                  ...value,
-                  commerce: validCommerce(candidate)
-                    ? candidate
-                    : { ...example, targets: {} },
-                });
-              }}
+          {cfg && (
+            <CommerceEditor
+              value={cfg}
+              valid={bridgeValid("commerce", cfg)}
+              copy={copy.ruleFields}
+              onChange={(commerce) => onChange({ ...value, commerce })}
             />
           )}
         </TrackerPluginCard>
@@ -1673,13 +1634,12 @@ export function TrackerPlugins({
           {cfg && (
             <div className="grid gap-3">
               <Label htmlFor={keyId}>{fields.toolKeys}</Label>
-              <textarea
+              <SettingsTextarea
                 id={keyId}
                 rows={3}
                 value={webMcpKeysDraft ?? cfg.toolKeys.join("\n")}
                 aria-describedby={keyId + "-hint"}
                 placeholder="search_docs"
-                className="border-input bg-transparent w-full border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onChange={(e) => {
                   const text = e.currentTarget.value;
                   setWebMcpKeysDraft(text);
@@ -1736,81 +1696,75 @@ export function TrackerPlugins({
         </TrackerPluginCard>
       );
     }
-    if (feature === "anchorNavigation" || feature === "uiInteraction") {
-      const configured = value[feature];
-      const defaults: {
-        anchorNavigation: AnchorConfig;
-        uiInteraction: UiConfig;
-      } = {
-        anchorNavigation: {
-          markers: [{ key: "configuration" }],
-          allowApp: false,
-          maxPerMinute: 20,
-        },
-        uiInteraction: {
-          components: [
-            {
-              key: "faq",
-              type: "accordion",
-              actions: ["expand", "collapse"],
-              options: [],
-              maxPerMinute: 20,
-            },
-          ],
-        },
-      };
-      const onValue = (raw: unknown) => {
-        if (feature === "anchorNavigation")
-          onChange({
-            ...value,
-            anchorNavigation:
-              raw === false
-                ? false
-                : validAnchor(raw)
-                  ? raw
-                  : { ...defaults.anchorNavigation, markers: [] },
-          });
-        else
-          onChange({
-            ...value,
-            uiInteraction:
-              raw === false ? false : validUi(raw) ? raw : { components: [] },
-          });
-      };
+    if (feature === "anchorNavigation") {
+      const cfg = value.anchorNavigation;
+      const valid = !cfg || validAnchor(cfg);
       return (
         <TrackerPluginCard
           key={feature}
           {...cardProps}
-          valid={
-            feature === "anchorNavigation"
-              ? !value.anchorNavigation || validAnchor(value.anchorNavigation)
-              : !value.uiInteraction || validUi(value.uiInteraction)
+          valid={valid}
+          onToggle={(checked) =>
+            onChange({
+              ...value,
+              anchorNavigation: checked
+                ? (remembered("anchorNavigation") ?? {
+                    markers: [{ key: "configuration" }],
+                    allowApp: false,
+                    maxPerMinute: 20,
+                  })
+                : false,
+            })
           }
-          onToggle={(checked) => {
-            setAnchorUiDraft((prev) => ({ ...prev, [feature]: undefined }));
-            onValue(
-              checked ? (remembered(feature) ?? defaults[feature]) : false,
-            );
-          }}
         >
-          {configured && (
-            <textarea
-              rows={8}
-              aria-label={copy.labels[feature] + " JSON"}
-              className="w-full border bg-transparent p-2 font-mono text-xs"
-              disabled={locked || saving}
-              value={
-                anchorUiDraft[feature] ?? JSON.stringify(configured, null, 2)
+          {cfg && (
+            <AnchorEditor
+              value={cfg}
+              valid={valid}
+              copy={copy.ruleFields}
+              onChange={(anchorNavigation) =>
+                onChange({ ...value, anchorNavigation })
               }
-              onChange={(event) => {
-                const raw = event.currentTarget.value;
-                setAnchorUiDraft((prev) => ({ ...prev, [feature]: raw }));
-                try {
-                  onValue(JSON.parse(raw));
-                } catch {
-                  onValue(null);
-                }
-              }}
+            />
+          )}
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "uiInteraction") {
+      const cfg = value.uiInteraction;
+      const valid = !cfg || validUi(cfg);
+      return (
+        <TrackerPluginCard
+          key={feature}
+          {...cardProps}
+          valid={valid}
+          onToggle={(checked) =>
+            onChange({
+              ...value,
+              uiInteraction: checked
+                ? (remembered("uiInteraction") ?? {
+                    components: [
+                      {
+                        key: "faq",
+                        type: "accordion",
+                        actions: ["expand", "collapse"],
+                        options: [],
+                        maxPerMinute: 20,
+                      },
+                    ],
+                  })
+                : false,
+            })
+          }
+        >
+          {cfg && (
+            <UiEditor
+              value={cfg}
+              valid={valid}
+              copy={copy.ruleFields}
+              onChange={(uiInteraction) =>
+                onChange({ ...value, uiInteraction })
+              }
             />
           )}
         </TrackerPluginCard>
@@ -1875,14 +1829,13 @@ export function TrackerPlugins({
               <Label htmlFor={feature + "-markers"}>
                 {copy.elementMarkers}
               </Label>
-              <textarea
+              <SettingsTextarea
                 id={feature + "-markers"}
                 rows={3}
                 value={text}
                 placeholder="pricing_pro_cta|plans|.pro-cta"
                 aria-invalid={!valid}
                 aria-describedby={feature + "-hint"}
-                className="border-input bg-transparent w-full border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onChange={(e) => {
                   const s = e.currentTarget.value;
                   setRuleDraft((prev) => ({ ...prev, [feature]: s }));
@@ -1998,13 +1951,12 @@ export function TrackerPlugins({
         >
           <div className="space-y-2">
             <Label htmlFor={id}>{copy.bindingRules}</Label>
-            <textarea
+            <SettingsTextarea
               id={id}
               rows={3}
               aria-invalid={!valid}
               aria-describedby={id + "-hint"}
               value={text}
-              className="border-input bg-transparent w-full border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               placeholder={
                 feature === "formInteraction"
                   ? "signup signup"
@@ -2030,32 +1982,31 @@ export function TrackerPlugins({
                 : copy.bindingRulesHint}
             </p>
             {feature === "formInteraction" && (
-              <fieldset>
-                <legend className="text-sm">{copy.bindingTriggers}</legend>
-                {(["input", "change", "focus"] as const).map((t) => (
-                  <label
-                    key={t}
-                    className="me-3 inline-flex items-center gap-1 text-sm"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={(cfg.startOn ?? ["input", "change"]).includes(t)}
-                      onChange={(e) => {
-                        const current = cfg.startOn ?? ["input", "change"];
+              <fieldset className="space-y-3">
+                <legend className="mb-3 pt-2 text-xs">
+                  {copy.bindingTriggers}
+                </legend>
+                {(["input", "change", "focus"] as const).map((trigger) => {
+                  const current = cfg.startOn ?? ["input", "change"];
+                  return (
+                    <SwitchField
+                      key={trigger}
+                      label={copy.bindingTriggerOptions[trigger]}
+                      checked={current.includes(trigger)}
+                      onCheckedChange={(checked) =>
                         onChange({
                           ...value,
                           formInteraction: {
                             ...cfg,
-                            startOn: e.currentTarget.checked
-                              ? [...current, t]
-                              : current.filter((x) => x !== t),
+                            startOn: checked
+                              ? [...current, trigger]
+                              : current.filter((item) => item !== trigger),
                           },
-                        });
-                      }}
+                        })
+                      }
                     />
-                    {copy.bindingTriggerOptions[t]}
-                  </label>
-                ))}
+                  );
+                })}
               </fieldset>
             )}
           </div>
@@ -2113,22 +2064,19 @@ export function TrackerPlugins({
                   }
                 />
               </Label>
-              <Label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={print.recordClose}
-                  onChange={(e) =>
-                    onChange({
-                      ...value,
-                      printTracking: {
-                        ...print,
-                        recordClose: e.currentTarget.checked,
-                      },
-                    })
-                  }
-                />
-                {copyFields.recordClose}
-              </Label>
+              <SwitchField
+                label={copyFields.recordClose}
+                checked={print.recordClose}
+                onCheckedChange={(checked) =>
+                  onChange({
+                    ...value,
+                    printTracking: {
+                      ...print,
+                      recordClose: checked,
+                    },
+                  })
+                }
+              />
             </div>
           )}
           {feature === "networkConnectivity" && network && (
@@ -2153,22 +2101,19 @@ export function TrackerPlugins({
                   }
                 />
               </Label>
-              <Label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={network.coarseHints}
-                  onChange={(e) =>
-                    onChange({
-                      ...value,
-                      networkConnectivity: {
-                        ...network,
-                        coarseHints: e.currentTarget.checked,
-                      },
-                    })
-                  }
-                />
-                {copyFields.coarseHints}
-              </Label>
+              <SwitchField
+                label={copyFields.coarseHints}
+                checked={network.coarseHints}
+                onCheckedChange={(checked) =>
+                  onChange({
+                    ...value,
+                    networkConnectivity: {
+                      ...network,
+                      coarseHints: checked,
+                    },
+                  })
+                }
+              />
             </div>
           )}
         </TrackerPluginCard>
@@ -2217,43 +2162,36 @@ export function TrackerPlugins({
                   />
                 </Label>
               ))}
-              <Label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={cfg.initialActivity === "grace"}
-                  onChange={(e) =>
+              <SwitchField
+                label={fields.grace}
+                checked={cfg.initialActivity === "grace"}
+                onCheckedChange={(checked) =>
+                  onChange({
+                    ...value,
+                    engagement: {
+                      ...cfg,
+                      initialActivity: checked ? "grace" : "require_activity",
+                    },
+                  })
+                }
+              />
+              {(["pointer", "keyboard"] as const).map((signal) => (
+                <SwitchField
+                  key={signal}
+                  label={fields[signal]}
+                  checked={cfg.signals.includes(signal)}
+                  onCheckedChange={(checked) =>
                     onChange({
                       ...value,
                       engagement: {
                         ...cfg,
-                        initialActivity: e.currentTarget.checked
-                          ? "grace"
-                          : "require_activity",
+                        signals: checked
+                          ? [...cfg.signals, signal]
+                          : cfg.signals.filter((v) => v !== signal),
                       },
                     })
                   }
                 />
-                {fields.grace}
-              </Label>
-              {(["pointer", "keyboard"] as const).map((signal) => (
-                <Label key={signal} className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={cfg.signals.includes(signal)}
-                    onChange={(e) =>
-                      onChange({
-                        ...value,
-                        engagement: {
-                          ...cfg,
-                          signals: e.currentTarget.checked
-                            ? [...cfg.signals, signal]
-                            : cfg.signals.filter((v) => v !== signal),
-                        },
-                      })
-                    }
-                  />
-                  {fields[signal]}
-                </Label>
               ))}
             </div>
           )}
@@ -2282,14 +2220,13 @@ export function TrackerPlugins({
         >
           <div className="space-y-2">
             <Label htmlFor={fieldId}>{copy.notFoundPaths}</Label>
-            <textarea
+            <SettingsTextarea
               id={fieldId}
               rows={3}
               value={notFoundPaths}
               placeholder="/404"
               aria-invalid={!pathsValid}
               aria-describedby={fieldId + "-hint"}
-              className="border-input bg-transparent w-full border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onChange={(event) => {
                 const text = event.currentTarget.value;
                 setNotFoundPaths(text);
@@ -2370,140 +2307,153 @@ export function TrackerPlugins({
 
   return (
     <Card className="lg:col-span-2">
-      <CardContent className="space-y-5">
-        {unavailable ? (
-          <p className="text-muted-foreground">{copy.unavailable}</p>
-        ) : !ready ? (
-          loading
-        ) : (
-          <fieldset disabled={locked || saving} className="space-y-5">
-            <div className="flex flex-wrap items-start gap-x-8 gap-y-3 border-b pb-4">
-              <div className="space-y-1">
-                <p className="text-xs text-muted-foreground">
-                  {copy.selectedCount}
-                </p>
-                <p className="text-xl font-semibold tabular-nums leading-tight">
-                  <AutoTransition
-                    as="span"
-                    initial={false}
-                    transitionKey={selected.length}
-                    duration={0.14}
-                    type="fade"
-                    className="inline-block"
-                  >
-                    {selected.length}
-                  </AutoTransition>{" "}
-                  <span className="text-sm font-normal text-muted-foreground">
-                    / {features.length}
-                  </span>
-                </p>
-              </div>
-              <div className="space-y-1">
-                <p className="text-xs text-muted-foreground">
-                  {copy.selectedSize}
-                </p>
-                <p className="text-xl font-semibold tabular-nums leading-tight">
-                  <AutoTransition
-                    as="span"
-                    initial={false}
-                    transitionKey={bytes}
-                    duration={0.14}
-                    type="fade"
-                    className="inline-block"
-                  >
-                    {bytes.toLocaleString()}
-                  </AutoTransition>{" "}
-                  <span className="text-sm font-normal text-muted-foreground">
-                    B
-                  </span>
-                </p>
-              </div>
-              <p
-                data-plugin-size-hint
-                className="min-w-0 flex-[1_1_16rem] self-center text-xs text-muted-foreground"
-              >
-                {copy.sizeHint}
-              </p>
-            </div>
-            <div className="space-y-7" data-plugin-grid>
-              {Object.entries(pluginGroups).map(([group, groupFeatures]) => (
-                <section
-                  key={group}
-                  aria-labelledby={`tracker-plugin-group-${group}`}
-                  data-plugin-group={group}
-                  className="space-y-3"
-                >
-                  <h3
-                    id={`tracker-plugin-group-${group}`}
-                    className="text-sm font-medium"
-                  >
-                    {copy.groups[group as keyof typeof pluginGroups]}
-                  </h3>
-                  <div className="space-y-4">
-                    {Array.from(
-                      { length: Math.ceil(groupFeatures.length / 2) },
-                      (_, index) =>
-                        groupFeatures.slice(index * 2, index * 2 + 2),
-                    ).map((pair) => (
-                      <div
-                        key={pair[0]}
-                        className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2"
-                        data-plugin-row
+      <CardContent>
+        <AutoResizer initial={false}>
+          <AutoTransition
+            initial={false}
+            transitionKey={
+              unavailable ? "unavailable" : ready ? "ready" : "loading"
+            }
+            duration={0.18}
+            type="fade"
+          >
+            {unavailable ? (
+              <p className="text-muted-foreground">{copy.unavailable}</p>
+            ) : !ready ? (
+              loading
+            ) : (
+              <fieldset disabled={locked || saving} className="space-y-5">
+                <div className="flex flex-wrap items-start gap-x-8 gap-y-3 border-b pb-4">
+                  <div className="space-y-1">
+                    <p className="text-xs text-muted-foreground">
+                      {copy.selectedCount}
+                    </p>
+                    <p className="text-xl font-semibold tabular-nums leading-tight">
+                      <AutoTransition
+                        as="span"
+                        initial={false}
+                        transitionKey={selected.length}
+                        duration={0.14}
+                        type="fade"
+                        className="inline-block"
                       >
-                        {pair.map((feature) => (
-                          <div key={feature} className="min-w-0">
-                            {renderPlugin(feature)}
-                          </div>
-                        ))}
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-              <Button
-                type="button"
-                disabled={locked || saving || !changes || !valid}
-                onClick={onSave}
-              >
-                <AutoTransition
-                  initial={false}
-                  className="inline-flex items-center gap-[var(--button-content-gap)]"
-                >
-                  {saving ? (
-                    <Spinner key="saving" data-icon="inline-start" />
-                  ) : (
-                    <RiSave3Line key="save" data-icon="inline-start" />
-                  )}
-                </AutoTransition>
-                {copy.save}
-              </Button>
-              <div
-                aria-live="polite"
-                data-plugin-save-feedback
-                className="min-w-0 text-xs text-muted-foreground"
-              >
-                <AutoResizer initial={false} duration={0.2}>
-                  <AutoTransition
-                    initial={false}
-                    transitionKey={!valid ? "invalid" : changes}
-                    duration={0.14}
-                    type="fade"
-                  >
-                    {!valid ? (
-                      <span role="alert" className="text-destructive">
-                        {copy.invalid}
+                        {selected.length}
+                      </AutoTransition>{" "}
+                      <span className="text-sm font-normal text-muted-foreground">
+                        / {features.length}
                       </span>
-                    ) : changes > 0 ? (
-                      copy.changes.replace("{count}", String(changes))
-                    ) : null}
-                  </AutoTransition>
-                </AutoResizer>
-              </div>
-            </div>
-          </fieldset>
-        )}
+                    </p>
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-xs text-muted-foreground">
+                      {copy.selectedSize}
+                    </p>
+                    <p className="text-xl font-semibold tabular-nums leading-tight">
+                      <AutoTransition
+                        as="span"
+                        initial={false}
+                        transitionKey={bytes}
+                        duration={0.14}
+                        type="fade"
+                        className="inline-block"
+                      >
+                        {bytes.toLocaleString()}
+                      </AutoTransition>{" "}
+                      <span className="text-sm font-normal text-muted-foreground">
+                        B
+                      </span>
+                    </p>
+                  </div>
+                  <p
+                    data-plugin-size-hint
+                    className="min-w-0 flex-[1_1_16rem] self-center text-xs text-muted-foreground"
+                  >
+                    {copy.sizeHint}
+                  </p>
+                </div>
+                <div className="space-y-7" data-plugin-grid>
+                  {Object.entries(pluginGroups).map(
+                    ([group, groupFeatures]) => (
+                      <section
+                        key={group}
+                        aria-labelledby={`tracker-plugin-group-${group}`}
+                        data-plugin-group={group}
+                        className="space-y-3"
+                      >
+                        <h3
+                          id={`tracker-plugin-group-${group}`}
+                          className="text-sm font-medium"
+                        >
+                          {copy.groups[group as keyof typeof pluginGroups]}
+                        </h3>
+                        <div className="space-y-4">
+                          {Array.from(
+                            { length: Math.ceil(groupFeatures.length / 2) },
+                            (_, index) =>
+                              groupFeatures.slice(index * 2, index * 2 + 2),
+                          ).map((pair) => (
+                            <div
+                              key={pair[0]}
+                              className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2"
+                              data-plugin-row
+                            >
+                              {pair.map((feature) => (
+                                <div key={feature} className="min-w-0">
+                                  {renderPlugin(feature)}
+                                </div>
+                              ))}
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    ),
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+                  <Button
+                    type="button"
+                    disabled={locked || saving || !changes || !valid}
+                    onClick={onSave}
+                  >
+                    <AutoTransition
+                      initial={false}
+                      className="inline-flex items-center gap-[var(--button-content-gap)]"
+                    >
+                      {saving ? (
+                        <Spinner key="saving" data-icon="inline-start" />
+                      ) : (
+                        <RiSave3Line key="save" data-icon="inline-start" />
+                      )}
+                    </AutoTransition>
+                    {copy.save}
+                  </Button>
+                  <div
+                    aria-live="polite"
+                    data-plugin-save-feedback
+                    className="min-w-0 text-xs text-muted-foreground"
+                  >
+                    <AutoResizer initial={false} duration={0.2}>
+                      <AutoTransition
+                        initial={false}
+                        transitionKey={!valid ? "invalid" : changes}
+                        duration={0.14}
+                        type="fade"
+                      >
+                        {!valid ? (
+                          <span role="alert" className="text-destructive">
+                            {copy.invalid}
+                          </span>
+                        ) : changes > 0 ? (
+                          copy.changes.replace("{count}", String(changes))
+                        ) : null}
+                      </AutoTransition>
+                    </AutoResizer>
+                  </div>
+                </div>
+              </fieldset>
+            )}
+          </AutoTransition>
+        </AutoResizer>
       </CardContent>
     </Card>
   );

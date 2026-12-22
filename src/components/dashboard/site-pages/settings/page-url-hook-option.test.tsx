@@ -1,6 +1,6 @@
-import { act, useState } from "react";
+import { act, type ReactNode, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { getMessages } from "@/lib/i18n/messages";
 
@@ -9,6 +9,13 @@ import {
   pageUrlHookPatch,
   readPageUrlHookSettings,
 } from "./page-url-hook-option";
+
+vi.mock("@insightflare/ui/auto-transition", () => ({
+  AutoTransition: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("@insightflare/ui/auto-resizer", () => ({
+  AutoResizer: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

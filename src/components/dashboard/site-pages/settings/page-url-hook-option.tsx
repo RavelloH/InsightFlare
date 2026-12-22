@@ -5,6 +5,8 @@ import { parseBlockingRules } from "@/lib/blocking";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { allowsPathless404 } from "@/lib/tracker-settings";
 
+import { AnimatedMessage } from "./animated-message";
+
 export function readPageUrlHookSettings(raw: unknown) {
   return {
     pageUrlHookEnabled:
@@ -42,12 +44,12 @@ export function PageUrlHookOption({
     <div className="flex items-start justify-between gap-4 border-t pt-3">
       <div className="space-y-1">
         <Label htmlFor={id}>{copy.pageUrlHookLabel}</Label>
-        <p id={id + "-help"} className="text-sm text-muted-foreground">
+        <p id={id + "-help"} className="text-xs text-muted-foreground">
           {copy.pageUrlHookDescription}
         </p>
-        <p id={id + "-policy"} className="text-xs text-muted-foreground">
+        <AnimatedMessage id={id + "-policy"}>
           {allowed ? copy.pageUrlHookPolicy : copy.pageUrlHookBlocked}
-        </p>
+        </AnimatedMessage>
       </div>
       <Switch
         id={id}

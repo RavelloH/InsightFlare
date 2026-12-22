@@ -1,4 +1,6 @@
 import { useId, useMemo, useState } from "react";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import {
   Card,
@@ -9,7 +11,7 @@ import {
 } from "@insightflare/ui/card";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
-import { RiLinksLine, RiSave3Line } from "@remixicon/react";
+import { RiLinksLine } from "@remixicon/react";
 
 import { matchBlockingRules, parseBlockingRules } from "@/lib/blocking";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -21,6 +23,10 @@ import {
   NUMERIC_PATH_SEGMENT,
   prepareIngestPath,
 } from "@/lib/ingest-path-rules";
+
+import { AnimatedMessage } from "./animated-message";
+import { SaveButtonLabel } from "./save-button-label";
+import { SettingsTextarea } from "./settings-textarea";
 
 export function formatPathAliases(input: unknown): string {
   const result = IngestPathRuleConfig.safeParse(input);
@@ -81,10 +87,10 @@ export function PathAliasSettings({
   const draft = useMemo(() => parseAliases(value), [value]);
   const baseline = useMemo(() => parseAliases(saved), [saved]);
   const blocking = useMemo(() => parseBlockingRules(policy), [policy]);
-  const sampleResult = useMemo(() => {
+  const sampleResult = useMemo((): { message?: string; value?: string } => {
     if (!draft || !exactAliasPath.safeParse(sample).success)
-      return copy.invalidSample;
-    if (!blocking.ok) return copy.previewUnavailable;
+      return { message: copy.invalidSample };
+    if (!blocking.ok) return { message: copy.previewUnavailable };
     const result = prepareIngestPath(
       sample,
       (pathname) =>
@@ -92,7 +98,9 @@ export function PathAliasSettings({
         "allow",
       draft.normalize,
     );
-    return result === null ? copy.previewBlocked : result;
+    return result === null
+      ? { message: copy.previewBlocked }
+      : { value: result };
   }, [blocking, copy, draft, sample]);
   const changed =
     draft && JSON.stringify(draft.config) !== JSON.stringify(baseline?.config);
@@ -108,9 +116,9 @@ export function PathAliasSettings({
       <CardContent className="space-y-4">
         <div className="grid gap-2">
           <Label htmlFor={id + "-lines"}>{copy.rules}</Label>
-          <textarea
+          <SettingsTextarea
             id={id + "-lines"}
-            className="border-input bg-transparent w-full border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="font-mono"
             rows={4}
             value={value}
             maxLength={66000}
@@ -122,14 +130,14 @@ export function PathAliasSettings({
             }
             onChange={(event) => onChange(event.currentTarget.value)}
           />
-          <p className="text-xs text-muted-foreground" id={id + "-hint"}>
-            {copy.hint}
-          </p>
-          {!draft && (
-            <p className="text-sm text-destructive" id={id + "-error"}>
-              {copy.invalid}
+          <div>
+            <p className="text-xs text-muted-foreground" id={id + "-hint"}>
+              {copy.hint}
             </p>
-          )}
+            <AnimatedMessage id={id + "-error"} error>
+              {!draft && copy.invalid}
+            </AnimatedMessage>
+          </div>
         </div>
         <div className="grid gap-2">
           <Label htmlFor={id + "-sample"}>{copy.sample}</Label>
@@ -140,13 +148,21 @@ export function PathAliasSettings({
             disabled={disabled}
             onChange={(event) => setSample(event.currentTarget.value)}
           />
-          <div className="border bg-muted/25 p-3 text-sm">
-            <p className="text-xs text-muted-foreground">{copy.preview}</p>
+          <div className="border bg-muted/25 p-3 text-xs">
+            <p className="text-muted-foreground">{copy.preview}</p>
             <output
               className="mt-1 block break-all font-mono"
               htmlFor={id + "-sample " + id + "-lines"}
             >
-              {sampleResult}
+              <AutoResizer initial={false} duration={0.2}>
+                <AutoTransition
+                  initial={false}
+                  transitionKey={sampleResult.message ?? "result"}
+                  duration={0.14}
+                >
+                  {sampleResult.message ?? sampleResult.value}
+                </AutoTransition>
+              </AutoResizer>
             </output>
           </div>
           <p className="text-xs text-muted-foreground">{copy.previewHint}</p>
@@ -158,8 +174,11 @@ export function PathAliasSettings({
             if (draft) onSave(draft.config);
           }}
         >
-          <RiSave3Line data-icon="inline-start" />
-          {saving ? copy.saving : copy.save}
+          <SaveButtonLabel
+            saving={saving}
+            save={copy.save}
+            savingLabel={copy.saving}
+          />
         </Button>
       </CardContent>
     </Card>

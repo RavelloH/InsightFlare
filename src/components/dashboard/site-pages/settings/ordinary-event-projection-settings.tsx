@@ -1,4 +1,6 @@
 import { useId, useMemo, useState } from "react";
+import { AutoResizer } from "@insightflare/ui/auto-resizer";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import {
   Card,
@@ -9,7 +11,7 @@ import {
 } from "@insightflare/ui/card";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
-import { RiFilter3Line, RiSave3Line } from "@remixicon/react";
+import { RiFilter3Line } from "@remixicon/react";
 
 import type { CollectProperties } from "@/lib/events/collect-batch-v1";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -22,12 +24,14 @@ import {
 } from "@/lib/ordinary-event-rules";
 import type { TrackerFeatureSettings } from "@/lib/tracker-settings";
 
+import { AnimatedMessage } from "./animated-message";
+import { SaveButtonLabel } from "./save-button-label";
+import { SettingsTextarea } from "./settings-textarea";
+
 const linesLimit = 240_000;
 const sampleLimit = 4096;
 const example =
   "signup_click | signup_intent | plan: tier (pro=paid, free=free)";
-const textareaStyle =
-  "border-input bg-transparent w-full border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export function formatOrdinaryEventRules(input: unknown): string {
   if (input === undefined) return "";
@@ -121,26 +125,26 @@ export function OrdinaryEventProjectionSettings({
   );
   const changed =
     draft && JSON.stringify(draft.config) !== JSON.stringify(baseline?.config);
-  const result = useMemo(() => {
-    if (!draft) return copy.previewUnavailable;
+  const result = useMemo((): { message?: string; value?: string } => {
+    if (!draft) return { message: copy.previewUnavailable };
     if (
       !ordinaryEventRuleName.safeParse(sampleName).success ||
       sampleProps.length > sampleLimit
     )
-      return copy.invalidSample;
+      return { message: copy.invalidSample };
     try {
       const sample: unknown = JSON.parse(sampleProps);
       if (!sample || typeof sample !== "object" || Array.isArray(sample))
-        return copy.invalidSample;
+        return { message: copy.invalidSample };
       const projected = draft.compiled.project(
         sampleName,
         sample as CollectProperties,
       );
       return projected === null
-        ? copy.previewDropped
-        : JSON.stringify(projected, null, 2);
+        ? { message: copy.previewDropped }
+        : { value: JSON.stringify(projected, null, 2) };
     } catch {
-      return copy.invalidSample;
+      return { message: copy.invalidSample };
     }
   }, [copy, draft, sampleName, sampleProps]);
   return (
@@ -152,13 +156,15 @@ export function OrdinaryEventProjectionSettings({
         <CardDescription>{copy.description}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <p className="text-sm text-muted-foreground">{copy.scope}</p>
-        <p className="text-sm text-muted-foreground">{copy.destination}</p>
+        <div className="space-y-2 text-xs text-muted-foreground">
+          <p>{copy.scope}</p>
+          <p>{copy.destination}</p>
+        </div>
         <div className="grid gap-2">
           <Label htmlFor={id + "-rules"}>{copy.rules}</Label>
-          <textarea
+          <SettingsTextarea
             id={id + "-rules"}
-            className={textareaStyle + " font-mono"}
+            className="font-mono"
             value={value}
             maxLength={linesLimit}
             placeholder={example}
@@ -170,14 +176,14 @@ export function OrdinaryEventProjectionSettings({
             }
             onChange={(event) => onChange(event.currentTarget.value)}
           />
-          <p className="text-xs text-muted-foreground" id={id + "-hint"}>
-            {copy.hint}
-          </p>
-          {!draft && (
-            <p className="text-sm text-destructive" id={id + "-error"}>
-              {copy.invalid}
+          <div>
+            <p className="text-xs text-muted-foreground" id={id + "-hint"}>
+              {copy.hint}
             </p>
-          )}
+            <AnimatedMessage id={id + "-error"} error>
+              {!draft && copy.invalid}
+            </AnimatedMessage>
+          </div>
         </div>
         <div className="grid gap-2">
           <Label htmlFor={id + "-sample-name"}>{copy.sampleName}</Label>
@@ -191,17 +197,17 @@ export function OrdinaryEventProjectionSettings({
           <Label htmlFor={id + "-sample-properties"}>
             {copy.sampleProperties}
           </Label>
-          <textarea
+          <SettingsTextarea
             id={id + "-sample-properties"}
-            className={textareaStyle + " font-mono"}
+            className="font-mono"
             value={sampleProps}
             maxLength={sampleLimit}
             rows={2}
             disabled={disabled}
             onChange={(event) => setSampleProps(event.currentTarget.value)}
           />
-          <div className="border bg-muted/25 p-3 text-sm">
-            <p className="text-xs text-muted-foreground">{copy.preview}</p>
+          <div className="border bg-muted/25 p-3 text-xs">
+            <p className="text-muted-foreground">{copy.preview}</p>
             <output
               className="mt-1 block break-all whitespace-pre-wrap font-mono"
               htmlFor={
@@ -213,7 +219,15 @@ export function OrdinaryEventProjectionSettings({
                 "-rules"
               }
             >
-              {result}
+              <AutoResizer initial={false} duration={0.2}>
+                <AutoTransition
+                  initial={false}
+                  transitionKey={result.message ?? "result"}
+                  duration={0.14}
+                >
+                  {result.message ?? result.value}
+                </AutoTransition>
+              </AutoResizer>
             </output>
           </div>
           <p className="text-xs text-muted-foreground">{copy.previewHint}</p>
@@ -225,8 +239,11 @@ export function OrdinaryEventProjectionSettings({
             if (draft && changed && !disabled && !saving) onSave(draft.config);
           }}
         >
-          <RiSave3Line data-icon="inline-start" />
-          {saving ? copy.saving : copy.save}
+          <SaveButtonLabel
+            saving={saving}
+            save={copy.save}
+            savingLabel={copy.saving}
+          />
         </Button>
       </CardContent>
     </Card>
