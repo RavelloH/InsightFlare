@@ -1,14 +1,7 @@
 import type { ComponentProps } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { DetailModal } from "@insightflare/product-ui/detail-drawer";
-import { Button } from "@insightflare/ui/button";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
-import {
-  ResponsiveDropdownMenu,
-  ResponsiveDropdownMenuContent,
-  ResponsiveDropdownMenuItem,
-  ResponsiveDropdownMenuTrigger,
-} from "@insightflare/ui/responsive-dropdown-menu";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
@@ -18,7 +11,6 @@ import { useDashboardQueryReady } from "@/components/dashboard/shell/dashboard-q
 import { DETAIL_QUERY_PARAM } from "@/components/dashboard/site-pages/common/detail-query-param";
 import { useDashboardTimeWindow } from "@/components/dashboard/site-pages/common/use-dashboard-query";
 import { EventTypeDetailClientPage } from "@/components/dashboard/site-pages/events/event-type-detail-client-page";
-import { LinkActivityReport } from "@/components/dashboard/site-pages/events/link-activity-report";
 import {
   createEventMetricItems,
   EventTrendStackedBarCard,
@@ -29,7 +21,6 @@ import { RevenueSection } from "@/components/dashboard/site-pages/events/revenue
 import { parseOverviewCardFilters } from "@/components/dashboard/site-pages/overview/overview-filter-model";
 import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview/pages-section";
 import { type OverviewPagesSectionCardData } from "@/components/dashboard/site-pages/overview/types";
-import { useHydrated } from "@/hooks/use-hydrated";
 import {
   EVENT_INITIAL_TREND_LIMIT,
   fetchEventComparisonTab,
@@ -49,31 +40,11 @@ import type { DashboardComparisonQuery } from "@/lib/dashboard/comparison-query"
 import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { serializeDashboardSearchParams } from "@/lib/dashboard/filter-state";
-import { MEDIA_REPORT_KEYS } from "@/lib/dashboard/media-report-keys";
-import {
-  CLIPBOARD_EVENT_KEY,
-  FORM_FIELD_EVENT_KEY,
-  FORM_SUBMIT_EVENT_KEY,
-} from "@/lib/dashboard/observation-report-keys";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
-import { STAGE3_REPORT_KEYS } from "@/lib/dashboard/stage3-report-keys";
 import type {
   EventsSummaryData,
   EventsTrendData,
 } from "@/lib/dashboard-api/client/edge";
-import {
-  ELEMENT_CLICK_KEY,
-  ELEMENT_IMPRESSION_KEY,
-} from "@/lib/edge/analytics/contract/element-observation-report";
-import {
-  eventKey,
-  FILE_DOWNLOAD_EVENT_KEY,
-  NOT_FOUND_EVENT_KEY,
-  OUTBOUND_EVENT_KEY,
-} from "@/lib/edge/analytics/contract/event-identity";
-import { SUPPLEMENTAL_EVENT_REPORTS } from "@/lib/edge/analytics/contract/supplemental-event-report";
-import { SITE_SEARCH_REPORT_KEY } from "@/lib/events/site-search-identifiers";
-import { WEBMCP_EVENT_KEY } from "@/lib/events/webmcp";
 import type { FilterDocument } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -306,11 +277,9 @@ export function EventsClientPage({
   pathname,
   deferredReads,
 }: EventsClientPageProps) {
-  const hydrated = useHydrated();
   const queryReady = useDashboardQueryReady();
   const transport = useDashboardDeferredReadTransport(deferredReads);
   const labels = messages.events;
-  const [linkActivityOpen, setLinkActivityOpen] = useState(false);
   const searchParams = useLiveSearchParams();
   const detailEventName = searchParams.get(DETAIL_QUERY_PARAM)?.trim() || "";
   const openedDetailFromListRef = useRef(false);
@@ -363,32 +332,36 @@ export function EventsClientPage({
   );
   const initialLoading = summaryQuery.isPending && !summaryQuery.data;
 
-  // System events (kind != custom) are separate identities; their drill-down
-  // is not routed by name, so a name click must never open the same-named
-  // ordinary event.
-  const systemEventLabels = useRef(new Set<string>());
+  // System events (kind != custom) are separate identities: a click opens them
+  // by key, never the same-named ordinary event.
+  const systemEventKeys = useRef(new Map<string, string>());
   const openEventType = useCallback(
-    (eventName: string) => {
-      if (systemEventLabels.current.has(eventName)) return;
-      const target = detailQueryTarget(pathname, searchParams, eventName);
+    (label: string) => {
+      const target = detailQueryTarget(
+        pathname,
+        searchParams,
+        systemEventKeys.current.get(label) ?? label,
+      );
       if (!target) return;
       openedDetailFromListRef.current = true;
       pushUrlWithoutNavigation(target);
     },
     [pathname, searchParams],
   );
-  // The chart reports the raw name, which a system series may share with an
-  // ordinary event.
+  // The chart reports only the raw name; do not guess between two identities.
   const trendSeries = trend.series;
   const openTrendEvent = useCallback(
     (eventName: string) => {
-      const system = trendSeries.some(
-        (series) =>
-          series.eventName === eventName &&
-          series.kind !== undefined &&
-          series.kind !== "custom",
+      const matches = trendSeries.filter(
+        (series) => series.eventName === eventName,
       );
-      if (!system) openEventType(eventName);
+      if (matches.length > 1) return;
+      const [series] = matches;
+      openEventType(
+        series?.kind && series.kind !== "custom" && series.eventKey
+          ? series.eventKey
+          : eventName,
+      );
     },
     [openEventType, trendSeries],
   );
@@ -413,8 +386,8 @@ export function EventsClientPage({
   );
   const eventCardDataOverride = useMemo<OverviewPagesSectionCardData>(() => {
     for (const row of summary.cards.event.name)
-      if (row.kind && row.kind !== "custom")
-        systemEventLabels.current.add(row.label);
+      if (row.kind && row.kind !== "custom" && row.eventKey)
+        systemEventKeys.current.set(row.label, row.eventKey);
     return buildEventCardDataOverride(summary.cards.event.name);
   }, [summary.cards.event.name]);
   const contextCardDataOverride = useMemo<OverviewPagesSectionCardData>(
@@ -437,11 +410,14 @@ export function EventsClientPage({
           transport,
         }).then((page) => {
           if (tab === "name")
-            for (const row of page.items)
-              if ((row as { kind?: string }).kind !== undefined) {
-                const kind = (row as { kind?: string }).kind;
-                if (kind !== "custom") systemEventLabels.current.add(row.label);
-              }
+            for (const row of page.items) {
+              const { kind, eventKey } = row as {
+                kind?: string;
+                eventKey?: string;
+              };
+              if (kind && kind !== "custom" && eventKey)
+                systemEventKeys.current.set(row.label, eventKey);
+            }
           return page;
         });
     return {
@@ -460,146 +436,8 @@ export function EventsClientPage({
         messages={messages}
         title={messages.events.title}
         subtitle={messages.events.subtitle}
-        actions={
-          <div className="flex flex-wrap gap-2">
-            {!siteId.startsWith("public:") ? (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!hydrated}
-                aria-expanded={linkActivityOpen}
-                aria-controls="event-link-activity"
-                onClick={() => setLinkActivityOpen((v) => !v)}
-              >
-                {labels.linkActivity.title}
-              </Button>
-            ) : null}
-            {!siteId.startsWith("public:")
-              ? (
-                  [
-                    [NOT_FOUND_EVENT_KEY, messages.events.notFound.title],
-                    [
-                      SITE_SEARCH_REPORT_KEY,
-                      messages.events.siteSearchReport.title,
-                    ],
-                    ...(
-                      [
-                        "engagement",
-                        "anchorNavigation",
-                        "uiInteraction",
-                      ] as const
-                    ).map(
-                      (kind) =>
-                        [
-                          eventKey(SUPPLEMENTAL_EVENT_REPORTS[kind].name, true),
-                          labels.supplementalReports[kind],
-                        ] as const,
-                    ),
-                    [WEBMCP_EVENT_KEY, messages.events.webMcpReport.title],
-                    [MEDIA_REPORT_KEYS.start, labels.mediaReport.title],
-                    [
-                      FORM_FIELD_EVENT_KEY,
-                      messages.events.formFieldReport.title,
-                    ],
-                    [STAGE3_REPORT_KEYS.pwa[0], labels.stage3Reports.pwa.title],
-                    [
-                      STAGE3_REPORT_KEYS.print[0],
-                      labels.stage3Reports.print.title,
-                    ],
-                    [
-                      STAGE3_REPORT_KEYS.network[0],
-                      labels.stage3Reports.network.title,
-                    ],
-                    [
-                      STAGE3_REPORT_KEYS.files[0],
-                      labels.stage3Reports.files.title,
-                    ],
-                    [
-                      FORM_SUBMIT_EVENT_KEY,
-                      labels.observationReports.formTitle,
-                    ],
-                    [
-                      CLIPBOARD_EVENT_KEY,
-                      labels.observationReports.clipboardTitle,
-                    ],
-                    [
-                      FILE_DOWNLOAD_EVENT_KEY,
-                      messages.events.fileDownloads.title,
-                    ],
-                  ] as const
-                ).map(([key, label]) => (
-                  <Button key={key} asChild variant="outline" size="sm">
-                    <a
-                      href={
-                        detailQueryTarget(pathname, searchParams, key) ??
-                        undefined
-                      }
-                      onClick={(e) => {
-                        if (
-                          e.ctrlKey ||
-                          e.metaKey ||
-                          e.shiftKey ||
-                          e.altKey ||
-                          e.button !== 0
-                        )
-                          return;
-                        e.preventDefault();
-                        openedDetailFromListRef.current = true;
-                        pushUrlWithoutNavigation(e.currentTarget.href);
-                      }}
-                    >
-                      {label}
-                    </a>
-                  </Button>
-                ))
-              : null}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => openEventType(OUTBOUND_EVENT_KEY)}
-            >
-              {labels.outbound.title}
-            </Button>
-            {!siteId.startsWith("public:") && (
-              <ResponsiveDropdownMenu modal={false}>
-                <ResponsiveDropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" disabled={!hydrated}>
-                    {labels.elementObservations.report}
-                  </Button>
-                </ResponsiveDropdownMenuTrigger>
-                <ResponsiveDropdownMenuContent
-                  title={labels.elementObservations.report}
-                  align="end"
-                >
-                  <ResponsiveDropdownMenuItem
-                    onSelect={() => openEventType(ELEMENT_CLICK_KEY)}
-                  >
-                    {labels.elementObservations.clickTitle}
-                  </ResponsiveDropdownMenuItem>
-                  <ResponsiveDropdownMenuItem
-                    onSelect={() => openEventType(ELEMENT_IMPRESSION_KEY)}
-                  >
-                    {labels.elementObservations.impressionTitle}
-                  </ResponsiveDropdownMenuItem>
-                </ResponsiveDropdownMenuContent>
-              </ResponsiveDropdownMenu>
-            )}
-          </div>
-        }
       />
 
-      {!siteId.startsWith("public:") && linkActivityOpen ? (
-        <div id="event-link-activity">
-          <LinkActivityReport
-            initialKind="internal"
-            siteId={siteId}
-            window={timeWindow}
-            filters={filters}
-            labels={labels.linkActivity}
-            locale={locale}
-          />
-        </div>
-      ) : null}
       <MetricSummaryGrid
         items={createEventMetricItems({
           locale,

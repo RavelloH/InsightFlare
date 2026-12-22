@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test";
 
 import { TRACKER_FEATURES } from "../../src/tracker/next/config";
 import { apiRequest } from "../support/api";
-import { signIn } from "../support/browser";
+import { signIn, verifySystemEventDetail } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
 
 export function registerSitePluginLifecycle(x: E2eContext) {
@@ -617,78 +617,12 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       await expect
         .poll(() => read(siteA, "system:#404"))
         .toEqual([expect.objectContaining({ measures: { count: 3 } })]);
-      // Follow the same discoverable path as a site owner, without inspecting
-      // recorded payload URLs or trying to attribute the pathless observation.
-      const reportTab = await page.context().newPage();
+      const eventsURL = siteURL.replace(/settings$/, "events");
+      const detailTab = await page.context().newPage();
       try {
-        await reportTab.goto(siteURL.replace(/settings$/, "events"));
-        const [reportResponse] = await Promise.all([
-          reportTab.waitForResponse(
-            (r) => {
-              const u = new URL(r.url());
-              return (
-                u.pathname === "/api/private/event-type-detail" &&
-                u.searchParams.get("eventKey") === "system:#404"
-              );
-            },
-            { timeout: 25_000 },
-          ),
-          reportTab
-            .getByRole("link", { name: "404 views", exact: true })
-            .click(),
-        ]);
-        expect(reportResponse.status()).toBe(200);
-        expect(new URL(reportTab.url()).searchParams.get("detail")).toBe(
-          "system:#404",
-        );
-        const payload = await reportResponse.json();
-        expect(payload.summary.events).toBe(3);
-        expect(payload.notFoundReport.unattributedEvents).toBe(1);
-        const row = payload.notFoundReport.pages.find(
-          (r: { pathname: string }) => r.pathname === browserRoute,
-        );
-        expect(row).toMatchObject({
-          hostname: new URL(x.testSiteURL).hostname,
-          events: 2,
-          affectedVisits: 2,
-        });
-        expect(row.visits).toBeGreaterThanOrEqual(2);
-        expect(JSON.stringify(payload.notFoundReport)).not.toMatch(
-          /privateFixture|must-not-send|__insightflare_path_withheld__/,
-        );
-        const table = reportTab.getByRole("table").filter({
-          has: reportTab.getByRole("columnheader", { name: "404 rate" }),
-        });
-        await expect(
-          table.getByText(
-            new Intl.NumberFormat("en", {
-              style: "percent",
-              maximumFractionDigits: 1,
-            }).format(2 / row.visits),
-            { exact: true },
-          ),
-        ).toBeVisible();
-        await expect(
-          reportTab.getByText("HTTP response", { exact: true }),
-        ).toBeVisible();
-        await expect(
-          reportTab.getByText("Router", { exact: true }),
-        ).toBeVisible();
-        await test.info().attach("404-report-real-visits", {
-          body: await table.screenshot(),
-          contentType: "image/png",
-        });
-        console.log(
-          "[SDK 404 report]",
-          JSON.stringify({
-            events: payload.summary.events,
-            affected: row.affectedVisits,
-            visits: row.visits,
-            unattributed: payload.notFoundReport.unattributedEvents,
-          }),
-        );
+        await verifySystemEventDetail(detailTab, eventsURL, "#404", 3);
       } finally {
-        await reportTab.close();
+        await detailTab.close();
       }
       const outboundTrigger = plugins.locator("#tracker-plugin-outbound");
       await expect(outboundTrigger).toBeChecked();
@@ -743,29 +677,12 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         .poll(() => read(siteB, "system:#outbound_click"))
         .toEqual([expect.objectContaining({ measures: { count: 2 } })]);
       await page.getByRole("link", { name: "Events", exact: true }).click();
-      await page
-        .getByRole("button", { name: "Outbound links", exact: true })
-        .click();
-      await expect(
-        page.getByText("Destination domains", { exact: true }),
-      ).toBeVisible();
-      await expect(
-        page.getByText("Destination URLs", { exact: true }),
-      ).toBeVisible();
-      for (const destination of [
-        "outbound.example.test",
-        "https://outbound.example.test/fixture",
-      ]) {
-        const row = page
-          .getByRole("listitem")
-          .filter({ has: page.getByText(destination, { exact: true }) });
-        await expect(row.locator("span[aria-label]")).toHaveText("1");
-      }
-      await expect(
-        page.getByRole("link", { name: "Configure outbound tracking" }),
-      ).toHaveAttribute(
-        "href",
-        "/en/app/plugin-e2e-owner/plugin-e2e-a/settings#site-settings-plugins",
+      // A system event opens from the list like any other event.
+      await verifySystemEventDetail(page, eventsURL, "#outbound_click", 1, () =>
+        page
+          .getByText("#outbound_click (observation)", { exact: true })
+          .first()
+          .click(),
       );
     } finally {
       expect((await setClock(previousNow)).status).toBe(200);

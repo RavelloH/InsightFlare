@@ -1,12 +1,3 @@
-import type {
-  CanonicalFileDownloadReport,
-  CanonicalNotFoundReport,
-  FormFieldReport,
-  SiteSearchReport,
-  WebMcpCallReport,
-} from "@/lib/edge/analytics/contract/operation-results";
-import type { SupplementalEventReport } from "@/lib/edge/analytics/contract/supplemental-event-report";
-
 import type { PaginatedCollection } from "./pagination";
 
 /** Event namespace: ordinary names, "#" observation or "@" business system events. */
@@ -181,9 +172,6 @@ export interface EventField {
 }
 
 export interface EventFieldValueStat {
-  /** Present only for the registered element key/group rankings. */
-  identifiableVisitors?: number;
-  eventsWithoutVisitor?: number;
   value: string | number | boolean | null;
   events: number;
   occurrences: number;
@@ -199,12 +187,6 @@ export interface EventTypeTrendPoint {
 }
 
 export interface EventTypeDetailData {
-  siteSearchReport?: SiteSearchReport;
-  webMcpReport?: WebMcpCallReport;
-  readonly supplementalReport?: SupplementalEventReport;
-  fileDownloadReport?: CanonicalFileDownloadReport;
-  notFoundReport?: CanonicalNotFoundReport | null;
-  formFieldReport?: FormFieldReport;
   ok: boolean;
   eventName: string;
   summary: EventTypeSummaryMetrics;

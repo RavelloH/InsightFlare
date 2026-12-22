@@ -372,8 +372,6 @@ export interface EventFieldRow {
   booleanValue: number | null;
 }
 export interface EventFieldValueRow {
-  identifiableVisitors?: number;
-  eventsWithoutVisitor?: number;
   valueType: number;
   events: number;
   occurrences: number;

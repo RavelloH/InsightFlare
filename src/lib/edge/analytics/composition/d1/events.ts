@@ -1,14 +1,7 @@
 import type { AnalyticsProviderRegistry } from "@/lib/edge/analytics/application/provider-registry";
 import { typedQueryProviderFor } from "@/lib/edge/analytics/application/provider-registry";
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
-import {
-  eventTargetKey,
-  eventTargetName,
-  FILE_DOWNLOAD_EVENT_KEY,
-  FORM_FIELD_EVENT_KEY,
-  NOT_FOUND_EVENT_KEY,
-} from "@/lib/edge/analytics/contract/event-identity";
-import { supplementalReportKind } from "@/lib/edge/analytics/contract/supplemental-event-report";
+import { eventTargetName } from "@/lib/edge/analytics/contract/event-identity";
 import {
   mapEventAnalyticsContextCards,
   mapEventField,
@@ -40,15 +33,7 @@ import {
   queryEventsTrendFromD1,
   queryEventTypeTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/events-trend";
-import { readFileDownloadReport } from "@/lib/edge/analytics/providers/d1/internal/file-download-report";
-import { readFormFieldReport } from "@/lib/edge/analytics/providers/d1/internal/form-field-report";
-import { readNotFoundReport } from "@/lib/edge/analytics/providers/d1/internal/not-found-report";
-import { readSiteSearchReport } from "@/lib/edge/analytics/providers/d1/internal/site-search-report";
-import { readSupplementalEventReport } from "@/lib/edge/analytics/providers/d1/internal/supplemental-report";
-import { readWebMcpReport } from "@/lib/edge/analytics/providers/d1/internal/webmcp-report";
 import { readSiteEventRecords } from "@/lib/edge/analytics/providers/d1/operations/site-event-records";
-import { SITE_SEARCH_REPORT_KEY } from "@/lib/events/site-search-identifiers";
-import { WEBMCP_EVENT_KEY } from "@/lib/events/webmcp";
 import { InvalidCursorError } from "@/lib/pagination";
 
 import {
@@ -315,39 +300,9 @@ export function registerEventProviders(
       typedQueryProviderFor("event-type-detail", async (input) => {
         const request = input;
         const eventName = eventTargetField(request) ?? "";
-        const reportKind =
-          request.context.policy.audience === "private-dashboard"
-            ? supplementalReportKind(eventTargetKey(eventName))
-            : undefined;
-        const includeContext = !reportKind && request.includeContext !== false;
-        const includeBreakdowns =
-          !reportKind && request.includeBreakdowns !== false;
-        const showFormField =
-          request.context.policy.audience === "private-dashboard" &&
-          eventTargetKey(eventName) === FORM_FIELD_EVENT_KEY;
-        const showNotFound =
-          request.context.policy.audience === "private-dashboard" &&
-          eventTargetKey(eventName) === NOT_FOUND_EVENT_KEY;
-        const showDownloads =
-          request.context.policy.audience === "private-dashboard" &&
-          eventTargetKey(eventName) === FILE_DOWNLOAD_EVENT_KEY;
-        const showSiteSearch =
-          request.context.policy.audience === "private-dashboard" &&
-          eventTargetKey(eventName) === SITE_SEARCH_REPORT_KEY;
-        const showWebMcp =
-          request.context.policy.audience === "private-dashboard" &&
-          eventTargetKey(eventName) === WEBMCP_EVENT_KEY;
-        const [
-          overview,
-          trend,
-          cards,
-          fileDownloadReport,
-          notFoundReport,
-          siteSearchReport,
-          webMcpReport,
-          formFieldReport,
-          supplementalReport,
-        ] = await Promise.all([
+        const includeContext = request.includeContext !== false;
+        const includeBreakdowns = request.includeBreakdowns !== false;
+        const [overview, trend, cards] = await Promise.all([
           measured("event_type_detail.overview", () =>
             queryEventTypeOverviewFromD1(
               options.env,
@@ -380,76 +335,9 @@ export function registerEventProviders(
                 ),
               )
             : Promise.resolve(null),
-          showDownloads
-            ? measured("event_type_detail.download_report", () =>
-                readFileDownloadReport(
-                  options.env,
-                  options.siteId,
-                  timeWindow(request.time),
-                  request.filters ?? EMPTY_FILTER_DOCUMENT,
-                ),
-              )
-            : undefined,
-          showNotFound
-            ? measured("event_type_detail.not_found_report", () =>
-                readNotFoundReport(
-                  options.env,
-                  options.siteId,
-                  timeWindow(request.time),
-                  request.filters ?? EMPTY_FILTER_DOCUMENT,
-                ),
-              )
-            : undefined,
-          showSiteSearch
-            ? measured("event_type_detail.site_search_report", () =>
-                readSiteSearchReport(
-                  options.env,
-                  options.siteId,
-                  timeWindow(request.time),
-                  request.filters ?? EMPTY_FILTER_DOCUMENT,
-                ),
-              )
-            : undefined,
-          showWebMcp
-            ? measured("event_type_detail.webmcp_report", () =>
-                readWebMcpReport(
-                  options.env,
-                  options.siteId,
-                  timeWindow(request.time),
-                  request.filters ?? EMPTY_FILTER_DOCUMENT,
-                ),
-              )
-            : undefined,
-          showFormField
-            ? measured("event_type_detail.form_field_report", () =>
-                readFormFieldReport(
-                  options.env,
-                  options.siteId,
-                  timeWindow(request.time),
-                  request.filters ?? EMPTY_FILTER_DOCUMENT,
-                ),
-              )
-            : undefined,
-          reportKind
-            ? measured("event_type_detail.supplemental_report", () =>
-                readSupplementalEventReport(
-                  options.env,
-                  options.siteId,
-                  timeWindow(request.time),
-                  request.filters ?? EMPTY_FILTER_DOCUMENT,
-                  reportKind,
-                ),
-              )
-            : undefined,
         ]);
         return {
           value: {
-            ...(showSiteSearch ? { siteSearchReport } : {}),
-            ...(showFormField ? { formFieldReport } : {}),
-            ...(reportKind ? { supplementalReport } : {}),
-            ...(showWebMcp ? { webMcpReport } : {}),
-            ...(showNotFound ? { notFoundReport } : {}),
-            ...(showDownloads ? { fileDownloadReport } : {}),
             eventName: eventTargetName(eventName),
             summary: overview.summary,
             trend,

@@ -3,7 +3,7 @@ import { brotliCompressSync, gzipSync } from "node:zlib";
 import { expect, test } from "@playwright/test";
 
 import { apiRequest } from "../support/api";
-import { signIn } from "../support/browser";
+import { signIn, verifySystemEventDetail } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
 
 const path = "/e2e-batch-two-private";
@@ -379,87 +379,13 @@ export function registerTrackerExpansionBatchTwo(x: E2eContext) {
           .toBe(count);
       }
 
-      const reportURL = origin + "/en/app/" + username + "/batch-two-on/events";
-      const linkActivityButton = page.getByRole("button", {
-        name: "Link activity",
-        exact: true,
-      });
-      const formKey = "system:#form_field";
-      const verifyAndCloseReport = async (key: string, metric: string) => {
-        await expect
-          .poll(() => new URL(page.url()).searchParams.get("detail"))
-          .toBe(key);
-        await expect(
-          page.getByText(metric, { exact: true }).first(),
-        ).toBeVisible();
-        await page
-          .getByRole("button", { name: "Back to Events", exact: true })
-          .click();
-        await expect
-          .poll(() => new URL(page.url()).searchParams.get("detail"))
-          .toBeNull();
-        // This real control is disabled until Events hydration completes.
-        await expect(linkActivityButton).toBeEnabled();
-      };
-      const verifyReport = async (
-        key: string,
-        label: string,
-        metric: string,
-        open: () => Promise<unknown>,
-      ) => {
-        const [response] = await Promise.all([
-          page.waitForResponse(
-            (response) => {
-              const url = new URL(response.url());
-              return (
-                url.pathname === "/api/private/event-type-detail" &&
-                url.searchParams.get("eventKey") === key
-              );
-            },
-            { timeout: 25_000 },
-          ),
-          open(),
-        ]);
-        expect(response.status(), label + " private report").toBe(200);
-        if (key === formKey) {
-          const report = (await response.json()) as {
-            formFieldReport?: { observed: number };
-          };
-          expect(report.formFieldReport?.observed).toBe(1);
-        }
-        await verifyAndCloseReport(key, metric);
-      };
-
-      // Check a real direct link (including close without a history entry),
-      // then exercise the report anchors on that same hydrated document. A
-      // cold reload per anchor launches the whole Vite module graph again.
-      await verifyReport(formKey, "Form fields", "Field summaries", () =>
-        page.goto(reportURL + "?" + new URLSearchParams({ detail: formKey })),
-      );
-      for (const [label, key, metric] of [
-        ["Site search", "system:#site_search", "Without results"],
-        ["Media playback", "system:#media_start", "Milestones reached"],
-        ["Form fields", formKey, "Field summaries"],
-      ] as const) {
-        const link = page.getByRole("link", { name: label, exact: true });
-        await expect(link).toHaveAttribute(
-          "href",
-          new RegExp("detail=" + key.replace("#", "%23")),
-        );
-        if (key === formKey) {
-          // The cold link above already verified this exact private HTTP
-          // payload. A warm re-open uses React Query's successful cache; it
-          // must show the same typed report without requiring another fetch.
-          await link.click();
-          await verifyAndCloseReport(key, metric);
-        } else {
-          await verifyReport(key, label, metric, () => link.click());
-        }
-      }
-      await linkActivityButton.click();
-      await expect(
-        page.getByText("/approved-guide", { exact: true }).first(),
-      ).toBeVisible();
+      const eventsURL = origin + "/en/app/" + username + "/batch-two-on/events";
+      for (const [name, count] of [
+        ["#form_field", 1],
+        ["#site_search", 2],
+        ["#media_start", 1],
+      ] as const)
+        await verifySystemEventDetail(page, eventsURL, name, count);
     } finally {
       expect((await setClock(before)).status).toBe(200);
     }

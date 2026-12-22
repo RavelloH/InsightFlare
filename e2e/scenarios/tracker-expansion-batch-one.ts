@@ -3,7 +3,7 @@ import { brotliCompressSync, gzipSync } from "node:zlib";
 import { expect, test } from "@playwright/test";
 
 import { apiRequest } from "../support/api";
-import { signIn } from "../support/browser";
+import { signIn, verifySystemEventDetail } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
 
 const config = {
@@ -101,7 +101,7 @@ function scriptSizes(raw: Buffer) {
 }
 
 export function registerTrackerExpansionBatchOne(x: E2eContext) {
-  test("first batch browser observations stay isolated and reach the D1 report", async ({
+  test("first batch browser observations stay isolated and reach D1", async ({
     page,
     browser,
     baseURL,
@@ -498,55 +498,15 @@ export function registerTrackerExpansionBatchOne(x: E2eContext) {
         ).toBe(0);
       }
 
-      // Navigate the same private system-event links exposed to a site owner.
-      const reportsURL =
-        origin + "/en/app/" + username + "/batch-one-on/events";
-      for (const [label, key, identifyingText] of [
-        [
-          "File download intents",
-          "system:#file_download",
-          "Approved local paths",
-        ],
-        ["Form interaction", "system:#form_submit", "App-reported successes"],
-        ["Clipboard activity", "system:#copy", "Confirmed by the app"],
-        ["WebMCP tool calls", "system:#webmcp_call", "Timed calls"],
-      ] as const) {
-        await page.goto(reportsURL);
-        const link = page.getByRole("link", { name: label, exact: true });
-        const [response] = await Promise.all([
-          page.waitForResponse(
-            (response) => {
-              const url = new URL(response.url());
-              return (
-                url.pathname === "/api/private/event-type-detail" &&
-                url.searchParams.get("eventKey") === key
-              );
-            },
-            { timeout: 25_000 },
-          ),
-          link.click(),
-        ]);
-        expect(response.status(), label + " private report").toBe(200);
-        await expect
-          .poll(() => new URL(page.url()).searchParams.get("detail"))
-          .toBe(key);
-        await expect(
-          page.getByText(identifyingText, { exact: true }).first(),
-        ).toBeVisible();
-      }
-      await page.goto(reportsURL);
-      await page
-        .getByRole("button", { name: "Element reports", exact: true })
-        .click();
-      await page
-        .getByRole("menuitem", { name: "Element impressions", exact: true })
-        .click({ timeout: 15_000 });
-      await expect
-        .poll(() => new URL(page.url()).searchParams.get("detail"))
-        .toBe("system:#element_impression");
-      await expect(
-        page.getByText("Elements by event count", { exact: true }),
-      ).toBeVisible();
+      const eventsURL = origin + "/en/app/" + username + "/batch-one-on/events";
+      for (const name of [
+        "#file_download",
+        "#form_submit",
+        "#copy",
+        "#webmcp_call",
+        "#element_impression",
+      ] as const)
+        await verifySystemEventDetail(page, eventsURL, name, expected[name]);
     } finally {
       expect((await setClock(oldClock)).status).toBe(200);
     }

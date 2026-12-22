@@ -4,7 +4,6 @@ import {
   filterFingerprint,
   type QueryAudience,
 } from "@/lib/edge/analytics/contract";
-import { isElementObservationKey } from "@/lib/edge/analytics/contract/element-observation-report";
 import {
   type EventTargetInput,
   eventTargetKey,
@@ -524,39 +523,13 @@ AND (
   OR (occurrences = ? AND events = ? AND valueString = ? AND valueNumber = ? AND valueBoolean > ?)
 )`
     : "";
-  // Closed, flat system fields have one value per event. Keep unrelated
-  // payload readers on their existing generic recursive path.
-  const elementMember =
-    eventName &&
-    isElementObservationKey(eventTargetKey(eventName)) &&
-    valueTypeCode === 1
-      ? fieldPath === "/elementKey"
-        ? "$.elementKey"
-        : fieldPath === "/group"
-          ? "$.group"
-          : null
-      : null;
-  const visitorProjection = elementMember
-    ? "COUNT(DISTINCT NULLIF(visitor_id, '')) AS identifiableVisitors, COUNT(*) - COUNT(NULLIF(visitor_id, '')) AS eventsWithoutVisitor,"
-    : "";
-  const scalarSource = elementMember
-    ? `
-field_scalars AS (
-  SELECT 1 AS valueType, fe.event_pk, fe.occurred_at, fe.visitor_id,
-    json_extract(e.properties_json, ?) AS stringValue,
-    NULL AS numberValue, NULL AS booleanValue
-  FROM filtered_events fe
-  JOIN events e ON e.event_pk = fe.event_pk
-)
-`
-    : eventScalarRowsCte();
   const sql = `
 ${source.cte},
-${scalarSource},
+${eventScalarRowsCte()},
 field_rows AS (
-  SELECT valueType, event_pk, occurred_at, stringValue, numberValue, booleanValue ${elementMember ? ", visitor_id" : ""}
+  SELECT valueType, event_pk, occurred_at, stringValue, numberValue, booleanValue
   FROM field_scalars v
-  WHERE ${elementMember ? "typeof(v.stringValue) = 'text'" : "v.path = ? AND v.valueType = ?"}
+  WHERE v.path = ? AND v.valueType = ?
   ${searchPattern ? `AND LOWER(TRIM(COALESCE(${searchExpression}, ''))) LIKE ? ESCAPE '\\'` : ""}
 ),
 rollup AS (
@@ -564,7 +537,6 @@ rollup AS (
     valueType,
     count(DISTINCT event_pk) AS events,
     count(*) AS occurrences,
-    ${visitorProjection}
     MIN(occurred_at) AS firstSeenAt,
     MAX(occurred_at) AS lastSeenAt,
     MIN(stringValue) AS stringValue,
@@ -574,7 +546,6 @@ rollup AS (
   GROUP BY valueType, stringValue, numberValue, booleanValue
 )
 SELECT valueType, events, occurrences, firstSeenAt, lastSeenAt,
-  ${elementMember ? "identifiableVisitors, eventsWithoutVisitor," : ""}
   stringValue, numberValue, booleanValue,
   COALESCE(stringValue, '') AS valueString,
   COALESCE(numberValue, CAST(-9223372036854775808 AS REAL)) AS valueNumber,
@@ -606,7 +577,8 @@ LIMIT ?
     : [];
   const rows = await queryD1All<EventFieldValueRow>(env, sql, [
     ...source.bindings,
-    ...(elementMember ? [elementMember] : [fieldPath, valueTypeCode]),
+    fieldPath,
+    valueTypeCode,
     ...(searchPattern ? [searchPattern] : []),
     ...cursorBindings,
     limit + 1,

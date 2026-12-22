@@ -21,9 +21,6 @@ vi.mock("@/lib/edge/analytics/providers/d1/internal/events-fields", () => ({
   queryEventFieldsPageFromD1: vi.fn(),
   queryEventFieldValuesPageFromD1: vi.fn(),
 }));
-vi.mock("@/lib/edge/analytics/providers/d1/internal/not-found-report", () => ({
-  readNotFoundReport: vi.fn(),
-}));
 vi.mock("@/lib/edge/analytics/providers/d1/internal/events-overview", () => ({
   queryEventTypeOverviewFromD1: vi.fn(),
 }));
@@ -102,11 +99,6 @@ import {
   querySessionDetailFromD1,
   queryVisitorDetailFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/journeys";
-vi.mock("@/lib/edge/analytics/providers/d1/internal/form-field-report", () => ({
-  readFormFieldReport: vi.fn(),
-}));
-import { readFormFieldReport } from "@/lib/edge/analytics/providers/d1/internal/form-field-report";
-import { readNotFoundReport } from "@/lib/edge/analytics/providers/d1/internal/not-found-report";
 import {
   readSiteSessionEvents,
   readSiteSessions,
@@ -412,63 +404,6 @@ describe("D1 event provider routing", () => {
     expect(queryEventFieldsPageFromD1).toHaveBeenCalled();
     expect(queryEventAnalyticsContextCardsFromD1).toHaveBeenCalled();
     expect(queryEventTypeOverviewFromD1).toHaveBeenCalled();
-  });
-
-  it("keeps the form-field report private and distinct from the same ordinary name", async () => {
-    const provider = registry(registerEventProviders).resolve(
-      "event-type-detail",
-    )!;
-    const ctx = siteQueryContext(siteId, "private-dashboard");
-    for (const args of [
-      { eventKey: "system:#form_field" },
-      { eventName: "#form_field", context: ctx },
-      { eventKey: "custom:#form_field", context: ctx },
-    ]) {
-      expect((await provider.execute(input(args))).value).not.toHaveProperty(
-        "formFieldReport",
-      );
-    }
-    expect(readFormFieldReport).not.toHaveBeenCalled();
-    expect(
-      (
-        await provider.execute(
-          input({ eventKey: "system:#form_field", context: ctx }),
-        )
-      ).value,
-    ).toHaveProperty("formFieldReport");
-    expect(readFormFieldReport).toHaveBeenCalledTimes(1);
-  });
-  it("adds the 404 attribution report only for the registered identity on a private dashboard", async () => {
-    const provider = registry(registerEventProviders).resolve(
-      "event-type-detail",
-    )!;
-    const report = {
-      pages: [],
-      entries: [],
-      referrers: [],
-      unattributedEvents: 1,
-    };
-    vi.mocked(readNotFoundReport).mockResolvedValue(report);
-    const privateContext = siteQueryContext(siteId, "private-dashboard");
-    for (const fields of [
-      { eventKey: "system:#404" }, // public share
-      { context: privateContext, eventKey: "custom:#404" },
-      { context: privateContext, eventName: "#404" },
-      { context: privateContext, eventKey: "system:#outbound_click" },
-    ]) {
-      expect((await provider.execute(input(fields))).value).not.toHaveProperty(
-        "notFoundReport",
-      );
-    }
-    expect(readNotFoundReport).not.toHaveBeenCalled();
-    expect(
-      (
-        await provider.execute(
-          input({ context: privateContext, eventKey: "system:#404" }),
-        )
-      ).value,
-    ).toHaveProperty("notFoundReport", report);
-    expect(readNotFoundReport).toHaveBeenCalledTimes(1);
   });
 
   it("rejects an invalid cursor for every event page provider", async () => {

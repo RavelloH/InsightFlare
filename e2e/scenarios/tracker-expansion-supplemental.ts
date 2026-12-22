@@ -1,20 +1,15 @@
 import { expect, test } from "@playwright/test";
 
 import type { EventTypeDetailData } from "../../src/lib/dashboard-api/contract/types/events";
-import { SUPPLEMENTAL_EVENT_REPORTS } from "../../src/lib/edge/analytics/contract/supplemental-event-report";
 import type { InsightFlareV7Client } from "../../src/tracker/client";
 import { apiRequest } from "../support/api";
-import { signIn } from "../support/browser";
+import { signIn, verifySystemEventDetail } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
 
 const entry = "/e2e-supplemental-entry";
 const next = "/e2e-supplemental-next";
 const canary = "fixtureSecretHashSection";
-const names = [
-  SUPPLEMENTAL_EVENT_REPORTS.anchorNavigation.name,
-  SUPPLEMENTAL_EVENT_REPORTS.uiInteraction.name,
-  SUPPLEMENTAL_EVENT_REPORTS.engagement.name,
-] as const;
+const names = ["#anchor_navigation", "#ui_interaction", "#engagement"] as const;
 const choices = {
   anchorNavigation: {
     markers: [{ key: "configuration" }],
@@ -68,7 +63,7 @@ function html(siteId: string) {
 }
 
 export function registerTrackerExpansionSupplemental(x: E2eContext) {
-  test("optional supplemental browser facts and reports reach D1 independently", async ({
+  test("optional supplemental browser facts reach D1 independently", async ({
     page,
     browser,
     baseURL,
@@ -275,7 +270,7 @@ export function registerTrackerExpansionSupplemental(x: E2eContext) {
         }
       };
       await run(false);
-      const readReport = (eventName: string) =>
+      const readDetail = (eventName: string) =>
         apiRequest<EventTypeDetailData>(
           page,
           "GET",
@@ -292,66 +287,25 @@ export function registerTrackerExpansionSupplemental(x: E2eContext) {
         );
       await x.flushSite(page, siteId);
       for (const name of names) {
-        const before = await readReport(name);
+        const before = await readDetail(name);
         expect(before.status).toBe(200);
         expect(before.payload.summary?.events).toBe(0);
       }
       await run(true);
-      // Each private aggregate scans persisted browser records of the exact
-      // negative ID, not just a display name. Its count proves the D1 write.
-      for (const [kind, def] of Object.entries(SUPPLEMENTAL_EVENT_REPORTS)) {
+      const eventsURL = origin + "/en/app/" + username + "/supplemental/events";
+      for (const name of names) {
         await expect
           .poll(
             async () => {
               await x.flushSite(page, siteId);
-              const result = await readReport(def.name);
+              const result = await readDetail(name);
               expect(result.status).toBe(200);
-              const report = result.payload.supplementalReport;
-              if (!report || report.kind !== kind) return undefined;
-              switch (report.kind) {
-                case "anchorNavigation":
-                  return {
-                    count: report.navigations,
-                    key: report.anchors[0]?.value,
-                  };
-                case "uiInteraction":
-                  return {
-                    count: report.changes,
-                    key: report.options[0]?.value,
-                  };
-                case "engagement":
-                  return {
-                    count: report.validSegments,
-                    key: report.endReasons[0]?.value,
-                  };
-              }
+              return result.payload.summary?.events;
             },
-            {
-              message: "Persisted browser fact with exact system id " + def.id,
-            },
+            { message: name + " persists to D1" },
           )
-          .toEqual({
-            count: 1,
-            key:
-              kind === "anchorNavigation"
-                ? "configuration"
-                : kind === "uiInteraction"
-                  ? "billing"
-                  : "route",
-          });
-      }
-      const resultsPage =
-        origin + "/en/app/" + username + "/supplemental/events";
-      for (const [kind, label] of [
-        ["engagement", "Estimated engagement"],
-        ["anchorNavigation", "Anchor navigation"],
-        ["uiInteraction", "UI state changes"],
-      ]) {
-        await page.goto(resultsPage);
-        await page.getByRole("link", { name: label, exact: true }).click();
-        await expect(
-          page.locator('[data-supplemental-report="' + kind + '"]'),
-        ).toBeVisible();
+          .toBe(1);
+        await verifySystemEventDetail(page, eventsURL, name, 1);
       }
     } finally {
       expect((await setClock(previous)).status).toBe(200);

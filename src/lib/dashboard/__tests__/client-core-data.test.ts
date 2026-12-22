@@ -625,7 +625,7 @@ describe("fetchEventTypeFieldValues", () => {
         "/elementKey",
         "string",
         dashboardFilterDocumentFromPresentation({ path: "/docs" }),
-        { limit: 10, resolvedScope: "visitor", preserveErrors: true },
+        { limit: 10, resolvedScope: "visitor" },
       );
       expect(fetchPrivateJsonMock).toHaveBeenCalledWith(
         "/api/private/event-type-field-values",

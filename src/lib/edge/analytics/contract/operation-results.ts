@@ -1,4 +1,3 @@
-import type { SupplementalEventReport } from "@/lib/edge/analytics/contract/supplemental-event-report";
 import type { PageResult, PaginationMeta } from "@/lib/pagination";
 
 import type { GoalDefinition } from "./goal";
@@ -220,85 +219,7 @@ export interface CanonicalEventTypeResult {
   readonly pagination: PaginationMeta;
 }
 
-export interface SiteSearchReport {
-  searches: number;
-  results: number;
-  noResults: number;
-  unknown: number;
-  noResultRate: number | null;
-  /** Configured aliases only; not the terms visitors typed. */
-  aliases: { key: string; searches: number }[];
-}
-
-export interface WebMcpCallReport {
-  calls: number;
-  outcomes: {
-    success: number;
-    failure: number;
-    cancelled: number;
-    unknown: number;
-  };
-  failureRate: number | null;
-  durationSamples: number;
-  p50Ms: number | null;
-  p95Ms: number | null;
-  tools: { key: string; calls: number }[];
-}
-export interface CanonicalFileDownloadReport {
-  readonly fileKeys: readonly CanonicalDownloadRanking[];
-  readonly extensions: readonly CanonicalDownloadRanking[];
-  readonly localPaths: readonly CanonicalDownloadRanking[];
-  readonly externalHosts: readonly CanonicalDownloadRanking[];
-  readonly referrers: readonly CanonicalDownloadRanking[];
-  readonly withoutReferrer: number;
-}
-interface CanonicalDownloadRanking {
-  readonly value: string;
-  readonly intents: number;
-}
-
-export interface CanonicalNotFoundReport {
-  readonly pages: ReadonlyArray<{
-    hostname: string;
-    pathname: string;
-    events: number;
-    affectedVisits: number;
-    visits: number;
-  }>;
-  readonly entries: ReadonlyArray<{
-    hostname: string;
-    pathname: string;
-    events: number;
-  }>;
-  readonly referrers: ReadonlyArray<{ domain: string; events: number }>;
-  readonly unattributedEvents: number;
-}
-
-export interface FormFieldReport {
-  readonly observed: number;
-  readonly interacted: number | null;
-  readonly changed: number;
-  readonly unchanged: number;
-  readonly unknownChanged: number;
-  readonly passed: number;
-  readonly failed: number;
-  readonly unknownValidity: number;
-  readonly focusBuckets: readonly [number, number, number, number, number];
-  readonly fields: ReadonlyArray<{
-    formKey: string;
-    fieldKey: string;
-    observed: number;
-    avgInteractions: number | null;
-  }>;
-}
-
 export interface CanonicalEventTypeDetailResult {
-  readonly siteSearchReport?: SiteSearchReport;
-  readonly formFieldReport?: FormFieldReport;
-  readonly webMcpReport?: WebMcpCallReport;
-  readonly supplementalReport?: SupplementalEventReport;
-  readonly fileDownloadReport?: CanonicalFileDownloadReport;
-  readonly notFoundReport?: CanonicalNotFoundReport | null;
   readonly eventName: string;
   readonly summary: {
     readonly events: number;
@@ -336,8 +257,6 @@ export interface CanonicalEventField {
 }
 
 export interface CanonicalEventFieldValue {
-  readonly identifiableVisitors?: number;
-  readonly eventsWithoutVisitor?: number;
   readonly value: string | number | boolean | null;
   readonly events: number;
   readonly occurrences: number;

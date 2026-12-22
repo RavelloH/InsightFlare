@@ -143,9 +143,6 @@ const phase = z.enum([
   "event_type_detail.overview",
   "event_type_detail.trend",
   "event_type_detail.context_cards",
-  "event_type_detail.not_found_report",
-  "event_type_detail.download_report",
-  "event_type_detail.site_search_report",
 ]);
 const phases = z
   .array(z.strictObject({ id: phase, count, wallMs: num }))

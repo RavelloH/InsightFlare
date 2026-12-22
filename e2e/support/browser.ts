@@ -132,3 +132,36 @@ export async function createSiteThroughUi(
     new RegExp(`/zh/app/${input.teamSlug}/${routeSlug}/settings$`),
   );
 }
+
+/** Open a system event in the generic event detail and check its count. */
+export async function verifySystemEventDetail(
+  page: Page,
+  eventsUrl: string,
+  name: string,
+  events: number,
+  open: () => Promise<unknown> = () =>
+    page.goto(
+      eventsUrl + "?" + new URLSearchParams({ detail: "system:" + name }),
+    ),
+): Promise<void> {
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (candidate) => {
+        const url = new URL(candidate.url());
+        return (
+          url.pathname === "/api/private/event-type-detail" &&
+          url.searchParams.get("eventKey") === "system:" + name
+        );
+      },
+      { timeout: 25_000 },
+    ),
+    open(),
+  ]);
+  expect(response.status(), name + " detail").toBe(200);
+  const payload = (await response.json()) as { summary: { events: number } };
+  expect(payload.summary.events, name + " count").toBe(events);
+  expect(new URL(page.url()).searchParams.get("detail")).toBe("system:" + name);
+  await expect(
+    page.getByRole("heading", { name, exact: true }).first(),
+  ).toBeVisible();
+}
