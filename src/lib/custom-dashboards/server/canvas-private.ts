@@ -88,7 +88,10 @@ import {
   type SemanticSubjectDomain,
 } from "@/lib/edge/analytics/engine/semantic/subject";
 import { semanticTemporalDomainsFromQueryTime } from "@/lib/edge/analytics/engine/semantic/time";
-import { assertSitesBelongToTeam } from "@/lib/edge/auth/member-site-access";
+import {
+  assertSitesBelongToTeam,
+  readSiteSetTeam,
+} from "@/lib/edge/auth/member-site-access";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
 import { resolvePrivateSiteForSession } from "@/lib/edge/auth/site-access";
 import { appNow } from "@/lib/edge/runtime/e2e-clock";
@@ -1520,11 +1523,31 @@ function privateCanvasCardHost(
   }, nowMs);
 
   async function resolveScopedSubject(source: CanvasScopedExploreSource) {
-    return source.type === "team"
-      ? await readTeam(source.teamId)
-      : dashboardTenant
-        ? await readSiteSet(source.siteIds)
-        : null;
+    if (source.type === "team") return readTeam(source.teamId);
+    if (dashboardTenant) return readSiteSet(source.siteIds);
+    // A personal dashboard has no tenant of its own. The set must resolve to
+    // one team this viewer can read; sites of two teams are never joined.
+    const teamId = await memo(
+      ["site-set-team", [...source.siteIds].sort()],
+      () => readSiteSetTeam(env, source.siteIds),
+    );
+    const team = teamId ? await readTeam(teamId) : null;
+    if (!team) return null;
+    const requested = new Set<string>(source.siteIds);
+    const siteIds = team.subject.siteIds.filter((id) => requested.has(id));
+    if (siteIds.length !== requested.size) return null;
+    const subject = createSemanticSubjectDomain({
+      origin: "sites",
+      teamId: teamId as TeamId,
+      siteIds,
+    });
+    return {
+      subject,
+      identity: semanticSubjectAuthorizationKey(subject, policy, [
+        ...team.identity,
+        "personal-site-set",
+      ]),
+    };
   }
 
   const resolveScopedExplore = input.allowScopedExplore

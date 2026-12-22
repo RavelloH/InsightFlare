@@ -8819,15 +8819,20 @@ describe("dashboard resource API", () => {
     });
     expect(deniedDraft.status).toBe(400);
     expect(deniedDraft.json.error.code).toBe("dashboard_source_out_of_scope");
-    const stillNotDurable = await call(env, "owner", "POST", {
+    // The same card is durable: a whole-config preview reads it alike.
+    const durable = await call(env, "owner", "POST", {
       id,
       query,
       body: {
         config: { ...config, cards: [scopedDraft] },
         timeRange: reportTime,
+        reference,
       },
     });
-    expect(stillNotDurable.status).toBe(400);
+    expect(durable.status).toBe(200);
+    expect(durable.json.data.queries).toMatchObject([
+      { status: "ok", current: values(3), reference: values(2) },
+    ]);
 
     const draft = structuredClone(config);
     draft.cards[0]!.queries[0]!.definition.measures[0]!.metric = "sessions";

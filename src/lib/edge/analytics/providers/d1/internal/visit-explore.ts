@@ -521,15 +521,11 @@ export async function queryAuthorizedVisitExploreFromD1(
   const authority = checked.authorizationFingerprint;
   if (pairedSide && (!authority || !isPrivatePairedVisitScalar(checked)))
     invalid("comparison", "unsupported_private_visit_comparison");
-  const unsupported = checked.measures.findIndex((m) =>
-    m.operation === "metric"
-      ? !supportedTeamVisitMetrics.has(m.metric)
-      : m.operation !== "avg",
+  const unsupported = checked.measures.findIndex(
+    (m) => m.operation === "metric" && !supportedTeamVisitMetrics.has(m.metric),
   );
   if (unsupported >= 0)
     invalid(`measures.${unsupported}`, "unsupported_cross_site_visit_measure");
-  if (checked.statistics?.length)
-    invalid("statistics", "unsupported_cross_site_visit_statistic");
 
   return presentVisitExplore(
     env,
@@ -1393,6 +1389,17 @@ function planTeamVisitAggregates(
       expensive();
     throw error;
   }
+  if (shards.length > 1) {
+    // A distinct value or an order statistic has no additive per-shard state.
+    // Refuse it instead of adding overlapping values or averaging quantiles.
+    const distinct = input.measures.findIndex(
+      (m) => m.operation === "count_distinct",
+    );
+    if (distinct >= 0)
+      invalid(`measures.${distinct}`, "unsupported_sharded_visit_measure");
+    if (input.statistics?.length)
+      invalid("statistics", "unsupported_sharded_visit_statistic");
+  }
   budget.reserve(
     shards.reduce(
       (total, { dataset }) => total + (dataset?.visitReadsEventFacts ? 3 : 2),
@@ -1448,6 +1455,33 @@ async function readTeamVisitAggregates(
   const usesSessions = usesBounces || atoms.includes("sessions");
   const usesVisitors = atoms.includes("visitors");
   const usesDurationSum = atoms.includes("totalDurationMs");
+  const statistics = input.statistics ?? [];
+  const direct = input.measures.flatMap((m, i) =>
+    m.operation === "metric" || m.operation === "avg"
+      ? []
+      : [
+          {
+            alias: `m${i}`,
+            index: i,
+            operation: m.operation,
+            source:
+              m.operation === "count_distinct"
+                ? `q.${m.field.field === "site" ? "site_pk" : COLUMNS[m.field.field]} AS x${i}`
+                : null,
+            sql:
+              m.operation === "count_distinct"
+                ? `COUNT(DISTINCT f.x${i})`
+                : m.operation === "sum"
+                  ? "CASE WHEN COUNT(f.explore_duration)>0 THEN TOTAL(f.explore_duration) END"
+                  : `${AGGREGATE_OPERATORS[m.operation]}(f.explore_duration)`,
+          },
+        ],
+  );
+  const readsDuration =
+    usesDurationSum ||
+    atoms.includes("durationViews") ||
+    statistics.length > 0 ||
+    direct.some(({ source }) => source === null);
   if (
     captureDurationExtrema &&
     (!currentRawTeam ||
@@ -1462,14 +1496,20 @@ async function readTeamVisitAggregates(
     ...(usesSessions || usesVisitors ? ["q.site_pk"] : []),
     ...(usesSessions ? ["q.session_id"] : []),
     ...(usesVisitors ? ["q.visitor_id"] : []),
-    ...(usesDurationSum || atoms.includes("durationViews")
-      ? [VALID_VISIT_DURATION + " AS explore_duration"]
+    ...(readsDuration ? [VALID_VISIT_DURATION + " AS explore_duration"] : []),
+    ...direct.flatMap(({ source }) => (source ? [source] : [])),
+    ...(statistics.length
+      ? [
+          "q.started_at AS fact_time",
+          "json_array(q.site_pk,q.visit_id) AS fact_id",
+        ]
       : []),
   ];
   const projections = [
     ...names,
     ...dimLimits,
     ...atoms.map((atom) => `${TEAM_VISIT_ATOM_SQL[atom]} AS ${atom}`),
+    ...direct.map(({ sql, alias }) => `${sql} AS ${alias}`),
     // Visit writers store integer milliseconds, but historical SQLite rows
     // may still hold REAL values. Integral shard totals alone do not prove
     // an exact merge when contributing fractions can cancel or disappear.
@@ -1511,9 +1551,12 @@ async function readTeamVisitAggregates(
     {
       dimensions: ExploreRow["dimensions"];
       atoms: TeamVisitAtoms;
+      direct: Record<string, number | null>;
       extrema?: RawDurationExtrema;
     }
   >();
+  let statisticsByKey:
+    Awaited<ReturnType<typeof readExploreStatistics>>["byKey"] | undefined;
   for (const { siteIds: chunk, dataset } of shards) {
     guard();
     const bindingRange = [
@@ -1601,14 +1644,15 @@ async function readTeamVisitAggregates(
         UNION ALL SELECT ${projections.map(() => "NULL").join(",")}, -1
         WHERE (SELECT count(*) FROM authorized_visit_sites) <> ${chunk.length}`
         : aggregate;
-    const sql = `
+    const ctes = `
       WITH ${dataset?.ctes ?? buildVisitSourceCteForSites(chunk.length, authority)},
       qualified AS MATERIALIZED (
         SELECT ${qualifiedColumns.length ? qualifiedColumns.join(", ") : "1"}
         FROM ${dataset?.visitRelation ?? "visit_source"} q
         ${brush ? "WHERE q.started_at >= ? AND q.started_at < ?" : ""}
         LIMIT ${MAX_VISITS + 1}
-      )${bounceCte}
+      )${bounceCte}`;
+    const sql = `${ctes}
       ${sealedAggregate}`;
     const bindings = [
       ...(dataset
@@ -1624,7 +1668,38 @@ async function readTeamVisitAggregates(
     ];
     if (new TextEncoder().encode(sql).byteLength > D1_MAX_SQL_UTF8_BYTES)
       expensive();
-    const raw = await queryD1All<Record<string, unknown>>(env, sql, bindings);
+    let raw: Record<string, unknown>[];
+    if (statistics.length) {
+      const value = numericStatisticSql("explore_duration");
+      const read = await readExploreStatistics(
+        env,
+        {
+          ctes,
+          aggregateSql: sealedAggregate,
+          aggregateColumns: [...projections, "0 AS candidate_count"].map(
+            (field) => / AS (\w+)$/i.exec(field)?.[1] ?? field,
+          ),
+          dimensions: names,
+          groupBy: names,
+          from: "qualified",
+          chronological: "fact_time,fact_id",
+          values: statistics.map((stat): [string, string?] =>
+            stat.operation === "weighted_avg" ||
+            stat.operation === "histogram_2d"
+              ? [value, value]
+              : [value],
+          ),
+          onGroup: (values) => JSON.stringify(values.map(decode)),
+        },
+        bindings,
+        statistics,
+        guard,
+      );
+      raw = read.aggregates;
+      statisticsByKey = read.byKey;
+    } else {
+      raw = await queryD1All<Record<string, unknown>>(env, sql, bindings);
+    }
     guard();
     if (currentRawTeam && raw.some((row) => row.candidate_count === -1))
       denyChangedVisitPartitionScope();
@@ -1674,6 +1749,7 @@ async function readTeamVisitAggregates(
             totalDurationMs: 0,
             durationViews: 0,
           },
+          direct: Object.create(null),
         };
         groups.set(key, group);
         if (groups.size > MAX_GROUPS) expensive();
@@ -1697,10 +1773,23 @@ async function readTeamVisitAggregates(
         if (merged === null) invalid("measures", "unsafe_measure_value");
         group.atoms[atom] = merged;
       }
+      for (const { alias, operation } of direct) {
+        const next = numeric(row[alias], operation === "count_distinct");
+        const prior = group.direct[alias] ?? null;
+        // Sites never straddle shards, so a sum adds and an extremum compares.
+        group.direct[alias] =
+          prior === null || next === null
+            ? (prior ?? next)
+            : operation === "min"
+              ? Math.min(prior, next)
+              : operation === "max"
+                ? Math.max(prior, next)
+                : numeric(prior + next);
+      }
     }
   }
 
-  return [...groups].map(([key, { dimensions, atoms, extrema }]) => {
+  return [...groups].map(([key, { dimensions, atoms, direct, extrema }]) => {
     if (captureDurationExtrema) {
       const site = dimensions.site;
       if (site?.kind !== "value" || typeof site.value !== "string" || !extrema)
@@ -1709,18 +1798,24 @@ async function readTeamVisitAggregates(
     }
     const measures: Record<string, number | null> = Object.create(null);
     const metrics: ComparisonRawMetrics = { ...atoms, events: 0 };
-    for (const m of input.measures) {
-      measures[m.id] = numeric(
+    input.measures.forEach((m, i) => {
+      measures[m.id] =
         m.operation === "metric"
-          ? comparisonMetricRegistry[m.metric].project(metrics)
-          : calculateArithmetic(
-              "div",
-              atoms.totalDurationMs,
-              atoms.durationViews,
-            ),
-      );
-    }
-    return { key, dimensions, measures };
+          ? numeric(comparisonMetricRegistry[m.metric].project(metrics))
+          : m.operation === "avg"
+            ? numeric(
+                calculateArithmetic(
+                  "div",
+                  atoms.totalDurationMs,
+                  atoms.durationViews,
+                ),
+              )
+            : (direct[`m${i}`] ?? null);
+    });
+    return attachExploreStatistics(
+      { key, dimensions, measures },
+      statisticsByKey,
+    );
   });
 }
 

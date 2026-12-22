@@ -183,6 +183,52 @@ export function relabelCanvasDatasets(
   return changed ? next : datasets;
 }
 
+const SITE_DIMENSION = JSON.stringify(["visit", "site"]);
+
+/** Write site IDs as names wherever a card shows them. Row keys keep the ID,
+ * and the names are one-to-one, so no two sites fall into one mark. */
+export function nameCanvasSites(
+  datasets: readonly TypedDataset[],
+  names: ReadonlyMap<string, string>,
+): readonly TypedDataset[] {
+  if (!names.size) return datasets;
+  let changed = false;
+  const next = datasets.map((dataset): TypedDataset => {
+    if (dataset.kind !== "table") return dataset;
+    const sites = dataset.columns.flatMap(({ id, dimensionIdentity }) =>
+      dimensionIdentity === SITE_DIMENSION ? [id] : [],
+    );
+    // A pivoted site becomes a column named by its value.
+    const pivoted = dataset.columns.some(({ label }) => names.has(label));
+    if (!sites.length && !pivoted) return dataset;
+    changed = true;
+    return {
+      ...dataset,
+      columns: pivoted
+        ? dataset.columns.map((column) => ({
+            ...column,
+            label: names.get(column.label) ?? column.label,
+          }))
+        : dataset.columns,
+      rows: sites.length
+        ? dataset.rows.map((row) => {
+            const values = { ...row.values };
+            for (const id of sites) {
+              const cell = values[id];
+              const name =
+                cell?.kind === "value" && typeof cell.value === "string"
+                  ? names.get(cell.value)
+                  : undefined;
+              if (name) values[id] = datasetValue(name);
+            }
+            return { ...row, values };
+          })
+        : dataset.rows,
+    };
+  });
+  return changed ? next : datasets;
+}
+
 export const CANVAS_PRIVATE_SITE_RANK_KEY = "private-site-rank-key";
 const privateSiteRankLabel: DatasetColumn = {
   id: "$scoped-site-name", // not an authorable Explore column ID

@@ -28,6 +28,33 @@ export interface SourceCatalog {
   readonly label: (source: DataSource) => string;
 }
 
+/** Display names by site ID, one-to-one: two sites that share a name are
+ * told apart by domain, then by ID, so a chart never merges them. */
+export function uniqueSiteNames(
+  sites: readonly CatalogSite[],
+): ReadonlyMap<string, string> {
+  const count = (names: readonly string[]) => {
+    const seen = new Map<string, number>();
+    for (const name of names) seen.set(name, (seen.get(name) ?? 0) + 1);
+    return seen;
+  };
+  const named = count(sites.map(({ name }) => name));
+  const label = ({ name, domain }: CatalogSite) =>
+    (named.get(name) ?? 0) > 1 && domain && domain !== name
+      ? `${name} · ${domain}`
+      : name;
+  const labelled = count(sites.map(label));
+  return new Map(
+    sites.map((site) => {
+      const text = label(site);
+      return [
+        site.id,
+        (labelled.get(text) ?? 0) > 1 ? `${text} · ${site.id}` : text,
+      ];
+    }),
+  );
+}
+
 /**
  * Sites the viewer can read, grouped by team. Personal dashboards pass every
  * team the user belongs to; team dashboards pass only their own team. The

@@ -2,10 +2,14 @@
 import { describe, expect, it } from "vitest";
 
 import { canvasSavedCardBatchRequest } from "@/lib/custom-dashboards/contract/canvas-http";
-import { migrateDashboardConfigV1 } from "@/lib/custom-dashboards/contract/config-v2";
+import {
+  dashboardConfigV2Schema,
+  migrateDashboardConfigV1,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import { CANVAS_POOL_PROOF_DASHBOARD_ID } from "@/lib/custom-dashboards/demo/canvas-showcases";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
 import { readCanvasCardData } from "@/lib/custom-dashboards/server/card-data";
+import { DEMO_SITE_PROFILES } from "@/lib/demo/data/site-profiles";
 
 import { executeDemoBrowserQuery } from "./browser-query";
 import { readDemoCanvasCardData } from "./canvas-card-data";
@@ -17,6 +21,93 @@ const timeRange = {
   to: "2026-12-16T00:00:00Z",
   timeZone: "UTC",
 };
+
+describe("Demo Canvas across sites", () => {
+  const read = async (source: unknown, definition: unknown) => {
+    const config = dashboardConfigV2Schema.parse({
+      version: 2,
+      defaults: { range: { preset: "7d" }, comparison: { mode: "off" } },
+      layout: { baseColumns: 6, items: [{ cardId: "c", size: "fat" }] },
+      cards: [
+        {
+          id: "c",
+          title: "c",
+          queries: [
+            {
+              kind: "explore",
+              id: "q",
+              source,
+              context: { filterMode: "inherit" },
+              definition,
+            },
+          ],
+          transforms: [],
+          visualization: {
+            mode: "preset",
+            presetId: "metric",
+            presetVersion: 1,
+            bindings: { value: [{ datasetId: "q", fieldId: "n" }] },
+          },
+        },
+      ],
+    });
+    return readDemoCanvasCardData({
+      config,
+      card: config.cards[0]!,
+      // A whole team stays under the row budget over a few hours.
+      timeRange: { ...timeRange, from: "2026-12-15T21:00:00Z" },
+      nowMs,
+    });
+  };
+  const team = DEMO_SITE_PROFILES[0]!.teamId;
+  const members = DEMO_SITE_PROFILES.filter(({ teamId }) => teamId === team);
+  const pair = members.slice(0, 2).map(({ id }) => id);
+
+  it.each([
+    {
+      source: "visit",
+      measures: [{ id: "n", operation: "metric", metric: "views" }],
+      dimensions: [],
+    },
+    {
+      source: "event",
+      grain: "event",
+      measures: [{ id: "n", operation: "count", entity: "event" }],
+    },
+  ])(
+    "adds up the selected sites and the team for $source",
+    async (definition) => {
+      const total = async (source: unknown) => {
+        const result = await read(source, definition);
+        expect(result.queries).toMatchObject([{ status: "ok" }]);
+        const cell = result.datasets[0]!.rows[0]!.values.n;
+        return cell?.kind === "value" ? Number(cell.value) : 0;
+      };
+      const each: number[] = [];
+      for (const { id } of members)
+        each.push(await total({ type: "site", siteId: id }));
+      expect(each[0]).toBeGreaterThan(0);
+      expect(await total({ type: "sites", siteIds: pair })).toBe(
+        each[0]! + each[1]!,
+      );
+      expect(await total({ type: "team", teamId: team })).toBe(
+        each.reduce((sum, value) => sum + value, 0),
+      );
+    },
+  );
+
+  it("refuses a set with a site outside the fixture", async () => {
+    const result = await read(
+      { type: "sites", siteIds: [pair[0]!, "elsewhere"] },
+      {
+        source: "visit",
+        dimensions: [],
+        measures: [{ id: "n", operation: "metric", metric: "views" }],
+      },
+    );
+    expect(result.queries).toMatchObject([{ status: "error" }]);
+  });
+});
 
 describe("Demo Canvas #258 fixed-query compatibility", () => {
   it("uses a single real fixture query for the saved line and independently transformed area", async () => {

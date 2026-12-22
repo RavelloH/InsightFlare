@@ -213,6 +213,7 @@ import {
 import {
   type CatalogTeam,
   type SourceCatalog,
+  uniqueSiteNames,
   useSourceCatalog,
 } from "./source-catalog";
 
@@ -684,6 +685,10 @@ function DashboardBody({
     () => new Map(dashboard.config.cards.map((card) => [card.id, card])),
     [dashboard.config.cards],
   );
+  const siteNames = useMemo(
+    () => uniqueSiteNames(catalog.sites),
+    [catalog.sites],
+  );
   const renderCard = (card: DashboardCardV2, size: CardSize, focus = false) => {
     return (
       <CanvasCard
@@ -694,6 +699,7 @@ function DashboardBody({
         host={canvasHost}
         selection={canvasSelection}
         sourceLabel={catalog.label}
+        siteNames={siteNames}
         onSelect={(mark, datasets) => {
           const scoped = filterFromCanvasMark(
             mark,

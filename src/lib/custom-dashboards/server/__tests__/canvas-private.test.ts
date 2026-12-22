@@ -1543,12 +1543,24 @@ describe("private targeted Event scalar (schema-backed SQLite)", () => {
       );
       expect(
         dashboardConfigV2Schema.safeParse({ ...base, cards: [scoped] }).success,
-      ).toBe(false);
+      ).toBe(true);
       const request = await run("?configVersion=2&view=data&cardId=card", {
         method: "POST",
         body: JSON.stringify({ draftCard: scoped, timeRange }),
       });
       expect(request.status).toBe(400);
+      // The card draft stays closed; the ordinary config preview reads it.
+      const preview = await run("?configVersion=2&view=data&cardId=card", {
+        method: "POST",
+        body: JSON.stringify({
+          config: { ...base, cards: [scoped] },
+          timeRange,
+        }),
+      });
+      expect(preview.status).toBe(200);
+      expect(await preview.json()).toMatchObject({
+        data: { status: "ok", queries: [{ status: "ok" }] },
+      });
       expect(
         db
           .prepare("SELECT config_version,revision FROM dashboards WHERE id=?")
@@ -2062,11 +2074,17 @@ describe("Canvas private real Dashboard data authority", () => {
       for (const blocked of [
         await run(chosenSites, owner, "t", false),
         await run(chosenSites, session("limited"), "t"),
-        await run(chosenSites, owner, null),
+        await run(chosenSites, session("limited"), null),
+        // One set never joins sites of two teams, not even for an admin.
         await run(
           { type: "sites", siteIds: ["a", "c"] },
           { ...owner, systemRole: "admin" },
           "t",
+        ),
+        await run(
+          { type: "sites", siteIds: ["a", "c"] },
+          { ...owner, systemRole: "admin" },
+          null,
         ),
       ]) {
         expect(blocked).toMatchObject({
@@ -2077,12 +2095,15 @@ describe("Canvas private real Dashboard data authority", () => {
       }
       expect(facts()).toBe(0);
 
-      const selected = await run(chosenSites, owner, "t");
-      expect(selected).toMatchObject({ status: "ok", queriesExecuted: 1 });
-      expect(selected.datasets[0]?.totals?.views).toEqual({
-        kind: "value",
-        value: 4,
-      });
+      // A personal dashboard resolves the set to its one team.
+      for (const dashboardTeam of ["t", null]) {
+        const selected = await run(chosenSites, owner, dashboardTeam);
+        expect(selected).toMatchObject({ status: "ok", queriesExecuted: 1 });
+        expect(selected.datasets[0]?.totals?.views).toEqual({
+          kind: "value",
+          value: 4,
+        });
+      }
       const team = { type: "team" as const, teamId: "t" };
       const restricted = await run(team, session("limited"), "t");
       expect(restricted).toMatchObject({ status: "ok", queriesExecuted: 1 });

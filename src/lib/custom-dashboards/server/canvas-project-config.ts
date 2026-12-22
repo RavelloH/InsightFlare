@@ -70,7 +70,8 @@ export async function validateProjectCanvasConfig(
   for (const [cardIndex, card] of config.cards.entries())
     for (const [queryIndex, query] of card.queries.entries()) {
       const path = ["cards", cardIndex, "queries", queryIndex] as const;
-      if (query.kind !== "explore") {
+      // A project host names one site; a wider source is outside its scope.
+      if (query.kind !== "explore" || query.source.type !== "site") {
         issues.push({ path: [...path, "kind"], code: "host_denied" });
         continue;
       }

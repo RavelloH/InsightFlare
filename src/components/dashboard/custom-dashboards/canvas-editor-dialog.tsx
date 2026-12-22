@@ -108,7 +108,7 @@ import {
 } from "./canvas-read-host";
 import { CanvasTransformControls } from "./canvas-transform-controls";
 import { CardEditorFrame, FormSection } from "./card-editor-frame";
-import type { SourceCatalog } from "./source-catalog";
+import { type SourceCatalog, uniqueSiteNames } from "./source-catalog";
 import { useEditorHistory } from "./use-editor-history";
 
 export { changeCanvasPreset, makeCanvasQuery } from "./canvas-editor-model";
@@ -160,6 +160,10 @@ function PortableCanvasEditorDialog({
   );
   const { undo, redo } = history;
   const allowed = canvasCardSizes(card);
+  const siteNames = useMemo(
+    () => uniqueSiteNames(catalog.sites),
+    [catalog.sites],
+  );
   const shown = useCanvasEditorPreview({
     open,
     card,
@@ -168,6 +172,7 @@ function PortableCanvasEditorDialog({
     columns,
     host,
     selection,
+    siteNames,
     locale,
     copy,
   });

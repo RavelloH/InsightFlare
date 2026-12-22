@@ -226,8 +226,7 @@ export function planCanvasCopy(
         ...card,
         queries: card.queries.map((query) => {
           const source = sourceFor(query.source);
-          if (query.kind === "explore")
-            return source.type === "site" ? { ...query, source } : query;
+          if (query.kind === "explore") return { ...query, source };
           if (JSON.stringify(source) === JSON.stringify(query.source))
             return query;
           const sourceParams = { ...query.sourceParams };

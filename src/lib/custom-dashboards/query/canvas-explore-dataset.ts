@@ -44,9 +44,12 @@ function adaptColumn(
 ): DatasetColumn {
   const declared = input.measures.find((measure) => measure.id === column.id);
   const metric = declared?.operation === "metric" ? declared.metric : null;
+  const identity =
+    metric ??
+    (declared?.operation === "count" ? `${declared.entity}s` : undefined);
   const scopedIdentity =
-    siteLocalDistinct && metric
-      ? scopedVisitDistinctSemanticType(metric)
+    siteLocalDistinct && identity
+      ? scopedVisitDistinctSemanticType(identity)
       : null;
   const field = column.field;
   const time = column.unit === "epoch-ms";
@@ -334,7 +337,7 @@ export function adaptExploreDatasets(
   const { base: baseColumns, all: columns } = canvasExploreColumns(
     input,
     result.columns,
-    siteLocalDistinct && input.source === "visit",
+    siteLocalDistinct,
   );
   function table(
     rows: readonly ExploreRow[],

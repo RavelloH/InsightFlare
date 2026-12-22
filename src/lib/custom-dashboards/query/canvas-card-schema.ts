@@ -164,6 +164,7 @@ function queryColumns(query: PrivateCanvasQuery): {
         isPrivateEventRankQuery(query)
           ? [EVENT_SITE_RANKING_COLUMN, ...declared]
           : declared,
+        query.source.type !== "site",
       ).all,
       grain: isPrivateEventRankQuery(query)
         ? "site"

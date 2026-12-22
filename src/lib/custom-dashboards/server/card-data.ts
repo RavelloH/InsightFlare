@@ -2165,6 +2165,20 @@ async function exploreCanvasQuery(
   );
   if (plan.status === "error") return plan;
   const { input, compare, filters, factBrush } = plan;
+  // A stored private Event card is a closed, unfiltered count.
+  if (
+    scoped &&
+    config.version === PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION &&
+    input.source === "event" &&
+    (filters.root ||
+      (input.scope && input.scope !== "auto" && input.scope !== "event"))
+  )
+    return {
+      queryId: query.id,
+      status: "error",
+      code: "private_event_count_unfiltered_only",
+      path: "filter",
+    };
   const rank = isPrivateEventRankQuery(query);
   const dispatch = rank ? scoped?.rank : scoped?.execute;
   if (rank && !dispatch)

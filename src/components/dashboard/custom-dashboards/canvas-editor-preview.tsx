@@ -19,7 +19,7 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
 import { useCanvasCardData } from "./canvas-card";
-import { relabelCanvasDatasets } from "./canvas-column-labels";
+import { nameCanvasSites, relabelCanvasDatasets } from "./canvas-column-labels";
 import { type Copy, SizeChoice } from "./canvas-editor-fields";
 import { Reveal } from "./canvas-editor-motion";
 import type { CanvasReadHost } from "./canvas-read-host";
@@ -43,6 +43,7 @@ export function useCanvasEditorPreview({
   columns,
   host,
   selection,
+  siteNames,
   locale,
   copy,
 }: {
@@ -53,6 +54,7 @@ export function useCanvasEditorPreview({
   readonly columns: LayoutColumnCount;
   readonly host: CanvasReadHost;
   readonly selection: CanvasCardSelection;
+  readonly siteNames: ReadonlyMap<string, string>;
   readonly locale: Locale;
   readonly copy: Copy;
 }) {
@@ -110,17 +112,24 @@ export function useCanvasEditorPreview({
 
   const shownCard = changed && preview ? preview.card : card;
   const datasets = useMemo(
-    () => relabelCanvasDatasets(shownCard, read.data?.datasets ?? [], locale),
-    [shownCard, read.data?.datasets, locale],
+    () =>
+      nameCanvasSites(
+        relabelCanvasDatasets(shownCard, read.data?.datasets ?? [], locale),
+        siteNames,
+      ),
+    [shownCard, read.data?.datasets, locale, siteNames],
   );
   const reference = useMemo(
     () =>
-      relabelCanvasDatasets(
-        shownCard,
-        read.data?.referenceDatasets ?? [],
-        locale,
+      nameCanvasSites(
+        relabelCanvasDatasets(
+          shownCard,
+          read.data?.referenceDatasets ?? [],
+          locale,
+        ),
+        siteNames,
       ),
-    [shownCard, read.data?.referenceDatasets, locale],
+    [shownCard, read.data?.referenceDatasets, locale, siteNames],
   );
   const status = !shownCard.queries.length
     ? "ready"

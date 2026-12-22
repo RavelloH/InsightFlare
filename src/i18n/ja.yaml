@@ -4272,6 +4272,7 @@ customDashboards:
       descending: "大きい順"
       ascending: "小さい順"
       wholeTeam: "チーム全体"
+      chosenSites: "選択したサイト"
       kindVisit: "訪問分析"
       kindEvent: "イベント分析"
       kindFixed: "組み込み指標"

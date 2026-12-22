@@ -183,10 +183,13 @@ async function harness(
     click: (text: string, index?: number) => Promise<void>;
     choose: (label: string, value: string, index?: number) => Promise<void>;
     fill: (label: string, value: string) => Promise<void>;
+    /** Toggle a site; null when its checkbox is locked. */
+    toggle: (site: string) => Promise<boolean | null>;
     contents: () => string;
     query: () => DashboardQueryV2;
     removed: () => number;
   }) => Promise<void>,
+  sources: SourceCatalog = catalog,
 ) {
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -199,7 +202,7 @@ async function harness(
       <CanvasQueryEditor
         query={query}
         index={0}
-        catalog={catalog}
+        catalog={sources}
         messages={messages}
         locale="en"
         removable
@@ -253,6 +256,15 @@ async function harness(
           )!.set!.call(input, value);
           input!.dispatchEvent(new Event("input", { bubbles: true }));
         });
+      },
+      toggle: async (site) => {
+        const box = Array.from(host.querySelectorAll("fieldset label"))
+          .find((item) => item.textContent === site)
+          ?.querySelector<HTMLButtonElement>('[role="checkbox"]');
+        expect(box, site).toBeTruthy();
+        if (box!.disabled || box!.hasAttribute("data-disabled")) return null;
+        await act(async () => box!.click());
+        return box!.getAttribute("aria-checked") === "true";
       },
       contents: () => host.textContent ?? "",
       query: () => saved,
@@ -312,6 +324,61 @@ describe("Canvas query editor", () => {
         await fill("Data name", "");
         expect(query()).not.toHaveProperty("label");
       },
+    );
+  });
+
+  it("reads selected sites or a whole team without losing the query", async () => {
+    const sources: SourceCatalog = {
+      ...catalog,
+      teams: [...catalog.teams, { id: "solo", name: "Solo" }],
+      sites: [
+        ...catalog.sites,
+        { id: "third", name: "Third", domain: "third.test", teamId: "team" },
+        { id: "alone", name: "Alone", domain: "alone.test", teamId: "solo" },
+      ],
+    };
+    const start = makeCanvasQuery("other", "explore", "q");
+    await harness(
+      start,
+      async ({ choose, contents, query, toggle }) => {
+        // A one-site team has no set to choose.
+        expect(contents()).toContain("Team · Selected sites");
+        expect(contents()).not.toContain("Solo · Selected sites");
+        await choose("Source", "sites:team");
+        expect(query()).toEqual({
+          ...start,
+          source: { type: "sites", siteIds: ["other", "site"] },
+        });
+        // Two are the least a set can hold.
+        expect(await toggle("Site")).toBeNull();
+        expect(await toggle("Third")).toBe(true);
+        expect(await toggle("Other")).toBe(false);
+        expect(query().source).toEqual({
+          type: "sites",
+          siteIds: ["site", "third"],
+        });
+        await choose("Source", "team:team");
+        expect(query()).toEqual({
+          ...start,
+          source: { type: "team", teamId: "team" },
+        });
+        // Explore applies the filter; only fixed team reports ignore it.
+        expect(contents()).not.toContain(
+          messages.customDashboards.editor.teamNotice,
+        );
+        await choose("Data type", "event");
+        expect(query()).toMatchObject({
+          source: { type: "team", teamId: "team" },
+          definition: { source: "event" },
+        });
+        // Realtime data exists per site only.
+        await choose("Data type", "realtime");
+        expect(query()).toMatchObject({
+          kind: "realtime",
+          source: { type: "site" },
+        });
+      },
+      sources,
     );
   });
 

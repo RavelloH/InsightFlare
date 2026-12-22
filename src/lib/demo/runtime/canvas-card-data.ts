@@ -454,7 +454,28 @@ export function readDemoCanvasCardData(input: {
     },
     executeExplore: async (siteId, dto, _filters, signal, factBrush) => {
       signal.throwIfAborted();
-      return executeDemoExplore(siteId, dto, nowMs, factBrush).payload;
+      return executeDemoExplore([siteId], dto, nowMs, factBrush).payload;
+    },
+    resolveScopedExplore: async (source) => {
+      const siteIds =
+        source.type === "team"
+          ? DEMO_SITE_PROFILES.filter(
+              ({ teamId }) => teamId === source.teamId,
+            ).map(({ id }) => id)
+          : [...source.siteIds].sort();
+      const teams = new Set(
+        siteIds.map(
+          (id) => DEMO_SITE_PROFILES.find((site) => site.id === id)?.teamId,
+        ),
+      );
+      if (teams.size !== 1 || teams.has(undefined)) return null;
+      return {
+        identity: ["demo-canvas-fixture", "sites", siteIds],
+        execute: async (dto, _filters, signal, factBrush) => {
+          signal.throwIfAborted();
+          return executeDemoExplore(siteIds, dto, nowMs, factBrush).payload;
+        },
+      };
     },
   });
 }

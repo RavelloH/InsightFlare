@@ -3,7 +3,10 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 
 import { makeCanvasQuery } from "@/components/dashboard/custom-dashboards/canvas-editor-model";
-import { EventControls } from "@/components/dashboard/custom-dashboards/canvas-event-controls";
+import {
+  EventControls,
+  parseEdges,
+} from "@/components/dashboard/custom-dashboards/canvas-event-controls";
 import type { DashboardQueryV2 } from "@/lib/custom-dashboards/contract/config-v2";
 
 vi.mock("@insightflare/ui/select", async () => {
@@ -153,6 +156,12 @@ async function harness(
 }
 
 describe("Event analysis controls", () => {
+  it("reads bin edges separated by commas, spaces or lines", () => {
+    expect(parseEdges("0, 10  20\n30")).toEqual([0, 10, 20, 30]);
+    // A letter is a mistake, not one more separator.
+    expect(parseEdges("0s10")).toBeNull();
+  });
+
   it("edits several metrics and holds a property one until it has a path", async () => {
     await harness(async ({ click, choose, fill, definition, changes, has }) => {
       expect(definition()).toMatchObject({

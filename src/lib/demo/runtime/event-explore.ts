@@ -82,6 +82,7 @@ const DemoEventExploreSchema = ExploreEventParamsSchema.safeExtend(
 );
 
 type Fact = {
+  siteId: string;
   visit?: DemoVisitFact;
   event?: DemoCustomEventFact | DemoCanvasEvent;
 };
@@ -150,7 +151,8 @@ function project(
 }
 class BudgetError extends Error {}
 class IncompatibleFieldError extends Error {}
-function rowsFor(siteId: string, input: EventExploreQuery): EventExploreRow[] {
+/** One site's facts, qualified before any grouping across sites. */
+function siteFacts(siteId: string, input: EventExploreQuery): Fact[] {
   const { range, reportingTimeZone } = input.time;
   const from = range.startMs,
     to = range.endExclusiveMs;
@@ -283,10 +285,18 @@ function rowsFor(siteId: string, input: EventExploreQuery): EventExploreRow[] {
       event.visit ? [[event.visit.visitId, event.visit] as const] : [],
     ),
   );
-  const facts: Fact[] =
-    input.grain === "event"
-      ? eventObservations.map((event) => ({ event, visit: event.visit }))
-      : [...eventVisits.values()].map((visit) => ({ visit }));
+  return input.grain === "event"
+    ? eventObservations.map((event) => ({ event, visit: event.visit, siteId }))
+    : [...eventVisits.values()].map((visit) => ({ visit, siteId }));
+}
+function rowsFor(
+  siteIds: readonly string[],
+  input: EventExploreQuery,
+): EventExploreRow[] {
+  const { range, reportingTimeZone } = input.time;
+  const from = range.startMs,
+    to = range.endExclusiveMs;
+  const facts = siteIds.flatMap((siteId) => siteFacts(siteId, input));
   if (facts.length > 20000) throw new BudgetError();
   const buckets = input.interval
     ? buildDemoTimeBuckets(from, to - 1, input.interval, reportingTimeZone)
@@ -315,7 +325,12 @@ function rowsFor(siteId: string, input: EventExploreQuery): EventExploreRow[] {
     throw new BudgetError();
   const rollup = input.statisticRollup;
   const unitsOf = (facts: readonly Fact[]) =>
-    demoStatisticUnits(facts, rollup, (fact) => fact.visit?.visitorId);
+    demoStatisticUnits(
+      facts,
+      rollup,
+      (fact) =>
+        fact.visit && JSON.stringify([fact.siteId, fact.visit.visitorId]),
+    );
   const readUnit = demoUnitStatisticReader(
     rollup,
     (fact: Fact, field: EventFieldRef) =>
@@ -332,14 +347,21 @@ function rowsFor(siteId: string, input: EventExploreQuery): EventExploreRow[] {
         input.measures.map((m) => {
           if (m.operation === "count") {
             if (m.entity === "event") return [m.id, group.facts.length];
-            const ids = group.facts.map((f) =>
-              m.entity === "visit"
-                ? f.visit?.visitId
-                : m.entity === "session"
-                  ? f.visit?.sessionId
-                  : f.visit?.visitorId,
+            const ids = group.facts.flatMap((f) =>
+              f.visit
+                ? [
+                    JSON.stringify([
+                      f.siteId,
+                      m.entity === "visit"
+                        ? f.visit.visitId
+                        : m.entity === "session"
+                          ? f.visit.sessionId
+                          : f.visit.visitorId,
+                    ]),
+                  ]
+                : [],
             );
-            return [m.id, new Set(ids.filter((id) => id !== undefined)).size];
+            return [m.id, new Set(ids).size];
           }
           const values = group.facts
             .map((f) => project(f, m.field))
@@ -402,11 +424,12 @@ function invalid(path: string, code: string) {
  * Source mock is explicit; unsupported advanced filters fail rather than invent
  * exact production semantics. */
 export function executeDemoEventExplore(
-  siteId: string,
+  sites: string | readonly string[],
   raw: unknown,
   now = Date.now(),
   factBrush?: ExploreFactBrush,
 ): { status: number; payload: AnalyticsResult<ExploreResult> } {
+  const siteIds = typeof sites === "string" ? [sites] : sites;
   const parsed = DemoEventExploreSchema.safeParse(raw);
   if (!parsed.success) return invalid("body", "invalid_event_query");
   const {
@@ -456,7 +479,7 @@ export function executeDemoEventExplore(
       const target = normalizeExploreEventTarget(t);
       return target === null ? [] : [target];
     }),
-    context: siteQueryContext(siteId, "private-dashboard"),
+    context: siteQueryContext(siteIds[0] ?? "", "private-dashboard"),
     filters,
     scopePreference: scope ?? "auto",
     factBrush,
@@ -464,7 +487,7 @@ export function executeDemoEventExplore(
   };
   const binding = [
     "demo-explore-v1",
-    siteId,
+    siteIds,
     time.range,
     time.reportingTimeZone,
     params,
@@ -475,7 +498,7 @@ export function executeDemoEventExplore(
   ];
   const limit = page?.limit ?? 50;
   try {
-    const all = rowsFor(siteId, input);
+    const all = rowsFor(siteIds, input);
     const cursor = decodeDemoCursor(
       page?.cursor,
       binding,
@@ -494,7 +517,7 @@ export function executeDemoEventExplore(
         reference.timeZone,
         now,
       );
-      const referenceRows = rowsFor(siteId, {
+      const referenceRows = rowsFor(siteIds, {
         ...input,
         time: referenceTime,
         factBrush: undefined,

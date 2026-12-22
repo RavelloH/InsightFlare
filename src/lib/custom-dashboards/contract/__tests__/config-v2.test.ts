@@ -850,12 +850,32 @@ describe("Private Canvas Visit preview card", () => {
     { type: "sites", siteIds: ["site-b", "site-a"] },
     { type: "team", teamId: "team-a" },
   ])(
-    "accepts scoped Visit views privately, without widening saved V2: $type",
+    "accepts the same scoped Visit query privately and on an ordinary dashboard: $type",
     (source) => {
       const draft = { ...card, queries: [{ ...visit, source }] };
       const parsed = privateCanvasPreviewCardSchema.parse(draft);
       expect(parsed.queries[0]?.source).toEqual(source);
-      expect(dashboardCardV2Schema.safeParse(draft).success).toBe(false);
+      expect(dashboardCardV2Schema.parse(draft).queries[0]?.source).toEqual(
+        source,
+      );
+      // Private storage stays closed: a wider cross-site query is ordinary.
+      const wider = {
+        ...draft,
+        queries: [
+          {
+            ...draft.queries[0]!,
+            definition: {
+              ...visit.definition,
+              measures: [
+                { id: "views", operation: "metric", metric: "bounceRate" },
+              ],
+            },
+          },
+        ],
+      };
+      expect(privateCanvasPreviewCardSchema.safeParse(wider).success).toBe(
+        false,
+      );
       expect(
         dashboardConfigV2Schema.safeParse({
           version: 2,
@@ -864,9 +884,9 @@ describe("Private Canvas Visit preview card", () => {
             baseColumns: 6,
             items: [{ cardId: "preview", size: "cube" }],
           },
-          cards: [draft],
+          cards: [wider],
         }).success,
-      ).toBe(false);
+      ).toBe(true);
     },
   );
 

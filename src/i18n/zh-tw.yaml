@@ -4259,6 +4259,7 @@ customDashboards:
       descending: "由大到小"
       ascending: "由小到大"
       wholeTeam: "整個團隊"
+      chosenSites: "選定的站點"
       kindVisit: "造訪分析"
       kindEvent: "事件分析"
       kindFixed: "預設指標"

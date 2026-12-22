@@ -1,16 +1,22 @@
 import { useState } from "react";
 import { Button } from "@insightflare/ui/button";
+import { Checkbox } from "@insightflare/ui/checkbox";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import { RiDeleteBinLine } from "@remixicon/react";
 
 import { FilterEditor } from "@/components/dashboard/filters/filter-editor";
 import { rangeLabel } from "@/components/dashboard/shell/dashboard-header-controls/range";
-import { DASHBOARD_RANGE_PRESETS } from "@/lib/custom-dashboards/contract/config";
+import {
+  DASHBOARD_LIMITS,
+  DASHBOARD_RANGE_PRESETS,
+  type DataSource,
+} from "@/lib/custom-dashboards/contract/config";
 import {
   type DashboardQueryV2,
   dashboardQueryV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
+import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
@@ -21,6 +27,48 @@ import { makeCanvasQuery } from "./canvas-editor-model";
 import { Reveal } from "./canvas-editor-motion";
 import { Choice } from "./canvas-form-parts";
 import type { SourceCatalog } from "./source-catalog";
+
+/** The sites of one team a query reads together; two at the least. */
+function SiteSet({
+  sites,
+  selected,
+  label,
+  onChange,
+}: {
+  readonly sites: SourceCatalog["sites"];
+  readonly selected: readonly string[];
+  readonly label: string;
+  readonly onChange: (siteIds: readonly string[]) => void;
+}) {
+  return (
+    <fieldset className="grid max-h-48 min-w-0 gap-2 overflow-auto sm:col-span-2">
+      <legend className="mb-2 text-xs font-medium">{label}</legend>
+      {sites.map((site) => {
+        const checked = selected.includes(site.id);
+        return (
+          <Label key={site.id} className="flex min-w-0 items-center gap-2">
+            <Checkbox
+              checked={checked}
+              disabled={
+                checked
+                  ? selected.length <= 2
+                  : selected.length >= DASHBOARD_LIMITS.sitesPerSource
+              }
+              onCheckedChange={(next) =>
+                onChange(
+                  next === true
+                    ? [...selected, site.id]
+                    : selected.filter((id) => id !== site.id),
+                )
+              }
+            />
+            <span className="truncate">{site.name}</span>
+          </Label>
+        );
+      })}
+    </fieldset>
+  );
+}
 
 /**
  * One query of the card: where the data comes from, what it measures, and
@@ -56,11 +104,31 @@ export function CanvasQueryEditor({
     id: `site:${site.id}`,
     label: site.name,
   }));
+  // Explore reads any scope; a fixed report only those its metric supports.
+  const accepts = (type: DataSource["type"]) =>
+    query.kind === "explore" ||
+    (query.kind === "fixed" &&
+      Boolean(DATA_DEFINITIONS[query.definitionId]?.sources.includes(type)));
+  const teamSites = (teamId: string) =>
+    catalog.sites.filter((site) => site.teamId === teamId);
+  const setTeam =
+    query.source.type === "sites"
+      ? catalog.sites.find(
+          ({ id }) =>
+            query.source.type === "sites" && query.source.siteIds.includes(id),
+        )?.teamId
+      : undefined;
   const sourceOptions =
-    query.kind === "explore" || query.kind === "realtime"
+    query.kind === "realtime"
       ? siteOptions
       : [
           ...siteOptions,
+          ...catalog.teams
+            .filter(({ id }) => accepts("sites") && teamSites(id).length > 1)
+            .map((team) => ({
+              id: `sites:${team.id}`,
+              label: `${team.name} · ${copy("chosenSites")}`,
+            })),
           ...catalog.teams.map((team) => ({
             id: `team:${team.id}`,
             label: `${team.name} · ${copy("wholeTeam")}`,
@@ -68,7 +136,7 @@ export function CanvasQueryEditor({
         ];
   const sourceKey =
     query.source.type === "sites"
-      ? "sites:current"
+      ? `sites:${setTeam ?? "current"}`
       : query.source.type === "site"
         ? `site:${query.source.siteId}`
         : `team:${query.source.teamId}`;
@@ -85,9 +153,27 @@ export function CanvasQueryEditor({
       query.id,
       next === "event" ? "event" : "visit",
     );
-    onChange({ ...made, label: query.label, context: query.context });
+    // Keep the chosen sites; realtime data is read from one site.
+    const kept =
+      next === "realtime"
+        ? null
+        : dashboardQueryV2Schema.safeParse({ ...made, source: query.source });
+    onChange({
+      ...(kept?.success ? kept.data : made),
+      label: query.label,
+      context: query.context,
+    });
   };
   const context = query.context;
+  const changeSource = (source: DataSource) => {
+    const parsed = dashboardQueryV2Schema.safeParse({ ...query, source });
+    if (parsed.success) onChange(parsed.data);
+  };
+  // Fixed team reports take no filter of their own; Explore applies it.
+  const ignoresFilter =
+    query.kind === "fixed" &&
+    query.source.type === "team" &&
+    Boolean(context.filterDsl || context.filterMode === "independent");
   return (
     <section
       aria-label={formatI18nTemplate(copy("queryLabel"), { index: index + 1 })}
@@ -117,14 +203,20 @@ export function CanvasQueryEditor({
           onChange={(value) => {
             if (!sourceOptions.some((item) => item.id === value)) return;
             const id = value.slice(value.indexOf(":") + 1);
-            const source = value.startsWith("team:")
-              ? { type: "team", teamId: id }
-              : { type: "site", siteId: id };
-            const parsed = dashboardQueryV2Schema.safeParse({
-              ...query,
-              source,
-            });
-            if (parsed.success) onChange(parsed.data);
+            if (value.startsWith("sites:")) {
+              const ids = teamSites(id).map((site) => site.id);
+              // Start from the site already in use, then the team's next one.
+              const first = ids.includes(siteId ?? "") ? siteId! : ids[0]!;
+              changeSource({
+                type: "sites",
+                siteIds: [first, ids.find((other) => other !== first)!],
+              });
+            } else
+              changeSource(
+                value.startsWith("team:")
+                  ? { type: "team", teamId: id }
+                  : { type: "site", siteId: id },
+              );
           }}
         />
         <Choice
@@ -144,6 +236,16 @@ export function CanvasQueryEditor({
           }))}
           onChange={changeKind}
         />
+        {query.source.type === "sites" && setTeam ? (
+          <SiteSet
+            sites={teamSites(setTeam)}
+            selected={query.source.siteIds}
+            label={copy("chosenSites")}
+            onChange={(siteIds) =>
+              changeSource({ type: "sites", siteIds: [...siteIds] })
+            }
+          />
+        ) : null}
         <Label className="grid min-w-0 gap-1.5 sm:col-span-2">
           <span>{copy("seriesName")}</span>
           <Input
@@ -300,22 +402,11 @@ export function CanvasQueryEditor({
             ) : null}
           </Reveal>
           <Reveal
-            id={
-              query.source.type === "team" &&
-              (context.filterDsl || context.filterMode === "independent")
-                ? "team-filter"
-                : "ok"
-            }
-            empty={
-              !(
-                query.source.type === "team" &&
-                (context.filterDsl || context.filterMode === "independent")
-              )
-            }
+            id={ignoresFilter ? "team-filter" : "ok"}
+            empty={!ignoresFilter}
             pull="-mt-2"
           >
-            {query.source.type === "team" &&
-            (context.filterDsl || context.filterMode === "independent") ? (
+            {ignoresFilter ? (
               <p className="text-xs text-destructive">
                 {copy("teamFilterInline")}
               </p>

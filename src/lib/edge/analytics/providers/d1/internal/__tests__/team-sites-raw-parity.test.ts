@@ -3453,6 +3453,100 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
     }
   });
 
+  it("reads every Visit measure and statistic over one shard and only mergeable ones across shards", async () => {
+    const durationMs = { kind: "visit", field: "durationMs" } as const;
+    const mergeable = [
+      { id: "pv", operation: "metric", metric: "views" },
+      { id: "sum", operation: "sum", field: durationMs },
+      { id: "min", operation: "min", field: durationMs },
+      { id: "max", operation: "max", field: durationMs },
+      { id: "mean", operation: "avg", field: durationMs },
+    ] satisfies VisitExploreQuery["measures"];
+    // Written against the stored rows, not the provider's CTEs.
+    const oracle = f.db
+      .prepare(
+        `SELECT count(*) AS pv, sum(duration_ms) AS sum, min(duration_ms) AS min,
+           max(duration_ms) AS max, avg(duration_ms) AS mean
+         FROM visits WHERE started_at>=? AND started_at<?`,
+      )
+      .get(from, twoDays.endExclusiveMs);
+    expect(oracle).toEqual({ pv: 38, sum: 16, min: 0, max: 10, mean: 4 });
+    for (const [siteIds, reads] of [
+      [["site-1", "site-99"], 2],
+      [[...f.ids.slice(0, 49), "site-99"], 2],
+      [f.ids, 4],
+    ] as const) {
+      f.trace.preparedSql.length = 0;
+      const result = await queryAuthorizedVisitExploreFromD1(
+        f.env,
+        teamVisit(siteIds, { dimensions: [], measures: mergeable }),
+        {},
+      );
+      expect(result.value.rows.map((row) => row.measures)).toEqual([oracle]);
+      expect(f.trace.preparedSql).toHaveLength(reads);
+    }
+
+    const pair = ["site-1", "site-99"];
+    const distinct = [
+      {
+        id: "paths",
+        operation: "count_distinct",
+        field: { kind: "visit", field: "pathname" },
+      },
+      {
+        id: "sites",
+        operation: "count_distinct",
+        field: { kind: "visit", field: "site" },
+      },
+    ] satisfies VisitExploreQuery["measures"];
+    const statistics = [
+      { id: "median", operation: "median", field: durationMs },
+      { id: "range", operation: "range", field: durationMs },
+    ] satisfies VisitExploreQuery["statistics"];
+    const complete = await queryAuthorizedVisitExploreFromD1(
+      f.env,
+      teamVisit(pair, {
+        dimensions: [],
+        measures: distinct,
+        statistics,
+        sort: { id: "paths", direction: "desc" },
+      }),
+      {},
+    );
+    // Both sites share /x, so distinct paths are three, not two plus two.
+    expect(complete.value.rows).toMatchObject([
+      {
+        measures: { paths: 3, sites: 2 },
+        // Durations are 10 on one site and 0, 2, 4 on the other.
+        statistics: { median: { value: "3" }, range: { value: "10" } },
+      },
+    ]);
+
+    f.trace.preparedSql.length = 0;
+    for (const [override, path, code] of [
+      [
+        { measures: distinct },
+        "measures.0",
+        "unsupported_sharded_visit_measure",
+      ],
+      [
+        { measures: [mergeable[0]!], statistics },
+        "statistics",
+        "unsupported_sharded_visit_statistic",
+      ],
+    ] satisfies Array<[Partial<VisitExploreQuery>, string, string]>)
+      await expect(
+        queryAuthorizedVisitExploreFromD1(
+          f.env,
+          teamVisit(f.ids, { dimensions: [], sort: undefined, ...override }),
+          {},
+        ),
+      ).rejects.toMatchObject({
+        domainError: { kind: "invalid-input", issues: [{ path, code }] },
+      });
+    expect(f.trace.preparedSql).toHaveLength(0);
+  });
+
   it("rejects unsupported team Visit aggregates and returns typed empty for an empty authorized team", async () => {
     f.trace.preparedSql.length = 0;
     const empty = await queryAuthorizedVisitExploreFromD1(
@@ -3504,7 +3598,7 @@ describe("cross-site ranking, identity and duration against raw Visit facts", ()
       domainError: {
         kind: "invalid-input",
         issues: [
-          { path: "measures.0", code: "unsupported_cross_site_visit_measure" },
+          { path: "measures.0", code: "unsupported_sharded_visit_measure" },
         ],
       },
     });
@@ -4174,8 +4268,8 @@ describe("authorized cross-site Event Explore (migrated SQLite)", () => {
       ],
       [
         { measures: [{ id: "n", operation: "count", entity: "visitor" }] },
-        "measures.0",
-        "unsupported_cross_site_event_measure",
+        "measures",
+        "unsupported_private_event_site_ranking",
       ],
     ] satisfies Array<[Partial<EventExploreQuery>, string, string]>) {
       f.trace.preparedSql.length = 0;
@@ -4416,6 +4510,189 @@ describe("authorized cross-site Event Explore (migrated SQLite)", () => {
     ]);
   });
 
+  it("keeps site-local identities and exact property measures across authorized sites", async () => {
+    const local = crossSiteFixture(99);
+    try {
+      const big = 9_007_199_254_740_993n;
+      let sequence = 0;
+      const seed = (site: number, visits: readonly string[][]) => {
+        const name = Number(
+          local.db
+            .prepare("INSERT INTO event_names(site_pk,name) VALUES (?,'score')")
+            .run(site).lastInsertRowid,
+        );
+        for (const [visitor, plan, ...scores] of visits) {
+          const visitId = `v-${site}-${visitor}`;
+          const session = `s-${visitor}`;
+          const at = from + ++sequence;
+          local.db
+            .prepare(
+              `INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,status,started_at,last_activity_at,pathname,hostname)
+               VALUES (?,?,?,?,?,'complete',?,?,'/scored','fixture.test')`,
+            )
+            .run(site, `site-${site}`, visitId, session, visitor!, at, at);
+          for (const score of scores) {
+            const payload = `{"score":${score},"plan":"${plan}"}`;
+            const eventId = `e-${site}-${++sequence}`;
+            local.db
+              .prepare(
+                `INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,visit_id,properties_json,node_count,payload_bytes)
+                 VALUES (?,?,?,?,?,'browser',?,?,3,?)`,
+              )
+              .run(
+                site,
+                eventId,
+                name,
+                at,
+                at,
+                visitId,
+                payload,
+                payload.length,
+              );
+          }
+        }
+      };
+      // The same visitor and session IDs exist on both sites.
+      seed(1, [
+        ["ann", "pro", "2", "4"],
+        ["bob", "free", "9"],
+      ]);
+      seed(99, [["ann", "pro", "30"]]);
+      const score = {
+        kind: "property",
+        path: "/score",
+        valueType: "number",
+      } as const;
+      const plan = {
+        kind: "property",
+        path: "/plan",
+        valueType: "string",
+      } as const;
+      const base = {
+        eventTargets: ["score"],
+        dimensions: [{ id: "plan", field: plan }],
+        sort: { id: "plan", direction: "asc" },
+      } satisfies Partial<EventExploreQuery>;
+      const read = async (
+        ids: readonly string[],
+        override: Partial<EventExploreQuery>,
+      ) =>
+        (
+          await queryAuthorizedEventExploreFromD1(
+            local.env,
+            teamEvent(ids, { ...base, ...override }),
+            {},
+          )
+        ).value.rows;
+      const pair = ["site-1", "site-99"];
+      const numeric = [
+        { id: "n", operation: "count", entity: "event" },
+        { id: "sum", operation: "sum", field: score },
+        { id: "min", operation: "min", field: score },
+        { id: "max", operation: "max", field: score },
+        { id: "mean", operation: "avg", field: score },
+      ] satisfies EventExploreQuery["measures"];
+      for (const ids of [pair, local.ids]) {
+        const rows = await read(ids, { measures: numeric });
+        expect(
+          rows.map(({ measures }) =>
+            Object.fromEntries(
+              Object.entries(measures).map(([id, value]) => [
+                id,
+                Number(value),
+              ]),
+            ),
+          ),
+        ).toEqual([
+          { n: 1, sum: 9, min: 9, max: 9, mean: 9 },
+          // 2, 4 and 30: neither site mean (3 and 30) nor their average.
+          { n: 3, sum: 36, min: 2, max: 30, mean: 12 },
+        ]);
+        expect(
+          await read(ids, {
+            dimensions: [],
+            sort: undefined,
+            measures: [
+              { id: "visitors", operation: "count", entity: "visitor" },
+              { id: "sessions", operation: "count", entity: "session" },
+              { id: "visits", operation: "count", entity: "visit" },
+            ],
+          }),
+        ).toMatchObject([
+          { measures: { visitors: 3, sessions: 3, visits: 3 } },
+        ]);
+        // One row per linked visit instead of one per event.
+        expect(
+          await read(ids, {
+            grain: "visit",
+            dimensions: [],
+            sort: undefined,
+            measures: [{ id: "visits", operation: "count", entity: "visit" }],
+          }),
+        ).toMatchObject([{ measures: { visits: 3 } }]);
+      }
+
+      expect(
+        await read(pair, {
+          dimensions: [],
+          sort: undefined,
+          measures: [{ id: "plans", operation: "count_distinct", field: plan }],
+          statistics: [{ id: "median", operation: "median", field: score }],
+          statisticRollup: { by: "visitor", operation: "sum" },
+        }),
+      ).toMatchObject([
+        {
+          measures: { plans: 2 },
+          // Per site-local visitor: 6, 9 and 30.
+          statistics: { median: { value: "9" } },
+        },
+      ]);
+
+      for (const [override, path, code] of [
+        [
+          {
+            measures: [
+              { id: "plans", operation: "count_distinct", field: plan },
+            ],
+          },
+          "measures.0",
+          "unsupported_sharded_event_measure",
+        ],
+        [
+          {
+            measures: [numeric[0]!],
+            statistics: [{ id: "median", operation: "median", field: score }],
+          },
+          "statistics",
+          "unsupported_sharded_event_statistic",
+        ],
+      ] satisfies Array<[Partial<EventExploreQuery>, string, string]>) {
+        local.trace.preparedSql.length = 0;
+        await expect(read(local.ids, override)).rejects.toMatchObject({
+          domainError: { kind: "invalid-input", issues: [{ path, code }] },
+        });
+        expect(local.trace.preparedSql).toHaveLength(0);
+      }
+
+      // Extrema beyond binary64 must not be chosen by rounded comparison.
+      seed(2, [["cat", "huge", String(big - 1n)]]);
+      seed(98, [["cat", "huge", String(big)]]);
+      const huge = (
+        await read(local.ids, { measures: numeric.slice(0, 4) })
+      ).find(
+        ({ dimensions }) =>
+          dimensions.plan?.kind === "value" && dimensions.plan.value === "huge",
+      );
+      expect(huge?.measures).toMatchObject({
+        min: String(big - 1n),
+        max: String(big),
+        sum: String(big * 2n - 1n),
+      });
+    } finally {
+      local.db.close();
+    }
+  });
+
   it("returns both typed empty sides without reading facts and rejects unsupported requests before SQL", async () => {
     f.trace.preparedSql.length = 0;
     const empty = await queryAuthorizedEventExploreFromD1(
@@ -4439,46 +4716,6 @@ describe("authorized cross-site Event Explore (migrated SQLite)", () => {
       pagination: { returned: 0, hasMore: false },
     });
     const only = ["site-1", "site-99"];
-    await expect(
-      queryAuthorizedEventExploreFromD1(
-        f.env,
-        teamEvent(only, {
-          measures: [{ id: "n", operation: "count", entity: "session" }],
-        }),
-        {},
-      ),
-    ).rejects.toMatchObject({
-      domainError: {
-        kind: "invalid-input",
-        issues: [
-          { path: "measures.0", code: "unsupported_cross_site_event_measure" },
-        ],
-      },
-    });
-    await expect(
-      queryAuthorizedEventExploreFromD1(
-        f.env,
-        teamEvent(only, {
-          dimensions: [
-            {
-              id: "field",
-              field: { kind: "property", path: "/note", valueType: "string" },
-            },
-          ],
-        }),
-        {},
-      ),
-    ).rejects.toMatchObject({
-      domainError: {
-        kind: "invalid-input",
-        issues: [
-          {
-            path: "dimensions.0.field",
-            code: "unsupported_cross_site_event_dimension",
-          },
-        ],
-      },
-    });
     await expect(
       queryAuthorizedEventExploreFromD1(
         f.env,

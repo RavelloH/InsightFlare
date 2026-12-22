@@ -7751,23 +7751,70 @@
                                                   "maxLength": 80
                                                 },
                                                 "source": {
-                                                  "type": "object",
-                                                  "properties": {
-                                                    "type": {
-                                                      "type": "string",
-                                                      "const": "site"
+                                                  "oneOf": [
+                                                    {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "type": {
+                                                          "type": "string",
+                                                          "const": "site"
+                                                        },
+                                                        "siteId": {
+                                                          "type": "string",
+                                                          "minLength": 1,
+                                                          "maxLength": 120
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "type",
+                                                        "siteId"
+                                                      ],
+                                                      "additionalProperties": false
                                                     },
-                                                    "siteId": {
-                                                      "type": "string",
-                                                      "minLength": 1,
-                                                      "maxLength": 120
+                                                    {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "type": {
+                                                          "type": "string",
+                                                          "const": "team"
+                                                        },
+                                                        "teamId": {
+                                                          "type": "string",
+                                                          "minLength": 1,
+                                                          "maxLength": 120
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "type",
+                                                        "teamId"
+                                                      ],
+                                                      "additionalProperties": false
+                                                    },
+                                                    {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "type": {
+                                                          "type": "string",
+                                                          "const": "sites"
+                                                        },
+                                                        "siteIds": {
+                                                          "minItems": 2,
+                                                          "maxItems": 50,
+                                                          "type": "array",
+                                                          "items": {
+                                                            "type": "string",
+                                                            "minLength": 1,
+                                                            "maxLength": 120
+                                                          }
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "type",
+                                                        "siteIds"
+                                                      ],
+                                                      "additionalProperties": false
                                                     }
-                                                  },
-                                                  "required": [
-                                                    "type",
-                                                    "siteId"
-                                                  ],
-                                                  "additionalProperties": false
+                                                  ]
                                                 },
                                                 "context": {
                                                   "type": "object",
@@ -12523,23 +12570,70 @@
                                             "maxLength": 80
                                           },
                                           "source": {
-                                            "type": "object",
-                                            "properties": {
-                                              "type": {
-                                                "type": "string",
-                                                "const": "site"
+                                            "oneOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "const": "site"
+                                                  },
+                                                  "siteId": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 120
+                                                  }
+                                                },
+                                                "required": [
+                                                  "type",
+                                                  "siteId"
+                                                ],
+                                                "additionalProperties": false
                                               },
-                                              "siteId": {
-                                                "type": "string",
-                                                "minLength": 1,
-                                                "maxLength": 120
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "const": "team"
+                                                  },
+                                                  "teamId": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 120
+                                                  }
+                                                },
+                                                "required": [
+                                                  "type",
+                                                  "teamId"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "const": "sites"
+                                                  },
+                                                  "siteIds": {
+                                                    "minItems": 2,
+                                                    "maxItems": 50,
+                                                    "type": "array",
+                                                    "items": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 120
+                                                    }
+                                                  }
+                                                },
+                                                "required": [
+                                                  "type",
+                                                  "siteIds"
+                                                ],
+                                                "additionalProperties": false
                                               }
-                                            },
-                                            "required": [
-                                              "type",
-                                              "siteId"
-                                            ],
-                                            "additionalProperties": false
+                                            ]
                                           },
                                           "context": {
                                             "type": "object",

@@ -26,6 +26,7 @@ import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import { canvasDefaultTitle, canvasSeriesLabels } from "./canvas-card-heading";
 import {
+  nameCanvasSites,
   observedCanvasNote,
   pageEventCanvasState,
   presentPrivateSiteRanking,
@@ -147,6 +148,7 @@ export function CanvasCard({
   focus,
   onSelect,
   sourceLabel,
+  siteNames,
   scopedSiteName,
 }: {
   readonly card: PrivateCanvasPreviewCard;
@@ -159,6 +161,8 @@ export function CanvasCard({
   readonly messages: AppMessages;
   readonly focus?: boolean;
   readonly sourceLabel?: (source: DataSource) => string;
+  /** Names for site IDs in an ordinary dashboard's data. */
+  readonly siteNames?: ReadonlyMap<string, string>;
   readonly scopedSiteName?: (id: string) => string | undefined;
   readonly onSelect?: (
     selection: CanvasSelection,
@@ -216,7 +220,9 @@ export function CanvasCard({
           scopedSiteName,
           messages.common.unknown,
         )
-      : labeled;
+      : siteNames
+        ? nameCanvasSites(labeled, siteNames)
+        : labeled;
   }, [
     card,
     data?.datasets,
@@ -225,11 +231,16 @@ export function CanvasCard({
     locale,
     messages.common.unknown,
     scopedSiteName,
+    siteNames,
   ]);
-  const reference = useMemo(
-    () => relabelCanvasDatasets(card, data?.referenceDatasets ?? [], locale),
-    [card, data?.referenceDatasets, locale],
-  );
+  const reference = useMemo(() => {
+    const labeled = relabelCanvasDatasets(
+      card,
+      data?.referenceDatasets ?? [],
+      locale,
+    );
+    return siteNames ? nameCanvasSites(labeled, siteNames) : labeled;
+  }, [card, data?.referenceDatasets, locale, siteNames]);
   const noQuery = card.queries.length === 0;
   const issue = data?.queries.find((query) => query.status === "error");
   const hourlyUnavailable =

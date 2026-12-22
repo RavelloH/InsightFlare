@@ -149,10 +149,6 @@ const exploreDefinitionSchema = exploreDefinition.superRefine(
 const exploreQuery = z.strictObject({
   ...commonQuery,
   kind: z.literal("explore"),
-  source: z.strictObject({
-    type: z.literal("site"),
-    siteId: z.string().min(1).max(120),
-  }),
   definition: exploreDefinitionSchema,
 });
 
@@ -405,10 +401,17 @@ export const dashboardCardV2Schema = z
       });
   });
 
-/** This shared capability is used only on the private Canvas boundary.
- * Public Explore continues to accept the existing site-only query schema. */
+/** Private storage names each cross-site capability explicitly. A wider
+ * cross-site Explore belongs to an ordinary dashboard. */
+const siteOnlyExploreQuerySchema = dashboardQueryV2Schema.refine(
+  (query) => query.kind !== "explore" || query.source.type === "site",
+  {
+    path: ["source"],
+    message: "Use an ordinary dashboard for a general cross-site Explore.",
+  },
+);
 export const privateCanvasQuerySchema = z.union([
-  dashboardQueryV2Schema,
+  siteOnlyExploreQuerySchema,
   privateScopedVisitExploreQuery,
   privateScopedEventExploreQuery,
   privateObservedQuery,
@@ -1860,10 +1863,12 @@ function formulaInputs(
   return { queries, transform };
 }
 
-/** Provider reads a fixed query costs for one window: one per site of a
- * site set, otherwise one. */
+/** Provider reads a query costs for one window. A fixed report over a site
+ * set reads each site; Explore reads the whole set at once. */
 function providerReads(query: DashboardQueryV2) {
-  return query.source.type === "sites" ? query.source.siteIds.length : 1;
+  return query.kind !== "explore" && query.source.type === "sites"
+    ? query.source.siteIds.length
+    : 1;
 }
 
 /** A query that reads the same figure per time bucket, when one exists. */

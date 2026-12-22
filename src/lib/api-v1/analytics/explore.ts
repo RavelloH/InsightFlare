@@ -70,7 +70,6 @@ import {
   type ExploreQuery,
   type ExploreResult,
   isTargetedEventCount,
-  isTargetedEventHourly,
   normalizeExploreEventTarget,
   SCOPED_EVENT_HOUR,
   type VisitExploreQuery,
@@ -197,9 +196,9 @@ export type PrivateEventRankingExecutor = ReturnType<
   typeof createPrivateEventSiteRankingExecutor
 >;
 
-/** Only the private owner Canvas may execute this exact targeted scalar on
- * an already verified subject. Site REST/MCP continue to use the site adapter. */
-export function executePrivateEventCountSubjectExplore(
+/** The private Canvas may dispatch an Event query over the exact verified
+ * membership. Site REST/MCP continue to use the site adapter. */
+export function executePrivateEventSubjectExplore(
   options: AuthorizedExploreRequest & {
     readonly snapshot: SemanticSubjectDomain;
     readonly rank?: PrivateEventRankingExecutor;
@@ -265,18 +264,15 @@ async function executeExplore(
       !validExploreFactBrush(factBrush))
   )
     return invalid("filter", "invalid_fact_brush");
-  if (privateSubject?.source === "event" && input.source === "event") {
+  // The closed site ranking has no filter, comparison or paging surface.
+  if (privateSubject?.rank && input.source === "event") {
     if (
-      (!isTargetedEventCount(input) && !isTargetedEventHourly(input)) ||
+      !isTargetedEventCount(input) ||
       input.comparison ||
-      input.page?.cursor
-    )
-      return invalid("source", "unsupported_private_event_count");
-    if (
-      privateSubject.rank &&
-      (!canRankScopedSites(privateSubject.snapshot.siteIds.length) ||
-        input.eventTargets?.length !== 1 ||
-        input.measures[0]?.id !== "events")
+      input.page?.cursor ||
+      !canRankScopedSites(privateSubject.snapshot.siteIds.length) ||
+      input.eventTargets?.length !== 1 ||
+      input.measures[0]?.id !== "events"
     )
       return invalid("source", "unsupported_private_event_site_ranking");
     const declaredScope = savedFilterScopePreferenceFromDocument(filters);

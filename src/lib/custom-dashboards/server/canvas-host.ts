@@ -1,6 +1,6 @@
 import {
   executeAuthorizedExplore,
-  executePrivateEventCountSubjectExplore,
+  executePrivateEventSubjectExplore,
   executePrivateVisitSubjectExplore,
   matchesPrivateVisitExploreSubject,
   type PrivateEventRankingExecutor,
@@ -167,7 +167,7 @@ export function canvasScopedExploreResolver(
       };
       return page.input.source === "visit"
         ? executePrivateVisitSubjectExplore(options)
-        : executePrivateEventCountSubjectExplore({ ...options, rank });
+        : executePrivateEventSubjectExplore({ ...options, rank });
     };
     const executePair = authority.executePair;
     return {

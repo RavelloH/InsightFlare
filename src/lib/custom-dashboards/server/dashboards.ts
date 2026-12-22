@@ -2432,13 +2432,10 @@ async function canvasCardData(
       selection = draftSelection;
     }
   }
-  const input = canvasSelectionReadInput(
-    session,
-    row.teamId,
-    config,
-    selection,
-  );
-  if (!input) return fail(request, 400, "invalid_dashboard");
+  const base = canvasSelectionReadInput(session, row.teamId, config, selection);
+  if (!base) return fail(request, 400, "invalid_dashboard");
+  // Every concrete source is authorized again by the host on this request.
+  const input = { ...base, allowScopedExplore: true };
   if (batchIds)
     return readPrivateCanvasBatch(
       request,
@@ -2454,7 +2451,6 @@ async function canvasCardData(
   return readSinglePrivateCanvasCard(request, env, {
     ...input,
     card,
-    allowScopedExplore: scopedDraftCard !== undefined,
     ownerDraftNativeReads,
   });
 }

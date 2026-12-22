@@ -71,11 +71,12 @@ function invalid(path: string, code: string) {
 /** Sampled Demo data. No weighted population estimates or unsupported
  * request behavior disguised as exact production results. */
 export function executeDemoExplore(
-  siteId: string,
+  sites: string | readonly string[],
   raw: unknown,
   now = Date.now(),
   factBrush?: ExploreFactBrush,
 ): { status: number; payload: AnalyticsResult<ExploreResult> } {
+  const siteIds = typeof sites === "string" ? [sites] : sites;
   const parsed = SiteExploreQueryDtoSchema.safeParse(raw);
   if (!parsed.success) return invalid("body", "invalid_explore_query");
   const { page, ...query } = parsed.data;
@@ -87,7 +88,7 @@ export function executeDemoExplore(
   const limit = page?.limit ?? 50;
   const binding = [
     "demo-explore-clock-v1",
-    siteId,
+    ...siteIds,
     query,
     limit,
     ...(factBrush ? [factBrush] : []),
@@ -112,7 +113,7 @@ export function executeDemoExplore(
     );
     const capturedAtMs = token?.capturedAtMs ?? now;
     const result = runDemoExplore(
-      siteId,
+      siteIds,
       { ...query, page: { limit, ...(token ? { cursor: token.cursor } : {}) } },
       capturedAtMs,
       factBrush,
@@ -144,13 +145,13 @@ export function executeDemoExplore(
 }
 
 function runDemoExplore(
-  siteId: string,
+  siteIds: readonly string[],
   input: SiteExploreQueryDto,
   now: number,
   factBrush?: ExploreFactBrush,
 ): { status: number; payload: AnalyticsResult<ExploreResult> } {
   if (input.source === "event")
-    return executeDemoEventExplore(siteId, input, now, factBrush);
+    return executeDemoEventExplore(siteIds, input, now, factBrush);
   const { timeRange, filter, comparison, page, scope, ...query } = input;
   if (filter?.type === "saved")
     return invalid("filter", "demo_saved_filter_unavailable");
@@ -196,21 +197,37 @@ function runDemoExplore(
   ): ExploreRow[] | null => {
     const { startMs, endExclusiveMs } = t.range;
     if (endExclusiveMs - startMs > 90 * 86400000) return null;
-    const dataset = buildDemoFactDataset(siteId, startMs, endExclusiveMs);
-    if (dataset.visits.length > 20000) return null;
-    const candidates = applyDemoFilters(dataset, {
-      siteId,
-      filterDocument: filters,
-      scope: scope === "auto" ? undefined : scope,
-      candidateRange: t.range,
-      capturedAtMs: t.capturedAtMs,
-      reportingTimeZone: t.reportingTimeZone,
-    }).visits.filter(
-      (v) =>
-        v.startedAt >= startMs &&
-        v.startedAt < endExclusiveMs &&
-        withinExploreFactBrush(v.startedAt, brush),
-    );
+    // Local IDs are identities only inside their own site.
+    const siteOf = new Map<DemoVisitFact, string>();
+    const bounced = new Set<string>();
+    let scanned = 0;
+    const candidates: DemoVisitFact[] = [];
+    for (const siteId of siteIds) {
+      const dataset = buildDemoFactDataset(siteId, startMs, endExclusiveMs);
+      scanned += dataset.visits.length;
+      if (scanned > 20000) return null;
+      for (const [id, session] of dataset.sessions)
+        if (session.bounce) bounced.add(JSON.stringify([siteId, id]));
+      for (const v of applyDemoFilters(dataset, {
+        siteId,
+        filterDocument: filters,
+        scope: scope === "auto" ? undefined : scope,
+        candidateRange: t.range,
+        capturedAtMs: t.capturedAtMs,
+        reportingTimeZone: t.reportingTimeZone,
+      }).visits) {
+        if (
+          v.startedAt < startMs ||
+          v.startedAt >= endExclusiveMs ||
+          !withinExploreFactBrush(v.startedAt, brush)
+        )
+          continue;
+        siteOf.set(v, siteId);
+        candidates.push(v);
+      }
+    }
+    const local = (v: DemoVisitFact, id: string) =>
+      JSON.stringify([siteOf.get(v), id]);
     const buckets =
       query.interval &&
       buildDemoTimeBuckets(
@@ -226,7 +243,7 @@ function runDemoExplore(
     ) => {
       switch (f) {
         case "site":
-          return siteId;
+          return siteOf.get(v);
         case "os":
           return v.osVersion;
         case "visitedAt": {
@@ -278,8 +295,8 @@ function runDemoExplore(
       readDuration,
     );
     const result = [...groups].map(([key, group]): ExploreRow => {
-      const sessions = new Set(group.visits.map((v) => v.sessionId));
-      const visitors = new Set(group.visits.map((v) => v.visitorId));
+      const sessions = new Set(group.visits.map((v) => local(v, v.sessionId)));
+      const visitors = new Set(group.visits.map((v) => local(v, v.visitorId)));
       const durations = group.visits
         .map((v) => v.durationMs)
         .filter((v) => Number.isFinite(v) && v >= 0);
@@ -287,8 +304,7 @@ function runDemoExplore(
         views: group.visits.length,
         sessions: sessions.size,
         visitors: visitors.size,
-        bounces: [...sessions].filter((id) => dataset.sessions.get(id)?.bounce)
-          .length,
+        bounces: [...sessions].filter((id) => bounced.has(id)).length,
         totalDurationMs: sumNumbers(durations, "zero") ?? 0,
         durationViews: durations.length,
         events: 0,
@@ -345,7 +361,7 @@ function runDemoExplore(
   const binding = [
     "demo-visit-explore",
     ...(factBrush ? [factBrush] : []),
-    siteId,
+    siteIds,
     time.range,
     time.reportingTimeZone,
     query,

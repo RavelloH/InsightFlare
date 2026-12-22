@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   exploreColumnLabels,
+  nameCanvasSites,
   presentPrivateSiteRanking,
   relabelCanvasDatasets,
 } from "@/components/dashboard/custom-dashboards/canvas-column-labels";
 import { canvasShownValue } from "@/components/dashboard/custom-dashboards/canvas-view-model";
+import { uniqueSiteNames } from "@/components/dashboard/custom-dashboards/source-catalog";
 import { type DatasetTable, datasetValue } from "@/lib/analytics/dataset";
 import {
   dashboardCardV2Schema,
@@ -276,5 +278,83 @@ describe("private site rankings", () => {
       datasetValue("Unavailable"),
     ]);
     expect(original.columns).toHaveLength(2);
+  });
+});
+
+describe("site names in ordinary cards", () => {
+  const sites = [
+    { id: "a", name: "Shop", domain: "a.test", teamId: "t" },
+    { id: "b", name: "Shop", domain: "b.test", teamId: "t" },
+    { id: "c", name: "Blog", domain: "c.test", teamId: "t" },
+    { id: "d", name: "Twin", domain: "twin.test", teamId: "t" },
+    { id: "e", name: "Twin", domain: "twin.test", teamId: "t" },
+  ];
+
+  it("keeps two sites of one name apart by domain, then by ID", () => {
+    expect([...uniqueSiteNames(sites)]).toEqual([
+      ["a", "Shop · a.test"],
+      ["b", "Shop · b.test"],
+      ["c", "Blog"],
+      ["d", "Twin · twin.test · d"],
+      ["e", "Twin · twin.test · e"],
+    ]);
+  });
+
+  it("names site values and pivoted site columns, not keys or other text", () => {
+    const names = uniqueSiteNames(sites);
+    const base = dataset("q", "s", "path", "n");
+    const table: DatasetTable = {
+      ...base,
+      columns: base.columns.map((item) =>
+        item.id === "s"
+          ? { ...item, dimensionIdentity: JSON.stringify(["visit", "site"]) }
+          : item,
+      ),
+      rows: ["a", "gone"].map((id) => ({
+        key: [datasetValue(id)],
+        values: {
+          s: datasetValue(id),
+          path: datasetValue("a"),
+          n: datasetValue(1),
+        },
+      })),
+    };
+    const pivoted: DatasetTable = {
+      ...dataset("p"),
+      columns: [column("p1", "b"), column("p2", "Views")],
+    };
+    const plain = dataset("other", "n");
+    const [named, wide, untouched] = nameCanvasSites(
+      [table, pivoted, plain],
+      names,
+    ) as DatasetTable[];
+    expect(named!.rows.map(({ key, values }) => [key, values])).toEqual([
+      [
+        [datasetValue("a")],
+        {
+          s: datasetValue("Shop · a.test"),
+          path: datasetValue("a"),
+          n: datasetValue(1),
+        },
+      ],
+      // A site no longer in the catalog keeps its ID rather than vanishing.
+      [
+        [datasetValue("gone")],
+        {
+          s: datasetValue("gone"),
+          path: datasetValue("a"),
+          n: datasetValue(1),
+        },
+      ],
+    ]);
+    expect(wide!.columns.map(({ id, label }) => [id, label])).toEqual([
+      ["p1", "Shop · b.test"],
+      ["p2", "Views"],
+    ]);
+    expect(untouched).toBe(plain);
+    const all = [table];
+    expect(nameCanvasSites(all, new Map())).toBe(all);
+    const same = [plain];
+    expect(nameCanvasSites(same, names)).toBe(same);
   });
 });

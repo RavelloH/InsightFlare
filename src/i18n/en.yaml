@@ -4381,6 +4381,7 @@ customDashboards:
       descending: "Largest first"
       ascending: "Smallest first"
       wholeTeam: "Whole team"
+      chosenSites: "Selected sites"
       kindVisit: "Visit analysis"
       kindEvent: "Event analysis"
       kindFixed: "Built-in metric"

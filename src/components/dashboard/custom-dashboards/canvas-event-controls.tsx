@@ -176,7 +176,7 @@ function toMeasure(
 /** "0, 100, 500" as numbers; null when it is not a list of numbers. */
 export function parseEdges(text: string): number[] | null {
   const parts = text
-    .split(/[s,]+/)
+    .split(/[\s,]+/)
     .map((part) => part.trim())
     .filter(Boolean);
   if (!parts.length) return null;

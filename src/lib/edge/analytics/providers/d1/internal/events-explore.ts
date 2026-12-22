@@ -136,6 +136,26 @@ function projectedPropertyCount(input: EventExploreQuery): number {
   ].filter((f) => f.kind === "property").length;
 }
 
+/** Parameters the projection binds beside its dataset: one set per dimension
+ * and one per distinct field read by any measure or statistic. */
+function projectedBindingCount(input: EventExploreQuery): number {
+  const scalars = new Map(
+    [
+      ...input.measures.flatMap((m) =>
+        m.operation === "count" ? [] : [m.field],
+      ),
+      ...exploreStatisticFields(input.statistics),
+    ].map((field) => [JSON.stringify(field), field]),
+  );
+  return [
+    ...(input.dimensions ?? []).map((d) => d.field),
+    ...scalars.values(),
+  ].reduce(
+    (count, field) => count + fieldSql(field, undefined).bindings.length,
+    0,
+  );
+}
+
 function checkRangeBudget(input: EventExploreQuery) {
   const range = input.time.readRange ?? input.time.range;
   if (input.time.fullHistory && !input.time.readRange) tooExpensive();
@@ -259,6 +279,45 @@ function dimensionValue(
   return invalid("dimensions", "array_or_object_field_not_aggregatable");
 }
 
+type MeanState = { readonly sum: string | null; readonly count: number };
+
+/** Exact for integers of any size; otherwise ordinary binary64 addition. */
+function addDecimals(a: string | null, b: string | null): string | null {
+  if (a === null || b === null) return a ?? b;
+  if (/^-?\d+$/.test(a) && /^-?\d+$/.test(b))
+    return String(BigInt(a) + BigInt(b));
+  const sum = Number(a) + Number(b);
+  if (!Number.isFinite(sum)) invalid("measures", "non_finite_numeric_result");
+  return String(sum);
+}
+
+/** Integers beyond binary64 keep their order; other decimals are binary64. */
+function lessThan(a: number | string, b: number | string): boolean {
+  const integer = /^-?\d+$/;
+  return integer.test(String(a)) && integer.test(String(b))
+    ? BigInt(a) < BigInt(b)
+    : Number(a) < Number(b);
+}
+
+/** Merge one group read from two disjoint site shards. */
+function mergeEventMeasures(
+  measures: EventExploreQuery["measures"],
+  previous: EventExploreRow["measures"],
+  next: EventExploreRow["measures"],
+): EventExploreRow["measures"] {
+  return Object.fromEntries(
+    measures.map((m) => {
+      const a = previous[m.id] ?? null;
+      const b = next[m.id] ?? null;
+      if (m.operation === "count") return [m.id, Number(a) + Number(b)];
+      if (a === null || b === null) return [m.id, a ?? b];
+      if (m.operation === "min" || m.operation === "max")
+        return [m.id, lessThan(a, b) === (m.operation === "min") ? a : b];
+      return [m.id, addDecimals(String(a), String(b))];
+    }),
+  );
+}
+
 /** Group in SQLite, not in the Worker. Limit before projection; never return truncated statistics. */
 async function readRows(
   env: Env,
@@ -284,7 +343,18 @@ async function readEventRowsFromSource(
   enforceSqlBudget = false,
   projection?: InternalEventProjection,
   hourBuckets?: ReturnType<typeof completeScopedHourlyGrid>,
-): Promise<{ rows: EventExploreRow[]; candidateCount: number }> {
+  siteNamespaced = false,
+): Promise<{
+  rows: EventExploreRow[];
+  candidateCount: number;
+  /** Per row key, each average's exact sum and sample count, for merging. */
+  means: ReadonlyMap<string, Readonly<Record<string, MeanState>>>;
+}> {
+  // A local ID is only an identity inside its own site.
+  const identity = (column: string) =>
+    siteNamespaced
+      ? `CASE WHEN NULLIF(${column},'') IS NOT NULL THEN json_array(site_pk,${column}) END`
+      : `NULLIF(${column},'')`;
   const window = queryWindow(input.time);
   const dimensions =
     projection === "site-ranking"
@@ -320,23 +390,22 @@ async function readEventRowsFromSource(
     );
     return "f" + (fields.length - 1);
   });
-  const measureNames = input.measures.map((m) => {
-    if (m.operation === "count") return null;
-    // Distinct timestamps count exact occurrence times, not time-bucket indices.
-    fields.push(fieldSql(m.field, undefined));
-    return "f" + (fields.length - 1);
-  });
-  const statistics = input.statistics ?? [];
-  const statisticFieldNames = new Map<string, string>();
+  // Measures and statistics over one field share a single projected column.
+  const scalarFieldNames = new Map<string, string>();
   const scalarField = (field: Parameters<typeof fieldSql>[0]) => {
     const key = JSON.stringify(field);
-    const prior = statisticFieldNames.get(key);
+    const prior = scalarFieldNames.get(key);
     if (prior) return prior;
     const alias = "f" + fields.length;
+    // Distinct timestamps count exact occurrence times, not time-bucket indices.
     fields.push(fieldSql(field, undefined));
-    statisticFieldNames.set(key, alias);
+    scalarFieldNames.set(key, alias);
     return alias;
   };
+  const measureNames = input.measures.map((m) =>
+    m.operation === "count" ? null : scalarField(m.field),
+  );
+  const statistics = input.statistics ?? [];
   // Per-visitor rollup: reduce each visitor's numeric values in SQL, then
   // project one observation per visitor instead of one per fact.
   const rollup = statistics.length ? input.statisticRollup : undefined;
@@ -380,7 +449,7 @@ async function readEventRowsFromSource(
         visitor: "visitor_id",
       }[m.entity];
       return id
-        ? `count(DISTINCT NULLIF(${id},'')) AS ${alias}`
+        ? `count(DISTINCT ${identity(id)}) AS ${alias}`
         : `count(*) AS ${alias}`;
     }
     const v = `CASE WHEN json_extract(${name},'$.t') NOT IN (0,4,5) THEN json_extract(${name},'$.v') END`;
@@ -388,14 +457,22 @@ async function readEventRowsFromSource(
       return `count(DISTINCT ${v}) AS ${alias}`;
     return `CAST(${m.operation}(${v}) AS TEXT) AS ${alias}`;
   });
+  const meanStates = siteNamespaced
+    ? input.measures.flatMap((m, i) => {
+        if (m.operation !== "avg") return [];
+        const name = measureNames[i];
+        const v = `CASE WHEN json_extract(${name},'$.t') NOT IN (0,4,5) THEN json_extract(${name},'$.v') END`;
+        return [{ id: m.id, sum: `s${i}`, count: `n${i}`, value: v }];
+      })
+    : [];
   const groupBy = dimensionNames.flatMap((name) => [
     `json_extract(${name},'$.t')`,
     `json_extract(${name},'$.v')`,
   ]);
   const unitCte = rollup
     ? `, stat_units AS MATERIALIZED (
-  SELECT ${[...dimensionNames, "MIN(occurred_at) AS first_at", "NULLIF(visitor_id,'') AS unit_id", ...unitColumns].join(",")}
-  FROM projected GROUP BY ${[...groupBy, "NULLIF(visitor_id,'')"].join(",")}
+  SELECT ${[...dimensionNames, "MIN(occurred_at) AS first_at", identity("visitor_id") + " AS unit_id", ...unitColumns].join(",")}
+  FROM projected GROUP BY ${[...groupBy, identity("visitor_id")].join(",")}
 )`
     : "";
   const ctes = `${source.cte},
@@ -404,12 +481,16 @@ bounded AS MATERIALIZED (
     CASE WHEN EXISTS(SELECT 1 FROM visits v WHERE v.site_pk=e.site_pk AND v.visit_id=e.visit_id) THEN e.visit_id END AS linked_visit
   FROM filtered_events e ${selector} LIMIT ${MAX_FACTS + 1}
 ), projected AS MATERIALIZED (
-  SELECT fe.linked_visit,fe.session_id,fe.visitor_id${statistics.length ? ",fe.occurred_at,fe.event_id" : ""}${projectedFields.length ? "," + projectedFields.join(",") : ""}
+  SELECT fe.linked_visit,fe.session_id,fe.visitor_id${siteNamespaced ? ",fe.site_pk" : ""}${statistics.length ? ",fe.occurred_at,fe.event_id" : ""}${projectedFields.length ? "," + projectedFields.join(",") : ""}
   FROM bounded fe ${input.grain === "visit" ? "WHERE fe.linked_visit IS NOT NULL" : ""}
 )${unitCte}`;
   const aggregateFields = [
     ...dimensionNames,
     ...measures,
+    ...meanStates.flatMap(({ sum, count, value }) => [
+      `CAST(sum(${value}) AS TEXT) AS ${sum}`,
+      `count(${value}) AS ${count}`,
+    ]),
     "(SELECT count(*) FROM bounded) AS candidate_count",
     ...malformed.map((f, i) => f + " AS bad" + i),
     ...longValues.map((f, i) => f + " AS len" + i),
@@ -453,7 +534,11 @@ bounded AS MATERIALIZED (
           groupBy,
           dimensions: dimensionNames,
           from: rollup ? "stat_units" : "projected",
-          chronological: rollup ? "first_at,unit_id" : "occurred_at,event_id",
+          chronological: rollup
+            ? "first_at,unit_id"
+            : siteNamespaced
+              ? "occurred_at,site_pk,event_id"
+              : "occurred_at,event_id",
           values: statisticValues,
           onGroup: (values) => JSON.stringify(rawDims(values)),
         },
@@ -487,8 +572,22 @@ bounded AS MATERIALIZED (
     )
   )
     tooExpensive();
+  const means = new Map<string, Record<string, MeanState>>();
   const rows = raw.map((r) => {
     const values = rawDims(dimensionNames.map((id) => r[id]));
+    if (meanStates.length)
+      means.set(
+        JSON.stringify(values),
+        Object.fromEntries(
+          meanStates.map(({ id, sum, count }) => [
+            id,
+            {
+              sum: r[sum] == null ? null : String(r[sum]),
+              count: Number(r[count]),
+            },
+          ]),
+        ),
+      );
     if (
       projection === "site-ranking" &&
       (values[0]?.kind !== "value" ||
@@ -521,7 +620,7 @@ bounded AS MATERIALIZED (
       resultByKey,
     );
   });
-  return { rows, candidateCount: Number(raw[0]?.candidate_count ?? 0) };
+  return { rows, candidateCount: Number(raw[0]?.candidate_count ?? 0), means };
 }
 
 function canUseHybrid(input: EventExploreQuery): boolean {
@@ -641,6 +740,14 @@ export async function queryAuthorizedEventExploreFromD1(
     : undefined;
   if (
     scopedRequest &&
+    (checked.filters?.root ||
+      (checked.scopePreference !== undefined &&
+        checked.scopePreference !== "auto" &&
+        checked.scopePreference !== "event"))
+  )
+    invalid("filter", "private_event_count_unfiltered_only");
+  if (
+    scopedRequest &&
     ((privateProjection === "site-ranking" &&
       (!canRankScopedSites(siteIds.length) ||
         checked.eventTargets?.length !== 1 ||
@@ -664,28 +771,23 @@ export async function queryAuthorizedEventExploreFromD1(
         checked.scopePreference !== "event"))
   )
     invalid("query", "unsupported_private_event_count");
-  if (checked.grain !== "event")
-    invalid("grain", "unsupported_cross_site_event_grain");
-  const measure = checked.measures.findIndex(
-    (m) => m.operation !== "count" || m.entity !== "event",
-  );
-  if (measure >= 0)
-    invalid(`measures.${measure}`, "unsupported_cross_site_event_measure");
-  if (checked.statistics?.length)
-    invalid("statistics", "unsupported_cross_site_event_statistic");
-  const dimension =
-    checked.dimensions?.findIndex((d) => d.field.kind === "property") ?? -1;
-  if (dimension >= 0)
-    invalid(
-      `dimensions.${dimension}.field`,
-      "unsupported_cross_site_event_dimension",
-    );
+  if (
+    scopedRequest &&
+    (checked.grain !== "event" ||
+      checked.statistics?.length ||
+      checked.measures.some(
+        (m) => m.operation !== "count" || m.entity !== "event",
+      ))
+  )
+    invalid("query", "unsupported_private_event_count");
 
   if (privateProjection === "site-ranking") {
     const [count] = checked.measures;
     if (
       checked.measures.length !== 1 ||
-      count?.id === EVENT_SITE_RANKING_COLUMN.id
+      count?.id === EVENT_SITE_RANKING_COLUMN.id ||
+      count?.operation !== "count" ||
+      count.entity !== "event"
     )
       invalid("measures", "unsupported_private_event_site_ranking");
     if (
@@ -991,7 +1093,9 @@ function planAuthorizedEventCounts(
       siteIds,
       queryWindow(input.time),
       filters,
-      Number(Boolean(input.eventTargets)) + (input.factBrush ? 2 : 0),
+      Number(Boolean(input.eventTargets)) +
+        (input.factBrush ? 2 : 0) +
+        projectedBindingCount(input),
       { maxShards: budget.maxShards },
     );
   } catch (error) {
@@ -1003,7 +1107,19 @@ function planAuthorizedEventCounts(
     throw error;
   }
   const needsPayload =
-    Boolean(filters.root) || metadata.plan.requiredSources.has("payload");
+    projectedPropertyCount(input) > 0 ||
+    Boolean(filters.root) ||
+    metadata.plan.requiredSources.has("payload");
+  if (shards.length > 1) {
+    // Distinct values and order statistics have no additive per-shard state.
+    const distinct = input.measures.findIndex(
+      (m) => m.operation === "count_distinct",
+    );
+    if (distinct >= 0)
+      invalid(`measures.${distinct}`, "unsupported_sharded_event_measure");
+    if (input.statistics?.length)
+      invalid("statistics", "unsupported_sharded_event_statistic");
+  }
   budget.reserve(shards.length * 2);
   return { range, needsPayload, shards };
 }
@@ -1024,6 +1140,7 @@ async function readAuthorizedEventCounts(
     bytes = 0,
     candidates = 0;
   const groups = new Map<string, EventExploreRow>();
+  const means = new Map<string, Record<string, MeanState>>();
   for (const { siteIds: chunk, dataset } of shards) {
     guard();
     const [budget] = await queryD1All<{
@@ -1078,22 +1195,50 @@ filtered_events AS (SELECT * FROM ${dataset.eventRelation})`,
       true,
       projection,
       hourBuckets,
+      true,
     );
     guard();
     candidates += part.candidateCount;
     if (candidates > MAX_FACTS) tooExpensive();
     for (const row of part.rows) {
       const previous = groups.get(row.key);
+      const state = part.means.get(row.key) ?? {};
       if (!previous) {
         groups.set(row.key, row);
+        means.set(row.key, state);
       } else {
-        const measures = Object.fromEntries(
-          input.measures.map(({ id }) => [
-            id,
-            Number(previous.measures[id]) + Number(row.measures[id]),
-          ]),
+        // A mean of shard means would weight a two-event site like a busy one.
+        const merged = Object.fromEntries(
+          Object.entries(state).map(([id, next]) => {
+            const prior = means.get(row.key)?.[id];
+            return [
+              id,
+              {
+                sum: addDecimals(prior?.sum ?? null, next.sum),
+                count: (prior?.count ?? 0) + next.count,
+              },
+            ];
+          }),
         );
-        groups.set(row.key, { ...previous, measures });
+        means.set(row.key, merged);
+        groups.set(row.key, {
+          ...previous,
+          measures: {
+            ...mergeEventMeasures(
+              input.measures,
+              previous.measures,
+              row.measures,
+            ),
+            ...Object.fromEntries(
+              Object.entries(merged).map(([id, { sum, count }]) => [
+                id,
+                sum === null || count === 0
+                  ? null
+                  : String(Number(sum) / count),
+              ]),
+            ),
+          },
+        });
       }
       if (groups.size > MAX_GROUPS) tooExpensive();
     }
