@@ -7,6 +7,8 @@ import {
 } from "recharts";
 
 import { cn } from "../../lib/utils";
+import { LayerManagerContext } from "./layer/layer-context";
+import { LayerPortal } from "./layer/layer-portal";
 
 // Format: { THEME_NAME: CSS_SELECTOR }
 const THEMES = { light: "", dark: ".dark" } as const;
@@ -45,6 +47,162 @@ function useChartConfig(): ChartConfig {
   return useChart().config;
 }
 
+/**
+ * A viewport position a floating tooltip opens beside; `frame` says where the
+ * chart was then.
+ */
+type ChartTooltipPoint = () => { x: number; y: number; frame: string } | null;
+
+function placePanel(panel: HTMLDivElement, point: ChartTooltipPoint) {
+  const at = point();
+  if (!at) return;
+  const { offsetWidth: width, offsetHeight: height } = panel;
+  // Beside the point, on its other side where the window would cut it off.
+  const x =
+    at.x + 10 + width > window.innerWidth - 8 ? at.x - 10 - width : at.x + 10;
+  const y =
+    at.y + 10 + height > window.innerHeight - 8
+      ? at.y - 10 - height
+      : at.y + 10;
+  // It glides between points as Recharts does, but opens where it belongs: the
+  // first time, and after the chart has scrolled away from where it was.
+  panel.style.transition =
+    panel.dataset.frame === at.frame ? "transform 400ms ease" : "";
+  panel.style.transform = `translate(${Math.max(8, x)}px, ${Math.max(8, y)}px)`;
+  panel.dataset.frame = at.frame;
+}
+
+// A closed panel stays a moment, in step with the highlight of its chart.
+function concealPanel(panel: HTMLDivElement | null) {
+  if (panel)
+    panel.style.transition = "transform 400ms ease, visibility 0s 120ms";
+}
+
+// Keeps what it last showed while the panel is closing.
+const HeldContent = React.memo(
+  function HeldContent({
+    children,
+  }: {
+    open: boolean;
+    children: React.ReactNode;
+  }) {
+    return children;
+  },
+  (_, next) => !next.open,
+);
+
+/**
+ * A chart tooltip drawn on the page, where the card around the chart cannot
+ * clip it. Without a layer manager, `fallback` renders in place instead.
+ */
+function ChartFloatingTooltip({
+  children,
+  point,
+  open = true,
+  fallback = children,
+  chartId,
+}: {
+  children: React.ReactNode;
+  point: ChartTooltipPoint;
+  open?: boolean;
+  fallback?: React.ReactNode;
+  /** Carries the chart's scoped series colours to the panel. */
+  chartId?: string;
+}) {
+  const layered = React.useContext(LayerManagerContext) !== null;
+  const [opened, setOpened] = React.useState(false);
+  if (open && !opened) setOpened(true);
+  const place = React.useCallback(
+    (panel: HTMLDivElement | null) => {
+      if (panel) placePanel(panel, point);
+    },
+    [point],
+  );
+  if (!layered) return open ? fallback : null;
+  // Once shown it is only hidden, so crossing a gap between two marks keeps the
+  // place it glides from.
+  if (!opened) return null;
+  return (
+    <LayerPortal>
+      <div
+        ref={open ? place : concealPanel}
+        data-chart={chartId}
+        className="pointer-events-none fixed top-0 left-0 z-50 w-max text-xs"
+        style={{ visibility: open ? "visible" : "hidden" }}
+      >
+        <HeldContent open={open}>{children}</HeldContent>
+      </div>
+    </LayerPortal>
+  );
+}
+
+// Recharts passes the tooltip's own `content` prop to the element it renders,
+// so the wrapped content needs another name.
+function FloatedContent({
+  original,
+  chartId,
+  chartRef,
+  ...tip
+}: {
+  original: React.ComponentProps<typeof Tooltip>["content"];
+  chartId: string;
+  chartRef: React.RefObject<HTMLDivElement | null>;
+  active?: boolean;
+  coordinate?: { x?: number; y?: number };
+}) {
+  const node = !tip.active
+    ? null
+    : React.isValidElement(original)
+      ? React.cloneElement(original, tip)
+      : typeof original === "function"
+        ? React.createElement(original, tip as never)
+        : null;
+  // Recharts gives the data point the tooltip belongs to, within the chart.
+  const point = () => {
+    const box = chartRef.current
+      ?.querySelector(".recharts-wrapper")
+      ?.getBoundingClientRect();
+    const { x = 0, y = 0 } = tip.coordinate ?? {};
+    return box
+      ? { x: box.left + x, y: box.top + y, frame: `${box.left},${box.top}` }
+      : null;
+  };
+  return (
+    <ChartFloatingTooltip chartId={chartId} point={point} open={tip.active}>
+      {node}
+    </ChartFloatingTooltip>
+  );
+}
+
+/** Hands the content of each Recharts tooltip in the chart to the page layer. */
+function floatTooltips(
+  chart: React.ReactElement,
+  chartId: string,
+  chartRef: React.RefObject<HTMLDivElement | null>,
+) {
+  const { children } = chart.props as { children?: React.ReactNode };
+  return React.cloneElement(
+    chart as React.ReactElement<object>,
+    {
+      children: React.Children.map(children, (child) =>
+        React.isValidElement<React.ComponentProps<typeof Tooltip>>(child) &&
+        child.type === Tooltip &&
+        child.props.content
+          ? React.cloneElement(child, {
+              content: (
+                <FloatedContent
+                  original={child.props.content}
+                  chartId={chartId}
+                  chartRef={chartRef}
+                />
+              ),
+            })
+          : child,
+      ),
+    } as object,
+  );
+}
+
 export type ChartContainerProps = Omit<
   React.ComponentProps<"div">,
   "onResize"
@@ -71,6 +229,7 @@ function ChartContainer({
   const chartId = `chart-${id || uniqueId.replace(/:/g, "")}`;
   const chartRef = React.useRef<HTMLDivElement>(null);
   const contextValue = React.useMemo(() => ({ config }), [config]);
+  const layered = React.useContext(LayerManagerContext) !== null;
 
   React.useEffect(() => {
     if (!onChartResize) return;
@@ -97,7 +256,9 @@ function ChartContainer({
           debounce={CHART_RESIZE_DEBOUNCE_MS}
           onResize={onChartResize}
         >
-          {children}
+          {layered && React.isValidElement(children)
+            ? floatTooltips(children, chartId, chartRef)
+            : children}
         </ResponsiveContainer>
       </div>
     </ChartContext.Provider>
@@ -446,6 +607,7 @@ function getPayloadConfigFromPayload(
 
 export {
   ChartContainer,
+  ChartFloatingTooltip,
   ChartLegend,
   ChartLegendContent,
   ChartStyle,

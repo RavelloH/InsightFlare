@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ChartFloatingTooltip } from "@insightflare/ui/chart";
 
 import {
   CHART_GRID,
@@ -228,6 +229,7 @@ export function SvgTooltipLayer({
     x: number;
     y: number;
     width: number;
+    client: { x: number; y: number; frame: string };
   } | null>(null);
   const move = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const target =
@@ -245,6 +247,11 @@ export function SvgTooltipLayer({
       x: event.clientX - bounds.left,
       y: event.clientY - bounds.top,
       width: bounds.width,
+      client: {
+        x: event.clientX,
+        y: event.clientY,
+        frame: `${bounds.left},${bounds.top}`,
+      },
     });
   }, []);
   const tip = hover ? tips[hover.index] : undefined;
@@ -255,20 +262,32 @@ export function SvgTooltipLayer({
       onPointerLeave={() => setHover(null)}
     >
       {children}
-      {hover && tip ? (
-        <div
-          role="presentation"
-          className={SVG_TOOLTIP_CLASS}
-          style={{
-            top: Math.max(0, hover.y + 12),
-            ...(hover.x > hover.width / 2
-              ? { right: Math.max(0, hover.width - hover.x + 12) }
-              : { left: hover.x + 12 }),
-          }}
-        >
-          <SvgTooltipBox tip={tip} />
-        </div>
-      ) : null}
+      <ChartFloatingTooltip
+        open={Boolean(hover && tip)}
+        point={() => hover?.client ?? null}
+        fallback={
+          hover && tip ? (
+            <div
+              role="presentation"
+              className={SVG_TOOLTIP_CLASS}
+              style={{
+                top: Math.max(0, hover.y + 12),
+                ...(hover.x > hover.width / 2
+                  ? { right: Math.max(0, hover.width - hover.x + 12) }
+                  : { left: hover.x + 12 }),
+              }}
+            >
+              <SvgTooltipBox tip={tip} />
+            </div>
+          ) : null
+        }
+      >
+        {tip ? (
+          <div role="presentation" className={CHART_TOOLTIP_BOX_CLASS}>
+            <SvgTooltipBox tip={tip} />
+          </div>
+        ) : null}
+      </ChartFloatingTooltip>
     </div>
   );
 }
