@@ -1060,11 +1060,22 @@ async function readPrivateCanvasBatch<T extends PrivateCanvasPreviewCard>(
   input: Omit<SingleCanvasCardInput, "card" | "scheduler">,
   mode: "portable" | "private-scoped",
 ): Promise<Response> {
-  const [{ readPrivateCanvasCardData }, { readCanvasCardBatch }] =
-    await Promise.all([
-      import("@/lib/custom-dashboards/server/canvas-private"),
-      import("@/lib/custom-dashboards/server/canvas-card-batch"),
-    ]);
+  const [
+    { readPrivateCanvasCardData, preparePrivateCanvasBatchRead },
+    { readCanvasCardBatch },
+  ] = await Promise.all([
+    import("@/lib/custom-dashboards/server/canvas-private"),
+    import("@/lib/custom-dashboards/server/canvas-card-batch"),
+  ]);
+  const group =
+    mode === "private-scoped"
+      ? preparePrivateCanvasBatchRead(
+          request,
+          env,
+          input,
+          config.cards.filter((card) => cardIds.includes(card.id)),
+        )
+      : undefined;
   const readBatch = (
     onItem?: (item: CanvasCardBatchItem<CanvasCardRead>) => void,
   ) =>
@@ -1072,11 +1083,16 @@ async function readPrivateCanvasBatch<T extends PrivateCanvasPreviewCard>(
       config,
       cardIds,
       (card, scheduler) =>
-        readPrivateCanvasCardData(request, env, {
-          ...input,
-          card,
-          scheduler,
-        }),
+        readPrivateCanvasCardData(
+          request,
+          env,
+          {
+            ...input,
+            card,
+            scheduler,
+          },
+          group,
+        ),
       { onItem },
     );
   // Keep V2 progressive streaming as-is. The scoped read-only transport

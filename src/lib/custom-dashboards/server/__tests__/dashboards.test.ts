@@ -51,7 +51,11 @@ import {
   readPrivateCanvasPairedDemandProof,
   readPrivateCanvasVisitAlignmentProof,
 } from "@/lib/custom-dashboards/server/canvas-private";
-import { readInternalFusedVisitMetricDemand } from "@/lib/custom-dashboards/server/card-data";
+import {
+  planPrivateVisitScalarBatch,
+  readCanvasCardData,
+  readInternalFusedVisitMetricDemand,
+} from "@/lib/custom-dashboards/server/card-data";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
 import {
   dashboardReferences,
@@ -2666,6 +2670,7 @@ describe("dashboard resource API", () => {
     const { database, env } = fixture();
     const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
     const factBindCounts: number[] = [];
+    const factBindWindows: number[] = [];
     const candidates: number[] = [];
     const DB = createSqliteD1Database(database, trace);
     const prepare = DB.prepare.bind(DB);
@@ -2675,6 +2680,7 @@ describe("dashboard resource API", () => {
       const bind = statement.bind.bind(statement);
       statement.bind = (...values: Parameters<typeof bind>) => {
         factBindCounts.push(values.length);
+        factBindWindows.push(Number(values.at(-2)));
         return bind(...values);
       };
       if (/SELECT count\(\*\) AS n FROM \(SELECT 1 FROM visits/.test(sql)) {
@@ -2822,6 +2828,21 @@ describe("dashboard resource API", () => {
         clock.mockRestore();
       }
     };
+    // Same current authenticated private dashboard route that the real batch client uses.
+    const actualBatch = async (ids: string[], actor = "member") => {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(opts.nowMs);
+      try {
+        const params = new URLSearchParams({
+          view: "data-batch",
+          configVersion: "3",
+          timeRange: JSON.stringify(timeRange),
+        });
+        for (const cardId of ids) params.append("cardId", cardId);
+        return await call(traced, actor, "GET", { id, query: "?" + params });
+      } finally {
+        clock.mockRestore();
+      }
+    };
     const request = () =>
       new Request("https://app.test/api/private/dashboards/" + id);
     const optimized = (r = request(), patch: Partial<typeof opts> = {}) =>
@@ -2833,6 +2854,7 @@ describe("dashboard resource API", () => {
       trace.preparedSql.length = 0;
       trace.bindings.length = 0;
       factBindCounts.length = 0;
+      factBindWindows.length = 0;
       candidates.length = 0;
     };
     const factSql = () =>
@@ -2875,6 +2897,7 @@ describe("dashboard resource API", () => {
       ]).toEqual([selected, distinct, distinct]);
 
       clear();
+      const expectedCards = [];
       const baseline = [];
       for (const [cardId, metric, fieldId] of specs) {
         const separate = await actualRead(cardId);
@@ -2894,6 +2917,7 @@ describe("dashboard resource API", () => {
             },
           ],
         });
+        expectedCards.push({ cardId, data: separate.json.data });
         const old = separate.json.data.datasets[0]!;
         baseline.push({ ...old, id: cardId });
       }
@@ -2906,6 +2930,24 @@ describe("dashboard resource API", () => {
           (sql) => /AS sessions/.test(sql) && /AS visitors/.test(sql),
         ),
       ).toHaveLength(0);
+      // Compare each ENTIRE ordinary envelope in actual client-request order, not a
+      // renamed proof dataset. Even though all three cards reuse the query id
+      // "visit-count", their card IDs and metric semantics differ.
+      clear();
+      const reversed = [...cardIds].reverse();
+      const normalBatch = await actualBatch(reversed);
+      expect(normalBatch.status).toBe(200);
+      expect(normalBatch.json.cards).toEqual([...expectedCards].reverse());
+      expect(factSql()).toHaveLength(shards * 2);
+      expect(candidates.reduce((sum, n) => sum + n, 0)).toBe(selected);
+      expect(
+        factSql().filter(
+          (sql) => /AS sessions/.test(sql) && /AS visitors/.test(sql),
+        ),
+      ).toHaveLength(shards);
+      clear();
+      expect((await actualBatch(reversed, "outsider")).status).toBe(404);
+      expect(factSql()).toEqual([]);
       const comparison = executeCanvasTransforms(
         baseline,
         specs.map(([id, metric, fieldId]) =>
@@ -2966,6 +3008,113 @@ describe("dashboard resource API", () => {
       expect(candidates).toHaveLength(0);
     }
     clear();
+    // An unavailable explicit site is a denied dashboard, never an allowed
+    // empty source. The private definition is authorized before ANY dataset.
+    const withExplicit = privateScopedDashboardConfigSchema.parse({
+      ...config,
+      cards: config.cards.map((card) => ({
+        ...card,
+        queries: card.queries.map((q) => ({
+          ...q,
+          source: { type: "sites", siteIds: ["site-a1", "site-a2"] },
+        })),
+      })),
+    });
+    const replace = database.prepare(
+      "UPDATE dashboards SET config_json=? WHERE id=?",
+    );
+    replace.run(JSON.stringify(withExplicit), id);
+    grant.run(JSON.stringify(["site-a1"]));
+    clear();
+    try {
+      expect((await actualBatch(cardIds)).status).toBe(404);
+      expect(factSql()).toEqual([]);
+    } finally {
+      replace.run(JSON.stringify(config), id);
+      grant.run(JSON.stringify(siteIds));
+    }
+
+    // At 99 sites a logical raw plan requires four real statements, across
+    // two shards. Sibling windows must compete for ONE 24-statement budget.
+    // Each denied window must have zero fact reads, even if two partitions
+    // might individually fit under a standalone fresh planner.
+    const others = Array.from({ length: 9 }, (_, i) => {
+      const base = config.cards[0]!;
+      return {
+        ...base,
+        id: "window-" + i,
+        queries: base.queries.map((query) => ({
+          ...query,
+          context: {
+            ...query.context,
+            range: {
+              preset: "custom",
+              from: start + 10_000 * (i + 1),
+              to: end,
+            },
+          },
+        })),
+      };
+    });
+    const large = privateScopedDashboardConfigSchema.parse({
+      ...config,
+      cards: [...config.cards, ...others],
+      layout: {
+        ...config.layout,
+        items: [
+          ...config.layout.items,
+          ...others.map(({ id: cardId }) => ({ cardId, size: "cube" })),
+        ],
+      },
+    });
+    replace.run(JSON.stringify(large), id);
+    clear();
+    try {
+      const budgeted = await actualBatch([
+        ...cardIds,
+        ...others.map((card) => card.id),
+      ]);
+      expect(budgeted.status).toBe(200);
+      expect(budgeted.json.cards).toHaveLength(12);
+      expect(factSql()).toHaveLength(24);
+      const plans = factBindWindows.reduce(
+        (counts, fromMs) => counts.set(fromMs, (counts.get(fromMs) ?? 0) + 1),
+        new Map<number, number>(),
+      );
+      // Do not prescribe admission order. Every admitted physical window was
+      // completely scanned, and every denied window issued no fact queries.
+      expect(plans.size).toBe(6);
+      expect([...plans.values()]).toEqual(Array(6).fill(4));
+      for (const item of budgeted.json.cards.slice(0, 3)) {
+        if (plans.has(start))
+          expect(item.data).toMatchObject({ status: "ok", queriesExecuted: 1 });
+        else
+          expect(item.data).toMatchObject({
+            status: "unavailable",
+            datasets: [],
+            queries: [{ status: "error", code: "query-cost-exceeded" }],
+          });
+      }
+      for (const [i, item] of budgeted.json.cards.slice(3).entries()) {
+        const dispatched = plans.get(start + 10_000 * (i + 1));
+        if (dispatched) {
+          expect(dispatched).toBe(4);
+          expect(item.data).toMatchObject({
+            status: "ok",
+            queries: [{ status: "ok" }],
+          });
+        } else {
+          expect(item.data).toMatchObject({
+            status: "unavailable",
+            datasets: [],
+            queries: [{ status: "error", code: "query-cost-exceeded" }],
+          });
+        }
+      }
+    } finally {
+      replace.run(JSON.stringify(config), id);
+      clear();
+    }
     const sameRequest = request();
     const initial = await optimized(sameRequest);
     expect(initial.ok).toBe(true);
@@ -3027,6 +3176,77 @@ describe("dashboard resource API", () => {
           execute,
         }),
       });
+    // Provider fault injection is separate from the SQLite oracle above:
+    // one corrupt metric in a shared receipt must not discard unrelated facts
+    // or trigger an unmetered second round of queries.
+    const failOne = vi.fn<ResolvedCanvasScopedExplore["execute"]>(
+      async (input) => {
+        expect(
+          input.source === "visit" && input.measures.map(({ id }) => id),
+        ).toEqual(["views", "sessions", "visitors"]);
+        return {
+          ...page,
+          data: {
+            ...page.data,
+            rows: [
+              {
+                ...page.data.rows[0]!,
+                measures: { ...scalarValues, sessions: -1 },
+              },
+            ],
+          },
+        };
+      },
+    );
+    const scope = { identity: ["this-grant"], execute: failOne };
+    const options = {
+      privateDashboard: true,
+      timeRange,
+      nowMs: opts.nowMs,
+      signal: new AbortController().signal,
+      authorize: async () => ["this-grant"],
+      executeFixed: async () => {
+        throw Error("unexpected fixed read");
+      },
+      resolveScopedExplore: async () => scope,
+    };
+    const hooks = planPrivateVisitScalarBatch(config, config.cards, options);
+    expect(hooks.size).toBe(3);
+    const nativeReads = await Promise.all(
+      config.cards.map((card) =>
+        readCanvasCardData(config, card, {
+          ...options,
+          resolveScopedExplore: async () => ({
+            ...scope,
+            execute: (...args) => hooks.get(card.id)!(scope, ...args),
+          }),
+        }),
+      ),
+    );
+    expect(failOne).toHaveBeenCalledTimes(1);
+    expect(nativeReads[0]).toMatchObject({
+      status: "ok",
+      datasets: [
+        {
+          rows: [{ values: { viewsField: datasetValue(scalarValues.views!) } }],
+        },
+      ],
+    });
+    expect(nativeReads[1]).toMatchObject({
+      status: "unavailable",
+      datasets: [],
+      queries: [{ status: "error", code: "data-unavailable" }],
+    });
+    expect(nativeReads[2]).toMatchObject({
+      status: "ok",
+      datasets: [
+        {
+          rows: [
+            { values: { visitorsField: datasetValue(scalarValues.visitors!) } },
+          ],
+        },
+      ],
+    });
     const good = await resolveReceipt(async () => page);
     expect(
       good.ok && good.leaves.map((l) => l.dataset.rows[0]!.values),
@@ -3137,6 +3357,19 @@ describe("dashboard resource API", () => {
     }
     grant.run("[]");
     clear();
+    // An owner with an empty allowed set still has the ordinary per-card GET
+    // semantics. Do not invent a zero or a group-wide failure at the renderer.
+    const ordinaryEmpty = [];
+    for (const cardId of cardIds) {
+      const ordinary = await actualRead(cardId);
+      expect(ordinary.status).toBe(200);
+      ordinaryEmpty.push({ cardId, data: ordinary.json.data });
+    }
+    const emptyBatch = await actualBatch(cardIds);
+    expect(emptyBatch.status).toBe(200);
+    expect(emptyBatch.json.cards).toEqual(ordinaryEmpty);
+    expect(factSql()).toEqual([]);
+
     await expect(optimized()).resolves.toEqual({
       ok: false,
       code: "data-unavailable",

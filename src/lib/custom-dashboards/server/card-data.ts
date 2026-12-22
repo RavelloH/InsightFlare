@@ -2972,6 +2972,264 @@ export type InternalFusedVisitMetricRead =
       readonly outputs: ReadonlyMap<string, TypedDataset>;
     };
 
+type FusedVisitLeaf = {
+  readonly card: PrivateCanvasPreviewCard;
+  readonly page: Extract<
+    ReturnType<typeof prepareCanvasExplorePage>,
+    { status: "ready" }
+  >;
+  readonly measure: Extract<VisitExploreMeasure, { operation: "metric" }>;
+  readonly source: CanvasScopedExploreSource;
+  readonly key: string;
+};
+
+/** Shared admission for the reference implementation and normal private V3
+ * batch. No provider data or authority can be obtained during this pass. */
+function fusedVisitLeaf(
+  config: CanvasReadableConfig,
+  card: PrivateCanvasPreviewCard,
+  global: TimeWindow,
+  options: CanvasCardReadOptions,
+  filter: FilterDocument,
+): FusedVisitLeaf | undefined {
+  const [query] = card.queries;
+  if (
+    card.queries.length !== 1 ||
+    query?.kind !== "explore" ||
+    query.source.type === "site" ||
+    query.definition.source !== "visit" ||
+    query.definition.grain !== "visit" ||
+    card.transforms.length ||
+    query.definition.measures.length !== 1 ||
+    query.definition.dimensions.length ||
+    query.definition.statistics?.length ||
+    query.definition.sort ||
+    query.definition.interval ||
+    comparisonMode(config, query) !== "off"
+  )
+    return undefined;
+  const [measure] = query.definition.measures;
+  const visual = card.visualization;
+  if (
+    measure?.operation !== "metric" ||
+    !isFusedVisitScalar(measure.metric) ||
+    visual.mode !== "preset" ||
+    visual.presetId !== "metric" ||
+    visual.overrides.length ||
+    Object.keys(visual.bindings).length !== 1 ||
+    visual.bindings.value?.length !== 1 ||
+    visual.bindings.value[0]?.datasetId !== query.id ||
+    visual.bindings.value[0]?.fieldId !== measure.id
+  )
+    return undefined;
+
+  const page = prepareCanvasExplorePage(
+    config,
+    query,
+    global,
+    options,
+    filter,
+    false,
+  );
+  if (
+    page.status !== "ready" ||
+    page.input.source !== "visit" ||
+    page.filters.root ||
+    page.input.scope !== "auto" ||
+    page.compare ||
+    page.factBrush ||
+    page.input.filter ||
+    page.input.comparison ||
+    page.input.page?.cursor ||
+    page.input.timeRange.kind !== "absolute" ||
+    Date.parse(page.input.timeRange.to) > options.nowMs
+  )
+    return undefined;
+  const source =
+    query.source.type === "sites"
+      ? { ...query.source, siteIds: [...query.source.siteIds].sort() }
+      : query.source;
+  const { measures: _metric, ...shape } = page.input;
+  const key = canonicalCanvasQueryKey([
+    source,
+    shape,
+    page.filters,
+    options.nowMs,
+  ]);
+  return { card, page, measure, source, key };
+}
+
+function fusedVisitInput(leaf: FusedVisitLeaf) {
+  return SiteExploreQueryDtoSchema.safeParse({
+    ...leaf.page.input,
+    measures: FUSED_VISIT_SCALARS.map((metric) => ({
+      operation: "metric",
+      id: metric,
+      metric,
+    })),
+  });
+}
+
+type VisitReceipt = AnalyticsResult<ExploreResult>;
+type ResolvedVisit = ResolvedCanvasScopedExplore;
+type VisitFusionHook = (
+  scope: ResolvedVisit,
+  ...args: Parameters<ResolvedVisit["execute"]>
+) => ReturnType<ResolvedVisit["execute"]>;
+
+function unavailableVisitReceipt(): VisitReceipt {
+  return { ok: false, error: { kind: "data-unavailable", retryable: false } };
+}
+
+/** Only a typed provider receipt is split; ordinary query/adaptation owns
+ * the externally visible query ID, metadata, empty tables and failure paths. */
+function projectFusedVisitReceipt(
+  result: VisitReceipt,
+  leaf: FusedVisitLeaf,
+  nowMs: number,
+): VisitReceipt {
+  if (!result.ok) return result;
+  const { data, meta } = result;
+  const time = leaf.page.input.timeRange;
+  if (
+    time.kind !== "absolute" ||
+    meta.source !== "raw" ||
+    data.source !== "visit" ||
+    meta.time.capturedAtMs !== nowMs ||
+    meta.time.range.startMs !== Date.parse(time.from) ||
+    meta.time.range.endExclusiveMs !== Date.parse(time.to) ||
+    meta.time.reportingTimeZone !== normalizeReportingTimeZone(time.timeZone) ||
+    meta.time.fullHistory ||
+    meta.time.readRange ||
+    meta.time.filterRange ||
+    meta.time.filterRangeEmpty ||
+    meta.time.paginationBinding ||
+    data.comparison ||
+    data.pagination.hasMore ||
+    data.pagination.nextCursor ||
+    data.rows.length > 1 ||
+    data.rows.length !== data.pagination.returned
+  )
+    return unavailableVisitReceipt();
+  const { metric, id } = leaf.measure;
+  const fields = data.columns.filter((column) => column.id === metric);
+  const field = fields[0];
+  if (
+    fields.length !== 1 ||
+    !field ||
+    field.role !== "measure" ||
+    field.operation !== "metric" ||
+    field.valueType !== "integer" ||
+    field.unit !== null ||
+    field.nullable ||
+    (metric === "visitors" && meta.approximateVisitors)
+  )
+    return unavailableVisitReceipt();
+  const row = data.rows[0];
+  if (
+    row &&
+    (row.key !== "[]" || Object.keys(row.dimensions).length || row.statistics)
+  )
+    return unavailableVisitReceipt();
+  const value = row?.measures[metric];
+  if (
+    row &&
+    (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+  )
+    return unavailableVisitReceipt();
+  return {
+    ...result,
+    data: {
+      ...data,
+      columns: [{ ...field, id }],
+      rows:
+        row && typeof value === "number"
+          ? [{ ...row, measures: { [id]: value } }]
+          : [],
+    },
+  };
+}
+
+/** Per-HTTP-batch only. All normal per-card reads still authorize their own
+ * resource; an equal source spec is not used to infer an equal live grant. */
+export function planPrivateVisitScalarBatch(
+  config: CanvasReadableConfig,
+  cards: readonly PrivateCanvasPreviewCard[],
+  options: CanvasCardReadOptions,
+): ReadonlyMap<string, VisitFusionHook> {
+  const hooks = new Map<string, VisitFusionHook>();
+  const requestSignal = options.signal;
+  if (
+    !requestSignal ||
+    requestSignal.aborted ||
+    !options.privateDashboard ||
+    config.version !== PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION ||
+    !options.resolveScopedExplore ||
+    options.reference ||
+    options.factBrush ||
+    cards.length < 3
+  )
+    return hooks;
+  const filter = parseBindingFilter(config.defaults.filterDsl);
+  if (!filter) return hooks;
+  const groups = new Map<string, FusedVisitLeaf[]>();
+  try {
+    const global = canvasGlobalWindow(config, options);
+    if (global.to > options.nowMs) return hooks;
+    for (const card of cards) {
+      const leaf = fusedVisitLeaf(config, card, global, options, filter);
+      if (!leaf) continue;
+      const group = groups.get(leaf.key);
+      if (group) group.push(leaf);
+      else groups.set(leaf.key, [leaf]);
+    }
+  } catch (error) {
+    // Individual card readers keep their original per-item invalid-range errors.
+    if (error instanceof CanvasRequestWindowError) return hooks;
+    throw error;
+  }
+  for (const group of groups.values()) {
+    if (
+      group.length !== 3 ||
+      new Set(group.map((l) => l.measure.metric)).size !== 3
+    )
+      continue;
+    const combined = fusedVisitInput(group[0]!);
+    if (!combined.success || combined.data.source !== "visit") continue;
+    // The caller already owns a scheduler slot; nesting scheduler.request
+    // while all four slots are held could deadlock. The request signal, not
+    // one card's internal subscriber, controls the one physical operation.
+    let shared:
+      { identity: string; receipt: Promise<VisitReceipt> } | undefined;
+    for (const leaf of group) {
+      const expected = canonicalCanvasQueryKey([
+        leaf.page.input,
+        leaf.page.filters,
+      ]);
+      hooks.set(leaf.card.id, async (scope, input, filters, signal, brush) => {
+        signal.throwIfAborted();
+        requestSignal.throwIfAborted();
+        const identity = canonicalCanvasQueryKey(scope.identity);
+        if (
+          brush ||
+          (shared && identity !== shared.identity) ||
+          canonicalCanvasQueryKey([input, filters]) !== expected
+        )
+          return scope.execute(input, filters, signal, brush);
+        shared ??= {
+          identity,
+          receipt: scope.execute(combined.data, filters, requestSignal),
+        };
+        const receipt = await shared.receipt;
+        signal.throwIfAborted();
+        requestSignal.throwIfAborted();
+        return projectFusedVisitReceipt(receipt, leaf, options.nowMs);
+      });
+    }
+  }
+  return hooks;
+}
+
 /** Closed opt-in reference for L2. The three independently valid stored cards
  * may share one provider read only after their original authored semantics
  * prepare identically except for the one metric and its output ID. */
@@ -2995,84 +3253,13 @@ export async function readInternalFusedVisitMetricDemand(
   if (global.to > options.nowMs) return unsupported;
   const filter = parseBindingFilter(config.defaults.filterDsl);
   if (!filter) return unsupported;
-
-  const prepared: {
-    readonly card: PrivateCanvasPreviewCard;
-    readonly page: Extract<
-      ReturnType<typeof prepareCanvasExplorePage>,
-      { status: "ready" }
-    >;
-    readonly measure: Extract<VisitExploreMeasure, { operation: "metric" }>;
-    readonly source: CanvasScopedExploreSource;
-    readonly key: string;
-  }[] = [];
+  const prepared: FusedVisitLeaf[] = [];
   for (const card of cards) {
-    const [query] = card.queries;
-    if (
-      FUSED_VISIT_SCALARS.some((metric) => card.id === "fused_" + metric) ||
-      card.queries.length !== 1 ||
-      query?.kind !== "explore" ||
-      query.source.type === "site" ||
-      query.definition.source !== "visit" ||
-      query.definition.grain !== "visit" ||
-      card.transforms.length ||
-      query.definition.measures.length !== 1 ||
-      query.definition.dimensions.length ||
-      query.definition.statistics?.length ||
-      query.definition.sort ||
-      query.definition.interval ||
-      comparisonMode(config, query) !== "off"
-    )
+    if (FUSED_VISIT_SCALARS.some((metric) => card.id === "fused_" + metric))
       return unsupported;
-    const [measure] = query.definition.measures;
-    const visual = card.visualization;
-    if (
-      measure?.operation !== "metric" ||
-      !isFusedVisitScalar(measure.metric) ||
-      visual.mode !== "preset" ||
-      visual.presetId !== "metric" ||
-      visual.overrides.length ||
-      Object.keys(visual.bindings).length !== 1 ||
-      visual.bindings.value?.length !== 1 ||
-      visual.bindings.value[0]?.datasetId !== query.id ||
-      visual.bindings.value[0]?.fieldId !== measure.id
-    )
-      return unsupported;
-
-    const page = prepareCanvasExplorePage(
-      config,
-      query,
-      global,
-      options,
-      filter,
-      false,
-    );
-    if (
-      page.status !== "ready" ||
-      page.input.source !== "visit" ||
-      page.filters.root ||
-      page.input.scope !== "auto" ||
-      page.compare ||
-      page.factBrush ||
-      page.input.filter ||
-      page.input.comparison ||
-      page.input.page?.cursor ||
-      page.input.timeRange.kind !== "absolute" ||
-      Date.parse(page.input.timeRange.to) > options.nowMs
-    )
-      return unsupported;
-    const source =
-      query.source.type === "sites"
-        ? { ...query.source, siteIds: [...query.source.siteIds].sort() }
-        : query.source;
-    const { measures: _metric, ...shape } = page.input;
-    const key = canonicalCanvasQueryKey([
-      source,
-      shape,
-      page.filters,
-      options.nowMs,
-    ]);
-    prepared.push({ card, page, measure, source, key });
+    const leaf = fusedVisitLeaf(config, card, global, options, filter);
+    if (!leaf) return unsupported;
+    prepared.push(leaf);
   }
   const [representative] = prepared;
   if (
@@ -3088,14 +3275,7 @@ export async function readInternalFusedVisitMetricDemand(
   if (signal?.aborted) return { ok: false, code: "request-cancelled" };
   if (!scope) return { ok: false, code: "capability-denied" };
 
-  const combined = SiteExploreQueryDtoSchema.safeParse({
-    ...representative.page.input,
-    measures: FUSED_VISIT_SCALARS.map((metric) => ({
-      operation: "metric",
-      id: metric,
-      metric,
-    })),
-  });
+  const combined = fusedVisitInput(representative);
   if (!combined.success || combined.data.source !== "visit") return unsupported;
   const scheduler = options.scheduler ?? createCanvasRequestScheduler();
   let result: AnalyticsResult<ExploreResult>;
@@ -3122,70 +3302,25 @@ export async function readInternalFusedVisitMetricDemand(
   }
   if (signal?.aborted) return { ok: false, code: "request-cancelled" };
   if (!result.ok) return { ok: false, code: result.error.kind };
-  const { data, meta } = result;
-  const time = representative.page.input.timeRange;
-  if (
-    time.kind !== "absolute" ||
-    meta.source !== "raw" ||
-    data.source !== "visit" ||
-    meta.time.capturedAtMs !== options.nowMs ||
-    meta.time.range.startMs !== Date.parse(time.from) ||
-    meta.time.range.endExclusiveMs !== Date.parse(time.to) ||
-    meta.time.reportingTimeZone !== normalizeReportingTimeZone(time.timeZone) ||
-    meta.time.fullHistory ||
-    meta.time.readRange ||
-    meta.time.filterRange ||
-    meta.time.filterRangeEmpty ||
-    meta.time.paginationBinding ||
-    data.comparison ||
-    data.pagination.hasMore ||
-    data.pagination.nextCursor ||
-    data.columns.length !== FUSED_VISIT_SCALARS.length
-  )
-    return { ok: false, code: "visit_fusion_incomplete" };
-  const [row] = data.rows;
-  if (data.rows.length === 0 && data.pagination.returned === 0)
-    return { ok: false, code: "data-unavailable" };
-  if (
-    data.rows.length !== 1 ||
-    data.pagination.returned !== 1 ||
-    !row ||
-    row.key !== "[]" ||
-    Object.keys(row.dimensions).length ||
-    row.statistics ||
-    Object.keys(row.measures).length !== FUSED_VISIT_SCALARS.length
-  )
-    return { ok: false, code: "visit_fusion_incomplete" };
-
-  // Split only already validated scalar columns; this is not another query.
-  // Use saved card IDs as unique input IDs while preserving authored field aliases and site-local count semantics.
   const leaves: { metric: FusedVisitScalar; dataset: DatasetTable }[] = [];
-  for (const { card, page, measure } of prepared) {
-    const metric = measure.metric;
+  for (const leaf of prepared) {
+    const metric = leaf.measure.metric;
     if (!isFusedVisitScalar(metric)) return unsupported;
-    const field = data.columns.find(({ id }) => id === metric);
-    const value = row.measures[metric];
+    const projected = projectFusedVisitReceipt(result, leaf, options.nowMs);
     if (
-      !field ||
-      field.role !== "measure" ||
-      field.operation !== "metric" ||
-      field.valueType !== "integer" ||
-      field.unit !== null ||
-      field.nullable ||
-      typeof value !== "number" ||
-      !Number.isSafeInteger(value) ||
-      value < 0
+      !projected.ok ||
+      result.data.columns.length !== FUSED_VISIT_SCALARS.length
     )
       return { ok: false, code: "visit_fusion_incomplete" };
+    const [row] = result.data.rows;
+    if (!row) return { ok: false, code: "data-unavailable" };
+    if (Object.keys(row.measures).length !== FUSED_VISIT_SCALARS.length)
+      return { ok: false, code: "visit_fusion_incomplete" };
     const { current } = adaptExploreDatasets(
-      card.id,
-      page.input,
-      {
-        ...data,
-        columns: [{ ...field, id: measure.id }],
-        rows: [{ ...row, measures: { [measure.id]: value } }],
-      },
-      meta,
+      leaf.card.id,
+      leaf.page.input,
+      projected.data,
+      projected.meta,
       true,
     );
     leaves.push({ metric, dataset: current });

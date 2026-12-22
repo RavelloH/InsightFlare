@@ -86,6 +86,7 @@ import {
   type InternalCanvasDemandRead,
   type InternalCanvasPairedDemandRead,
   type InternalFusedVisitMetricRead,
+  planPrivateVisitScalarBatch,
   readCanvasCardData,
   readInternalDemandedCanvasCard,
   readInternalFusedVisitMetricDemand,
@@ -266,6 +267,22 @@ type MeteredCanvasProof = {
   readonly state: ScopedViewsRequest;
 };
 
+export function preparePrivateCanvasBatchRead(
+  request: Request,
+  env: Env,
+  input: Omit<PrivateCanvasCardHostInput, "card">,
+  cards: readonly PrivateCanvasPreviewCard[],
+) {
+  if (!cards[0] || !input.dashboardTeamId || !input.allowScopedExplore)
+    return undefined;
+  const hooks = planPrivateVisitScalarBatch(
+    input.config,
+    cards,
+    privateCanvasCardHost(request, env, { ...input, card: cards[0] }),
+  );
+  return hooks.size ? hooks : undefined;
+}
+
 /** Private Dashboard context must already have authenticated its dashboard
  * resource. Each concrete data source (including legacy operands) is then
  * checked again through the existing site/team authorization gates. */
@@ -273,13 +290,13 @@ export function readPrivateCanvasCardData(
   request: Request,
   env: Env,
   input: PrivateCanvasCardHostInput,
+  batch?: ReturnType<typeof preparePrivateCanvasBatchRead>,
 ) {
-  const scoped = input.shareScopedBudget && scopedExploreFamily(input.card);
+  const scoped =
+    (input.shareScopedBudget || batch) && scopedExploreFamily(input.card);
   const state = scoped ? getScopedViewsRequest(request, env, input) : null;
   if (scoped && !state) throw new Error("inconsistent_scoped_read_context");
-  return readCanvasCardData(
-    input.config,
-    input.card,
+  const host =
     scoped && state
       ? privateCanvasCardHost(
           request,
@@ -291,8 +308,20 @@ export function readPrivateCanvasCardData(
           },
           { kind: scoped === "event" ? "exact-event" : "scoped-visit", state },
         )
-      : privateCanvasCardHost(request, env, input),
-  );
+      : privateCanvasCardHost(request, env, input);
+  const fuse = batch?.get(input.card.id);
+  const resolve = host.resolveScopedExplore;
+  if (!fuse || !resolve)
+    return readCanvasCardData(input.config, input.card, host);
+  return readCanvasCardData(input.config, input.card, {
+    ...host,
+    resolveScopedExplore: async (source) => {
+      const scope = await resolve(source);
+      return !scope
+        ? null
+        : { ...scope, execute: (...args) => fuse(scope, ...args) };
+    },
+  });
 }
 
 function scopedExploreFamily(card: PrivateCanvasPreviewCard) {
