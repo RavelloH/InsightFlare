@@ -17,6 +17,12 @@ import {
   EDITOR_HISTORY_MERGE_MS,
   useEditorHistory,
 } from "@/components/dashboard/custom-dashboards/use-editor-history";
+import { dashboardCardV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
+import { compileCanvasVisualization } from "@/lib/custom-dashboards/contract/visualization-v2";
+import {
+  canvasSchemaResolvers,
+  inferCanvasCardSchema,
+} from "@/lib/custom-dashboards/query/canvas-card-schema";
 
 describe("removing data from a card", () => {
   it("takes the steps and field settings that read it along", () => {
@@ -184,6 +190,7 @@ describe("editing the data behind a chart", () => {
   const roots: ReturnType<typeof createRoot>[] = [];
   afterEach(() => {
     for (const root of roots.splice(0)) act(() => root.unmount());
+    vi.useRealTimers();
   });
 
   function mount(initialCard?: EditorStart["initialCard"]) {
@@ -232,6 +239,145 @@ describe("editing the data behind a chart", () => {
       definition: { source: "event" },
     });
     expect(api().draft.card.queries[0]!.id).not.toBe(authored.id);
+  });
+
+  it("fits the chosen recipe, then keeps a second source and its pipeline independently editable", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const api = mount();
+    // A Metric card can use one cell; the paired comparison cannot.
+    act(() => api().actions.choosePreset("metric"));
+    expect(api().actions.currentPreset).toBe("metric");
+    act(() => api().draft.setSize("cube"));
+    act(() => api().actions.choosePreset("dumbbell"));
+    expect(api().draft.size).toBe("tall");
+    const recipe = api().draft.card;
+    expect(recipe.visualization).toMatchObject({
+      mode: "preset",
+      presetId: "dumbbell",
+    });
+    expect(recipe.queries.length).toBeGreaterThan(0);
+    expect(recipe.queries[0]!.source).toEqual({
+      type: "site",
+      siteId: "site-a",
+    });
+    act(() => api().actions.addQuery());
+    const extended = api().draft.card.queries;
+    expect(extended.slice(0, -1)).toEqual(recipe.queries);
+    const added = extended.at(-1)!;
+    expect(added.id).not.toBe(recipe.queries[0]!.id);
+    expect(added).toMatchObject({
+      kind: "explore",
+      source: { type: "site", siteId: "site-a" },
+    });
+    const step = {
+      id: "second-views",
+      kind: "project" as const,
+      inputs: [added.id],
+      params: { fields: [{ fieldId: "views" }] },
+    };
+    act(() => api().actions.changeTransforms([...recipe.transforms, step]));
+    expect(api().draft.card.transforms.at(-1)).toEqual(step);
+    // This is a separate edit after the normal typing coalescing interval.
+    vi.setSystemTime(Date.now() + EDITOR_HISTORY_MERGE_MS + 1);
+    // Removing the calculated data through the pipeline is not deleting its source.
+    act(() => api().actions.changeTransforms(recipe.transforms));
+    expect(api().draft.card.transforms).toEqual(recipe.transforms);
+    expect(api().draft.card.queries).toEqual(extended);
+    expect(api().draft.card.visualization).toEqual(recipe.visualization);
+    act(() => api().draft.history.undo());
+    expect(api().draft.card.transforms.at(-1)).toEqual(step);
+    expect(api().draft.card.queries).toEqual(extended);
+  });
+
+  it("removes a source and its derived layer bindings without rebinding the independent layer", () => {
+    const line = scaffoldCanvasCard(blankCanvasCard(), "line", {
+      siteId: "site-a",
+    })!;
+    if (line.visualization.mode !== "preset")
+      throw new Error("Expected the line recipe");
+    const time = line.visualization.bindings.time![0]!.fieldId;
+    const value = line.visualization.bindings.value![0]!.fieldId;
+    const ref = (datasetId: string, fieldId: string) => ({
+      datasetId,
+      fieldId,
+    });
+    const project = (id: string, input: string) => ({
+      id,
+      kind: "project",
+      inputs: [input],
+      params: { fields: [{ fieldId: time }, { fieldId: value }] },
+    });
+    const layer = (id: string, mark: string, datasetId: string) => ({
+      id,
+      mark,
+      channels: { x: ref(datasetId, time), y: ref(datasetId, value) },
+    });
+    const a = line.queries[0]!;
+    const b = {
+      ...a,
+      id: "second-source",
+      source: { type: "site", siteId: "site-b" },
+    };
+    const card = dashboardCardV2Schema.parse({
+      ...line,
+      title: "Site traffic overlay",
+      queries: [a, b],
+      transforms: [
+        project("first-pass", a.id),
+        project("first-plotted", "first-pass"),
+        project("second-plotted", b.id),
+      ],
+      visualization: {
+        mode: "spec",
+        specVersion: 1,
+        coordinate: "cartesian",
+        layers: [
+          layer("first", "line", "first-plotted"),
+          layer("second", "area", "second-plotted"),
+          {
+            id: "goal",
+            mark: "rule",
+            channels: {},
+            reference: { value: 10, label: "Daily goal" },
+          },
+        ],
+        scales: [{ axis: "x", type: "time" }],
+        overrides: [
+          { ref: ref("first-plotted", value), style: { label: "Primary" } },
+          { ref: ref("second-plotted", value), style: { label: "Comparison" } },
+        ],
+      },
+    });
+    if (card.visualization.mode !== "spec")
+      throw new Error("Expected a layered spec");
+    const resolve = canvasSchemaResolvers(inferCanvasCardSchema(card));
+    expect(
+      compileCanvasVisualization(
+        card.visualization,
+        "fat",
+        resolve.field,
+        resolve.kind,
+      ).ok,
+    ).toBe(true);
+    const api = mount(card);
+    act(() => api().actions.removeData([a.id]));
+    const after = api().draft.card;
+    expect(after.queries).toEqual([card.queries[1]]);
+    expect(after.transforms).toEqual([card.transforms[2]]);
+    const [first, ...independentLayers] = card.visualization.layers;
+    expect(after.visualization).toEqual({
+      ...card.visualization,
+      layers: [{ ...first, channels: {} }, ...independentLayers],
+      overrides: [card.visualization.overrides[1]],
+    });
+    expect(api().actions.removal).toBe("2 steps; 3 fields");
+    // It is an unfinished edit, not a secretly rebound first site.
+    expect(compileCanvasVisualization(after.visualization, "fat").ok).toBe(
+      false,
+    );
+    act(() => api().draft.history.undo());
+    expect(api().draft.card).toEqual(card);
+    expect(api().draft.dirty).toBe(false);
   });
 
   it("removes a query with its dependent step and field settings, and restores them together on undo", () => {

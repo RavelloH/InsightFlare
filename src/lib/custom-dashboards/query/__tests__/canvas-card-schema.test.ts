@@ -7,11 +7,13 @@ import type { DatasetColumn } from "@/lib/analytics/dataset";
 import {
   applyPrivateCanvasVisitProject,
   buildPrivateCanvasVisitCard,
+  dashboardCardV2Schema,
   privateCanvasIndependentVisitMetric,
   privateCanvasPreviewCardSchema,
   privateCanvasVisitProjectState,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
+  compileInternalCanvasDemand,
   compileScopedVisitAlignment,
   inferCanvasCardSchema,
 } from "@/lib/custom-dashboards/query/canvas-card-schema";
@@ -81,6 +83,177 @@ function scopedAlignmentCard() {
 }
 
 describe("static card schema", () => {
+  it("pinpoints missing Pivot row, category and measure fields only when the corresponding dataset is demanded", () => {
+    const site = { type: "site", siteId: "s1" };
+    const context = { filterMode: "inherit", scopePreference: "auto" };
+    const leaf = {
+      id: "breakdown",
+      kind: "fixed",
+      source: site,
+      context,
+      definitionId: "traffic.views",
+      shape: "category-series",
+      semanticParams: { dimension: "geo.country" },
+    };
+    const params = {
+      rowFields: ["label"],
+      columnField: "category",
+      measures: ["value"],
+    };
+    const build = (change: {
+      rowFields?: readonly string[];
+      columnField?: string;
+      measures?: readonly string[];
+    }) =>
+      dashboardCardV2Schema.parse({
+        ...scopedAlignmentCard(),
+        queries: [leaf],
+        transforms: [
+          {
+            kind: "pivot",
+            id: "wide",
+            inputs: ["breakdown"],
+            params: { ...params, ...change },
+          },
+        ],
+        visualization: {
+          mode: "preset",
+          presetId: "table",
+          presetVersion: 1,
+          bindings: {},
+        },
+      });
+    const raw = [{ datasetId: "breakdown", fieldId: "value" }];
+    const root = [{ datasetId: "wide", fieldId: "label" }];
+    expect(compileInternalCanvasDemand(build({}), root)).toMatchObject({
+      ok: true,
+      plan: { roots: [{ ref: root[0], availability: "known" }] },
+    });
+    for (const [change, suffix] of [
+      [{ rowFields: ["label", "removed-path"] }, ["rowFields", 1]],
+      [{ columnField: "removed-category" }, ["columnField"]],
+      [{ measures: ["value", "removed-value"] }, ["measures", 1]],
+    ] as const) {
+      const card = build(change);
+      expect(compileInternalCanvasDemand(card, raw)).toMatchObject({
+        ok: true,
+        plan: { transforms: [] },
+      });
+      expect(compileInternalCanvasDemand(card, root)).toMatchObject({
+        ok: false,
+        issue: {
+          code: "unknown_field",
+          path: ["transforms", 0, "params", ...suffix],
+        },
+      });
+    }
+  });
+
+  it("checks explicit scalar broadcast and the combined column limit after projecting the left operand", () => {
+    const context = { filterMode: "inherit", scopePreference: "auto" };
+    const leaf = (id: string) => ({
+      id,
+      kind: "explore",
+      source: { type: "site", siteId: id },
+      context,
+      definition: {
+        source: "visit",
+        dimensions: [],
+        measures: [{ id: "views", operation: "metric", metric: "views" }],
+      },
+    });
+    const params = {
+      mode: "inner",
+      broadcast: "right",
+      matchAbsent: "never",
+      keys: [],
+      rightFields: [{ fieldId: "views", as: "other" }],
+    };
+    const build = (
+      count: number,
+      changes: Record<string, unknown> = {},
+      last: readonly Record<string, unknown>[] = [],
+    ) =>
+      dashboardCardV2Schema.parse({
+        ...scopedAlignmentCard(),
+        queries: [leaf("one"), leaf("two")],
+        transforms: [
+          {
+            id: "lhs",
+            kind: "project",
+            inputs: ["one"],
+            params: {
+              fields: Array.from({ length: count }, (_, i) => ({
+                fieldId: "views",
+                as: `v${i}`,
+              })),
+            },
+          },
+          {
+            id: "both",
+            kind: "align",
+            inputs: ["lhs", "two"],
+            params: { ...params, ...changes },
+          },
+          ...last,
+        ],
+        visualization: {
+          mode: "preset",
+          presetId: "metric-list",
+          presetVersion: 1,
+          bindings: {},
+        },
+      });
+    const requested = [{ datasetId: "both", fieldId: "other" }];
+    expect(compileInternalCanvasDemand(build(31), requested)).toMatchObject({
+      ok: true,
+      plan: { nativeScalar: true },
+    });
+    expect(compileInternalCanvasDemand(build(32), requested)).toMatchObject({
+      ok: false,
+      issue: { code: "budget", path: ["transforms", 1] },
+    });
+    for (const [changes, code, suffix] of [
+      [{ broadcast: "left" }, "unsupported_shape", []],
+      [
+        { rightFields: [{ fieldId: "absent", as: "other" }] },
+        "unknown_field",
+        ["rightFields", 0, "fieldId"],
+      ],
+      [
+        { rightFields: [{ fieldId: "views", as: "v0" }] },
+        "duplicate_field",
+        ["rightFields", 0, "as"],
+      ],
+    ] as const) {
+      expect(
+        compileInternalCanvasDemand(build(1, changes), requested),
+      ).toMatchObject({
+        ok: false,
+        issue: { code, path: ["transforms", 1, "params", ...suffix] },
+      });
+    }
+    const pivoted = build(1, {}, [
+      {
+        id: "wide",
+        kind: "pivot",
+        inputs: ["both"],
+        params: { rowFields: ["v0"], columnField: "other", measures: ["v0"] },
+      },
+    ]);
+    expect(compileInternalCanvasDemand(pivoted, requested)).toMatchObject({
+      ok: true,
+    });
+    expect(
+      compileInternalCanvasDemand(pivoted, [
+        { datasetId: "wide", fieldId: "v0" },
+      ]),
+    ).toMatchObject({
+      ok: false,
+      issue: { code: "unsupported_shape", path: ["transforms", 2] },
+    });
+  });
+
   it("compiles two scoped totals through Project and scalar Align without running the row evaluator", () => {
     const runtime = vi
       .spyOn(canvasRuntime, "executeCanvasTransforms")
