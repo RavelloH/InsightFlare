@@ -1,7 +1,7 @@
+import { TRACKER_FRAGMENTS } from "@insightflare/sdk-browser/fragments.generated";
 import { expect, test } from "@playwright/test";
 
 import type { EventRecordDetailData } from "../../src/lib/dashboard-api/contract/types/events";
-import { TRACKER_FRAGMENTS } from "../../src/tracker/next/fragments.generated";
 import { apiRequest } from "../support/api";
 import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";

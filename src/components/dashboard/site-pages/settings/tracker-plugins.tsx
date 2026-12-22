@@ -1,5 +1,33 @@
 import type { ReactNode } from "react";
 import { useRef, useState } from "react";
+import { TRACKER_PLUGIN_BYTES } from "@insightflare/sdk-browser/plugin-sizes.generated";
+import { validAnchor, validUi } from "@insightflare/sdk-config/anchor-ui";
+import type { CommerceConfig } from "@insightflare/sdk-config/commerce-bridge";
+import type { ElementMarker } from "@insightflare/sdk-config/element-observations";
+import { DEFAULT_ENGAGEMENT } from "@insightflare/sdk-config/engagement";
+import type { FileDownloadConfig } from "@insightflare/sdk-config/file-download";
+import {
+  DEFAULT_FILE_DOWNLOADS,
+  isFileDownloadConfig,
+} from "@insightflare/sdk-config/file-download";
+import { isFileSelectionSetting } from "@insightflare/sdk-config/file-selection";
+import { validOutboundUrlTargets } from "@insightflare/sdk-config/outbound-url-hook";
+import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
+import { TRACKER_RUNTIME_DISABLEABLE } from "@insightflare/sdk-config/plugins";
+import {
+  DEFAULT_NETWORK,
+  DEFAULT_PRINT,
+} from "@insightflare/sdk-config/print-network";
+import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import {
+  DEFAULT_CMP,
+  DEFAULT_DEFERRED,
+  DEFAULT_QUEUE,
+  hasConflictingBridgeMappings,
+  isTrackerFeatureSettings,
+  pausedByBlockingRules,
+} from "@insightflare/sdk-config/settings";
+import { isSiteSearchConfig } from "@insightflare/sdk-config/site-search";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Badge } from "@insightflare/ui/badge";
@@ -48,34 +76,7 @@ import {
   HighlightedCode,
   type HighlightedCodeLanguage,
 } from "@/components/code/highlighted-code";
-import { validAnchor, validUi } from "@/lib/events/anchor-ui";
-import type { CommerceConfig } from "@/lib/events/commerce-bridge";
-import { DEFAULT_ENGAGEMENT } from "@/lib/events/engagement";
-import {
-  DEFAULT_FILE_DOWNLOADS,
-  isFileDownloadConfig,
-} from "@/lib/events/file-download";
-import { isFileSelectionSetting } from "@/lib/events/file-selection";
-import { validOutboundUrlTargets } from "@/lib/events/outbound-url-hook";
-import { DEFAULT_NETWORK, DEFAULT_PRINT } from "@/lib/events/print-network";
-import { isSiteSearchConfig } from "@/lib/events/site-search";
 import type { TrackingStrength } from "@/lib/site-settings";
-import {
-  DEFAULT_CMP,
-  DEFAULT_DEFERRED,
-  DEFAULT_QUEUE,
-  hasConflictingBridgeMappings,
-  isTrackerFeatureSettings,
-  pausedByBlockingRules,
-  type TrackerFeatureSettings,
-} from "@/lib/tracker-settings";
-import type { FileDownloadConfig } from "@/tracker/next/config";
-import {
-  type ElementMarker,
-  TRACKER_RUNTIME_DISABLEABLE,
-  type TrackerFeature,
-} from "@/tracker/next/config";
-import { TRACKER_PLUGIN_BYTES } from "@/tracker/next/plugin-sizes.generated";
 
 import { AnimatedMessage } from "./animated-message";
 import { SettingsTextarea } from "./settings-textarea";
@@ -100,7 +101,7 @@ type PluginCardFeature = TrackerFeature;
 import {
   defaultLinkSettings,
   validLinkSettings,
-} from "@/lib/events/link-observations";
+} from "@insightflare/sdk-config/link-observations";
 const pluginIcons = {
   internalLinks: RiRouteLine,
   contactLinks: RiCursorLine,

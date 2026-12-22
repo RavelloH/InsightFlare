@@ -2,11 +2,11 @@ import { readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { TRACKER_FRAGMENTS } from "@insightflare/sdk-browser/fragments.generated";
 import { expect, test } from "@playwright/test";
 
 import type { EventRecordDetailData } from "../../src/lib/dashboard-api/contract/types/events";
 import type { SiteTrackingConfig } from "../../src/lib/site-settings";
-import { TRACKER_FRAGMENTS } from "../../src/tracker/next/fragments.generated";
 import { apiRequest } from "../support/api";
 import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";

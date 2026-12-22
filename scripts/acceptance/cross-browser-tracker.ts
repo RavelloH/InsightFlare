@@ -9,15 +9,12 @@ import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { assembleTracker } from "@insightflare/sdk-browser/assemble";
+import { TRACKER_FRAGMENTS } from "@insightflare/sdk-browser/fragments.generated";
+import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
+import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
+import type { CollectEventV1 } from "@insightflare/sdk-core/collect-batch-v1";
 import type { BrowserType, Page } from "@playwright/test";
-
-import type { CollectEventV1 } from "../../src/lib/events/collect-batch-v1";
-import { assembleTracker } from "../../src/tracker/next/assemble";
-import type {
-  RuntimeConfig,
-  TrackerFeature,
-} from "../../src/tracker/next/config";
-import { TRACKER_FRAGMENTS } from "../../src/tracker/next/fragments.generated";
 
 const engines = ["firefox", "webkit"] as const;
 type Engine = (typeof engines)[number];

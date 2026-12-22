@@ -1,12 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
 
+import { SERVER_EVENT_LIMITS } from "@insightflare/sdk-core/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { handleServerEventIngest } from "@/lib/api-v1/events/ingest";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import type { ApiKeyScope } from "@/lib/edge/auth/api-key-store";
-import { SERVER_EVENT_LIMITS } from "@/lib/events/protocol";
 
 const NOW = 1_800_000_000_000;
 const databases: DatabaseSync[] = [];

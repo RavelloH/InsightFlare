@@ -1,8 +1,8 @@
 import { brotliCompressSync, gzipSync } from "node:zlib";
 
+import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
 import { expect, test } from "@playwright/test";
 
-import { TRACKER_FEATURES } from "../../src/tracker/next/config";
 import { apiRequest } from "../support/api";
 import { signIn, verifySystemEventDetail } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";

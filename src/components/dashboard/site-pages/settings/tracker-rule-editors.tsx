@@ -1,5 +1,23 @@
 import type { ReactNode } from "react";
 import { useId, useState } from "react";
+import type {
+  AnchorConfig,
+  UiConfig,
+} from "@insightflare/sdk-config/anchor-ui";
+import { validAnchor } from "@insightflare/sdk-config/anchor-ui";
+import {
+  COMMERCE_ACTIONS,
+  type CommerceConfig,
+} from "@insightflare/sdk-config/commerce-bridge";
+import type { CustomDomConfig } from "@insightflare/sdk-config/custom-dom";
+import {
+  type DataLayerConfig,
+  type MappingField,
+  safeMappingField,
+} from "@insightflare/sdk-config/data-layer";
+import type { ElementMarker } from "@insightflare/sdk-config/element-observations";
+import type { UiAction, UiType } from "@insightflare/sdk-core/anchor-ui";
+import { isRevenueCurrency } from "@insightflare/sdk-core/currencies";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
@@ -17,28 +35,9 @@ import { Switch } from "@insightflare/ui/switch";
 import { RiAddLine, RiDeleteBinLine } from "@remixicon/react";
 import { AnimatePresence, motion } from "motion/react";
 
-import {
-  type AnchorConfig,
-  type UiAction,
-  type UiConfig,
-  type UiType,
-  validAnchor,
-} from "@/lib/events/anchor-ui";
-import {
-  COMMERCE_ACTIONS,
-  type CommerceConfig,
-} from "@/lib/events/commerce-bridge";
-import { isRevenueCurrency } from "@/lib/events/currencies";
-import type { CustomDomConfig } from "@/lib/events/custom-dom";
-import {
-  type DataLayerConfig,
-  type MappingField,
-  safeMappingField,
-} from "@/lib/events/data-layer";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import { cn } from "@/lib/utils";
-import type { ElementMarker } from "@/tracker/next/config";
 
 import { AnimatedMessage } from "./animated-message";
 

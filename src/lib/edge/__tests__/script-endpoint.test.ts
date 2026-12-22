@@ -1,3 +1,5 @@
+import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/settings";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -15,10 +17,6 @@ import type {
   SiteSettingsJsonValue,
   SiteTrackingConfig,
 } from "@/lib/site-settings";
-import {
-  DEFAULT_TRACKER_FEATURE_SETTINGS,
-  type TrackerFeatureSettings,
-} from "@/lib/tracker-settings";
 
 vi.mock("@/lib/edge/sites/settings-store", async () => {
   const actual = await vi.importActual<typeof SiteSettingsStoreModule>(

@@ -1,13 +1,13 @@
 import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-import { getMessages } from "@/lib/i18n/messages";
+import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
 import {
   DEFAULT_TRACKER_FEATURE_SETTINGS,
   isTrackerFeatureSettings,
-  type TrackerFeatureSettings,
-} from "@/lib/tracker-settings";
+} from "@insightflare/sdk-config/settings";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { getMessages } from "@/lib/i18n/messages";
 
 import { TrackerPlugins } from "./tracker-plugins";
 

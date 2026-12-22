@@ -1,3 +1,5 @@
+import { STORED_EVENT_SOURCES } from "@insightflare/sdk-core/registry";
+
 import { buildTrafficChannelSqlExpression } from "@/lib/analytics/traffic-channel-rules";
 import {
   analyticsFilterDefinition,
@@ -6,7 +8,6 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
 import type { Env } from "@/lib/edge/types";
-import { STORED_EVENT_SOURCES } from "@/lib/events/registry";
 import { InvalidCursorError } from "@/lib/pagination";
 
 import type { DimensionRow, QueryWindow } from "./core";

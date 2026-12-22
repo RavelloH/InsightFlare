@@ -1,0 +1,14 @@
+{
+  "name": "@insightflare/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Typed loader for sites that load the tracker script.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@insightflare/sdk-browser": "workspace:*"
+  }
+}

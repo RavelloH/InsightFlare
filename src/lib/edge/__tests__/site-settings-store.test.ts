@@ -1,3 +1,7 @@
+import {
+  DEFAULT_TRACKER_FEATURE_SETTINGS,
+  isTrackerFeatureSettings,
+} from "@insightflare/sdk-config/settings";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -12,10 +16,6 @@ import {
   upsertSiteTrackingConfigVersioned,
 } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
-import {
-  DEFAULT_TRACKER_FEATURE_SETTINGS,
-  isTrackerFeatureSettings,
-} from "@/lib/tracker-settings";
 function envWithKv(kv: Partial<KVNamespace>): Env {
   return { SITE_SETTINGS_KV: kv as KVNamespace } as Env;
 }

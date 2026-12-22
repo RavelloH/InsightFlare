@@ -12,6 +12,11 @@ import "@/lib/demo/realtime/visit-helpers";
 import "@/lib/demo/realtime/visitor-pool";
 
 import {
+  currencyExponent,
+  isRevenueCurrency,
+} from "@insightflare/sdk-core/currencies";
+
+import {
   buildDemoComparisonRows,
   resolveDemoComparison,
 } from "@/lib/demo/realtime/comparison";
@@ -68,7 +73,6 @@ import {
   eventTargetIsSystem,
   eventTargetName,
 } from "@/lib/edge/analytics/contract/event-identity";
-import { currencyExponent, isRevenueCurrency } from "@/lib/events/currencies";
 export function generateDemoEventsSummary(
   siteId: string,
   params: Record<string, string | number>,

@@ -1271,7 +1271,7 @@ async function main(): Promise<void> {
       runCommand({
         args: [
           localBin("tsx", "dist/cli.mjs"),
-          path.join(ROOT_DIR, "scripts", "build-tracker-next.ts"),
+          path.join(ROOT_DIR, "packages", "sdk-browser", "build.ts"),
         ],
         env,
         logPath: path.join(

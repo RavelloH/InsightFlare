@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { normalizeTrackerFeatureSettings } from "@insightflare/sdk-config/settings";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -82,7 +83,6 @@ import {
   type SiteSettingsConfig,
   type TrackingStrength,
 } from "@/lib/site-settings";
-import { normalizeTrackerFeatureSettings } from "@/lib/tracker-settings";
 import { cn } from "@/lib/utils";
 
 import { BlockingRuleEditorCard } from "./blocking-rule-controls";

@@ -1,3 +1,11 @@
+import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
+import {
+  DEFAULT_TRACKER_FEATURE_SETTINGS,
+  isTrackerFeatureSettings,
+  normalizeTrackerFeatureSettings,
+  pausedByBlockingRules,
+  planTrackerBuild,
+} from "@insightflare/sdk-config/settings";
 import { describe, expect, it } from "vitest";
 
 import { previewSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
@@ -5,14 +13,6 @@ import {
   DEFAULT_SITE_SCRIPT_SETTINGS,
   normalizeSiteTrackingConfig,
 } from "@/lib/site-settings";
-import {
-  DEFAULT_TRACKER_FEATURE_SETTINGS,
-  isTrackerFeatureSettings,
-  normalizeTrackerFeatureSettings,
-  pausedByBlockingRules,
-  planTrackerBuild,
-} from "@/lib/tracker-settings";
-import { TRACKER_FEATURES } from "@/tracker/next/config";
 
 const settings = {
   trackQueryParams: true,

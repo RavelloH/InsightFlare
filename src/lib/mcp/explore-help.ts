@@ -1,3 +1,4 @@
+import { STORED_EVENT_SOURCES } from "@insightflare/sdk-core/registry";
 import { z } from "zod";
 
 import {
@@ -14,7 +15,6 @@ import {
   VISIT_EXPLORE_METRICS,
   VISIT_EXPLORE_NUMERIC_FIELDS,
 } from "@/lib/edge/analytics/contract/operations/explore";
-import { STORED_EVENT_SOURCES } from "@/lib/events/registry";
 
 import type { ScopePrincipal } from "./contract";
 

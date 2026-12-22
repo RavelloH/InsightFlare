@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 
+import type { EventEnvelopeV1 } from "@insightflare/sdk-core/protocol";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDatabaseRuntime } from "@/lib/db";
@@ -23,7 +24,6 @@ import {
 } from "@/lib/edge/ingest/v2/wal";
 import type { M3EventRecord } from "@/lib/edge/ingest/v2/writers/event-writer";
 import type { Env, NormalizedPageview } from "@/lib/edge/types";
-import type { EventEnvelopeV1 } from "@/lib/events/protocol";
 
 import { D1Harness, DurableSqlHarness } from "./v2-harness";
 

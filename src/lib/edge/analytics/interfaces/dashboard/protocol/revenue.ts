@@ -1,3 +1,5 @@
+import { isRevenueCurrency } from "@insightflare/sdk-core/currencies";
+
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition";
 import {
   hasFilters,
@@ -13,7 +15,6 @@ import {
   type ResponseContext,
 } from "@/lib/edge/analytics/interfaces/dashboard/protocol/responses";
 import type { Env } from "@/lib/edge/types";
-import { isRevenueCurrency } from "@/lib/events/currencies";
 
 /**
  * Private dashboard revenue summary. Revenue does not support filters in this

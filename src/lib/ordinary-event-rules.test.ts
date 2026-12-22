@@ -1,15 +1,12 @@
-import { describe, expect, it } from "vitest";
-
 import {
   type CommerceConfig,
   validCommerce,
-} from "@/lib/events/commerce-bridge";
-import { validCustomDom } from "@/lib/events/custom-dom";
-import { validDataLayer } from "@/lib/events/data-layer";
-import {
-  normalizeTrackerFeatureSettings,
-  type TrackerFeatureSettings,
-} from "@/lib/tracker-settings";
+} from "@insightflare/sdk-config/commerce-bridge";
+import { validCustomDom } from "@insightflare/sdk-config/custom-dom";
+import { validDataLayer } from "@insightflare/sdk-config/data-layer";
+import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import { normalizeTrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import { describe, expect, it } from "vitest";
 
 import {
   compileOrdinaryEventRules,

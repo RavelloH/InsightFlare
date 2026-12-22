@@ -1,11 +1,10 @@
-import { z } from "zod";
-
 import {
   compileUrlParameterProjection,
   isUrlParameterKey,
   type UrlParameterFields,
   type UrlParameterPolicy,
-} from "./events/url-parameter-projection";
+} from "@insightflare/sdk-config/url-parameter-projection";
+import { z } from "zod";
 
 export const exactAliasPath = z
   .string()

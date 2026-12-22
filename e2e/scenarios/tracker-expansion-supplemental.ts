@@ -1,7 +1,7 @@
+import type { InsightFlareV7Client } from "@insightflare/sdk-browser/client";
 import { expect, test } from "@playwright/test";
 
 import type { EventTypeDetailData } from "../../src/lib/dashboard-api/contract/types/events";
-import type { InsightFlareV7Client } from "../../src/tracker/client";
 import { apiRequest } from "../support/api";
 import { signIn, verifySystemEventDetail } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";

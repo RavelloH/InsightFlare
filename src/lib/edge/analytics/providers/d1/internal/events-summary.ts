@@ -1,3 +1,5 @@
+import { systemEventRegistry } from "@insightflare/sdk-core/registry";
+
 import {
   analyticsFilterRegistry,
   effectiveScopeForPagination,
@@ -6,7 +8,6 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { eventKeySql } from "@/lib/edge/analytics/contract/event-identity";
 import type { Env } from "@/lib/edge/types";
-import { systemEventRegistry } from "@/lib/events/registry";
 
 import type {
   DimensionRow,

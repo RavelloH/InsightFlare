@@ -1,5 +1,17 @@
 import type { ReactNode } from "react";
 import { useId } from "react";
+import type { ElementMarker } from "@insightflare/sdk-config/element-observations";
+import type { FileSelectionConfig } from "@insightflare/sdk-config/file-selection";
+import type { FormCopyRule } from "@insightflare/sdk-config/form-copy-settings";
+import { validFormCopyConfig } from "@insightflare/sdk-config/form-copy-settings";
+import type { SiteSearchConfig } from "@insightflare/sdk-config/site-search";
+import { isSiteSearchConfig } from "@insightflare/sdk-config/site-search";
+import {
+  COPY_TYPES,
+  FIELD_TYPES,
+  FORM_TYPES,
+  safeObservationKey,
+} from "@insightflare/sdk-core/form-copy-observations";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Input } from "@insightflare/ui/input";
@@ -10,21 +22,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@insightflare/ui/select";
-
-import {
-  COPY_TYPES,
-  FIELD_TYPES,
-  FORM_TYPES,
-  safeObservationKey,
-} from "@/lib/events/form-copy-observations";
-import { isSiteSearchConfig } from "@/lib/events/site-search";
-import { validFormCopyConfig } from "@/lib/form-copy-settings";
-import type {
-  ElementMarker,
-  FileSelectionConfig,
-  FormCopyRule,
-  SiteSearchConfig,
-} from "@/tracker/next/config";
 
 import { AnimatedMessage } from "./animated-message";
 import {

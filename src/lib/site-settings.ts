@@ -1,7 +1,5 @@
-import {
-  normalizeTrackerFeatureSettings,
-  type TrackerFeatureSettings,
-} from "@/lib/tracker-settings";
+import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import { normalizeTrackerFeatureSettings } from "@insightflare/sdk-config/settings";
 
 export type TrackingStrength = "strong" | "smart" | "weak";
 

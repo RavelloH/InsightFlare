@@ -1,3 +1,75 @@
+import { permitsAnchorUi } from "@insightflare/sdk-config/anchor-ui";
+import {
+  acceptsCommerce,
+  type CommerceConfig,
+} from "@insightflare/sdk-config/commerce-bridge";
+import {
+  acceptsCustomDom,
+  type CustomDomConfig,
+} from "@insightflare/sdk-config/custom-dom";
+import {
+  acceptsDataLayer,
+  type DataLayerConfig,
+} from "@insightflare/sdk-config/data-layer";
+import { permitsElementObservation } from "@insightflare/sdk-config/element-observations";
+import type { EngagementConfig } from "@insightflare/sdk-config/engagement";
+import { acceptsEngagement } from "@insightflare/sdk-config/engagement";
+import type { FileDownloadConfig } from "@insightflare/sdk-config/file-download";
+import {
+  acceptsFileDownload,
+  DEFAULT_FILE_DOWNLOADS,
+} from "@insightflare/sdk-config/file-download";
+import { acceptsFileSelection } from "@insightflare/sdk-config/file-selection";
+import { allowsFormCopyEvent } from "@insightflare/sdk-config/form-copy-settings";
+import { permitsLinkEvent } from "@insightflare/sdk-config/link-observations";
+import type { HtmlMediaConfig } from "@insightflare/sdk-config/media";
+import {
+  acceptsHtmlMedia,
+  acceptsRemoteMedia,
+} from "@insightflare/sdk-config/media";
+import { acceptsOutboundUrlTarget } from "@insightflare/sdk-config/outbound-url-hook";
+import type {
+  NetworkConfig,
+  PrintConfig,
+} from "@insightflare/sdk-config/print-network";
+import { acceptsPrintNetwork } from "@insightflare/sdk-config/print-network";
+import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import { TRACKER_404_WITHHELD_PATH } from "@insightflare/sdk-config/settings";
+import type { SiteSearchConfig } from "@insightflare/sdk-config/site-search";
+import { acceptsSiteSearch } from "@insightflare/sdk-config/site-search";
+import type { WebMcpConfig } from "@insightflare/sdk-config/webmcp";
+import {
+  ANCHOR_NAVIGATION,
+  UI_INTERACTION,
+} from "@insightflare/sdk-core/anchor-ui";
+import {
+  ELEMENT_CLICK,
+  ELEMENT_IMPRESSION,
+} from "@insightflare/sdk-core/element-observations";
+import { ENGAGEMENT_EVENT_NAME } from "@insightflare/sdk-core/engagement";
+import {
+  DOWNLOAD_WITHHELD_PATH,
+  FILE_DOWNLOAD_NAME,
+} from "@insightflare/sdk-core/file-download";
+import { FILE_SELECTION_NAME } from "@insightflare/sdk-core/file-selection";
+import { linkFeatureFor } from "@insightflare/sdk-core/link-observations";
+import type { RemoteMediaProvider } from "@insightflare/sdk-core/media";
+import {
+  isMediaEventName,
+  MEDIA_WITHHELD_PATH,
+} from "@insightflare/sdk-core/media";
+import { printNetworkEvent } from "@insightflare/sdk-core/print-network";
+import { isPwaEvent } from "@insightflare/sdk-core/pwa";
+import {
+  NOT_FOUND_EVENT_NAME,
+  OUTBOUND_EVENT_NAME,
+} from "@insightflare/sdk-core/registry";
+import {
+  SITE_SEARCH_EVENT_NAME,
+  SITE_SEARCH_WITHHELD_PATH,
+} from "@insightflare/sdk-core/site-search";
+import { WEBMCP_EVENT_NAME } from "@insightflare/sdk-core/webmcp";
+
 import {
   BLOCKING_FIELD_IDS,
   type BlockingFieldId,
@@ -31,74 +103,6 @@ import type {
 } from "@/lib/edge/types";
 import type { TrackerPayloadKind } from "@/lib/edge/types";
 import { jsonCloneRecord } from "@/lib/edge/utils";
-import {
-  ANCHOR_NAVIGATION,
-  permitsAnchorUi,
-  UI_INTERACTION,
-} from "@/lib/events/anchor-ui";
-import {
-  acceptsCommerce,
-  type CommerceConfig,
-} from "@/lib/events/commerce-bridge";
-import {
-  acceptsCustomDom,
-  type CustomDomConfig,
-} from "@/lib/events/custom-dom";
-import {
-  acceptsDataLayer,
-  type DataLayerConfig,
-} from "@/lib/events/data-layer";
-import {
-  ELEMENT_CLICK,
-  ELEMENT_IMPRESSION,
-  permitsElementObservation,
-} from "@/lib/events/element-observations";
-import {
-  acceptsEngagement,
-  ENGAGEMENT_EVENT_NAME,
-  type EngagementConfig,
-} from "@/lib/events/engagement";
-import {
-  acceptsFileDownload,
-  DEFAULT_FILE_DOWNLOADS,
-  DOWNLOAD_WITHHELD_PATH,
-  FILE_DOWNLOAD_NAME,
-} from "@/lib/events/file-download";
-import {
-  acceptsFileSelection,
-  FILE_SELECTION_NAME,
-} from "@/lib/events/file-selection";
-import {
-  linkFeatureFor,
-  permitsLinkEvent,
-} from "@/lib/events/link-observations";
-import {
-  acceptsHtmlMedia,
-  acceptsRemoteMedia,
-  type HtmlMediaConfig,
-  isMediaEventName,
-  MEDIA_WITHHELD_PATH,
-  type RemoteMediaProvider,
-} from "@/lib/events/media";
-import { acceptsOutboundUrlTarget } from "@/lib/events/outbound-url-hook";
-import {
-  acceptsPrintNetwork,
-  type NetworkConfig,
-  type PrintConfig,
-  printNetworkEvent,
-} from "@/lib/events/print-network";
-import { isPwaEvent } from "@/lib/events/pwa";
-import {
-  NOT_FOUND_EVENT_NAME,
-  OUTBOUND_EVENT_NAME,
-} from "@/lib/events/registry";
-import {
-  acceptsSiteSearch,
-  SITE_SEARCH_EVENT_NAME,
-  SITE_SEARCH_WITHHELD_PATH,
-} from "@/lib/events/site-search";
-import { WEBMCP_EVENT_NAME, type WebMcpConfig } from "@/lib/events/webmcp";
-import { allowsFormCopyEvent } from "@/lib/form-copy-settings";
 import { assertContentSize, BODY_SIZE_LIMITS } from "@/lib/form-helpers";
 import {
   compileOrdinaryEventRules,
@@ -109,15 +113,7 @@ import {
   normalizeSiteScriptSettings,
   type TrackingStrength,
 } from "@/lib/site-settings";
-import {
-  allowsPathless404,
-  TRACKER_404_WITHHELD_PATH,
-  type TrackerFeatureSettings,
-} from "@/lib/tracker-settings";
-import type {
-  FileDownloadConfig,
-  SiteSearchConfig,
-} from "@/tracker/next/config";
+import { allowsPathless404 } from "@/lib/tracker-settings";
 const CORS_BASE_HEADERS = {
   "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
   "access-control-allow-headers": "content-type",

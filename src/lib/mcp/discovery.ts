@@ -1,9 +1,10 @@
+import { describeSystemEvents } from "@insightflare/sdk-core/registry";
+
 import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
 import { describeCardDefinition } from "@/lib/custom-dashboards/server/card-data-capabilities";
 import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
 import type { BrowserProducerState } from "@/lib/edge/sites/event-producer-selection";
-import { describeSystemEvents } from "@/lib/events/registry";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
 
 import { analyticCatalog } from "./analytic-catalog";

@@ -1,3 +1,5 @@
+import { hasConflictingBridgeMappings } from "@insightflare/sdk-config/settings";
+
 import { applyBlockingRulesPatch, parseBlockingRules } from "@/lib/blocking";
 import { assertIngestPathRules } from "@/lib/edge/ingest/processing/path-rules";
 import type { Env } from "@/lib/edge/types";
@@ -13,7 +15,6 @@ import {
   type SiteScriptSettings,
   type SiteTrackingConfig,
 } from "@/lib/site-settings";
-import { hasConflictingBridgeMappings } from "@/lib/tracker-settings";
 
 export class ConflictingBridgeMappingsError extends Error {
   constructor() {

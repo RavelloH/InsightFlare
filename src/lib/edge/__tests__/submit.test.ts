@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/settings";
+import { COLLECT_BATCH_LIMITS } from "@insightflare/sdk-core/collect-batch-v1";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
@@ -12,9 +14,7 @@ import {
 import type * as SiteSettingsStoreModule from "@/lib/edge/sites/settings-store";
 import { readSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
-import { COLLECT_BATCH_LIMITS } from "@/lib/events/collect-batch-v1";
 import type { SiteTrackingConfig } from "@/lib/site-settings";
-import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@/lib/tracker-settings";
 
 vi.mock("@/lib/edge/sites/settings-store", async () => {
   const actual = await vi.importActual<typeof SiteSettingsStoreModule>(

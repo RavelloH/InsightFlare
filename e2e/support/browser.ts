@@ -1,9 +1,8 @@
-import { expect, type Page, type Request } from "@playwright/test";
-
 import type {
   CollectBatchV1,
   CollectRecordV1,
-} from "../../src/lib/events/collect-batch-v1";
+} from "@insightflare/sdk-core/collect-batch-v1";
+import { expect, type Page, type Request } from "@playwright/test";
 
 type ApiEnvelope<T> = {
   data?: T;

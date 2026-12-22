@@ -101,11 +101,6 @@ function createBaselineWorktree(revision: string, destination: string): void {
     stdio: "inherit",
   });
   attachNodeModules(destination);
-  for (const artifact of ["sdk.min.ts", "sdk.no-perf.min.ts"]) {
-    const source = path.join(ROOT_DIR, "src", "tracker", artifact);
-    const target = path.join(destination, "src", "tracker", artifact);
-    if (fs.existsSync(source)) fs.copyFileSync(source, target);
-  }
 }
 
 function configureCanary(destination: string): void {

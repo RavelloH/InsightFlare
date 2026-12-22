@@ -1,3 +1,13 @@
+import { assembleTracker } from "@insightflare/sdk-browser/assemble";
+import {
+  TRACKER_BUILD,
+  TRACKER_FRAGMENTS,
+} from "@insightflare/sdk-browser/fragments.generated";
+import {
+  DEFAULT_TRACKER_FEATURE_SETTINGS,
+  planTrackerBuild,
+} from "@insightflare/sdk-config/settings";
+
 import { matchBlockingRules, parseBlockingRules } from "@/lib/blocking";
 import {
   COLLECT_TOKEN_TTL_SECONDS,
@@ -12,16 +22,7 @@ import {
 import type { Env } from "@/lib/edge/types";
 import { resolveSessionWindowMinutes } from "@/lib/edge/utils";
 import { sha256Hex } from "@/lib/sha256";
-import {
-  allowsPathless404,
-  DEFAULT_TRACKER_FEATURE_SETTINGS,
-  planTrackerBuild,
-} from "@/lib/tracker-settings";
-import { assembleTracker } from "@/tracker/next/assemble";
-import {
-  TRACKER_BUILD,
-  TRACKER_FRAGMENTS,
-} from "@/tracker/next/fragments.generated";
+import { allowsPathless404 } from "@/lib/tracker-settings";
 const SCRIPT_RESPONSE_CACHE_NAME = "insightflare-script-cache";
 const SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 10 * 60;
 const MAX_SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 24 * 60 * 60;

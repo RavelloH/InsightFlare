@@ -1,5 +1,6 @@
+import { systemEventRegistry } from "@insightflare/sdk-core/registry";
+
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
-import { systemEventRegistry } from "@/lib/events/registry";
 
 /**
  * System events (observation "#", business "@") are separate identities from

@@ -1,6 +1,7 @@
+import { currencyExponent } from "@insightflare/sdk-core/currencies";
+import { SYSTEM_EVENT_IDS } from "@insightflare/sdk-core/protocol";
+
 import type { DatabaseRuntime } from "@/lib/db";
-import { currencyExponent } from "@/lib/events/currencies";
-import { SYSTEM_EVENT_IDS } from "@/lib/events/protocol";
 
 /**
  * Revenue metrics from trusted system facts (@purchase / @refund). This is
