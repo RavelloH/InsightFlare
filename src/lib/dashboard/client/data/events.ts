@@ -336,7 +336,10 @@ export async function fetchEventTypeDetail(
     normalizedEventName === WEBMCP_EVENT_KEY ||
     normalizedEventName === NOT_FOUND_EVENT_KEY ||
     normalizedEventName === FORM_FIELD_EVENT_KEY ||
-    normalizedEventName === FILE_DOWNLOAD_EVENT_KEY
+    normalizedEventName === FILE_DOWNLOAD_EVENT_KEY ||
+    normalizedEventName === OUTBOUND_EVENT_KEY ||
+    isElementObservationKey(normalizedEventName) ||
+    isObservationReportKey(normalizedEventName)
   )
     return request;
   return request.catch((error) =>

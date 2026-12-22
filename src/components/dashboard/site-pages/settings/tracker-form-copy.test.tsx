@@ -164,6 +164,147 @@ describe("per-plugin form and copy settings", () => {
     }
   });
 
+  it("marks enabled plugins that saved blocking rules keep out of the script", async () => {
+    const copy = getMessages("en").siteSettings.plugins;
+    const value: TrackerFeatureSettings = {
+      ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+      pwa: true,
+      notFound: { configuredPaths: ["/404"] },
+    };
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const render = (allowed: boolean) =>
+      act(async () =>
+        root.render(
+          <TrackerPlugins
+            value={value}
+            saved={value}
+            onChange={() => {}}
+            outbound={false}
+            savedOutbound={false}
+            onOutboundChange={() => {}}
+            withheldUrlsAllowed={allowed}
+            sampleRate={0}
+            savedSampleRate={0}
+            onSampleRateChange={() => {}}
+            trackingStrength="strong"
+            onSave={() => {}}
+            unavailable={false}
+            locked={false}
+            saving={false}
+            ready
+            copy={copy}
+            loading={null}
+          />,
+        ),
+      );
+    const marked = (feature: string) =>
+      container
+        .querySelector(`#tracker-plugin-${feature}-status`)!
+        .textContent!.includes(copy.status.rulesBlocked);
+    try {
+      await render(false);
+      expect(marked("pwa")).toBe(true);
+      for (const feature of ["notFound", "pageview", "clipboard"])
+        expect(marked(feature), feature).toBe(false);
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
+  it("brings every plugin's configuration back when it is switched off and on", async () => {
+    const copy = getMessages("en").siteSettings.plugins;
+    const markers = [{ key: "pricing", selector: ".pro" }];
+    const initial: TrackerFeatureSettings = {
+      ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+      elementClick: { markers },
+      elementImpression: {
+        markers,
+        threshold: 75,
+        minVisibleMs: 2000,
+        maxObserved: 10,
+      },
+      internalLinks: { paths: ["/pricing"], hosts: [], keys: ["cta"] },
+      formInteraction: { rules: [{ key: "signup", type: "signup" }] },
+      fileSelection: { rules: [{ key: "attachment" }] },
+      notFound: { configuredPaths: ["/404"] },
+      fileDownloads: {
+        ...DEFAULT_FILE_DOWNLOADS,
+        extensions: ["pdf"],
+        allowedPaths: ["/docs/a.pdf"],
+      },
+      commerce: {
+        maxPerMinute: 5,
+        quoteCurrency: false,
+        itemKeys: [],
+        categories: [],
+        targets: { begin_checkout: "checkout" },
+      },
+      cmp: { provider: "explicit", category: "stats", timeoutMs: 5000 },
+    };
+    let current = initial;
+    function Settings() {
+      const [value, onChange] = useState(initial);
+      current = value;
+      return (
+        <TrackerPlugins
+          value={value}
+          saved={DEFAULT_TRACKER_FEATURE_SETTINGS}
+          onChange={onChange}
+          outbound={false}
+          savedOutbound={false}
+          onOutboundChange={() => {}}
+          sampleRate={0}
+          savedSampleRate={0}
+          onSampleRateChange={() => {}}
+          trackingStrength="strong"
+          onSave={() => {}}
+          unavailable={false}
+          locked={false}
+          saving={false}
+          ready
+          copy={copy}
+          loading={null}
+        />
+      );
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<Settings />));
+      for (const feature of [
+        "elementClick",
+        "elementImpression",
+        "internalLinks",
+        "formInteraction",
+        "fileSelection",
+        "notFound",
+        "fileDownloads",
+        "commerce",
+        "cmp",
+      ] as const) {
+        const toggle = () =>
+          act(async () =>
+            container
+              .querySelector<HTMLButtonElement>(
+                `[data-tracker-plugin="${feature}"] [role="switch"]`,
+              )!
+              .click(),
+          );
+        await toggle();
+        expect(current[feature], feature).toBe(false);
+        await toggle();
+        expect(current[feature], feature).toEqual(initial[feature]);
+      }
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
   it("reveals localized configuration under its own card, keeps other plugin off, and rejects unsafe edits", async () => {
     const copy = getMessages("en").siteSettings.plugins,
       saving = vi.fn();

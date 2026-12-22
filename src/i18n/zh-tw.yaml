@@ -2243,6 +2243,7 @@ siteSettings:
       modified: "設定已變更"
       invalid: "設定無效"
       privacyBlocked: "隱私模式下不載入"
+      rulesBlocked: 因封鎖規則暫停
     metadata:
       size: "外掛大小"
       category: "功能類別"

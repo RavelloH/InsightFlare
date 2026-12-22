@@ -75,6 +75,7 @@ import {
   DEFAULT_DEFERRED,
   DEFAULT_QUEUE,
   isTrackerFeatureSettings,
+  pausedByBlockingRules,
   type TrackerFeatureSettings,
 } from "@/lib/tracker-settings";
 import type { FileDownloadConfig } from "@/tracker/next/config";
@@ -350,12 +351,14 @@ const pluginCategory = Object.fromEntries(
 ) as Record<PluginCardFeature, keyof typeof pluginGroups>;
 
 type DeliveryField = keyof typeof DEFAULT_DEFERRED | keyof typeof DEFAULT_QUEUE;
+/** Enabled, but the current site policy keeps it out of the script. */
+type Suspension = "privacyBlocked" | "rulesBlocked";
 type Status = "pendingEnable" | "pendingDisable" | "modified" | "invalid";
 type PluginsCopy = {
   labels: Record<PluginCardFeature, string>;
   descriptions: Record<PluginCardFeature, string>;
   groups: Record<keyof typeof pluginGroups, string>;
-  status: Record<Status | "privacyBlocked", string>;
+  status: Record<Status | Suspension, string>;
   fields: Record<DeliveryField, string>;
   usage: Record<(typeof pluginUsage)[PluginCardFeature], string>;
   metadata: {
@@ -462,7 +465,7 @@ function TrackerPluginCard({
   previousEnabled: boolean;
   changed: boolean;
   valid: boolean;
-  privacy?: "privacyBlocked";
+  privacy?: Suspension;
   locked: boolean;
   onToggle: (enabled: boolean) => void;
   expanded: boolean;
@@ -726,11 +729,12 @@ function PluginDocumentation({
 export function TrackerPlugins({
   value,
   saved,
-  onChange,
+  onChange: commit,
   outbound,
   savedOutbound,
   onOutboundChange,
   outboundUrlHookAvailable,
+  withheldUrlsAllowed = true,
   sampleRate,
   savedSampleRate,
   onSampleRateChange,
@@ -750,6 +754,8 @@ export function TrackerPlugins({
   savedOutbound: boolean;
   onOutboundChange: (value: boolean) => void;
   outboundUrlHookAvailable?: boolean;
+  /** False while path, query or referrer blocking rules are saved. */
+  withheldUrlsAllowed?: boolean;
   sampleRate: number;
   savedSampleRate: number;
   onSampleRateChange: (value: number) => void;
@@ -762,6 +768,27 @@ export function TrackerPlugins({
   copy: PluginsCopy;
   loading: ReactNode;
 }) {
+  // Switching a plugin off and on again must bring its configuration back.
+  const lastConfig = useRef<Partial<TrackerFeatureSettings>>({});
+  function onChange(next: TrackerFeatureSettings) {
+    for (const key of Object.keys(value) as (keyof TrackerFeatureSettings)[])
+      if (value[key] && typeof value[key] === "object" && !next[key])
+        Object.assign(lastConfig.current, { [key]: value[key] });
+    commit(next);
+  }
+  function remembered<K extends keyof TrackerFeatureSettings>(key: K) {
+    type Config = Extract<TrackerFeatureSettings[K], object>;
+    const sources: Partial<TrackerFeatureSettings>[] = [
+      value,
+      lastConfig.current,
+      saved,
+    ];
+    for (const source of sources) {
+      const config: unknown = source[key];
+      if (config && typeof config === "object") return config as Config;
+    }
+    return undefined;
+  }
   const [commerceDraft, setCommerceDraft] = useState<string>();
   const [domDraft, setDomDraft] = useState<string>();
   const [mappingDraft, setMappingDraft] = useState<string>();
@@ -786,9 +813,8 @@ export function TrackerPlugins({
     Partial<Record<keyof FileDownloadConfig, string>>
   >({});
   const downloads =
-    typeof value.fileDownloads === "object"
-      ? value.fileDownloads
-      : DEFAULT_FILE_DOWNLOADS;
+    (value.fileDownloads !== true && remembered("fileDownloads")) ||
+    DEFAULT_FILE_DOWNLOADS;
   const downloadFields = Object.keys(
     DEFAULT_FILE_DOWNLOADS,
   ) as (keyof FileDownloadConfig)[];
@@ -813,9 +839,11 @@ export function TrackerPlugins({
   const [notFoundPathsDraft, setNotFoundPaths] = useState<string>();
   const notFoundPaths =
     notFoundPathsDraft ??
-    (typeof value.notFound === "object"
-      ? value.notFound.configuredPaths.join("\n")
-      : "");
+    (
+      (value.notFound !== true && remembered("notFound")) ||
+      undefined
+    )?.configuredPaths.join("\n") ??
+    "";
   function configured404Paths(text: string) {
     return text
       .split(/\r?\n/)
@@ -836,8 +864,11 @@ export function TrackerPlugins({
   const selected = features.filter((feature) =>
     Boolean(pluginValue(feature, false)),
   );
+  const paused = (feature: PluginCardFeature) =>
+    !withheldUrlsAllowed && pausedByBlockingRules(feature, value);
   const bytes = selected.reduce(
-    (sum, feature) => sum + TRACKER_PLUGIN_BYTES[feature],
+    (sum, feature) =>
+      paused(feature) ? sum : sum + TRACKER_PLUGIN_BYTES[feature],
     0,
   );
   const outboundTargetsChanged = isChanged(
@@ -855,10 +886,12 @@ export function TrackerPlugins({
     const current = pluginValue(feature, false);
     const previous = pluginValue(feature, true);
     const enabled = Boolean(current);
-    const privacy =
+    const privacy: Suspension | undefined =
       feature === "visitor" && trackingStrength === "weak"
         ? "privacyBlocked"
-        : undefined;
+        : paused(feature)
+          ? "rulesBlocked"
+          : undefined;
     const cardProps = {
       feature,
       copy,
@@ -967,7 +1000,7 @@ export function TrackerPlugins({
       );
     }
     if (feature === "fileSelection") {
-      const config = value.fileSelection || { rules: [] };
+      const config = remembered("fileSelection") ?? { rules: [] };
       const id = "site-settings-file-selection-rules";
       const text =
         fileSelectionDraft ??
@@ -1044,7 +1077,7 @@ export function TrackerPlugins({
       feature === "contactLinks" ||
       feature === "shareTracking"
     ) {
-      const config = value[feature] || defaultLinkSettings(feature);
+      const config = remembered(feature) ?? defaultLinkSettings(feature);
       return (
         <TrackerPluginCard
           key={feature}
@@ -1393,7 +1426,10 @@ export function TrackerPlugins({
           {...cardProps}
           valid={!c || isTrackerFeatureSettings({ ...saved, cmp: c })}
           onToggle={(on) =>
-            onChange({ ...value, cmp: on ? DEFAULT_CMP : false })
+            onChange({
+              ...value,
+              cmp: on ? (remembered("cmp") ?? DEFAULT_CMP) : false,
+            })
           }
         >
           {c && (
@@ -1454,7 +1490,10 @@ export function TrackerPlugins({
           valid={!cfg || isTrackerFeatureSettings({ ...saved, dataLayer: cfg })}
           onToggle={(checked) => {
             setMappingDraft(undefined);
-            onChange({ ...value, dataLayer: checked ? example : false });
+            onChange({
+              ...value,
+              dataLayer: checked ? (remembered("dataLayer") ?? example) : false,
+            });
           }}
         >
           {enabled && (
@@ -1509,7 +1548,10 @@ export function TrackerPlugins({
           valid={!cfg || isTrackerFeatureSettings({ ...saved, customDom: cfg })}
           onToggle={(checked) => {
             setDomDraft(undefined);
-            onChange({ ...value, customDom: checked ? example : false });
+            onChange({
+              ...value,
+              customDom: checked ? (remembered("customDom") ?? example) : false,
+            });
           }}
         >
           {enabled && (
@@ -1557,7 +1599,10 @@ export function TrackerPlugins({
           valid={!cfg || isTrackerFeatureSettings({ ...saved, commerce: cfg })}
           onToggle={(checked) => {
             setCommerceDraft(undefined);
-            onChange({ ...value, commerce: checked ? example : false });
+            onChange({
+              ...value,
+              commerce: checked ? (remembered("commerce") ?? example) : false,
+            });
           }}
         >
           {enabled && (
@@ -1734,7 +1779,9 @@ export function TrackerPlugins({
           }
           onToggle={(checked) => {
             setAnchorUiDraft((prev) => ({ ...prev, [feature]: undefined }));
-            onValue(checked ? defaults[feature] : false);
+            onValue(
+              checked ? (remembered(feature) ?? defaults[feature]) : false,
+            );
           }}
         >
           {configured && (
@@ -1762,7 +1809,7 @@ export function TrackerPlugins({
     }
     if (feature === "elementClick" || feature === "elementImpression") {
       const current = value[feature];
-      const detail = value.elementImpression || {
+      const detail = remembered("elementImpression") ?? {
         markers: [],
         threshold: 50,
         minVisibleMs: 1000,
@@ -1770,9 +1817,9 @@ export function TrackerPlugins({
       };
       const text =
         ruleDraft[feature] ??
-        (current
-          ? current.markers
-              .map((m) =>
+        (remembered(feature)
+          ? remembered(feature)!
+              .markers.map((m) =>
                 [m.key, m.group ?? "", m.selector ?? ""]
                   .join("|")
                   .replace(/\|+$/u, ""),
@@ -1880,7 +1927,7 @@ export function TrackerPlugins({
       feature === "clipboard" ||
       feature === "formField"
     ) {
-      const cfg = value[feature] || { rules: [] };
+      const cfg = remembered(feature) ?? { rules: [] };
       const text =
         bindingDrafts[feature] ??
         cfg.rules
@@ -2023,8 +2070,8 @@ export function TrackerPlugins({
               ...value,
               [feature]: checked
                 ? feature === "printTracking"
-                  ? saved.printTracking || DEFAULT_PRINT
-                  : saved.networkConnectivity || DEFAULT_NETWORK
+                  ? (remembered("printTracking") ?? DEFAULT_PRINT)
+                  : (remembered("networkConnectivity") ?? DEFAULT_NETWORK)
                 : false,
             })
           }
@@ -2133,7 +2180,7 @@ export function TrackerPlugins({
             onChange({
               ...value,
               engagement: checked
-                ? saved.engagement || DEFAULT_ENGAGEMENT
+                ? (remembered("engagement") ?? DEFAULT_ENGAGEMENT)
                 : false,
             })
           }

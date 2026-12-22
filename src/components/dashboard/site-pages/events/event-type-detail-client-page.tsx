@@ -593,9 +593,17 @@ export const EventTypeDetailClientPage = memo(
         </div>
       );
 
-    // A failed 404 query is not a measured zero. Keep the ordinary event fallback unchanged.
+    // A failed report query is not a measured zero. Keep the ordinary event fallback unchanged.
     const missingReport =
-      (isNotFound || isDownloads || isSiteSearch || isMedia || isFormField) &&
+      (isNotFound ||
+        isDownloads ||
+        isSiteSearch ||
+        isMedia ||
+        isFormField ||
+        isOutbound ||
+        isElementObservation ||
+        observationKind ||
+        supplementalKind) &&
       error &&
       !data?.current;
     if (!eventName || missingReport) {

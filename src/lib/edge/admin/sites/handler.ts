@@ -44,7 +44,7 @@ import { IngestPathRulesValidationError } from "@/lib/edge/ingest/processing/pat
 import {
   ConflictingBridgeMappingsError,
   deleteSiteScriptSettings,
-  readSiteTrackingConfig,
+  readSiteTrackingConfigDirect,
   upsertSiteScriptSettings,
   upsertSiteTrackingConfig,
   UrlParameterPolicyUnavailableError,
@@ -461,7 +461,8 @@ export async function handleSiteConfigAdmin(
     if (!(await canReadSite(env, a, siteId)))
       return forb("Site access denied", undefined, req);
     try {
-      const settings = await readSiteTrackingConfig(env, siteId);
+      // Editors save whole plugin sets: never hand them a stale edge copy.
+      const settings = await readSiteTrackingConfigDirect(env, siteId);
       return jsonResponseFor(req, {
         ok: true,
         data: settings ?? {

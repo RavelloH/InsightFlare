@@ -2272,6 +2272,7 @@ siteSettings:
       modified: "Configuration changed"
       invalid: "Invalid configuration"
       privacyBlocked: "Not loaded in privacy mode"
+      rulesBlocked: Paused by blocking rules
     metadata:
       size: "Plugin size"
       category: "Category"

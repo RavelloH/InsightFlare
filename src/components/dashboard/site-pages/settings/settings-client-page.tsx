@@ -55,7 +55,7 @@ import {
   RiShareForwardLine,
   RiTestTubeLine,
 } from "@remixicon/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { HighlightedCode } from "@/components/code/highlighted-code";
@@ -475,6 +475,7 @@ export function SettingsClientPage({
     [applyOrdinaryEventSettings, applyPathAliasSettings],
   );
 
+  const queryClient = useQueryClient();
   const siteConfigQuery = useQuery({
     ...siteConfigQueryOptions(userId, site.id, deferredConfig),
     initialData: initialData?.config,
@@ -542,6 +543,20 @@ export function SettingsClientPage({
     scriptSnippetQuery.isPending,
     site.id,
   ]);
+
+  // Returning to this page within the cache lifetime must start from what was
+  // saved, not from the response this visit loaded: plugins save as a whole.
+  async function saveSiteConfig(config: Record<string, unknown>) {
+    const response = await postJson<SiteSettingsConfig>("site-config", {
+      siteId: site.id,
+      config,
+    });
+    queryClient.setQueryData(
+      siteConfigQueryOptions(userId, site.id).queryKey,
+      response,
+    );
+    return response;
+  }
 
   async function handleSave() {
     if (name.trim().length < 2) {
@@ -644,10 +659,7 @@ export function SettingsClientPage({
   }
 
   async function persistTrackingSettings(input: Record<string, unknown>) {
-    const savedSettings = await postJson<SiteSettingsConfig>("site-config", {
-      siteId: site.id,
-      config: input,
-    });
+    const savedSettings = await saveSiteConfig(input);
     applyTrackerSettings(savedSettings, input);
     toast.success(
       `${copy.toasts.saved} ${copy.toasts.settingsPropagationHint}`,
@@ -658,10 +670,7 @@ export function SettingsClientPage({
     if (settingsLocked || browserTrackingDisabled || trackingSaving) return;
     setSavingPathAliases(true);
     try {
-      const response = await postJson<SiteSettingsConfig>("site-config", {
-        siteId: site.id,
-        config: { ingestPathRules },
-      });
+      const response = await saveSiteConfig({ ingestPathRules });
       // Updating aliases must not discard unsaved tracking and plugin edits.
       applyPathAliasSettings(response, true);
       toast.success(copy.toasts.saved);
@@ -678,10 +687,7 @@ export function SettingsClientPage({
     if (settingsLocked || browserTrackingDisabled || trackingSaving) return;
     setSavingOrdinaryEvents(true);
     try {
-      const response = await postJson<SiteSettingsConfig>("site-config", {
-        siteId: site.id,
-        config: { ingestEventRules },
-      });
+      const response = await saveSiteConfig({ ingestEventRules });
       // Do not update unrelated unsaved tracker or plugin fields.
       applyOrdinaryEventSettings(response, true);
       toast.success(copy.toasts.saved);
@@ -1640,7 +1646,7 @@ export function SettingsClientPage({
         </Card>
         {!settingsLocked && !browserTrackingDisabled && (
           <PathAliasSettings
-            key={site.id}
+            key={`aliases-${site.id}`}
             copy={copy.pathAliases}
             value={pathAliases}
             saved={savedPathAliases}
@@ -1653,7 +1659,7 @@ export function SettingsClientPage({
         )}
         {!settingsLocked && !browserTrackingDisabled && (
           <OrdinaryEventProjectionSettings
-            key={site.id}
+            key={`events-${site.id}`}
             copy={copy.ordinaryEvents}
             value={ordinaryEvents}
             saved={savedOrdinaryEvents}
@@ -1683,6 +1689,7 @@ export function SettingsClientPage({
             persistedSettings.pageUrlHookEnabled &&
             persistedSettings.pageUrlHookAllowed
           }
+          withheldUrlsAllowed={persistedSettings.pageUrlHookAllowed}
           sampleRate={normalizedPerformanceSampleRate}
           savedSampleRate={persistedSettings.performanceSampleRate}
           onSampleRateChange={setPerformanceSampleRate}

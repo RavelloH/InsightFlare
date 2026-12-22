@@ -26,7 +26,7 @@ import type * as SettingsStoreModule from "@/lib/edge/sites/settings-store";
 import {
   deleteSiteScriptSettings,
   readSiteScriptSettings,
-  readSiteTrackingConfig,
+  readSiteTrackingConfigDirect,
   upsertSiteScriptSettings,
   upsertSiteTrackingConfig,
 } from "@/lib/edge/sites/settings-store";
@@ -65,7 +65,7 @@ vi.mock("@/lib/edge/auth/session-auth", async (importOriginal) => ({
 vi.mock("@/lib/edge/sites/settings-store", async (importOriginal) => ({
   ...(await importOriginal<typeof SettingsStoreModule>()),
   deleteSiteScriptSettings: vi.fn(),
-  readSiteTrackingConfig: vi.fn(),
+  readSiteTrackingConfigDirect: vi.fn(),
   readSiteScriptSettings: vi.fn(),
   upsertSiteTrackingConfig: vi.fn(),
   upsertSiteScriptSettings: vi.fn(),
@@ -110,7 +110,7 @@ type ActualSessionAuth = {
 const requireSessionMock = vi.mocked(requireSession);
 const readSiteScriptSettingsMock = vi.mocked(readSiteScriptSettings);
 const upsertSiteScriptSettingsMock = vi.mocked(upsertSiteScriptSettings);
-const readSiteTrackingConfigMock = vi.mocked(readSiteTrackingConfig);
+const readSiteTrackingConfigMock = vi.mocked(readSiteTrackingConfigDirect);
 const upsertSiteTrackingConfigMock = vi.mocked(upsertSiteTrackingConfig);
 const deleteSiteScriptSettingsMock = vi.mocked(deleteSiteScriptSettings);
 const adminSession: EdgeSessionClaims = {

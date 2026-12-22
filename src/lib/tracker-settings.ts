@@ -45,6 +45,7 @@ import type {
   SiteSearchConfig,
   TrackerFeature,
 } from "@/tracker/next/config";
+import { TRACKER_FEATURE_DEPENDENCIES } from "@/tracker/next/config";
 
 import {
   type AnchorConfig,
@@ -68,6 +69,18 @@ export function allowsPathless404(rules: ParsedBlockingRules): boolean {
     rules.fields.queryParameters.rules.length === 0 &&
     rules.fields.referrers.rules.length === 0
   );
+}
+
+/** Installed but not shipped while blocking rules need a withheld URL. Not
+ * found keeps running for the paths it was given. */
+export function pausedByBlockingRules(
+  feature: TrackerFeature,
+  features: TrackerFeatureSettings,
+): boolean {
+  const { notFound } = features;
+  if (feature === "notFound")
+    return !(typeof notFound === "object" && notFound.configuredPaths.length);
+  return TRACKER_FEATURE_DEPENDENCIES[feature].includes("observation");
 }
 
 /** Exact, site-local routes that itself render a known error page. */

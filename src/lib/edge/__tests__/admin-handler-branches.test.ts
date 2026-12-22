@@ -32,7 +32,7 @@ import {
 import {
   deleteSiteScriptSettings,
   readSiteScriptSettings,
-  readSiteTrackingConfig,
+  readSiteTrackingConfigDirect,
   upsertSiteScriptSettings,
   upsertSiteTrackingConfig,
 } from "@/lib/edge/sites/settings-store";
@@ -88,7 +88,7 @@ vi.mock("@/lib/edge/admin/access", () => ({
 vi.mock(import("@/lib/edge/sites/settings-store"), async (importOriginal) => ({
   ...(await importOriginal()),
   deleteSiteScriptSettings: vi.fn(),
-  readSiteTrackingConfig: vi.fn(),
+  readSiteTrackingConfigDirect: vi.fn(),
   readSiteScriptSettings: vi.fn(),
   upsertSiteTrackingConfig: vi.fn(),
   upsertSiteScriptSettings: vi.fn(),
@@ -155,7 +155,7 @@ const teamGroupsForSessionMock = vi.mocked(teamGroupsForSession);
 const teamsForMock = vi.mocked(teamsFor);
 const verifyPasswordMock = vi.mocked(verifyPassword);
 const deleteSiteScriptSettingsMock = vi.mocked(deleteSiteScriptSettings);
-const readSiteTrackingConfigMock = vi.mocked(readSiteTrackingConfig);
+const readSiteTrackingConfigMock = vi.mocked(readSiteTrackingConfigDirect);
 const readSiteScriptSettingsMock = vi.mocked(readSiteScriptSettings);
 const upsertSiteTrackingConfigMock = vi.mocked(upsertSiteTrackingConfig);
 const upsertSiteScriptSettingsMock = vi.mocked(upsertSiteScriptSettings);

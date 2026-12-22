@@ -2240,6 +2240,7 @@ siteSettings:
       modified: "配置已修改"
       invalid: "配置无效"
       privacyBlocked: "隐私模式下不加载"
+      rulesBlocked: 因屏蔽规则暂停
     metadata:
       size: "插件体积"
       category: "功能类别"

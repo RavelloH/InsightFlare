@@ -2245,6 +2245,7 @@ siteSettings:
       modified: "設定変更済み"
       invalid: "無効な設定"
       privacyBlocked: "プライバシーモードでは読み込まれません"
+      rulesBlocked: ブロックルールにより一時停止中
     metadata:
       size: "プラグインサイズ"
       category: "カテゴリー"

@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 
 import { previewSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
-import { normalizeSiteTrackingConfig } from "@/lib/site-settings";
+import {
+  DEFAULT_SITE_SCRIPT_SETTINGS,
+  normalizeSiteTrackingConfig,
+} from "@/lib/site-settings";
 import {
   DEFAULT_TRACKER_FEATURE_SETTINGS,
   isTrackerFeatureSettings,
   normalizeTrackerFeatureSettings,
+  pausedByBlockingRules,
   planTrackerBuild,
 } from "@/lib/tracker-settings";
+import { TRACKER_FEATURES } from "@/tracker/next/config";
 
 const settings = {
   trackQueryParams: true,
@@ -645,6 +650,59 @@ describe("tracker feature settings", () => {
     expect(
       planTrackerBuild({ ...planInput, features: existing.trackerFeatures! }),
     ).toEqual(planTrackerBuild({ ...planInput, features: base }));
+  });
+
+  it("names exactly the plugins that blocking rules keep out of the script", () => {
+    const markers = [{ key: "cta" }];
+    const rules = [{ key: "signup" }];
+    const media = {
+      mediaKeys: ["intro"],
+      mediaTypes: ["video"],
+      milestones: [],
+      reportPause: true,
+    };
+    // Planning only looks at whether each plugin is configured.
+    const features = {
+      ...Object.fromEntries(TRACKER_FEATURES.map((name) => [name, {}])),
+      ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+      fileDownloads: true,
+      notFound: true,
+      elementClick: { markers },
+      elementImpression: { markers },
+      formInteraction: { rules },
+      formField: { rules },
+      clipboard: { rules },
+      fileSelection: { rules },
+      htmlMedia: media,
+      youtube: media,
+      vimeo: media,
+    } as unknown as typeof DEFAULT_TRACKER_FEATURE_SETTINGS;
+    const plan = (pathless404: boolean) =>
+      planTrackerBuild({
+        siteId: "one",
+        collectToken: "t",
+        settings: {
+          ...DEFAULT_SITE_SCRIPT_SETTINGS,
+          autoTrackOutboundLinks: true,
+        },
+        euMode: false,
+        sessionWindowMs: 1_000,
+        features,
+        pathless404,
+        allowPathlessDownloads: pathless404,
+      }).features;
+    const shipped = plan(false);
+    const paused = plan(true).filter((name) => !shipped.includes(name));
+    expect(paused).toHaveLength(25);
+    expect(
+      TRACKER_FEATURES.filter((name) => pausedByBlockingRules(name, features)),
+    ).toEqual(TRACKER_FEATURES.filter((name) => paused.includes(name)));
+    expect(
+      pausedByBlockingRules("notFound", {
+        ...features,
+        notFound: { configuredPaths: ["/404"] },
+      }),
+    ).toBe(false);
   });
 
   it("keeps explicit false and clamps delivery options", () => {

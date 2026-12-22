@@ -377,6 +377,21 @@ export function EventsClientPage({
     },
     [pathname, searchParams],
   );
+  // The chart reports the raw name, which a system series may share with an
+  // ordinary event.
+  const trendSeries = trend.series;
+  const openTrendEvent = useCallback(
+    (eventName: string) => {
+      const system = trendSeries.some(
+        (series) =>
+          series.eventName === eventName &&
+          series.kind !== undefined &&
+          series.kind !== "custom",
+      );
+      if (!system) openEventType(eventName);
+    },
+    [openEventType, trendSeries],
+  );
   const closeEventType = useCallback(() => {
     const params = new URLSearchParams(globalThis.window.location.search);
     if (!params.has(DETAIL_QUERY_PARAM)) return;
@@ -610,7 +625,7 @@ export function EventsClientPage({
           cumulativeLabel={messages.common.cumulativeEvents}
           currentPeriodLabel={messages.dashboardHeader.compareCurrentPeriod}
           comparisonLabel={comparisonLabel}
-          onSelectEvent={openEventType}
+          onSelectEvent={openTrendEvent}
           annotations={annotations}
         />
       </div>
