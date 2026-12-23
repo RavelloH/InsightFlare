@@ -7,7 +7,17 @@ import {
 } from "@insightflare/ui/card";
 import { Disclosure } from "@insightflare/ui/disclosure";
 import { OverlayScrollbar } from "@insightflare/ui/overlay-scrollbar";
-import { RiFileCopyLine, RiTerminalBoxLine } from "@remixicon/react";
+import {
+  RiBugLine,
+  RiFileCopyLine,
+  RiFilter3Line,
+  RiFlashlightLine,
+  RiLinksLine,
+  RiPlugLine,
+  RiShieldCheckLine,
+  RiTerminalBoxLine,
+  RiUserLine,
+} from "@remixicon/react";
 
 import {
   HighlightedCode,
@@ -59,6 +69,7 @@ export function SdkGuide({
   const beforeScript = (code: string) =>
     `<script>\n${code.replace(/^/gm, "  ")}\n</script>${script && `\n${script}`}`;
   const topics: {
+    icon: typeof RiBugLine;
     title: string;
     description: string;
     notes: string[];
@@ -66,11 +77,13 @@ export function SdkGuide({
   }[] = [
     {
       ...guide.events,
+      icon: RiFlashlightLine,
       notes: [guide.events.usage, guide.ready],
       samples: [{ code: SDK_EXAMPLES.events, language: "javascript" }],
     },
     {
       ...guide.identify,
+      icon: RiUserLine,
       notes: [guide.identify.usage],
       samples: [
         { code: SDK_EXAMPLES.identify, language: "javascript" },
@@ -79,6 +92,7 @@ export function SdkGuide({
     },
     {
       ...guide.consent,
+      icon: RiShieldCheckLine,
       notes: [
         guide.consent.usage,
         formatI18nTemplate(guide.consent.deferred, {
@@ -94,6 +108,7 @@ export function SdkGuide({
     },
     {
       ...guide.beforeSend,
+      icon: RiFilter3Line,
       notes: [guide.beforeSend.usage, guide.options],
       samples: [
         { code: beforeScript(SDK_EXAMPLES.beforeSend), language: "html" },
@@ -101,6 +116,7 @@ export function SdkGuide({
     },
     {
       ...guide.transformUrl,
+      icon: RiLinksLine,
       notes: [
         formatI18nTemplate(guide.transformUrl.required, {
           section: copy.sections.collection.title,
@@ -115,6 +131,7 @@ export function SdkGuide({
     },
     {
       ...guide.disable,
+      icon: RiPlugLine,
       notes: [
         formatI18nTemplate(guide.disable.usage, {
           section: copy.plugins.title,
@@ -125,6 +142,7 @@ export function SdkGuide({
     },
     {
       ...guide.debug,
+      icon: RiBugLine,
       notes: [
         formatI18nTemplate(guide.debug.usage, {
           plugin: copy.plugins.labels.debug,
@@ -144,14 +162,17 @@ export function SdkGuide({
         <CardDescription>{guide.description}</CardDescription>
       </CardHeader>
       <div>
-        {topics.map(({ title, description, notes, samples }) => (
+        {topics.map(({ icon: Icon, title, description, notes, samples }) => (
           <Disclosure
             key={title}
             triggerClassName="px-4"
             contentClassName="px-4"
             title={
               <span className="block space-y-1">
-                <span className="block text-sm">{title}</span>
+                <span className="flex items-center gap-2 text-sm">
+                  <Icon className="size-4 shrink-0" />
+                  {title}
+                </span>
                 <span className="block font-normal text-muted-foreground">
                   {description}
                 </span>
