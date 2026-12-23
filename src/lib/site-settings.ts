@@ -1,3 +1,8 @@
+import {
+  normalizeTrackerFeatureSettings,
+  type TrackerFeatureSettings,
+} from "@/lib/tracker-settings";
+
 export type TrackingStrength = "strong" | "smart" | "weak";
 
 export interface SiteScriptSettings {
@@ -31,6 +36,14 @@ export interface SiteSettingsConfig extends Omit<
   hostingProxyBlockingEnabled?: boolean;
   /** Raw versioned rules are kept for the shared blocking parser. */
   blockingRules?: SiteSettingsJsonValue;
+  /** Server-only exact aliases; never included in script settings. */
+  ingestPathRules?: SiteSettingsJsonValue;
+  /** Explicit owner opt-in to the precompiled page URL hook. */
+  pageUrlHookEnabled?: boolean;
+  /** Bounded ordinary-event projection used only by trusted /submit. */
+  ingestEventRules?: SiteSettingsJsonValue;
+  /** Tracker feature selection; absent means the v6-compatible default. */
+  trackerFeatures?: TrackerFeatureSettings;
 }
 
 export interface SiteTrackingConfig extends SiteSettingsConfig {
@@ -279,6 +292,22 @@ export function normalizeSiteTrackingConfig(
     ...settings,
     ...(source.blockingRules !== undefined
       ? { blockingRules: source.blockingRules as SiteSettingsJsonValue }
+      : {}),
+    ...(source.ingestEventRules !== undefined
+      ? { ingestEventRules: source.ingestEventRules as SiteSettingsJsonValue }
+      : {}),
+    ...(source.ingestPathRules !== undefined
+      ? { ingestPathRules: source.ingestPathRules as SiteSettingsJsonValue }
+      : {}),
+    ...(typeof source.pageUrlHookEnabled === "boolean"
+      ? { pageUrlHookEnabled: source.pageUrlHookEnabled }
+      : {}),
+    ...(source.trackerFeatures !== undefined
+      ? {
+          trackerFeatures: normalizeTrackerFeatureSettings(
+            source.trackerFeatures,
+          ),
+        }
       : {}),
   };
 }

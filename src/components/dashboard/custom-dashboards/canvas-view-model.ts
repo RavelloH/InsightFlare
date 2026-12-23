@@ -62,8 +62,12 @@ export interface CanvasViewModel {
   readonly family: RenderFamily;
   readonly presetId: PresetId | null;
   readonly roles: Readonly<Record<string, readonly CanvasBoundField[]>>;
+  /**
+   * The reference-period fields, position for position with `roles`: a
+   * binding without reference data leaves its place empty.
+   */
   readonly referenceRoles: Readonly<
-    Record<string, readonly CanvasBoundField[]>
+    Record<string, readonly (CanvasBoundField | undefined)[]>
   >;
   readonly datasets: readonly TypedDataset[];
   readonly reference: readonly TypedDataset[];
@@ -96,6 +100,64 @@ function resolveRoles(
         const field = boundCanvasField(datasets, ref);
         return field ? [field] : [];
       }),
+    ]),
+  );
+}
+
+/** The server's category rows per period. */
+const CATEGORY_HEAD_ROWS = 20;
+
+/**
+ * A fixed report reads more categories for the previous period, to find where
+ * the current ones ranked then. Only those and the previous top rows are
+ * kept, so its totals and "Other" cover what the current period's do.
+ */
+function trimReference(
+  datasets: readonly TypedDataset[],
+  reference: readonly TypedDataset[],
+): readonly TypedDataset[] {
+  return reference.map((dataset) => {
+    const current = datasets.find(({ id }) => id === dataset.id);
+    if (!current?.metadata.categoryShare) return dataset;
+    if (dataset.rows.length <= CATEGORY_HEAD_ROWS) return dataset;
+    const keys = new Set(current.rows.map(({ key }) => createDatasetKey(key)));
+    return {
+      ...dataset,
+      rows: dataset.rows.filter(
+        ({ key }, index) =>
+          index < CATEGORY_HEAD_ROWS || keys.has(createDatasetKey(key)),
+      ),
+    };
+  });
+}
+
+/** One slot per field in `roles`, matched to the reference by its binding. */
+function resolveReferenceRoles(
+  roles: Readonly<Record<string, readonly CanvasBoundField[]>>,
+  reference: readonly TypedDataset[],
+): CanvasViewModel["referenceRoles"] {
+  return Object.fromEntries(
+    Object.entries(roles).map(([role, fields]) => [
+      role,
+      fields.map(({ ref }) => boundCanvasField(reference, ref)),
+    ]),
+  );
+}
+
+/**
+ * The reference fields as a role map, to read the previous period by the same
+ * rules as the current one. A role with a gap is left out whole, so fields
+ * never move to another's place.
+ */
+export function completeReferenceRoles(
+  model: Pick<CanvasViewModel, "referenceRoles">,
+): CanvasViewModel["roles"] {
+  return Object.fromEntries(
+    Object.entries(model.referenceRoles).map(([role, fields]) => [
+      role,
+      fields.every((field): field is CanvasBoundField => field !== undefined)
+        ? fields
+        : [],
     ]),
   );
 }
@@ -281,6 +343,23 @@ export function canvasShareWhole(
   };
 }
 
+/**
+ * The same for the previous period. A native comparison reads the whole
+ * reference without stating a total, so its rows are the whole unless it says
+ * it was cut.
+ */
+export function canvasPreviousShareWhole(
+  field: CanvasBoundField,
+  returned: number,
+): ReturnType<typeof canvasShareWhole> {
+  const share = canvasShareWhole(field, returned);
+  if (share) return share;
+  const { truncated, completeness } = field.dataset.metadata;
+  return truncated || completeness === "partial"
+    ? null
+    : { whole: returned, rest: 0, unlisted: false };
+}
+
 export function hasCanvasCompletePartition(field: CanvasBoundField): boolean {
   const { dataset, column } = field;
   const {
@@ -380,25 +459,205 @@ function withoutUnreadOptionalFields(
   return changed ? { ...visual, bindings } : visual;
 }
 
+/** Names given in the editor replace the columns' own, wherever one shows. */
+function withAuthoredLabels(
+  datasets: readonly TypedDataset[],
+  visual: VisualizationV2,
+): readonly TypedDataset[] {
+  return datasets.map((dataset) => {
+    const labels = new Map(
+      visual.overrides.flatMap(({ ref, style }) =>
+        ref.datasetId === dataset.id && style.label
+          ? [[ref.fieldId, style.label] as const]
+          : [],
+      ),
+    );
+    if (!labels.size) return dataset;
+    return {
+      ...dataset,
+      columns: dataset.columns.map((column) => ({
+        ...column,
+        label: labels.get(column.id) ?? column.label,
+      })),
+    };
+  });
+}
+
+/** The roles that name a chart's categories: one row is drawn for each. */
+const CATEGORY_ROLES: Partial<Record<PresetId, readonly string[]>> = {
+  "category-bar": ["category", "series"],
+  dumbbell: ["category"],
+  slope: ["category"],
+  lollipop: ["category"],
+  "diverging-bar": ["category"],
+  "range-bar": ["category"],
+  waterfall: ["order"],
+  pareto: ["category"],
+  radar: ["dimension", "series"],
+  pie: ["category"],
+  donut: ["category"],
+  "ratio-bar": ["category"],
+  waffle: ["category"],
+  treemap: ["hierarchy"],
+  sunburst: ["hierarchy"],
+  icicle: ["hierarchy"],
+  mosaic: ["categoryX", "categoryY"],
+  heatmap: ["x", "y"],
+  "bubble-matrix": ["x", "y"],
+  "geo-map": ["location"],
+  "pivot-table": ["rows", "columns"],
+};
+
+function sumCells(cells: readonly DatasetValue[]): DatasetValue {
+  const values = cells.flatMap((cell) =>
+    cell.kind === "value" && typeof cell.value !== "object" ? [cell.value] : [],
+  );
+  if (!values.length) return cells[0] ?? MISSING_DATASET_VALUE;
+  if (
+    values.every((value) =>
+      typeof value === "number"
+        ? Number.isSafeInteger(value)
+        : typeof value === "string" && /^-?\d+$/.test(value),
+    )
+  ) {
+    const total = values.reduce<bigint>(
+      (sum, value) => sum + BigInt(value as number | string),
+      0n,
+    );
+    const number = Number(total);
+    return {
+      kind: "value",
+      value: Number.isSafeInteger(number) ? number : String(total),
+    };
+  }
+  return {
+    kind: "value",
+    value: values.reduce<number>((sum, value) => sum + Number(value), 0),
+  };
+}
+
+/**
+ * A query grouped by more dimensions than the chart shows repeats its
+ * categories, so sums are added up over the ones left out. Null when the
+ * repeated rows cannot be added up.
+ */
+function groupByCategories(
+  dataset: TypedDataset,
+  categories: readonly ColumnRef[],
+  bound: readonly ColumnRef[],
+): TypedDataset | null {
+  if (dataset.kind !== "table") return dataset;
+  const has = (refs: readonly ColumnRef[], id: string) =>
+    refs.some((ref) => ref.datasetId === dataset.id && ref.fieldId === id);
+  const names = dataset.columns
+    .map(({ id }) => id)
+    .filter((id) => has(categories, id));
+  if (!names.length) return dataset;
+  const groups = new Map<string, DatasetRow[]>();
+  for (const row of dataset.rows) {
+    const key = createDatasetKey(names.map((id) => readDatasetValue(row, id)));
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  if (groups.size === dataset.rows.length) return dataset;
+  const summed = (column: DatasetColumn) =>
+    column.role === "measure" && column.additivity === "additive";
+  const { completeness, truncated, cursor } = dataset.metadata;
+  if (
+    completeness !== "complete" ||
+    truncated ||
+    cursor ||
+    dataset.columns.some(
+      (column) =>
+        column.role === "measure" && !summed(column) && has(bound, column.id),
+    )
+  )
+    return null;
+  const repeated = [...groups.values()];
+  const columns = dataset.columns.filter(
+    (column) =>
+      names.includes(column.id) ||
+      summed(column) ||
+      repeated.every((rows) => {
+        const same = createDatasetKey([readDatasetValue(rows[0]!, column.id)]);
+        return rows.every(
+          (row) =>
+            createDatasetKey([readDatasetValue(row, column.id)]) === same,
+        );
+      }),
+  );
+  return {
+    ...dataset,
+    columns,
+    rows: repeated.map((rows) => ({
+      key: names.map((id) => readDatasetValue(rows[0]!, id)),
+      values: Object.fromEntries(
+        columns.map((column) => [
+          column.id,
+          summed(column)
+            ? sumCells(rows.map((row) => readDatasetValue(row, column.id)))
+            : readDatasetValue(rows[0]!, column.id),
+        ]),
+      ),
+    })),
+  };
+}
+
 /** Shares are drawn over a ranked breakdown's own whole, when it has one. */
 function sharePreset(visual: VisualizationV2) {
   return (
     visual.mode === "preset" &&
-    ["pie", "donut", "ratio-bar"].includes(visual.presetId)
+    [
+      "pie",
+      "donut",
+      "ratio-bar",
+      "waffle",
+      "pareto",
+      "treemap",
+      "sunburst",
+      "icicle",
+    ].includes(visual.presetId)
   );
 }
 
 export function buildCanvasViewModel(
   stored: VisualizationV2,
-  datasets: readonly TypedDataset[],
-  reference: readonly TypedDataset[],
+  read: readonly TypedDataset[],
+  fetched: readonly TypedDataset[],
   size: CardSize,
 ): CanvasViewModel {
+  let datasets = withAuthoredLabels(read, stored);
+  let reference = trimReference(datasets, withAuthoredLabels(fetched, stored));
   // Compile against the chart as saved (its own roles, sizes and options);
   // render the form it is of (step as a line, violin as a density...).
   const saved = withoutUnreadOptionalFields(stored, datasets);
   const visual = canvasRenderVisual(saved);
   const issues: VisualIssue[] = [];
+  const categoryRoles =
+    saved.mode === "preset" ? CATEGORY_ROLES[saved.presetId as PresetId] : null;
+  if (saved.mode === "preset" && categoryRoles) {
+    const bound = Object.values(saved.bindings).flat();
+    // Each query a chart reads names its categories by the same field.
+    const categories = categoryRoles
+      .flatMap((role) => saved.bindings[role] ?? [])
+      .flatMap(({ fieldId }) =>
+        bound.map(({ datasetId }) => ({ datasetId, fieldId })),
+      );
+    const group = (dataset: TypedDataset) =>
+      groupByCategories(dataset, categories, bound);
+    datasets = datasets.map((dataset) => {
+      const grouped = group(dataset);
+      if (grouped) return grouped;
+      issues.push({
+        path: ["bindings", categoryRoles[0]!],
+        code: "UNGROUPED_DIMENSION",
+        suggestion: "Group the query by the dimensions the chart shows.",
+      });
+      return dataset;
+    });
+    reference = reference.flatMap((dataset) => group(dataset) ?? []);
+  }
   const resolve = (ref: ColumnRef) => {
     const field = boundCanvasField(datasets, ref);
     return (
@@ -469,17 +728,21 @@ export function buildCanvasViewModel(
     presetId:
       visual.mode === "preset" ? visual.presetId : (project?.presetId ?? null),
     roles,
-    referenceRoles: resolveRoles(bindings, reference),
+    referenceRoles: resolveReferenceRoles(roles, reference),
     contentText: project?.text,
     datasets,
     reference,
     issues,
-    partial: selected.some(
-      ({ metadata }) =>
-        metadata.truncated ||
-        metadata.completeness !== "complete" ||
-        Boolean(metadata.cursor),
-    ),
+    partial: selected.some((dataset) => {
+      const { truncated, completeness, cursor } = dataset.metadata;
+      return (
+        truncated ||
+        Boolean(cursor) ||
+        completeness === "partial" ||
+        // A period before is never proven complete, only known to be cut.
+        (completeness !== "complete" && !reference.includes(dataset))
+      );
+    }),
     approximate:
       approxGeometry ||
       selected.some(({ metadata }) => metadata.precision === "approximate"),
@@ -530,6 +793,26 @@ export function formatCanvasFieldCell(
   if (cell.kind !== "value")
     return formatCanvasCell(cell, locale, field.column);
   const { column } = field;
+  if (
+    column.type === "interval" &&
+    column.unit &&
+    typeof cell.value === "object"
+  ) {
+    const numeric = {
+      ...field,
+      column: { ...column, type: "decimal" as const },
+    };
+    const end = (value: number) =>
+      formatCanvasFieldCell(
+        { kind: "value", value },
+        locale,
+        numeric,
+        visual,
+        density,
+      );
+    const { lower, upper, upperInclusive } = cell.value;
+    return `[${end(lower)}, ${end(upper)}${upperInclusive ? "]" : ")"}`;
+  }
   if (
     column.type === "instant" &&
     typeof cell.value === "number" &&

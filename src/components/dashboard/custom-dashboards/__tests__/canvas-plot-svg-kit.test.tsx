@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { fittedFunnelSteps } from "@insightflare/product-ui/funnel";
 import { describe, expect, it } from "vitest";
 
 import { canvasBarsScene } from "@/components/dashboard/custom-dashboards/canvas-plot-bars";
@@ -27,7 +28,11 @@ import type { AppMessages } from "@/lib/i18n/messages";
 
 const messages = {
   common: { noData: "Empty" },
-  customDashboards: { card: { unsupported: "Unsupported" } },
+  customDashboards: {
+    card: { unsupported: "Unsupported" },
+    fullCategoryOther: "Unlisted",
+    canvas: { editor: { netChange: "Net change" } },
+  },
 } as AppMessages;
 
 const col = (
@@ -173,11 +178,14 @@ describe("SVG chart kit", () => {
           { key: "a", label: "Value", color: "red" },
           { key: "b", label: "Previous", color: "blue", dashed: true },
         ]}
+        more={3}
       />,
     );
     expect(html).toContain('data-test-legend="x"');
-    expect(html).toContain("width:8px;height:8px;background:red");
+    expect(html).toContain('role="list"');
+    expect(html).toContain("background:red");
     expect(html).toContain("border-top:2px dashed blue");
+    expect(html).toContain(">+3</div>");
   });
 
   it("shows the hovered mark's tooltip in the V1 box and hides it on leave", async () => {
@@ -266,7 +274,7 @@ describe("SVG scenes in the V1 chart language", () => {
     expect(html).not.toContain("<details");
   });
 
-  it("keeps axis titles for an ordinary heatmap", () => {
+  it("names a category heatmap by its ticks alone", () => {
     const data = source(
       "plain",
       [
@@ -284,8 +292,25 @@ describe("SVG scenes in the V1 chart language", () => {
       y: ["day"],
       value: ["n"],
     });
-    expect(html).toContain(">site</text>");
-    expect(html).toContain(">day</text>");
+    expect(html).toContain(">a</text>");
+    expect(html).not.toContain(">site</text>");
+    expect(html).not.toContain(">day</text>");
+  });
+
+  it("folds funnel steps around the ends and the largest losses", () => {
+    const drops = [0, 0.1, 0.6, 0.1, 0.1, 0.4, 0.1, 0.2];
+    expect(fittedFunnelSteps(drops, 8)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    // Both large losses stay; a lone step is listed rather than folded.
+    expect(fittedFunnelSteps(drops, 7)).toEqual([
+      0,
+      1,
+      2,
+      { hidden: 2 },
+      5,
+      6,
+      7,
+    ]);
+    expect(fittedFunnelSteps(drops, 2)).toEqual([0, 7]);
   });
 
   it("lays out a calendar with weekday rows and a ramp legend", () => {
@@ -425,5 +450,137 @@ describe("SVG scenes in the V1 chart language", () => {
     });
     if (scene?.kind !== "columns") throw new Error("expected columns");
     expect(scene.columns.map((column) => column.share)).toEqual([5 / 8, 1]);
+  });
+
+  it("accumulates a ranked breakdown towards its whole, without a rest column", () => {
+    const rows = [
+      { model: "astra", runs: 5 },
+      { model: "luna", runs: 3 },
+    ];
+    const listed = source(
+      "pareto",
+      [col("model", "string"), col("runs", "integer", "measure")],
+      rows,
+    );
+    const data: DatasetTable = {
+      ...listed,
+      metadata: {
+        ...listed.metadata,
+        completeness: "partial",
+        categoryShare: { basis: "all-views", denominator: 16 },
+      },
+    };
+    const scene = bars("pareto", data, {
+      category: ["model"],
+      weight: ["runs"],
+    });
+    if (scene?.kind !== "columns") throw new Error("expected columns");
+    expect(scene.columns.map((column) => column.share)).toEqual([
+      5 / 16,
+      8 / 16,
+    ]);
+    expect(scene.legend.at(-1)?.label).toBe("Σ % · Unlisted 50%");
+  });
+
+  it("compares ratio shares, keeping what the previous bar no longer names", () => {
+    const table = (values: Record<string, number>): DatasetTable => {
+      const total = Object.values(values).reduce((a, b) => a + b, 0);
+      const data = source(
+        "ratio",
+        [col("model", "string"), col("runs", "integer", "measure")],
+        Object.entries(values).map(([name, runs]) => ({ model: name, runs })),
+        { runs: total },
+      );
+      return {
+        ...data,
+        rows: data.rows.map((row) => ({ ...row, key: [row.values.model!] })),
+      };
+    };
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "ratio-bar",
+      presetVersion: 1,
+      bindings: {
+        category: [{ datasetId: "ratio", fieldId: "model" }],
+        weight: [{ datasetId: "ratio", fieldId: "runs" }],
+      },
+    });
+    const scene = canvasBarsScene({
+      model: buildCanvasViewModel(
+        visual,
+        [table({ astra: 6, luna: 2 })],
+        [table({ astra: 5, gone: 5 })],
+        "cube",
+      ),
+      size: "cube",
+      locale: "en",
+      messages,
+    });
+    if (scene?.kind !== "ratio") throw new Error("expected a ratio bar");
+    expect(scene.detail).toBe("bar");
+    expect(
+      scene.segments.map(({ key, share, previousShare }) => [
+        key,
+        share,
+        previousShare,
+      ]),
+    ).toEqual([
+      ["s0", 0.75, 0.5],
+      ["s1", 0.25, 0],
+      ["rest", 0, 0.5],
+    ]);
+    expect(scene.segments[0]?.tip.rows.at(-1)?.value).toBe("+25.0%");
+  });
+
+  it("draws the previous pareto share over the current column order", () => {
+    const table = (values: Record<string, number>): DatasetTable => {
+      const total = Object.values(values).reduce((a, b) => a + b, 0);
+      const data = source(
+        "pareto",
+        [col("model", "string"), col("runs", "integer", "measure")],
+        Object.entries(values).map(([name, runs]) => ({ model: name, runs })),
+        { runs: total },
+      );
+      return {
+        ...data,
+        rows: data.rows.map((row) => ({
+          ...row,
+          key: [row.values.model!],
+        })),
+      };
+    };
+    const current = table({ astra: 5, luna: 3 });
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "pareto",
+      presetVersion: 1,
+      bindings: {
+        category: [{ datasetId: "pareto", fieldId: "model" }],
+        weight: [{ datasetId: "pareto", fieldId: "runs" }],
+      },
+    });
+    const scene = canvasBarsScene({
+      model: buildCanvasViewModel(
+        visual,
+        [current],
+        [table({ luna: 6, gone: 2 })],
+        "bigCube",
+      ),
+      size: "bigCube",
+      locale: "en",
+      messages,
+    });
+    if (scene?.kind !== "columns") throw new Error("expected columns");
+    // astra is new, so the line starts at nothing; gone is not drawn.
+    expect(scene.columns.map((column) => column.referenceShare)).toEqual([
+      0,
+      6 / 8,
+    ]);
+    expect(scene.legend.map(({ key }) => key)).toEqual([
+      "value",
+      "previous",
+      "share",
+      "previous-share",
+    ]);
   });
 });

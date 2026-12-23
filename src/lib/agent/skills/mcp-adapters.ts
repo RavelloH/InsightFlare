@@ -1,6 +1,7 @@
 import type { QueryType, Tool } from "@/lib/mcp/analytics";
 
 export interface McpSkillAdapter {
+  intent?: string;
   tools: readonly Tool[];
   steps: readonly string[];
   queries?: readonly QueryType[];
@@ -168,6 +169,7 @@ export const mcpSkillAdapters: Readonly<Record<string, McpSkillAdapter>> = {
     ],
   },
   project_inventory_and_management: {
+    intent: "List, inspect, create, or update Web projects.",
     tools: ["discover", "get_resource", "create_site", "update_site"],
     steps: [
       "Discover teams, then discover(type=project,teamId) and follow pagination.nextCursor. Read get_resource(type=project,subject={type:site,id},id) for type, stable slug and domain.",

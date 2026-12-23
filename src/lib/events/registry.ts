@@ -1,3 +1,6 @@
+import type { TrackerFeature } from "@/tracker/next/config";
+
+import { anchorUiDefinitions } from "./anchor-ui";
 /**
  * System event registry — the single source of truth for event names with
  * product semantics. Pure TypeScript (no DOM, Worker or D1 dependency) so the
@@ -17,9 +20,36 @@
  * events whose names start with "#" or "@" keep their positive site ids and
  * ordinary meaning; they are never converted into system facts.
  */
-
 import { isRevenueCurrency } from "./currencies";
+import { elementDefinitions } from "./element-observations";
+import {
+  ENGAGEMENT_EVENT_ID,
+  ENGAGEMENT_EVENT_NAME,
+  engagementProperties,
+} from "./engagement";
+import {
+  FILE_DOWNLOAD_ID,
+  FILE_DOWNLOAD_NAME,
+  fileDownloadProperties,
+} from "./file-download";
+import { FILE_SELECTION_EVENT } from "./file-selection";
+import { FORM_COPY_EVENTS } from "./form-copy-observations";
+import { LINK_EVENTS } from "./link-observations";
+import {
+  MEDIA_EVENT_IDS,
+  type MediaEventName,
+  mediaProperties,
+  REMOTE_MEDIA,
+} from "./media";
+import { printNetworkDefinitions } from "./print-network";
+import { pwaDefinitions } from "./pwa";
+import {
+  SITE_SEARCH_EVENT_ID,
+  SITE_SEARCH_EVENT_NAME,
+  siteSearchProperties,
+} from "./site-search";
 import { isLosslessSafeIntegerToken } from "./strict-json";
+import { WEBMCP_EVENT_ID, WEBMCP_EVENT_NAME, webMcpProperties } from "./webmcp";
 
 export type EventNamespace = "custom" | "observation" | "business";
 export type SystemEventKind = Exclude<EventNamespace, "custom">;
@@ -47,6 +77,8 @@ export interface SystemEventDefinition {
   readonly id: number;
   readonly kind: SystemEventKind;
   readonly allowedSources: readonly SystemEventSource[];
+  /** First-party browser producers; selection is not proof of collection. */
+  readonly browserProducers?: readonly TrackerFeature[];
   readonly schemaVersion: number;
   /**
    * Business idempotency: the property holding the business key and the
@@ -89,7 +121,147 @@ function minorAmount(
   );
 }
 
+export const NOT_FOUND_EVENT_NAME = "#404";
+export const NOT_FOUND_EVENT_ID = -102;
+
+/** Canonical, absolute local path without query, fragment or encoded data. */
+export function isObservationPath(path: unknown): path is string {
+  return (
+    typeof path === "string" &&
+    path.length <= 512 &&
+    path === path.trim() &&
+    /^\/(?:[A-Za-z0-9._~:-]+\/)*[A-Za-z0-9._~:-]*$/u.test(path) &&
+    !path.split("/").some((part) => part === "." || part === "..")
+  );
+}
+
+function notFoundProperties(properties: Record<string, unknown>): boolean {
+  const { status, detection, requestedPath } = properties;
+  if (
+    !Object.keys(properties).every(
+      (key) =>
+        key === "status" || key === "detection" || key === "requestedPath",
+    )
+  )
+    return false;
+  return (
+    Object.prototype.hasOwnProperty.call(properties, "status") &&
+    status === 404 &&
+    Object.prototype.hasOwnProperty.call(properties, "detection") &&
+    (detection === "http_status" ||
+      detection === "router" ||
+      detection === "marker" ||
+      detection === "configured_path") &&
+    (!Object.prototype.hasOwnProperty.call(properties, "requestedPath") ||
+      ((detection === "router" || detection === "marker") &&
+        isObservationPath(requestedPath) &&
+        requestedPath.length <= 500))
+  );
+}
+
+export const OUTBOUND_EVENT_NAME = "#outbound_click";
+export const OUTBOUND_EVENT_ID = -100;
+
+function outboundProperties(properties: Record<string, unknown>): boolean {
+  const { url, domain } = properties;
+  if (
+    typeof url !== "string" ||
+    typeof domain !== "string" ||
+    url.trim() !== url ||
+    url.length > 2048 ||
+    domain.length > 253
+  )
+    return false;
+  try {
+    const parsed = new URL(url);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      !parsed.username &&
+      !parsed.password &&
+      parsed.hostname === domain
+    );
+  } catch {
+    return false;
+  }
+}
+
+const MEDIA_EVENTS = (Object.keys(MEDIA_EVENT_IDS) as MediaEventName[]).map(
+  (name) =>
+    ({
+      name,
+      id: MEDIA_EVENT_IDS[name],
+      browserProducers: ["htmlMedia", ...REMOTE_MEDIA],
+      kind: "observation",
+      allowedSources: ["browser"],
+      schemaVersion: 1,
+      validate: (properties: Record<string, unknown>) =>
+        mediaProperties(name, properties),
+    }) as const,
+);
+
 export const SYSTEM_EVENTS = [
+  ...MEDIA_EVENTS,
+  ...pwaDefinitions,
+  ...printNetworkDefinitions,
+  {
+    name: ENGAGEMENT_EVENT_NAME,
+    browserProducers: ["engagement"],
+    id: ENGAGEMENT_EVENT_ID,
+    kind: "observation",
+    allowedSources: ["browser"],
+    schemaVersion: 1,
+    validate: engagementProperties,
+  },
+  {
+    name: WEBMCP_EVENT_NAME,
+    browserProducers: ["webMcp"],
+    id: WEBMCP_EVENT_ID,
+    kind: "observation",
+    allowedSources: ["browser"],
+    schemaVersion: 1,
+    validate: webMcpProperties,
+  },
+  {
+    name: SITE_SEARCH_EVENT_NAME,
+    browserProducers: ["siteSearch"],
+    id: SITE_SEARCH_EVENT_ID,
+    kind: "observation",
+    allowedSources: ["browser"],
+    schemaVersion: 1,
+    validate: siteSearchProperties,
+  },
+  {
+    name: OUTBOUND_EVENT_NAME,
+    browserProducers: ["outbound"],
+    id: OUTBOUND_EVENT_ID,
+    kind: "observation",
+    allowedSources: ["browser", "server"],
+    schemaVersion: 1,
+    validate: outboundProperties,
+  },
+  {
+    name: FILE_DOWNLOAD_NAME,
+    browserProducers: ["fileDownloads"],
+    id: FILE_DOWNLOAD_ID,
+    kind: "observation",
+    allowedSources: ["browser"],
+    schemaVersion: 1,
+    validate: fileDownloadProperties,
+  },
+  {
+    name: NOT_FOUND_EVENT_NAME,
+    browserProducers: ["notFound"],
+    id: NOT_FOUND_EVENT_ID,
+    kind: "observation",
+    allowedSources: ["browser"],
+    schemaVersion: 1,
+    validate: notFoundProperties,
+  },
+  ...elementDefinitions,
+  ...LINK_EVENTS,
+  ...anchorUiDefinitions,
+  ...FORM_COPY_EVENTS,
+  FILE_SELECTION_EVENT,
   {
     name: "@purchase",
     id: -1,
@@ -182,9 +354,9 @@ export function writeScopeFor(namespace: EventNamespace): EventWriteScope {
 export function namespaceOfEventId(
   eventNameId: number,
   registry: SystemEventRegistry = systemEventRegistry,
-): EventNamespace {
+): EventNamespace | null {
   if (eventNameId >= 0) return "custom";
-  return registry.byIdentity(eventNameId)?.kind ?? "custom";
+  return registry.byIdentity(eventNameId)?.kind ?? null;
 }
 
 export type EventNameResolution =

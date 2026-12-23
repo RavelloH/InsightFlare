@@ -35,6 +35,11 @@ import {
   parseFilterDsl,
   serializeFilterParams,
 } from "@/lib/filter-contract";
+import {
+  buildRealtimeOnlineSeries,
+  REALTIME_ONLINE_TREND_LOOKBACK_MS,
+  REALTIME_ONLINE_TREND_MINUTES,
+} from "@/lib/realtime/presence";
 
 import { executeDemoExplore } from "./explore";
 
@@ -387,6 +392,34 @@ function demoFixedCardRead(query: DashboardQueryInput, nowMs: number): unknown {
       };
     }
     case "realtime": {
+      if (query.params?.includeOnlineTrend === true) {
+        const { visits } = buildDemoFactDataset(
+          siteId,
+          nowMs - REALTIME_ONLINE_TREND_LOOKBACK_MS,
+          nowMs,
+        );
+        const events = visits
+          .map(({ startedAt, visitId, visitorId }) => ({
+            eventAt: startedAt,
+            eventType: "pageview",
+            visitId,
+            visitorId,
+          }))
+          .sort((a, b) => b.eventAt - a.eventAt);
+        const points = buildRealtimeOnlineSeries(
+          events,
+          nowMs,
+          REALTIME_ONLINE_TREND_MINUTES,
+        ).map(({ timestampMs, online }) => ({ timestampMs, value: online }));
+        return {
+          data: {
+            activeNow: points.at(-1)?.value ?? 0,
+            asOf: nowMs,
+            realtimeOnlineTrend: { timeZone: query.timeRange.timeZone, points },
+          },
+          meta,
+        };
+      }
       const recent = buildDemoFactDataset(siteId, from, to);
       const activeNow = new Set(
         recent.visits
@@ -416,7 +449,7 @@ function paramsForCategory(
 }
 
 /** Demo-only, worker-safe fixture reads. No request, mutation or production access. */
-export function readDemoCanvasCardData(input: {
+export async function readDemoCanvasCardData(input: {
   readonly config: DashboardConfigV2;
   readonly card: DashboardCardV2;
   readonly timeRange?: unknown;
@@ -428,7 +461,7 @@ export function readDemoCanvasCardData(input: {
   readonly scheduler?: CanvasCardReadOptions["scheduler"];
 }) {
   const nowMs = input.nowMs ?? Date.now();
-  return readCanvasCardData(input.config, input.card, {
+  const result = await readCanvasCardData(input.config, input.card, {
     nowMs,
     privateDashboard: true,
     timeRange: input.timeRange,
@@ -478,4 +511,17 @@ export function readDemoCanvasCardData(input: {
       };
     },
   });
+  // Some demo providers synthesize values even for a historical date with
+  // no seeded observations. Give the UI fixture an empty result with the
+  // same schema so it exercises the ordinary empty-card rendering path.
+  if (!/^ui-empty-(cube|fat|tall|bigCube)$/.test(input.card.id)) return result;
+  return {
+    ...result,
+    datasets: result.datasets.map((dataset) => ({
+      ...dataset,
+      rows: [],
+      totals: undefined,
+    })),
+    referenceDatasets: [],
+  };
 }

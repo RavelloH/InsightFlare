@@ -19,7 +19,12 @@ import type {
 } from "@/lib/edge/types";
 
 import type { ResolvedDependencyEvent } from "./dependency-consumer";
-import { type CoreLine, type EventRecord, isEventRecordV4 } from "./lines";
+import {
+  type CoreLine,
+  type EventRecord,
+  type EventRecordV4,
+  isEventRecordV4,
+} from "./lines";
 import type { LogDoRealtimeView } from "./realtime-view";
 import type { ReducerEffect } from "./reducer";
 
@@ -197,6 +202,29 @@ export class LogDoEffects {
     });
   }
 
+  private standaloneEvent(actions: Action[], event: EventRecordV4) {
+    this.event(
+      actions,
+      event,
+      {
+        ...emptyContext,
+        siteId: event.siteId,
+        sessionId: event.sessionId ?? "",
+        visitorId: event.visitorId ?? "",
+        userId: event.userId ?? "",
+      },
+      false,
+    );
+  }
+
+  prepareCommittedStandalone(
+    events: readonly EventRecordV4[],
+  ): PreparedEffects {
+    const actions: Action[] = [];
+    for (const event of events) this.standaloneEvent(actions, event);
+    return this.prepared(actions);
+  }
+
   private prepared(actions: Action[]): PreparedEffects {
     let delivered = false;
     return async () => {
@@ -212,7 +240,10 @@ export class LogDoEffects {
     };
   }
 
-  prepare(line: CoreLine, effects: readonly ReducerEffect[]): PreparedEffects {
+  prepare(
+    parent: CoreLine,
+    effects: readonly ReducerEffect[],
+  ): PreparedEffects {
     const actions: Action[] = [];
     const context = (id: string) => {
       const current = this.view.visitContext(id);
@@ -220,6 +251,7 @@ export class LogDoEffects {
       return current;
     };
     for (const effect of effects) {
+      const line = effect.source ?? parent;
       try {
         switch (effect.kind) {
           case "pageview": {
@@ -390,18 +422,8 @@ export class LogDoEffects {
             } else if (isEventRecordV4(event)) {
               // A standalone or not-yet-local M3 event: AE gets its explicit
               // identity only. Realtime stays Visit-centric and is skipped.
-              this.event(
-                actions,
-                event,
-                {
-                  ...emptyContext,
-                  siteId: event.siteId,
-                  sessionId: event.sessionId ?? "",
-                  visitorId: event.visitorId ?? "",
-                  userId: event.userId ?? "",
-                },
-                false,
-              );
+              if (!event.deferStandaloneAnalytics)
+                this.standaloneEvent(actions, event);
             }
             break;
           }

@@ -1,3 +1,4 @@
+import type { InsightFlareV6Client } from "./client";
 /* eslint-disable */
 // InsightFlare browser tracker SDK
 // Compiled at build time; the script endpoint injects this config immediately
@@ -603,6 +604,6 @@ const api = {
   clearGlobalProperties,
   trackOnce,
   debug,
-};
+} satisfies InsightFlareV6Client;
 (window as any)[INSTALL_KEY] = api;
 (window as any).insightflare = api;

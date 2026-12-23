@@ -6,6 +6,7 @@ import {
   type DatasetRow,
   datasetValue,
   fixedDatasetResourceLabelSchema,
+  realtimeOnlineTrendSchema,
   type TypedDataset,
 } from "@/lib/analytics/dataset";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
@@ -232,6 +233,10 @@ export function adaptFixedDataset(
   const label = !reference
     ? fixedDatasetResourceLabelSchema.safeParse(input.fixedResourceLabel)
     : undefined;
+  const realtimeOnlineTrend =
+    definition?.realtime && !reference
+      ? realtimeOnlineTrendSchema.safeParse(input.realtimeOnlineTrend)
+      : undefined;
   // As for Explore and the public API, the provider flag covers visitor
   // estimates only: a fixed read is approximate when it returns a visitor
   // count and exact otherwise. Only a provider that reports no flag at all
@@ -258,6 +263,9 @@ export function adaptFixedDataset(
         ? { window: timeWindow }
         : {}),
       ...(bucketGrain ? { grain: bucketGrain } : {}),
+      ...(realtimeOnlineTrend?.success
+        ? { realtimeOnlineTrend: realtimeOnlineTrend.data }
+        : {}),
       provider,
       ...(label?.success ? { fixedResourceLabel: label.data } : {}),
     } satisfies DatasetMetadata,

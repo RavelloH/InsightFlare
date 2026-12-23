@@ -664,6 +664,133 @@ describe("Independent Canvas queries", () => {
     expect(await rowsWith("b")).toEqual([700, 100]);
   });
 
+  const compared = (names: readonly string[]): DashboardConfigV2 => ({
+    ...card(names),
+    defaults: { ...card(names).defaults, comparison: { mode: "previous" } },
+  });
+  /** Which period a request reads, or that it asks for both at once. */
+  const periodOf = (input: Parameters<Execute>[1]) => {
+    if (input.comparison) return "both";
+    return input.timeRange.kind === "absolute" &&
+      input.timeRange.from === timeRange.from
+      ? "current"
+      : "reference";
+  };
+  const tooExpensive: Page = {
+    ok: false,
+    error: { kind: "query-cost-exceeded", cost: 1 },
+  };
+
+  it("shares the read budget between compared periods, whichever answers first", async () => {
+    const rowsWith = async (slow: string) => {
+      const result = await readCard(
+        card(["a", "b"]),
+        async (_id, input, filters) => {
+          const name = nameOf(filters);
+          if (name === slow)
+            for (let turn = 0; turn < 50; turn++) await Promise.resolve();
+          return pageOf(name, 900, input.page?.cursor);
+        },
+        { privateDashboard: true, reference: { mode: "previous" } },
+      );
+      expect(result.queriesExecuted).toBe(8);
+      return result.queries.map((query) =>
+        query.status === "error"
+          ? null
+          : [query.current.rows.length, query.reference?.rows.length],
+      );
+    };
+    const rows = await rowsWith("a");
+    expect(rows).toEqual(await rowsWith("b"));
+    // Both periods of a query run equally far, and none loses its reference.
+    expect(rows).toEqual([
+      [300, 300],
+      [100, 100],
+    ]);
+  });
+
+  it("reads a comparison period by period once both do not fit in one read", async () => {
+    const periods: string[] = [];
+    const result = await readCard(
+      compared(["a"]),
+      async (_id, input, filters) => {
+        periods.push(periodOf(input));
+        return input.comparison
+          ? tooExpensive
+          : pageOf(nameOf(filters), 150, input.page?.cursor);
+      },
+    );
+    expect(periods).toEqual([
+      "both",
+      "current",
+      "current",
+      "reference",
+      "reference",
+    ]);
+    const [query] = result.queries;
+    expect(query).toMatchObject({ status: "ok" });
+    if (query?.status === "error") throw new Error(query.code);
+    expect(query!.current.rows).toHaveLength(150);
+    expect(query!.reference!.rows).toHaveLength(150);
+  });
+
+  it("keeps the current period when no read is left for the reference", async () => {
+    const result = await readCard(
+      compared(["a", "b", "c"]),
+      async (_id, input, filters) =>
+        input.comparison ? tooExpensive : pageOf(nameOf(filters), 2, undefined),
+    );
+    expect(result.queriesExecuted).toBe(8);
+    expect(
+      result.queries.map((query) =>
+        query.status === "error"
+          ? query.code
+          : [query.status, query.reference?.rows.length, query.referenceReason],
+      ),
+    ).toEqual([
+      ["ok", 2, undefined],
+      ["ok", 2, undefined],
+      ["partial", undefined, "query_budget_exceeded"],
+    ]);
+  });
+
+  it("reads each period on its own for a step that needs a complete one", async () => {
+    const fixture = compared(["a"]);
+    const [original] = fixture.cards;
+    const windowed = dashboardConfigV2Schema.parse({
+      ...fixture,
+      cards: [
+        {
+          ...original,
+          transforms: [
+            {
+              id: "sorted-a",
+              kind: "window",
+              inputs: ["a"],
+              params: {
+                operation: "rank",
+                fieldId: "views",
+                as: "place",
+                partitionBy: [],
+                order: [
+                  { fieldId: "views", direction: "desc", absent: "last" },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const periods: string[] = [];
+    const result = await readCard(windowed, async (_id, input, filters) => {
+      periods.push(periodOf(input));
+      return pageOf(nameOf(filters), 2, input.page?.cursor);
+    });
+    expect(periods).toEqual(["current", "reference"]);
+    expect(result.status).toBe("ok");
+    expect(result.referenceDatasets?.map(({ id }) => id)).toContain("sorted-a");
+  });
+
   it("does not read or compute what a view leaves out", async () => {
     const reads: string[] = [];
     const execute: Execute = async (_id, _input, filters) => {

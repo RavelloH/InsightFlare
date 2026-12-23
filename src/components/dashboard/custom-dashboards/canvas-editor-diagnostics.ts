@@ -78,7 +78,13 @@ export interface DiagnosticInput {
   readonly labels: DiagnosticLabels;
 }
 
-const SINGLE_VALUE = new Set(["metric", "metric-list", "bullet", "progress"]);
+const SINGLE_VALUE = new Set([
+  "metric",
+  "metric-list",
+  "gauge",
+  "bullet",
+  "progress",
+]);
 const RANK = { error: 0, warning: 1, info: 2 } as const;
 
 /**
@@ -287,6 +293,31 @@ export function diagnoseEditor(input: DiagnosticInput): Hint[] {
       tone: "error",
       title: [problem.where, problem.what].filter(Boolean).join(copy.colon),
     });
+  }
+
+  if (preset?.id === "waterfall" && card.visualization.mode === "preset") {
+    const names = (card.visualization.bindings.delta ?? []).flatMap((ref) => {
+      const column = input.fields.find(
+        (field) =>
+          field.datasetId === ref.datasetId && field.column.id === ref.fieldId,
+      )?.column;
+      return column &&
+        (nonAdditiveReason(column) === "ratio" ||
+          column.unit === "ratio" ||
+          column.unit === "percent") &&
+        column.additivity !== "additive"
+        ? [column.label]
+        : [];
+    });
+    if (names.length)
+      add({
+        id: "waterfall-ratio",
+        tone: "warning",
+        title: copy.nonAdditiveRatio,
+        detail: formatI18nTemplate(copy.waterfallRatioDetail, {
+          fields: names.join(copy.listSeparator),
+        }),
+      });
   }
 
   if (

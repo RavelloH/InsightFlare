@@ -2,6 +2,7 @@ import {
   type ExploreSource,
   isEntityTimeField,
 } from "@/lib/edge/analytics/contract/operations/explore";
+import { SitePerformanceBreakdownDimensionSchema } from "@/lib/edge/analytics/contract/performance-dimensions";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
 
 import {
@@ -343,7 +344,11 @@ export function analyticCatalog(
           : "params.dimension",
       );
     input(fields, "filter_values", "params.field");
-    input(["geo.country"], "performance_breakdown", "params.dimension");
+    input(
+      SitePerformanceBreakdownDimensionSchema.options,
+      "performance_breakdown",
+      "params.dimension",
+    );
     result(["siteId"], "team_sites", "data.items[]");
     result(["pathname"], "pages", "data.items[]");
     result(["channel"], "channels", "data.items[]");

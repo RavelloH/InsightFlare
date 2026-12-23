@@ -158,6 +158,7 @@ export async function executeDemoBrowserQuery(
       configVersion:
         url.searchParams.get("configVersion") === "2" ? 2 : undefined,
       body,
+      locale: url.searchParams.get("locale"),
     });
     return { status: result.status, payload: result.body };
   }

@@ -1,4 +1,7 @@
-import { ExploreStatisticInputError } from "@/lib/analytics/explore-statistic-values";
+import {
+  ExploreStatisticInputError,
+  pinExploreStatisticEdges,
+} from "@/lib/analytics/explore-statistic-values";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { SiteAnalyticsQueryBaseDtoSchema } from "@/lib/api-v1/contract/dto/analytics";
 import {
@@ -547,6 +550,7 @@ export function executeDemoEventExplore(
         ...input,
         time: referenceTime,
         factBrush: undefined,
+        statistics: pinExploreStatisticEdges(input.statistics, all),
       });
       if (hasMore || referenceRows.length > limit) throw new BudgetError();
       comparisonResult = { referenceTime, rows: referenceRows };

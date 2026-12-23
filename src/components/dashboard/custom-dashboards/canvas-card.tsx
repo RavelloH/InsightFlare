@@ -1,9 +1,16 @@
-import { lazy, Suspense, useMemo } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useMemo,
+  useSyncExternalStore,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { useDashboardComparisonQuery } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
+import { readRealtimeOnlineTrend } from "@/components/dashboard/realtime/realtime-trend-data";
 import { useDashboardQuery } from "@/components/dashboard/shell/dashboard-query-provider";
-import type { TypedDataset } from "@/lib/analytics/dataset";
+import { datasetValue, type TypedDataset } from "@/lib/analytics/dataset";
 import type { CanvasCardSelection } from "@/lib/custom-dashboards/client/api";
 import { canvasCardReadIdentity } from "@/lib/custom-dashboards/contract/canvas-http";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
@@ -18,11 +25,18 @@ import {
   type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
+import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import { formatFilterDsl } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
+import {
+  acquireRealtimeChannel,
+  getRealtimeChannelSnapshot,
+  subscribeRealtimeChannel,
+} from "@/lib/realtime/client";
+import { selectRealtimeCoverage } from "@/lib/realtime/coverage";
 
 import { canvasDefaultTitle, canvasSeriesLabels } from "./canvas-card-heading";
 import {
@@ -75,8 +89,122 @@ export function useCanvasCardSelection(): CanvasCardSelection {
   };
 }
 
+/** A text card draws no data, even when queries are left from another chart. */
+export function canvasCardReads(card: PrivateCanvasPreviewCard): boolean {
+  const { visualization } = card;
+  return (
+    card.queries.length > 0 &&
+    !(visualization.mode === "preset" && visualization.presetId === "text")
+  );
+}
+
 /** How often a card with a realtime figure reads again while it is shown. */
 export const CANVAS_REALTIME_REFRESH_MS = 30_000;
+
+/** A site's live count, once its channel covers the whole presence window. */
+function liveRealtime(siteId: string) {
+  const state = getRealtimeChannelSnapshot(siteId);
+  if (state.status !== "connected" || state.snapshotActiveNow === null)
+    return null;
+  const { presenceReady, snapshotReady } = selectRealtimeCoverage(state);
+  return presenceReady ? { state, trendReady: snapshotReady } : null;
+}
+
+/**
+ * Realtime figures follow their site's channel instead of the last read; cards
+ * on one site share its socket. Until the channel is complete, and whenever it
+ * drops, the read stands.
+ */
+function useLiveRealtimeDatasets(
+  card: PrivateCanvasPreviewCard,
+  data: CanvasCardRead | undefined,
+): readonly TypedDataset[] | undefined {
+  const targets = useMemo(() => {
+    const sites = new Map<string, string>();
+    for (const query of card.queries) {
+      if (query.kind !== "realtime" || query.source.type !== "site") continue;
+      const read = data?.queries.find(({ queryId }) => queryId === query.id);
+      // A realtime query with a previous period reads as "partial".
+      if (read && read.status !== "error")
+        sites.set(read.current.id, query.source.siteId);
+    }
+    return sites;
+  }, [card.queries, data?.queries]);
+  const siteKey = [...new Set(targets.values())].sort().join(" ");
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!siteKey) return () => {};
+      const releases = siteKey
+        .split(" ")
+        .flatMap((siteId) => [
+          subscribeRealtimeChannel(siteId, listener),
+          acquireRealtimeChannel(siteId),
+        ]);
+      // The trend's last bucket follows the clock with no event to move it.
+      const timer = setInterval(listener, 5_000);
+      return () => {
+        clearInterval(timer);
+        for (const release of releases) release();
+      };
+    },
+    [siteKey],
+  );
+  // Only what a card shows: a new value here redraws it.
+  const signature = useSyncExternalStore(
+    subscribe,
+    () =>
+      siteKey &&
+      siteKey
+        .split(" ")
+        .map((siteId) => {
+          const live = liveRealtime(siteId);
+          return live
+            ? `${live.state.activeNow}:${live.trendReady}:${Math.floor(Date.now() / 60_000)}`
+            : "";
+        })
+        .join(),
+    () => "",
+  );
+  return useMemo(() => {
+    if (!data || !signature) return data?.datasets;
+    return data.datasets.map((dataset) => {
+      const siteId = targets.get(dataset.id);
+      const live = siteId ? liveRealtime(siteId) : null;
+      if (!live || dataset.kind !== "table") return dataset;
+      const { state, trendReady } = live;
+      const value = datasetValue(state.activeNow!);
+      const trend = dataset.metadata.realtimeOnlineTrend;
+      return {
+        ...dataset,
+        rows: dataset.rows.map((row) => ({
+          ...row,
+          values: { ...row.values, value },
+        })),
+        ...(dataset.totals ? { totals: { ...dataset.totals, value } } : {}),
+        metadata: {
+          ...dataset.metadata,
+          realtimeLive: true,
+          ...(trend && trendReady
+            ? {
+                realtimeOnlineTrend: {
+                  timeZone: trend.timeZone,
+                  // The last 25 minutes: earlier ones miss the visitors
+                  // who arrived before the retained events.
+                  points: [
+                    ...readRealtimeOnlineTrend(
+                      state.eventCollection ?? state.events,
+                      Date.now(),
+                      state.activeNow!,
+                    ),
+                  ],
+                },
+              }
+            : {}),
+        },
+      };
+    });
+  }, [data, signature, targets]);
+}
 
 export function useCanvasCardData(input: {
   host: CanvasReadHost;
@@ -102,6 +230,14 @@ export function useCanvasCardData(input: {
   const realtime = input.card.queries.some(
     (query) => query.kind === "realtime",
   );
+  // A card whose every figure is live has nothing left to poll for.
+  const followed = () =>
+    input.card.queries.every(
+      (query) =>
+        query.kind === "realtime" &&
+        query.source.type === "site" &&
+        liveRealtime(query.source.siteId),
+    );
   return useQuery({
     queryKey: [
       "custom-dashboard",
@@ -122,7 +258,7 @@ export function useCanvasCardData(input: {
         ? read()
         : scheduleCardRead(signal, read);
     },
-    enabled: input.enabled && input.card.queries.length > 0,
+    enabled: input.enabled && canvasCardReads(input.card),
     staleTime: input.host.privateScoped
       ? 0
       : realtime
@@ -131,7 +267,8 @@ export function useCanvasCardData(input: {
     gcTime: input.host.privateScoped ? 0 : undefined,
     // A realtime figure keeps itself current; the rest of the card reads
     // with it, so a card is always one consistent read.
-    refetchInterval: realtime ? CANVAS_REALTIME_REFRESH_MS : false,
+    refetchInterval: () =>
+      realtime && !followed() ? CANVAS_REALTIME_REFRESH_MS : false,
     retry: false,
   });
 }
@@ -170,13 +307,22 @@ export function CanvasCard({
   ) => void;
 }) {
   const { ready, transport } = useCardReadState();
+  // Live visitors cannot be filtered; the server reads them unfiltered.
+  const filterUnsupported = card.queries.some(
+    ({ kind, context }) =>
+      kind === "realtime" &&
+      Boolean(
+        context.filterDsl?.trim() ||
+        (context.filterMode === "inherit" && selection.filterDsl?.trim()),
+      ),
+  );
   const read = useCanvasCardData({
     card,
     savedCard,
     draftConfig,
     host,
     selection,
-    enabled: ready,
+    enabled: ready && !filterUnsupported,
     transport,
   });
   // Do not keep showing a formerly authorized result during a scoped
@@ -185,6 +331,10 @@ export function CanvasCard({
     host.privateScoped && (read.fetchStatus !== "idle" || read.isError)
       ? undefined
       : read.data;
+  const liveDatasets = useLiveRealtimeDatasets(
+    card,
+    filterUnsupported ? undefined : data,
+  );
   const title = canvasDefaultTitle(card, messages, data?.datasets);
   // Visit and typed Event hours share one window limit and one hour axis.
   const hourly = useMemo(
@@ -199,7 +349,7 @@ export function CanvasCard({
     [card, sourceLabel, messages, data?.datasets],
   );
   const datasets = useMemo(() => {
-    const labeled = relabelCanvasDatasets(card, data?.datasets ?? [], locale);
+    const labeled = relabelCanvasDatasets(card, liveDatasets ?? [], locale);
     if (hourly)
       return labeled.map((dataset) =>
         dataset.id !== hourly.queryId
@@ -225,7 +375,7 @@ export function CanvasCard({
         : labeled;
   }, [
     card,
-    data?.datasets,
+    liveDatasets,
     host.privateScoped,
     hourly,
     locale,
@@ -241,7 +391,20 @@ export function CanvasCard({
     );
     return siteNames ? nameCanvasSites(labeled, siteNames) : labeled;
   }, [card, data?.referenceDatasets, locale, siteNames]);
-  const noQuery = card.queries.length === 0;
+  const context = focus
+    ? [
+        ...new Set(
+          card.queries.flatMap((query) => [
+            sourceLabel?.(query.source),
+            query.context.filterDsl?.trim() ||
+              (query.context.filterMode === "inherit"
+                ? selection.filterDsl?.trim()
+                : undefined),
+          ]),
+        ),
+      ].filter((value): value is string => Boolean(value))
+    : undefined;
+  const noQuery = !canvasCardReads(card);
   const issue = data?.queries.find((query) => query.status === "error");
   const hourlyUnavailable =
     hourly &&
@@ -356,6 +519,7 @@ export function CanvasCard({
           visual={card.visualization}
           datasets={datasets}
           reference={reference}
+          sameWindow={selection.reference?.mode === "same"}
           size={size}
           locale={locale}
           messages={messages}
@@ -363,13 +527,15 @@ export function CanvasCard({
           status={
             noQuery
               ? "ready"
-              : read.isError
-                ? "error"
-                : !data
-                  ? "loading"
-                  : data.status === "unavailable"
-                    ? "unavailable"
-                    : "ready"
+              : filterUnsupported
+                ? "filter-unsupported"
+                : read.isError
+                  ? "error"
+                  : !data
+                    ? "loading"
+                    : data.status === "unavailable"
+                      ? "unavailable"
+                      : "ready"
           }
           emptyNotice={
             conversionState === "empty-subject"
@@ -394,6 +560,7 @@ export function CanvasCard({
               .join(" \u00b7 ") || undefined
           }
           focus={focus}
+          context={context}
           seriesLabels={seriesLabels}
           onSelect={
             onSelect && data?.datasets.length

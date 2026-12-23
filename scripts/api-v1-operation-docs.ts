@@ -254,30 +254,32 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
         revision: 3,
         createdAt: 1797250000,
         updatedAt: 1797250300,
-        configVersion: 1,
+        configVersion: 2,
         cardCount: 1,
         config: {
+          version: 2,
           defaults: {},
           cards: [
             {
               id: "views",
               title: "Views",
-              visualization: { type: "metric", options: {} },
-              slots: {
-                value: {
-                  type: {
-                    definitionId: "traffic.views",
-                    shape: "scalar",
-                    semanticParams: {},
-                  },
-                  bindings: [
-                    {
-                      id: "views-binding",
-                      source: { type: "site", siteId: "site_123" },
-                      context: { filterMode: "inherit" },
-                    },
-                  ],
+              queries: [
+                {
+                  id: "views",
+                  kind: "fixed",
+                  definitionId: "traffic.views",
+                  shape: "scalar",
+                  source: { type: "site", siteId: "site_123" },
+                  context: { filterMode: "inherit" },
                 },
+              ],
+              transforms: [],
+              visualization: {
+                mode: "preset",
+                presetId: "metric",
+                presetVersion: 1,
+                bindings: { value: [{ datasetId: "views", fieldId: "value" }] },
+                options: {},
               },
             },
           ],

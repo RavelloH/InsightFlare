@@ -26,7 +26,13 @@ interface CheckpointPart {
 /** Keep the exact fmt=1 JSON shape and entry order, without spreading
  * every Map into a second array or constructing the whole JSON string. */
 function* checkpointFragments(state: ReducerState): Generator<string> {
-  const fields: Pick<ReducerState, keyof SerializedReducerState> = {
+  const fields: Omit<
+    Pick<ReducerState, keyof SerializedReducerState>,
+    "pendingSubmitVisits" | "submitPendingThrough"
+  > &
+    Partial<
+      Pick<ReducerState, "pendingSubmitVisits" | "submitPendingThrough">
+    > = {
     seq: state.seq,
     visits: state.visits,
     coldDirectory: state.coldDirectory,
@@ -35,6 +41,12 @@ function* checkpointFragments(state: ReducerState): Generator<string> {
     dependencies: state.dependencies,
     dirtyWatermark: state.dirtyWatermark,
     detachedVisitorCandidates: state.detachedVisitorCandidates,
+    ...(state.pendingSubmitVisits.size
+      ? { pendingSubmitVisits: state.pendingSubmitVisits }
+      : {}),
+    ...(state.submitPendingThrough
+      ? { submitPendingThrough: state.submitPendingThrough }
+      : {}),
     pendingEventsByVisit: state.pendingEventsByVisit,
     pendingIdentitiesByVisit: state.pendingIdentitiesByVisit,
     pendingPerformanceByVisit: state.pendingPerformanceByVisit,

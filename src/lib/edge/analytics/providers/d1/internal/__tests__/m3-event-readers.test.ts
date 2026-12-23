@@ -5,9 +5,20 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
-import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
-import { mapEventRecord } from "@/lib/edge/analytics/providers/d1/internal/core-mappers";
-import { queryEventFieldsFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-fields";
+import {
+  attachScopedFilterMetadata,
+  createQueryTime,
+  createScopedFilterPlan,
+  EMPTY_FILTER_DOCUMENT,
+} from "@/lib/edge/analytics/contract";
+import {
+  mapEventFieldValue,
+  mapEventRecord,
+} from "@/lib/edge/analytics/providers/d1/internal/core-mappers";
+import {
+  queryEventFieldsFromD1,
+  queryEventFieldValuesPageFromD1,
+} from "@/lib/edge/analytics/providers/d1/internal/events-fields";
 import { queryEventTypeOverviewFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-overview";
 import {
   queryEventRecordDetailFromD1,
@@ -179,6 +190,110 @@ describe("M3 event readers", () => {
       country: "DE",
     });
     expect(page.rows[3]).toMatchObject({ pathname: "", country: null });
+  });
+
+  it("keeps historical ordinary filters and destination data separate from the system event", async () => {
+    const custom = db
+      .prepare(
+        "INSERT INTO event_names(site_pk, name) VALUES (7, '#outbound_click') RETURNING id",
+      )
+      .get() as { id: number };
+    const old = db
+      .prepare(
+        "INSERT INTO event_names(site_pk, name) VALUES (7, 'outbound_click') RETURNING id",
+      )
+      .get() as { id: number };
+    for (const [id, eventId] of [
+      [old.id, "old-outbound"],
+      [-100, "system-outbound"],
+      [custom.id, "legacy-custom-hash-outbound"],
+    ] as const) {
+      insertFixtureEvent(db, {
+        sitePk: 7,
+        eventId,
+        eventNameId: id,
+        occurredAt: 6000,
+        visitId: "v1",
+        properties: {
+          domain: `${eventId}.example`,
+          url: `https://${eventId}.example/path`,
+        },
+      });
+    }
+    for (const source of [
+      'event.name eq "outbound_click"',
+      'event.key eq "custom:outbound_click"',
+      'event.key in ["custom:outbound_click", "custom:nope"]',
+      'event.key startsWith "custom:outbound_"',
+      'event.key contains "custom:outbound"',
+      'event.key endsWith "ustom:outbound_click"',
+      'event.key startsWith "custom:outbound_" OR event.key startsWith "nope:"',
+    ]) {
+      const page = await recordPage(
+        parseFilterDsl(source, analyticsFilterRegistry),
+      );
+      expect(
+        page.rows.map(({ eventId }) => eventId),
+        source,
+      ).toEqual(["old-outbound"]);
+    }
+    for (const [field, expected] of [
+      ["/domain", "system-outbound.example"],
+      ["/url", "https://system-outbound.example/path"],
+    ]) {
+      for (const target of [
+        "outbound_click",
+        { system: true, name: "#outbound_click" },
+      ] as const) {
+        const destination = await queryEventFieldValuesPageFromD1(
+          env,
+          SITE,
+          WINDOW,
+          EMPTY_FILTER_DOCUMENT,
+          target,
+          field!,
+          "string",
+          10,
+        );
+        expect(
+          destination.items.map(({ stringValue, events }) => [
+            stringValue,
+            events,
+          ]),
+        ).toEqual([
+          [
+            typeof target === "string"
+              ? expected!.replace("system-outbound", "old-outbound")
+              : expected,
+            1,
+          ],
+        ]);
+      }
+    }
+    const shareRows = await queryEventTypeAggregate(
+      env,
+      SITE,
+      WINDOW,
+      EMPTY_FILTER_DOCUMENT,
+      20,
+      undefined,
+      { ordinaryOnly: true },
+    );
+    const targets = shareRows.map((row) => [row.value, row.system ?? 0]);
+    expect(targets).not.toContainEqual(["#outbound_click", 1]);
+    expect(targets).toContainEqual(["outbound_click", 0]);
+    expect(targets).toContainEqual(["#outbound_click", 0]);
+    expect(targets).not.toContainEqual(["@purchase", 1]);
+    expect(targets).toContainEqual(["@purchase", 0]);
+    const customPage = await recordPage(
+      parseFilterDsl(
+        'event.key eq "custom:#outbound_click"',
+        analyticsFilterRegistry,
+      ),
+    );
+    expect(customPage.rows.map(({ eventId }) => eventId)).toEqual([
+      "legacy-custom-hash-outbound",
+    ]);
   });
 
   it("qualifies tagged and stored-source events and returns scoped filter suggestions", async () => {

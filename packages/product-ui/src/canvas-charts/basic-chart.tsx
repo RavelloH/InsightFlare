@@ -1,5 +1,9 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { ChartContainer } from "@insightflare/ui/chart";
+import {
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent,
+} from "@insightflare/ui/chart";
 import {
   Table,
   TableBody,
@@ -10,16 +14,36 @@ import {
   TableRow,
 } from "@insightflare/ui/table";
 import { VerticalScrollMask } from "@insightflare/ui/vertical-scroll-mask";
-import { PolarAngleAxis, PolarGrid, Radar, RadarChart } from "recharts";
+import {
+  Bar,
+  BarChart,
+  PolarAngleAxis,
+  PolarGrid,
+  PolarRadiusAxis,
+  Radar,
+  RadarChart,
+  RadialBar,
+  RadialBarChart,
+  ReferenceLine,
+  XAxis,
+  YAxis,
+} from "recharts";
 
 import {
   CHART_COMPARISON_DASH,
   CHART_STROKE_WIDTH,
+  ChartLegend,
+  ChartTooltipBox,
+  type ChartTooltipRow,
+  useHeldHighlight,
 } from "../charts/chart-chrome";
+import { SvgTooltipLayer } from "../charts/chart-svg-kit";
 import { DonutChart, type DonutChartDataPoint } from "../charts/donut-chart";
 import { HoverHint } from "../charts/hover-hint";
 import type { ChartLocale } from "../charts/types";
 import { cn } from "../utils/cn";
+import type { CanvasChartSelect } from "./plot-kit";
+import type { CanvasChartTip } from "./plot-kit";
 
 /**
  * Canvas basic cards: metric tiles and lists, gauge / bullet / progress
@@ -35,7 +59,7 @@ import { cn } from "../utils/cn";
 
 export interface CanvasMeterThreshold {
   readonly value: number;
-  /** CSS colour of the threshold mark. */
+  /** CSS colour for values at and above this threshold. */
   readonly color: string;
 }
 
@@ -47,12 +71,31 @@ export interface CanvasMeterChartProps {
   readonly exactActual?: string;
   /** The formatted target, or the raw target number. */
   readonly targetText?: string | number | null;
+  /** Localized label and value for the gauge target. */
+  readonly targetDescription?: string;
+  /** How much of the target a progress bar has reached, formatted. */
+  readonly completionText?: string;
+  /** Localized legend text for the previous-period marker. */
+  readonly priorLegendLabel?: string;
   /** Accessible and hover description of the whole meter. */
   readonly valueLabel: string;
+  /** The field name and unit, shown in the gauge footer. */
+  readonly fieldDescription?: string;
+  /** Use a larger central figure for the 2×2 gauge tile. */
+  readonly large?: boolean;
+  /** Use the compact metric figure size in narrow tiles. */
+  readonly compact?: boolean;
   /** Change against the previous period, drawn beside the figure. */
   readonly badge?: ReactNode;
+  /** The actual value itself, which thresholds are compared with. */
+  readonly actual: number;
   readonly min: number;
   readonly max: number;
+  /** The formatted range ends; the raw numbers when absent. */
+  readonly minText?: string;
+  readonly maxText?: string;
+  /** No scale to draw on: a bar or progress shows its figure and labels only. */
+  readonly unscaled?: boolean;
   /** The actual value's position in the domain, clamped to 0..1. */
   readonly clamped: number;
   /** True when the actual value lies outside the domain. */
@@ -71,20 +114,35 @@ function MeterFigure({
   aria,
   after,
   badge,
+  className,
+  actualClassName,
+  actualColor,
 }: {
   readonly exactActual?: string;
   readonly actualText: string;
   readonly aria?: boolean;
   readonly after?: ReactNode;
   readonly badge?: ReactNode;
+  readonly className?: string;
+  readonly actualClassName?: string;
+  readonly actualColor?: string;
 }) {
   return (
-    <div className="flex flex-wrap items-end gap-x-1.5 gap-y-1">
+    <div
+      className={cn(
+        "flex flex-wrap items-baseline gap-x-1.5 gap-y-1",
+        className,
+      )}
+    >
       <HoverHint content={exactActual}>
         <strong
           data-canvas-scalar
-          className="min-w-0 break-all font-mono text-2xl font-semibold tracking-tight tabular-nums"
+          className={cn(
+            "min-w-0 break-all font-mono text-2xl font-semibold tracking-tight tabular-nums",
+            actualClassName,
+          )}
           aria-label={aria ? exactActual : undefined}
+          style={actualColor ? { color: actualColor } : undefined}
         >
           <span
             data-canvas-scalar-display
@@ -101,16 +159,96 @@ function MeterFigure({
   );
 }
 
+interface GaugeArcMarker {
+  readonly ratio: number;
+  target: boolean;
+  previous: boolean;
+}
+
+interface GaugeAxisTickProps {
+  readonly cx?: number;
+  readonly cy?: number;
+  readonly x?: number;
+  readonly y?: number;
+  readonly radius?: number;
+  readonly payload?: {
+    readonly value?: unknown;
+    readonly coordinate?: number;
+  };
+}
+
+function GaugeMarkerTick({
+  cx = 0,
+  cy = 0,
+  x,
+  y,
+  radius = 0,
+  payload,
+  marker,
+  priorColor,
+}: GaugeAxisTickProps & {
+  readonly marker: GaugeArcMarker;
+  readonly priorColor: string;
+}) {
+  const coordinate = payload?.coordinate;
+  const tickRadius =
+    radius > 0
+      ? radius
+      : x !== undefined && y !== undefined
+        ? Math.hypot(x - cx, y - cy)
+        : 0;
+  if (!Number.isFinite(coordinate) || tickRadius <= 0) return <g />;
+  const angle = (coordinate! * Math.PI) / 180;
+  const point = (r: number, side = 0) => ({
+    x: cx + r * Math.cos(angle) - side * Math.sin(angle),
+    y: cy - r * Math.sin(angle) - side * Math.cos(angle),
+  });
+  const markerRadius = tickRadius + 2;
+  const targetStart = point(markerRadius - 11);
+  const targetEnd = point(markerRadius);
+  const targetPath = `M ${targetStart.x} ${targetStart.y} L ${targetEnd.x} ${targetEnd.y}`;
+  const previous = point(markerRadius + 2);
+  const previousSideA = point(markerRadius + 8, 3);
+  const previousSideB = point(markerRadius + 8, -3);
+  return (
+    <g aria-hidden="true">
+      {marker.target ? (
+        <g data-canvas-target>
+          <path d={targetPath} stroke="var(--card)" strokeWidth={4} />
+          <path d={targetPath} stroke="var(--foreground)" strokeWidth={2} />
+        </g>
+      ) : null}
+      {marker.previous ? (
+        <polygon
+          data-canvas-reference
+          points={`${previous.x},${previous.y} ${previousSideA.x},${previousSideA.y} ${previousSideB.x},${previousSideB.y}`}
+          fill={priorColor}
+        />
+      ) : null}
+    </g>
+  );
+}
+
 /** Gauge arc, bullet bar or progress bar with its figure. */
 export function CanvasMeterChart({
   kind,
   actualText,
   exactActual,
   targetText,
+  targetDescription,
+  completionText,
+  priorLegendLabel,
   valueLabel,
+  fieldDescription,
+  large = false,
+  compact = false,
   badge,
+  actual,
   min,
   max,
+  minText = String(min),
+  maxText = String(max),
+  unscaled = false,
   clamped,
   outOfRange,
   targetRatio,
@@ -119,92 +257,250 @@ export function CanvasMeterChart({
   color,
   thresholds,
 }: CanvasMeterChartProps) {
-  if (kind === "gauge")
+  if (kind === "gauge") {
+    const bandStarts = new Map([[0, color]]);
+    let actualColor: string | undefined;
+    for (const threshold of [...thresholds].sort((a, b) => a.value - b.value)) {
+      const ratio = (threshold.value - min) / (max - min);
+      if (ratio < 1) bandStarts.set(Math.max(0, ratio), threshold.color);
+      if (threshold.value <= actual) actualColor = threshold.color;
+    }
+    const bands = [...bandStarts];
+    const segments = bands.flatMap(([start, bandColor], index) => {
+      const end = bands[index + 1]?.[0] ?? 1;
+      const filledEnd = Math.min(end, Math.max(start, clamped));
+      return [
+        { key: `filled-${index}`, length: filledEnd - start, fill: bandColor },
+        {
+          key: `track-${index}`,
+          length: end - filledEnd,
+          fill: thresholds.length
+            ? `color-mix(in srgb, ${bandColor} 24%, var(--muted))`
+            : "var(--muted)",
+        },
+      ].filter(({ length }) => length > 0);
+    });
+    const markerByRatio = new Map<number, GaugeArcMarker>();
+    const markerAt = (ratio: number) => {
+      const existing = markerByRatio.get(ratio);
+      if (existing) return existing;
+      const marker = {
+        ratio,
+        target: false,
+        previous: false,
+      };
+      markerByRatio.set(ratio, marker);
+      return marker;
+    };
+    if (targetRatio !== null && targetRatio >= 0 && targetRatio <= 1)
+      markerAt(targetRatio).target = true;
+    if (priorMark !== null) markerAt(priorMark).previous = true;
+    const markers = [...markerByRatio.values()].sort(
+      (a, b) => a.ratio - b.ratio,
+    );
+    const renderMarker = (tick: GaugeAxisTickProps) => {
+      const value = tick.payload?.value;
+      const ratio = typeof value === "number" ? value : Number(value);
+      const marker = markerByRatio.get(ratio);
+      return marker ? (
+        <GaugeMarkerTick marker={marker} priorColor={priorColor} {...tick} />
+      ) : (
+        <g />
+      );
+    };
+    const targetCaption = targetDescription ?? targetText;
+    const hasTargetMarker =
+      targetRatio !== null && targetRatio >= 0 && targetRatio <= 1;
+    // Radial series contain normalized arc lengths. Display the meter values instead.
+    const tooltipRows = [
+      {
+        dataKey: "actual",
+        name: fieldDescription,
+        value: actualText,
+        payload: { fill: actualColor ?? color },
+      },
+      ...(hasTargetMarker && targetCaption != null
+        ? [
+            {
+              dataKey: "target",
+              name: String(targetCaption),
+              payload: { fill: "var(--foreground)" },
+            },
+          ]
+        : []),
+      ...(priorLegendLabel
+        ? [
+            {
+              dataKey: "previous",
+              name: priorLegendLabel,
+              payload: { fill: priorColor },
+            },
+          ]
+        : []),
+    ];
+    const compactPriorLabel = large ? undefined : priorLegendLabel;
+    const rangeDescription = `${minText} – ${maxText}${(!large || !hasTargetMarker) && targetCaption != null ? ` · ${targetCaption}` : ""}`;
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-2 px-4 pb-3">
-        <MeterFigure
-          exactActual={exactActual}
-          actualText={actualText}
-          aria
-          badge={badge}
-        />
-        <span className="-mt-1 text-xs text-muted-foreground">
-          {min} – {max}
-          {targetText != null ? ` · ${targetText}` : ""}
-        </span>
-        <HoverHint content={valueLabel}>
-          <svg
-            viewBox="0 0 120 65"
-            role="img"
-            aria-label={valueLabel}
-            // The figure sits at the top like every tile; the arc fills the
-            // rest and rests on the bottom edge.
-            preserveAspectRatio="xMidYMax meet"
-            className="min-h-0 w-full flex-1"
-          >
-            <path
-              d="M 12 58 A 48 48 0 0 1 108 58"
-              pathLength={100}
-              fill="none"
-              stroke="var(--border)"
-              strokeWidth={8}
-            />
-            <path
-              d="M 12 58 A 48 48 0 0 1 108 58"
-              pathLength={100}
-              fill="none"
-              stroke={color}
-              strokeWidth={8}
-              strokeDasharray={`${clamped * 100} 100`}
-            />
-            {thresholds.flatMap(({ value, color: markColor }, i) => {
-              const t = (value - min) / (max - min);
-              if (!(t >= 0 && t <= 1)) return [];
-              const cos = Math.cos(t * Math.PI);
-              const sin = Math.sin(t * Math.PI);
-              return [
-                <line
-                  key={i}
-                  data-canvas-threshold
-                  x1={60 - 41 * cos}
-                  y1={58 - 41 * sin}
-                  x2={60 - 55 * cos}
-                  y2={58 - 55 * sin}
-                  stroke={markColor}
-                  strokeWidth={1.5}
-                />,
-              ];
-            })}
-            {targetRatio != null && targetRatio >= 0 && targetRatio <= 1 ? (
-              <circle
-                cx={60 - 48 * Math.cos(targetRatio * Math.PI)}
-                cy={58 - 48 * Math.sin(targetRatio * Math.PI)}
-                r={3}
-                // A target is the card's own goal, drawn like the bullet and
-                // progress target lines; gold means period comparison only.
-                fill="var(--foreground)"
-              />
-            ) : null}
-            {priorMark !== null
-              ? (() => {
-                  // A small gold pointer outside the arc, tip inward.
-                  const cos = Math.cos(priorMark * Math.PI);
-                  const sin = Math.sin(priorMark * Math.PI);
-                  const at = (r: number, side: number) =>
-                    `${60 - r * cos + side * 2.75 * sin},${58 - r * sin - side * 2.75 * cos}`;
-                  return (
-                    <polygon
-                      data-canvas-reference
-                      points={`${at(52.5, 0)} ${at(58, 1)} ${at(58, -1)}`}
-                      fill={priorColor}
+      <div className="relative min-h-0 flex-1">
+        <div
+          className={cn(
+            "absolute inset-0 min-h-0",
+            compactPriorLabel && "-top-3 bottom-3",
+          )}
+        >
+          <div className="absolute inset-0" role="img" aria-label={valueLabel}>
+            <ChartContainer className="aspect-auto h-full min-h-0 w-full min-w-0">
+              <RadialBarChart
+                data={[
+                  Object.fromEntries(
+                    segments.map(({ key, length }) => [key, length]),
+                  ),
+                ]}
+                startAngle={180}
+                endAngle={0}
+                cx="50%"
+                cy="66%"
+                innerRadius={large ? "64.5%" : "70%"}
+                outerRadius={large ? "85.5%" : "90%"}
+                barCategoryGap={0}
+                margin={{
+                  top: 0,
+                  right: large ? 8 : 2,
+                  bottom: 0,
+                  left: large ? 8 : 2,
+                }}
+              >
+                {/* The gauge is one radial band. A categorical radius axis
+                    aligns the rendered band with the polar hover bounds. */}
+                <PolarRadiusAxis
+                  type="category"
+                  scale="band"
+                  tick={false}
+                  axisLine={false}
+                />
+                {segments.map(({ key, fill }) => (
+                  <RadialBar
+                    key={key}
+                    stackId="gauge"
+                    dataKey={key}
+                    fill={fill}
+                    isAnimationActive={false}
+                  />
+                ))}
+                <ChartTooltip
+                  cursor={false}
+                  content={({ active }) => (
+                    <ChartTooltipContent
+                      active={active}
+                      payload={tooltipRows}
+                      hideLabel
+                      className="[&_.justify-between]:gap-3"
                     />
-                  );
-                })()
-              : null}
-          </svg>
-        </HoverHint>
+                  )}
+                />
+                <PolarAngleAxis
+                  type="number"
+                  domain={[0, 1]}
+                  allowDataOverflow
+                  ticks={markers.map(({ ratio }) => ratio) as never}
+                  tick={renderMarker}
+                  tickLine={false}
+                  axisLine={false}
+                  tickSize={0}
+                />
+              </RadialBarChart>
+            </ChartContainer>
+          </div>
+          <div className="pointer-events-none absolute inset-0 z-10">
+            <div className="absolute inset-x-0 top-[58%] -translate-y-1/2">
+              <MeterFigure
+                exactActual={exactActual}
+                actualText={actualText}
+                aria
+                actualColor={actualColor}
+                actualClassName={large ? "text-3xl" : "text-base"}
+                className="justify-center text-center [&>strong]:pointer-events-auto"
+              />
+            </div>
+            {badge && large ? (
+              <div className="pointer-events-auto absolute left-1/2 top-[70%] -translate-x-1/2">
+                {badge}
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div
+          className={cn(
+            "pointer-events-auto absolute z-20 flex flex-col items-center gap-0.5 text-center",
+            large ? "inset-x-4 bottom-3" : "inset-x-2 bottom-2",
+          )}
+        >
+          <div className="flex max-w-full items-center justify-center gap-1.5">
+            {fieldDescription ? (
+              <HoverHint content={fieldDescription} whenTruncated>
+                <span className="min-w-0 truncate text-xs text-muted-foreground">
+                  {fieldDescription}
+                </span>
+              </HoverHint>
+            ) : null}
+            {badge && !large ? <span className="shrink-0">{badge}</span> : null}
+          </div>
+          <div className="flex max-w-full flex-col items-center text-[0.6875rem] leading-4 text-muted-foreground">
+            <HoverHint content={rangeDescription} whenTruncated>
+              <span className="max-w-full truncate">{rangeDescription}</span>
+            </HoverHint>
+            {compactPriorLabel ? (
+              <HoverHint content={compactPriorLabel} whenTruncated>
+                <span className="max-w-full truncate">{compactPriorLabel}</span>
+              </HoverHint>
+            ) : null}
+          </div>
+        </div>
       </div>
     );
+  }
+  const bullet = kind === "bullet";
+  const meterThickness = 24;
+  const sorted = [...thresholds].sort((a, b) => a.value - b.value);
+  // A bullet bar is graded along its length: each threshold band is solid as
+  // far as the actual reaches and tinted beyond. Progress is one fill toward
+  // its target, coloured by the threshold reached.
+  const bandStarts = new Map([[0, color]]);
+  for (const threshold of sorted) {
+    const ratio = (threshold.value - min) / (max - min);
+    if (ratio < 1) bandStarts.set(Math.max(0, ratio), threshold.color);
+  }
+  const bands = bullet
+    ? [...bandStarts]
+    : ([
+        [
+          0,
+          sorted.filter((item) => item.value <= actual).at(-1)?.color ?? color,
+        ],
+      ] as const);
+  const meterSegments = bands.flatMap(([start, fill], index) => {
+    const end = bands[index + 1]?.[0] ?? 1;
+    const filledEnd = Math.min(end, Math.max(start, clamped));
+    return [
+      { key: `filled-${index}`, length: (filledEnd - start) * 100, fill },
+      {
+        key: `track-${index}`,
+        length: (end - filledEnd) * 100,
+        fill:
+          bullet && thresholds.length
+            ? `color-mix(in srgb, ${fill} 24%, var(--muted))`
+            : "var(--muted)",
+      },
+    ].filter(({ length }) => length > 0);
+  });
+  // A progress bar ends at its target unless a range says otherwise, so only a
+  // target short of the end is marked.
+  const markedTarget =
+    targetRatio != null &&
+    targetRatio >= 0 &&
+    (bullet ? targetRatio <= 1 : targetRatio < 1)
+      ? targetRatio * 100
+      : null;
   return (
     // The figure stays at the top like every tile; the bar rests on the
     // bottom edge.
@@ -212,7 +508,24 @@ export function CanvasMeterChart({
       <MeterFigure
         exactActual={exactActual}
         actualText={actualText}
-        badge={badge}
+        actualClassName={
+          compact
+            ? "text-lg leading-none"
+            : large
+              ? "text-3xl leading-none"
+              : "text-2xl leading-none"
+        }
+        // Progress keeps its figure row for the percentage; the change sits
+        // with the previous period below.
+        badge={
+          bullet ? (
+            badge
+          ) : completionText ? (
+            <span className="ml-auto font-mono text-xs font-medium tabular-nums">
+              {completionText}
+            </span>
+          ) : null
+        }
         after={
           targetText != null ? (
             <span className="text-sm font-normal tracking-normal text-muted-foreground">
@@ -223,74 +536,104 @@ export function CanvasMeterChart({
         }
       />
       <HoverHint content={valueLabel}>
-        <svg
+        <div
           role="img"
           aria-label={valueLabel}
-          viewBox="0 0 100 12"
-          preserveAspectRatio="none"
-          className={
-            kind === "bullet"
-              ? "mt-auto h-3 w-full shrink-0"
-              : "mt-auto h-2 w-full shrink-0"
-          }
+          className="mt-auto flex w-full shrink-0 flex-col gap-1.5"
         >
-          <rect width={100} height={12} fill="var(--muted)" />
-          <rect
-            y={kind === "bullet" ? 3 : 0}
-            width={clamped * 100}
-            height={kind === "bullet" ? 6 : 12}
-            fill={color}
-            className="transition-[width] duration-300 ease-out motion-reduce:transition-none"
-          />
-          {/* Thresholds sit above the fill so they stay visible once passed. */}
-          {thresholds.flatMap(({ value, color: markColor }, i) => {
-            const x = (value - min) / (max - min);
-            return x < 0 || x > 1
-              ? []
-              : [
-                  <line
-                    key={i}
-                    data-canvas-threshold
-                    x1={x * 100}
-                    x2={x * 100}
-                    y1={0}
-                    y2={12}
-                    stroke={markColor}
+          {priorLegendLabel || outOfRange ? (
+            // The range takes its own line before the previous value truncates.
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-[0.6875rem] leading-4 text-muted-foreground">
+              {priorLegendLabel ? (
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <HoverHint content={priorLegendLabel} whenTruncated>
+                    <span className="min-w-0 truncate">{priorLegendLabel}</span>
+                  </HoverHint>
+                  {bullet ? null : badge}
+                </span>
+              ) : null}
+              {/* The percentage already says how far past its target. */}
+              {outOfRange && !(completionText && targetRatio === 1) ? (
+                <span className="ml-auto shrink-0">
+                  {minText} – {maxText}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          {priorMark !== null && !unscaled ? (
+            <ChartContainer className="aspect-auto h-1 min-h-0 w-full min-w-0">
+              <BarChart
+                data={[{ key: "previous", actual: priorMark * 100 }]}
+                layout="vertical"
+                margin={{ top: 0, right: 0, bottom: 0, left: 0 }}
+                barCategoryGap={0}
+              >
+                <XAxis type="number" domain={[0, 100]} hide />
+                <YAxis type="category" dataKey="key" hide />
+                <Bar
+                  data-canvas-reference
+                  dataKey="actual"
+                  fill={priorColor}
+                  fillOpacity={0.8}
+                  barSize={4}
+                  background={{
+                    fill: "var(--muted)",
+                    y: 0,
+                    height: 4,
+                    stroke: "var(--border)",
+                    strokeOpacity: 0.5,
+                  }}
+                  isAnimationActive={false}
+                />
+              </BarChart>
+            </ChartContainer>
+          ) : null}
+          {unscaled ? null : (
+            // A bullet's target mark stands proud of its bar.
+            <ChartContainer
+              className={cn(
+                "aspect-auto min-h-0 w-full min-w-0",
+                bullet ? "h-8" : "h-6",
+              )}
+            >
+              <BarChart
+                data={[
+                  {
+                    key: "meter",
+                    ...Object.fromEntries(
+                      meterSegments.map(({ key, length }) => [key, length]),
+                    ),
+                  },
+                ]}
+                layout="vertical"
+                margin={{ top: 0, right: 0, bottom: 0, left: 0 }}
+                barCategoryGap={0}
+              >
+                <XAxis type="number" domain={[0, 100]} hide />
+                <YAxis type="category" dataKey="key" hide />
+                {meterSegments.map(({ key, fill }) => (
+                  <Bar
+                    key={key}
+                    dataKey={key}
+                    fill={fill}
+                    stackId="meter"
+                    barSize={meterThickness}
+                    isAnimationActive={false}
+                  />
+                ))}
+                {markedTarget !== null ? (
+                  <ReferenceLine
+                    x={markedTarget}
+                    stroke="var(--foreground)"
                     strokeWidth={2}
-                    vectorEffect="non-scaling-stroke"
-                  />,
-                ];
-          })}
-          {targetRatio != null && targetRatio >= 0 && targetRatio <= 1 ? (
-            <line
-              x1={targetRatio * 100}
-              x2={targetRatio * 100}
-              y1={0}
-              y2={12}
-              stroke="var(--foreground)"
-              strokeWidth={2}
-              vectorEffect="non-scaling-stroke"
-            />
-          ) : null}
-          {priorMark !== null ? (
-            <line
-              data-canvas-reference
-              x1={priorMark * 100}
-              x2={priorMark * 100}
-              y1={0}
-              y2={12}
-              stroke={priorColor}
-              strokeWidth={CHART_STROKE_WIDTH}
-              vectorEffect="non-scaling-stroke"
-            />
-          ) : null}
-        </svg>
+                    isFront
+                  />
+                ) : null}
+              </BarChart>
+            </ChartContainer>
+          )}
+        </div>
       </HoverHint>
-      {outOfRange && (
-        <span className="text-xs text-muted-foreground">
-          {min} – {max}
-        </span>
-      )}
     </div>
   );
 }
@@ -501,7 +844,7 @@ export function CanvasMetricTileChart({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="px-4">
-        <p className="flex flex-wrap items-end gap-x-1.5 gap-y-1">
+        <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
           <MetricScalar
             row={row}
             className={compact ? "text-lg" : bigCube ? "text-3xl" : "text-2xl"}
@@ -543,25 +886,212 @@ export interface CanvasShareSlice extends DonutChartDataPoint {
   readonly content?: ReactNode;
   /** Change against the previous period, shown in the full list. */
   readonly change?: ReactNode;
+  /** Handed back on click, to filter by this part. */
+  readonly select?: unknown;
 }
 
 export interface CanvasShareRingChartProps {
   readonly slices: readonly CanvasShareSlice[];
   readonly comparisonData: readonly DonutChartDataPoint[];
   readonly pie: boolean;
-  /** "cube" without focus puts the list under the ring; "tall" stacks. */
+  /** "cube" without focus draws the ring alone; "tall" stacks. */
   readonly size?: string;
   readonly focus?: boolean;
   readonly locale: ChartLocale;
   readonly valueLabel: string;
   readonly currentLabel?: string;
   readonly comparisonLabel?: string;
+  readonly onSelect?: CanvasChartSelect;
+}
+
+/**
+ * Every part's swatch, name and share, with its change when compared. A list
+ * longer than its room scrolls under the fading masks instead of folding the
+ * rest into "+N".
+ */
+function ShareList({
+  slices,
+  held,
+  onHold,
+  compared,
+  onSelect,
+  tiled = false,
+}: {
+  /** Short rows in as many columns as fit, for a list under a chart. */
+  readonly tiled?: boolean;
+  readonly slices: readonly CanvasShareSlice[];
+  readonly held: string | null;
+  readonly onHold: (key: string | null) => void;
+  readonly compared: boolean;
+  readonly onSelect?: CanvasChartSelect;
+}) {
+  return (
+    <VerticalScrollMask
+      className="max-h-full min-h-0 min-w-0 text-xs"
+      maskClassName="from-card via-card/80 to-transparent"
+      syncKey={slices.length}
+    >
+      <ul
+        className={cn(
+          tiled &&
+            "grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-4",
+        )}
+      >
+        {slices.map((slice) => {
+          const pick =
+            slice.select !== undefined && onSelect
+              ? () => onSelect(slice.select)
+              : undefined;
+          const Row = pick ? "button" : "div";
+          return (
+            <li
+              key={slice.key}
+              onMouseEnter={() => onHold(slice.key)}
+              onMouseLeave={() => onHold(null)}
+              className={cn(
+                "transition-opacity",
+                held && held !== slice.key && "opacity-50",
+              )}
+            >
+              <Row
+                {...(pick ? { type: "button" as const, onClick: pick } : {})}
+                className={cn(
+                  "flex w-full items-center gap-2 px-1 text-left",
+                  tiled ? "h-6" : "h-7",
+                  pick && "cursor-pointer",
+                )}
+              >
+                <span
+                  className="size-2 shrink-0"
+                  style={{ background: slice.color }}
+                />
+                {slice.content ? (
+                  <span className="min-w-0 flex-1">{slice.content}</span>
+                ) : (
+                  <HoverHint content={slice.label} whenTruncated>
+                    <span className="min-w-0 flex-1 truncate">
+                      {slice.label}
+                    </span>
+                  </HoverHint>
+                )}
+                <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                  {slice.shareText}
+                </span>
+                {compared ? (
+                  <span
+                    className={cn(
+                      "flex shrink-0 justify-end",
+                      tiled ? "w-14" : "w-16",
+                    )}
+                  >
+                    {slice.change}
+                  </span>
+                ) : null}
+              </Row>
+            </li>
+          );
+        })}
+      </ul>
+    </VerticalScrollMask>
+  );
+}
+
+export interface CanvasWaffleChartProps {
+  readonly slices: readonly (CanvasShareSlice & {
+    readonly tip: CanvasChartTip;
+  })[];
+  /** The slice each square stands for, row by row. */
+  readonly cells: readonly number[];
+  readonly columns: number;
+  readonly lines: number;
+  readonly compared: boolean;
+  /** A small tile is the squares alone. */
+  readonly compact: boolean;
+  readonly label: string;
+  readonly onSelect?: CanvasChartSelect;
+}
+
+/** Waffle in the share anatomy: the squares over the list of their parts. */
+export function CanvasWaffleChart({
+  slices,
+  cells,
+  columns,
+  lines,
+  compared,
+  compact,
+  label,
+  onSelect,
+}: CanvasWaffleChartProps) {
+  const [held, onHold] = useHeldHighlight();
+  return (
+    <SvgTooltipLayer
+      tips={slices.map((slice) => slice.tip)}
+      className="flex min-h-0 w-full min-w-0 flex-1 flex-col gap-3 px-4 pb-4"
+    >
+      <div
+        className="flex min-h-0 w-full flex-1 items-center justify-center"
+        style={{ containerType: "size" }}
+      >
+        <div
+          role="img"
+          aria-label={`${label}: ${slices
+            // The tip's first row is the value with its share.
+            .map((slice) => `${slice.label} ${slice.tip.rows[0]!.value}`)
+            .join(", ")}`}
+          className="grid gap-0.5"
+          style={{
+            // A tile read by counting stays square; the list lets a larger one
+            // take the room it is given, short of flat strips.
+            width: compact ? "min(100cqw, 100cqh)" : "min(100cqw, 160cqh)",
+            height: "min(100cqh, 100cqw)",
+            gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+            gridTemplateRows: `repeat(${lines}, minmax(0, 1fr))`,
+          }}
+        >
+          {cells.map((at, cell) => {
+            const slice = slices[at]!;
+            const pick =
+              slice.select !== undefined && onSelect
+                ? () => onSelect(slice.select)
+                : undefined;
+            return (
+              <span
+                key={cell}
+                data-canvas-tip={at}
+                onPointerEnter={() => onHold(slice.key)}
+                onPointerLeave={() => onHold(null)}
+                onClick={pick}
+                className={cn(
+                  "transition-opacity",
+                  pick && "cursor-pointer",
+                  held && held !== slice.key && "opacity-30",
+                )}
+                style={{ backgroundColor: slice.color }}
+              />
+            );
+          })}
+        </div>
+      </div>
+      {compact ? null : (
+        <div className="flex max-h-[40%] min-h-0 shrink-0 flex-col">
+          <ShareList
+            tiled
+            slices={slices}
+            held={held}
+            onHold={onHold}
+            compared={compared}
+            onSelect={onSelect}
+          />
+        </div>
+      )}
+    </SvgTooltipLayer>
+  );
 }
 
 /**
  * Pie and donut in the V1 share anatomy: the ring beside (or above, when
- * tall) a legend of swatch, label and share; a bare ring with the hovered
- * slice in its centre on a small tile.
+ * tall) a legend of swatch, label and share; a small tile is the bare ring,
+ * read by hovering, a donut naming the hovered slice in its centre.
  */
 export function CanvasShareRingChart({
   slices,
@@ -573,12 +1103,27 @@ export function CanvasShareRingChart({
   valueLabel,
   currentLabel,
   comparisonLabel,
+  onSelect,
 }: CanvasShareRingChartProps) {
-  const [highlight, setHighlight] = useState<string | null>(null);
+  const [highlight, setHighlight] = useHeldHighlight();
+  const picks = new Map(
+    onSelect
+      ? slices.flatMap(({ key, select }) =>
+          select === undefined ? [] : [[key, select] as const],
+        )
+      : [],
+  );
+  const pickable = <T extends DonutChartDataPoint>(item: T) => ({
+    ...item,
+    selectable: picks.has(item.key),
+  });
   const ring = (
     <DonutChart
-      data={slices}
-      comparisonData={comparisonData}
+      data={slices.map(pickable)}
+      comparisonData={comparisonData.map(pickable)}
+      onSegmentClick={(key) => {
+        if (picks.has(key)) onSelect?.(picks.get(key));
+      }}
       currentLabel={currentLabel}
       comparisonLabel={comparisonLabel}
       innerRadius={pie ? 0 : "68%"}
@@ -590,67 +1135,12 @@ export function CanvasShareRingChart({
       className="aspect-square h-full w-full"
     />
   );
-  // Every slice is listed; a list longer than its room scrolls under the
-  // fading masks instead of folding the rest into "+N".
-  const list = (compact: boolean) => (
-    <VerticalScrollMask
-      className={cn(
-        "min-w-0 text-xs",
-        compact ? "max-h-[4.5rem] shrink-0" : "max-h-full min-h-0",
-      )}
-      // Keep enough room for the ring even when the full legend wants
-      // three rows. Its remaining rows are still available by scrolling.
-      style={
-        compact
-          ? { maxHeight: "min(4.5rem, max(1.5rem, calc(100cqh - 4rem)))" }
-          : undefined
-      }
-      maskClassName="from-card via-card/80 to-transparent"
-      syncKey={slices.length}
-    >
-      <ul>
-        {slices.map((slice) => (
-          <li
-            key={slice.key}
-            onMouseEnter={() => setHighlight(slice.key)}
-            onMouseLeave={() => setHighlight(null)}
-            className={cn(
-              "flex w-full items-center gap-2 px-1 transition-opacity",
-              compact ? "h-6" : "h-7",
-              highlight && highlight !== slice.key && "opacity-50",
-            )}
-          >
-            <span
-              className="size-2 shrink-0"
-              style={{ background: slice.color }}
-            />
-            {slice.content ? (
-              <span className="min-w-0 flex-1">{slice.content}</span>
-            ) : (
-              <HoverHint content={slice.label} whenTruncated>
-                <span className="min-w-0 flex-1 truncate">{slice.label}</span>
-              </HoverHint>
-            )}
-            <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
-              {slice.shareText}
-            </span>
-            {comparisonData.length && !compact ? slice.change : null}
-          </li>
-        ))}
-      </ul>
-    </VerticalScrollMask>
-  );
   if (size === "cube" && !focus) {
     const centered = pie
       ? undefined
       : (slices.find(({ key }) => key === highlight) ?? slices[0]);
-    // No room beside the ring: the full list scrolls under it, using only
-    // the height left by the plot and the card's bottom inset.
     return (
-      <div
-        className="flex h-full min-h-0 w-full flex-1 flex-col px-2 pb-3"
-        style={{ containerType: "size" }}
-      >
+      <div className="flex h-full min-h-0 w-full flex-1 flex-col px-2 pb-3">
         <div
           className="flex min-h-0 flex-1 items-center justify-center px-2"
           style={{ containerType: "size" }}
@@ -672,7 +1162,6 @@ export function CanvasShareRingChart({
             ) : null}
           </div>
         </div>
-        {list(true)}
       </div>
     );
   }
@@ -693,7 +1182,13 @@ export function CanvasShareRingChart({
         {ring}
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col justify-center self-stretch">
-        {list(false)}
+        <ShareList
+          slices={slices}
+          held={highlight}
+          onHold={setHighlight}
+          compared={comparisonData.length > 0}
+          onSelect={onSelect}
+        />
       </div>
     </div>
   );
@@ -711,28 +1206,76 @@ export interface CanvasRadarLine {
 }
 
 export interface CanvasRadarChartProps {
-  /** One row per axis: `label`, plus a number per line key (and `<key>Reference`). */
+  /** One row per axis: `label`, `index` into `tips`, plus a number per line
+   * key (and `<key>Reference`). */
   readonly rows: readonly Record<string, number | string>[];
   readonly lines: readonly CanvasRadarLine[];
+  /** The tooltip of each axis. */
+  readonly tips?: readonly {
+    readonly title: string;
+    readonly rows: readonly ChartTooltipRow[];
+  }[];
+  /** Series left out, counted at the end of the legend. */
+  readonly more?: number;
+  /** A short line under the chart, such as the count of axes left out. */
+  readonly note?: string;
+  /** A one-cell card: a wider web and shorter axis names. */
+  readonly compact?: boolean;
 }
 
 /**
  * The V1 radar anatomy: hairline grid, 10px muted ticks, a 1.5px line over a
  * light fill; several series add a legend underneath.
  */
-export function CanvasRadarChart({ rows, lines }: CanvasRadarChartProps) {
+/** Longest axis name a one-cell radar draws; the tooltip has it whole. */
+const RADAR_COMPACT_LABEL = 8;
+const radarTick = (label: string) =>
+  label.length > RADAR_COMPACT_LABEL
+    ? `${label.slice(0, RADAR_COMPACT_LABEL - 1)}…`
+    : label;
+
+export function CanvasRadarChart({
+  compact = false,
+  rows,
+  lines,
+  tips,
+  more,
+  note,
+}: CanvasRadarChartProps) {
   return (
-    <div className="flex min-h-0 w-full flex-1 flex-col">
+    <div
+      className={`flex min-h-0 w-full flex-1 flex-col ${compact ? "pb-1" : "pb-3"}`}
+    >
       <ChartContainer
         config={{}}
-        className="aspect-auto min-h-0 w-full flex-1 px-2 pb-3"
+        className={`aspect-auto min-h-0 w-full flex-1 ${compact ? "px-1" : "px-2"}`}
       >
-        <RadarChart data={[...rows]} outerRadius="68%">
+        {/* An odd web reaches less far down than up, so it sits lower. */}
+        <RadarChart
+          data={[...rows]}
+          outerRadius={compact ? "78%" : "68%"}
+          cy={compact && rows.length % 2 ? "54%" : "50%"}
+          margin={
+            compact ? { top: 0, right: 0, bottom: 0, left: 0 } : undefined
+          }
+        >
           <PolarGrid stroke="var(--color-border)" />
           <PolarAngleAxis
             dataKey="label"
+            tickFormatter={compact ? radarTick : undefined}
             tick={{ fontSize: 10, fill: "var(--color-muted-foreground)" }}
           />
+          {tips ? (
+            <ChartTooltip
+              cursor={false}
+              content={({ active, payload }) => {
+                const tip = tips[Number(payload?.[0]?.payload?.index)];
+                return active && tip ? (
+                  <ChartTooltipBox title={tip.title} rows={tip.rows} />
+                ) : null;
+              }}
+            />
+          ) : null}
           {lines.flatMap(({ key, referenceColor }) =>
             referenceColor
               ? [
@@ -744,6 +1287,7 @@ export function CanvasRadarChart({ rows, lines }: CanvasRadarChartProps) {
                     stroke={referenceColor}
                     strokeWidth={CHART_STROKE_WIDTH}
                     strokeDasharray={CHART_COMPARISON_DASH}
+                    connectNulls
                     isAnimationActive={false}
                   />,
                 ]
@@ -757,22 +1301,27 @@ export function CanvasRadarChart({ rows, lines }: CanvasRadarChartProps) {
               stroke={color}
               strokeWidth={1.5}
               fillOpacity={lines.length > 1 ? 0.12 : 0.2}
+              connectNulls
               isAnimationActive={false}
             />
           ))}
         </RadarChart>
       </ChartContainer>
       {lines.length > 1 ? (
-        <div className="flex shrink-0 flex-wrap gap-x-3 gap-y-1 px-4 pb-3 text-xs text-muted-foreground">
-          {lines.map(({ key, color, label }) => (
-            <span
-              key={key}
-              className="inline-flex min-w-0 items-center gap-1.5"
-            >
-              <span className="size-2 shrink-0" style={{ background: color }} />
-              <span className="truncate">{label}</span>
-            </span>
-          ))}
+        <div className="px-2">
+          <ChartLegend
+            items={lines.map(({ key, color, label }) => ({
+              key,
+              color,
+              label,
+            }))}
+            more={more}
+          />
+        </div>
+      ) : null}
+      {note ? (
+        <div className="px-4 text-right text-xs text-muted-foreground">
+          {note}
         </div>
       ) : null}
     </div>
@@ -783,6 +1332,26 @@ export function CanvasRadarChart({ rows, lines }: CanvasRadarChartProps) {
 
 /** Pivot headers share the data table's 32px header height. */
 const PIVOT_HEAD = "h-8";
+/** The first column stays put while the others scroll sideways under it. */
+const PIVOT_PINNED =
+  "[&_tr>*:first-child]:sticky [&_tr>*:first-child]:left-0 [&_tr>*:first-child]:z-[1] [&_tr>*:first-child]:bg-card [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-[2] [&_thead_th]:bg-card [&_thead_th:first-child]:z-[3]";
+
+/** A figure with its change on a second line, when there is one. */
+function PivotFigure({
+  text,
+  change,
+}: {
+  readonly text: string;
+  readonly change?: ReactNode;
+}) {
+  if (!change) return text;
+  return (
+    <span className="flex flex-col items-end">
+      <span>{text}</span>
+      {change}
+    </span>
+  );
+}
 
 export interface CanvasPivotCell {
   readonly key: string;
@@ -791,6 +1360,14 @@ export interface CanvasPivotCell {
   readonly state: string;
   /** Tooltip with the previous period's value, when compared. */
   readonly hint?: ReactNode;
+  /** The change against the previous period, shown under the value. */
+  readonly change?: ReactNode;
+}
+
+export interface CanvasPivotTotal {
+  readonly key: string;
+  readonly text: string;
+  readonly change?: ReactNode;
 }
 
 export interface CanvasPivotRow {
@@ -798,7 +1375,7 @@ export interface CanvasPivotRow {
   readonly label: string;
   readonly cells: readonly CanvasPivotCell[];
   /** Per-value subtotals, present only when the table shows totals. */
-  readonly subtotals: readonly { key: string; text: string }[];
+  readonly subtotals: readonly CanvasPivotTotal[];
 }
 
 export interface CanvasPivotTableChartProps {
@@ -812,8 +1389,8 @@ export interface CanvasPivotTableChartProps {
   /** Footer totals; absent without totals. */
   readonly footer?: {
     readonly label: string;
-    readonly cells: readonly { key: string; text: string }[];
-    readonly grand: readonly { key: string; text: string }[];
+    readonly cells: readonly CanvasPivotTotal[];
+    readonly grand: readonly CanvasPivotTotal[];
   };
   readonly ariaRowCount: number;
   readonly ariaColCount: number;
@@ -868,14 +1445,19 @@ export function CanvasPivotTableChart({
   const sentinel = useRevealSentinel(more, step, onLoadMore);
   const totals = subtotalHeaders.length > 0;
   return (
-    <div className="flex min-h-0 flex-1 flex-col pb-3">
+    // The table's own sideways scroller and the top fade would unpin the header.
+    <div className="flex min-h-0 flex-1 flex-col pb-3 [&_[data-slot=table-container]]:overflow-visible! [&_[data-slot=table-container]_.os-scrollbar-viewport]:overflow-visible! [&_[data-slot=table-container]_.os-scrollbar]:hidden [&_[data-slot=table-container]>[aria-hidden]]:hidden [&_.bg-gradient-to-b]:hidden">
       <VerticalScrollMask
+        axis="both"
         className="min-h-0 flex-1"
         maskClassName="from-card via-card/80 to-transparent"
         syncKey={rows.length}
       >
         <Table
-          className="tabular-nums [&_tr>*:first-child]:pl-4 [&_tr>*:last-child]:pr-4"
+          className={cn(
+            "tabular-nums [&_tr>*:first-child]:pl-4 [&_tr>*:last-child]:pr-4",
+            PIVOT_PINNED,
+          )}
           aria-rowcount={ariaRowCount}
           aria-colcount={ariaColCount}
         >
@@ -920,7 +1502,7 @@ export function CanvasPivotTableChart({
                       data-value-state={cell.state}
                       className="text-right leading-5"
                     >
-                      {cell.text}
+                      <PivotFigure text={cell.text} change={cell.change} />
                     </TableCell>
                   </HoverHint>
                 ))}
@@ -930,7 +1512,7 @@ export function CanvasPivotTableChart({
                     adjustCheckboxPadding={false}
                     className="border-l border-border text-right leading-5"
                   >
-                    {sub.text}
+                    <PivotFigure text={sub.text} change={sub.change} />
                   </TableCell>
                 ))}
               </TableRow>
@@ -958,7 +1540,7 @@ export function CanvasPivotTableChart({
                     adjustCheckboxPadding={false}
                     className="text-right leading-5"
                   >
-                    {cell.text}
+                    <PivotFigure text={cell.text} change={cell.change} />
                   </TableCell>
                 ))}
                 {footer.grand.map((cell) => (
@@ -967,7 +1549,7 @@ export function CanvasPivotTableChart({
                     adjustCheckboxPadding={false}
                     className="border-l border-border text-right leading-5"
                   >
-                    {cell.text}
+                    <PivotFigure text={cell.text} change={cell.change} />
                   </TableCell>
                 ))}
               </TableRow>
@@ -982,8 +1564,14 @@ export function CanvasPivotTableChart({
 /** The text card: the author's text, wrapped and scrollable. */
 export function CanvasTextBlock({ text }: { readonly text?: string }) {
   return (
-    <p className="h-full overflow-auto whitespace-pre-wrap break-words px-3 pb-3 text-sm text-foreground/90">
-      {text}
-    </p>
+    <VerticalScrollMask
+      className="h-full min-h-0"
+      maskClassName="from-card via-card/80 to-transparent"
+      syncKey={text}
+    >
+      <p className="whitespace-pre-wrap break-words px-3 pb-3 text-sm text-foreground/90">
+        {text}
+      </p>
+    </VerticalScrollMask>
   );
 }

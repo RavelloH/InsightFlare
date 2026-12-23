@@ -9,6 +9,7 @@ import {
 } from "@/components/dashboard/custom-dashboards/canvas-editor-model";
 import { scaffoldCanvasCard } from "@/components/dashboard/custom-dashboards/canvas-editor-scaffold";
 import {
+  canvasDatasetLabeler,
   useCanvasEditorActions,
   useCanvasEditorDraft,
   useCanvasEditorSchema,
@@ -17,7 +18,10 @@ import {
   EDITOR_HISTORY_MERGE_MS,
   useEditorHistory,
 } from "@/components/dashboard/custom-dashboards/use-editor-history";
-import { dashboardCardV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
+import {
+  type DashboardCardV2,
+  dashboardCardV2Schema,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import { compileCanvasVisualization } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
   canvasSchemaResolvers,
@@ -473,5 +477,165 @@ describe("editing the data behind a chart", () => {
     expect(api().draft.card).toEqual(removed);
     act(() => api().actions.clearRemoval());
     expect(api().actions.removal).toBeNull();
+  });
+});
+
+describe("editor state", () => {
+  const roots: (() => void)[] = [];
+  afterEach(() => {
+    for (const unmount of roots.splice(0)) unmount();
+  });
+  const copy = (key: string) =>
+    ({ queryLabel: "Query {index}", stepLabel: "Step {index}" })[key] ??
+    "{steps} steps, {fields} fields";
+
+  function mount(
+    options: {
+      initialCard?: DashboardCardV2;
+      site?: string;
+    } = {},
+  ) {
+    const { initialCard, site = "site" } = options;
+    let api!: ReturnType<typeof useAll>;
+    function useAll() {
+      const draft = useCanvasEditorDraft({
+        initialCard,
+        initialSize: undefined,
+        site,
+        initialFact: "visit",
+      });
+      const schema = useCanvasEditorSchema({
+        card: draft.card,
+        setCard: draft.setCard,
+        read: undefined,
+        locale: "en",
+      });
+      const actions = useCanvasEditorActions({
+        card: draft.card,
+        setCard: draft.setCard,
+        size: draft.size,
+        setSize: draft.setSize,
+        fields: schema.fields,
+        site,
+        funnelId: undefined,
+        initialFact: "visit",
+        fromExample: !initialCard,
+        copy: copy as never,
+      });
+      return { draft, schema, actions };
+    }
+    function Probe() {
+      api = useAll();
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    act(() => root.render(<Probe />));
+    roots.push(() => act(() => root.unmount()));
+    return () => api;
+  }
+  const preset = (card: DashboardCardV2) =>
+    card.visualization.mode === "preset" ? card.visualization.presetId : null;
+
+  it("starts a new card with an example that follows the picked chart", () => {
+    const api = mount();
+    expect(preset(api().draft.card)).toBe("line");
+    expect(api().draft.dirty).toBe(false);
+    expect(api().schema.fields.length).toBeGreaterThan(0);
+    expect(api().actions.currentFact).toBe("visit");
+
+    act(() => api().actions.choosePreset("donut"));
+    expect(preset(api().draft.card)).toBe("donut");
+    expect(api().draft.dirty).toBe(true);
+    act(() => api().actions.choosePreset("geo-map"));
+    expect(preset(api().draft.card)).toBe("geo-map");
+
+    // Reading events instead brings the chart's event example.
+    act(() => api().actions.choosePreset("donut"));
+    const query = api().draft.card.queries[0]!;
+    act(() =>
+      api().actions.changeQuery(
+        query,
+        makeCanvasQuery("site", "explore", query.id, "event"),
+      ),
+    );
+    expect(api().actions.currentFact).toBe("event");
+    act(() => api().actions.applyExample());
+    expect(api().draft.card.queries.length).toBeGreaterThan(0);
+
+    // A changed query is the user's own: it is replaced in place.
+    const own = api().draft.card.queries[0]!;
+    act(() => api().actions.changeQuery(own, { ...own, label: "Mine" }));
+    expect(api().draft.card.queries[0]!.label).toBe("Mine");
+    const label = canvasDatasetLabeler(api().draft.card, copy as never);
+    expect(label(own.id)).toBe("Mine");
+    expect(label("unknown")).toBe("unknown");
+  });
+
+  it("adds, edits and removes data together with what reads it", () => {
+    const card = scaffoldCanvasCard(blankCanvasCard(), "diverging-bar", {
+      siteId: "site",
+    })!;
+    const api = mount({ initialCard: card });
+    const step = card.transforms[0]!;
+    const label = canvasDatasetLabeler(card, copy as never);
+    expect(label(card.queries[0]!.id)).toBe("Query 1");
+    expect(label(step.id)).toBe("Step 1");
+
+    act(() => api().actions.addQuery());
+    expect(api().draft.card.queries).toHaveLength(2);
+    act(() => api().actions.changeTransforms([...card.transforms]));
+    expect(api().actions.removal).toBeNull();
+    act(() => api().actions.changeTransforms([]));
+    expect(api().draft.card.transforms).toEqual([]);
+    expect(api().actions.removal).toContain("0 steps");
+    act(() => api().actions.clearRemoval());
+    expect(api().actions.removal).toBeNull();
+    act(() =>
+      api().actions.removeData(api().draft.card.queries.map(({ id }) => id)),
+    );
+    expect(api().draft.card.queries).toEqual([]);
+    act(() => api().actions.changeVisual(card.visualization));
+    expect(api().draft.card.visualization).toEqual(card.visualization);
+  });
+
+  it("has no example to add without a site", () => {
+    const api = mount({ site: "" });
+    expect(api().draft.card.queries).toEqual([]);
+    act(() => api().actions.addQuery());
+    act(() => api().actions.applyExample());
+    act(() => api().actions.choosePreset("metric"));
+    expect(api().draft.card.queries).toEqual([]);
+  });
+});
+
+describe("removing data from a spec card", () => {
+  it("drops the layers, facet and follow-on steps that read it", () => {
+    const at = (datasetId: string) => ({ datasetId, fieldId: "value" });
+    const card = {
+      ...blankCanvasCard(),
+      transforms: [
+        {
+          id: "sum",
+          kind: "formula",
+          inputs: [],
+          params: { outputs: [{ variables: [{ ref: at("gone") }] }] },
+        },
+      ],
+      visualization: {
+        mode: "spec",
+        layers: [{ channels: { x: at("kept"), y: at("sum"), z: undefined } }],
+        overrides: [{ ref: at("gone"), style: {} }],
+        specialized: { datasetId: "gone" },
+        composition: { kind: "facet", by: at("sum") },
+      },
+    } as unknown as DashboardCardV2;
+    const removed = removeCanvasDataset(card, "gone");
+    expect(removed.transforms).toBe(1);
+    expect(removed.bindings).toBe(2);
+    expect(removed.card.visualization).toMatchObject({
+      specialized: undefined,
+      composition: { kind: "single" },
+      overrides: [],
+    });
   });
 });

@@ -10,6 +10,7 @@ import {
 } from "recharts";
 
 import {
+  CHART_COMPARISON_DASH,
   CHART_GRID,
   CHART_MAX_BAR_SIZE,
   CHART_MIN_TICK_GAP,
@@ -32,6 +33,8 @@ import {
 } from "./plot-kit";
 
 const DOT = 3;
+/** How far a mark and its previous period sit off the row centre, at most. */
+const PAIR_OFFSET = 4;
 
 export interface CanvasPairsRow {
   readonly key: string;
@@ -44,9 +47,12 @@ export interface CanvasPairsRow {
   readonly range: readonly [number, number];
   /**
    * The previous period under the header comparison: a lollipop's value as
-   * [value, value], or a range bar's [lower, upper].
+   * [value, value], a range bar's [lower, upper], a dumbbell's two ends, or a
+   * slope line's [before, after].
    */
   readonly reference?: readonly [number, number];
+  /** A slope's previous line: gold, or its own colour within a gradient. */
+  readonly referenceColor?: string;
   readonly color: string;
   readonly tip: CanvasChartTip;
   /** Picking the row filters by this token; undefined filters nothing. */
@@ -72,6 +78,8 @@ export interface CanvasPairsScene {
   /** Whether a second measure is bound (dumbbell and slope). */
   readonly paired: boolean;
   readonly unitName?: string;
+  /** Names the previous period in a slope's tooltip. */
+  readonly previousLabel?: string;
   readonly shown: readonly [number, number];
 }
 
@@ -79,8 +87,6 @@ export interface CanvasPairsChartProps {
   readonly scene: CanvasPairsScene;
   /** Value axis and grid (large cards and focus). */
   readonly showAxes: boolean;
-  /** Short slope cards keep the full legend on one scrollable row. */
-  readonly compactSlope?: boolean;
   readonly legend: readonly ChartLegendItem[];
   readonly more: number;
   readonly onSelect?: CanvasChartSelect;
@@ -98,8 +104,8 @@ interface BarShapeProps {
 /**
  * Marks drawn over each row's bar slot: a plain bar for the range bar, a
  * stem with end dots for the lollipop and dumbbell. Under the header
- * comparison a range bar gains a thin bar beneath for the previous period,
- * and a lollipop a hollow dot at its previous value.
+ * comparison each row gains the previous period beneath: a thin gold bar,
+ * lollipop or dumbbell with hollow dots.
  */
 function pairShape(scene: CanvasPairsScene) {
   const { mode, paired, neutral, comparison } = scene;
@@ -152,7 +158,15 @@ function pairShape(scene: CanvasPairsScene) {
       );
     }
     const at = (value: number) => (value === payload.range[0] ? x : x + width);
-    const cy = y + height / 2;
+    // Short rows draw the two closer, so they keep clear of their neighbours.
+    const offset = previous ? Math.min(PAIR_OFFSET, height / 4) : 0;
+    const cy = y + height / 2 - offset;
+    const previousY = cy + 2 * offset;
+    // A lollipop's previous stem starts at zero, like its current one.
+    const zero =
+      (background?.x ?? 0) - (domain[0] / span) * (background?.width ?? 0);
+    const ends = previous && (paired ? previous : [zero, previous[0]]);
+    const dots = previous && (paired ? previous : [previous[0]]);
     const ax = at(payload.a),
       bx = payload.a === payload.b ? ax : at(payload.b);
     const stem = paired ? neutral : payload.color;
@@ -166,15 +180,28 @@ function pairShape(scene: CanvasPairsScene) {
           stroke={stem}
           strokeWidth={CHART_STROKE_WIDTH}
         />
-        {previous && mode === "lollipop" ? (
-          <circle
-            cx={previous[0]}
-            cy={cy}
-            r={DOT}
-            fill={SVG_MARK_GAP}
-            stroke={comparison}
-            strokeWidth={CHART_STROKE_WIDTH}
-          />
+        {ends && dots ? (
+          <g>
+            <line
+              x1={ends[0]}
+              x2={ends[1]}
+              y1={previousY}
+              y2={previousY}
+              stroke={comparison}
+              strokeWidth={1}
+            />
+            {dots.map((px, index) => (
+              <circle
+                key={index}
+                cx={px}
+                cy={previousY}
+                r={DOT - 0.5}
+                fill={SVG_MARK_GAP}
+                stroke={comparison}
+                strokeWidth={1}
+              />
+            ))}
+          </g>
         ) : null}
         <circle cx={ax} cy={cy} r={DOT} fill={stem} />
         {paired ? (
@@ -195,6 +222,10 @@ function SlopeChart({ scene, showAxes, onSelect }: CanvasPairsChartProps) {
           ...scene.rows.map((row, index) => [
             `v${index}`,
             side ? row.b : row.a,
+          ]),
+          ...scene.rows.map((row, index) => [
+            `p${index}`,
+            row.reference?.[side],
           ]),
         ]),
       ),
@@ -234,20 +265,49 @@ function SlopeChart({ scene, showAxes, onSelect }: CanvasPairsChartProps) {
               <ChartTooltipBox
                 title={scene.sides[Number(side)] ?? ""}
                 rows={scene.rows
-                  .map((row) => ({
-                    key: row.key,
-                    label: row.label,
-                    color: row.color,
-                    sort: Number(side) ? row.b : row.a,
-                    value:
+                  .map((row) => {
+                    const value =
                       row.tip.rows[Number(side) ? 1 : 0]?.value ??
-                      scene.format(Number(side) ? row.b : row.a),
-                  }))
+                      scene.format(Number(side) ? row.b : row.a);
+                    const previous = row.reference?.[Number(side) ? 1 : 0];
+                    return {
+                      key: row.key,
+                      label: row.label,
+                      color: row.color,
+                      sort: Number(side) ? row.b : row.a,
+                      value:
+                        previous === undefined
+                          ? value
+                          : `${value} · ${scene.previousLabel ?? ""} ${scene.format(previous)}`,
+                    };
+                  })
                   .sort((x, y) => y.sort - x.sort)}
               />
             ) : null
           }
         />
+        {/* Previous lines first, so the current ones are drawn over them. */}
+        {scene.rows.map((row, index) =>
+          row.reference ? (
+            <Line
+              key={`previous-${row.key}`}
+              dataKey={`p${index}`}
+              type="linear"
+              stroke={row.referenceColor ?? scene.comparison}
+              strokeWidth={CHART_STROKE_WIDTH}
+              strokeDasharray={CHART_COMPARISON_DASH}
+              dot={{
+                r: DOT - 0.5,
+                fill: SVG_MARK_GAP,
+                stroke: row.referenceColor ?? scene.comparison,
+                strokeWidth: 1,
+                strokeDasharray: "0",
+              }}
+              activeDot={false}
+              {...animation}
+            />
+          ) : null,
+        )}
         {scene.rows.map((row, index) => (
           <Line
             key={row.key}
@@ -368,7 +428,6 @@ export function CanvasPairsChart(props: CanvasPairsChartProps) {
       yName={scene.unitName}
       legend={legend}
       more={more}
-      singleRowLegend={props.compactSlope}
       shown={scene.shown}
       flush={!showAxes}
     >

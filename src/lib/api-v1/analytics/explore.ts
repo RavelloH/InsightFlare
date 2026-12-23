@@ -57,7 +57,6 @@ import {
   type FilterDocument,
   filterFingerprint,
   type QueryContext,
-  reconcileFilterScopePreferences,
   type SiteId,
   siteQueryContext,
   type TeamId,
@@ -373,15 +372,25 @@ async function executeExplore(
       resolved.timeZone,
       snapshot.capturedAtMs,
     );
-    const requestedScope = reconcileFilterScopePreferences(
-      scope ?? "auto",
-      savedFilterScopePreferenceFromDocument(filters) ?? "auto",
-    );
+    // The query service reconciles this with the filter's own saved scope.
+    const requestedScope = scope ?? "auto";
+    const savedScope =
+      savedFilterScopePreferenceFromDocument(filters) ?? "auto";
+    if (
+      requestedScope !== "auto" &&
+      savedScope !== "auto" &&
+      requestedScope !== savedScope
+    )
+      return invalid("scope", "scope_conflict");
     // A row is a whole Session or Visitor, so conditions must select those.
     const scopePreference = isEntityExplore(canonicalParams)
       ? entityExploreScope(
           canonicalParams.source,
-          filters.root ? requestedScope : "auto",
+          !filters.root
+            ? "auto"
+            : requestedScope === "auto"
+              ? savedScope
+              : requestedScope,
         )
       : requestedScope;
     if (!scopePreference) return invalid("scope", "scope_narrower_than_rows");
@@ -389,7 +398,11 @@ async function executeExplore(
       ...canonicalParams,
       context,
       authorizationFingerprint,
-      filters,
+      // Its saved scope would otherwise conflict with the one rows need.
+      filters:
+        isEntityExplore(canonicalParams) && !filters.root
+          ? EMPTY_FILTER_DOCUMENT
+          : filters,
       ...(factBrush ? { factBrush } : {}),
       scopePreference,
       time,

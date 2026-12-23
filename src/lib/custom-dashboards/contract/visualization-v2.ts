@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { resolveCanvasUnit } from "@/lib/analytics/canvas-units";
-import { columnRefSchema } from "@/lib/analytics/dataset";
+import { type ColumnRef, columnRefSchema } from "@/lib/analytics/dataset";
 
 import type { VisualizationType } from "./config";
 import type { CardSize } from "./sizes";
@@ -33,11 +33,19 @@ const familySchema = z.enum(RENDER_FAMILIES);
 export type RenderFamily = (typeof RENDER_FAMILIES)[number];
 export type RoleKind =
   "numeric" | "instant" | "interval" | "geo" | "dimension" | "any";
-export type CanvasFieldStyle = "axis" | "lineStyle" | "color";
+export const CANVAS_FIELD_STYLES = [
+  "axis",
+  "lineStyle",
+  "color",
+  "subtract",
+] as const;
+export type CanvasFieldStyle = (typeof CANVAS_FIELD_STYLES)[number];
 export interface PresetRole {
   readonly min: number;
   readonly max: number;
   readonly kind: RoleKind;
+  /** Fields past the minimum are only added by hand, never filled in. */
+  readonly manual?: true;
 }
 /**
  * Chart families: charts that share one data meaning and the controls built
@@ -149,7 +157,7 @@ export const P3_PRESETS = [
     category: "metric",
     group: "target-indicator",
     family: "radial",
-    allowedSizes: ["cube", "fat", "tall", "bigCube"],
+    allowedSizes: ["cube", "bigCube"],
     defaultSize: "cube",
     options: { range: true, target: true, threshold: true },
     roles: {
@@ -163,7 +171,7 @@ export const P3_PRESETS = [
     category: "metric",
     group: "target-indicator",
     family: "metric",
-    allowedSizes: ["cube", "fat", "tall", "bigCube"],
+    allowedSizes: ["cube", "fat"],
     defaultSize: "fat",
     options: { range: true, target: true, threshold: true },
     roles: {
@@ -177,7 +185,7 @@ export const P3_PRESETS = [
     category: "metric",
     group: "target-indicator",
     family: "metric",
-    allowedSizes: ["cube", "fat", "tall", "bigCube"],
+    allowedSizes: ["cube", "fat"],
     defaultSize: "cube",
     options: { range: true, target: true, threshold: true },
     roles: {
@@ -195,7 +203,6 @@ export const P3_PRESETS = [
     defaultSize: "fat",
     fieldStyles: ["axis", "lineStyle", "color"],
     options: {
-      stack: ["none", "stacked", "percent"],
       labels: true,
       legend: true,
       zeroBaseline: true,
@@ -346,13 +353,12 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "fat",
-    fieldStyles: ["axis", "lineStyle", "color"],
+    fieldStyles: ["color"],
     options: {
       orientation: true,
       stack: ["none", "grouped", "stacked", "percent"],
       labels: true,
       legend: true,
-      zeroBaseline: true,
       displayLimit: true,
     },
     roles: {
@@ -386,7 +392,6 @@ export const P3_PRESETS = [
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "bigCube",
     drawAs: { preset: "dumbbell", options: { pairLayout: "slope" } },
-    fieldStyles: ["color"],
     options: { displayLimit: true },
     roles: {
       category: { min: 1, max: 1, kind: "dimension" },
@@ -447,10 +452,11 @@ export const P3_PRESETS = [
     family: "cartesian",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
+    fieldStyles: ["subtract"],
     options: { displayLimit: true },
     roles: {
       order: { min: 1, max: 1, kind: "any" },
-      delta: { min: 1, max: 1, kind: "numeric" },
+      delta: { min: 1, max: 8, kind: "numeric", manual: true },
       base: { min: 0, max: 1, kind: "numeric" },
       total: { min: 0, max: 1, kind: "numeric" },
     },
@@ -639,7 +645,6 @@ export const P3_PRESETS = [
       q3: { min: 1, max: 1, kind: "numeric" },
       lower: { min: 1, max: 1, kind: "numeric" },
       upper: { min: 1, max: 1, kind: "numeric" },
-      outliers: { min: 0, max: 1, kind: "numeric" },
     },
     statistical: true,
   },
@@ -655,6 +660,7 @@ export const P3_PRESETS = [
     roles: {
       value: { min: 1, max: 1, kind: "numeric" },
       cumulativeRatio: { min: 1, max: 1, kind: "numeric" },
+      series: { min: 0, max: 1, kind: "dimension" },
     },
     statistical: true,
   },
@@ -793,7 +799,7 @@ export const P3_PRESETS = [
     family: "geographic",
     allowedSizes: ["fat", "bigCube"],
     defaultSize: "bigCube",
-    options: {},
+    options: { projection: true },
     roles: {
       location: { min: 1, max: 1, kind: "geo" },
       value: { min: 1, max: 1, kind: "numeric" },
@@ -808,11 +814,8 @@ export const P3_PRESETS = [
     allowedSizes: ["fat", "tall", "bigCube"],
     defaultSize: "bigCube",
     options: {},
-    roles: {
-      step: { min: 1, max: 1, kind: "any" },
-      count: { min: 1, max: 1, kind: "numeric" },
-      conversion: { min: 1, max: 1, kind: "numeric" },
-    },
+    // The chart draws the whole funnel result, so one field names it.
+    roles: { step: { min: 1, max: 1, kind: "any" } },
   },
   {
     id: "retention",
@@ -823,11 +826,7 @@ export const P3_PRESETS = [
     allowedSizes: ["bigCube"],
     defaultSize: "bigCube",
     options: {},
-    roles: {
-      cohort: { min: 1, max: 1, kind: "any" },
-      age: { min: 1, max: 1, kind: "any" },
-      retention: { min: 1, max: 1, kind: "numeric" },
-    },
+    roles: { cohort: { min: 1, max: 1, kind: "any" } },
   },
   {
     id: "table",
@@ -872,6 +871,23 @@ export const P3_PRESETS = [
 ] as const satisfies readonly CanvasPreset[];
 
 export type PresetId = (typeof P3_PRESETS)[number]["id"];
+/** Charts whose fields may come from different queries; the rest draw one. */
+export const CANVAS_MIXED_DATASET_PRESETS: ReadonlySet<string> = new Set([
+  "metric",
+  "metric-list",
+  "gauge",
+  "bullet",
+  "progress",
+  "line",
+  "step",
+  "area",
+  "streamgraph",
+  "time-bar",
+  "combo",
+  "bump",
+  "table",
+  "text",
+] satisfies PresetId[]);
 export const P3_PRESET_IDS = P3_PRESETS.map(({ id }) => id);
 const presetsById: ReadonlyMap<string, CanvasPreset> = new Map(
   P3_PRESETS.map((preset) => [preset.id, preset]),
@@ -1032,6 +1048,8 @@ const overrideSchema = z.strictObject({
   lineStyle: z.enum(["solid", "dash", "dot"]).optional(),
   polarity: z.enum(["positive-up", "negative-up", "neutral"]).optional(),
   color: colorReferenceSchema.optional(),
+  /** A waterfall takes this measure away from its running total. */
+  subtract: z.boolean().optional(),
 });
 
 const overridesSchema = z
@@ -1058,6 +1076,7 @@ const optionsSchema = z.strictObject({
   zeroBaseline: z.boolean().optional(),
   interpolation: z.enum(["linear", "step", "monotone"]).optional(),
   densityLayout: z.enum(["curve", "violin"]).optional(),
+  projection: z.enum(["flat", "globe"]).optional(),
   pairLayout: z.enum(["dumbbell", "slope"]).optional(),
   displayLimit: z.number().int().min(1).max(1000).optional(),
   /** A table's share shading behind each row; shown unless hidden. */
@@ -1279,6 +1298,8 @@ export interface VisualIssue {
     | "SIZE_NOT_SUPPORTED"
     | "SCALE_DOMAIN"
     | "INCOMPATIBLE_UNIT"
+    | "MIXED_DATASETS"
+    | "UNGROUPED_DIMENSION"
     | "MARK_NOT_SUPPORTED"
     | "INVALID_LAYOUT";
   readonly suggestion: string;
@@ -1316,9 +1337,7 @@ export function canvasRoleAccepts(
     case "geo":
       return (
         field.semanticType === "geo" ||
-        ["country", "region", "city", "location"].includes(
-          field.semanticType ?? "",
-        )
+        ["country", "location"].includes(field.semanticType ?? "")
       );
     case "dimension":
       return field.type !== "interval";
@@ -1869,7 +1888,7 @@ export function compileCanvasVisualization(
       ? (presetsById.get(input.presetId)?.fieldStyles ?? [])
       : ["axis", "lineStyle", "color"];
   for (const [index, { style }] of input.overrides.entries())
-    for (const key of ["axis", "lineStyle", "color"] as const)
+    for (const key of CANVAS_FIELD_STYLES)
       if (style[key] !== undefined && !drawnStyles.includes(key))
         issue(
           ["overrides", index, "style", key],
@@ -1984,6 +2003,46 @@ export function compileCanvasVisualization(
           "Remove this unsupported role.",
         );
     }
+    if (!CANVAS_MIXED_DATASET_PRESETS.has(input.presetId)) {
+      const bound = Object.entries(input.bindings).flatMap(([role, refs]) =>
+        refs.map((ref) => ({ role, ref })),
+      );
+      const { category, series } = input.bindings;
+      const anchor = (category?.[0] ?? bound[0]?.ref)?.datasetId;
+      // Category bars also set measures of other queries side by side, by
+      // the category field each query has.
+      const sharesCategory = (role: string, ref: ColumnRef) =>
+        input.presetId === "category-bar" &&
+        role === "value" &&
+        [category?.[0], series?.[0]].every(
+          (named) =>
+            !named ||
+            !resolve ||
+            resolve({ datasetId: ref.datasetId, fieldId: named.fieldId }),
+        );
+      const other = bound.find(
+        ({ role, ref }) =>
+          ref.datasetId !== anchor && !sharesCategory(role, ref),
+      );
+      if (other)
+        issue(
+          ["bindings", other.role],
+          "MIXED_DATASETS",
+          "Align the datasets into one before drawing them.",
+        );
+    }
+    // A given start or end belongs to one change, not to a group of them.
+    if (
+      input.presetId === "waterfall" &&
+      (input.bindings.delta?.length ?? 0) > 1
+    )
+      for (const role of ["base", "total"])
+        if (input.bindings[role]?.length)
+          issue(
+            ["bindings", role],
+            "ROLE_FORBIDDEN",
+            "Use a start or total field with a single change only.",
+          );
     if (
       input.presetId === "table" &&
       !input.bindings.dimensions?.length &&
@@ -1995,9 +2054,13 @@ export function compileCanvasVisualization(
         ["lower", "upper"],
         ["before", "after"],
         ["actual", "target"],
+        ["value", "target"],
+        ["delta", "base", "total"],
         ["q1", "median", "q3", "lower", "upper"],
       ] as const;
       for (const roles of pairedRoles) {
+        // A value is only paired with a target; alone it may carry any units.
+        if (roles[0] === "value" && !input.bindings.target?.length) continue;
         const filled = roles.flatMap((role) =>
           (input.bindings[role] ?? []).flatMap((ref) => {
             const field = resolve(ref);
@@ -2011,6 +2074,36 @@ export function compileCanvasVisualization(
             "INCOMPATIBLE_UNIT",
             "Align paired values to a common compatible unit.",
           );
+      }
+      // Trend values share at most two axes, one unit each; the renderer
+      // cannot place a third.
+      if (
+        ["line", "step", "area", "time-bar", "combo"].includes(input.presetId)
+      ) {
+        const axisUnits = new Map<string, string | null>();
+        for (const ref of input.bindings.value ?? []) {
+          const field = resolve(ref);
+          if (!field) continue;
+          const unit = field.unit ?? null;
+          const axis =
+            input.overrides.find(
+              (item) =>
+                item.ref.datasetId === ref.datasetId &&
+                item.ref.fieldId === ref.fieldId,
+            )?.style.axis ??
+            (axisUnits.has("left") && axisUnits.get("left") !== unit
+              ? "right"
+              : "left");
+          if (axisUnits.has(axis) && axisUnits.get(axis) !== unit) {
+            issue(
+              ["bindings", "value"],
+              "INCOMPATIBLE_UNIT",
+              "Use at most two units, one for each axis.",
+            );
+            break;
+          }
+          axisUnits.set(axis, unit);
+        }
       }
       const sizeRef = input.bindings.size?.[0];
       if (sizeRef && (resolve(sizeRef)?.extent?.[0] ?? 0) < 0)

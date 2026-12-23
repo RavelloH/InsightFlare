@@ -84,6 +84,13 @@ async function responseError(
   return new DashboardRequestError(response.status, code, currentRevision);
 }
 
+/** The demo Worker cannot see the page's language, so reads carry it. */
+function demoLocalized(path: string): string {
+  if (path.includes("view=") || !/^\/zh(-tw)?(\/|$)/.test(location.pathname))
+    return path;
+  return path + (path.includes("?") ? "&" : "?") + "locale=zh";
+}
+
 async function request<T>(
   path: string,
   init: RequestInit & { signal?: AbortSignal } = {},
@@ -94,7 +101,7 @@ async function request<T>(
     const method = init.method ?? "GET";
     try {
       if (method === "GET")
-        return await fetchDemoBrowserJson<T>(path, init.signal);
+        return await fetchDemoBrowserJson<T>(demoLocalized(path), init.signal);
       if (method === "POST" || method === "PATCH" || method === "DELETE")
         return await fetchDemoBrowserJson<T>(path, init.signal, {
           method,

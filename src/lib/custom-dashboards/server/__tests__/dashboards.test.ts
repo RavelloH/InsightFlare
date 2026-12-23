@@ -2990,8 +2990,7 @@ describe("dashboard resource API", () => {
         {
           status: "partial",
           current: scalar(2),
-          referenceReason:
-            "Relation expressions require visitor or session scope.",
+          referenceReason: "relation_requires_session_or_visitor_scope",
         },
       ],
       referenceDatasets: [],
@@ -3006,7 +3005,7 @@ describe("dashboard resource API", () => {
           side: "reference",
           outcome: {
             status: "failed",
-            code: "Relation expressions require visitor or session scope.",
+            code: "relation_requires_session_or_visitor_scope",
           },
         },
       ],
@@ -3024,8 +3023,8 @@ describe("dashboard resource API", () => {
       queries: [
         {
           status: "error",
-          code: "Relation expressions require visitor or session scope.",
-          path: "scope",
+          code: "relation_requires_session_or_visitor_scope",
+          path: "filters",
         },
       ],
       referenceDatasets: [],
@@ -9533,7 +9532,7 @@ describe("dashboard resource API", () => {
         { session: session("member") },
       );
     expect((await raw("{not json")).status).toBe(400);
-    expect((await raw("x".repeat(300 * 1024))).status).toBe(413);
+    expect((await raw("x".repeat(1100 * 1024))).status).toBe(413);
   });
 
   it("reports corrupted stored configs instead of crashing", async () => {

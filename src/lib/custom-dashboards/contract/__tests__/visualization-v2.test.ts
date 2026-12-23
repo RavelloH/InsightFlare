@@ -550,3 +550,84 @@ describe("Canvas editor validation gates", () => {
     });
   });
 });
+
+describe("Canvas compile refusals by field", () => {
+  const fields: Record<
+    string,
+    { type: string; unit?: string; extent?: [number, number] }
+  > = {
+    text: { type: "string" },
+    when: { type: "instant" },
+    range: { type: "interval" },
+    ms: { type: "number", unit: "ms", extent: [-1, 4] },
+    ratio: { type: "number", unit: "ratio" },
+    bytes: { type: "number", unit: "bytes" },
+  };
+  const resolve = ({ fieldId }: { fieldId: string }) => fields[fieldId];
+  const codes = (visual: unknown) => {
+    const result = compileCanvasVisualization(
+      visualizationV2Schema.parse(visual),
+      "bigCube",
+      resolve,
+    );
+    return result.ok ? [] : result.issues.map((item) => item.code);
+  };
+  const preset = (presetId: string, bindings: object, extra: object = {}) => ({
+    mode: "preset",
+    presetId,
+    presetVersion: 1,
+    bindings,
+    ...extra,
+  });
+  const spec = (layers: object[], extra: object = {}) => ({
+    mode: "spec",
+    specVersion: 1,
+    coordinate: "cartesian",
+    layers,
+    ...extra,
+  });
+
+  it("reports unknown and mistyped preset fields", () => {
+    expect(
+      codes(preset("line", { time: [ref("gone")], value: [ref("text")] })),
+    ).toEqual(expect.arrayContaining(["FIELD_UNKNOWN", "FIELD_TYPE"]));
+  });
+
+  it("limits a line chart to two units", () => {
+    expect(
+      codes(
+        preset("line", {
+          time: [ref("when")],
+          value: [ref("ms"), ref("ratio"), ref("bytes")],
+        }),
+      ),
+    ).toContain("INCOMPATIBLE_UNIT");
+  });
+
+  it("keeps a waterfall start to a single change", () => {
+    expect(
+      codes(
+        preset("waterfall", {
+          category: [ref("text")],
+          delta: [ref("ms"), ref("ratio")],
+          base: [ref("ms")],
+        }),
+      ),
+    ).toContain("ROLE_FORBIDDEN");
+  });
+
+  it("checks layer identity, facet and channel types in a specification", () => {
+    const channels = { x: ref("when"), y: ref("ms") };
+    expect(
+      codes(
+        spec([
+          {
+            id: "a",
+            mark: "line",
+            channels: { x: ref("range"), y: ref("ms") },
+          },
+        ]),
+      ),
+    ).toContain("FIELD_TYPE");
+  });
+});

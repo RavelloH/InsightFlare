@@ -17,11 +17,7 @@ env:
 
 jobs:
   e2e:
-    name: Full E2E (${{ matrix.engine }})
-    strategy:
-      fail-fast: false
-      matrix:
-        engine: [v1, v2]
+    name: Full E2E
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -77,7 +73,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          INSIGHTFLARE_E2E_SNAPSHOT_DIR="$RUNNER_TEMP/insightflare-visual-baselines" pnpm run test:e2e --ingest-engine ${{ matrix.engine }}
+          INSIGHTFLARE_E2E_SNAPSHOT_DIR="$RUNNER_TEMP/insightflare-visual-baselines" pnpm run test:e2e
 
       - name: Verify visual reference unchanged
         if: ${{ always() && steps.visual-reference.outcome == 'success' }}

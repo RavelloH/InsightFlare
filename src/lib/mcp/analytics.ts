@@ -36,10 +36,13 @@ import {
   createQueryTime,
   createScopedFilterPlan,
   parseApiV1FilterDocument,
+  prepareScopedQuery,
   reconcileFilterScopePreferences,
   savedFilterScopePreferenceFromDocument,
+  scopedFilterMetadata,
   siteQueryContext,
   teamQueryContext,
+  validateScopedFilterSemantics,
 } from "@/lib/edge/analytics/contract";
 import {
   analyticsFilterFieldsForPrincipal,
@@ -51,6 +54,8 @@ import {
   includesSite,
   siteAccess,
 } from "@/lib/edge/auth/principal";
+import { ACTIVE_NOW_WINDOW_MS } from "@/lib/edge/ingest/constants";
+import type { readEventProducerSelection } from "@/lib/edge/sites/event-producer-selection";
 import type { Env } from "@/lib/edge/types";
 import { formatFilterDsl } from "@/lib/filter-contract/filter-dsl";
 
@@ -86,7 +91,12 @@ import {
   resourceOperationScope,
   runExtra,
 } from "./operations";
-import { projectComparisonBreakdown, projectQueryResult } from "./query-result";
+import {
+  projectComparisonBreakdown,
+  projectComparisonTrendBounds,
+  projectQueryResult,
+  projectRetentionObservation,
+} from "./query-result";
 
 export {
   type Principal,
@@ -249,6 +259,7 @@ export function toolsFor(
   principal: Principal,
   signal: AbortSignal,
   capturedAtMs = Date.now(),
+  readEventSelection?: typeof readEventProducerSelection,
 ) {
   const { teamId, siteIds } = principal;
   const access = siteAccess(principal);
@@ -400,14 +411,17 @@ export function toolsFor(
             ))
         )
           throw Error("invalid_range");
-        const plan = createScopedFilterPlan(
-          "explore",
-          document,
-          reconcileFilterScopePreferences(
-            input.scope ?? "auto",
-            savedFilterScopePreferenceFromDocument(document) ?? "auto",
+        const { scopePlan: plan } = prepareScopedQuery("explore", {
+          context: trusted.context,
+          filters: document,
+          scopePreference: input.scope,
+          time: createQueryTime(
+            Date.parse(range.from),
+            Date.parse(range.to),
+            range.timeZone,
+            now,
           ),
-        );
+        });
         return {
           operation: "explore",
           validation:
@@ -416,6 +430,17 @@ export function toolsFor(
           scope: plan?.scope,
           params,
           executed: false,
+          ...(input.mode === "explain"
+            ? {
+                explanation: {
+                  source: params.source,
+                  grain: "grain" in params ? params.grain : undefined,
+                  effectiveScope: plan?.scope ?? input.scope ?? "auto",
+                  sourceRequirement: "raw_required",
+                  queryExecution: "not_run",
+                },
+              }
+            : {}),
           ...(input.resultFields !== undefined
             ? {
                 resultFields: input.resultFields,
@@ -444,14 +469,7 @@ export function toolsFor(
           operation: "explore",
           subject: input.subject,
           requestedScope: input.scope ?? "auto",
-          plannedScope: createScopedFilterPlan(
-            "explore",
-            document,
-            reconcileFilterScopePreferences(
-              input.scope ?? "auto",
-              savedFilterScopePreferenceFromDocument(document) ?? "auto",
-            ),
-          )?.scope,
+          plannedScope: result.meta.filterScope?.resolved,
           filterApplied: Boolean(document.root),
           ...(input.resultFields !== undefined
             ? { resultFields: input.resultFields }
@@ -490,9 +508,13 @@ export function toolsFor(
       "mcp-query-page-v2",
       true,
     );
-    if (!isReportingTimeZone(input.timeRange.timeZone ?? "UTC"))
+    const requestedRange =
+      entry.operation === "realtime"
+        ? query.shape.timeRange.parse(undefined)
+        : input.timeRange;
+    if (!isReportingTimeZone(requestedRange.timeZone ?? "UTC"))
       throw Error("invalid_time_zone");
-    const range = resolveApiV1TimeRange(input.timeRange, snapshot.capturedAtMs);
+    const range = resolveApiV1TimeRange(requestedRange, snapshot.capturedAtMs);
     if (
       !range ||
       Date.parse(range.to) - Date.parse(range.from) > 366 * 86400000
@@ -520,10 +542,6 @@ export function toolsFor(
       params.primaryDimension === params.secondaryDimension
     )
       throw Error("invalid_dimensions");
-    const scopePreference = reconcileFilterScopePreferences(
-      input.scope ?? "auto",
-      savedFilterScopePreferenceFromDocument(document) ?? "auto",
-    );
     const comparison =
       op === "comparison-breakdown"
         ? options.comparison_breakdown.parse(params)
@@ -553,51 +571,6 @@ export function toolsFor(
             comparison.referenceFilter ?? undefined,
             abort,
           );
-    const plan = createScopedFilterPlan(op, document, scopePreference);
-    const referenceScope = reconcileFilterScopePreferences(
-      input.scope ?? "auto",
-      savedFilterScopePreferenceFromDocument(referenceDocument) ?? "auto",
-    );
-    if (comparison)
-      createScopedFilterPlan(op, referenceDocument, referenceScope);
-    if (input.mode !== "execute")
-      return {
-        operation: op,
-        validation: "site, scope, parameters, time and filter plan only",
-        requiresRawSource: plan?.requiresRawSource,
-        expansion: plan?.expansion,
-        range,
-        scope: plan?.scope,
-        params: validated,
-        ...(input.resultFields !== undefined
-          ? {
-              resultFields: input.resultFields,
-              resultFieldValidation: "deferred_until_execution",
-            }
-          : {}),
-        executed: false,
-        ...(input.mode === "explain"
-          ? {
-              explanation: {
-                subject: input.subject.type,
-                queryType: input.type,
-                effectiveScope: plan?.scope ?? scopePreference,
-                sourceRequirement: plan?.requiresRawSource
-                  ? "raw_required"
-                  : "runtime_selected",
-                referenceRange: reference,
-                queryExecution: "not_run",
-                limits: [
-                  "Physical source selection, actual cost and data availability are determined at execution time.",
-                  "Validation does not prove an analysis resource exists or that data is available.",
-                ],
-              },
-            }
-          : {
-              checked: ["subject", "parameters", "time_range", "filter_plan"],
-              dataExecution: "not_run",
-            }),
-      };
     const base = team
       ? teamQueryContext(teamId, "api-v1", allowedSiteIds)
       : siteQueryContext(siteId, "api-v1");
@@ -614,6 +587,90 @@ export function toolsFor(
         allowedFilters: analyticsFilterFieldsForPrincipal(principal),
       },
     };
+    const requestedScope = input.scope ?? "auto";
+    const scopePreference = comparison
+      ? requestedScope
+      : reconcileFilterScopePreferences(
+          requestedScope,
+          savedFilterScopePreferenceFromDocument(document) ?? "auto",
+        );
+    const plan = comparison
+      ? undefined
+      : createScopedFilterPlan(op, document, scopePreference);
+    const comparisonInput =
+      comparison && reference
+        ? {
+            context,
+            scopePreference: requestedScope,
+            current: { time, filters: document },
+            reference: {
+              time: createQueryTime(
+                Date.parse(reference.from),
+                Date.parse(reference.to),
+                reference.timeZone,
+                snapshot.capturedAtMs,
+              ),
+              filters: referenceDocument,
+            },
+            metrics: comparison.metrics,
+          }
+        : null;
+    if (input.mode !== "execute") {
+      const prepared = comparisonInput
+        ? prepareScopedQuery(op, comparisonInput)
+        : undefined;
+      const currentPlan = prepared?.scopePlan ?? plan;
+      const referencePlan = scopedFilterMetadata(
+        prepared?.reference.filters,
+      )?.plan;
+      if (plan) validateScopedFilterSemantics(document, plan.scope);
+      const requiresRawSource =
+        currentPlan &&
+        (currentPlan.requiresRawSource ||
+          (referencePlan?.requiresRawSource ?? false));
+      return {
+        operation: op,
+        validation: "site, scope, parameters, time and filter plan only",
+        requiresRawSource,
+        expansion: currentPlan?.expansion,
+        ...(op === "realtime"
+          ? {
+              ignoredParameters: ["timeRange"],
+              observationWindowMs: ACTIVE_NOW_WINDOW_MS,
+            }
+          : { range }),
+        scope: currentPlan?.scope,
+        params: validated,
+        ...(input.resultFields !== undefined
+          ? {
+              resultFields: input.resultFields,
+              resultFieldValidation: "deferred_until_execution",
+            }
+          : {}),
+        executed: false,
+        ...(input.mode === "explain"
+          ? {
+              explanation: {
+                subject: input.subject.type,
+                queryType: input.type,
+                effectiveScope: currentPlan?.scope ?? scopePreference,
+                sourceRequirement: requiresRawSource
+                  ? "raw_required"
+                  : "runtime_selected",
+                referenceRange: reference,
+                queryExecution: "not_run",
+                limits: [
+                  "Physical source selection, actual cost and data availability are determined at execution time.",
+                  "Validation does not prove an analysis resource exists or that data is available.",
+                ],
+              },
+            }
+          : {
+              checked: ["subject", "parameters", "time_range", "filter_plan"],
+              dataExecution: "not_run",
+            }),
+      };
+    }
     const runtime = team
       ? createEdgeTeamAnalyticsRuntime({ env, teamId, allowedSiteIds })
       : createEdgeSiteAnalyticsRuntime({ env, siteId });
@@ -631,22 +688,9 @@ export function toolsFor(
           throw Error("unsupported_query"); // handled before generic pagination
         case "comparison-breakdown":
         case "comparison": {
-          if (!reference || !comparison) throw Error("invalid_range");
+          if (!comparisonInput || !comparison) throw Error("invalid_range");
           const baseComparison = {
-            context,
-            scopePreference: input.scope ?? "auto",
-            current: { time, filters: document, scopePreference },
-            reference: {
-              time: createQueryTime(
-                Date.parse(reference.from),
-                Date.parse(reference.to),
-                reference.timeZone,
-                snapshot.capturedAtMs,
-              ),
-              filters: referenceDocument,
-              scopePreference: referenceScope,
-            },
-            metrics: comparison.metrics,
+            ...comparisonInput,
             ...(op === "comparison" &&
             "interval" in comparison &&
             comparison.interval
@@ -657,7 +701,7 @@ export function toolsFor(
               : {}),
           };
           if (op === "comparison-breakdown") {
-            const { dimension, limit, cursor, metrics } =
+            const { dimension, limit, cursor, metrics, sort } =
               options.comparison_breakdown.parse(params);
             const result = await runtime.execute(
               op,
@@ -665,7 +709,7 @@ export function toolsFor(
                 ...baseComparison,
                 dimension,
                 limit,
-                sort: { by: "current.views", direction: "desc" },
+                sort,
                 page: { limit, cursor },
               },
               execution,
@@ -677,7 +721,17 @@ export function toolsFor(
                 }
               : result;
           }
-          return runtime.execute(op, baseComparison, execution);
+          const result = await runtime.execute(op, baseComparison, execution);
+          return result.ok
+            ? {
+                ...result,
+                data: projectComparisonTrendBounds(
+                  result.data,
+                  time.range,
+                  baseComparison.reference.time.range,
+                ),
+              }
+            : result;
         }
         case "team-sites": {
           const { interval, limit, cursor } = options.team_sites.parse(params);
@@ -838,12 +892,19 @@ export function toolsFor(
             { ...baseQuery, mode: "list", ...options.channels.parse(params) },
             execution,
           );
-        case "retention":
-          return runtime.execute(
+        case "retention": {
+          const result = await runtime.execute(
             op,
             { ...baseQuery, ...options.retention.parse(params) },
             execution,
           );
+          return result.ok
+            ? {
+                ...result,
+                data: projectRetentionObservation(result.data, time),
+              }
+            : result;
+        }
         case "performance":
           if (input.type === "performance_breakdown") {
             const { limit, cursor, ...other } =
@@ -908,6 +969,8 @@ export function toolsFor(
       op === "realtime"
         ? {
             capturedAtMs: now,
+            observationWindowMs: ACTIVE_NOW_WINDOW_MS,
+            ignoredParameters: ["timeRange"],
             source: result.meta.source,
             approximateVisitors: result.meta.approximateVisitors,
           }
@@ -930,13 +993,20 @@ export function toolsFor(
         operation: op,
         subject: input.subject,
         requestedScope: input.scope ?? "auto",
-        plannedScope: plan?.scope ?? scopePreference,
+        plannedScope:
+          result.meta.filterScope?.resolved ?? plan?.scope ?? scopePreference,
         filterApplied: Boolean(document.root),
         ...(input.resultFields !== undefined
           ? { resultFields: input.resultFields }
           : {}),
         resolvedRange: op === "realtime" ? undefined : range,
         referenceRange: reference ?? undefined,
+        ...((op === "goal-summary" || op === "goal-timeseries") && data === null
+          ? {
+              resultStatus: "unavailable",
+              help: "Check the goal identifier and access using discover before retrying.",
+            }
+          : {}),
         savedFilterFingerprint: fingerprints.get(document),
       },
     };
@@ -1069,6 +1139,7 @@ export function toolsFor(
           principal.scopes,
           actorUserId,
           principal.keyId,
+          filters,
         );
       case "get_help":
         return describeMcpTool(principal, args);
@@ -1093,10 +1164,17 @@ export function toolsFor(
           subject: target,
           resourceType,
           teamId: requestedTeamId,
+          includeConfiguration,
           queryType,
           source,
         } = schemas.discover.parse(args);
-        validateDiscoveryContext(type, { queryType, source });
+        validateDiscoveryContext(type, {
+          includeConfiguration,
+          queryType,
+          source,
+          subject: target,
+          resourceType,
+        });
         if (requestedTeamId && type !== "site" && type !== "project")
           throw Error("invalid_input");
         if (type === "project") {
@@ -1140,17 +1218,32 @@ export function toolsFor(
           };
         if (staticDiscoveryTypes.has(type)) {
           if (target?.type === "personal") throw Error("unsupported_subject");
+          if (
+            includeConfiguration &&
+            (!readEventSelection ||
+              principal.kind !== "oauth" ||
+              !principal.scopes.includes("tracking:read") ||
+              !principal.scopes.includes("analytics:read"))
+          )
+            throw Error("denied");
           if (target?.type === "site") await authorize(target.id);
           if (target?.type === "team" && target.id !== teamId)
             throw Error("denied");
-          return describeMcpDiscovery(type, principal, {
-            cursor,
-            limit,
-            search,
-            subject: target,
-            queryType,
-            source,
-          });
+          return describeMcpDiscovery(
+            type,
+            principal,
+            {
+              cursor,
+              limit,
+              search,
+              subject: target,
+              queryType,
+              source,
+            },
+            includeConfiguration && target?.type === "site"
+              ? await readEventSelection!(env, target.id)
+              : undefined,
+          );
         }
         if (type === "resource") {
           if (
@@ -1221,7 +1314,11 @@ export function toolsFor(
       case "process_filter": {
         const input = schemas.process_filter.parse(args);
         let document = await filters(input.subject.id, input.filter, signal);
-        let scope = savedFilterScopePreferenceFromDocument(document) ?? "auto";
+        const requestedScope = input.scope ?? "auto";
+        let scope = reconcileFilterScopePreferences(
+          requestedScope,
+          savedFilterScopePreferenceFromDocument(document) ?? "auto",
+        );
         if (input.action === "combine") {
           if (!input.other || !input.operator || !document.root)
             throw Error("invalid_input");
@@ -1239,27 +1336,58 @@ export function toolsFor(
             },
           });
         } else if (input.other || input.operator) throw Error("invalid_input");
-        if (input.action === "explain") {
-          const plan = createScopedFilterPlan("overview", document, scope);
+        if (input.action === "explain" || input.action === "validate") {
+          const operation = "overview";
+          const plan = createScopedFilterPlan(operation, document, scope);
+          try {
+            if (plan) validateScopedFilterSemantics(document, plan.scope);
+          } catch (error) {
+            if (scope !== "auto") throw error;
+            const allowedScopes = (["session", "visitor"] as const).filter(
+              (candidate) => {
+                try {
+                  const candidatePlan = createScopedFilterPlan(
+                    operation,
+                    document,
+                    candidate,
+                  );
+                  if (!candidatePlan) return false;
+                  validateScopedFilterSemantics(document, candidatePlan.scope);
+                  return true;
+                } catch {
+                  return false;
+                }
+              },
+            );
+            if (!allowedScopes.length) throw error;
+            return {
+              valid: false,
+              status: "scope_required",
+              requestedScope,
+              allowedScopes,
+              operation,
+              executed: false,
+            };
+          }
           return {
-            scope: plan?.scope,
-            expansion: plan?.expansion,
-            requiresRawSource: plan?.requiresRawSource,
-            operation: "overview",
-            executed: false,
-          };
-        }
-        if (input.action === "validate") {
-          const plan = createScopedFilterPlan("overview", document, scope);
-          return {
-            valid: true,
-            validated: "syntax, permitted fields and overview scope plan",
+            ...(input.action === "validate"
+              ? {
+                  valid: true,
+                  validated: "syntax, permitted fields and overview scope plan",
+                }
+              : {
+                  expansion: plan?.expansion,
+                  requiresRawSource: plan?.requiresRawSource,
+                }),
+            operation,
+            requestedScope,
             scope: plan?.scope,
             executed: false,
           };
         }
         return {
           expression: document.root,
+          requestedScope,
           scope,
           fingerprint: fingerprints.get(document),
           dsl:

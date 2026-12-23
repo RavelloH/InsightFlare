@@ -380,10 +380,13 @@ describe("dashboard domain model helpers", () => {
       totalVisitors: 4,
       periodOneBase: 4,
       periodOneRate: 0.5,
-      strongestCohort: { rate: 0.25 },
+      // Period two has only just begun, so no average counts it.
+      strongestCohort: { rate: 0.5 },
     });
     expect(empty.summary.strongestCohort).toBeNull();
     expect(current.cohorts[0]?.cells[2]?.available).toBe(true);
+    expect(current.cohorts[0]?.cells[2]?.partial).toBe(true);
+    expect(current.cohorts[0]?.cells[1]?.partial).toBeUndefined();
     expect(retentionCohortPosition(window, "day", start)).toBe(0);
     expect(retentionCohortPosition(window, "day", start - 1)).toBeNull();
     expect(retentionCohortPosition(window, "day", Number.NaN)).toBeNull();
@@ -1090,5 +1093,47 @@ describe("dashboard domain model helpers", () => {
     expect(normalized.included!.events[0]?.disposition).toBe("included");
     expect(normalized.mapPoints).toHaveLength(1);
     expect(normalized.included!.pagination!.limit).toBeGreaterThan(0);
+  });
+});
+
+describe("retention windows with nothing to count", () => {
+  const window = (from: number, to: number): TimeWindow => ({
+    preset: "custom",
+    from,
+    to,
+    interval: "day",
+    timeZone: "UTC",
+  });
+  const day = 86_400_000;
+
+  it("places no cohort outside a bounded window", () => {
+    const open = window(Number.NEGATIVE_INFINITY, 0);
+    expect(retentionBucketCount(open, "day")).toBe(1);
+    expect(retentionCohortPosition(open, "day", 0)).toBeNull();
+    const week = window(10 * day, 16 * day);
+    expect(retentionCohortPosition(week, "day", Number.NaN)).toBeNull();
+    expect(retentionCohortPosition(week, "day", 12 * day)).toBe(2);
+    expect(retentionCohortPosition(week, "day", 12 * day + 1)).toBeNull();
+    expect(retentionCohortPosition(week, "day", 5000 * day)).toBeNull();
+  });
+
+  it("lines cohorts of both periods up by their place in the window", () => {
+    const cohort = (bucket: number) => ({ bucket }) as never;
+    const view = (...cohorts: never[]) =>
+      ({ cohorts, columns: [0, 1] }) as never;
+    const compared = buildRetentionComparisonViewModel(
+      view(cohort(11 * day)),
+      view(cohort(day), cohort(3 * day), cohort(day / 2)),
+      window(10 * day, 16 * day),
+      window(0, 6 * day),
+      "day",
+    );
+    expect(compared.rows.map(({ key }) => key)).toEqual([
+      "position:1",
+      "position:3",
+      "bucket:" + day / 2,
+    ]);
+    expect(compared.rows[0]!.comparison).not.toBeNull();
+    expect(compared.columns).toEqual([0, 1]);
   });
 });

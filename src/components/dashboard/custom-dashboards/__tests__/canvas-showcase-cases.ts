@@ -4,6 +4,7 @@ import {
   migrateDashboardConfigV1,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
+import { isCanvasUiTestDashboard } from "@/lib/custom-dashboards/demo/canvas-dev-fixtures";
 import { demoCanvasShowcases } from "@/lib/custom-dashboards/demo/canvas-showcases";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
 
@@ -29,10 +30,10 @@ export function showcaseCardCases(): ShowcaseCardCase[] {
     prefix: "v1:" + showcase.name + ":",
     config: migrateDashboardConfigV1(showcase.config),
   }));
-  const canvas = demoCanvasShowcases().map((showcase) => ({
-    prefix: "",
-    config: showcase.config,
-  }));
+  // The UI test pages break cards on purpose and repeat every preset.
+  const canvas = demoCanvasShowcases()
+    .filter(({ name }) => !isCanvasUiTestDashboard(name))
+    .map((showcase) => ({ prefix: "", config: showcase.config }));
   for (const showcase of [...canvas, ...migrated]) {
     for (const card of showcase.config.cards) {
       const { id: _id, ...rest } = card;

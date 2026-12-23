@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { buildComplementaryOklchPalette } from "@/lib/dashboard/chart-colors";
+import {
+  buildComplementaryOklchPalette,
+  continuousChartSlot,
+} from "@/lib/dashboard/chart-colors";
 
 describe("dashboard chart color palette", () => {
   it("returns an empty palette for non-positive counts", () => {
@@ -58,5 +61,13 @@ describe("dashboard chart color palette", () => {
     expect(() => buildComplementaryOklchPalette(2, "rgb(1, 2, 3)")).toThrow(
       /Unsupported color format/,
     );
+  });
+});
+
+describe("continuous chart slots", () => {
+  it("clamps a fraction onto the five steps", () => {
+    expect([-1, 0, 0.5, 1, 9, Number.NaN].map(continuousChartSlot)).toEqual([
+      0, 0, 2, 4, 4, 0,
+    ]);
   });
 });

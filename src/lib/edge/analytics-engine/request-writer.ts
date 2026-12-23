@@ -76,6 +76,7 @@ export function writeRequestAnalyticsPoint(
     const request = input.request;
     const payload: TrackerClientPayload = input.payload;
     const cf = requestCf(request);
+    const transportOnly = input.projection === "transport-only";
     const userAgent = requestHeader(request, "user-agent", 1_024);
     const asn = cfAsn(cf);
     const coordinates = cfCoordinates(cf);
@@ -144,7 +145,7 @@ export function writeRequestAnalyticsPoint(
         userAgent,
         requestOrigin(input.origin),
         payloadHostname(payload),
-        payloadPathname(payload),
+        transportOnly ? "" : payloadPathname(payload),
         cfString(cf, "country", 10),
         cfString(cf, "region", 128),
         cfString(cf, "city", 128),
@@ -156,7 +157,9 @@ export function writeRequestAnalyticsPoint(
         stringValue(input.traceId, 128),
         clampString(request.method, 16),
         cfString(cf, "httpProtocol", 40),
-        safeStringify(requestMetadata(request, payload, cf)),
+        safeStringify(
+          requestMetadata(request, transportOnly ? null : payload, cf),
+        ),
       ],
       doubles: [
         receivedAt,

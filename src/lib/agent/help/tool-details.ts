@@ -23,9 +23,11 @@ export const toolDetails = {
       "Find IDs and effective permissions; select a valid metric, dimension or dashboard definition.",
     ],
     parameters: {
-      type: "Select site/project/team/resource for concrete objects, or metric/dimension/filter_field/capability/dashboard_definition/visualization for capability catalogs.",
+      includeConfiguration:
+        "system_event only: opt into effective site OAuth analytics:read + tracking:read to return browserCollection.configured. on/off describes selection of a browser producer, not effective collection, a server writer, or observed data; unavailable settings are unknown, and server-only events are not_applicable.",
+      type: "Select site/project/team/resource for concrete objects, or metric/dimension/filter_field/capability/dashboard_definition/visualization for capability catalogs. system_event lists registered event identities.",
       subject:
-        "Select a site or team for target-resolved discovery; dashboard resources require personal or team ownership.",
+        "Select a site or team for target-resolved discovery; system_event requires an accessible site and analytics:read, and dashboard resources require personal or team ownership.",
       teamId:
         "Only with type=site or project; required for OAuth project discovery.",
       resourceType:
@@ -44,7 +46,7 @@ export const toolDetails = {
     result:
       "Project discovery returns items and pagination.nextCursor; search name/domain/private slug. Site/team discovery returns sites/teams with cursor. Concrete resources include identifiers and a continuation. Static catalogs return paged items, hasMore and cursor. Capability items include their query subject and requiredScopes; effectiveScopes describes target-resolved access when a subject is supplied.",
     limitations: [
-      "Static definitions and visible tools are not proof that every operation or binding is authorized.",
+      "Static definitions and visible tools are not proof that every operation or binding is authorized. Registered event identifiers are not evidence of site enablement, occurrences, or write permission.",
       "Metric/dimension entries distinguish selectable input identifiers from result-only fields in uses. Use queryType to avoid mixing namespaces. Consult each use meaning, field path and grain; generic metric IDs may have different semantics in different queries. Additive only over disjoint observations; never sum unique counts across overlapping groups.",
     ],
   },
@@ -146,9 +148,11 @@ export const toolDetails = {
         "Use the exact filter union: dsl with expression string, inline with expression AST, or saved with id.",
       other: "Second filter only for combine.",
       operator: "and/or only for combine.",
+      scope:
+        "Optional auto, event, session, or visitor. Choose an explicit scope if validation returns scope_required.",
     },
     result:
-      "validate returns valid, validated, scope, executed=false; explain returns scope, expansion, requiresRawSource, operation=overview, executed=false. normalize/combine return expression AST, scope, optional fingerprint; convert additionally returns dsl. Preserve scope when reusing the expression. Validation is for overview, not every possible operation.",
+      "validate returns valid, validated, scope, executed=false; explain returns scope, expansion, requiresRawSource, operation=overview, executed=false. normalize/combine return expression AST, scope, optional fingerprint; convert additionally returns dsl. If scope_required is returned, choose from allowedScopes and retry explicitly; no data was queried. Preserve the selected scope when reusing the expression. For other operations use query mode=validate with the real parameters.",
     limitations: [
       "Saved filters require analysis:read and actual resource visibility. For Explore-specific event.key/source fields use query(type=explore,mode=validate) instead of the overview-based process_filter.",
     ],
@@ -280,6 +284,14 @@ export const toolDetails = {
     parameters: {
       subject: "Authorized site.",
       type: "event, visitor or session.",
+      filter:
+        "Optional shared DSL, inline or saved filter for standalone event search. Applied before pagination. Saved filters require analysis:read; payload predicates require event_schema:read as well as analytics_detail:read.",
+      eventKey:
+        "Optional stable custom:<name> or system:<name> selector for standalone event search.",
+      includeRelated:
+        "Optional. With journey:read, return authorized anonymous relationship IDs; absent relationships are null.",
+      funnelStage:
+        "For a visitor or session list, use {funnelId, stepId, outcome: reached|unconverted_in_range}. Requires analysis:read, journey:read and analytics_detail:read. The record type must match the funnel progression scope.",
       timeRange: "Required; maximum seven days.",
       relatedTo:
         "Optional {type:visitor|session,id}. Use only visitor→session, visitor→event, or session→event; other combinations are rejected.",
@@ -288,7 +300,7 @@ export const toolDetails = {
     result:
       "data array, pagination and range. Standalone event rows expose eventId/eventName/occurredAt; related events expose id/kind/occurredAt. Visitors expose visitorId/firstSeenAt/lastSeenAt/sessions/views; sessions expose sessionId/startedAt/endedAt/durationMs/views/events. Use actual returned IDs and range.",
     limitations: [
-      "Visitor/session/related activity requires journey:read. Record identities are pseudonymous.",
+      "Visitor/session/related activity requires journey:read. Record identities are pseudonymous. Funnel stages use ordered progression. unconverted_in_range means the preceding step was reached but this step was not reached in the report; it does not distinguish expired from still-pending journeys.",
     ],
   },
   get_record: {
@@ -296,11 +308,13 @@ export const toolDetails = {
     parameters: {
       subject: "Authorized site.",
       type: "Match the searched record type.",
+      includeRelated:
+        "Optional; requires journey:read. Includes anonymous session and visitor IDs for an event or visitor ID for a session when present.",
       id: "Returned record ID.",
       timeRange: "Use the same resolved range, maximum seven days.",
     },
     result:
-      "data record summary and resolved range; no visitor identity, URLs or payload detail. Event name is included for standalone event records.",
+      "data record summary and resolved range. Event details include the event name; includeRelated adds anonymous IDs only, never real identity, URLs or payload.",
     limitations: ["Do not identify pseudonymous visitors."],
   },
   query_system: {

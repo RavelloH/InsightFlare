@@ -5,7 +5,7 @@ import type { DemoQueryMessage } from "./protocol";
 
 export const DEMO_DASHBOARD_SESSION_KEY =
   "insightflare.demo.dashboard-resume.v1";
-const MAX_BYTES = 512 * 1024;
+const MAX_BYTES = 2 * 1024 * 1024;
 export const MAX_DEMO_SESSION_DASHBOARDS = 16;
 const version = 1;
 const dashboardId = /^[A-Za-z0-9_-]{1,64}$/;

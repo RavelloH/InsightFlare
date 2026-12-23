@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Button } from "@insightflare/ui/button";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 
@@ -30,9 +29,22 @@ export function CanvasLegacyFormulaControl({
 }) {
   const editor = messages.customDashboards.editor;
   const output = transform.params.outputs[0];
-  const [expression, setExpression] = useState(() => output?.expression ?? "");
-  const [issue, setIssue] = useState<string>();
+  // Only text that cannot be applied is held here; otherwise the input follows
+  // the card, so undo and redo show in it.
+  const [rejected, setRejected] = useState<{ text: string; issue: string }>();
   if (!output || transform.params.dialect !== "legacy-af") return null;
+  const issue = rejected?.issue;
+  const apply = (expression: string) => {
+    const result = editLegacyCanvasFormula(card, transform.id, expression);
+    if (result.ok) {
+      setRejected(undefined);
+      onChange(result.card);
+    } else
+      setRejected({
+        text: expression,
+        issue: `${editor.formulaInvalid}${result.reason === "unbound-operand" ? ` (${result.operand})` : ""}`,
+      });
+  };
   const hintId = `canvas-af-hint-${card.id}-${transform.id}`;
   return (
     <section
@@ -45,12 +57,9 @@ export function CanvasLegacyFormulaControl({
           className="font-mono"
           aria-describedby={hintId}
           aria-invalid={Boolean(issue)}
-          value={expression}
+          value={rejected?.text ?? output.expression}
           maxLength={MAX_FORMULA_LENGTH}
-          onChange={(event) => {
-            setExpression(event.target.value);
-            setIssue(undefined);
-          }}
+          onChange={(event) => apply(event.target.value)}
         />
       </Label>
       <p id={hintId} className="text-xs text-muted-foreground">
@@ -73,35 +82,11 @@ export function CanvasLegacyFormulaControl({
           );
         })}
       </dl>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={expression === output.expression}
-          onClick={() => {
-            const result = editLegacyCanvasFormula(
-              card,
-              transform.id,
-              expression,
-            );
-            if (result.ok) {
-              setIssue(undefined);
-              onChange(result.card);
-            } else
-              setIssue(
-                `${editor.formulaInvalid}${result.reason === "unbound-operand" ? ` (${result.operand})` : ""}`,
-              );
-          }}
-        >
-          {editor.apply}
-        </Button>
-        {issue ? (
-          <p role="alert" className="text-xs text-destructive">
-            {issue}
-          </p>
-        ) : null}
-      </div>
+      {issue ? (
+        <p role="alert" className="text-xs text-destructive">
+          {issue}
+        </p>
+      ) : null}
     </section>
   );
 }

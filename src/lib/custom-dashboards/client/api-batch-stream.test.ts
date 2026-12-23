@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -5,7 +6,22 @@ import {
   canvasSavedCardBatchRequest,
 } from "@/lib/custom-dashboards/contract/canvas-http";
 
-import { DashboardRequestError, readCanvasCardBatch } from "./api";
+import {
+  canvasDashboardDetailQueryOptions,
+  createCanvasDashboard,
+  createDashboard,
+  dashboardDetailQueryOptions,
+  DashboardRequestError,
+  deleteDashboard,
+  getCanvasDashboard,
+  getDashboard,
+  listDashboards,
+  normalizeCanvasDetail,
+  readCanvasCard,
+  readCanvasCardBatch,
+  updateCanvasDashboard,
+  updateDashboard,
+} from "./api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -245,5 +261,143 @@ describe("saved-card batch client streaming", () => {
     expect(seen).toEqual([]);
     expect(local).toHaveBeenCalledExactlyOnceWith(path, signal);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("Canvas dashboard client", () => {
+  const layout = { baseColumns: 6, items: [], overrides: {} };
+  const stored = {
+    id: "d",
+    config: { version: 2, defaults: {}, cards: [], layout },
+  };
+  const classic = { id: "d", config: { defaults: {}, cards: [], layout } };
+  const respond = (body: unknown) => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(body)));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+  const run = (options: { queryFn?: unknown }) =>
+    (options.queryFn as (context: unknown) => Promise<unknown>)({
+      client: new QueryClient(),
+      signal: new AbortController().signal,
+    });
+
+  it("normalizes stored and classic configurations to Canvas", () => {
+    expect(normalizeCanvasDetail(stored as never)).toMatchObject({
+      configVersion: 2,
+      storedConfigVersion: 2,
+    });
+    expect(
+      normalizeCanvasDetail({ ...stored, storedConfigVersion: 1 } as never),
+    ).toMatchObject({ storedConfigVersion: 1 });
+    expect(normalizeCanvasDetail(classic as never)).toMatchObject({
+      config: { version: 2 },
+      storedConfigVersion: 1,
+    });
+  });
+
+  it("reads and writes the versioned resource", async () => {
+    const fetchMock = respond({ dashboard: stored });
+    await expect(getCanvasDashboard("a b")).resolves.toMatchObject({
+      dashboard: { id: "d", configVersion: 2 },
+    });
+    await createCanvasDashboard({ name: "n" } as never);
+    await updateCanvasDashboard("d", { revision: 1 } as never);
+    expect(
+      fetchMock.mock.calls.map((call) => {
+        const [url, init] = call as unknown as [string, RequestInit];
+        return [init.method ?? "GET", url];
+      }),
+    ).toEqual([
+      ["GET", "/api/private/dashboards/a%20b?configVersion=2"],
+      ["POST", "/api/private/dashboards?configVersion=2"],
+      ["PATCH", "/api/private/dashboards/d?configVersion=2"],
+    ]);
+  });
+
+  it("prefers the deferred snapshot and retries only server failures", async () => {
+    const fetchMock = respond({ dashboard: stored });
+    await expect(
+      run(
+        canvasDashboardDetailQueryOptions(
+          "u",
+          "d",
+          Promise.resolve({ dashboard: classic } as never),
+        ),
+      ),
+    ).resolves.toMatchObject({ dashboard: { storedConfigVersion: 1 } });
+    expect(fetchMock).not.toHaveBeenCalled();
+    for (const options of [
+      canvasDashboardDetailQueryOptions("u", "d"),
+      dashboardDetailQueryOptions("u", "d"),
+    ]) {
+      await expect(run(options)).resolves.toMatchObject({
+        dashboard: { id: "d" },
+      });
+      const retry = options.retry as (count: number, error: Error) => boolean;
+      expect(retry(0, new Error("offline"))).toBe(true);
+      expect(retry(0, new DashboardRequestError(503, "request_failed"))).toBe(
+        true,
+      );
+      expect(retry(0, new DashboardRequestError(404, "request_failed"))).toBe(
+        false,
+      );
+      expect(retry(2, new Error("offline"))).toBe(false);
+    }
+  });
+
+  it("reads a saved card, a draft card and a transported card", async () => {
+    const fetchMock = respond({ data: { cardId: "c" } });
+    await expect(readCanvasCard("d", "c", {})).resolves.toEqual({
+      cardId: "c",
+    });
+    await readCanvasCard("d", "c", {}, undefined, stored.config as never);
+    const draft = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(draft[1].method).toBe("POST");
+    expect(JSON.parse(String(draft[1].body))).toHaveProperty("config");
+    const transport = vi.fn(async () => ({ data: { cardId: "t" } }));
+    await expect(
+      readCanvasCard("d", "c", {}, undefined, undefined, transport as never),
+    ).resolves.toEqual({ cardId: "t" });
+  });
+
+  it("maps Demo transport failures to dashboard errors", async () => {
+    vi.stubEnv("VITE_DEMO_MODE", "1");
+    vi.stubGlobal("window", globalThis);
+    class DemoQueryError extends Error {
+      constructor(
+        readonly status: number,
+        readonly payload: unknown,
+      ) {
+        super("demo");
+      }
+    }
+    const fetchDemoBrowserJson = vi.fn(async (): Promise<unknown> => ({}));
+    vi.doMock("@/lib/demo/transport/client", () => ({
+      DemoQueryError,
+      fetchDemoBrowserJson,
+    }));
+    await deleteDashboard("d");
+    await createDashboard({ name: "n" } as never);
+    await listDashboards("team 1");
+    expect(fetchDemoBrowserJson.mock.calls).toHaveLength(3);
+    fetchDemoBrowserJson.mockRejectedValueOnce(
+      new DemoQueryError(409, {
+        error: { code: "revision_conflict", currentRevision: 4 },
+      }),
+    );
+    await expect(updateDashboard("d", {} as never)).rejects.toMatchObject({
+      status: 409,
+      code: "revision_conflict",
+      currentRevision: 4,
+    });
+    fetchDemoBrowserJson.mockRejectedValueOnce(new DemoQueryError(500, null));
+    await expect(getDashboard("d")).rejects.toMatchObject({
+      status: 500,
+      code: "request_failed",
+    });
+    fetchDemoBrowserJson.mockRejectedValueOnce(new TypeError("boom"));
+    await expect(getDashboard("d")).rejects.toThrow("boom");
+    vi.doUnmock("@/lib/demo/transport/client");
   });
 });

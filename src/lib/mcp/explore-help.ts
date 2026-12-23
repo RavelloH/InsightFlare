@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import {
   EXPLORE_MAX_1D_EDGES,
   EXPLORE_MAX_2D_EDGES,
@@ -15,6 +17,7 @@ import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
 import { EventFieldRefSchema } from "@/lib/edge/analytics/contract/operations/events";
 import {
+  ExploreParamsSchema,
   SESSION_EXPLORE_DIMENSIONS,
   SESSION_EXPLORE_METRICS,
   SESSION_EXPLORE_NUMERIC_FIELDS,
@@ -56,6 +59,42 @@ const statistics = {
     "Density uses actual bin counts over all valid observations, divided by bin width. This is a histogram-derived approximation, not KDE.",
   cdf: "A histogram-derived CDF accumulates bin and underflow mass over all valid observations. Overflow is not silently normalized away.",
 } satisfies Record<ExploreStatisticValue["operation"], string>;
+
+/** Fields read from Visits, which one audience's geography limits. */
+const ENTITY_FIELDS = new Set(["visit", "session", "visitor"]);
+
+/** Keep the shared runtime schema intact; advertise the effective MCP audience. */
+export function exploreHelpParams(principal: ScopePrincipal) {
+  const schema = z.toJSONSchema(ExploreParamsSchema, {
+    io: "input",
+    // Its four kinds of rows share most statistics; writing each out would
+    // not fit in one response.
+    reused: "ref",
+  });
+  const allowed = analyticsFilterFieldsForPrincipal(principal, "explore");
+  const hidden = new Set(
+    ["region", "city"].filter((field) => !allowed.has(`geo.${field}`)),
+  );
+  function restrict(node: unknown) {
+    if (!node || typeof node !== "object") return;
+    const p = (
+      node as {
+        properties?: {
+          kind?: { const?: string };
+          field?: { enum?: unknown[] };
+        };
+      }
+    ).properties;
+    if (p?.kind?.const && ENTITY_FIELDS.has(p.kind.const) && p.field?.enum) {
+      p.field.enum = p.field.enum.filter(
+        (field) => typeof field !== "string" || !hidden.has(field),
+      );
+    }
+    for (const child of Object.values(node)) restrict(child);
+  }
+  restrict(schema);
+  return schema;
+}
 
 export function describeExplore(principal: ScopePrincipal) {
   const context = siteQueryContext("<site id>", "api-v1");
@@ -165,7 +204,7 @@ export function describeExplore(principal: ScopePrincipal) {
         ],
         eventSources: STORED_EVENT_SOURCES,
         targetSemantics:
-          "Use observed eventKey values from event_types. Explore alone normalizes custom:/system: tags in eventTargets; bare untagged names select ordinary events, and a system object explicitly selects a registered system event. Other name-only MCP queries do not accept Explore's target syntax.",
+          "Use observed eventKey values from event_types or registered identifiers from discover(type=system_event). Registry presence does not prove any occurrences. Explore alone normalizes custom:/system: tags in eventTargets; bare untagged names select ordinary events, and a system object explicitly selects a registered system event. Other name-only MCP queries do not accept Explore's target syntax.",
         aggregates: [
           "count",
           "count_distinct",

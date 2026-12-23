@@ -6,11 +6,14 @@ import {
   useRef,
   useState,
 } from "react";
+import { ChartFloatingTooltip } from "@insightflare/ui/chart";
 
 import {
   CHART_GRID,
   CHART_TICK,
   CHART_TOOLTIP_BOX_CLASS,
+  ChartLegend,
+  type ChartLegendItem,
   chartTooltipValueClass,
   type ChartValueTone,
 } from "./chart-chrome";
@@ -37,7 +40,10 @@ export function svgHeatColor(fraction: number): string {
   return continuousColor(fraction);
 }
 
-/** Approximate rendered width of 11px UI text; CJK glyphs are full width. */
+/**
+ * Rendered width of 11px UI text: the app's monospaced font advances each
+ * glyph 0.6em; CJK glyphs are full width.
+ */
 export function svgTextWidth(text: string, size = SVG_AXIS_FONT): number {
   let width = 0;
   for (const char of text)
@@ -46,7 +52,7 @@ export function svgTextWidth(text: string, size = SVG_AXIS_FONT): number {
         char,
       )
         ? size
-        : size * 0.58;
+        : size * 0.6;
   return width;
 }
 
@@ -223,6 +229,7 @@ export function SvgTooltipLayer({
     x: number;
     y: number;
     width: number;
+    client: { x: number; y: number; frame: string };
   } | null>(null);
   const move = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const target =
@@ -240,6 +247,11 @@ export function SvgTooltipLayer({
       x: event.clientX - bounds.left,
       y: event.clientY - bounds.top,
       width: bounds.width,
+      client: {
+        x: event.clientX,
+        y: event.clientY,
+        frame: `${bounds.left},${bounds.top}`,
+      },
     });
   }, []);
   const tip = hover ? tips[hover.index] : undefined;
@@ -250,61 +262,58 @@ export function SvgTooltipLayer({
       onPointerLeave={() => setHover(null)}
     >
       {children}
-      {hover && tip ? (
-        <div
-          role="presentation"
-          className={SVG_TOOLTIP_CLASS}
-          style={{
-            top: Math.max(0, hover.y + 12),
-            ...(hover.x > hover.width / 2
-              ? { right: Math.max(0, hover.width - hover.x + 12) }
-              : { left: hover.x + 12 }),
-          }}
-        >
-          <SvgTooltipBox tip={tip} />
-        </div>
-      ) : null}
+      <ChartFloatingTooltip
+        open={Boolean(hover && tip)}
+        point={() => hover?.client ?? null}
+        fallback={
+          hover && tip ? (
+            <div
+              role="presentation"
+              className={SVG_TOOLTIP_CLASS}
+              style={{
+                top: Math.max(0, hover.y + 12),
+                ...(hover.x > hover.width / 2
+                  ? { right: Math.max(0, hover.width - hover.x + 12) }
+                  : { left: hover.x + 12 }),
+              }}
+            >
+              <SvgTooltipBox tip={tip} />
+            </div>
+          ) : null
+        }
+      >
+        {tip ? (
+          <div role="presentation" className={CHART_TOOLTIP_BOX_CLASS}>
+            <SvgTooltipBox tip={tip} />
+          </div>
+        ) : null}
+      </ChartFloatingTooltip>
     </div>
   );
 }
 
-/** V1 legend: centred, 8x8 squares (a dashed 10px rule for comparisons). */
-export interface SvgLegendItem {
-  readonly key: string;
-  readonly label: ReactNode;
-  readonly color: string;
-  readonly dashed?: boolean;
-  readonly opacity?: number;
-}
+/** A legend entry of an SVG chart, drawn by {@link ChartLegend}. */
+export type SvgLegendItem = ChartLegendItem;
 
 export function SvgLegend({
   items,
+  more,
   attributes,
+  trailing,
 }: {
   readonly items: readonly SvgLegendItem[];
+  /** Count of items left out, shown as "+N". */
+  readonly more?: number;
   readonly attributes?: Readonly<Record<string, string>>;
+  /** A note at the legend row's right end. */
+  readonly trailing?: ReactNode;
 }) {
   return (
-    <ul className={SVG_LEGEND_CLASS} {...attributes}>
-      {items.map((item) => (
-        <li key={item.key} className="inline-flex min-w-0 items-center gap-1.5">
-          <span
-            aria-hidden="true"
-            className="shrink-0"
-            style={
-              item.dashed
-                ? { width: 10, borderTop: `2px dashed ${item.color}` }
-                : {
-                    width: 8,
-                    height: 8,
-                    background: item.color,
-                    opacity: item.opacity,
-                  }
-            }
-          />
-          <span className="truncate">{item.label}</span>
-        </li>
-      ))}
-    </ul>
+    <ChartLegend
+      items={items}
+      more={more}
+      attributes={attributes}
+      trailing={trailing}
+    />
   );
 }

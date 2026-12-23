@@ -130,12 +130,17 @@ describe("Canvas chart tooltip and legend", () => {
   });
 
   it("draws squares for series and a dashed line for comparison", () => {
-    expect(renderToStaticMarkup(<ChartLegendSwatch color="red" />)).toContain(
-      "width:8px;height:8px;background:red",
+    const square = renderToStaticMarkup(
+      <ChartLegendSwatch color="red" opacity={0.5} />,
     );
+    expect(square).toContain("size-2");
+    expect(square).toContain("background:red;opacity:0.5");
     expect(
       renderToStaticMarkup(<ChartLegendSwatch color="red" dashed />),
-    ).toContain("width:10px;border-top:2px dashed red");
+    ).toContain("border-top:2px dashed red");
+    expect(
+      renderToStaticMarkup(<ChartLegendSwatch color="red" line />),
+    ).toContain("border-top:2px solid red");
   });
 
   it("renders a static legend, an overflow count, and nothing when empty", () => {
@@ -144,13 +149,84 @@ describe("Canvas chart tooltip and legend", () => {
       <ChartLegend
         items={[{ key: "a", label: "Alpha", color: "red" }]}
         more={2}
+        attributes={{ "data-test-legend": "x" }}
       />,
     );
+    expect(html).toContain('role="list"');
+    expect(html).toContain('data-test-legend="x"');
     expect(html).toContain(
-      "flex shrink-0 flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-2 text-xs text-muted-foreground",
+      "px-2 text-xs text-muted-foreground w-full shrink-0 pt-2",
     );
+    // Before measuring, entries sit at their natural width in a centred wrap.
+    expect(html).toContain("flex w-full flex-wrap justify-center gap-x-4");
+    expect(html).toContain("flex justify-center flex-none");
     expect(html).not.toContain("<button");
-    expect(html).toContain("<li>+2</li>");
+    expect(html).toContain(">+2</div>");
+  });
+
+  it("packs measured entries, icons included, into balanced rows", () => {
+    // Each entry measures its label length times 10px, plus 40px for content.
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        const width =
+          (this.textContent?.length ?? 0) * 10 +
+          (this.querySelector("[data-icon]") ? 40 : 0);
+        return { width } as DOMRect;
+      });
+    let resize = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    let listWidth = 296;
+    const client = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.getAttribute("role") === "list" ? listWidth : 0;
+      });
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const items = ["aaaa", "bbbb", "cccc", "dddd", "eeee"].map((label) => ({
+      key: label,
+      label,
+      color: "red",
+      content:
+        label === "eeee" ? (
+          <span>
+            <i data-icon />
+            {label}
+          </span>
+        ) : undefined,
+    }));
+    act(() => root.render(<ChartLegend items={items} />));
+    const rows = () =>
+      Array.from(
+        host.querySelectorAll('[role="presentation"]'),
+        (row) => row.children.length,
+      );
+    // Five 40px entries and 16px gaps take 264px of the 280px inside; the
+    // icon makes the last 80px, so they balance over two rows.
+    expect(rows()).toEqual([3, 2]);
+    const first = host.querySelector<HTMLElement>("[data-chart-legend-entry]");
+    expect(first?.style.flex).toBe("1 1 40px");
+    expect(first?.className).toContain("min-w-0");
+    // A wider list only re-packs the widths it already measured.
+    listWidth = 416;
+    rect.mockClear();
+    act(() => resize());
+    expect(rect).not.toHaveBeenCalled();
+    expect(rows()).toEqual([5]);
+    act(() => root.unmount());
+    rect.mockRestore();
+    client.mockRestore();
+    vi.unstubAllGlobals();
   });
 
   it("toggles series through pressed legend buttons", () => {

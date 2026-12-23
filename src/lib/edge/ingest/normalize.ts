@@ -186,6 +186,18 @@ export function normalizePerformancePayload(
   };
 }
 
+/**
+ * Performance snapshot from POST /submit. Unlike the legacy leave payload an
+ * all-unmeasured snapshot is still a snapshot: it is returned as `{}` so the
+ * newest revision can clear earlier values. Absent metrics stay null.
+ */
+export function normalizePerformanceSnapshot(
+  input: unknown,
+): TrackerPerformancePayload | null {
+  if (!input || typeof input !== "object") return null;
+  return normalizePerformancePayload(input) ?? {};
+}
+
 export function toRealtimeScreenSize(
   width: number | null | undefined,
   height: number | null | undefined,

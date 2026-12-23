@@ -212,6 +212,18 @@ export function describeFinalizedPrivateVisitViews(
   return parsed.success ? parsed.data : undefined;
 }
 
+export const realtimeOnlineTrendSchema = z.object({
+  timeZone: z.string(),
+  points: z
+    .array(
+      z.object({
+        timestampMs: z.number().int(),
+        value: z.number().int().nonnegative(),
+      }),
+    )
+    .max(25),
+});
+
 export interface DatasetMetadata {
   /** The rows are every period with facts up to this time, as one query read
    * them. Any derived table loses this, because it may have dropped some. */
@@ -296,6 +308,9 @@ export interface DatasetMetadata {
     "raw" | "rollup" | "mixed" | "mock" | "fixed" | "derived";
   readonly window?: DatasetWindow;
   readonly grain?: string;
+  readonly realtimeOnlineTrend?: z.output<typeof realtimeOnlineTrendSchema>;
+  /** Set on the client while the figure follows its realtime channel. */
+  readonly realtimeLive?: boolean;
   readonly truncated?: boolean;
   readonly cursor?: string | null;
   readonly provider?: unknown;

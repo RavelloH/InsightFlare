@@ -61,6 +61,85 @@ function fixture() {
   return { db, env: { DB: createSqliteD1Database(db), ...secrets } as Env };
 }
 describe("MCP boundary errors", () => {
+  it("filters standalone event records before pagination and projects only authorized links", async () => {
+    const { db, env } = fixture();
+    db.exec(`
+      INSERT OR IGNORE INTO site_identities(site_id) VALUES('s');
+      INSERT INTO event_names (id, site_pk, name)
+        SELECT 200, site_pk, 'news_error' FROM site_identities WHERE site_id='s';
+      INSERT INTO event_names (id, site_pk, name)
+        SELECT 201, site_pk, 'page_loaded' FROM site_identities WHERE site_id='s';
+    `);
+    const add = db.prepare(`
+      INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,received_at,source,session_id,visitor_id,user_id,properties_json,node_count,payload_bytes)
+      SELECT site_pk,?,?,?,?,'browser','session-a','visitor-a','must-not-expose','{"status":404}',2,14
+      FROM site_identities WHERE site_id='s'
+    `);
+    add.run("error-a", 200, now - 300, now - 300);
+    add.run("error-b", 200, now - 200, now - 200);
+    add.run("later", 201, now - 100, now - 100);
+    const subject = { type: "site", id: "s" };
+    const request = {
+      subject,
+      type: "event",
+      includeRelated: true,
+      timeRange: {
+        kind: "absolute",
+        from: new Date(now - 1000).toISOString(),
+        to: new Date(now).toISOString(),
+      },
+      filter: { type: "dsl", expression: 'event.name eq "news_error"' },
+      page: { limit: 1 },
+    };
+    const run = (args: unknown) =>
+      runExtra(
+        "search_records",
+        args,
+        env,
+        "t",
+        async () => {},
+        new AbortController().signal,
+        now,
+        "g",
+        ["analytics_detail:read", "journey:read"],
+        "u",
+        undefined,
+        async () => parseApiV1FilterDsl('event.name eq "news_error"'),
+      );
+    const first = await run(request);
+    expect(first).toMatchObject({
+      data: [
+        {
+          eventId: "error-b",
+          eventKey: "custom:news_error",
+          sessionId: "session-a",
+          visitorId: "visitor-a",
+          visitId: null,
+        },
+      ],
+      pagination: { hasMore: true },
+    });
+    expect(JSON.stringify(first)).not.toContain("must-not-expose");
+    expect(JSON.stringify(first)).not.toContain("status");
+    if (!("pagination" in first) || !first.pagination?.nextCursor)
+      throw Error("expected second page");
+    const next = await run({
+      ...request,
+      page: { limit: 1, cursor: first.pagination.nextCursor },
+    });
+    expect(next).toMatchObject({
+      data: [{ eventId: "error-a" }],
+      pagination: { hasMore: false },
+    });
+    await expect(
+      run({
+        ...request,
+        eventKey: "custom:page_loaded",
+        page: { limit: 1, cursor: first.pagination.nextCursor },
+      }),
+    ).rejects.toThrow();
+  });
+
   it("projects the selected comparison breakdown metrics without changing row order or the provider page", () => {
     const row = {
       key: "US",
@@ -393,6 +472,42 @@ describe("MCP resource validation", () => {
         timeRange: { kind: "preset", preset: "last_30_days" },
       }),
     ).rejects.toThrow("invalid_range");
+    const recordRange = { kind: "preset", preset: "today" };
+    await expect(
+      run("search_records", {
+        subject,
+        type: "event",
+        timeRange: recordRange,
+        eventKey: "unqualified",
+      }),
+    ).rejects.toThrow();
+    await expect(
+      run("search_records", {
+        subject,
+        type: "session",
+        timeRange: recordRange,
+        eventKey: "custom:news_error",
+      }),
+    ).rejects.toThrow("invalid_input");
+    await expect(
+      runExtra(
+        "get_record",
+        {
+          subject,
+          type: "event",
+          id: "missing",
+          timeRange: recordRange,
+          includeRelated: true,
+        },
+        env,
+        "t",
+        async () => {},
+        new AbortController().signal,
+        now,
+        "g",
+        ["analytics_detail:read"],
+      ),
+    ).rejects.toThrow("denied");
     await expect(
       run("get_resource", {
         subject: { type: "personal" },
@@ -442,6 +557,24 @@ describe("MCP resource validation", () => {
     insert.run("a", "i-a", 2);
     insert.run("b", "i-b", 2);
     insert.run("c", "i-c", 1);
+    db.prepare(
+      "UPDATE scheduled_task_runs SET error_name = ?, error_message = ? WHERE id = ?",
+    ).run("TimeoutError", "private diagnostic text", "a");
+    const detail = await runExtra(
+      "get_system_detail",
+      { type: "task_run", id: "a" },
+      env,
+      "t",
+      async () => {},
+      new AbortController().signal,
+      now,
+      "g",
+      ["system:read"],
+      "u",
+    );
+    expect(detail).toMatchObject({ data: { reason_category: "timeout" } });
+    expect(JSON.stringify(detail)).not.toContain("private diagnostic text");
+
     const query = {
       type: "task_runs",
       taskKey: "cleanup",
@@ -888,4 +1021,318 @@ describe("MCP result field projection", () => {
       "invalid_input",
     );
   });
+});
+
+describe("MCP site resource operations", () => {
+  const subject = { type: "site", id: "s" } as const;
+  const allScopes = ["analysis:read", "analysis:write", "journey:read"];
+  function harness(scopes: readonly string[] = allScopes) {
+    const { db, env } = fixture();
+    const run = async (
+      name: Parameters<typeof runExtra>[0],
+      args: unknown,
+      at = Date.now(),
+    ) =>
+      (await runExtra(
+        name,
+        args,
+        env,
+        "t",
+        async () => {},
+        new AbortController().signal,
+        at,
+        "g",
+        scopes,
+        "u",
+      )) as Record<string, any>;
+    return { db, env, run };
+  }
+
+  it("walks a goal through preview, create, update and delete", async () => {
+    const { run } = harness();
+    const data = { name: " Japan ", filterDsl: 'geo.country eq "JP"' };
+    const create = { subject, type: "goal", action: "create", data };
+    expect(await run("save_resource", create)).toMatchObject({
+      executed: false,
+    });
+    await expect(
+      run("save_resource", { ...create, id: "existing" }),
+    ).rejects.toThrow("invalid_input");
+    await expect(
+      run("save_resource", { ...create, dryRun: false }),
+    ).rejects.toThrow("invalid_input");
+    const created = await run("save_resource", {
+      ...create,
+      dryRun: false,
+      idempotencyKey: "goal-create-1",
+    });
+    const id = created.data.id as string;
+    expect(created.data.name).toBe("Japan");
+    await expect(
+      run("get_resource", { subject, type: "goal", id: "missing" }),
+    ).rejects.toThrow("unavailable");
+    expect(await run("get_resource", { subject, type: "goal", id })).toEqual({
+      data: created.data,
+      version: created.version,
+    });
+    const update = { subject, type: "goal", action: "update", id };
+    await expect(
+      run("save_resource", {
+        ...update,
+        expectedVersion: "stale",
+        data: { name: "Other" },
+      }),
+    ).rejects.toThrow("conflict");
+    expect(
+      await run("save_resource", {
+        ...update,
+        expectedVersion: created.version,
+        data: { name: "   " },
+      }),
+    ).toMatchObject({ executed: false });
+    const updated = await run("save_resource", {
+      ...update,
+      expectedVersion: created.version,
+      dryRun: false,
+      data: { name: "Japan visits" },
+    });
+    expect(updated.data.name).toBe("Japan visits");
+    expect(updated.version).not.toBe(created.version);
+    const remove = { subject, type: "goal", id };
+    expect(await run("delete_resource", remove)).toEqual({
+      preview: true,
+      id,
+      name: "Japan visits",
+      version: updated.version,
+    });
+    await expect(
+      run("delete_resource", {
+        ...remove,
+        confirmId: id,
+        expectedVersion: created.version,
+      }),
+    ).rejects.toThrow("conflict");
+    expect(
+      await run("delete_resource", {
+        ...remove,
+        confirmId: id,
+        expectedVersion: updated.version,
+      }),
+    ).toEqual({ archived: true, id });
+    await expect(
+      run("get_resource", { subject, type: "goal", id }),
+    ).rejects.toThrow("unavailable");
+  });
+
+  it("walks a funnel through preview, create, update and delete", async () => {
+    const { run } = harness();
+    const data = {
+      name: "Checkout",
+      progressionScope: "session",
+      steps: [
+        { id: "first", filterDsl: 'page.path eq "/"' },
+        { id: "second", filterDsl: 'page.path eq "/done"' },
+      ],
+    };
+    const create = { subject, type: "funnel", action: "create", data };
+    expect(await run("save_resource", create)).toMatchObject({
+      executed: false,
+    });
+    await expect(
+      run("save_resource", {
+        ...create,
+        data: {
+          ...data,
+          steps: data.steps.map((step) => ({ ...step, filterDsl: "???" })),
+        },
+      }),
+    ).rejects.toThrow("invalid_input");
+    const created = await run("save_resource", {
+      ...create,
+      dryRun: false,
+      idempotencyKey: "funnel-create-1",
+    });
+    const id = created.data.id as string;
+    await expect(
+      run("get_resource", { subject, type: "funnel", id: "missing" }),
+    ).rejects.toThrow("unavailable");
+    expect(await run("get_resource", { subject, type: "funnel", id })).toEqual({
+      data: created.data,
+      version: created.version,
+    });
+    const update = {
+      subject,
+      type: "funnel",
+      action: "update",
+      id,
+      expectedVersion: created.version,
+    };
+    await expect(
+      run("save_resource", {
+        ...update,
+        data: {
+          steps: [
+            { id: "first", filterDsl: "???" },
+            { id: "second", filterDsl: "???" },
+          ],
+        },
+      }),
+    ).rejects.toThrow("invalid_input");
+    expect(
+      await run("save_resource", { ...update, data: { name: "Buy" } }),
+    ).toMatchObject({ executed: false });
+    const updated = await run("save_resource", {
+      ...update,
+      dryRun: false,
+      data: { name: "Buy" },
+    });
+    expect(updated.data.name).toBe("Buy");
+    const remove = { subject, type: "funnel", id };
+    expect(await run("delete_resource", remove)).toMatchObject({
+      preview: true,
+      name: "Buy",
+    });
+    await expect(
+      run("delete_resource", {
+        ...remove,
+        confirmId: "other",
+        expectedVersion: updated.version,
+      }),
+    ).rejects.toThrow("conflict");
+    expect(
+      await run("delete_resource", {
+        ...remove,
+        confirmId: id,
+        expectedVersion: updated.version,
+      }),
+    ).toEqual({ archived: true, id });
+  });
+
+  it("reads site, project and system metadata and refuses the rest", async () => {
+    const { db, run } = harness();
+    expect(
+      await run("get_resource", { subject, type: "site", id: "s" }),
+    ).toMatchObject({ data: { id: "s", domain: "site.example.org" } });
+    expect(
+      await run("get_resource", { subject, type: "project", id: "s" }),
+    ).toMatchObject({ data: { id: "s" } });
+    for (const args of [
+      { subject, type: "site", id: "other" },
+      { subject, type: "project", id: "other" },
+      { subject, type: "site", id: "s", includeConfig: true },
+      { subject, type: "tracking_settings", id: "s" },
+    ])
+      await expect(run("get_resource", args)).rejects.toThrow("denied");
+    for (const name of [
+      "get_tracking_setup",
+      "verify_tracking",
+      "create_site",
+      "update_site",
+      "update_site_settings",
+    ] as const)
+      await expect(run(name, { subject })).rejects.toThrow("denied");
+    db.exec(
+      "INSERT INTO scheduled_task_runs(id,invocation_id,task_key,task_name,trigger_type,scope_type,status,started_at_ms,expires_at) VALUES('r','i','cleanup','Cleanup','cron','system','success',1,unixepoch()+60)",
+    );
+    expect(
+      await run("get_system_detail", { type: "task_run", id: "r" }),
+    ).toMatchObject({ data: { id: "r", status: "success" } });
+    await expect(
+      run("get_system_detail", { type: "task_run", id: "none" }),
+    ).rejects.toThrow("unavailable");
+    expect(await run("query_system", { type: "tasks" })).toHaveProperty("data");
+  });
+
+  it("lists and reads journey records without private fields", async () => {
+    const { db, run } = harness();
+    const now = Date.now();
+    db.exec(
+      "INSERT OR IGNORE INTO site_identities(site_pk,site_id) VALUES(1,'s')",
+    );
+    db.prepare(
+      "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,started_at,last_activity_at,duration_ms,status,pathname,hostname,country) VALUES(1,'s','visit','session','visitor',?1,?1,100,'complete','/private','site.example.org','JP')",
+    ).run(now - 60_000);
+    const timeRange = { kind: "preset", preset: "last_7_days" } as const;
+    const search = (input: Record<string, unknown>) =>
+      run("search_records", { subject, timeRange, ...input });
+    const visitors = await search({ type: "visitor" });
+    expect(visitors.data).toEqual([
+      expect.objectContaining({ visitorId: "visitor" }),
+    ]);
+    const sessions = await search({ type: "session", page: { limit: 5 } });
+    expect(sessions.data).toEqual([
+      expect.objectContaining({ sessionId: "session" }),
+    ]);
+    expect(JSON.stringify([visitors, sessions])).not.toContain("/private");
+    expect(
+      await search({
+        type: "session",
+        relatedTo: { type: "visitor", id: "visitor" },
+      }),
+    ).toMatchObject({ data: [{ sessionId: "session" }] });
+    for (const type of ["visitor", "session"] as const) {
+      const events = await search({
+        type: "event",
+        relatedTo: { type, id: type },
+      });
+      expect(Array.isArray(events.data)).toBe(true);
+    }
+    expect(await search({ type: "event" })).toMatchObject({ data: [] });
+    await expect(
+      search({
+        type: "visitor",
+        relatedTo: { type: "session", id: "session" },
+      }),
+    ).rejects.toThrow("invalid_input");
+    const read = (type: string, id: string) =>
+      run("get_record", { subject, timeRange, type, id });
+    expect(await read("visitor", "visitor")).toMatchObject({
+      data: { visitorId: "visitor" },
+    });
+    expect(await read("session", "session")).toMatchObject({
+      data: { sessionId: "session" },
+    });
+    for (const type of ["visitor", "session", "event"])
+      await expect(read(type, "missing")).rejects.toThrow("unavailable");
+  });
+
+  it("requires journey access for visitor records", async () => {
+    const { run } = harness(["analytics_detail:read"]);
+    await expect(
+      run("search_records", {
+        subject,
+        type: "visitor",
+        timeRange: { kind: "preset", preset: "today" },
+      }),
+    ).rejects.toThrow("denied");
+  });
+});
+
+it("provides safe bounded diagnostics without exposing provider details", () => {
+  expect(
+    describeMcpError(Error("private provider detail"), "query"),
+  ).toMatchObject({
+    code: "unavailable",
+    retryable: false,
+  });
+  expect(describeMcpError(Error("deadline_exceeded"), "query")).toMatchObject({
+    code: "deadline_exceeded",
+    retryable: true,
+  });
+});
+
+it("identifies an invalid result projection by index without echoing it", () => {
+  try {
+    projectQueryResult({ current: 1 }, ["current", "unknown_private_key"]);
+    throw Error("expected projection rejection");
+  } catch (error) {
+    const description = describeMcpError(error, "query", {
+      type: "comparison",
+    });
+    expect(description).toMatchObject({
+      code: "invalid_input",
+      issues: [{ path: ["resultFields", 1], reason: "unknown_result_field" }],
+    });
+    expect(JSON.stringify(description)).not.toContain("unknown_private_key");
+  }
 });

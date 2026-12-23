@@ -8,6 +8,7 @@ import {
   RawObservedVisitHours,
   RawVisitSiteMetricPartitions,
 } from "@/lib/analytics/dataset";
+import { pinExploreStatisticEdges } from "@/lib/analytics/explore-statistic-values";
 import { D1_MAX_SQL_UTF8_BYTES } from "@/lib/db";
 import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
@@ -566,7 +567,7 @@ export async function queryAuthorizedVisitExploreFromD1(
             readTeamVisitAggregates(
               env,
               side,
-              side === reference ? referencePlan : currentPlan,
+              side.time === reference?.time ? referencePlan : currentPlan,
               guard,
             );
         };
@@ -2159,7 +2160,14 @@ export async function presentVisitExplore<
         guard,
       ));
     guard();
-    const refRows = orderExploreRows(await read(ref), columns, input.sort);
+    const refRows = orderExploreRows(
+      await read({
+        ...ref,
+        statistics: pinExploreStatisticEdges(ref.statistics, rows),
+      }),
+      columns,
+      input.sort,
+    );
     if (refRows.length > limit) expensive();
     comparison = {
       referenceTime: input.comparison.referenceTime,

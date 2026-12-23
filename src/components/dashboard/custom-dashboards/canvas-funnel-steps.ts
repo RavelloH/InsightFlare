@@ -5,6 +5,7 @@ import {
   funnelStepLabel,
 } from "@/components/dashboard/site-pages/funnels/funnel-visualization";
 import type { FunnelDataset } from "@/lib/analytics/dataset";
+import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
 
 /**
  * Names a canvas funnel card's steps the way the funnel page does: the
@@ -23,6 +24,27 @@ export function canvasFunnelStepLabel(
   return `${step.index + 1}`;
 }
 
+/**
+ * The bare value of an unnamed step that matches one value exactly, for where
+ * the whole description would be cut off.
+ */
+function shortStepLabel(
+  step: FunnelDataset["business"]["steps"][number],
+): string | undefined {
+  const filterDsl = step.filterDsl?.trim();
+  if (step.label?.trim() || !filterDsl) return undefined;
+  try {
+    const { root } = parseFilterDsl(filterDsl, analyticsFilterRegistry);
+    return root?.kind === "condition" &&
+      root.operator === "eq" &&
+      (typeof root.value === "string" || typeof root.value === "number")
+      ? String(root.value)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function canvasFunnelSteps(
   dataset: FunnelDataset,
   messages: FunnelDescriptionMessages,
@@ -30,6 +52,7 @@ export function canvasFunnelSteps(
   return dataset.business.steps.map((step) => ({
     id: step.stepId,
     label: canvasFunnelStepLabel(step, messages),
+    shortLabel: shortStepLabel(step),
     metrics: {
       conversionRate: step.progression.conversionRate,
       dropOffRate: step.progression.dropOffRate,

@@ -81,6 +81,7 @@ export interface TabbedDataTableViewProps<
   tabsListClassName?: string;
   tabTriggerClassName?: string;
   viewportClassName?: string;
+  scrollAxis?: "vertical" | "both";
   syncKey?: string | number | boolean | null;
   contentKey?: string | number;
   rowKeyPrefix?: string;
@@ -183,7 +184,7 @@ export function TabbedDataTableHeader<
                   sortable ? sortActionLabel?.(column.label) : undefined
                 }
                 className={cn(
-                  "inline-flex items-center gap-1 whitespace-nowrap transition-colors",
+                  "inline-flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap transition-colors",
                   active ? "text-foreground" : "text-muted-foreground",
                   !sortable && "cursor-default",
                   column.headerClassName,
@@ -197,7 +198,9 @@ export function TabbedDataTableHeader<
                   });
                 }}
               >
-                <span className="truncate">{column.label}</span>
+                <span className="truncate" title={column.label}>
+                  {column.label}
+                </span>
                 {sortable ? (
                   active ? (
                     sort.direction === "desc" ? (
@@ -429,6 +432,7 @@ export function TabbedDataTableView<
   tabsListClassName,
   tabTriggerClassName,
   viewportClassName,
+  scrollAxis,
   syncKey,
   contentKey,
   rowKeyPrefix,
@@ -610,6 +614,7 @@ export function TabbedDataTableView<
       tabsListClassName={tabsListClassName}
       tabTriggerClassName={tabTriggerClassName}
       viewportClassName={viewportClassName}
+      scrollAxis={scrollAxis}
       syncKey={syncKey ?? `${activeTab}:${activeRows.length}`}
     >
       <DataTableSwitch

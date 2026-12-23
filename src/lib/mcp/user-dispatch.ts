@@ -1,8 +1,14 @@
 import { principalCanvasExploreExecutor } from "@/lib/custom-dashboards/server/canvas-principal";
 import { scanVisibleDashboardReferences } from "@/lib/custom-dashboards/server/references";
+import { readEventProducerSelection } from "@/lib/edge/sites/event-producer-selection";
 import type { Env } from "@/lib/edge/types";
 import type { GrantAccessResolver } from "@/lib/oauth/grant-access";
 import type { UserOAuthIdentity } from "@/lib/oauth/user-store";
+import {
+  decodePageCursor,
+  encodePageCursor,
+  paginationBinding,
+} from "@/lib/pagination";
 
 import {
   canvasAnalyticsActor,
@@ -46,10 +52,18 @@ function requiredFor(name: Tool, args: unknown): string[] {
   const input = args as {
     type?: string;
     relatedTo?: unknown;
+    includeRelated?: boolean;
+    includeConfiguration?: boolean;
     filter?: { type?: string };
     other?: { type?: string };
   };
   const needed = [baseScope];
+  if (
+    name === "discover" &&
+    input.type === "system_event" &&
+    input.includeConfiguration
+  )
+    needed.push("tracking:read");
   if (name === "query") needed.push(...queryScopes(args));
   if (Object.hasOwn(extra, name))
     needed.push(resourceOperationScope(name as Extra, args));
@@ -61,7 +75,10 @@ function requiredFor(name: Tool, args: unknown): string[] {
     needed.push("analysis:read");
   if (
     (name === "search_records" || name === "get_record") &&
-    (input.type === "visitor" || input.type === "session" || input.relatedTo)
+    (input.type === "visitor" ||
+      input.type === "session" ||
+      input.relatedTo ||
+      input.includeRelated === true)
   )
     needed.push("journey:read");
   return [...new Set(needed.flatMap(requiredScopes))];
@@ -103,7 +120,13 @@ export function toolsForUser(
       requiredFor(name, args).some((s) => !principal.scopes.includes(s))
     )
       throw Error("denied");
-    const result = await toolsFor(env, principal, abort, now)(name, args);
+    const result = await toolsFor(
+      env,
+      principal,
+      abort,
+      now,
+      readEventProducerSelection,
+    )(name, args);
     if (name === "get_resource" || name === "delete_resource") {
       const input = args as {
         type: string;
@@ -222,7 +245,8 @@ export function toolsForUser(
       if (
         input.cursor &&
         input.cursor.length > 120 &&
-        input.type !== "resource"
+        input.type !== "resource" &&
+        input.type !== "site"
       )
         throw Error("invalid_input");
       if (input.type === "resource" && input.resourceType === "dashboard") {
@@ -240,13 +264,35 @@ export function toolsForUser(
         search: input.search,
       };
       if (input.type === "site") {
+        const binding = await paginationBinding([
+          "mcp-discover-sites-v1",
+          identity.userId,
+          identity.grantId,
+          identity.version,
+          identity.grantRevision,
+          identity.accessMode,
+          [...identity.scopes].sort(),
+          input.teamId,
+          input.search,
+        ]);
+        const after = await decodePageCursor(
+          env,
+          binding,
+          input.cursor,
+          "sites",
+          (value) =>
+            typeof value === "string" && value.length > 0 ? value : null,
+        );
         const result = await resolver.listSites({
           ...paging,
+          after: after ?? undefined,
           teamId: input.teamId,
         });
         return {
           sites: result.items,
-          cursor: result.next,
+          cursor: result.next
+            ? await encodePageCursor(env, binding, result.next)
+            : null,
           hasMore: result.next !== null,
         };
       }
@@ -374,6 +420,12 @@ export function toolsForUser(
         configuration: settings.data === null ? "missing" : "present",
         recentAnalytics,
         recentAnalyticsStatus,
+        analyticsEvidence: {
+          kind: "historical_aggregate",
+          requestedWindow: { preset: "last_7_days", timeZone: "UTC" },
+          provesCurrentInstallation: false,
+          lastReceivedAt: null,
+        },
         clientInstallation: "unverified",
         testTrafficSent: false,
       };

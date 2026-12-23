@@ -1209,3 +1209,21 @@ describe("Private Canvas Visit preview card", () => {
       ).toBe(false);
   });
 });
+
+describe("unreadable stored configurations", () => {
+  it.each(["{", '{"version":2,"cards":7}', '{"cards":7}'])(
+    "reports %s as invalid",
+    (json) => {
+      expect(normalizeDashboardConfig(json, 2)).toMatchObject({
+        ok: false,
+        reason: "invalid",
+      });
+    },
+  );
+
+  it("does not serialize what JSON cannot hold", () => {
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expect(serializeDashboardConfigV2(cyclic as never)).toBeNull();
+  });
+});

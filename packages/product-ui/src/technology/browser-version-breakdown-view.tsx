@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo } from "react";
 import { AsyncContent as ContentSwitch } from "@insightflare/ui/async-content";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import {
@@ -17,6 +17,7 @@ import {
 import { RiGlobalLine } from "@remixicon/react";
 
 import { DonutChart, type DonutChartDataPoint } from "../charts";
+import { useHeldHighlight } from "../charts/chart-chrome";
 import { percentFormatWithOneDecimal } from "../charts/chart-format";
 import { numberFormat, percentFormat } from "../number-format";
 import { cn } from "../utils/cn";
@@ -118,7 +119,7 @@ export const BrowserVersionDonutCardView = memo(
     currentLabel,
     comparisonLabel,
   }: BrowserVersionDonutCardViewProps) {
-    const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
+    const [highlightedKey, setHighlightedKey] = useHeldHighlight();
     const hasComparison = comparisonBrowser !== undefined;
     const donutPairs = useMemo(() => {
       const currentByKey = new Map(

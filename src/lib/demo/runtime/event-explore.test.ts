@@ -158,3 +158,87 @@ describe("isolated demo Event Explore", () => {
     ).toThrow("request-cancelled");
   });
 });
+
+describe("demo Event Explore rejections", () => {
+  const grouped = {
+    ...base,
+    dimensions: [{ id: "key", field: { kind: "event", field: "key" } }],
+  };
+
+  it.each([
+    ["a malformed query", { source: "event" }],
+    ["a saved filter", { ...base, filter: { type: "saved", filterId: "f1" } }],
+    ["unparsable DSL", { ...base, filter: { type: "dsl", expression: "((" } }],
+    [
+      "a range that cannot be resolved",
+      { ...base, timeRange: { ...timeRange, from: timeRange.to } },
+    ],
+  ])("refuses %s", (_label, query) => {
+    expect(executeDemoEventExplore(siteId, query, now)).toMatchObject({
+      status: 400,
+      payload: { ok: false },
+    });
+  });
+
+  it("continues a page and refuses a cursor naming no row", () => {
+    const first = executeDemoEventExplore(
+      siteId,
+      { ...grouped, page: { limit: 1 } },
+      now,
+    );
+    if (!first.payload.ok) throw new Error("Event fixture did not run");
+    const cursor = first.payload.data.pagination.nextCursor;
+    expect(cursor).toEqual(expect.any(String));
+    const next = executeDemoEventExplore(
+      siteId,
+      { ...grouped, page: { limit: 1, cursor } },
+      now,
+    );
+    if (!next.payload.ok) throw new Error("Event continuation did not run");
+    expect(next.payload.data.rows[0]?.key).not.toBe(
+      first.payload.data.rows[0]?.key,
+    );
+    expect(
+      executeDemoEventExplore(
+        siteId,
+        { ...grouped, page: { limit: 1, cursor: "not-a-cursor" } },
+        now,
+      ).status,
+    ).toBe(400);
+  });
+
+  it("counts only the brushed observations", () => {
+    const count = (brush?: { fromMs: number; toMs: number }) => {
+      const result = executeDemoEventExplore(
+        siteId,
+        base,
+        now,
+        brush && { source: "event", ...brush },
+      );
+      if (!result.payload.ok) throw new Error("Event fixture did not run");
+      return result.payload.data.rows[0]?.measures.n as number;
+    };
+    expect(count({ fromMs: from, toMs: from + 86400000 })).toBeLessThan(
+      count(),
+    );
+  });
+
+  it("names the statistic a field cannot answer", () => {
+    const result = executeDemoEventExplore(
+      siteId,
+      {
+        ...base,
+        measures: [],
+        statistics: [
+          {
+            id: "median",
+            operation: "median",
+            field: { kind: "event", field: "name" },
+          },
+        ],
+      },
+      now,
+    );
+    expect(result).toMatchObject({ status: 400, payload: { ok: false } });
+  });
+});

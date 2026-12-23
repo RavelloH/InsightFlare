@@ -2949,6 +2949,68 @@ describe("static card schema", () => {
     });
   });
 
+  it("aligns a report's trend with an Explore trend, but not over two ranges", () => {
+    const aligned = (range?: { preset: string }) =>
+      inferCanvasCardSchema(
+        dashboardCardV2Schema.parse({
+          id: "trends",
+          queries: [
+            {
+              id: "fixed",
+              kind: "fixed",
+              source: { type: "site", siteId: "s" },
+              context: { filterMode: "inherit" },
+              definitionId: "traffic.views",
+              shape: "time-series",
+              semanticParams: {},
+              sourceParams: {},
+            },
+            {
+              id: "daily",
+              kind: "explore",
+              source: { type: "site", siteId: "s" },
+              context: { filterMode: "inherit", ...(range ? { range } : {}) },
+              definition: {
+                source: "visit",
+                interval: "day",
+                measures: [
+                  { id: "sessions", operation: "metric", metric: "sessions" },
+                ],
+                dimensions: [
+                  { id: "day", field: { kind: "visit", field: "visitedAt" } },
+                ],
+              },
+            },
+          ],
+          transforms: [
+            {
+              id: "both",
+              kind: "align",
+              inputs: ["fixed", "daily"],
+              params: {
+                keys: [{ left: "time", right: "day" }],
+                mode: "left",
+                broadcast: "none",
+                matchAbsent: "never",
+              },
+            },
+          ],
+          visualization: {
+            mode: "preset",
+            presetId: "table",
+            presetVersion: 1,
+            bindings: {},
+          },
+        }),
+      ).get("both");
+    // Which interval the report reads is only known when it is read.
+    expect(aligned()).toMatchObject({ status: "known" });
+    expect(aligned({ preset: "7d" })).toMatchObject({
+      status: "error",
+      code: "incompatible_keys",
+    });
+  });
+
   it("matches the columns every showcase card actually reads", async () => {
     const mismatches: Record<string, unknown> = {};
     let compared = 0;

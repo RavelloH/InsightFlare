@@ -71,12 +71,14 @@ export function planRetention(
   visits: string[];
   events: string[];
   candidates: string[];
+  submitPending?: string[];
 } {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 400)
     throw new Error("Invalid LogDO retention budget");
   const visits: string[] = [];
   const events: string[] = [];
   const candidates: string[] = [];
+  const submitPending: string[] = [];
   let nextAt = Infinity;
   let nextRemainingAt = Infinity;
   let remaining = limit;
@@ -96,7 +98,10 @@ export function planRetention(
     consider(id, eventPruneAt(state, id), events);
   for (const id of state.detachedVisitorCandidates.keys())
     consider(id, candidatePruneAt(state, id), candidates);
+  for (const [id, pending] of state.pendingSubmitVisits)
+    consider(id, pending.expiresAt, submitPending);
   return {
+    ...(submitPending.length ? { submitPending } : {}),
     nextAt: Number.isFinite(nextAt) ? nextAt : null,
     nextRemainingAt: Number.isFinite(nextRemainingAt) ? nextRemainingAt : null,
     visits,
@@ -123,6 +128,11 @@ export function applyRetentionLine(
   for (const id of line.candidates)
     if (!eligible(candidatePruneAt(state, id)))
       throw new Error("Unsafe LogDO candidate retention");
+  for (const id of line.submitPending ?? [])
+    if (!eligible(state.pendingSubmitVisits.get(id)?.expiresAt ?? null))
+      throw new Error("Unsafe SDK pending retention");
+  for (const id of line.submitPending ?? [])
+    state.pendingSubmitVisits.delete(id);
   for (const id of line.visits) {
     state.visits.delete(id);
     state.coldDirectory.delete(id);

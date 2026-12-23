@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo } from "react";
 import {
   type ChartConfig,
   ChartContainer,
@@ -7,6 +7,7 @@ import {
 import { Cell, Pie, PieChart } from "recharts";
 
 import { cn } from "../utils/cn";
+import { CHART_COMPARISON_DASH, useHeldHighlight } from "./chart-chrome";
 import { numberFormat, percentFormatWithOneDecimal } from "./chart-format";
 import type { ChartLocale as Locale } from "./types";
 
@@ -16,9 +17,14 @@ export interface DonutChartDataPoint {
   value: number;
   share: number;
   color: string;
+  /** A comparison slice told apart by a dashed outline, not by its colour. */
+  dashed?: boolean;
+  /** Draws a pointer cursor; a click reports the slice. */
+  selectable?: boolean;
 }
 
 export interface DonutChartProps {
+  onSegmentClick?: (key: string) => void;
   data: ReadonlyArray<DonutChartDataPoint>;
   comparisonData?: ReadonlyArray<DonutChartDataPoint> | null;
   currentLabel?: string;
@@ -39,8 +45,10 @@ function DonutTooltipPeriodRow({
   value,
   valueLabel,
   share,
+  dashed = false,
 }: {
   color: string;
+  dashed?: boolean;
   label: string;
   locale: Locale;
   value: number;
@@ -52,7 +60,11 @@ function DonutTooltipPeriodRow({
       <span className="inline-flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
         <span
           className="h-2.5 w-2.5 shrink-0 rounded-none"
-          style={{ backgroundColor: color }}
+          style={
+            dashed
+              ? { border: `1px dashed ${color}` }
+              : { backgroundColor: color }
+          }
         />
         <span className="truncate text-muted-foreground">{label}</span>
       </span>
@@ -120,6 +132,7 @@ export const DonutChart = memo(function DonutChart({
   className,
   highlightedKey,
   onHighlightChange,
+  onSegmentClick,
 }: DonutChartProps) {
   const chartData = useMemo(() => Array.from(data), [data]);
   const comparisonChartData = useMemo(
@@ -129,9 +142,8 @@ export const DonutChart = memo(function DonutChart({
         : Array.from(comparisonData),
     [comparisonData],
   );
-  const [internalHighlightedKey, setInternalHighlightedKey] = useState<
-    string | null
-  >(null);
+  const [internalHighlightedKey, setInternalHighlightedKey] =
+    useHeldHighlight();
   const activeHighlightedKey =
     highlightedKey === undefined ? internalHighlightedKey : highlightedKey;
   const handleHighlightChange = useCallback(
@@ -139,7 +151,7 @@ export const DonutChart = memo(function DonutChart({
       if (highlightedKey === undefined) setInternalHighlightedKey(key);
       onHighlightChange?.(key);
     },
-    [highlightedKey, onHighlightChange],
+    [highlightedKey, onHighlightChange, setInternalHighlightedKey],
   );
   const currentByKey = useMemo(
     () => new Map(chartData.map((item) => [item.key, item])),
@@ -217,6 +229,7 @@ export const DonutChart = memo(function DonutChart({
                         value={comparisonItem?.value ?? 0}
                         valueLabel={valueLabel}
                         share={comparisonItem?.share ?? 0}
+                        dashed={comparisonItem?.dashed}
                       />
                     </div>
                   </div>
@@ -257,6 +270,10 @@ export const DonutChart = memo(function DonutChart({
               strokeWidth={1}
               startAngle={90}
               endAngle={-270}
+              onClick={(_, index) => {
+                const item = comparisonChartData?.[index];
+                if (item) onSegmentClick?.(item.key);
+              }}
               onMouseEnter={(_, index) =>
                 handleHighlightChange(comparisonChartData?.[index]?.key ?? null)
               }
@@ -267,6 +284,17 @@ export const DonutChart = memo(function DonutChart({
                   key={"comparison-" + item.key}
                   fill={item.color}
                   opacity={segmentOpacity(item.key)}
+                  className={cn(
+                    "transition-opacity",
+                    item.selectable && "cursor-pointer",
+                  )}
+                  {...(item.dashed
+                    ? {
+                        fillOpacity: 0.25,
+                        stroke: item.color,
+                        strokeDasharray: CHART_COMPARISON_DASH,
+                      }
+                    : {})}
                 />
               ))}
             </Pie>
@@ -282,6 +310,10 @@ export const DonutChart = memo(function DonutChart({
             strokeWidth={1}
             startAngle={90}
             endAngle={-270}
+            onClick={(_, index) => {
+              const item = chartData[index];
+              if (item) onSegmentClick?.(item.key);
+            }}
             onMouseEnter={(_, index) =>
               handleHighlightChange(chartData[index]?.key ?? null)
             }
@@ -292,6 +324,10 @@ export const DonutChart = memo(function DonutChart({
                 key={item.key}
                 fill={item.color}
                 opacity={segmentOpacity(item.key)}
+                className={cn(
+                  "transition-opacity",
+                  item.selectable && "cursor-pointer",
+                )}
               />
             ))}
           </Pie>

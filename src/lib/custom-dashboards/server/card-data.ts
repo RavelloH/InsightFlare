@@ -14,8 +14,10 @@ import {
   type DatasetTable,
   fixedDatasetResourceLabelSchema,
   RawVisitPeriodPair,
+  realtimeOnlineTrendSchema,
   type TypedDataset,
 } from "@/lib/analytics/dataset";
+import { pinExploreStatisticEdges } from "@/lib/analytics/explore-statistic-values";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import { AnalyticsTimeRangeInputDtoSchema } from "@/lib/api-v1/contract/dto/analytics";
 import {
@@ -116,6 +118,7 @@ import {
 import {
   type ExploreResult,
   isEntityExplore,
+  isEntityTimeField,
   scopedVisitDistinctSemanticType,
   type VisitExploreMeasure,
 } from "@/lib/edge/analytics/contract/operations/explore";
@@ -400,7 +403,11 @@ const retentionResponse = z.object({
   meta: z.unknown().optional(),
 });
 const realtimeResponse = z.object({
-  data: z.object({ activeNow: z.number().finite(), asOf: z.number() }),
+  data: z.object({
+    activeNow: z.number().finite(),
+    asOf: z.number(),
+    realtimeOnlineTrend: realtimeOnlineTrendSchema.optional(),
+  }),
   meta: z.unknown().optional(),
 });
 export const DASHBOARD_CARD_QUERY_LIMIT = CARD_DATA_LIMITS.uniqueQueries;
@@ -431,7 +438,13 @@ export async function readDashboardCardData(
   privateDashboard = false,
   requestedInterval?: DashboardInterval,
   readRawFixedViewsSet?: ReadRawFixedViewsSet,
+  referenceRead = false,
 ): Promise<CardRead> {
+  // A previous period reads deeper than the current top rows, so a category
+  // that ranked lower then is not mistaken for a new one.
+  const categoryRows = referenceRead
+    ? CARD_DATA_LIMITS.geoRows
+    : CARD_DATA_LIMITS.categoryRows;
   const requested =
     timeRange === undefined
       ? undefined
@@ -507,6 +520,7 @@ export async function readDashboardCardData(
       privateDashboard,
       requestedInterval,
       readRawFixedViewsSet,
+      referenceRead || comparisonOff,
     );
     return result.bindings[0];
   }
@@ -775,6 +789,9 @@ export async function readDashboardCardData(
             status: "ok",
             value: response.data.activeNow,
             asOf: response.data.asOf,
+            ...(response.data.realtimeOnlineTrend
+              ? { realtimeOnlineTrend: response.data.realtimeOnlineTrend }
+              : {}),
             meta: response.meta,
             rangeIgnored: true,
             filterIgnored: true,
@@ -1070,7 +1087,7 @@ export async function readDashboardCardData(
                 await query({
                   ...args,
                   type: "team_sites",
-                  params: { limit: CARD_DATA_LIMITS.categoryRows },
+                  params: { limit: categoryRows },
                 }),
               );
             const items = team.data.items
@@ -1131,7 +1148,7 @@ export async function readDashboardCardData(
               await query({
                 ...args,
                 type: "event_types",
-                params: { limit: CARD_DATA_LIMITS.categoryRows },
+                params: { limit: categoryRows },
               }),
             );
             const series = projectCategory(
@@ -1157,7 +1174,7 @@ export async function readDashboardCardData(
                 type: "breakdown",
                 params: {
                   dimension,
-                  limit: CARD_DATA_LIMITS.categoryRows,
+                  limit: categoryRows,
                   dashboardCategory: true,
                   sort: measure,
                   includeTotalViews:
@@ -1193,7 +1210,7 @@ export async function readDashboardCardData(
               await query({
                 ...args,
                 type: "breakdown",
-                params: { dimension, limit: CARD_DATA_LIMITS.categoryRows },
+                params: { dimension, limit: categoryRows },
               }),
             );
             const measure = categoryMeasure(definitionId);
@@ -1525,6 +1542,8 @@ export interface CanvasHeaderReference {
 }
 
 export interface CanvasCardReadOptions {
+  /** Set while reading the header's previous period. */
+  readonly referenceRead?: boolean;
   readonly nowMs: number;
   readonly timeRange?: unknown;
   readonly signal?: AbortSignal;
@@ -1738,6 +1757,29 @@ function absoluteCanvasRange(window: TimeWindow) {
   };
 }
 
+/**
+ * A card keeps the first rows of a category query, so without an authored
+ * sort the largest categories come first; time buckets keep their own order.
+ */
+function rankedDefinition(
+  definition: Extract<CanvasReadableQuery, { kind: "explore" }>["definition"],
+) {
+  if ("capability" in definition) return definition;
+  const measure = definition.measures?.[0];
+  if (definition.sort || !measure || !definition.dimensions?.length)
+    return definition;
+  const timed = definition.dimensions.some(
+    ({ field }) =>
+      "field" in field &&
+      (field.field === "visitedAt" ||
+        field.field === "occurredAt" ||
+        isEntityTimeField(field.field)),
+  );
+  return timed
+    ? definition
+    : { ...definition, sort: { id: measure.id, direction: "desc" as const } };
+}
+
 function prepareCanvasExplorePage(
   config: CanvasReadableConfig,
   query: Extract<CanvasReadableQuery, { kind: "explore" }>,
@@ -1799,7 +1841,10 @@ function prepareCanvasExplorePage(
       code: "invalid_reference_range",
     };
   const parsed = SiteExploreQueryDtoSchema.safeParse({
-    ...query.definition,
+    // The stored private queries are closed shapes with their own order.
+    ...(config.version === PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION
+      ? query.definition
+      : rankedDefinition(query.definition)),
     timeRange: { kind: "absolute", ...absoluteCanvasRange(window) },
     scope: filterScopePreferenceFromDocument(effective.filters) ?? "auto",
     ...(effective.filters.root
@@ -1922,6 +1967,25 @@ function verifiedVisitPeriodScalar(
   };
 }
 
+/** The reference is binned on the current period's edges. */
+function pinnedDefinition<T extends object>(
+  definition: T,
+  current: TypedDataset,
+): T {
+  if (!("statistics" in definition) || !definition.statistics)
+    return definition;
+  type Pin = Parameters<typeof pinExploreStatisticEdges>;
+  const provider = current.metadata.provider as
+    { readonly statistics?: Pin[1] } | undefined;
+  return {
+    ...definition,
+    statistics: pinExploreStatisticEdges(
+      definition.statistics as Pin[0],
+      provider?.statistics ?? [],
+    ),
+  };
+}
+
 async function exploreCanvasQuery(
   config: CanvasReadableConfig,
   query: Extract<CanvasReadableQuery, { kind: "explore" }>,
@@ -1929,13 +1993,16 @@ async function exploreCanvasQuery(
   options: CanvasCardReadOptions,
   run: CanvasExecute,
   runResolved: ResolvedCanvasRead,
-  hasContinuationBudget: () => boolean | Promise<boolean>,
+  hasContinuationBudget: (reserve?: number) => boolean | Promise<boolean>,
   resolvedScope?: ResolvedCanvasScopedExplore,
   boundedHourlyVisit = false,
   admittedFirstPage?: AnalyticsResult<ExploreResult>,
   requirePair: CanvasPairDemand = false,
   /** A condition that may stand in for reading every further page. */
   pushedFilter?: (window: TimeWindow, pageSize: number) => string | undefined,
+  /** A step needs a reference period read as completely as the current one,
+   * which a native comparison does not declare. */
+  separateReference = false,
 ): Promise<CanvasQueryRead> {
   const pairUnavailable = (code: string): CanvasQueryRead => ({
     queryId: query.id,
@@ -1981,7 +2048,14 @@ async function exploreCanvasQuery(
   const globalFilter = parseBindingFilter(config.defaults.filterDsl);
   if (!globalFilter)
     return { queryId: query.id, status: "error", code: "invalid_filter" };
-  const header = headerReference(query, options);
+  const stored = config.version === PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION;
+  const header =
+    headerReference(query, options) ??
+    (separateReference &&
+    !stored &&
+    comparisonMode(config, query) === "previous"
+      ? { mode: "previous" as const }
+      : undefined);
   if (header) {
     const period = typeof requirePair === "object" ? requirePair : undefined;
     const currentWindow = bindingWindow(
@@ -2016,7 +2090,15 @@ async function exploreCanvasQuery(
     };
     const refConfig = referenceConfig(config, header);
     const refOptions = { ...noHeader, factBrush: undefined };
-    const firstPage = () => false;
+    // Both sides page under the card's own query budget, so comparing never
+    // cuts the current period short. Each page of the current period leaves
+    // one for the reference.
+    let pages = 1;
+    const currentBudget = async () => {
+      const more = await hasContinuationBudget(pages + 1);
+      if (more) pages += 1;
+      return more;
+    };
     let admitted:
       | [AnalyticsResult<ExploreResult>, AnalyticsResult<ExploreResult>]
       | undefined;
@@ -2094,7 +2176,7 @@ async function exploreCanvasQuery(
       noHeader,
       run,
       runResolved,
-      firstPage,
+      currentBudget,
       scoped ?? undefined,
       false,
       admitted?.[0],
@@ -2106,18 +2188,33 @@ async function exploreCanvasQuery(
         status: "partial",
         referenceReason: "invalid_reference_range",
       };
-    const ref = await exploreCanvasQuery(
-      refConfig,
-      queryWithoutReference,
-      refWindow,
-      refOptions,
-      run,
-      runResolved,
-      firstPage,
-      scoped ?? undefined,
-      false,
-      admitted?.[1],
-    );
+    let ref: CanvasQueryRead;
+    try {
+      ref = await exploreCanvasQuery(
+        refConfig,
+        {
+          ...queryWithoutReference,
+          definition: pinnedDefinition(query.definition, current.current),
+        },
+        refWindow,
+        refOptions,
+        run,
+        runResolved,
+        hasContinuationBudget,
+        scoped ?? undefined,
+        false,
+        admitted?.[1],
+      );
+    } catch (error) {
+      // Running out of reads for the reference keeps the current period.
+      if (!(error instanceof Error && error.message === "query_too_expensive"))
+        throw error;
+      return {
+        ...current,
+        status: "partial",
+        referenceReason: "query_budget_exceeded",
+      };
+    }
     if (period && admitted && current.status === "ok" && ref.status === "ok") {
       // Only the result of the existing scoped pair dispatcher may mint
       // period comparison. The two adapted display datasets are not authority.
@@ -2154,8 +2251,8 @@ async function exploreCanvasQuery(
           ...current,
           ...(ref.status === "partial" ? { status: "partial" as const } : {}),
           reference: ref.current,
-          ...(current.continuationReason || ref.continuationReason
-            ? { continuationReason: "comparison_first_page" }
+          ...(!current.continuationReason && ref.continuationReason
+            ? { continuationReason: ref.continuationReason }
             : {}),
         };
   }
@@ -2220,6 +2317,30 @@ async function exploreCanvasQuery(
   };
   const result = admittedFirstPage ?? (await readPage(input));
   options.signal?.throwIfAborted();
+  // A native comparison holds one page of each period; more groups than that
+  // are read period by period instead.
+  if (
+    !result.ok &&
+    compare &&
+    !stored &&
+    !rank &&
+    result.error.kind === "query-cost-exceeded"
+  )
+    return exploreCanvasQuery(
+      config,
+      query,
+      global,
+      options,
+      run,
+      runResolved,
+      hasContinuationBudget,
+      scoped ?? undefined,
+      false,
+      undefined,
+      false,
+      undefined,
+      true,
+    );
   if (!result.ok)
     return {
       queryId: query.id,
@@ -2409,6 +2530,18 @@ async function exploreCanvasQuery(
   };
 }
 
+/** Fixed reads whose provider answers the previous period beside the current. */
+const NATIVE_COMPARISON_SHAPES: readonly string[] = [
+  "scalar",
+  "time-series",
+  "category-series",
+];
+/** Reports compared by reading them again over the reference window. */
+const REREAD_COMPARISON_SHAPES: readonly string[] = [
+  "ordered-steps",
+  "cohort-matrix",
+];
+
 async function fixedCanvasQuery(
   config: CanvasReadableConfig,
   query: Exclude<DashboardQueryV2, { kind: "explore" }>,
@@ -2421,17 +2554,22 @@ async function fixedCanvasQuery(
   const { context } = query;
   const header = headerReference(query, options);
   const comparability =
-    ["scalar", "time-series", "category-series"].includes(query.shape) &&
-    query.kind !== "realtime";
+    NATIVE_COMPARISON_SHAPES.includes(query.shape) && query.kind !== "realtime";
+  const reread =
+    header ??
+    (REREAD_COMPARISON_SHAPES.includes(query.shape) &&
+    comparisonMode(config, query) === "previous"
+      ? { mode: "previous" as const }
+      : undefined);
   // The header reference is a second read of the same query in the reference
   // window, so every non-realtime shape can take it.
-  if (header && query.kind !== "realtime") {
+  if (reread && query.kind !== "realtime") {
     const currentWindow = bindingWindow(
       canvasGlobalWindow(config, options),
       context.range,
       options.nowMs,
     );
-    const refWindow = requestedReferenceWindow(header, currentWindow);
+    const refWindow = requestedReferenceWindow(reread, currentWindow);
     const queryWithoutReference = {
       ...query,
       context: { ...context, comparison: "off" as const },
@@ -2457,13 +2595,14 @@ async function fixedCanvasQuery(
       range: undefined,
     };
     const ref = await fixedCanvasQuery(
-      referenceConfig(config, header),
+      referenceConfig(config, reread),
       { ...queryWithoutReference, context: referenceContext },
       sourceCard,
       {
         ...noHeader,
         timeRange: { kind: "absolute", ...absoluteCanvasRange(refWindow) },
         interval: refWindow.interval,
+        referenceRead: true,
       },
       run,
       runResolved,
@@ -2550,18 +2689,24 @@ async function fixedCanvasQuery(
   const read = await readDashboardCardData(
     provider,
     card,
-    (input) =>
-      run(
-        { kind: "fixed", input },
-        (signal) => options.executeFixed(input, signal),
+    (input) => {
+      const request =
+        query.kind === "realtime"
+          ? { ...input, params: { ...input.params, includeOnlineTrend: true } }
+          : input;
+      return run(
+        { kind: "fixed", input: request },
+        (signal) => options.executeFixed(request, signal),
         sourceAuthority,
-      ),
+      );
+    },
     options.timeRange,
     options.nowMs,
     true,
     options.privateDashboard,
     options.interval,
     readRawFixedViewsSet,
+    options.referenceRead,
   );
   options.signal?.throwIfAborted();
   const binding = read.bindings[0];
@@ -2817,10 +2962,34 @@ async function readCanvasCardQueries(
   // Every query reads at most itself and one reference before continuing to
   // further pages. When those certainly fit, the queries cannot compete for
   // the card's budget and are read together; otherwise stored order decides.
+  // Steps that only accept a period known to be complete.
+  const separateReference = card.transforms.some(
+    (step) =>
+      (!live || live.has(step.id)) &&
+      (step.kind === "window" ||
+        step.kind === "gapFill" ||
+        (step.kind === "group" && step.params.time)),
+  );
+  /** Reads each query may add for its reference period. A comparison one read
+   * answers may turn out too large, and is then read as two periods. */
+  const references = requested.map((query) => {
+    if (query.kind === "realtime") return { sure: 0, most: 0 };
+    if (headerReference(query, options)) return { sure: 1, most: 1 };
+    if (comparisonMode(config, query) !== "previous")
+      return { sure: 0, most: 0 };
+    return query.kind === "explore" && !separateReference
+      ? { sure: 0, most: 2 }
+      : { sure: 1, most: 1 };
+  });
+  const firstReads =
+    requested.length + references.reduce((sum, { most }) => sum + most, 0);
   const together =
     requested.length > 1 &&
     requested.length * 2 <= DASHBOARD_CARD_QUERY_LIMIT &&
+    firstReads <= DASHBOARD_CARD_QUERY_LIMIT &&
     requested.every(({ source }) => source.type === "site");
+  /** Further pages granted while queries are read together. */
+  let continued = 0;
   /** Resolves once a query needs no more pages. */
   const finished: Promise<unknown>[] = [];
   /** Resolves once a query has issued its first page. */
@@ -2845,10 +3014,14 @@ async function readCanvasCardQueries(
           options,
           run,
           runResolved,
-          async () => {
+          async (reserve = 0) => {
             if (!together)
               return (
-                readsUsed + (requested.length - queryIndex - 1) <
+                readsUsed +
+                  references
+                    .slice(queryIndex + 1)
+                    .reduce((sum, { sure }) => sum + 1 + sure, 0) +
+                  reserve <
                 DASHBOARD_CARD_QUERY_LIMIT
               );
             // Later pages are shared out in stored order, after every first
@@ -2856,7 +3029,17 @@ async function readCanvasCardQueries(
             started[queryIndex]!.resolve();
             await Promise.all(started.map(({ promise }) => promise));
             await Promise.all(finished.slice(0, queryIndex));
-            return readsUsed < DASHBOARD_CARD_QUERY_LIMIT;
+            if (firstReads === requested.length)
+              return readsUsed < DASHBOARD_CARD_QUERY_LIMIT;
+            // Whether another query has read its reference yet depends on
+            // timing, so every one is counted from the start.
+            if (
+              firstReads + continued + Math.max(reserve, 1) >
+              DASHBOARD_CARD_QUERY_LIMIT
+            )
+              return false;
+            continued += 1;
+            return true;
           },
           undefined,
           boundedHourlyVisit,
@@ -2864,11 +3047,14 @@ async function readCanvasCardQueries(
           requirePair,
           (window, pageSize) =>
             pushedCanvasFilter(card, query, live, window, pageSize),
+          separateReference,
         );
       const defer =
         currentFirst &&
         query.kind === "fixed" &&
-        ["scalar", "time-series", "category-series"].includes(query.shape) &&
+        [...NATIVE_COMPARISON_SHAPES, ...REREAD_COMPARISON_SHAPES].includes(
+          query.shape,
+        ) &&
         (options.reference || comparisonMode(config, query) === "previous");
       const current = await fixedCanvasQuery(
         config,

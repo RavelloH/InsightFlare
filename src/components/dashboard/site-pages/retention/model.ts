@@ -125,6 +125,30 @@ export function cohortMaxPeriodIndex(
   }
   return index;
 }
+/**
+ * The cohort's latest period when it has not fully passed, by the end of the
+ * range or by now, else -1. Period zero is the cohort itself.
+ */
+export function cohortOpenPeriod(
+  cohort: RetentionData["cohorts"][number],
+  toMs: number,
+  granularity: RetentionGranularity,
+  timeZone: string,
+): number {
+  const latest = cohortMaxPeriodIndex(cohort, toMs, granularity, timeZone);
+  if (latest < 1) return -1;
+  let end = Number(cohort.bucket ?? 0);
+  for (let index = 0; index <= latest; index += 1) {
+    const next = addZonedInterval(end, granularity, timeZone);
+    end =
+      Number.isFinite(next) && next > end
+        ? next
+        : end + retentionIntervalFallbackMs(granularity);
+  }
+  // A range ending on the last millisecond of a period covers it.
+  return end > Math.min(toMs, Date.now()) + 1000 ? latest : -1;
+}
+
 export function buildRetentionViewModel(
   payload: RetentionData | null,
   locale: Locale,
@@ -181,6 +205,12 @@ export function buildRetentionViewModel(
       granularity,
       window.timeZone,
     );
+    const openIndex = cohortOpenPeriod(
+      cohort,
+      window.to,
+      granularity,
+      window.timeZone,
+    );
     const periodMap = new Map(
       cohort.periods.map((period) => [
         Number(period.index ?? 0),
@@ -207,6 +237,11 @@ export function buildRetentionViewModel(
       const period = periodMap.get(index);
       const visitors = period?.visitors ?? (index === 0 && size > 0 ? size : 0);
       const rate = period?.rate ?? (index === 0 && size > 0 ? 1 : 0);
+      // An unfinished period reads low, so no average counts it.
+      const partial = index === openIndex;
+      if (partial)
+        return { index, visitors, rate, available: true, partial: true };
+
       const average = periodAverages[index];
       if (average) {
         average.visitors += visitors;

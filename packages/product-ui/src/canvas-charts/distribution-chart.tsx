@@ -69,6 +69,8 @@ export interface CanvasDistributionScene {
     readonly color: string;
     /** The group's previous-period colour (the comparison gold). */
     readonly reference: string;
+    /** Where a step curve leaves zero. */
+    readonly start?: number;
   }[];
   readonly bins: readonly CanvasDistributionBin[];
   readonly rows: readonly CanvasDistributionRow[];
@@ -90,6 +92,10 @@ export interface CanvasDistributionScene {
   readonly yFormat: (value: number) => string;
   readonly xName?: string;
   readonly yName?: string;
+  /** Groups left out, shown as "+N" after the legend. */
+  readonly more?: number;
+  /** Already formatted, such as how many samples fall outside the bins. */
+  readonly note?: string;
 }
 
 export interface CanvasDistributionChartProps {
@@ -121,6 +127,11 @@ function DistributionPlot({
           point[`${key}Reference`] = value;
         byPoint.set(row.x, point);
       }
+    if (scene.shape === "step")
+      for (const { key, start } of scene.groups) {
+        if (start === undefined) continue;
+        byPoint.set(start, { x: start, ...byPoint.get(start), [key]: 0 });
+      }
     return [...byPoint.values()].sort((a, b) => (a.x ?? 0) - (b.x ?? 0));
   }, [scene]);
   const byX = useMemo(
@@ -135,8 +146,6 @@ function DistributionPlot({
     () => new Map(scene.groups.map((group) => [group.key, group.reference])),
     [scene],
   );
-  // Overlapping groups stay readable through each other.
-  const several = scene.groups.length > 1;
   const activeX = active == null ? undefined : data[active]?.x;
   const activeRow = activeX === undefined ? undefined : byX.get(activeX);
   return (
@@ -145,7 +154,11 @@ function DistributionPlot({
         data={data}
         // Room for half of the top tick, so the even thinning below never
         // has to drop it and skip most of the axis.
-        margin={chartPlotMargin(showAxes, 12)}
+        // The right side holds half of the last x tick's label.
+        margin={{
+          ...chartPlotMargin(showAxes, 12),
+          ...(showAxes ? { right: 24 } : {}),
+        }}
         onMouseMove={(state) =>
           setActive(
             typeof state?.activeTooltipIndex === "number"
@@ -194,6 +207,7 @@ function DistributionPlot({
         />
         {scene.shape === "bins"
           ? scene.bins.map((bin) => {
+              const outlined = bin.group !== scene.groups[0]?.key;
               const lit = activeRow
                 ? bin.group in activeRow.values &&
                   activeRow.x === (bin.first + bin.last) / 2
@@ -207,12 +221,18 @@ function DistributionPlot({
                   y2={bin.height}
                   fill={colors.get(bin.group) ?? scene.primary}
                   // Solid bins; the hovered one stays solid while the rest dim.
+                  // Overlapping groups: only the first is filled, the others
+                  // are outlines, so close colours never blend into one.
                   fillOpacity={
-                    several ? (lit ? 0.8 : 0.5) : activeRow && !lit ? 0.6 : 1
+                    outlined ? (lit ? 0.3 : 0) : activeRow && !lit ? 0.6 : 1
                   }
-                  // A thin card-coloured seam keeps neighbouring bins apart.
-                  stroke={SVG_MARK_GAP}
-                  strokeWidth={1}
+                  // A filled group keeps a thin card-coloured seam between bins.
+                  stroke={
+                    outlined
+                      ? (colors.get(bin.group) ?? scene.primary)
+                      : SVG_MARK_GAP
+                  }
+                  strokeWidth={outlined ? CHART_STROKE_WIDTH : 1}
                   ifOverflow="visible"
                 />
               );
@@ -275,7 +295,23 @@ function DistributionPlot({
               connectNulls
               dot={
                 scene.shape === "step"
-                  ? { r: 2, fill: group.color, stroke: group.color }
+                  ? ({ key, cx, cy, payload }) =>
+                      // The zero the curve rises from is not a reading, and a
+                      // dot there would be cut by the card's edge.
+                      payload.x === group.start ||
+                      typeof cx !== "number" ||
+                      typeof cy !== "number" ? (
+                        <g key={key} />
+                      ) : (
+                        <circle
+                          key={key}
+                          cx={cx}
+                          cy={cy}
+                          r={2}
+                          fill={group.color}
+                          stroke={group.color}
+                        />
+                      )
                   : false
               }
               activeDot={chartActiveDot(group.color)}
@@ -296,12 +332,19 @@ export function CanvasDistributionChart({
 }: CanvasDistributionChartProps) {
   return (
     <CanvasChartFrame
-      xName={scene.xName}
+      // A flush plot has no ticks for a title to explain.
+      xName={showAxes ? scene.xName : undefined}
       yName={scene.yName}
       legend={legend}
+      more={scene.more}
       flush={!showAxes}
     >
       <DistributionPlot scene={scene} showAxes={showAxes} />
+      {scene.note ? (
+        <p className="truncate px-2 text-right text-[11px] text-muted-foreground">
+          {scene.note}
+        </p>
+      ) : null}
     </CanvasChartFrame>
   );
 }

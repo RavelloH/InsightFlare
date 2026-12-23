@@ -77,7 +77,19 @@ export function canvasMetricDisplay(
   );
 }
 
-/** A user override wins; a fixed figure keeps its definition's polarity. */
+/** Explore visit metrics that count what a fixed figure defines. */
+const EXPLORE_METRIC_DEFINITIONS: Readonly<Record<string, string>> = {
+  views: "traffic.views",
+  visitors: "traffic.visitors",
+  sessions: "traffic.sessions",
+  bounces: "traffic.bounces",
+  bounceRate: "traffic.bounce-rate",
+  avgDurationMs: "traffic.avg-duration",
+  viewsPerSession: "traffic.views-per-session",
+};
+
+/** A user override wins; otherwise the figure's definition says which way is
+ * good, whether a fixed report or an explore query read it. */
 export function canvasMetricPolarity(
   field: CanvasBoundField,
   visual: VisualizationV2,
@@ -86,7 +98,11 @@ export function canvasMetricPolarity(
   if (polarity === "positive-up") return "higher-better";
   if (polarity === "negative-up") return "lower-better";
   if (polarity === "neutral") return "neutral";
-  return dataDefinition(field.column.aggregation ?? "")?.polarity ?? "neutral";
+  const aggregation = field.column.aggregation ?? "";
+  const definition = Object.hasOwn(EXPLORE_METRIC_DEFINITIONS, aggregation)
+    ? EXPLORE_METRIC_DEFINITIONS[aggregation]!
+    : aggregation;
+  return dataDefinition(definition)?.polarity ?? "neutral";
 }
 
 /** The V1 change badge: arrow, signed percentage and polarity colour. */
@@ -112,23 +128,61 @@ export function CanvasChangeBadge({
       <span
         data-canvas-change={tone}
         className={cn(
-          // The V1 strings as written: leading-none after text-xs survives the
-          // class merge, the list badge keeps its natural line height.
           small
-            ? "inline-flex items-center font-mono text-[11px] tabular-nums"
-            : "inline-flex items-center gap-0.5 font-mono text-xs leading-none tabular-nums",
+            ? "inline-flex items-baseline font-mono text-[11px] tabular-nums"
+            : "inline-flex items-baseline gap-0.5 font-mono text-xs leading-none tabular-nums",
           tone === "positive" && "text-metric-positive",
           tone === "negative" && "text-metric-negative",
           tone === "neutral" && "text-muted-foreground",
         )}
       >
         {Icon ? (
-          <Icon className={small ? "size-3" : "size-3.5"} aria-hidden />
+          <Icon
+            className={cn(
+              "self-center",
+              // Only the larger text needs the arrow lifted to its digits.
+              small ? "size-3" : "size-3.5 -translate-y-px",
+            )}
+            aria-hidden
+          />
         ) : null}
         {formatCanvasSignedChange(change)}
       </span>
     </HoverHint>
   );
+}
+
+/**
+ * How a part's share of the whole moved, as the difference of the two shares:
+ * the change of its count would not say whether the part or the whole grew.
+ */
+export function CanvasShareChange({
+  current,
+  reference,
+  label,
+  fresh,
+  polarity = "neutral",
+}: {
+  readonly current: number;
+  readonly reference: number | null | undefined;
+  readonly label?: string;
+  readonly fresh?: string;
+  readonly polarity?: DataPolarity;
+}) {
+  if (reference)
+    return (
+      <CanvasChangeBadge
+        change={current - reference}
+        polarity={polarity}
+        label={label}
+        small
+      />
+    );
+  return current !== 0 && fresh ? (
+    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+      {fresh}
+    </span>
+  ) : null;
 }
 
 /** Relative change of a value against its reference, or null when the
@@ -186,6 +240,7 @@ export function CanvasReferenceChange({
  */
 export function CanvasReferenceBars({
   rows,
+  large = false,
 }: {
   readonly rows: readonly {
     readonly key: string;
@@ -194,6 +249,7 @@ export function CanvasReferenceBars({
     readonly text: string;
     readonly color: string;
   }[];
+  readonly large?: boolean;
 }) {
   const max = Math.max(...rows.map(({ value }) => Math.abs(value))) || 1;
   return (
@@ -206,7 +262,7 @@ export function CanvasReferenceBars({
               {row.text}
             </span>
           </div>
-          <div className="h-1.5 bg-muted">
+          <div className={cn("bg-muted", large ? "h-3.5" : "h-1.5")}>
             <div
               data-canvas-mark="reference-bar"
               className="h-full transition-[width] duration-300 motion-reduce:transition-none"

@@ -1,14 +1,42 @@
-import { act } from "react";
+import {
+  act,
+  cloneElement,
+  type ComponentProps,
+  isValidElement,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import type * as ChartModule from "@insightflare/ui/chart";
 import { describe, expect, it, vi } from "vitest";
 
 import { CANVAS_PRIVATE_SITE_RANK_KEY } from "@/components/dashboard/custom-dashboards/canvas-column-labels";
+// Static rendering cannot measure a chart; a test that reads its marks sets this.
+const chartBox = vi.hoisted(() => ({ fixed: false }));
+vi.mock("@insightflare/ui/chart", async (importOriginal) => {
+  const actual = await importOriginal<typeof ChartModule>();
+  type ContainerProps = ComponentProps<typeof actual.ChartContainer>;
+  return {
+    ...actual,
+    ChartContainer: (props: { children: ReactNode }) =>
+      chartBox.fixed && isValidElement(props.children) ? (
+        cloneElement(
+          props.children as ReactElement<{ width: number; height: number }>,
+          { width: 320, height: 24 },
+        )
+      ) : (
+        <actual.ChartContainer {...(props as ContainerProps)} />
+      ),
+  };
+});
+
 import {
   CanvasBasicPlot,
   CanvasDataTable,
 } from "@/components/dashboard/custom-dashboards/canvas-plot-basic";
 import { label } from "@/components/dashboard/custom-dashboards/canvas-plot-fields";
+import { CanvasSpatialPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-spatial";
 import { buildCanvasViewModel } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import {
   type DatasetColumn,
@@ -373,7 +401,7 @@ describe("Canvas presets in the V1 anatomy", () => {
     );
   };
 
-  it("draws pie and donut as a ring with the full share list, under it on a small tile", () => {
+  it("draws pie and donut as a ring with the full share list, bare on a small tile", () => {
     const rows = three;
     const bindings = { category: [ref("c")], weight: [ref("v")] };
     const fat = draw("donut", bindings, "fat", rows);
@@ -384,16 +412,17 @@ describe("Canvas presets in the V1 anatomy", () => {
     expect(draw("pie", bindings, "bigCube", rows, "tall")).toContain(
       "pb-4 flex-col",
     );
-    // A small tile lists every slice under the ring, shares included.
-    const cube = draw("pie", bindings, "cube", rows);
-    expect(cube.match(/<li/g)).toHaveLength(3);
-    expect(cube).toContain("37.5%");
+    // A small tile is read by hovering; a donut names one slice in its centre.
+    expect(draw("pie", bindings, "cube", rows)).not.toContain("<li");
+    const cube = draw("donut", bindings, "cube", rows);
+    expect(cube).not.toContain("<li");
+    expect(cube).toContain("%</span>");
     // Nothing folds into "+N": a long list scrolls in its masked frame.
-    expect(cube).toContain("os-scrollbar-viewport");
+    expect(fat).toContain("os-scrollbar-viewport");
     expect(fat).not.toMatch(/>\+\d/);
   });
 
-  it("marks thresholds on gauges and keeps bar thresholds above the fill", () => {
+  it("colors the gauge value and stacks threshold bands in bullet and progress meters", () => {
     const scalar: DatasetTable = {
       ...share,
       columns: [measure],
@@ -405,6 +434,7 @@ describe("Canvas presets in the V1 anatomy", () => {
       color: { kind: "semanticRole", role: "threshold-warn" },
     });
     const markup = (presetId: string) => {
+      const size = presetId === "gauge" ? "cube" : "fat";
       const model = buildCanvasViewModel(
         presetVisualizationSchema.parse({
           mode: "preset",
@@ -421,27 +451,31 @@ describe("Canvas presets in the V1 anatomy", () => {
         }),
         [scalar],
         [],
-        "fat",
+        size,
       );
       expect(model.issues).toEqual([]);
       return renderToStaticMarkup(
         <CanvasBasicPlot
           model={model}
-          size="fat"
+          size={size}
           locale="en"
           messages={messages}
         />,
       );
     };
-    // The mark past the range is left out rather than pinned to the edge.
-    expect(markup("gauge").match(/data-canvas-threshold/g)).toHaveLength(2);
-    for (const presetId of ["bullet", "progress"]) {
-      const bar = markup(presetId);
-      expect(bar.match(/data-canvas-threshold/g)).toHaveLength(2);
-      const fill = bar.search(/<rect[^>]*width="40/);
-      expect(fill).toBeGreaterThan(0);
-      expect(bar.indexOf("data-canvas-threshold")).toBeGreaterThan(fill);
-    }
+    expect(markup("gauge")).toContain("color:var(--color-warning-indicator)");
+    chartBox.fixed = true;
+    const tint =
+      "color-mix(in srgb, var(--color-warning-indicator) 24%, var(--muted))";
+    const bullet = markup("bullet");
+    expect(bullet).not.toContain("data-canvas-threshold");
+    expect(bullet).toContain(tint);
+    // Progress is one fill toward its target, with no graded track.
+    const progress = markup("progress");
+    expect(progress).not.toContain("data-canvas-threshold");
+    expect(progress).not.toContain(tint);
+    expect(progress).toContain("var(--color-warning-indicator)");
+    chartBox.fixed = false;
   });
 
   it("highlights a share slice while its legend row is hovered", () => {
@@ -481,6 +515,7 @@ describe("Canvas presets in the V1 anatomy", () => {
       });
       expect(items[1]?.className).toContain("opacity-50");
       expect(items[0]?.className).not.toContain("opacity-50");
+      vi.useFakeTimers();
       act(() => {
         items[0]?.dispatchEvent(
           new MouseEvent("mouseout", {
@@ -489,7 +524,65 @@ describe("Canvas presets in the V1 anatomy", () => {
           }),
         );
       });
+      // Held a moment, so a gap between two parts does not flash.
+      expect(items[1]?.className).toContain("opacity-50");
+      act(() => void vi.advanceTimersByTime(120));
       expect(items[1]?.className).not.toContain("opacity-50");
+    } finally {
+      vi.useRealTimers();
+      act(() => root.unmount());
+      el.remove();
+    }
+  });
+
+  it("fills a waffle without a part-filled row and filters by a square", () => {
+    const column = { ...dimension("c"), dimensionIdentity: "model" };
+    const model = buildCanvasViewModel(
+      presetVisualizationSchema.parse({
+        mode: "preset",
+        presetId: "waffle",
+        presetVersion: 1,
+        options: { waffleCells: 50 },
+        bindings: { category: [ref("c")], weight: [ref("v")] },
+      }),
+      [
+        {
+          ...share,
+          columns: [column, share.columns[1]!, share.columns[2]!],
+          rows: three,
+          totals: { v: value(8) },
+        },
+      ],
+      [],
+      "bigCube",
+    );
+    const onSelect = vi.fn();
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    try {
+      act(() =>
+        root.render(
+          <CanvasSpatialPlot
+            model={model}
+            size="bigCube"
+            locale="en"
+            messages={messages}
+            onSelect={onSelect}
+          />,
+        ),
+      );
+      const squares = el.querySelectorAll<HTMLElement>("[data-canvas-tip]");
+      expect(squares).toHaveLength(50);
+      expect(squares[0]?.parentElement?.style.gridTemplateColumns).toContain(
+        "repeat(10,",
+      );
+      act(() => squares[0]?.click());
+      expect(onSelect).toHaveBeenCalledWith({
+        kind: "category",
+        field: ref("c"),
+        values: [value("A")],
+      });
     } finally {
       act(() => root.unmount());
       el.remove();
@@ -513,15 +606,15 @@ describe("Canvas presets in the V1 anatomy", () => {
     expect(single).not.toContain(">x</span>");
   });
 
-  it("ranks table rows by their first measure, shaded by share", () => {
+  it("keeps the query's row order in a table, shaded by share", () => {
     const bindings = { dimensions: [ref("c")], measures: [ref("v")] };
     const table = draw("table", bindings, "cube", three);
-    // C 4, A 3, B 1 of 8, in that order.
+    // A 3, B 1, C 4 of 8, as the query returned them.
     expect(table).toContain("background-size:50.00% 100%");
     expect(table).toContain("background-size:37.50% 100%");
     expect(table).toContain("background-size:12.50% 100%");
-    expect(table.indexOf(">C<")).toBeLessThan(table.indexOf(">A<"));
     expect(table.indexOf(">A<")).toBeLessThan(table.indexOf(">B<"));
+    expect(table.indexOf(">B<")).toBeLessThan(table.indexOf(">C<"));
     expect(table).toContain("text-right font-mono");
     // The fixed card layout: no column sized to its content.
     expect(table).not.toContain("w-px");
@@ -533,9 +626,9 @@ describe("Canvas presets in the V1 anatomy", () => {
     const top = draw("table", bindings, "cube", three, "cube", {
       displayLimit: 2,
     });
-    expect(top).toContain(">C<");
+    expect(top).toContain(">B<");
     expect(top).toContain(">A<");
-    expect(top).not.toContain(">B<");
+    expect(top).not.toContain(">C<");
   });
 
   it("reads table categories as the analysis pages do", () => {

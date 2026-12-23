@@ -128,6 +128,7 @@ export type InvocationSafePhase =
   | "dashboard.bootstrap"
   | "dashboard.profile"
   | "dashboard.team_snapshot"
+  | "dashboard.ssr.analytics"
   | "do.fetch.handler"
   | "do.schema_ready"
   | "do.maintenance"
@@ -251,6 +252,7 @@ const SAFE_PHASES = new Set<InvocationSafePhase>([
   "dashboard.bootstrap",
   "dashboard.profile",
   "dashboard.team_snapshot",
+  "dashboard.ssr.analytics",
   "do.fetch.handler",
   "do.schema_ready",
   "do.maintenance",

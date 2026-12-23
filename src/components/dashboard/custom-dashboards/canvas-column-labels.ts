@@ -12,6 +12,7 @@ import {
   type PrivateCanvasQuery,
   privateCanvasSiteRanking,
 } from "@/lib/custom-dashboards/contract/config-v2";
+import { CANVAS_STATISTIC_DEFAULT_LABELS } from "@/lib/custom-dashboards/query/canvas-statistic-labels";
 import type { Locale } from "@/lib/i18n/config";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
@@ -26,6 +27,11 @@ type Statistic = {
   readonly operation: string;
   readonly percentile?: number;
   readonly field: {
+    readonly kind: string;
+    readonly field?: string;
+    readonly path?: string;
+  };
+  readonly y?: {
     readonly kind: string;
     readonly field?: string;
     readonly path?: string;
@@ -89,8 +95,15 @@ export function exploreColumnLabels(
       stat.operation === "percentile"
         ? `p${Math.round((stat.percentile ?? 0) * 100)}`
         : stat.operation;
-    // Distribution outputs get their names from the statistic labels.
-    if (!["histogram", "density", "cdf", "box_summary"].includes(kind))
+    // Distribution outputs get their names from the statistic labels, but
+    // their bins read as the property sampled.
+    if (kind === "histogram_2d") {
+      labels[`${stat.id}_bin_x`] = exploreFieldLabel(stat.field, locale);
+      if (stat.y)
+        labels[`${stat.id}_bin_y`] = exploreFieldLabel(stat.y, locale);
+    } else if (["histogram", "density", "cdf"].includes(kind))
+      labels[`${stat.id}_bin`] = exploreFieldLabel(stat.field, locale);
+    else if (kind !== "box_summary")
       labels[stat.id] =
         `${value(kind)} · ${exploreFieldLabel(stat.field, locale)}`;
   }
@@ -166,8 +179,14 @@ export function relabelCanvasDatasets(
     let touched = false;
     const columns = dataset.columns.map((column): DatasetColumn => {
       const set = named.get(`${dataset.id}\u0000${column.id}`);
-      const fallback =
-        column.label === column.id ? own?.[column.id] : undefined;
+      // A column still under its stored default takes the readable name.
+      const unnamed =
+        column.label === column.id ||
+        (column.semanticType === "distribution-bin" &&
+          Object.values<string>(CANVAS_STATISTIC_DEFAULT_LABELS).includes(
+            column.label,
+          ));
+      const fallback = unnamed ? own?.[column.id] : undefined;
       const label = set ?? fallback ?? column.label;
       if (label === column.label) return column;
       touched = true;

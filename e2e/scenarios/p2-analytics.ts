@@ -206,8 +206,6 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     page,
   }) => {
     test.setTimeout(180_000);
-    // Visit IDs are global and the Goals scenario seeds the same fixture.
-    const runId = context.runId + "-p2";
 
     const oldClock = await context.e2eControlRequest<{ nowMs: number }>(
       page,
@@ -266,6 +264,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       // server-linked Visit also has a different Browser key, which must not
       // satisfy both predicates by mixing two different event rows.
       const anchor = nowMs - 60 * 60 * 1000;
+      // Visit IDs are global and the Goals scenario seeds the same fixture.
+      const runId = context.runId + "-p2";
       const sitePk =
         "(SELECT site_pk FROM site_identities WHERE site_id = " +
         sqlText(siteId) +

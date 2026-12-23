@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { parseCanvasFactBrushSelection } from "@/lib/custom-dashboards/query/canvas-fact-brush";
 import {
   canvasSelectionFilter,
   type CanvasSelectionPolicy,
@@ -23,6 +24,9 @@ const country = {
   field: { kind: "field", id: "geo.country" },
   value: { kind: "value", value: "US" },
 } as const;
+
+const at = "2026-12-01T00:00:00.000Z";
+const later = "2026-12-02T00:00:00.000Z";
 
 describe("Canvas selection scopes", () => {
   it("makes a temporary inherited predicate on a real typed category, keeping existing filters", () => {
@@ -142,5 +146,69 @@ describe("Canvas selection scopes", () => {
         policy,
       ),
     ).toBeNull();
+  });
+});
+
+describe("Canvas selection refusals", () => {
+  const range = (field: object, lower: number, upper: number) =>
+    canvasSelectionFilter(
+      { kind: "range", field, lower, upper } as never,
+      policy,
+    );
+
+  it.each([
+    ["a time of the other fact source", { kind: "time", factSource: "event" }],
+    ["an unfilterable field", { kind: "field", id: "auth.user" }],
+    ["an event field on visits", { kind: "field", id: "event.name" }],
+  ])("ignores %s", (_label, field) => {
+    expect(range(field, 1, 2)).toBeNull();
+  });
+
+  it("ignores values that cannot become predicates", () => {
+    for (const value of [
+      { kind: "missing" },
+      { kind: "value", value: Number.NaN },
+    ])
+      expect(
+        canvasSelectionFilter({ ...country, value } as never, policy),
+      ).toBeNull();
+    expect(
+      canvasSelectionFilter(
+        { ...country, field: { kind: "time", factSource: "visit" } } as never,
+        policy,
+      ),
+    ).toBeNull();
+    expect(
+      canvasSelectionFilter(
+        {
+          ...country,
+          field: { kind: "field", id: "event.key" },
+          value: { kind: "value", value: 7 },
+        } as never,
+        { ...policy, factSource: "event" },
+      ),
+    ).toBeNull();
+  });
+
+  it("ignores ranges that are empty, textual or outside time", () => {
+    const time = { kind: "time", factSource: "visit" };
+    expect(range(time, 2, 1)).toBeNull();
+    expect(range(time, -1, 1)).toBeNull();
+    expect(range(time, 0, 0.5)).toBeNull();
+    expect(range({ kind: "field", id: "geo.country" }, 1, 2)).toBeNull();
+  });
+});
+
+describe("Canvas fact brush parsing refusals", () => {
+  const bound = (operator: string, value: string, entity = "PAGE") =>
+    `time(${entity}) ${operator} "${value}"`;
+  it.each([
+    ["a missing upper bound", [bound("gte", at)]],
+    ["a repeated lower bound", [bound("gte", at), bound("gte", later)]],
+    ["a repeated upper bound", [bound("lt", at), bound("lt", later)]],
+    ["an inclusive upper bound", [bound("gte", at), bound("lte", later)]],
+    ["a reversed range", [bound("gte", later), bound("lt", at)]],
+  ])("ignores %s", (_label, parts) => {
+    expect(parseCanvasFactBrushSelection(parts.join(" AND "))).toBeNull();
   });
 });

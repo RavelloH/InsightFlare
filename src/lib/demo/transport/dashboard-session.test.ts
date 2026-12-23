@@ -302,7 +302,7 @@ describe("tab-only Demo dashboard resume", () => {
     for (const raw of [
       "{",
       '{"version":2,"entries":[]}',
-      "x".repeat(512 * 1024 + 1),
+      "x".repeat(2 * 1024 * 1024 + 1),
     ]) {
       contents.set(DEMO_DASHBOARD_SESSION_KEY, raw);
       expect(loadDemoDashboardSession()).toEqual([]);

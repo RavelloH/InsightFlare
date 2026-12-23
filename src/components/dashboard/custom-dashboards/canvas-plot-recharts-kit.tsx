@@ -38,10 +38,12 @@ export function plotLegend(
 
 /** The "no data" or "unsupported" line shown in place of a plot. */
 export function PlotEmpty({ props }: { readonly props: CanvasPlotProps }) {
+  const unsupported = props.model.datasets.some(({ rows }) => rows.length);
   return (
     <CanvasChartEmpty
+      unsupported={unsupported}
       text={
-        props.model.datasets.some(({ rows }) => rows.length)
+        unsupported
           ? props.messages.customDashboards.card.unsupported
           : props.messages.common.noData
       }
@@ -53,7 +55,7 @@ export type PlotSelection = ReturnType<typeof selectCategory>;
 
 /** Click handler that filters the dashboard by a mark's category. */
 export function plotPick(
-  props: CanvasPlotProps,
+  props: Pick<CanvasPlotProps, "onSelect">,
   select: PlotSelection,
 ): (() => void) | undefined {
   return select && props.onSelect
@@ -67,7 +69,7 @@ export function plotPick(
 }
 
 /** A product-ui chart's selection callback for this card. */
-export function plotSelect(props: CanvasPlotProps) {
+export function plotSelect(props: Pick<CanvasPlotProps, "onSelect">) {
   return props.onSelect
     ? (token: unknown) => plotPick(props, token as PlotSelection)?.()
     : undefined;

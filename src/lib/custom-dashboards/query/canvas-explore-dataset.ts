@@ -136,18 +136,56 @@ function structured(operation: string): operation is Distribution["operation"] {
   ].includes(operation);
 }
 
+type StatisticInput = Pick<SiteExploreQueryDto, "measures" | "statistics"> & {
+  readonly eventTargets?: readonly unknown[];
+};
+
+/** The unit of a statistic's field, as scalar statistic columns carry it. */
+function statisticUnit(
+  input: StatisticInput,
+  field: NonNullable<SiteExploreQueryDto["statistics"]>[number]["field"],
+): string | null {
+  // Durations are the only numeric fields of a visit, session or visitor which
+  // carry a unit; the others count things.
+  if (
+    field?.kind === "visit" ||
+    field?.kind === "session" ||
+    field?.kind === "visitor"
+  )
+    return field.field === "durationMs" || field.field === "activeSpanMs"
+      ? "ms"
+      : null;
+  return field &&
+    "path" in field &&
+    field.path === "/amountMinor" &&
+    input.eventTargets?.every(
+      (target) =>
+        typeof target === "object" &&
+        target !== null &&
+        "name" in target &&
+        (target.name === "@purchase" || target.name === "@refund"),
+    )
+    ? "minor-unit"
+    : null;
+}
+
 function distributionColumns(
   id: string,
   operation: Distribution["operation"],
+  field: string | null,
+  yField: string | null,
 ): DatasetColumn[] {
   // Human, locale-neutral labels; the display layer localizes them.
-  const bin = (suffix: CanvasStatisticBinSuffix): DatasetColumn => ({
+  const bin = (
+    suffix: CanvasStatisticBinSuffix,
+    unit = field,
+  ): DatasetColumn => ({
     id: id + suffix,
     label:
       CANVAS_STATISTIC_DEFAULT_LABELS[CANVAS_STATISTIC_BIN_OUTPUTS[suffix]],
     role: "dimension",
     type: "interval",
-    unit: null,
+    unit,
     semanticType: "distribution-bin",
     nullable: false,
     aggregation: null,
@@ -165,7 +203,7 @@ function distributionColumns(
     role: "measure",
     type,
     unit,
-    semanticType: unit,
+    semanticType: unit === "ms" ? "duration" : unit,
     nullable: suffix !== "_frequency",
     aggregation: operation,
     additivity: suffix === "_frequency" ? "additive" : "non-additive",
@@ -174,12 +212,12 @@ function distributionColumns(
   switch (operation) {
     case "box_summary":
       return (["_lower", "_q1", "_median", "_q3", "_upper"] as const).map(
-        (suffix) => value(suffix, "decimal"),
+        (suffix) => value(suffix, "decimal", field),
       );
     case "histogram_2d":
       return [
         bin("_bin_x"),
-        bin("_bin_y"),
+        bin("_bin_y", yField),
         frequency,
         value("_density", "number"),
       ];
@@ -187,14 +225,14 @@ function distributionColumns(
       return [
         bin("_bin"),
         frequency,
-        value("_value", "number"),
+        value("_value", "number", field),
         value("_density", "number"),
       ];
     case "cdf":
       return [
         bin("_bin"),
         frequency,
-        value("_value", "number"),
+        value("_value", "number", field),
         value("_cumulative_ratio", "number", "ratio"),
       ];
     default:
@@ -315,10 +353,7 @@ function provenAdditiveTotals(
 }
 /** Semantic fields from the declared Explore query, independent of returned rows. */
 export function canvasExploreColumns(
-  input: Pick<
-    SiteExploreQueryDto,
-    "measures" | "statistics" | "source" | "interval"
-  >,
+  input: StatisticInput & Pick<SiteExploreQueryDto, "source" | "interval">,
   declared: readonly ExploreColumn[],
   siteLocalDistinct = false,
 ): { readonly base: DatasetColumn[]; readonly all: DatasetColumn[] } {
@@ -330,7 +365,12 @@ export function canvasExploreColumns(
     distribution && structured(distribution.operation)
       ? [
           ...base,
-          ...distributionColumns(distribution.id, distribution.operation),
+          ...distributionColumns(
+            distribution.id,
+            distribution.operation,
+            statisticUnit(input, distribution.field),
+            "y" in distribution ? statisticUnit(input, distribution.y) : null,
+          ),
         ]
       : base;
   if (new Set(all.map(({ id }) => id)).size !== all.length)

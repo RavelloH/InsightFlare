@@ -69,6 +69,8 @@ export interface CanvasNamedScene {
   readonly items: readonly CanvasNamedItem[];
   readonly x: readonly { point: number; text: string }[];
   readonly y: readonly { point: number; text: string }[];
+  /** The y ticks name categories: keep them all while each has a line. */
+  readonly allY?: boolean;
   /** Secondary value axis on the right, such as Pareto's cumulative share. */
   readonly yRight?: readonly { point: number; text: string }[];
   readonly xName?: string;
@@ -250,7 +252,10 @@ export function CanvasNamedSvgChart({
   const { scene, f } = laid;
   const left = f.L;
   const ticksX = svgThin(scene.x, f.R - left, true);
-  const ticksY = svgThin(scene.y, f.B - f.T, false);
+  const ticksY =
+    scene.allY && (f.B - f.T) / scene.y.length >= SVG_AXIS_FONT
+      ? scene.y
+      : svgThin(scene.y, f.B - f.T, false);
   const ticksRight = scene.yRight
     ? svgThin(scene.yRight, f.B - f.T, false)
     : [];
@@ -400,12 +405,14 @@ export function CanvasNamedSvgChart({
           </svg>
         </div>
       </SvgTooltipLayer>
-      {scene.legend?.length ? <SvgLegend items={scene.legend} /> : null}
-      {scene.shown && scene.shown[0] !== scene.shown[1] ? (
-        <p className="text-right text-xs text-muted-foreground">
-          {scene.shown[0]}/{scene.shown[1]}
-        </p>
-      ) : null}
+      <SvgLegend
+        items={scene.legend ?? []}
+        trailing={
+          scene.shown && scene.shown[0] !== scene.shown[1]
+            ? `${scene.shown[0]}/${scene.shown[1]}`
+            : undefined
+        }
+      />
     </div>
   );
 }

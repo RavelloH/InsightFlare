@@ -28,6 +28,7 @@ import {
 } from "@/lib/dashboard/client/data/index";
 import { useLiveSearchParams } from "@/lib/dashboard/client/history";
 import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
+import { eventAddressName } from "@/lib/dashboard/event-display";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { EventTypeDetailData } from "@/lib/dashboard-api/client/edge";
@@ -525,7 +526,7 @@ export const EventTypeDetailClientPage = memo(
       <div className="mx-auto w-full max-w-[1400px] space-y-6 p-4 md:p-6">
         <EventPageHeader
           messages={messages}
-          title={eventName}
+          title={eventAddressName(eventName)}
           subtitle={messages.events.typeDetailSubtitle}
           backHref={eventsPath}
           backLabel={messages.events.backToEvents}

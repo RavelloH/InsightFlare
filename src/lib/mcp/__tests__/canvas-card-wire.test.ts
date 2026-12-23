@@ -93,7 +93,7 @@ describe("MCP Canvas-only bounded typed dataset results", () => {
             current: matrix,
             reference,
             referenceReason: "timeout",
-            continuationReason: "comparison_first_page",
+            continuationReason: "query_budget_exceeded",
           },
           error,
         ],
@@ -113,7 +113,7 @@ describe("MCP Canvas-only bounded typed dataset results", () => {
         datasetId: "q1",
         referenceDatasetId: "q1",
         referenceReason: "timeout",
-        continuationReason: "comparison_first_page",
+        continuationReason: "query_budget_exceeded",
       },
       error,
     ]);

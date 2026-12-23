@@ -10,6 +10,7 @@ export * from "./bars-chart";
 export * from "./basic-chart";
 export * from "./cartesian-chart";
 export * from "./distribution-chart";
+export * from "./geo-chart";
 export * from "./hierarchy-chart";
 export * from "./layer-chart";
 export * from "./pairs-chart";

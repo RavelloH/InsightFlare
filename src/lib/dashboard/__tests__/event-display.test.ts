@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 
 import { projectCategory } from "@/lib/custom-dashboards/query/category";
 import { normalizeOverviewRows } from "@/lib/dashboard/client/utils";
-import { eventDisplayLabel } from "@/lib/dashboard/event-display";
+import {
+  eventAddressName,
+  eventAddressParams,
+  eventDisplayLabel,
+} from "@/lib/dashboard/event-display";
 
 const rows = [
   {
@@ -35,6 +39,18 @@ describe("event identity display", () => {
     expect(eventDisplayLabel("@purchase", "business")).toBe(
       "@purchase (business)",
     );
+  });
+
+  it.each([
+    ["system:#404", "#404", { eventKey: "system:#404" }],
+    ["#404", "#404", { eventName: "#404" }],
+    ["signup", "signup", { eventName: "signup" }],
+    // Unregistered keys stay ordinary names, including one a site chose itself.
+    ["system:#unknown", "system:#unknown", { eventName: "system:#unknown" }],
+    ["custom:signup", "custom:signup", { eventName: "custom:signup" }],
+  ])("opens %s in the generic event detail", (address, name, params) => {
+    expect(eventAddressName(address)).toBe(name);
+    expect(eventAddressParams(address)).toEqual(params);
   });
 
   it("keeps kind and eventKey through row normalization", () => {

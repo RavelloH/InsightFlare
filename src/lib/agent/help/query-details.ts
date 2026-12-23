@@ -61,7 +61,7 @@ export const queryDetails = {
       "data.reference": "Selected reference values.",
       "data.change": "Per metric absolute and relative deltas.",
       "data.trend":
-        "Optional interval and aligned points with separate current/reference bounds.",
+        "Optional interval and aligned points. Each side includes calendar bounds, clipped effectiveFromMs/effectiveToMs, and partial.",
       "meta.referenceRange": "Actual reference time window.",
     },
     interpretation: [
@@ -77,6 +77,7 @@ export const queryDetails = {
       metrics:
         "Only views, sessions and visitors are supported; rows contain the selected counts. Use comparison with a segment filter or Explore for other metrics.",
       dimension: "Supported dimension; discover and use the actual field ID.",
+      sort: "Optional {by, direction}. Sort by current/reference counts, absolute/relative change, or key; default current.views descending.",
       limit: "Page size, default 20.",
       cursor: "Continue unchanged query.",
     },
@@ -88,20 +89,20 @@ export const queryDetails = {
       "data.pagination": "Continuation where supplied.",
     },
     interpretation: [
-      "Rows are sorted by current views, not necessarily largest change. A limited page is not an exhaustive attribution of a change.",
+      "Choose change.<metric>.absolute or change.<metric>.relative to rank changes. Null sort values stay last in either direction. A limited page is not exhaustive.",
       "Do not sum UV/session distinct counts or infer causality.",
     ],
   },
   performance_breakdown: {
     parameters: {
-      dimension: "Currently geo.country only.",
+      dimension: "geo.country or page.path.",
       metric: "ttfb/fcp/lcp/cls/inp.",
       limit: "Page size, default 20.",
       cursor: "Continuation with same metric, filters and range.",
     },
     resultFields: {
       "data.items[]":
-        "Country key/label, views, avg, p50, p75, p95 and samples.",
+        "Country or page path key/label, views, avg, p50, p75, p95 and samples.",
       "data.metric": "Selected web vital.",
       "data.pagination": "Continuation where present.",
     },
@@ -285,7 +286,7 @@ export const queryDetails = {
       "meta.capturedAtMs": "Query capture time.",
     },
     interpretation: [
-      "Do not supply a filter or explicit non-auto scope. Realtime does not answer a historical range question; resolvedRange is intentionally omitted.",
+      "Do not supply a filter or explicit non-auto scope. Realtime ignores timeRange in all modes. observationWindowMs gives the active-visitor lookback, not the age of the underlying data. resolvedRange is intentionally omitted.",
     ],
   },
   goal_summary: {
@@ -350,10 +351,12 @@ export const queryDetails = {
     resultFields: {
       "data.granularity": "Cohort interval.",
       "data.cohorts[]":
-        "Bucket, cohort size, periods with index, visitors and rate.",
+        "Bucket, cohort size, periods with index, visitors and rate, and cohort observation bounds.",
+      "data.observation":
+        "Observation cutoff in epoch milliseconds and whether bucket planning was truncated.",
     },
     interpretation: [
-      "A recent cohort may have fewer observable periods; distinguish absent periods from observed zero. Rate uses cohort denominator.",
+      "A missing period inside completePeriods means no observed returns, not missing data. Do not read partialPeriods or unobserved future periods as complete. Rate uses cohort denominator.",
     ],
   },
   performance: {

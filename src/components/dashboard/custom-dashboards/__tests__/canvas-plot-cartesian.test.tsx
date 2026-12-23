@@ -1,4 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import {
+  type CanvasLayer,
+  CanvasLayerChart,
+} from "@insightflare/product-ui/canvas-charts";
 import { describe, expect, it } from "vitest";
 
 import { canvasBarsScene } from "@/components/dashboard/custom-dashboards/canvas-plot-bars";
@@ -28,7 +32,10 @@ import type { AppMessages } from "@/lib/i18n/messages";
 
 const messages = {
   common: { noData: "Empty" },
-  customDashboards: { card: { unsupported: "Unsupported" } },
+  customDashboards: {
+    card: { unsupported: "Unsupported" },
+    canvas: { render: { perWidth: "{value} per unit width" } },
+  },
 } as AppMessages;
 
 const col = (
@@ -189,6 +196,117 @@ describe("Canvas plot rendered coordinates", () => {
     expect(first[0]?.tip.rows.map((row) => row.value)).toContain("status: red");
   });
 
+  it("shares a cut treemap against its whole and filters a single level", () => {
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "treemap",
+      presetVersion: 1,
+      bindings: {
+        hierarchy: [{ datasetId: "tree", fieldId: "name" }],
+        weight: [{ datasetId: "tree", fieldId: "weight" }],
+      },
+    });
+    const dataset = source(
+      "tree",
+      [col("name", "string"), col("weight", "number", "measure")],
+      [
+        { name: "A", weight: 30 },
+        { name: "B", weight: 20 },
+      ],
+    );
+    const cut: DatasetTable = {
+      ...dataset,
+      columns: dataset.columns.map((column) =>
+        column.id === "name"
+          ? { ...column, dimensionIdentity: '["event","key"]' }
+          : column,
+      ),
+      metadata: {
+        ...dataset.metadata,
+        truncated: true,
+        categoryShare: { basis: "site-total", denominator: 100 },
+      },
+    };
+    for (const presetId of ["treemap", "sunburst", "icicle"] as const)
+      expect(
+        buildCanvasViewModel({ ...visual, presetId }, [cut], [], "bigCube")
+          .issues,
+      ).toEqual([]);
+    const draw = (size: "cube" | "bigCube") =>
+      canvasHierarchyScene({
+        model: buildCanvasViewModel(visual, [cut], [], size),
+        messages: {
+          ...messages,
+          customDashboards: {
+            ...messages.customDashboards,
+            other: "Other",
+          },
+        },
+        locale: "en",
+        size,
+        onSelect: () => undefined,
+      })!;
+    const scene = draw("bigCube");
+
+    expect(scene.nodes.map(({ name, size }) => [name, size])).toEqual([
+      ["A", 30],
+      ["B", 20],
+      ["Other", 50],
+    ]);
+    expect(scene.nodes[0]?.tip.rows.map((row) => row.value)).toContain("30%");
+    expect(scene.nodes.map((node) => node.select !== undefined)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(draw("cube").legend).toEqual([]);
+  });
+
+  it("names mosaic columns under the plot", () => {
+    const data = source(
+      "tree",
+      [
+        col("model", "string"),
+        col("version", "string"),
+        col("weight", "number", "measure"),
+      ],
+      [
+        { model: "Astra", version: "6", weight: 30 },
+        { model: "Luna", version: "5", weight: 20 },
+      ],
+    );
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "mosaic",
+      presetVersion: 1,
+      bindings: Object.fromEntries(
+        Object.entries({
+          categoryX: "model",
+          categoryY: "version",
+          weight: "weight",
+        }).map(([key, fieldId]) => [key, [{ datasetId: "tree", fieldId }]]),
+      ),
+    });
+    const complete: DatasetTable = {
+      ...data,
+      metadata: { ...data.metadata, totalBasis: "independent-query" },
+      totals: { weight: cell(50) },
+    };
+    const model = buildCanvasViewModel(visual, [complete], [], "bigCube");
+    expect(model.issues).toEqual([]);
+    const html = renderToStaticMarkup(
+      <CanvasSpatialPlot
+        model={model}
+        messages={messages}
+        locale="en"
+        size="bigCube"
+      />,
+    );
+
+    expect(html).toContain(">Astra</text>");
+    expect(html).toContain(">Luna</text>");
+  });
+
   it("renders matrix color from the mapped field, including signed and missing marks", () => {
     const d = source(
       "matrix",
@@ -262,7 +380,7 @@ describe("Canvas plot rendered coordinates", () => {
     );
   });
 
-  it("uses actual time-bar coordinates, leaves an unobserved hour blank and distinguishes the private DST labels", () => {
+  it("uses actual time-bar coordinates, counts nothing in a quiet hour and distinguishes the private DST labels", () => {
     const first = Date.parse("2026-11-01T05:00:00Z");
     const second = Date.parse("2026-11-01T06:00:00Z");
     const gap = Date.parse("2026-11-01T07:00:00Z");
@@ -310,11 +428,14 @@ describe("Canvas plot rendered coordinates", () => {
       });
     const real = plot(dataset);
     expect(real).toMatchObject({ temporal: true, layers: [{ mark: "bar" }] });
-    expect(real?.rows.map(({ x }) => x)).toEqual([first, second, last]);
-    expect(real?.rows.some(({ x }) => x === gap)).toBe(false);
-    expect(plot({ ...dataset, rows: [dataset.rows[0]!] })?.rows).toHaveLength(
-      1,
-    );
+    // Both hours of the repeated 01:00 have a place, and so has the quiet one.
+    const hours = [first, second, gap, last];
+    expect(real?.rows.map(({ x }) => x)).toEqual(hours);
+    const [layer] = real!.layers;
+    expect(real!.rows.map((row) => row[layer!.key])).toEqual([1, 2, 0, 1]);
+    expect(
+      plot({ ...dataset, rows: [dataset.rows[0]!] })?.rows.map(({ x }) => x),
+    ).toEqual(hours);
     const field = real!.xField!;
     const firstLabel = formatPrivateHourlyVisitInstant(field, "en", first);
     const secondLabel = formatPrivateHourlyVisitInstant(field, "en", second);
@@ -424,7 +545,7 @@ describe("Canvas plot rendered coordinates", () => {
     expect(areas?.[1]).toBeCloseTo(Math.PI * 100);
   });
 
-  it("keeps all slope series accessible without a wrapping legend consuming a short card's plot", () => {
+  it("names every slope series in the legend at each size", () => {
     const labels = Array.from({ length: 7 }, (_, i) => "Category " + (i + 1));
     const data = source(
       "slope-data",
@@ -436,18 +557,17 @@ describe("Canvas plot rendered coordinates", () => {
       labels.map((group, i) => ({ group, start: i + 1, end: 7 - i })),
     );
     const roles = { category: ["group"], before: ["start"], after: ["end"] };
-    for (const [size, focus, short] of [
-      ["fat", false, true],
-      ["fat", true, false],
-      ["tall", false, false],
-      ["bigCube", false, false],
+    for (const [size, focus] of [
+      ["fat", false],
+      ["fat", true],
+      ["tall", false],
+      ["bigCube", false],
     ] as const) {
       const html = renderPlot("slope", data, roles, {}, size, focus);
-      const legend = html.match(/<ul[^>]*>[\s\S]*?<\/ul>/)?.[0];
-      expect(legend).toBeDefined();
-      for (const label of labels) expect(legend).toContain(label);
-      if (short) expect(legend).toContain("overflow-x-auto");
-      else expect(legend).toContain("flex-wrap");
+      const entries = html.split('data-chart-legend-entry=""').slice(1);
+      expect(entries).toHaveLength(labels.length);
+      for (const [index, label] of labels.entries())
+        expect(entries[index]).toContain(label);
     }
   });
 
@@ -494,9 +614,14 @@ describe("Canvas plot rendered coordinates", () => {
       [2, 8, [2, 8]],
       [9, 4, [4, 9]],
     ]);
-    expect(
-      sceneOf("range-bar", { category: "page", lower: "lo", upper: "hi" }),
-    ).toBeNull();
+    // A row whose lower end is above its upper end has no range: left out.
+    const bands = sceneOf("range-bar", {
+      category: "page",
+      lower: "lo",
+      upper: "hi",
+    });
+    expect(bands?.rows.map(({ range }) => range)).toEqual([[2, 8]]);
+    expect(bands?.shown).toEqual([1, 2]);
   });
 
   it("preserves all typed horizontal chart groups instead of picking the first measure", () => {
@@ -563,12 +688,12 @@ describe("Canvas plot rendered coordinates", () => {
       time: ["at"],
       value: ["views", "visits"],
     });
-    const legend = line.slice(line.indexOf("<ul"));
+    const legend = line.slice(line.indexOf('role="list"'));
     expect(legend).toContain(
-      "flex shrink-0 flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-2 text-xs text-muted-foreground",
+      "px-2 text-xs text-muted-foreground w-full shrink-0 pt-2",
     );
     expect(legend.match(/<button[^>]*aria-pressed="true"/g)).toHaveLength(2);
-    expect(legend.match(/width:8px;height:8px/g)).toHaveLength(2);
+    expect(legend.match(/size-2/g)).toHaveLength(2);
     // V1 dashes only comparison series, never a second measure.
     expect(legend).not.toContain("dashed");
 
@@ -590,10 +715,90 @@ describe("Canvas plot rendered coordinates", () => {
       value: ["value"],
       series: ["series"],
     });
-    const barLegend = bars.slice(bars.indexOf("<ul"));
+    const barLegend = bars.slice(bars.indexOf('role="list"'));
     expect(barLegend).toContain(">web</span>");
     expect(barLegend).toContain(">mobile</span>");
     // Hover hints use the app tooltip, never the browser's native title.
     expect(barLegend).not.toContain("title=");
+  });
+
+  it("names each comparison but leaves gradient ones to their series", () => {
+    const series = (key: string, color: string): CanvasLayer => ({
+      key,
+      label: key,
+      color,
+      axis: "left",
+      unit: null,
+      mark: "line",
+    });
+    const comparison = (
+      of: string,
+      label: string,
+      color: string,
+      legend?: false,
+    ): CanvasLayer => ({
+      ...series(`ref-${of}`, color),
+      label,
+      overlay: true,
+      comparisonOf: of,
+      dash: "4 4",
+      ...(legend === false ? { legend } : {}),
+    });
+    const chart = (layers: readonly CanvasLayer[]) => (
+      <CanvasLayerChart
+        plane={{
+          layers,
+          rows: [
+            { x: 1, web: 3, app: 2, "ref-web": 1, "ref-app": 1 },
+            { x: 2, web: 4, app: 3, "ref-web": 2, "ref-app": 2 },
+          ],
+          exact: new Map(),
+          temporal: true,
+        }}
+        locale="en"
+        formatX={String}
+        showAxes
+        preset
+        legend
+        tooltip={false}
+        compact={false}
+        focus={false}
+        polarity="neutral"
+        referenceLabels={{
+          previous: "Previous",
+          change: "Change",
+          fresh: "New",
+        }}
+        unsupported="Unsupported"
+        brushColor="gray"
+      />
+    );
+    const items = (html: string) =>
+      html
+        .slice(html.indexOf('role="list"'))
+        .match(/<button[^>]*>[\s\S]*?<\/button>/g)
+        ?.map((button) => (button.match(/(?<=>)[^<]+/g) ?? []).join("")) ?? [];
+
+    // One series: its comparison is a grey dashed "· Previous" entry.
+    const lone = renderToStaticMarkup(
+      chart([
+        series("web", "green"),
+        comparison("web", "web · Previous", "grey"),
+      ]),
+    );
+    expect(items(lone)).toEqual(["web", "web · Previous"]);
+    expect(lone).toContain("dashed grey");
+
+    // In a gradient each comparison reads by its series colour and stays out.
+    const several = renderToStaticMarkup(
+      chart([
+        series("web", "green"),
+        series("app", "blue"),
+        comparison("web", "web", "gold", false),
+        comparison("app", "app", "amber", false),
+      ]),
+    );
+    expect(items(several)).toEqual(["web", "app"]);
+    expect(several).not.toContain("dashed gold");
   });
 });

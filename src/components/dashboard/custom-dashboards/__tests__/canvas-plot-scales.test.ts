@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { canvasEncodingScale as encode } from "@/components/dashboard/custom-dashboards/canvas-plot-scales";
 import {
   canvasEncodingScale,
   isCanvasSpatialScale,
@@ -67,5 +68,40 @@ describe("native Canvas visual scales", () => {
     ]);
     expect(scale(30)).toBeNull();
     expect(canvasEncodingScale(quantile, [7, 7, 7], true)!(7)).toBe(0.5);
+  });
+});
+
+describe("colour and area encodings", () => {
+  it("has none for discrete scales or unusable values", () => {
+    expect(encode({ type: "band" } as never, [1], true)).toBeNull();
+    expect(encode(undefined, [], true)).toBeNull();
+    expect(encode(undefined, [Number.NaN], true)).toBeNull();
+    expect(encode({ type: "quantile" } as never, [1], false)).toBeNull();
+    expect(encode({ type: "log" } as never, [0, 1], true)).toBeNull();
+    expect(encode({ type: "threshold" } as never, [1], true)).toBeNull();
+  });
+
+  it("places values as fractions of the domain", () => {
+    const linear = encode(undefined, [0, 10], true)!;
+    expect([linear(5), linear(20), linear(Number.NaN)]).toEqual([0.5, 1, null]);
+    expect(encode(undefined, [3, 3], true)!(3)).toBe(0.5);
+    const domain = { min: 2, max: 8 };
+    const threshold = encode(
+      { type: "threshold", domain } as never,
+      [1],
+      true,
+    )!;
+    expect([threshold(1), threshold(5), threshold(8)]).toEqual([0, 0.5, 1]);
+    const steps = encode({ type: "quantize" } as never, [0, 100], true)!;
+    expect(steps(50)).toBe(0.5);
+    expect(encode({ type: "log" } as never, [1, 100], true)!(-1)).toBeNull();
+    const ranked = encode({ type: "quantile" } as never, [1, 2, 3], true)!;
+    expect([ranked(1), ranked(3), ranked(9), ranked(2.5)]).toEqual([
+      0,
+      1,
+      null,
+      null,
+    ]);
+    expect(encode({ type: "quantile" } as never, [4], true)!(4)).toBe(0.5);
   });
 });

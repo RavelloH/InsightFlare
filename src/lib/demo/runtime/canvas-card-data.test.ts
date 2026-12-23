@@ -3,12 +3,15 @@ import { describe, expect, it } from "vitest";
 
 import { canvasSavedCardBatchRequest } from "@/lib/custom-dashboards/contract/canvas-http";
 import {
+  type DashboardCardV2,
   dashboardConfigV2Schema,
   migrateDashboardConfigV1,
 } from "@/lib/custom-dashboards/contract/config-v2";
+import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import { CANVAS_POOL_PROOF_DASHBOARD_ID } from "@/lib/custom-dashboards/demo/canvas-showcases";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
 import { readCanvasCardData } from "@/lib/custom-dashboards/server/card-data";
+import { generateDemoRetention } from "@/lib/demo/analytics/retention";
 import { DEMO_SITE_PROFILES } from "@/lib/demo/data/site-profiles";
 import { DEMO_CANVAS_EVENT_SITE_ID } from "@/lib/demo/realtime/canvas-events";
 
@@ -417,5 +420,123 @@ describe("Demo Canvas #258 fixed-query compatibility", () => {
       dataset?.kind === "funnel" ? dataset.business.steps : undefined;
     expect(steps?.length).toBeGreaterThan(1);
     for (const step of steps ?? []) expect(step.filterDsl).toMatch(/\S/);
+  });
+});
+
+describe("Demo Canvas fixed reads across every definition", () => {
+  const site = DEMO_SITE_PROFILES[0]!;
+  const sources = [
+    { type: "site", siteId: site.id },
+    { type: "team", teamId: site.teamId },
+  ] as const;
+  const read = (query: Record<string, unknown>) =>
+    readDemoCanvasCardData({
+      config: migrateDashboardConfigV1({
+        defaults: {},
+        cards: [],
+        layout: { baseColumns: 6, items: [], overrides: {} },
+      } as never),
+      card: {
+        id: "probe",
+        title: "",
+        description: "",
+        queries: [query],
+        transforms: [],
+        visualization: { mode: "preset", overrides: [] },
+      } as unknown as DashboardCardV2,
+      timeRange,
+      nowMs,
+    });
+
+  it.each([
+    ["unfiltered", { filterMode: "inherit", filterDsl: "" }],
+    [
+      "filtered",
+      { filterMode: "independent", filterDsl: 'geo.country eq "US"' },
+    ],
+  ])(
+    "answers each %s site and team query with data or a coded error",
+    async (_label, context) => {
+      let answered = 0;
+      for (const definition of Object.values(DATA_DEFINITIONS))
+        for (const source of sources) {
+          if (!definition.sources.includes(source.type)) continue;
+          for (const shape of source.type === "team"
+            ? (definition.teamShapes ?? definition.shapes)
+            : definition.shapes) {
+            const result = await read({
+              id: "q",
+              kind:
+                definition.id === "realtime.active-visitors"
+                  ? "realtime"
+                  : "fixed",
+              definitionId: definition.id,
+              shape,
+              source,
+              context: { ...context, scopePreference: "auto" },
+              sourceParams: {},
+              semanticParams: {},
+            });
+            for (const query of result.queries) {
+              if (query.status === "error")
+                expect(query.code).toMatch(/^[a-z_]+$/);
+              else answered += 1;
+            }
+          }
+        }
+      expect(answered).toBeGreaterThan(20);
+    },
+    120_000,
+  );
+
+  it("rejects a source outside the Demo fixtures", async () => {
+    const result = await read({
+      id: "q",
+      kind: "fixed",
+      definitionId: "traffic.views",
+      shape: "scalar",
+      source: { type: "team", teamId: "missing" },
+      context: {
+        filterMode: "inherit",
+        filterDsl: "",
+        scopePreference: "auto",
+      },
+      sourceParams: {},
+      semanticParams: {},
+    });
+    expect(result.queries[0]).toMatchObject({ status: "error" });
+  });
+});
+
+describe("Demo retention cohorts", () => {
+  it("orders cohorts and their periods by time", () => {
+    const result = generateDemoRetention("demo-site-001", {
+      from: nowMs - 5 * 86400000,
+      to: nowMs,
+      granularity: "day",
+      timeZone: "UTC",
+    }) as unknown as {
+      cohorts: { bucket: number; periods: { index: number }[] }[];
+    };
+    const buckets = result.cohorts.map((cohort) => cohort.bucket);
+    expect(buckets.length).toBeGreaterThan(1);
+    expect(buckets).toEqual([...buckets].sort((a, b) => a - b));
+    for (const { periods } of result.cohorts) {
+      const indexes = periods.map((period) => period.index);
+      expect(indexes).toEqual([...indexes].sort((a, b) => a - b));
+    }
+  });
+});
+
+describe("Demo browser query refusals", () => {
+  it.each([
+    ["https://elsewhere.invalid/api/private/overview", "GET", 404],
+    ["/api/private/explore?siteId=missing", "POST", 404],
+    ["/api/private/overview", "GET", 400],
+    ["/api/private/overview?siteId=missing", "GET", 404],
+  ] as const)("answers %s with %s %i", async (path, method, status) => {
+    await expect(executeDemoBrowserQuery(path, method)).resolves.toMatchObject({
+      status,
+    });
   });
 });

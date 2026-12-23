@@ -1,4 +1,6 @@
+import { zonedIntervalBuckets } from "@/lib/analytics/calendar-buckets";
 import { createDatasetKey, type TypedDataset } from "@/lib/analytics/dataset";
+import type { ZonedInterval } from "@/lib/analytics/time-zone";
 import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import { canvasSelectionFilter } from "@/lib/custom-dashboards/query/canvas-selection";
 import type { FilterDocument } from "@/lib/filter-contract";
@@ -20,6 +22,14 @@ const visitFields: Readonly<Record<string, string>> = {
   utmTerm: "utm.term",
   utmContent: "utm.content",
 };
+
+const bucketGrains: readonly ZonedInterval[] = [
+  "minute",
+  "hour",
+  "day",
+  "week",
+  "month",
+];
 
 export function filterFromCanvasMark(
   mark: CanvasSelection,
@@ -127,9 +137,30 @@ export function filterFromCanvasMark(
         : [];
     }),
   );
-  if (!reportedTimes.has(lower) || !reportedTimes.has(upper)) return null;
+  // The chart also draws the empty buckets between reported rows, and a brush
+  // covers its last bucket whole.
+  const { grain, window } = dataset.metadata;
+  const interval = bucketGrains.find((item) => item === grain);
+  const bucketAt = (time: number) =>
+    interval &&
+    zonedIntervalBuckets({
+      fromMs: time,
+      toMs: time + 1,
+      interval,
+      timeZone: window.timeZone,
+      maxBuckets: 1,
+    }).buckets[0];
+  const marked = (time: number) =>
+    reportedTimes.has(time) || bucketAt(time)?.startMs === time;
+  if (lower >= upper || !marked(lower) || !marked(upper)) return null;
+  const until = Math.min(window.toMs, bucketAt(upper)?.endExclusiveMs ?? upper);
   return canvasSelectionFilter(
-    { kind: "range", field: { kind: "time", factSource }, lower, upper },
+    {
+      kind: "range",
+      field: { kind: "time", factSource },
+      lower,
+      upper: until,
+    },
     policy,
     base,
   );

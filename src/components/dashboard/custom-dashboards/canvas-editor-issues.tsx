@@ -127,6 +127,8 @@ const VISUAL_COPY: Record<VisualIssue["code"], keyof IssueMessages["visual"]> =
     SIZE_NOT_SUPPORTED: "sizeNotSupported",
     SCALE_DOMAIN: "scaleDomain",
     INCOMPATIBLE_UNIT: "incompatibleUnit",
+    MIXED_DATASETS: "mixedDatasets",
+    UNGROUPED_DIMENSION: "ungroupedDimension",
     MARK_NOT_SUPPORTED: "markNotSupported",
     INVALID_LAYOUT: "invalidLayout",
   };

@@ -5,7 +5,10 @@ import {
   sumNumbers,
 } from "@/lib/analytics/calculation";
 import type { ExploreStatisticSample } from "@/lib/analytics/explore-statistic-values";
-import { ExploreStatisticInputError } from "@/lib/analytics/explore-statistic-values";
+import {
+  ExploreStatisticInputError,
+  pinExploreStatisticEdges,
+} from "@/lib/analytics/explore-statistic-values";
 import { resolveApiV1TimeRange } from "@/lib/api-v1/analytics/time-range";
 import {
   type SiteExploreQueryDto,
@@ -206,7 +209,10 @@ function runDemoExplore(
   const columns = isEntityExplore(query)
     ? entityExploreColumns(query)
     : visitExploreColumns(query);
-  const getEntityRows = (t: typeof time): ExploreRow[] | null => {
+  const getEntityRows = (
+    t: typeof time,
+    requested = query.statistics,
+  ): ExploreRow[] | null => {
     if (!isEntityExplore(query)) return null;
     const { startMs, endExclusiveMs } = t.range;
     if (endExclusiveMs - startMs > 90 * 86400000) return null;
@@ -259,14 +265,19 @@ function runDemoExplore(
         eventVisits,
       });
     }
-    const rows = demoEntityRows(query, facts, buckets);
+    const rows = demoEntityRows(
+      { ...query, statistics: requested } as typeof query,
+      facts,
+      buckets,
+    );
     return rows && orderExploreRows(rows, columns, query.sort);
   };
   const getRows = (
     t: typeof time,
     brush?: ExploreFactBrush,
+    requested = query.statistics,
   ): ExploreRow[] | null => {
-    if (isEntityExplore(query)) return getEntityRows(t);
+    if (isEntityExplore(query)) return getEntityRows(t, requested);
     const { startMs, endExclusiveMs } = t.range;
     if (endExclusiveMs - startMs > 90 * 86400000) return null;
     // Local IDs are identities only inside their own site.
@@ -352,8 +363,7 @@ function runDemoExplore(
       if (groups.size > 1000) return null;
       groups.get(key)!.visits.push(v);
     }
-    if (!demoStatisticCellBudget(query.statistics ?? [], groups.size))
-      return null;
+    if (!demoStatisticCellBudget(requested ?? [], groups.size)) return null;
     const readDuration = (visit: DemoVisitFact): ExploreStatisticSample =>
       Number.isFinite(visit.durationMs) && visit.durationMs >= 0
         ? demoNumericStatisticSample({
@@ -361,8 +371,8 @@ function runDemoExplore(
             value: visit.durationMs,
           })
         : { kind: "null" };
-    const statistics = resolveDemoStatisticEdges(
-      query.statistics,
+    const statistics = resolveDemoStatisticEdges<unknown, DemoVisitFact>(
+      requested,
       [...groups.values()].flatMap((group) => group.visits),
       readDuration,
     );
@@ -425,7 +435,13 @@ function runDemoExplore(
   const budget = () =>
     failure(422, { kind: "query-cost-exceeded", cost: 20000 });
   const all = getRows(time, factBrush);
-  const referenceRows = referenceTime && getRows(referenceTime);
+  const referenceRows =
+    referenceTime &&
+    getRows(
+      referenceTime,
+      undefined,
+      pinExploreStatisticEdges(query.statistics, all ?? []),
+    );
   if (
     !all ||
     referenceRows === null ||

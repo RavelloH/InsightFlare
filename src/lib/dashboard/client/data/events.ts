@@ -22,7 +22,10 @@ import {
   withPagination,
 } from "@/lib/dashboard/client/utils";
 import { resolveDashboardComparisonQuery } from "@/lib/dashboard/comparison-query";
-import { eventDisplayLabel } from "@/lib/dashboard/event-display";
+import {
+  eventAddressParams,
+  eventDisplayLabel,
+} from "@/lib/dashboard/event-display";
 import {
   parseFilterDocumentFromSearchParams,
   type TimeWindow,
@@ -131,7 +134,7 @@ export async function fetchEventsTrend(
     limit: options?.limit ?? 8,
   };
   const eventName = options?.eventName?.trim();
-  if (eventName) params.eventName = eventName;
+  if (eventName) Object.assign(params, eventAddressParams(eventName));
   const requestParams = withFilters(params, filters);
   const request =
     options?.signal || options?.transport
@@ -213,7 +216,7 @@ export async function fetchEventsRecords(
   const search = options?.search?.trim();
   if (search) params.search = search;
   const eventName = options?.eventName?.trim();
-  if (eventName) params.eventName = eventName;
+  if (eventName) Object.assign(params, eventAddressParams(eventName));
   const requestParams = withFilters(params, filters);
   const request =
     options?.signal || options?.transport
@@ -276,7 +279,7 @@ export async function fetchEventTypeDetail(
       to: window.to,
       timeZone: window.timeZone,
       interval: window.interval,
-      eventName: normalizedEventName,
+      ...eventAddressParams(normalizedEventName),
       includeContext: "false",
       includeBreakdowns: "false",
     },
@@ -320,7 +323,9 @@ export async function fetchEventTypeFields(
           from: window.from,
           to: window.to,
           timeZone: window.timeZone,
-          ...(normalizedEventName ? { eventName: normalizedEventName } : {}),
+          ...(normalizedEventName
+            ? eventAddressParams(normalizedEventName)
+            : {}),
         },
         options,
         100,
@@ -375,7 +380,7 @@ export async function fetchEventTypeContextCards(
         to: window.to,
         timeZone: window.timeZone,
         interval: window.interval,
-        eventName: normalizedEventName,
+        ...eventAddressParams(normalizedEventName),
         cards: normalizedCards,
       },
       filters,
@@ -413,7 +418,9 @@ export async function fetchEventTypeFieldValues(
           from: window.from,
           to: window.to,
           timeZone: window.timeZone,
-          ...(normalizedEventName ? { eventName: normalizedEventName } : {}),
+          ...(normalizedEventName
+            ? eventAddressParams(normalizedEventName)
+            : {}),
           fieldPath: normalizedFieldPath,
           fieldValueType,
           ...(options?.search?.trim() ? { search: options.search.trim() } : {}),

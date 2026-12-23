@@ -1086,11 +1086,15 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
         expect(
           JSON.parse(reply.result?.content?.[0]?.text ?? "{}"),
         ).toMatchObject({ code });
+        // The structured copy repeats the error and nothing else.
+        expect(reply.result?.structuredContent).toEqual(
+          JSON.parse(reply.result?.content?.[0]?.text ?? "{}"),
+        );
       } else {
         expect(Boolean(reply.error || reply.result?.isError)).toBe(true);
       }
       expect(JSON.stringify(reply)).not.toContain("foreign-site");
-      expect(reply.result?.structuredContent).toBeUndefined();
+      expect(reply.result?.structuredContent).not.toHaveProperty("data");
       return reply;
     };
     return { issuer, store, tokenFor, protocol, payload, mcpRead, mcpError };
@@ -2473,7 +2477,7 @@ describe("Subject-aware Explore REST and MCP using real ACL and SQLite", () => {
       );
       expect(Boolean(badMcpKey.error || badMcpKey.result?.isError)).toBe(true);
       expect(JSON.stringify(badMcpKey)).toContain("eventKey");
-      expect(badMcpKey.result?.structuredContent).toBeUndefined();
+      expect(badMcpKey.result?.structuredContent).not.toHaveProperty("data");
       for (const mode of ["validate", "explain", "execute"]) {
         for (const invalidQuery of [
           { ...eventQuery, eventKey: "@purchase" },

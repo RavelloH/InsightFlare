@@ -4804,7 +4804,7 @@ paths:
                               defaults:
                                 $ref: "#/components/schemas/CoreTeamDashboardsGetDefaults"
                               cards:
-                                maxItems: 48
+                                maxItems: 256
                                 type: array
                                 items:
                                   type: object
@@ -5372,7 +5372,7 @@ paths:
                               layout:
                                 $ref: "#/components/schemas/CoreTeamDashboardsGetLayout"
                               cards:
-                                maxItems: 48
+                                maxItems: 256
                                 type: array
                                 items:
                                   type: object
@@ -9003,6 +9003,11 @@ paths:
                                                   enum:
                                                     - curve
                                                     - violin
+                                                projection:
+                                                  type: string
+                                                  enum:
+                                                    - flat
+                                                    - globe
                                                 pairLayout:
                                                   type: string
                                                   enum:
@@ -9262,6 +9267,8 @@ paths:
                                                               - kind
                                                               - token
                                                             additionalProperties: false
+                                                      subtract:
+                                                        type: boolean
                                                     additionalProperties: false
                                                 required:
                                                   - ref
@@ -9726,6 +9733,8 @@ paths:
                                                               - kind
                                                               - token
                                                             additionalProperties: false
+                                                      subtract:
+                                                        type: boolean
                                                     additionalProperties: false
                                                 required:
                                                   - ref
@@ -13412,6 +13421,11 @@ paths:
                                             enum:
                                               - curve
                                               - violin
+                                          projection:
+                                            type: string
+                                            enum:
+                                              - flat
+                                              - globe
                                           pairLayout:
                                             type: string
                                             enum:
@@ -14003,29 +14017,34 @@ paths:
                   revision: 3
                   createdAt: 1797250000
                   updatedAt: 1797250300
-                  configVersion: 1
+                  configVersion: 2
                   cardCount: 1
                   config:
+                    version: 2
                     defaults: {}
                     cards:
                       - id: views
                         title: Views
+                        queries:
+                          - id: views
+                            kind: fixed
+                            definitionId: traffic.views
+                            shape: scalar
+                            source:
+                              type: site
+                              siteId: site_123
+                            context:
+                              filterMode: inherit
+                        transforms: []
                         visualization:
-                          type: metric
+                          mode: preset
+                          presetId: metric
+                          presetVersion: 1
+                          bindings:
+                            value:
+                              - datasetId: views
+                                fieldId: value
                           options: {}
-                        slots:
-                          value:
-                            type:
-                              definitionId: traffic.views
-                              shape: scalar
-                              semanticParams: {}
-                            bindings:
-                              - id: views-binding
-                                source:
-                                  type: site
-                                  siteId: site_123
-                                context:
-                                  filterMode: inherit
                     layout:
                       baseColumns: 6
                       items:
@@ -61872,6 +61891,8 @@ components:
                       - kind
                       - token
                     additionalProperties: false
+              subtract:
+                type: boolean
             additionalProperties: false
         required:
           - ref

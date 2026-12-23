@@ -12,6 +12,7 @@ import { hasPendingD1Work, planD1Flush } from "./d1-planner";
 import { consumeDependencies, nextDependencyAt } from "./dependency-consumer";
 import type { LogDoStorageEngine } from "./engine-storage";
 import { preflightEvents } from "./event-preflight";
+import type { EventRecordV4 } from "./lines";
 import {
   makeStreamBatchPlan,
   readStreamReceipt,
@@ -52,6 +53,9 @@ export class D1FlushCoordinator {
       typeof consumeDependencies
     >[0]["onCandidateChange"];
     retireControlTail?: boolean;
+    onCommittedStandaloneAnalytics?: (
+      events: readonly EventRecordV4[],
+    ) => Promise<void>;
   }) {
     if (this.inFlight) throw new Error("LogDO D1 flush is already in flight");
     const { db, engine, sitePk, now } = input;
@@ -191,6 +195,18 @@ export class D1FlushCoordinator {
           cursor: state.cursor,
           pending: true,
         };
+      const deferred = new Map(
+        (plan?.events ?? []).flatMap(({ seq, deferredAnalytics }) =>
+          deferredAnalytics
+            ? [
+                [
+                  deferredAnalytics.eventId,
+                  { seq, event: deferredAnalytics },
+                ] as const,
+              ]
+            : [],
+        ),
+      );
       let batches = 0;
       let statements = 0;
       for (const batch of plan?.batches ?? []) {
@@ -205,9 +221,34 @@ export class D1FlushCoordinator {
             ? batch
             : makeStreamBatchPlan({ ...batch, business: prepared });
         this.needsSync = true;
-        await this.consumer.commit({ db, storage, state, plan: actual, now });
+        const inserted: EventRecordV4[] = [];
+        await this.consumer.commit({
+          db,
+          storage,
+          state,
+          plan: actual,
+          now,
+          onInsertedEventIds:
+            deferred.size && input.onCommittedStandaloneAnalytics
+              ? (ids) => {
+                  for (const id of ids) {
+                    const match = deferred.get(id);
+                    if (
+                      match &&
+                      match.seq >= actual.from &&
+                      match.seq <= actual.to
+                    ) {
+                      deferred.delete(id);
+                      inserted.push(match.event);
+                    }
+                  }
+                }
+              : undefined,
+        });
         this.dictionaries.confirm(prepared);
         this.needsSync = false;
+        if (inserted.length)
+          await input.onCommittedStandaloneAnalytics?.(inserted);
         batches += 1;
         statements += actual.statements.length;
       }

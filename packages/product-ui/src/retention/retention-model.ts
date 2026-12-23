@@ -5,6 +5,7 @@ import { formatI18nTemplate } from "../charts/chart-format";
 export interface RetentionLabels {
   readonly periodZero: string;
   readonly periodLabel: string;
+  readonly partialPeriod?: string;
   readonly cohortDate: string;
   readonly cohortSize: string;
   readonly matrixTitle: string;
@@ -39,6 +40,8 @@ export interface RetentionCellView {
   visitors: number;
   rate: number;
   available: boolean;
+  /** The period has not fully passed, and no average counts it. */
+  partial?: boolean;
 }
 export interface RetentionCohortView {
   bucket: number;

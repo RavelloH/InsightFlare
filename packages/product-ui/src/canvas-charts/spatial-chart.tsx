@@ -9,6 +9,7 @@ import {
   svgHeatColor,
   SvgLegend,
   type SvgLegendItem,
+  svgTextWidth,
   type SvgTip,
   SvgTooltipLayer,
   useSvgBox,
@@ -58,6 +59,8 @@ export interface CanvasSpatialRect {
   readonly pattern?: string;
   /** Visual gutter between neighbouring cells. */
   readonly gap?: number;
+  /** A border marking the cell, such as a previous-period day. */
+  readonly outline?: string;
 }
 
 /** A bubble over a muted cell. */
@@ -73,6 +76,8 @@ export interface CanvasSpatialBubble {
   readonly fillOpacity?: number;
   /** A missing colour value gets one thin solid ring. */
   readonly ring: boolean;
+  /** The previous period's size, drawn as a dashed ring. */
+  readonly prior?: { readonly r: number; readonly color: string };
 }
 
 /** Name and value printed inside a block when it has room. */
@@ -85,6 +90,11 @@ export interface CanvasSpatialLabel {
   readonly height: number;
   readonly name: string;
   readonly value: string;
+  /** The signed change against the previous period, if compared. */
+  readonly change?: string;
+  /** The block's fill, which decides the ink on it. */
+  readonly color?: string;
+  readonly opacity?: number;
 }
 
 export type CanvasSpatialMark =
@@ -119,6 +129,12 @@ export type CanvasSpatialLegend =
       readonly label: string;
       /** Value of the data-canvas-spatial-legend attribute, if any. */
       readonly scope?: string;
+      /** Names the previous period's marks. */
+      readonly marker?: {
+        readonly label: string;
+        readonly color: string;
+        readonly shape: "ring" | "outline";
+      };
       /** Visually hidden, still readable. */
       readonly srOnly?: boolean;
       /** Calendar style: the label is not truncated or shrinkable. */
@@ -134,6 +150,8 @@ export type CanvasSpatialLegend =
   | {
       readonly kind: "items";
       readonly items: readonly SvgLegendItem[];
+      /** Items left out, shown as "+N". */
+      readonly more?: number;
       readonly attributes?: Readonly<Record<string, string>>;
     };
 
@@ -146,6 +164,14 @@ export interface CanvasSpatialScene {
 }
 
 const TEXT_ON_MARK = "white";
+
+/** White on a dark block, near black on a pale one. */
+export function inkOn(color: string, opacity = 1) {
+  // A faded block shows the card through it.
+  return opacity < 0.6
+    ? "var(--foreground)"
+    : `oklch(from ${color} clamp(0.25, (0.72 - l) * 1000, 1) 0 0)`;
+}
 
 function strokeDash(pattern: string | undefined) {
   return pattern === "dash"
@@ -212,6 +238,9 @@ function BlockLabel({
   height,
   name,
   value,
+  change,
+  color,
+  opacity,
 }: Omit<CanvasSpatialLabel, "kind" | "key">) {
   if (width < 36 || height < 18) return null;
   const budget = width - 10;
@@ -221,6 +250,7 @@ function BlockLabel({
       x={x + 5}
       y={y + 14}
       fill={TEXT_ON_MARK}
+      style={color ? { fill: inkOn(color, opacity) } : undefined}
       fontSize={SVG_AXIS_FONT}
       pointerEvents="none"
     >
@@ -230,6 +260,17 @@ function BlockLabel({
           {svgFit(value, budget)}
         </tspan>
       ) : null}
+      {change && height >= 50 && svgTextWidth(change) <= budget ? (
+        <tspan
+          data-canvas-reference
+          x={x + 5}
+          dy={14}
+          fillOpacity={0.85}
+          className="font-mono"
+        >
+          {change}
+        </tspan>
+      ) : null}
     </text>
   );
 }
@@ -237,23 +278,33 @@ function BlockLabel({
 function Ramp({ min, max }: { readonly min: string; readonly max: string }) {
   return (
     <>
-      <span className="font-mono tabular-nums">{min}</span>
+      <span className="shrink-0 font-mono tabular-nums">{min}</span>
       {Array.from({ length: 5 }, (_, i) => (
         <span
           key={i}
           aria-hidden="true"
-          className="inline-block size-2"
+          className="inline-block size-2 shrink-0"
           style={{ background: svgHeatColor(i / 4) }}
         />
       ))}
-      <span className="font-mono tabular-nums">{max}</span>
+      <span className="shrink-0 font-mono tabular-nums">{max}</span>
     </>
   );
 }
 
-function SpatialLegend({ legend }: { readonly legend: CanvasSpatialLegend }) {
+export function SpatialLegend({
+  legend,
+}: {
+  readonly legend: CanvasSpatialLegend;
+}) {
   if (legend.kind === "items")
-    return <SvgLegend items={legend.items} attributes={legend.attributes} />;
+    return (
+      <SvgLegend
+        items={legend.items}
+        more={legend.more}
+        attributes={legend.attributes}
+      />
+    );
   return (
     <div
       data-canvas-spatial-legend={legend.scope}
@@ -267,7 +318,7 @@ function SpatialLegend({ legend }: { readonly legend: CanvasSpatialLegend }) {
             : "inline-flex min-w-0 items-center gap-1.5"
         }
       >
-        {legend.plain ? (
+        {legend.plain || !legend.label ? (
           <span>{legend.label}</span>
         ) : (
           <span className="truncate">{legend.label}</span>
@@ -289,6 +340,24 @@ function SpatialLegend({ legend }: { readonly legend: CanvasSpatialLegend }) {
           <span className="truncate">{swatch.text}</span>
         </span>
       ))}
+      {legend.marker ? (
+        <span
+          data-canvas-reference
+          className="inline-flex shrink-0 items-center gap-1.5"
+        >
+          <span
+            aria-hidden="true"
+            className={
+              "inline-block size-2 border" +
+              (legend.marker.shape === "ring"
+                ? " rounded-full border-dashed"
+                : "")
+            }
+            style={{ borderColor: legend.marker.color }}
+          />
+          {legend.marker.label}
+        </span>
+      ) : null}
       {legend.notes?.map((note) => (
         <span key={note}>{note}</span>
       ))}
@@ -384,8 +453,23 @@ export function CanvasSpatialChart({
               ) : null}
               {drawing.marks.map((mark) => {
                 if (mark.kind === "rect") {
-                  const { kind: _kind, key, ...rect } = mark;
-                  return <LayoutRect key={key} {...rect} />;
+                  const { kind: _kind, key, outline, ...rect } = mark;
+                  if (!outline) return <LayoutRect key={key} {...rect} />;
+                  const inset = (rect.gap ?? 0) / 2 + 0.5;
+                  return (
+                    <g key={key} data-canvas-tip={rect.tip}>
+                      <LayoutRect {...rect} />
+                      <rect
+                        data-canvas-reference
+                        x={rect.x + inset}
+                        y={rect.y + inset}
+                        width={Math.max(0, rect.width - inset * 2)}
+                        height={Math.max(0, rect.height - inset * 2)}
+                        fill="none"
+                        stroke={outline}
+                      />
+                    </g>
+                  );
                 }
                 if (mark.kind === "label")
                   return (
@@ -396,6 +480,9 @@ export function CanvasSpatialChart({
                       width={mark.width}
                       height={mark.height}
                       name={mark.name}
+                      change={mark.change}
+                      color={mark.color}
+                      opacity={mark.opacity}
                       value={mark.value}
                     />
                   );
@@ -414,6 +501,18 @@ export function CanvasSpatialChart({
                       stroke={mark.ring ? "var(--muted-foreground)" : undefined}
                       strokeWidth={mark.ring ? 1 : undefined}
                     />
+                    {mark.prior ? (
+                      <circle
+                        data-canvas-reference
+                        cx={mark.cx}
+                        cy={mark.cy}
+                        r={mark.prior.r}
+                        fill="none"
+                        stroke={mark.prior.color}
+                        strokeWidth={1.5}
+                        strokeDasharray="3 2"
+                      />
+                    ) : null}
                   </g>
                 );
               })}

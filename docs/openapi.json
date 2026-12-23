@@ -6642,7 +6642,7 @@
                                   "$ref": "#/components/schemas/CoreTeamDashboardsGetDefaults"
                                 },
                                 "cards": {
-                                  "maxItems": 48,
+                                  "maxItems": 256,
                                   "type": "array",
                                   "items": {
                                     "type": "object",
@@ -7430,7 +7430,7 @@
                                   "$ref": "#/components/schemas/CoreTeamDashboardsGetLayout"
                                 },
                                 "cards": {
-                                  "maxItems": 48,
+                                  "maxItems": 256,
                                   "type": "array",
                                   "items": {
                                     "type": "object",
@@ -12390,6 +12390,13 @@
                                                       "violin"
                                                     ]
                                                   },
+                                                  "projection": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "flat",
+                                                      "globe"
+                                                    ]
+                                                  },
                                                   "pairLayout": {
                                                     "type": "string",
                                                     "enum": [
@@ -12733,6 +12740,9 @@
                                                               "additionalProperties": false
                                                             }
                                                           ]
+                                                        },
+                                                        "subtract": {
+                                                          "type": "boolean"
                                                         }
                                                       },
                                                       "additionalProperties": false
@@ -13345,6 +13355,9 @@
                                                               "additionalProperties": false
                                                             }
                                                           ]
+                                                        },
+                                                        "subtract": {
+                                                          "type": "boolean"
                                                         }
                                                       },
                                                       "additionalProperties": false
@@ -18394,6 +18407,13 @@
                                                 "violin"
                                               ]
                                             },
+                                            "projection": {
+                                              "type": "string",
+                                              "enum": [
+                                                "flat",
+                                                "globe"
+                                              ]
+                                            },
                                             "pairLayout": {
                                               "type": "string",
                                               "enum": [
@@ -19191,38 +19211,44 @@
                     "revision": 3,
                     "createdAt": 1797250000,
                     "updatedAt": 1797250300,
-                    "configVersion": 1,
+                    "configVersion": 2,
                     "cardCount": 1,
                     "config": {
+                      "version": 2,
                       "defaults": {},
                       "cards": [
                         {
                           "id": "views",
                           "title": "Views",
-                          "visualization": {
-                            "type": "metric",
-                            "options": {}
-                          },
-                          "slots": {
-                            "value": {
-                              "type": {
-                                "definitionId": "traffic.views",
-                                "shape": "scalar",
-                                "semanticParams": {}
+                          "queries": [
+                            {
+                              "id": "views",
+                              "kind": "fixed",
+                              "definitionId": "traffic.views",
+                              "shape": "scalar",
+                              "source": {
+                                "type": "site",
+                                "siteId": "site_123"
                               },
-                              "bindings": [
+                              "context": {
+                                "filterMode": "inherit"
+                              }
+                            }
+                          ],
+                          "transforms": [],
+                          "visualization": {
+                            "mode": "preset",
+                            "presetId": "metric",
+                            "presetVersion": 1,
+                            "bindings": {
+                              "value": [
                                 {
-                                  "id": "views-binding",
-                                  "source": {
-                                    "type": "site",
-                                    "siteId": "site_123"
-                                  },
-                                  "context": {
-                                    "filterMode": "inherit"
-                                  }
+                                  "datasetId": "views",
+                                  "fieldId": "value"
                                 }
                               ]
-                            }
+                            },
+                            "options": {}
                           }
                         }
                       ],
@@ -86290,6 +86316,9 @@
                       "additionalProperties": false
                     }
                   ]
+                },
+                "subtract": {
+                  "type": "boolean"
                 }
               },
               "additionalProperties": false

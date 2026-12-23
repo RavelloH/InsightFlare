@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
+import { RiForbidLine, RiInbox2Line } from "@remixicon/react";
 
 import {
   CHART_TICK,
@@ -81,9 +82,44 @@ export function canvasLegend(
   };
 }
 
-/** The line shown in place of a plot: no data, or not drawable. */
-export function CanvasChartEmpty({ text }: { readonly text: string }) {
-  return <p className="px-4 text-sm text-muted-foreground">{text}</p>;
+/**
+ * A card's notice in place of its content: a muted icon over at most two
+ * lines of muted text-xs, centred in the space it is given.
+ */
+export function CanvasChartNotice({
+  icon: Icon,
+  text,
+}: {
+  readonly icon: ComponentType<{ className?: string }>;
+  readonly text: string;
+}) {
+  return (
+    <div
+      role="status"
+      className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-1.5 px-4 text-center text-xs text-muted-foreground"
+    >
+      <span aria-hidden className="flex shrink-0">
+        <Icon className="size-5 opacity-70" />
+      </span>
+      <span className="line-clamp-2">{text}</span>
+    </div>
+  );
+}
+
+/** The notice shown in place of a plot: no data, or not drawable. */
+export function CanvasChartEmpty({
+  text,
+  unsupported = false,
+}: {
+  readonly text: string;
+  readonly unsupported?: boolean;
+}) {
+  return (
+    <CanvasChartNotice
+      icon={unsupported ? RiForbidLine : RiInbox2Line}
+      text={text}
+    />
+  );
 }
 
 export function CanvasChartFrame({
@@ -91,7 +127,6 @@ export function CanvasChartFrame({
   yName,
   legend = [],
   more = 0,
-  singleRowLegend = false,
   shown,
   flush = false,
   children,
@@ -101,7 +136,6 @@ export function CanvasChartFrame({
   readonly legend?: readonly ChartLegendItem[];
   /** Legend items left out, shown as "+N". */
   readonly more?: number;
-  readonly singleRowLegend?: boolean;
   readonly shown?: readonly [number, number];
   /**
    * A plot without axes: it runs to the card's left, right and bottom edges,
@@ -138,16 +172,11 @@ export function CanvasChartFrame({
           {xName}
         </p>
       ) : null}
-      <ChartLegend items={legend} more={more} singleRow={singleRowLegend} />
-      {shown && counted ? (
-        <p
-          className={`text-right text-xs text-muted-foreground ${
-            flush ? "px-2" : ""
-          }`}
-        >
-          {shown[0]}/{shown[1]}
-        </p>
-      ) : null}
+      <ChartLegend
+        items={legend}
+        more={more}
+        trailing={shown && counted ? `${shown[0]}/${shown[1]}` : undefined}
+      />
     </div>
   );
 }
@@ -170,6 +199,44 @@ interface TickProps {
   readonly x?: number;
   readonly y?: number;
   readonly payload?: { readonly value?: unknown };
+  /** The axis' length and how many ticks share it (Recharts tick props). */
+  readonly width?: number;
+  readonly visibleTicksCount?: number;
+}
+
+/**
+ * A category name under its column: every name shows, cut to its band with
+ * the full name on hover, as a row name is cut to the axis width.
+ */
+export function canvasColumnTick(
+  labelOf: (value: unknown) => string = (value) => String(value ?? ""),
+) {
+  return function CanvasColumnTick({
+    x = 0,
+    y = 0,
+    payload,
+    width = 0,
+    visibleTicksCount = 1,
+  }: TickProps) {
+    const text = labelOf(payload?.value);
+    const band = width / Math.max(1, visibleTicksCount);
+    const shown = svgFit(text, Math.max(16, band - 6));
+    return (
+      <HoverHint content={shown !== text ? text : null}>
+        <text
+          x={x}
+          y={y}
+          dy="0.71em"
+          textAnchor="middle"
+          fill={CHART_TICK.fill}
+          fontSize={CHART_TICK.fontSize}
+          aria-label={shown !== text ? text : undefined}
+        >
+          {shown}
+        </text>
+      </HoverHint>
+    );
+  };
 }
 
 /**

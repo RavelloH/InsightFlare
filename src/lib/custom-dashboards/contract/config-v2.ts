@@ -1774,8 +1774,6 @@ function addRoles(
       break;
     case "funnel":
       add("step", "step");
-      add("count", "count");
-      add("conversion", "conversion");
       break;
     case "geo-map":
       add("location", "location");
@@ -1788,8 +1786,6 @@ function addRoles(
       break;
     case "retention":
       add("cohort", "cohort");
-      add("age", "age");
-      add("retention", "retention");
       break;
     case "radar":
       // Fixed category reads name their axis field "category".

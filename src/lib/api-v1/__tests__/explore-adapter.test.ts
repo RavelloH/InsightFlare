@@ -26,7 +26,12 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { createSemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic/subject";
 import type { OAuthPrincipal } from "@/lib/edge/auth/principal";
-import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
+import {
+  analyticsFilterRegistry,
+  attachSavedFilterScopePreference,
+  parseFilterDsl,
+  savedFilterScopePreferenceFromDocument,
+} from "@/lib/filter-contract";
 
 const current = {
   from: "2026-12-14T00:00:00Z",
@@ -679,8 +684,8 @@ describe("Session and Visitor Explore boundary", () => {
       input: { ...input(source), scope },
     });
     const sent = execute.mock.calls[0]?.[1] as
-      { scopePreference?: string } | undefined;
-    return { result, scope: sent?.scopePreference };
+      { scopePreference?: string; filters?: typeof filtered } | undefined;
+    return { result, scope: sent?.scopePreference, filters: sent?.filters };
   };
 
   it("widens an automatic filter scope to whole rows and refuses a narrower one", async () => {
@@ -702,6 +707,31 @@ describe("Session and Visitor Explore boundary", () => {
         },
       });
     }
+    // A scope saved with the filter counts as much as a requested one.
+    const saved = (scope: "session" | "event") =>
+      attachSavedFilterScopePreference(filtered, scope);
+    expect((await dispatched("session", "auto", saved("session"))).scope).toBe(
+      "session",
+    );
+    expect(
+      (await dispatched("session", undefined, saved("event"))).result,
+    ).toMatchObject({
+      error: { issues: [{ path: "scope", code: "scope_narrower_than_rows" }] },
+    });
+    expect(
+      (await dispatched("session", "visitor", saved("session"))).result,
+    ).toMatchObject({
+      error: { issues: [{ path: "scope", code: "scope_conflict" }] },
+    });
+    const unconditional = await dispatched(
+      "visitor",
+      undefined,
+      attachSavedFilterScopePreference(EMPTY_FILTER_DOCUMENT, "event"),
+    );
+    expect(unconditional.scope).toBe("visitor");
+    expect(
+      savedFilterScopePreferenceFromDocument(unconditional.filters),
+    ).toBeUndefined();
     // Without a condition the scope selects nothing.
     expect(
       (await dispatched("visitor", "event", EMPTY_FILTER_DOCUMENT)).scope,

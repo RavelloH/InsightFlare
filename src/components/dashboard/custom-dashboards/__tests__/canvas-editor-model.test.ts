@@ -119,3 +119,40 @@ describe("canvas editor model", () => {
     expect(changeCanvasPreset(spec, "line")).toEqual(newVisual("line"));
   });
 });
+
+describe("changing what a chart is bound to", () => {
+  it("drops field styles the new chart does not draw", () => {
+    const line = autoBindVisual(newVisual("line"), [time, views], "all");
+    const [first, at] = Object.values(line.bindings).flat();
+    const styled = {
+      ...line,
+      overrides: [
+        { ref: at, style: { label: "Named", color: "red" } },
+        { ref: first!, style: { lineStyle: "dashed" } },
+      ],
+    } as unknown as typeof line;
+    expect(changeCanvasPreset(styled, "donut").overrides).toEqual(
+      changeCanvasPreset(styled, "donut").overrides.filter(
+        ({ style }) => !("lineStyle" in style),
+      ),
+    );
+    expect(changeCanvasPreset(styled, "table").overrides).toEqual([
+      { ref: at, style: { label: "Named" } },
+    ]);
+  });
+
+  it("keeps a filled chart to one query", () => {
+    const other = field("other", "integer", "measure", null, "p");
+    const visual = {
+      ...newVisual("donut"),
+      bindings: {
+        category: [{ datasetId: "q", fieldId: "page" }],
+        weight: [{ datasetId: "p", fieldId: "other" }],
+      },
+    };
+    const next = autoBindVisual(visual, [page, views, other], "all");
+    expect(next.bindings.weight).toEqual([
+      { datasetId: "q", fieldId: "views" },
+    ]);
+  });
+});

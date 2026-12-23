@@ -1,7 +1,13 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
 
+import type { CollectRecordV1 } from "../../src/lib/events/collect-batch-v1";
 import { apiRequest, siteQueryPathForWindow } from "../support/api";
-import { signIn, waitForCollectResponse } from "../support/browser";
+import {
+  collectRecords,
+  readCollectToken,
+  signIn,
+  waitForCollectResponse,
+} from "../support/browser";
 import type {
   DashboardPage,
   E2eContext,
@@ -40,20 +46,9 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
     );
     expect(trackingConfig.status).toBe(200);
 
-    const collectPayloads: Array<{ kind?: string; pathname?: string }> = [];
+    const collected: CollectRecordV1[] = [];
     page.on("request", (request) => {
-      if (!request.url().endsWith("/collect") || request.method() !== "POST")
-        return;
-      try {
-        collectPayloads.push(
-          JSON.parse(request.postData() || "{}") as {
-            kind?: string;
-            pathname?: string;
-          },
-        );
-      } catch {
-        // The request itself remains the authoritative browser-side evidence.
-      }
+      collected.push(...collectRecords(request));
     });
     await page.context().clearCookies();
     const initialCollect = waitForCollectResponse(page, {
@@ -69,7 +64,8 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
     expect((await initialCollect).status()).toBe(204);
     await expect(page.locator("#signup")).toBeVisible();
     const signupCollect = waitForCollectResponse(page, {
-      kind: "custom_event",
+      kind: "event",
+      name: "signup_clicked",
       pathname: "/",
     });
     await page.locator("#signup").click();
@@ -90,20 +86,9 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
     expect((await productCollect).status()).toBe(204);
     await expect
       .poll(
-        () =>
-          collectPayloads.filter((entry) => entry.kind === "pageview").length,
+        () => collected.filter((record) => record.kind === "pageview").length,
       )
       .toBeGreaterThanOrEqual(3);
-    expect(collectPayloads).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ kind: "custom_event", pathname: "/" }),
-        expect.objectContaining({
-          kind: "pageview",
-          pathname: "/spa/checkout",
-        }),
-        expect.objectContaining({ kind: "pageview", pathname: "/product" }),
-      ]),
-    );
 
     await signIn(page, "admin", adminPassword);
     await flushSite(page, siteA?.id || "");
@@ -125,20 +110,14 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
       ]),
     );
 
-    const pageviews = collectPayloads
-      .filter(
-        (entry): entry is { kind: "pageview"; pathname: string } =>
-          entry.kind === "pageview" && typeof entry.pathname === "string",
-      )
-      .map((entry) => entry.pathname);
-    const customEvents = collectPayloads
-      .filter(
-        (entry): entry is { kind: "custom_event"; pathname: string } =>
-          entry.kind === "custom_event" && typeof entry.pathname === "string",
-      )
-      .map((entry) => ({
-        eventName: "signup_clicked",
-        pathname: entry.pathname,
+    const pageviews = collected
+      .filter((record) => record.kind === "pageview")
+      .map((record) => record.context.pathname);
+    const customEvents = collected
+      .filter((record) => record.kind === "event")
+      .map((record) => ({
+        eventName: record.name,
+        pathname: record.context.pathname,
       }));
     expect(pageviews).toEqual(["/", "/spa/checkout", "/product"]);
     expect(customEvents).toEqual([
@@ -172,28 +151,14 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
     let bobVisitorId = "";
     const identityContext = await browser.newContext();
     const identityPage = await identityContext.newPage();
-    const collectPayloads: Array<{
-      exitReason?: string;
-      kind?: string;
-      referrerUrl?: string;
-      userId?: string;
-      userName?: string;
-      visitorId?: string;
-      pathname?: string;
-    }> = [];
+    const collected: CollectRecordV1[] = [];
     identityPage.on("request", (request) => {
-      if (!request.url().endsWith("/collect") || request.method() !== "POST")
-        return;
-      try {
-        collectPayloads.push(
-          JSON.parse(
-            request.postData() || "{}",
-          ) as (typeof collectPayloads)[number],
-        );
-      } catch {
-        // The response assertions below remain the authoritative evidence.
-      }
+      collected.push(...collectRecords(request));
     });
+    const pageviews = () =>
+      collected.filter((record) => record.kind === "pageview");
+    const identifies = () =>
+      collected.filter((record) => record.kind === "identify");
 
     try {
       const initialCollect = waitForCollectResponse(identityPage, {
@@ -205,14 +170,10 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
         { waitUntil: "domcontentloaded" },
       );
       expect((await initialCollect).status()).toBe(204);
-      const initialPageview = collectPayloads.find(
-        (payload) => payload.kind === "pageview",
-      );
+      const initialPageview = pageviews()[0];
       expect(initialPageview?.userId).toBeUndefined();
       expect(initialPageview?.userName).toBeUndefined();
-      expect(
-        collectPayloads.filter((payload) => payload.kind === "identify"),
-      ).toHaveLength(0);
+      expect(identifies()).toHaveLength(0);
 
       const aliceIdentify = waitForCollectResponse(identityPage, {
         kind: "identify",
@@ -232,12 +193,14 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
       expect((await aliceIdentify).status()).toBe(204);
       aliceVisitorId = initialPageview?.visitorId || "";
       expect(aliceVisitorId).toBeTruthy();
-      expect(collectPayloads.at(-1)).toMatchObject({
-        kind: "identify",
-        userId: aliceId,
-        userName: "Alice",
-        visitorId: aliceVisitorId,
-      });
+      // A Visit carries its visitor; later records refer to the Visit.
+      expect(identifies()).toEqual([
+        expect.objectContaining({
+          userId: aliceId,
+          userName: "Alice",
+          visitId: initialPageview?.visitId,
+        }),
+      ]);
 
       const resetLeave = waitForCollectResponse(identityPage, {
         kind: "leave",
@@ -256,26 +219,21 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
       });
       expect((await resetLeave).status()).toBe(204);
       expect((await resetPageview).status()).toBe(204);
-      const resetLeavePayload = collectPayloads.find(
-        (payload) =>
-          payload.kind === "leave" && payload.exitReason === "identity_reset",
-      );
-      const resetPageviewPayload = collectPayloads.find(
-        (payload, index) =>
-          index > 0 &&
-          payload.kind === "pageview" &&
-          payload.visitorId !== aliceVisitorId,
-      );
-      expect(resetLeavePayload).toMatchObject({
-        exitReason: "identity_reset",
-        userId: aliceId,
-        userName: "Alice",
-        visitorId: aliceVisitorId,
-      });
+      expect(collected.filter((record) => record.kind === "leave")).toEqual([
+        expect.objectContaining({
+          reason: "manual",
+          visitId: initialPageview?.visitId,
+        }),
+      ]);
+      expect(pageviews()).toHaveLength(2);
+      const resetPageviewPayload = pageviews()[1];
       expect(resetPageviewPayload).toMatchObject({
-        referrerUrl: "",
+        context: { referrerUrl: "" },
         visitorId: expect.any(String),
       });
+      // Nothing may link the next account back to the previous one.
+      expect(resetPageviewPayload?.previousVisitId).toBeUndefined();
+      expect(resetPageviewPayload?.visitId).not.toBe(initialPageview?.visitId);
       expect(resetPageviewPayload?.userId).toBeUndefined();
       expect(resetPageviewPayload?.userName).toBeUndefined();
       expect(resetPageviewPayload?.visitorId).not.toBe(aliceVisitorId);
@@ -297,11 +255,12 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
       );
       expect((await bobIdentify).status()).toBe(204);
       bobVisitorId = resetPageviewPayload?.visitorId || "";
-      expect(collectPayloads.at(-1)).toMatchObject({
-        kind: "identify",
+      expect(bobVisitorId).toBeTruthy();
+      expect(identifies()).toHaveLength(2);
+      expect(identifies()[1]).toMatchObject({
         userId: bobId,
         userName: "Bob",
-        visitorId: bobVisitorId,
+        visitId: resetPageviewPayload?.visitId,
       });
       expect(bobVisitorId).not.toBe(aliceVisitorId);
     } finally {
@@ -570,9 +529,7 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
       const botPage = await botContext.newPage();
       let botCollects = 0;
       botPage.on("request", (request) => {
-        if (request.url().endsWith("/collect") && request.method() === "POST") {
-          botCollects += 1;
-        }
+        botCollects += collectRecords(request).length;
       });
       await botPage.goto(
         `${testSiteURL}/?siteId=${encodeURIComponent(siteA?.id || "")}`,
@@ -593,14 +550,7 @@ export function registerTrackingRealtimeScenarios(context: E2eContext) {
       },
     );
     expect(customBlockConfig.status).toBe(200);
-    const collectToken = await page.evaluate(async (siteId) => {
-      const script = await fetch(
-        `/script.js?siteId=${encodeURIComponent(siteId)}`,
-        { cache: "no-store" },
-      ).then((response) => response.text());
-      return script.match(/"collectToken":"([^"\\]+)"/)?.[1] || "";
-    }, siteA?.id || "");
-    expect(collectToken).not.toBe("");
+    const collectToken = await readCollectToken(page, siteA?.id || "");
     const customBlockedStatus = await page.evaluate(
       async ({ collectToken, siteId, timestamp }) => {
         const response = await fetch("/collect", {
@@ -1122,9 +1072,13 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           );
           const response = await received;
           expect(response.status()).toBe(204);
-          return response.request().postDataJSON() as {
-            visitorId: string;
-          };
+          const record = collectRecords(response.request()).find(
+            (record) =>
+              record.kind === "pageview" && record.context.pathname === path,
+          );
+          if (record?.kind !== "pageview" || !record.visitorId)
+            throw new Error("Missing the collected pageview visitor");
+          return { visitorId: record.visitorId };
         };
         const first = await collect("/preview-initial");
         await context.flushSite(page, id);
@@ -1294,7 +1248,8 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
           .toBe(payload.viewsBaseline.distinct.sessionIds[0]);
         await assertLive(2, 1, 1, 0);
         const custom = waitForCollectResponse(v, {
-          kind: "custom_event",
+          kind: "event",
+          name: "signup_clicked",
           pathname: "/preview-next",
         });
         await v.locator("#signup").click();

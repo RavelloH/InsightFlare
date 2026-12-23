@@ -332,19 +332,38 @@ export function EventsClientPage({
   );
   const initialLoading = summaryQuery.isPending && !summaryQuery.data;
 
-  // System events (kind != custom) are separate identities; their drill-down
-  // is not routed by name, so a name click must never open the same-named
-  // ordinary event.
-  const systemEventLabels = useRef(new Set<string>());
+  // System events (kind != custom) are separate identities: a click opens them
+  // by key, never the same-named ordinary event.
+  const systemEventKeys = useRef(new Map<string, string>());
   const openEventType = useCallback(
-    (eventName: string) => {
-      if (systemEventLabels.current.has(eventName)) return;
-      const target = detailQueryTarget(pathname, searchParams, eventName);
+    (label: string) => {
+      const target = detailQueryTarget(
+        pathname,
+        searchParams,
+        systemEventKeys.current.get(label) ?? label,
+      );
       if (!target) return;
       openedDetailFromListRef.current = true;
       pushUrlWithoutNavigation(target);
     },
     [pathname, searchParams],
+  );
+  // The chart reports only the raw name; do not guess between two identities.
+  const trendSeries = trend.series;
+  const openTrendEvent = useCallback(
+    (eventName: string) => {
+      const matches = trendSeries.filter(
+        (series) => series.eventName === eventName,
+      );
+      if (matches.length > 1) return;
+      const [series] = matches;
+      openEventType(
+        series?.kind && series.kind !== "custom" && series.eventKey
+          ? series.eventKey
+          : eventName,
+      );
+    },
+    [openEventType, trendSeries],
   );
   const closeEventType = useCallback(() => {
     const params = new URLSearchParams(globalThis.window.location.search);
@@ -367,8 +386,8 @@ export function EventsClientPage({
   );
   const eventCardDataOverride = useMemo<OverviewPagesSectionCardData>(() => {
     for (const row of summary.cards.event.name)
-      if (row.kind && row.kind !== "custom")
-        systemEventLabels.current.add(row.label);
+      if (row.kind && row.kind !== "custom" && row.eventKey)
+        systemEventKeys.current.set(row.label, row.eventKey);
     return buildEventCardDataOverride(summary.cards.event.name);
   }, [summary.cards.event.name]);
   const contextCardDataOverride = useMemo<OverviewPagesSectionCardData>(
@@ -391,11 +410,14 @@ export function EventsClientPage({
           transport,
         }).then((page) => {
           if (tab === "name")
-            for (const row of page.items)
-              if ((row as { kind?: string }).kind !== undefined) {
-                const kind = (row as { kind?: string }).kind;
-                if (kind !== "custom") systemEventLabels.current.add(row.label);
-              }
+            for (const row of page.items) {
+              const { kind, eventKey } = row as {
+                kind?: string;
+                eventKey?: string;
+              };
+              if (kind && kind !== "custom" && eventKey)
+                systemEventKeys.current.set(row.label, eventKey);
+            }
           return page;
         });
     return {
@@ -441,7 +463,7 @@ export function EventsClientPage({
           cumulativeLabel={messages.common.cumulativeEvents}
           currentPeriodLabel={messages.dashboardHeader.compareCurrentPeriod}
           comparisonLabel={comparisonLabel}
-          onSelectEvent={openEventType}
+          onSelectEvent={openTrendEvent}
           annotations={annotations}
         />
       </div>

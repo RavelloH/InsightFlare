@@ -359,10 +359,10 @@ export function skillMatchesSearch(id: string, search: string) {
   );
 }
 
-export function skillDirectory() {
+export function skillDirectory(transport?: "mcp") {
   return agentSkills.map(({ id, intent, scope, api, mcp }) => ({
     id,
-    intent,
+    intent: transport === "mcp" ? (mcp?.intent ?? intent) : intent,
     scope,
     interfaces: { api: !!api, mcp: !!mcp },
     ...(mcp ? { tools: mcp.tools } : {}),
@@ -391,7 +391,7 @@ export function readAgentSkill(id: string, transport: "api" | "mcp") {
   }
   return {
     id,
-    intent,
+    intent: mcp?.intent ?? intent,
     scope,
     result,
     interfaces: { api: !!api, mcp: !!mcp },

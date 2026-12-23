@@ -577,6 +577,39 @@ describe("Session and Visitor Explore (migrated SQLite)", () => {
     ).toEqual(["/a", "/b", "/late", "/z"].map(cell));
   });
 
+  it("counts a compared window into the current one's bins", async () => {
+    const statistics = [
+      { id: "spent", operation: "histogram", field: duration, bins: 3 },
+    ] satisfies SessionExploreQuery["statistics"];
+    const input = sessions({
+      statistics,
+      comparison: {
+        referenceTime: createQueryTime(from - 2 * day, from, "UTC", to + day),
+      },
+    });
+    const runtime = createD1TeamQueryRuntime({ env: f.env });
+    const served = await runtime.execute("explore", input);
+    if (!served.ok) throw new Error(served.error.kind);
+    const direct = await read(input);
+    for (const { rows, comparison } of [served.data, direct]) {
+      const intervals = (row: (typeof rows)[number] | undefined) => {
+        const value = row?.statistics?.spent;
+        if (!value || !("bins" in value)) throw new Error("Expected bins");
+        return value.bins.map((bin) =>
+          "interval" in bin ? bin.interval : undefined,
+        );
+      };
+      expect(rows[0]!.statistics!.spent).toMatchObject({
+        sample: { valid: 4 },
+      });
+      // Only "early" was seen before, for 9000 ms: above every current bin.
+      expect(intervals(comparison?.rows[0])).toEqual(intervals(rows[0]));
+      expect(comparison?.rows[0]!.statistics!.spent).toMatchObject({
+        overflow: 1,
+      });
+    }
+  });
+
   it("keeps both repeated local hours apart", async () => {
     const fold = Date.parse("2026-11-01T05:30:00Z");
     const local = fixture(

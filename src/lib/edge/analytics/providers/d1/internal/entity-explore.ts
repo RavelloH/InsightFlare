@@ -231,7 +231,6 @@ function planEntities(
     window,
     atoms,
     outputs,
-    statistics,
     values,
     countsEvents,
     buckets,
@@ -247,7 +246,9 @@ async function readEntities(
   guard: () => void,
 ): Promise<ExploreRow[]> {
   if (!plan) return [];
-  const { range, window, atoms, outputs, statistics, values, buckets } = plan;
+  const { range, window, atoms, outputs, values, buckets } = plan;
+  // A compared window counts into the current one's edges, set after planning.
+  const statistics: readonly EntityStatistic[] = input.statistics ?? [];
   const key = input.source === "session" ? "session_id" : "visitor_id";
   const dims = input.dimensions ?? [];
   const names = dims.map((_, i) => `d${i}`);
@@ -578,7 +579,7 @@ export async function queryEntityExploreFromD1(
           readEntities(
             env,
             side,
-            side === reference ? referencePlan : plan,
+            side.time === reference?.time ? referencePlan : plan,
             guard,
           );
       },

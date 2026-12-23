@@ -10,26 +10,27 @@ import {
 
 import { createDatasetKey, type DatasetRow } from "@/lib/analytics/dataset";
 
+import { chartReferenceLabels } from "./canvas-chart-chrome";
 import { canvasMetricPolarity } from "./canvas-metric-presentation";
 import { canvasComparisonColor, resolveCanvasColor } from "./canvas-palette";
 import { CanvasBarsPlot } from "./canvas-plot-bars";
 import {
   canvasDistributionGroups,
   CanvasDistributionPlot,
+  distributionNote,
 } from "./canvas-plot-distribution";
 import {
+  axisName,
   dataCap,
   drawMode,
   label,
   number,
-  options,
   range,
   referenceByRow,
   referenceTipRows,
   role,
   tickLabel,
   tickText,
-  unit,
 } from "./canvas-plot-fields";
 import { CanvasLayerPlot } from "./canvas-plot-layer";
 import { CanvasPairsPlot } from "./canvas-plot-pairs";
@@ -37,7 +38,11 @@ import { PlotEmpty, plotSelect } from "./canvas-plot-recharts-kit";
 import { svgNiceTicks, type SvgTip } from "./canvas-plot-svg-kit";
 import { CanvasXyPlot } from "./canvas-plot-xy";
 import type { CanvasPlotProps } from "./canvas-render";
-import { type CanvasBoundField, sameCanvasDataset } from "./canvas-view-model";
+import {
+  type CanvasBoundField,
+  completeReferenceRoles,
+  sameCanvasDataset,
+} from "./canvas-view-model";
 
 const PRIMARY = resolveCanvasColor();
 const EMPHASIS = "var(--foreground)";
@@ -112,16 +117,21 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
   if (!data) return null;
   const { series, example, y, xInterval, groups } = data;
   // The header's previous period, read by the same rules and matched by group.
-  const prior = canvasDistributionGroups({
-    ...props,
-    model: { ...props.model, roles: props.model.referenceRoles },
-  });
+  const prior = canvasDistributionGroups(
+    {
+      ...props,
+      model: { ...props.model, roles: completeReferenceRoles(props.model) },
+    },
+    new Set(groups.map((group) => group.key)),
+  );
   const priorOf = new Map(prior?.groups.map((group) => [group.key, group]));
   const polarity = canvasMetricPolarity(y, props.model.visual);
   const full = groups.flatMap((g) => g.rows);
   const priorFull = groups.flatMap((g) => priorOf.get(g.key)?.rows ?? []);
   const xd = nice(
-      range(full.flatMap(({ first, last }) => [first, last])),
+      range(
+        [...full, ...priorFull].flatMap(({ first, last }) => [first, last]),
+      ),
       f,
       true,
     ),
@@ -131,6 +141,8 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
     );
   const x = scale(xd, [f.L, f.R]);
   const items: Item[] = [];
+  // Compared, each lane splits: this period above its axis, the last below.
+  const compared = priorFull.length > 0;
   const bandHeight = (f.B - f.T) / groups.length;
   const groupTicks = groups.map((group, i) => ({
     point: f.T + bandHeight * (i + 0.5),
@@ -153,6 +165,7 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
             half: halfOf(cell.height),
           })),
           axis,
+          compared ? "top" : "both",
         ),
       });
     const previous = priorOf.get(group.key);
@@ -174,6 +187,7 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
             half: halfOf(cell.height),
           })),
           axis,
+          "bottom",
         ),
       });
     for (const [i, v] of group.rows.entries()) {
@@ -185,15 +199,26 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
       ]
         .filter(Boolean)
         .join(" · ");
+      const bounds = label(props, xInterval ?? example, v.row);
       let tip = tipOf(
         props,
-        series
-          ? label(props, series, v.row)
-          : label(props, xInterval ?? example, v.row),
+        series ? label(props, series, v.row) : bounds,
         v.row,
-        [series ? (xInterval ?? example) : undefined, y],
+        [y],
         group.color,
       );
+      if (series)
+        tip = {
+          ...tip,
+          rows: [
+            {
+              label: (xInterval ?? example)?.column.label ?? "",
+              value: bounds,
+              color: group.color,
+            },
+            ...tip.rows.map((row) => ({ ...row, color: undefined })),
+          ],
+        };
       const was = priorCells.get(`${v.first}:${v.last}`);
       if (previous && prior)
         tip = {
@@ -233,30 +258,59 @@ function violin(props: CanvasPlotProps, f: Frame): Scene | null {
           color: group.color,
           text,
           tip,
-          path: `M${x(prev.last)},${axis - previousHalf}L${x(v.last)},${axis - half}L${x(v.last)},${axis + half}L${x(prev.last)},${axis + previousHalf}Z`,
+          path: `M${x(prev.last)},${axis - previousHalf}L${x(v.last)},${axis - half}L${x(v.last)},${axis + (compared ? 0 : half)}L${x(prev.last)},${axis + (compared ? 0 : previousHalf)}Z`,
         });
       }
     }
   }
+  const sampled = example ?? xInterval;
+  const valueField =
+    sampled?.column.type === "interval" && sampled.column.unit
+      ? { ...sampled, column: { ...sampled.column, type: "decimal" as const } }
+      : sampled;
   return {
     // Ticks are values of the sampled field, written in its format.
-    x: ticks(props, f, true, xd, x, example ?? xInterval),
+    x: ticks(props, f, true, xd, x, valueField),
     y: groupTicks,
+    allY: true,
     grid: "x",
-    xName: unit(xInterval ?? example),
-    yName: unit(y),
+    xName: [
+      axisName(props, xInterval ?? example),
+      data.hidden ? `+${data.hidden}` : "",
+      distributionNote(props, xInterval, prior?.xInterval),
+    ]
+      .filter(Boolean)
+      .join(" · "),
     items,
+    ...(compared
+      ? {
+          legend: [
+            {
+              key: "current",
+              label: props.messages.customDashboards.card.currentPeriod,
+              color: PRIMARY,
+            },
+            {
+              key: "previous",
+              label: chartReferenceLabels(props.messages).previous,
+              color: canvasComparisonColor(0, 1),
+              dashed: true,
+            },
+          ],
+        }
+      : {}),
   };
 }
 
 /**
- * One smooth, mirrored violin outline through the bin midpoints. Quadratic
+ * One smooth violin outline through the bin midpoints, mirrored or one half. Quadratic
  * segments between midpoints stay inside the points' hull, so the edge never
  * crosses the axis.
  */
 function violinOutline(
   bins: readonly { from: number; to: number; half: number }[],
   axis: number,
+  side: "both" | "top" | "bottom",
 ): string {
   const first = bins[0],
     last = bins[bins.length - 1];
@@ -275,6 +329,8 @@ function violinOutline(
       })
       .join("");
   const bottom = [...top].reverse();
+  if (side === "top") return `M${first.from},${axis}${edge(top, -1)}Z`;
+  if (side === "bottom") return `M${last.to},${axis}${edge(bottom, 1)}Z`;
   return `M${first.from},${axis}${edge(top, -1)}L${last.to},${axis}${edge(bottom, 1)}Z`;
 }
 
@@ -296,6 +352,21 @@ function box(props: CanvasPlotProps, f: Frame): Scene | null {
     [hi, q1, q3, m].some((f) => f.column.unit !== lo.column.unit)
   )
     return null;
+  // Without a bound group, the query's own categories still name each box.
+  const names: CanvasBoundField[] = group
+    ? [group]
+    : dataset.columns
+        .filter(
+          ({ role, semanticType }) =>
+            role === "dimension" && semanticType !== "distribution-bin",
+        )
+        .map((column) => ({
+          ref: { datasetId: dataset.id, fieldId: column.id },
+          column,
+          dataset,
+        }));
+  const nameOf = (row: DatasetRow) =>
+    names.map((field) => label(props, field, row)).join(" / ");
   const items: Item[] = [];
   const summaries = dataset.rows.flatMap((row) => {
     const lower = number(lo, row),
@@ -364,17 +435,11 @@ function box(props: CanvasPlotProps, f: Frame): Scene | null {
     const key = createDatasetKey(row.key),
       mid = f.T + (i + 0.5) * h,
       labelText = [
-        label(props, group, row),
+        nameOf(row),
         ...([lo, q1, m, q3, hi] as const).map((f) => label(props, f, row)),
       ].join(" · ");
     const was = priorOf(row);
-    const base = tipOf(props, label(props, group, row), row, [
-      lo,
-      q1,
-      m,
-      q3,
-      hi,
-    ]);
+    const base = tipOf(props, nameOf(row), row, [lo, q1, m, q3, hi]);
     const tip = previous.median
       ? {
           ...base,
@@ -450,9 +515,10 @@ function box(props: CanvasPlotProps, f: Frame): Scene | null {
     grid: "x",
     y: visible.map(({ row }, i) => ({
       point: f.T + (i + 0.5) * h,
-      text: tickLabel(props, group, row),
+      text: names.length === 1 ? tickLabel(props, names[0], row) : nameOf(row),
     })),
-    xName: unit(lo),
+    allY: true,
+    xName: axisName(props, lo),
     items,
     shown: [visible.length, summaries.length],
   };
@@ -474,10 +540,7 @@ export function CanvasCartesianPlot(props: CanvasPlotProps) {
   const mode = drawMode(props);
   const layered =
     mode === null ||
-    ["line", "area", "time-bar", "combo", "range-band", "bump"].includes(
-      mode,
-    ) ||
-    (mode === "category-bar" && options(props).orientation !== "horizontal");
+    ["line", "area", "time-bar", "combo", "range-band", "bump"].includes(mode);
   if (layered) return <CanvasLayerPlot {...props} />;
   if (mode === "scatter" || mode === "bubble")
     return <CanvasXyPlot {...props} />;

@@ -833,6 +833,8 @@ interface StaticTable {
   readonly id: string;
   readonly columns: readonly DatasetColumn[];
   readonly grain?: string;
+  /** Which reporting range its rows cover; equal numbers share one. */
+  readonly range?: number;
   readonly deferred?: DeferredFields;
 }
 
@@ -1319,7 +1321,10 @@ export function inferCanvasCardSchema(
   const schemas = new Map<string, CanvasDatasetSchema>();
   const tables = new Map<string, StaticTable>();
   const depths = new Map<string, number>();
+  const ranges: string[] = [];
   for (const [index, query] of card.queries.entries()) {
+    const range = JSON.stringify(query.context?.range ?? null);
+    if (!ranges.includes(range)) ranges.push(range);
     try {
       const storedRaw =
         isPrivateStoredHourQuery(query) &&
@@ -1337,8 +1342,19 @@ export function inferCanvasCardSchema(
             grain: "visit-observation-hour",
           }
         : queryColumns(query);
-      const table = { id: query.id, columns, ...(grain ? { grain } : {}) };
-      schemas.set(query.id, { ...table, status: "known", kind });
+      const table = {
+        id: query.id,
+        columns,
+        ...(grain ? { grain } : {}),
+        range: ranges.indexOf(range),
+      };
+      schemas.set(query.id, {
+        id: query.id,
+        columns,
+        ...(grain ? { grain } : {}),
+        status: "known",
+        kind,
+      });
       if (kind === "table") tables.set(query.id, table);
       depths.set(query.id, 0);
     } catch (error) {
@@ -1439,6 +1455,20 @@ export function inferCanvasCardSchema(
         path,
         () => declaredColumns(node, inputs, path),
       );
+      if (
+        node.kind === "align" &&
+        inputs[0]!.range !== inputs[1]!.range &&
+        node.params.keys.some(
+          ({ left }) =>
+            inputs[0]!.columns.find(({ id }) => id === left)?.type ===
+            "instant",
+        )
+      )
+        failCanvasTransform(
+          "incompatible_keys",
+          path,
+          "Time keys require equal reporting windows, timezone and bucket grain",
+        );
       const grain =
         node.kind === "compareStoredPeriods"
           ? "paired-visit-period"
@@ -1465,7 +1495,12 @@ export function inferCanvasCardSchema(
           }
         }
       }
-      tables.set(node.id, { ...table, deferred, firstTimeDimension });
+      tables.set(node.id, {
+        ...table,
+        range: inputs[0]?.range,
+        deferred,
+        firstTimeDimension,
+      });
       depths.set(node.id, depth);
       schemas.set(
         node.id,

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
+import { DASHBOARD_LIMITS } from "@/lib/custom-dashboards/contract/config";
 import {
   compileCanvasVisualization,
   getCanvasPreset,
   P3_PRESETS,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
+import { isCanvasUiTestDashboard } from "@/lib/custom-dashboards/demo/canvas-dev-fixtures";
 import {
   CANVAS_STRESS_DASHBOARD_ID,
   demoCanvasShowcases,
@@ -51,16 +53,77 @@ function emptyCells(
 }
 
 describe("registry-backed Canvas showcase", () => {
+  it("gives every preset a dedicated UI test page with its sizes and data states", async () => {
+    const dashboards = demoCanvasShowcases().filter(({ name }) =>
+      isCanvasUiTestDashboard(name),
+    );
+    expect(new Set(dashboards.map(({ id }) => id)).size).toBe(
+      dashboards.length,
+    );
+    for (const { config } of dashboards) {
+      const presetIds = config.cards.map((card) =>
+        card.visualization.mode === "preset"
+          ? card.visualization.presetId
+          : null,
+      );
+      expect(new Set(presetIds).size).toBe(1);
+      expect(config.cards.length).toBeLessThanOrEqual(DASHBOARD_LIMITS.cards);
+    }
+    for (const { id, allowedSizes } of P3_PRESETS) {
+      const pages = dashboards.filter(({ config }) =>
+        config.cards.some(
+          ({ visualization }) =>
+            visualization.mode === "preset" && visualization.presetId === id,
+        ),
+      );
+      expect(pages.length, id).toBeGreaterThan(0);
+      expect(
+        new Set(
+          pages.flatMap(({ config }) =>
+            config.layout.items.map(({ size }) => size),
+          ),
+        ),
+        id,
+      ).toEqual(new Set(allowedSizes));
+      if (["metric", "metric-list", "gauge", "text"].includes(id)) continue;
+      const primary = pages[0]!.config;
+      for (const size of allowedSizes) {
+        expect(
+          primary.layout.items.some(
+            (item) => item.size === size && item.cardId === `ui-empty-${size}`,
+          ),
+          id,
+        ).toBe(true);
+      }
+    }
+    const retention = dashboards.find(({ name }) => name === "UI 测试 · 留存")!;
+    const card = retention.config.cards.find(
+      ({ id }) => id === "ui-empty-bigCube",
+    )!;
+    const result = await readDemoCanvasCardData({
+      config: retention.config,
+      card,
+      nowMs: Date.UTC(2026, 11, 16, 19),
+    });
+    expect(result.status).toBe("ok");
+    expect(result.datasets).toHaveLength(1);
+    expect(result.datasets[0]?.rows).toEqual([]);
+  });
+
   it("registers 47 real Demo presets and every legal size in isolated QA resources", () => {
     const showcase = demoCanvasShowcases();
     const visible = showcase.filter(({ id }) => !isHiddenCanvasShowcase(id));
     const normal = visible.filter(
-      // TEMPORARY: skip the dev pages from canvas-dev-fixtures.ts.
+      // The UI test pages repeat every preset.
       ({ id, name }) =>
-        !isCanvasOptionsDashboard(id) && !name.startsWith("TEMP · "),
+        !isCanvasOptionsDashboard(id) && !isCanvasUiTestDashboard(name),
     );
-    const options = visible.filter(({ id }) => isCanvasOptionsDashboard(id));
+    const options = showcase.filter(({ id }) => isCanvasOptionsDashboard(id));
     const matrix = showcase.filter(({ id }) => isCanvasSizeProofDashboard(id));
+    expect(visible.filter(({ name }) => isCanvasUiTestDashboard(name))).toEqual(
+      [],
+    );
+    expect(visible.filter(({ name }) => name === "Showcase")).toHaveLength(1);
     const stress = showcase.find(
       ({ id }) => id === CANVAS_STRESS_DASHBOARD_ID,
     )!;
@@ -69,7 +132,15 @@ describe("registry-backed Canvas showcase", () => {
       new TextEncoder().encode(JSON.stringify(stress.config)).byteLength,
     ).toBeLessThanOrEqual(256 * 1024);
     expect(
-      normal.flatMap(({ config }) => config.cards.map(({ id }) => id)).sort(),
+      [
+        ...new Set(
+          normal.flatMap(({ config }) =>
+            config.cards.map(({ visualization }) =>
+              visualization.mode === "preset" ? visualization.presetId : "",
+            ),
+          ),
+        ),
+      ].sort(),
     ).toEqual(P3_PRESETS.map(({ id }) => id).sort());
     expect(
       matrix.flatMap(({ config }) => config.cards.map(({ id }) => id)).sort(),
@@ -89,9 +160,11 @@ describe("registry-backed Canvas showcase", () => {
     );
     for (const id of optionIds.filter((id) => !id.includes("--")))
       expect(getCanvasPreset(id.split("_")[0]!)).toBeDefined();
-    for (const { config } of visible) {
-      expect(config.cards.length).toBeLessThanOrEqual(48);
-      expect(emptyCells(config.layout.items)).toBe(0);
+    for (const { config, name } of visible) {
+      expect(config.cards.length).toBeLessThanOrEqual(DASHBOARD_LIMITS.cards);
+      // The UI test pages are not laid out to fill their rows.
+      if (!isCanvasUiTestDashboard(name))
+        expect(emptyCells(config.layout.items)).toBe(0);
     }
     for (const { config } of showcase)
       for (const { cardId, size } of config.layout.items) {
@@ -127,8 +200,8 @@ describe("registry-backed Canvas showcase", () => {
     const nowMs = Date.UTC(2026, 11, 16, 19, 0);
     const problems: string[] = [];
     for (const { config, id, name } of demoCanvasShowcases())
-      // TEMPORARY: the dev pages from canvas-dev-fixtures.ts break cards on purpose.
-      if (!isHiddenCanvasShowcase(id) && !name.startsWith("TEMP · "))
+      // The UI test pages break cards on purpose.
+      if (!isHiddenCanvasShowcase(id) && !isCanvasUiTestDashboard(name))
         for (const card of config.cards) {
           const result = await readDemoCanvasCardData({ config, card, nowMs });
           const presetId =

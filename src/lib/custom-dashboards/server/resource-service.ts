@@ -738,7 +738,15 @@ export async function runDashboardResource(
               ]
             : null;
         },
-        executeFixed: executeQuery,
+        // The online trend is the dashboard page's own extra; the public query
+        // contract rejects it.
+        executeFixed: (request) => {
+          const { includeOnlineTrend, ...params } = (request.params ??
+            {}) as Record<string, unknown>;
+          return executeQuery(
+            includeOnlineTrend === undefined ? request : { ...request, params },
+          );
+        },
         executeExplore: access.executeCanvasExplore,
       });
       return {

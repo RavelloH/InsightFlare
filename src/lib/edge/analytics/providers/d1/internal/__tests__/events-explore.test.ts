@@ -22,6 +22,10 @@ import {
 } from "@/lib/edge/analytics/contract/operations/explore";
 import { VISIT_SOURCE_COLUMNS } from "@/lib/edge/analytics/providers/d1/internal/core-sources";
 import { queryEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
+import {
+  attachExploreStatistics,
+  readExploreStatistics,
+} from "@/lib/edge/analytics/providers/d1/internal/explore-statistics";
 import { visitReportCanOmitEvents } from "@/lib/edge/analytics/providers/d1/internal/scoped-dataset";
 import { queryVisitExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
@@ -145,6 +149,59 @@ function query(overrides: Partial<EventExploreQuery> = {}): EventExploreQuery {
 }
 
 describe("A2 Event Explore SQLite raw oracle", () => {
+  it("keeps ordinary and system outbound separate in nested key predicates", async () => {
+    const { db, env } = fixture();
+    try {
+      db.exec(
+        "INSERT INTO event_names(id,site_pk,name) VALUES (-100,NULL,'#outbound_click'),(4,1,'#outbound_click'),(5,1,'outbound_click')",
+      );
+      insertFixtureEvent(db, {
+        sitePk: 1,
+        eventId: "registered-outbound",
+        eventNameId: -100,
+        occurredAt: 180,
+        source: "browser",
+      });
+      insertFixtureEvent(db, {
+        sitePk: 1,
+        eventId: "custom-hash-outbound",
+        eventNameId: 4,
+        occurredAt: 180,
+        source: "server",
+      });
+      insertFixtureEvent(db, {
+        sitePk: 1,
+        eventId: "ordinary-outbound",
+        eventNameId: 5,
+        occurredAt: 180,
+        source: "internal",
+      });
+      const runtime = createD1SiteQueryRuntime({ env, siteId: "site-a" });
+      for (const [key, source] of [
+        ["custom:outbound_click", "internal"],
+        ["system:#outbound_click", "browser"],
+        ["custom:#outbound_click", "server"],
+      ]) {
+        const result = await runtime.execute("explore", {
+          ...query({
+            eventTargets: undefined,
+            filters: parseFilterDsl(
+              `EVENT { $.key eq "${key}" AND $.source eq "${source}" } exists`,
+              analyticsFilterRegistry,
+            ),
+          }),
+          source: "event",
+        });
+        expect(result, JSON.stringify(result)).toMatchObject({
+          ok: true,
+          data: { rows: [{ measures: { events: 1 } }] },
+        });
+      }
+    } finally {
+      db.close();
+    }
+  });
+
   it("uses proven clean rollups, dirty/incomplete facts and partial edges with truthful source labels", async () => {
     const { db, env } = fixture();
     try {
@@ -1868,5 +1925,134 @@ describe("P3 Explore statistics in the real SQLite providers", () => {
     } finally {
       db.close();
     }
+  });
+});
+
+describe("statistic projection integrity", () => {
+  const statistics = [
+    {
+      id: "median",
+      operation: "median",
+      field: { kind: "property", path: "/x", valueType: "number" },
+    },
+  ] as never[];
+  const planned = {
+    ctes: "WITH facts AS (SELECT 1)",
+    aggregateSql: "SELECT 1 AS n",
+    aggregateColumns: ["n"],
+    from: "facts",
+    groupBy: [],
+    dimensions: [],
+    chronological: "1",
+    values: [["x"]] as const,
+    onGroup: () => "[]",
+  };
+  const read = (
+    results: { kind: string; payload: string | null }[],
+    overrides: Partial<typeof planned> = {},
+  ) => {
+    const statement = {
+      bind: () => statement,
+      all: async () => ({ success: true, results, meta: {} }),
+    };
+    return readExploreStatistics(
+      { DB: { prepare: () => statement } } as never,
+      { ...planned, ...overrides },
+      [],
+      statistics,
+      () => {},
+    );
+  };
+  const fact = (value: unknown) => ({
+    kind: "fact",
+    payload: JSON.stringify(value),
+  });
+
+  it("evaluates a well-formed projection, and an empty one", async () => {
+    const result = await read([
+      { kind: "aggregate", payload: "[2]" },
+      fact([1, 2, null, [[["integer", "5"]]]]),
+      fact([1, 1, [], [[["integer", "1"]]]]),
+    ]);
+    expect(result.aggregates).toEqual([{ n: 2 }]);
+    expect(result.byKey.get("[]")?.median).toMatchObject({ value: "3" });
+    const empty = await read([]);
+    expect(empty.byKey.get("[]")?.median).toMatchObject({ value: null });
+  });
+
+  it.each([
+    ["no payload", [{ kind: "fact", payload: null }]],
+    ["a non-array payload", [fact({})]],
+    ["a short fact", [fact([1, 1, []])]],
+    ["an unknown row kind", [{ kind: "other", payload: "[1,1,[],[[]]]" }]],
+    ["a non-array value", [fact([1, 1, [], [7]])]],
+    ["a group without its first fact", [fact([1, 2, null, [[["missing"]]]])]],
+    ["a container field", [fact([1, 1, [], [[["invalid"]]]])]],
+  ])("refuses %s", async (_label, results) => {
+    await expect(read(results)).rejects.toMatchObject({
+      name: expect.stringContaining("Error"),
+    });
+  });
+
+  it("refuses a projection over its budget", async () => {
+    await expect(
+      read([{ kind: "budget", payload: null }]),
+    ).rejects.toMatchObject({
+      domainError: { kind: "query-cost-exceeded" },
+    });
+  });
+
+  it("passes on failures that are not about the input", async () => {
+    await expect(
+      read([fact([1, 1, [], [[["missing"]]]])], {
+        onGroup: () => {
+          throw new TypeError("boom");
+        },
+      }),
+    ).rejects.toThrow("boom");
+  });
+
+  it("requires statistics for every returned row", () => {
+    const row = { key: "a", measures: {} } as never;
+    expect(attachExploreStatistics(row, undefined)).toBe(row);
+    expect(() => attachExploreStatistics(row, new Map())).toThrow();
+  });
+});
+
+describe("binned statistic projection", () => {
+  it("resolves the edges of every group before counting", async () => {
+    const results = [
+      { kind: "fact", payload: '[1,1,[],[[["integer","0"]]]]' },
+      { kind: "fact", payload: '[1,2,null,[[["integer","4"]]]]' },
+    ];
+    const statement = {
+      bind: () => statement,
+      all: async () => ({ success: true, results, meta: {} }),
+    };
+    const result = await readExploreStatistics(
+      { DB: { prepare: () => statement } } as never,
+      {
+        ctes: "WITH facts AS (SELECT 1)",
+        aggregateSql: "SELECT 1 AS n",
+        aggregateColumns: ["n"],
+        from: "facts",
+        groupBy: [],
+        dimensions: [],
+        chronological: "1",
+        values: [["x"]],
+        onGroup: () => "[]",
+      },
+      [],
+      [
+        {
+          id: "h",
+          operation: "histogram",
+          field: { kind: "property", path: "/x", valueType: "number" },
+          bins: 2,
+        },
+      ] as never[],
+      () => {},
+    );
+    expect(result.byKey.get("[]")?.h).toMatchObject({ inRange: 2 });
   });
 });

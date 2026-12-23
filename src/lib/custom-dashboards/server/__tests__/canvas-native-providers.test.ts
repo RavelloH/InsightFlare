@@ -160,7 +160,9 @@ function createFixture(trace?: SqliteD1Trace) {
   event.run(1, "browser", 100, startMs + 6 * 60_000, "browser", "p2");
   event.run(1, "server", 100, startMs + 8 * 60_000, "server", null);
   event.run(2, "private", 101, startMs + 7 * 60_000, "browser", "b1");
-  const doRead = vi.fn(async () => Response.json({ activeNow: 7 }));
+  const doRead = vi.fn(async () =>
+    Response.json({ activeNow: 7, events: [], visits: [] }),
+  );
   const namespace = {
     idFromName: vi.fn((siteId: string) => siteId),
     get: vi.fn(() => ({ fetch: doRead })),
@@ -417,9 +419,12 @@ describe("P3 private Canvas executes the authenticated native providers", () => 
       expect(get(result.datasets, "live").totals?.value).toEqual(
         datasetValue(7),
       );
+      const trend = get(result.datasets, "live").metadata.realtimeOnlineTrend;
+      expect(trend?.points).toHaveLength(25);
+      expect(trend?.points.at(-1)?.value).toBe(7);
       expect(namespace.idFromName).toHaveBeenCalledExactlyOnceWith("a");
       expect(doRead).toHaveBeenCalledExactlyOnceWith(
-        "https://ingest.internal/active",
+        expect.stringContaining("https://ingest.internal/snapshot?"),
         expect.objectContaining({ method: "GET" }),
       );
       expect(await read("other")).toMatchObject({
@@ -510,6 +515,64 @@ describe("P3 private Canvas executes the authenticated native providers", () => 
         await expect(pending).rejects.toMatchObject({ code: invalid.code });
       }
       expect(authorize).not.toHaveBeenCalled();
+    } finally {
+      db.close();
+    }
+  });
+
+  it("reads the previous period of a funnel and a cohort report that a card compares", async () => {
+    const { db, env } = createFixture();
+    try {
+      db.prepare(
+        `INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,started_at,last_activity_at,duration_ms,status,pathname,hostname,country)
+        VALUES(1,'a','before','s-prev','u-prev',?1,?1,100,'complete','/start','fixture.test','US')`,
+      ).run(startMs - 10 * 60_000);
+      const funnel = await createD1FunnelDefinitionResource(env).create(
+        "a",
+        "Start then finish",
+        {
+          filterDslVersion: 1,
+          progressionScope: "session",
+          conversionWindowMs: null,
+          steps: [
+            { id: "start", name: "Start", filterDsl: 'page.path eq "/start"' },
+            { id: "finish", name: "Finish", filterDsl: 'page.path eq "/done"' },
+          ],
+        },
+      );
+      const compared = {
+        ...context,
+        filterDsl: "",
+        comparison: "previous",
+      } as const;
+      const chosen = config([
+        fixed("funnel", "funnel.steps", "ordered-steps", {
+          sourceParams: { funnelId: funnel.id },
+          context: compared,
+        }),
+        fixed("cohort", "retention.cohorts", "cohort-matrix", {
+          semanticParams: { granularity: "day" },
+          context: compared,
+        }),
+      ]);
+      const result = await readPrivateCanvasCardData(request, env, {
+        session: claims("member"),
+        dashboardTeamId: "t",
+        config: chosen,
+        card: chosen.cards[0]!,
+        timeRange,
+        nowMs,
+      });
+      expect(result.queries.map(({ status }) => status)).toEqual(["ok", "ok"]);
+      const counts = (datasets: readonly TypedDataset[]) => {
+        const steps = get(datasets, "funnel");
+        if (steps.kind !== "funnel") throw new Error("expected a funnel");
+        return steps.business.steps.map(({ progression }) => progression.count);
+      };
+      expect(counts(result.datasets)).toEqual([2, 1]);
+      expect(counts(result.referenceDatasets)).toEqual([1, 0]);
+      expect(get(result.referenceDatasets, "cohort").kind).toBe("cohort");
+      expect(result.queriesExecuted).toBe(4);
     } finally {
       db.close();
     }

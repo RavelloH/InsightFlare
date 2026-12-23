@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+﻿import { readFileSync } from "node:fs";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -10,7 +10,6 @@ import {
   createLogDoRuntime,
   instrumentLogDoStorage,
 } from "@/lib/edge/ingest/v2/runtime-host";
-import { wantsLogDo } from "@/lib/edge/ingest/v2/selection";
 import {
   initializeWalMeta,
   initializeWalSchema,
@@ -568,7 +567,7 @@ describe("LogDO formal Durable Object routing", () => {
       INSIGHTFLARE_E2E: "1",
     } as Env;
     const open = (
-      overrides: Partial<Env> = {},
+      overrides: Partial<Env> & Record<string, unknown> = {},
       name: string | null = "site",
     ) => {
       const state = {
@@ -619,53 +618,28 @@ describe("LogDO formal Durable Object routing", () => {
     };
   }
 
-  it("defaults to V2 and honors explicit V1 and the deployment allowlist", async () => {
+  function seedLegacyVisit(f: ReturnType<typeof fixture>) {
+    f.open({}, null);
+    f.storage.db
+      .prepare(
+        `INSERT INTO buffered_visits
+       (visit_id, site_id, visitor_id, session_id, status, started_at,
+        last_activity_at, pathname, hostname, created_at, updated_at)
+       VALUES ('old', 'site', 'visitor', 'old-session', 'open',
+        ?, ?, '/', 'example.com', ?, ?)`,
+      )
+      .run(now, now, now, now);
+  }
+
+  it("never routes an unidentifiable opaque namespace to the legacy writer", async () => {
     const f = fixture();
     try {
-      expect(wantsLogDo({}, "site")).toBe(true);
-      expect(wantsLogDo({}, "")).toBe(false);
-      expect(wantsLogDo({ INGEST_ENGINE: "v1" }, "site")).toBe(false);
-      expect(wantsLogDo({ INGEST_ENGINE_V2_SITES: "site" }, "site")).toBe(true);
-      expect(wantsLogDo({ INGEST_ENGINE_V2_SITES: "other" }, "site")).toBe(
-        false,
-      );
-      expect(wantsLogDo({ INGEST_ENGINE_V2_SITES: "" }, "site")).toBe(false);
-      expect(wantsLogDo({ INGEST_ENGINE_V2_SITES: "*" }, "site")).toBe(true);
+      const opaque = f.open({}, null);
+      expect((await opaque.fetch(request(pv("new")))).status).toBe(503);
       expect(
-        wantsLogDo(
-          { INGEST_ENGINE: "invalid" as Env["INGEST_ENGINE"] },
-          "site",
-        ),
-      ).toBe(false);
-      expect(wantsLogDo({ INGEST_ENGINE: "v2" }, "site")).toBe(true);
-      expect(
-        wantsLogDo(
-          { INGEST_ENGINE: "v2", INGEST_ENGINE_V2_SITES: " other, site " },
-          "site",
-        ),
-      ).toBe(true);
-      expect(
-        wantsLogDo({ INGEST_ENGINE: "v2", INGEST_ENGINE_V2_SITES: "" }, "site"),
-      ).toBe(false);
-      expect(
-        wantsLogDo(
-          { INGEST_ENGINE: "v1", INGEST_ENGINE_V2_SITES: "*" },
-          "site",
-        ),
-      ).toBe(false);
-      const v1 = f.open({
-        INGEST_ENGINE: "v2",
-        INGEST_ENGINE_V2_SITES: "other",
-      });
-      expect((await v1.fetch(request(pv("old")))).status).toBe(202);
+        f.storage.db.prepare("SELECT visit_id FROM buffered_visits").all(),
+      ).toEqual([]);
       expect(readMigrationMarker(f.storage)).toBeNull();
-      expect(await (await f.get(v1, "/active")).json()).toEqual({
-        ok: true,
-        activeNow: 1,
-      });
-      expect(await (await f.get(v1, "/diagnostic")).json()).not.toHaveProperty(
-        "logdo",
-      );
     } finally {
       f.close();
     }
@@ -674,8 +648,7 @@ describe("LogDO formal Durable Object routing", () => {
   it("activates an unnamed legacy instance from its verified persisted site", async () => {
     const f = fixture();
     try {
-      const old = f.open({ INGEST_ENGINE: "v1" });
-      await old.fetch(request(pv("old")));
+      seedLegacyVisit(f);
       const upgraded = f.open({}, null);
       expect(await (await f.get(upgraded, "/diagnostic")).json()).toMatchObject(
         { visits: { total: 1, dirty: { total: 1 } }, logdo: { engine: "v2" } },
@@ -693,11 +666,10 @@ describe("LogDO formal Durable Object routing", () => {
     }
   });
 
-  it("routes actual V1 -> V2 -> V1 -> V2 requests, forces D1, and reconstructs from the durable marker", async () => {
+  it("routes actual V1 -> V2 and ignores obsolete rollback requests, forces D1, and reconstructs from the durable marker", async () => {
     const f = fixture();
     try {
-      const v1 = f.open({ INGEST_ENGINE: "v1" });
-      await v1.fetch(request(pv("old")));
+      seedLegacyVisit(f);
       const v2 = f.open({
         INGEST_ENGINE: "v2",
         INGEST_ENGINE_V2_SITES: "site",
@@ -736,24 +708,17 @@ describe("LogDO formal Durable Object routing", () => {
       f.clock.mockReturnValue(now + 60_000);
       f.storage.alarmAt = null;
       await reconstructed.alarm();
-      const rollback = f.open({ INGEST_ENGINE: "v1" });
-      expect(
-        await (await f.get(rollback, "/diagnostic")).json(),
-      ).not.toHaveProperty("logdo");
-      expect(readMigrationMarker(f.storage)?.phase).toBe("v1");
-      await rollback.fetch(request(pv("after"), now + 60_000));
-      const second = f.open({ INGEST_ENGINE: "v2" });
-      expect(await (await f.post(second, "/flush?force=1")).json()).toEqual({
-        ok: true,
+      const withOldConfig = f.open({
+        INGEST_ENGINE: "v1",
+        INGEST_ENGINE_V2_SITES: "",
       });
       expect(
-        f.d1.db.prepare("SELECT visit_id FROM visits ORDER BY visit_id").all(),
-      ).toEqual([
-        { visit_id: "after" },
-        { visit_id: "new" },
-        { visit_id: "old" },
-      ]);
+        await (await f.get(withOldConfig, "/diagnostic")).json(),
+      ).toHaveProperty("logdo");
       expect(readMigrationMarker(f.storage)?.phase).toBe("v2");
+      expect(
+        f.d1.db.prepare("SELECT visit_id FROM visits ORDER BY visit_id").all(),
+      ).toEqual([{ visit_id: "new" }, { visit_id: "old" }]);
     } finally {
       f.close();
     }
@@ -767,39 +732,26 @@ describe("LogDO formal Durable Object routing", () => {
         const prepare = vi.spyOn(f.d1, "prepare").mockImplementation(() => {
           throw new Error("D1 unavailable");
         });
-        const deferred = f.open({ INGEST_ENGINE: "v2" });
-        expect(
-          await (await f.get(deferred, "/diagnostic")).json(),
-        ).not.toHaveProperty("logdo");
+        seedLegacyVisit(f);
+        const deferred = f.open();
+        await expect(deferred.fetch(request(pv("new")))).rejects.toThrow(
+          "D1 unavailable",
+        );
         expect(readMigrationMarker(f.storage)).toBeNull();
-        // V1 itself needs D1 for first-time session lookup. Restore D1
-        // before asserting that the selected V1 engine accepts a pageview.
-        prepare.mockRestore();
-        expect((await deferred.fetch(request(pv("old")))).status).toBe(202);
         expect(
-          await (await f.get(deferred, "/diagnostic")).json(),
-        ).not.toHaveProperty("logdo");
+          f.storage.db.prepare("SELECT visit_id FROM buffered_visits").all(),
+        ).toEqual([{ visit_id: "old" }]);
+        prepare.mockRestore();
         f.clock.mockReturnValue(now + 60_000);
         expect(
-          await (await f.get(deferred, "/diagnostic")).json(),
-        ).toHaveProperty("logdo");
-        const offline = vi.spyOn(f.d1, "prepare").mockImplementation(() => {
-          throw new Error("D1 unavailable");
-        });
-        const rollback = f.open({ INGEST_ENGINE: "v1" });
+          (await deferred.fetch(request(pv("new"), now + 60_000))).status,
+        ).toBe(202);
+        expect(await (await f.post(deferred, "/flush?force=1")).json()).toEqual(
+          { ok: true },
+        );
         expect(
-          await (await f.get(rollback, "/diagnostic")).json(),
-        ).toHaveProperty("logdo");
-        expect((await rollback.fetch(request(pv("new")))).status).toBe(202);
-        expect(readMigrationMarker(f.storage)?.phase).toBe("v2");
-        offline.mockRestore();
-        f.clock.mockReturnValue(now + 120_000);
-        expect(
-          await (await f.get(rollback, "/diagnostic")).json(),
-        ).not.toHaveProperty("logdo");
-        expect(
-          f.storage.db
-            .prepare("SELECT visit_id FROM buffered_visits ORDER BY visit_id")
+          f.d1.db
+            .prepare("SELECT visit_id FROM visits ORDER BY visit_id")
             .all(),
         ).toEqual([{ visit_id: "new" }, { visit_id: "old" }]);
       } finally {

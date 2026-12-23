@@ -229,7 +229,11 @@ const SCAFFOLDS: Record<
     },
     event: { dimensions: ["visitedAt", "deviceType"], measures: ["views"] },
   },
-  "calendar-heatmap": { visit: { queries: [trend] }, event: trendRecipe },
+  // Always by the day, whatever interval the dashboard is read at.
+  "calendar-heatmap": {
+    visit: { queries: [visit(trendRecipe)] },
+    event: trendRecipe,
+  },
   combo: {
     visit: {
       queries: [

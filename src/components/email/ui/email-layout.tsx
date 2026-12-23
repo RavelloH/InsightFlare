@@ -1,5 +1,5 @@
 import type { PropsWithChildren } from "react";
-import * as React from "react";
+import type * as React from "react";
 
 import type { Locale } from "@/lib/i18n/config";
 import { NOTIFICATION_EMAIL_MESSAGES } from "@/lib/notifications/email-i18n";
