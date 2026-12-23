@@ -63,7 +63,7 @@ export function createRevenueMetricItems({
     label: string,
     icon: MetricSummaryItem["icon"],
     read: (from: RevenueCurrencyReport) => string | number | null,
-    options: { lowerIsBetter?: boolean; count?: boolean } = {},
+    options: { lowerIsBetter?: boolean; count?: boolean; detail?: string } = {},
   ): MetricSummaryItem => {
     const show = (value: string | number | null) =>
       options.count
@@ -71,7 +71,8 @@ export function createRevenueMetricItems({
         : amount(value === null ? null : String(value));
     const empty = id === "averageOrderValue" ? null : 0;
     const current = report ? read(report) : empty;
-    if (previous === null) return { id, label, icon, value: show(current) };
+    if (previous === null)
+      return { id, label, icon, value: show(current), detail: options.detail };
     const before = previous ? read(previous) : empty;
     return {
       id,
@@ -95,27 +96,46 @@ export function createRevenueMetricItems({
       labels.gross,
       <RiMoneyDollarCircleLine />,
       (row) => row.grossMinor,
+      { detail: labels.grossDetail },
     ),
     metric(
       "refunds",
       labels.refunds,
       <RiArrowGoBackLine />,
       (row) => row.refundsMinor,
-      { lowerIsBetter: true },
+      {
+        lowerIsBetter: true,
+        detail: formatI18nTemplate(labels.refundsDetail, {
+          share: formatRatio(
+            report && report.grossMinor !== "0"
+              ? Number(report.refundsMinor) / Number(report.grossMinor)
+              : null,
+            locale,
+          ),
+        }),
+      },
     ),
-    metric("net", labels.net, <RiWalletLine />, (row) => row.netMinor),
+    metric("net", labels.net, <RiWalletLine />, (row) => row.netMinor, {
+      detail: labels.netDetail,
+    }),
     metric(
       "orders",
       labels.orders,
       <RiShoppingCartLine />,
       (row) => row.orders,
-      { count: true },
+      {
+        count: true,
+        detail: formatI18nTemplate(labels.ordersDetail, {
+          count: numberFormat(locale, report?.refunds ?? 0),
+        }),
+      },
     ),
     metric(
       "averageOrderValue",
       labels.averageOrderValue,
       <RiPriceTag3Line />,
       (row) => row.averageOrderValueMinor,
+      { detail: labels.averageDetail },
     ),
     {
       id: "linkedOrders",

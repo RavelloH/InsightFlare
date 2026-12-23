@@ -1597,13 +1597,10 @@ revenue:
   notLinked: "{none} without identity · {missing} with an unknown visit"
   filterNotice: "The filter selects orders, and refunds follow their order. Refunds without a matching purchase are not counted."
   scopeNotice: "With this filter scope, every order of a matching session or visitor is counted. Orders without that identity are left out."
-  diagnosticsTitle: "Data checks"
   unmatchedRefunds: "Refunds without a matching purchase"
   currencyMismatchedRefunds: "Refunds in a different currency than their purchase"
   overRefundedOrders: "Orders refunded more than their purchase amount"
   trendTitle: "Revenue trend"
-  breakdownTitle: "Revenue breakdown"
-  breakdownHint: "By how the ordering session started. Refunds count toward the source of their order. Select a row to filter."
   campaign: "Campaign"
   country: "Country"
   device: "Device"
@@ -1623,6 +1620,12 @@ revenue:
   refundFull: "Refunded"
   visitNotFound: "Visit not found"
   noIdentity: "No identity"
+  cumulative: "Cumulative revenue"
+  grossDetail: "Paid by customers, with tax and shipping"
+  refundsDetail: "{share} of gross"
+  netDetail: "Gross minus refunds"
+  ordersDetail: "{count} refunds"
+  averageDetail: "Gross divided by orders"
 goals:
   title: Goals
   subtitle: Measure conversion from a single reusable event or page condition.

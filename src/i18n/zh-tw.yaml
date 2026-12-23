@@ -1587,13 +1587,10 @@ revenue:
   notLinked: "{none} 筆未附身分 · {missing} 筆找不到訪問"
   filterNotice: "篩選條件選取訂單，退款跟隨其訂單。找不到對應購買的退款不計入。"
   scopeNotice: "在目前的篩選範圍下，會計入符合條件的工作階段或訪客的全部訂單；沒有對應身分的訂單不計入。"
-  diagnosticsTitle: "資料檢查"
   unmatchedRefunds: "找不到對應購買的退款"
   currencyMismatchedRefunds: "幣別與原購買不同的退款"
   overRefundedOrders: "退款超過購買金額的訂單"
   trendTitle: "收入趨勢"
-  breakdownTitle: "收入細分"
-  breakdownHint: "依下單工作階段的入口來源統計，退款計入原訂單的來源。點擊一列即可篩選。"
   campaign: "廣告活動"
   country: "國家/地區"
   device: "裝置"
@@ -1613,6 +1610,12 @@ revenue:
   refundFull: "已退款"
   visitNotFound: "找不到訪問"
   noIdentity: "未附身分"
+  cumulative: "累計收入"
+  grossDetail: "客戶實付，含稅和運費"
+  refundsDetail: "占購買總額的 {share}"
+  netDetail: "購買總額減去退款"
+  ordersDetail: "{count} 筆退款"
+  averageDetail: "購買總額除以訂單數"
 goals:
   title: 目標分析
   subtitle: 使用一個可重複使用的事件或頁面條件衡量轉換。

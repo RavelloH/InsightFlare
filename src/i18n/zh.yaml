@@ -1584,13 +1584,10 @@ revenue:
   notLinked: "{none} 单没带身份 · {missing} 单找不到访问"
   filterNotice: "筛选条件选中订单，退款跟随其订单。找不到对应购买的退款不计入。"
   scopeNotice: "在当前筛选范围下，会计入符合条件的会话或访客的全部订单；没有对应身份的订单不计入。"
-  diagnosticsTitle: "数据检查"
   unmatchedRefunds: "找不到对应购买的退款"
   currencyMismatchedRefunds: "币种与原购买不同的退款"
   overRefundedOrders: "退款超过购买金额的订单"
   trendTitle: "收入趋势"
-  breakdownTitle: "收入细分"
-  breakdownHint: "按下单会话的入口来源统计，退款计入原订单的来源。点击一行即可筛选。"
   campaign: "广告系列"
   country: "国家/地区"
   device: "设备"
@@ -1610,6 +1607,12 @@ revenue:
   refundFull: "已退款"
   visitNotFound: "找不到访问"
   noIdentity: "没带身份"
+  cumulative: "累计收入"
+  grossDetail: "客户实付，含税和运费"
+  refundsDetail: "占购买总额的 {share}"
+  netDetail: "购买总额减去退款"
+  ordersDetail: "{count} 笔退款"
+  averageDetail: "购买总额除以订单数"
 goals:
   title: 目标分析
   subtitle: 使用一个可复用的事件或页面条件衡量转化。

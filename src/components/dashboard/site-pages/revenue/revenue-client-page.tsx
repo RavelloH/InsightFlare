@@ -1,4 +1,5 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { RevenueTrendChart } from "@insightflare/product-ui/charts";
 import {
   Card,
   CardContent,
@@ -14,9 +15,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@insightflare/ui/select";
-import { RiMoneyDollarCircleLine } from "@remixicon/react";
+import { RiInformationLine, RiMoneyDollarCircleLine } from "@remixicon/react";
 import { useQuery } from "@tanstack/react-query";
 
+import { AnnotationCoverageNotice } from "@/components/dashboard/annotations/annotation-coverage-notice";
+import { useSiteChartAnnotations } from "@/components/dashboard/annotations/site-annotations-context";
 import { ResourceEmptyState } from "@/components/dashboard/common/resource-empty-state";
 import {
   dashboardComparisonLabel,
@@ -34,6 +37,7 @@ import {
   withDashboardFilterSearchParams,
 } from "@/lib/dashboard/filter-state";
 import { numberFormat } from "@/lib/dashboard/format";
+import { formatMinorAmount } from "@/lib/dashboard-api/client/revenue-format";
 import {
   type FilterDocument,
   filterScopePreferenceFromDocument,
@@ -43,17 +47,16 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { revenueRowActive, withRevenueRow } from "@/lib/revenue/filters";
 import type { RevenueDimension, RevenueReport } from "@/lib/revenue/report";
 
-import { RevenueBreakdownCard } from "./revenue-breakdown-card";
+import { RevenueBreakdownSection } from "./revenue-breakdown-section";
 import { REVENUE_KINDS, revenueKindLabel } from "./revenue-kinds";
 import { createRevenueMetricItems } from "./revenue-metrics";
 import { RevenueOrdersSection } from "./revenue-orders-section";
-import { RevenueTrendChart } from "./revenue-trend-chart";
+import { createRevenueTrend } from "./revenue-trend";
 
 const CURRENCY_PARAM = "currency";
 const ALL_KINDS = "all";
 /** The select needs a value for orders without a type. */
 const UNCLASSIFIED = "unclassified";
-const NO_TIMESTAMPS: readonly number[] = [];
 
 const inCurrency = (report: RevenueReport | null | undefined, code: string) =>
   report?.currencies.find((item) => item.currency === code);
@@ -80,31 +83,25 @@ function Notices({
       [labels.overRefundedOrders, diagnostics?.overRefundedOrders],
     ] as const
   ).filter(([, count]) => count);
-  return (
-    <>
-      {filters.root ? (
-        <p className="text-xs text-muted-foreground">
-          {labels.filterNotice}
-          {scope === "session" || scope === "visitor"
-            ? ` ${labels.scopeNotice}`
-            : null}
+  const notes = [
+    ...(filters.root ? [labels.filterNotice] : []),
+    ...(filters.root && (scope === "session" || scope === "visitor")
+      ? [labels.scopeNotice]
+      : []),
+    ...checks.map(
+      ([label, count]) => `${label}: ${numberFormat(locale, count!)}`,
+    ),
+  ];
+  return notes.length ? (
+    <div role="status" className="space-y-1.5 text-xs text-muted-foreground">
+      {notes.map((note) => (
+        <p key={note} className="flex items-start gap-1.5">
+          <RiInformationLine className="mt-0.5 size-3.5 shrink-0" />
+          <span>{note}</span>
         </p>
-      ) : null}
-      {checks.length ? (
-        <div
-          role="status"
-          className="flex flex-wrap gap-x-6 gap-y-1 border border-warning-border bg-warning-surface px-4 py-3 text-xs text-warning-text"
-        >
-          <span className="font-medium">{labels.diagnosticsTitle}</span>
-          {checks.map(([label, count]) => (
-            <span key={label}>
-              {label}: {numberFormat(locale, count!)}
-            </span>
-          ))}
-        </div>
-      ) : null}
-    </>
-  );
+      ))}
+    </div>
+  ) : null;
 }
 
 export function RevenueClientPage({
@@ -177,6 +174,28 @@ export function RevenueClientPage({
 
   const current = inCurrency(report, currency);
   const previous = previousReport ? inCurrency(previousReport, currency) : null;
+
+  const exponent = current?.exponent ?? previous?.exponent ?? 0;
+  const formatAmount = useCallback(
+    (minor: string) => formatMinorAmount(minor, exponent, locale),
+    [exponent, locale],
+  );
+  const trend = useMemo(
+    () => createRevenueTrend(report?.timestamps ?? [], current),
+    [current, report?.timestamps],
+  );
+  const previousTrend = useMemo(
+    () =>
+      previousReport
+        ? createRevenueTrend(previousReport.timestamps, previous ?? undefined)
+        : undefined,
+    [previous, previousReport],
+  );
+  const { annotations, annotationStatus } = useSiteChartAnnotations(
+    siteId,
+    window,
+    { enabled: queryReady },
+  );
 
   const replaceSearch = useCallback(
     (params: URLSearchParams) => {
@@ -307,34 +326,48 @@ export function RevenueClientPage({
           comparisonLabel,
         })}
       />
-      <Card className="overflow-visible">
-        <CardHeader>
-          <CardTitle>
-            {labels.trendTitle}
-            {currency ? ` (${currency})` : null}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <RevenueTrendChart
-            locale={locale}
-            labels={labels}
-            window={window}
-            timestamps={report?.timestamps ?? NO_TIMESTAMPS}
-            report={current}
-            previous={previous}
-            comparisonLabel={comparisonLabel}
-            loading={loading}
-          />
-        </CardContent>
-      </Card>
-      <RevenueBreakdownCard
+      <div>
+        <AnnotationCoverageNotice locale={locale} status={annotationStatus} />
+        <Card className="overflow-visible">
+          <CardHeader className="gap-3">
+            <CardTitle className="inline-flex items-center gap-2">
+              <RiMoneyDollarCircleLine className="size-4" />
+              {labels.trendTitle}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <RevenueTrendChart
+              data={trend}
+              comparisonData={previousTrend}
+              exponent={exponent}
+              formatAmount={formatAmount}
+              labels={{
+                gross: labels.gross,
+                refunds: labels.refunds,
+                net: labels.net,
+                cumulative: labels.cumulative,
+                empty: labels.empty,
+                currentPeriod: messages.dashboardHeader.compareCurrentPeriod,
+                comparison: comparisonLabel,
+              }}
+              locale={locale}
+              interval={window.interval}
+              timeZone={window.timeZone}
+              loading={loading}
+              annotations={annotations}
+              annotationRange={window}
+            />
+          </CardContent>
+        </Card>
+      </div>
+      <RevenueBreakdownSection
         locale={locale}
         messages={messages}
         siteId={siteId}
         window={window}
         filters={filters}
         currency={currency}
-        exponent={current?.exponent ?? null}
+        exponent={exponent}
         enabled={queryReady && Boolean(currency)}
         onSelect={selectRow}
       />

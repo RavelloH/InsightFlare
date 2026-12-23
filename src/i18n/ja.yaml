@@ -1587,13 +1587,10 @@ revenue:
   notLinked: "識別情報なし {none} 件 · 訪問が不明 {missing} 件"
   filterNotice: "フィルターは注文を選択し、返金は元の注文に従います。対応する購入がない返金は集計されません。"
   scopeNotice: "このフィルター範囲では、一致するセッションまたは訪問者のすべての注文が集計されます。該当する識別情報のない注文は除外されます。"
-  diagnosticsTitle: "データチェック"
   unmatchedRefunds: "対応する購入がない返金"
   currencyMismatchedRefunds: "購入と異なる通貨の返金"
   overRefundedOrders: "購入額を超えて返金された注文"
   trendTitle: "収益の推移"
-  breakdownTitle: "収益の内訳"
-  breakdownHint: "注文したセッションの流入元で集計します。返金は元の注文の流入元に計上されます。行を選択すると絞り込めます。"
   campaign: "キャンペーン"
   country: "国/地域"
   device: "デバイス"
@@ -1613,6 +1610,12 @@ revenue:
   refundFull: "返金済み"
   visitNotFound: "訪問が見つかりません"
   noIdentity: "識別情報なし"
+  cumulative: "累計収益"
+  grossDetail: "顧客の支払額（税・送料込み）"
+  refundsDetail: "購入総額の {share}"
+  netDetail: "購入総額から返金を引いた額"
+  ordersDetail: "返金 {count} 件"
+  averageDetail: "購入総額 ÷ 注文数"
 goals:
   title: 目標
   subtitle: 再利用可能なイベントまたはページ条件でコンバージョンを測定します。

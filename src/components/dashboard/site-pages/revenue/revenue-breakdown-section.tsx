@@ -27,7 +27,7 @@ import type {
 
 import { revenueKindLabel } from "./revenue-kinds";
 
-type SortKey = "gross" | "refunds" | "net" | "orders";
+type SortKey = "gross" | "refunds" | "orders";
 
 interface BreakdownRow extends RevenueBreakdownRow {
   readonly key: string;
@@ -43,17 +43,12 @@ const CATEGORY: Partial<Record<RevenueDimension, string>> = {
   device: "client.deviceType",
 };
 
-export const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
-  locale,
-  messages,
-  siteId,
-  window,
-  filters,
-  currency,
-  exponent,
-  enabled,
-  onSelect,
-}: {
+type DimensionTabs = readonly [
+  TabbedDataTableTab<RevenueDimension>,
+  ...TabbedDataTableTab<RevenueDimension>[],
+];
+
+export interface RevenueBreakdownProps {
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly siteId: string;
@@ -67,9 +62,25 @@ export const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
     dimension: RevenueDimension,
     value: string | null,
   ) => void;
-}) {
+}
+
+const selectable = (row: BreakdownRow) =>
+  row.value !== null && row.otherValues === undefined;
+
+const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
+  tabs,
+  locale,
+  messages,
+  siteId,
+  window,
+  filters,
+  currency,
+  exponent,
+  enabled,
+  onSelect,
+}: RevenueBreakdownProps & { readonly tabs: DimensionTabs }) {
   const labels = messages.revenue;
-  const [dimension, setDimension] = useState<RevenueDimension>("channel");
+  const [dimension, setDimension] = useState(tabs[0].value);
   const category = useCategoryPresentation(
     CATEGORY[dimension],
     locale,
@@ -91,28 +102,6 @@ export const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
     },
     [category, labels, locale],
   );
-
-  const tabs = useMemo(
-    () =>
-      (
-        [
-          ["channel", messages.overview.channelTab],
-          ["referrer", messages.overview.sourceTab],
-          ["campaign", labels.campaign],
-          ["country", labels.country],
-          ["device", labels.device],
-          ["kind", labels.kind],
-        ] as const
-      ).map(([value, label]) => ({
-        value,
-        label,
-        columnLabel: label,
-      })) as [
-        TabbedDataTableTab<RevenueDimension>,
-        ...TabbedDataTableTab<RevenueDimension>[],
-      ],
-    [labels, messages.overview],
-  );
   const columns = useMemo(() => {
     const amount = (
       key: SortKey,
@@ -125,12 +114,10 @@ export const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
       getValue: (row) => Number(read(row)),
       format: (_value, row) => formatMinorAmount(read(row), exponent, locale),
       exportValue: (row) => formatMinorAmount(read(row), exponent, "en-US"),
-      widthClassName: "w-28",
     });
     return [
       amount("gross", labels.gross, (row) => row.grossMinor),
       amount("refunds", labels.refunds, (row) => row.refundsMinor),
-      amount("net", labels.net, (row) => row.netMinor),
       {
         key: "orders" as const,
         label: labels.orders,
@@ -169,63 +156,92 @@ export const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
     [currency, filters, present, siteId, window],
   );
 
-  const selectable = (row: BreakdownRow) =>
-    row.value !== null && row.otherValues === undefined;
   return (
-    <section className="space-y-3">
-      <div className="space-y-1">
-        <h2 className="text-sm font-medium">{labels.breakdownTitle}</h2>
-        <p className="text-xs text-muted-foreground">{labels.breakdownHint}</p>
+    <TabbedDataTableCard<RevenueDimension, BreakdownRow, SortKey>
+      tabs={tabs}
+      value={dimension}
+      onValueChange={setDimension}
+      columns={columns}
+      loader={loader}
+      queryEnabled={enabled}
+      requestKey={JSON.stringify([
+        "revenue-breakdown",
+        siteId,
+        window.from,
+        window.to,
+        filterQueryKey(filters),
+        currency,
+      ])}
+      defaultSort={{ key: "gross", direction: "desc" }}
+      rowAdapter={{
+        renderLabel: (row, { tab }) => (
+          <CategoryLabel presentation={present(row, tab)} />
+        ),
+        getKey: (row) => row.key,
+        getSearchText: (row, tab) => present(row, tab).label,
+        getExportLabel: (row, tab) => present(row, tab).label,
+        getActive: (row, tab) =>
+          selectable(row) && revenueRowActive(filters, tab, row.value!),
+        getInteractive: selectable,
+        onClick: (row, { tab }) => {
+          if (selectable(row))
+            onSelect(
+              tab,
+              revenueRowActive(filters, tab, row.value!) ? null : row.value,
+            );
+        },
+      }}
+      sortActionLabel={(label) =>
+        formatI18nTemplate(messages.common.sortBy, { label })
+      }
+      loadingLabel={messages.common.loading}
+      emptyLabel={messages.common.noData}
+      errorLabel={labels.loadFailed}
+      search={{
+        actionLabel: messages.common.search,
+        placeholder: (tab) =>
+          formatI18nTemplate(messages.overview.searchInTab, {
+            tab: tab.label,
+          }),
+      }}
+      export={{ labels: messages.common.tableExport }}
+      className="h-full"
+    />
+  );
+});
+
+/** Where the orders came from, and what they were bought with. */
+export const RevenueBreakdownSection = memo(function RevenueBreakdownSection(
+  props: RevenueBreakdownProps,
+) {
+  const { overview, revenue: labels } = props.messages;
+  const { sources, orders } = useMemo(() => {
+    const tab = (value: RevenueDimension, label: string) => ({
+      value,
+      label,
+      columnLabel: label,
+    });
+    return {
+      sources: [
+        tab("channel", overview.channelTab),
+        tab("referrer", overview.sourceTab),
+        tab("campaign", labels.campaign),
+      ] as const,
+      orders: [
+        tab("country", labels.country),
+        tab("device", labels.device),
+        tab("kind", labels.kind),
+      ] as const,
+    };
+  }, [labels, overview]);
+  return (
+    <div className="grid gap-4 xl:grid-cols-2">
+      <div className="min-w-0">
+        <RevenueBreakdownCard {...props} tabs={sources} />
       </div>
-      <TabbedDataTableCard<RevenueDimension, BreakdownRow, SortKey>
-        tabs={tabs}
-        value={dimension}
-        onValueChange={setDimension}
-        columns={columns}
-        loader={loader}
-        queryEnabled={enabled}
-        requestKey={JSON.stringify([
-          "revenue-breakdown",
-          siteId,
-          window.from,
-          window.to,
-          filterQueryKey(filters),
-          currency,
-        ])}
-        defaultSort={{ key: "gross", direction: "desc" }}
-        rowAdapter={{
-          renderLabel: (row, { tab }) => (
-            <CategoryLabel presentation={present(row, tab)} />
-          ),
-          getKey: (row) => row.key,
-          getSearchText: (row, tab) => present(row, tab).label,
-          getExportLabel: (row, tab) => present(row, tab).label,
-          getActive: (row, tab) =>
-            selectable(row) && revenueRowActive(filters, tab, row.value!),
-          getInteractive: selectable,
-          onClick: (row, { tab }) => {
-            if (selectable(row))
-              onSelect(
-                tab,
-                revenueRowActive(filters, tab, row.value!) ? null : row.value,
-              );
-          },
-        }}
-        sortActionLabel={(label) =>
-          formatI18nTemplate(messages.common.sortBy, { label })
-        }
-        loadingLabel={messages.common.loading}
-        emptyLabel={messages.common.noData}
-        errorLabel={labels.loadFailed}
-        search={{
-          actionLabel: messages.common.search,
-          placeholder: (tab) =>
-            formatI18nTemplate(messages.overview.searchInTab, {
-              tab: tab.label,
-            }),
-        }}
-        export={{ labels: messages.common.tableExport }}
-      />
-    </section>
+      <div className="min-w-0">
+        <RevenueBreakdownCard {...props} tabs={orders} />
+      </div>
+    </div>
   );
 });

@@ -8,9 +8,7 @@ import {
   ChartTooltipIndicator,
   createChartNumberFormatter,
 } from "@insightflare/ui/chart";
-import { Skeleton } from "@insightflare/ui/skeleton";
 import { Spinner } from "@insightflare/ui/spinner";
-import { RiSearchLine } from "@remixicon/react";
 import {
   Bar,
   BarChart,
@@ -33,6 +31,7 @@ import {
   createChartTooltipDateFormatter,
 } from "./chart-time";
 import { addZonedInterval, startOfZonedInterval } from "./time-zone";
+import { TrendLegend } from "./trend-legend";
 import type {
   ChartLocale as Locale,
   DashboardInterval,
@@ -504,29 +503,26 @@ export const EventTrendLegend = memo(function EventTrendLegend({
   const hasComparison = Boolean(comparisonData && comparisonSeries?.length);
 
   return (
-    <div className="flex flex-col gap-4 border-t border-border/40 pt-4">
-      <div className="flex items-center justify-between text-xs">
-        <span className="font-medium text-muted-foreground">
-          <AutoTransition>
-            {hoveredPoint ? (
-              <span
-                key={`event-trend-hovered-${hoveredPoint.timestampMs}`}
-                className="inline-flex items-center gap-1.5 font-medium text-primary"
-              >
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-none bg-primary/60 opacity-75" />
-                  <span className="relative inline-flex h-2 w-2 rounded-none bg-primary" />
-                </span>
-                {dateFormatter.format(
-                  new Date(Number(hoveredPoint.timestampMs ?? 0)),
-                )}
-              </span>
-            ) : (
-              <span key="event-trend-cumulative">{cumulativeLabel}</span>
-            )}
-          </AutoTransition>
-        </span>
-        {hasComparison ? (
+    <TrendLegend
+      items={series.map((item) => ({
+        key: item.key,
+        label: item.displayLabel,
+        color: item.color,
+        value: numberFormat(
+          locale,
+          Math.max(0, Number((hoveredPoint ?? totals)[item.key] ?? 0)),
+        ),
+        onSelect:
+          !item.isOther && onSelectEvent
+            ? () => onSelectEvent(item.eventName)
+            : undefined,
+      }))}
+      hoveredTimestampMs={hoveredPoint ? hoveredPoint.timestampMs : null}
+      cumulativeLabel={cumulativeLabel}
+      dateFormatter={dateFormatter}
+      loading={loading}
+      aside={
+        hasComparison ? (
           <span className="flex items-center gap-3 font-medium text-[11px] text-muted-foreground">
             <span>{totalLabel}</span>
             <span className="text-chart-secondary">
@@ -537,75 +533,9 @@ export const EventTrendLegend = memo(function EventTrendLegend({
           <span className="font-medium text-[11px] text-muted-foreground">
             {totalLabel}
           </span>
-        )}
-      </div>
-
-      <AutoTransition
-        initial={false}
-        className="grid grid-cols-1 gap-x-6 gap-y-0.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
-        aria-busy={loading}
-        transitionKey={loading && series.length === 0 ? "loading" : "ready"}
-        duration={0.2}
-        presenceMode="wait"
-      >
-        {loading && series.length === 0
-          ? Array.from({ length: 5 }, (_, index) => (
-              <div
-                key={`event-trend-legend-skeleton-${index}`}
-                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-2.5 py-1"
-                aria-hidden="true"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <Skeleton className="size-2.5 shrink-0" />
-                  <Skeleton className="h-4 w-20" />
-                </div>
-                <Skeleton className="h-4 w-12" />
-              </div>
-            ))
-          : series.map((item) => {
-              const currentValue = hoveredPoint
-                ? Math.max(0, Number(hoveredPoint[item.key] ?? 0))
-                : Math.max(0, Number(totals[item.key] ?? 0));
-              const clickable = !item.isOther && Boolean(onSelectEvent);
-
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  disabled={!clickable}
-                  onClick={() => onSelectEvent?.(item.eventName)}
-                  className={cn(
-                    "group/event-trend-item grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-none border-0 bg-transparent px-2.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60",
-                    clickable
-                      ? "cursor-pointer hover:bg-accent/40"
-                      : "cursor-default text-muted-foreground",
-                  )}
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span
-                      className="size-2.5 shrink-0 rounded-none"
-                      style={{ backgroundColor: item.color }}
-                    />
-                    <span className="truncate text-xs font-medium text-foreground">
-                      {item.displayLabel}
-                    </span>
-                    {clickable ? (
-                      <RiSearchLine className="size-[1.2em] shrink-0 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/event-trend-item:opacity-100 group-focus-visible/event-trend-item:opacity-100" />
-                    ) : null}
-                  </div>
-                  <AutoTransition>
-                    <span
-                      key={`${item.key}/${currentValue}`}
-                      className="font-mono text-xs font-semibold tabular-nums text-foreground"
-                    >
-                      {numberFormat(locale, currentValue)}
-                    </span>
-                  </AutoTransition>
-                </button>
-              );
-            })}
-      </AutoTransition>
-    </div>
+        )
+      }
+    />
   );
 });
 export const EventTrendBarChart = memo(function EventTrendBarChart({

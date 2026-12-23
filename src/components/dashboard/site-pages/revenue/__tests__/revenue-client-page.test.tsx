@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RevenueClientPage } from "@/components/dashboard/site-pages/revenue/revenue-client-page";
 import { createRevenueMetricItems } from "@/components/dashboard/site-pages/revenue/revenue-metrics";
-import { createRevenueTrendPoints } from "@/components/dashboard/site-pages/revenue/revenue-trend-chart";
+import { createRevenueTrend } from "@/components/dashboard/site-pages/revenue/revenue-trend";
+import { TimeZoneProvider } from "@/components/time-zone-provider";
 import {
   fetchRevenueBreakdown,
   fetchRevenueOrders,
@@ -113,21 +114,25 @@ describe("revenue numbers", () => {
     expect(average).toMatchObject({ detail: "Before: —", change: undefined });
   });
 
-  it("fills empty buckets and draws refunds below zero", () => {
-    const points = createRevenueTrendPoints([0, 1, 2], usd, null);
-    expect(
-      points.map((point) => [point.gross, point.refunds, point.net]),
-    ).toEqual([
-      [0, 0, 0],
-      [3, -2.5, 0.5],
-      [0, -0.5, -0.5],
+  it("explains each number when nothing is compared", () => {
+    const items = createRevenueMetricItems({
+      locale: "en",
+      labels,
+      report: { ...usd, grossMinor: "1000" },
+      previous: null,
+      comparisonLabel: "",
+    });
+    expect(items.every((item) => item.detail)).toBe(true);
+    expect(items[1]?.detail).toBe("25% of gross");
+  });
+
+  it("fills buckets without orders", () => {
+    expect(createRevenueTrend([0, 1, 2], usd)).toEqual([
+      { timestampMs: 0, grossMinor: "0", refundsMinor: "0" },
+      { timestampMs: 1, grossMinor: "300", refundsMinor: "250" },
+      { timestampMs: 2, grossMinor: "0", refundsMinor: "50" },
     ]);
-    expect(points[1]!.previousNet).toBeNull();
-    expect(
-      createRevenueTrendPoints([0, 1], usd, undefined).map(
-        (point) => point.previousNet,
-      ),
-    ).toEqual([0, 0]);
+    expect(createRevenueTrend([0], undefined)).toHaveLength(1);
   });
 });
 
@@ -202,16 +207,18 @@ describe("RevenueClientPage", () => {
     await act(async () => {
       root.render(
         <QueryClientProvider client={client}>
-          <LayerManagerProvider>
-            <TooltipProvider>
-              <RevenueClientPage
-                locale="en"
-                messages={messages}
-                siteId="site-1"
-                pathname="/en/app/t/s/revenue"
-              />
-            </TooltipProvider>
-          </LayerManagerProvider>
+          <TimeZoneProvider>
+            <LayerManagerProvider>
+              <TooltipProvider>
+                <RevenueClientPage
+                  locale="en"
+                  messages={messages}
+                  siteId="site-1"
+                  pathname="/en/app/t/s/revenue"
+                />
+              </TooltipProvider>
+            </LayerManagerProvider>
+          </TimeZoneProvider>
         </QueryClientProvider>,
       );
     });
@@ -241,12 +248,19 @@ describe("RevenueClientPage", () => {
       expect.anything(),
       expect.objectContaining({ currency: "USD", dimension: "channel" }),
     );
+    expect(fetchRevenueBreakdown).toHaveBeenCalledWith(
+      "site-1",
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ currency: "USD", dimension: "country" }),
+    );
     expect(container.textContent).toContain(`${labels.unmatchedRefunds}: 3`);
     await shows(labels.unattributed);
     await shows("order-1");
     expect(row("order-1").textContent).toContain(labels.refundPartial);
     await act(async () => row("order-1").click());
     expect(document.querySelector('[data-session="session-1"]')).not.toBeNull();
+    expect(globalThis.window.location.search).toContain("session-1");
   });
 
   it("reads the currency from the address", async () => {
