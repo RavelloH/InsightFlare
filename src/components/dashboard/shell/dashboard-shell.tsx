@@ -46,6 +46,10 @@ import { AppSidebarBrand } from "@/components/app-sidebar-brand";
 import { TeamSelect } from "@/components/dashboard/admin/team-select";
 import { AnalyticsTabs } from "@/components/dashboard/common/analytics-tabs";
 import {
+  groupSiteSections,
+  type SiteNavigationSection,
+} from "@/components/dashboard/common/site-navigation";
+import {
   CustomDashboardsSidebarGroup,
   useDashboardBreadcrumbName,
 } from "@/components/dashboard/custom-dashboards/sidebar-group";
@@ -253,12 +257,8 @@ export function DashboardShell({
 
   const analyticsSections = useMemo<
     Array<{
-      key: AnalyticsNavKey;
+      key: SiteNavigationSection;
       href: string;
-      label?: string;
-      queryKey?: string;
-      queryValue?: string;
-      queryDefault?: boolean;
     }>
   >(
     () =>
@@ -513,9 +513,21 @@ export function DashboardShell({
           },
         ]
       : [];
-  const topbarSections =
+  const siteNavigation = useMemo(
+    () => groupSiteSections(analyticsSections, mainSiteSection || "overview"),
+    [analyticsSections, mainSiteSection],
+  );
+  const topbarSections: Array<{
+    key: AnalyticsNavKey;
+    href: string;
+    label?: string;
+    active?: boolean;
+    queryKey?: string;
+    queryValue?: string;
+    queryDefault?: boolean;
+  }> =
     analyticsSections.length > 0
-      ? analyticsSections
+      ? siteNavigation.tabs
       : requestObservationSections.length > 0
         ? requestObservationSections
         : systemPerformanceSections.length > 0
@@ -537,7 +549,14 @@ export function DashboardShell({
             ? messages.siteSettings.unsaved.message
             : undefined,
         }))
-      : [];
+      : siteNavigation.pages.map((page) => ({
+          ...page,
+          // The group already carries the name of this page.
+          label:
+            messages.navigation[
+              page.key === "visitors" ? "visitorList" : page.key
+            ],
+        }));
   const isAdminObservabilityRoute =
     isRequestObservationRoute || isSystemPerformanceRoute;
   const isGeoRoute = Boolean(
@@ -1309,6 +1328,7 @@ export function DashboardShell({
                   key: item.key,
                   href: item.href,
                   label: analyticsTabLabel(item, messages),
+                  active: item.active,
                   queryKey: item.queryKey,
                   queryValue: item.queryValue,
                   queryDefault: item.queryDefault,
@@ -1322,7 +1342,11 @@ export function DashboardShell({
             <div className="px-3">
               <AnalyticsTabs
                 items={topbarSubsections}
-                label={messages.siteSettings.sections.nav}
+                label={
+                  siteNavigation.group && siteNavigation.group !== "settings"
+                    ? messages.navigation[siteNavigation.group]
+                    : messages.siteSettings.sections.nav
+                }
               />
             </div>
           ) : null

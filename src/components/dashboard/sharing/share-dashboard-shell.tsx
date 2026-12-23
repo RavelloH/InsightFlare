@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
 
 import { AnalyticsTabs } from "@/components/dashboard/common/analytics-tabs";
+import { groupSiteSections } from "@/components/dashboard/common/site-navigation";
 import { ShareHeader } from "@/components/dashboard/sharing/share-header";
 import { DashboardQueryProvider } from "@/components/dashboard/shell/dashboard-query-provider";
+import { HeaderReveal } from "@/components/header-reveal";
 import { PageTransition } from "@/components/page-transition";
 import { publicDashboardSiteId } from "@/lib/dashboard/client/request";
 import { parseFilterDocumentFromSearchParams } from "@/lib/dashboard/query-state";
@@ -48,6 +50,10 @@ export function ShareDashboardShell({
   const routeSearchParams = useSearchParams();
   const initialFilters = parseFilterDocumentFromSearchParams(routeSearchParams);
   const initialScopePreference = parseFilterScopePreference(routeSearchParams);
+  const { tabs, pages, group } = groupSiteSections(
+    SHARE_TABS.map((key) => ({ key, href: shareTabHref(locale, slug, key) })),
+    pathname.split("/").filter(Boolean)[3] ?? "overview",
+  );
   const isGeoRoute = pathname.endsWith("/geo");
   const rootClassName = isGeoRoute
     ? "flex h-svh min-h-0 flex-col bg-background text-foreground"
@@ -64,24 +70,37 @@ export function ShareDashboardShell({
       initialScopePreference={initialScopePreference}
     >
       <div className={rootClassName}>
-        <div className="sticky top-0 z-20 shrink-0 border-b bg-background/92 backdrop-blur">
-          <div className="p-3">
-            <ShareHeader
-              locale={locale}
-              messages={messages}
-              publicSiteId={publicSiteId}
-              siteName={siteName}
-            />
+        <div className="sticky top-0 z-20 shrink-0">
+          <div className="relative z-10 border-b bg-background/92 backdrop-blur">
+            <div className="p-3">
+              <ShareHeader
+                locale={locale}
+                messages={messages}
+                publicSiteId={publicSiteId}
+                siteName={siteName}
+              />
+            </div>
+            <div className="px-3">
+              <AnalyticsTabs
+                items={tabs.map((tab) => ({
+                  ...tab,
+                  label: messages.navigation[tab.key],
+                }))}
+              />
+            </div>
           </div>
-          <div className="px-3">
+          <HeaderReveal
+            open={pages.length > 0}
+            className="shrink-0 border-b bg-background/92 px-3 backdrop-blur"
+          >
             <AnalyticsTabs
-              items={SHARE_TABS.map((key) => ({
-                key,
-                href: shareTabHref(locale, slug, key),
-                label: messages.navigation[key],
+              label={group && messages.navigation[group]}
+              items={pages.map((page) => ({
+                ...page,
+                label: messages.navigation[page.key],
               }))}
             />
-          </div>
+          </HeaderReveal>
         </div>
         <main className={contentClassName}>
           <PageTransition>{children}</PageTransition>

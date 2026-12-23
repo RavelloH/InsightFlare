@@ -20,6 +20,7 @@ import {
   RiWindow2Line,
 } from "@remixicon/react";
 
+import type { SiteNavigationSection } from "@/components/dashboard/common/site-navigation";
 import type { SiteSection } from "@/lib/dashboard/paths";
 import { type SiteData, type TeamData } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
@@ -52,22 +53,10 @@ export interface SidebarSite {
   projectType?: ProjectType;
 }
 export type AnalyticsNavKey =
-  | "overview"
-  | "realtime"
-  | "pages"
-  | "referrers"
-  | "sessions"
-  | "campaigns"
-  | "events"
-  | "funnels"
-  | "goals"
-  | "visitors"
-  | "retention"
-  | "geo"
-  | "devices"
-  | "browsers"
-  | "performance"
-  | "settings"
+  | SiteNavigationSection
+  | "traffic"
+  | "audience"
+  | "conversions"
   | "request-overview"
   | "request-abnormal"
   | "request-normal"
