@@ -340,9 +340,12 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
     const name = userId ?? visitorId;
     if (!name)
       return (
-        <span className="block truncate text-muted-foreground">
-          {identityGap(order) ?? messages.common.noData}
-        </span>
+        // As high as an avatar, so that all rows have the same height.
+        <div className="flex h-6 items-center text-muted-foreground">
+          <span className="truncate">
+            {identityGap(order) ?? messages.common.noData}
+          </span>
+        </div>
       );
     const content = (
       <>

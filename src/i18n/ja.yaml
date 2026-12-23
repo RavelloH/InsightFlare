@@ -1594,7 +1594,7 @@ revenue:
   campaign: "キャンペーン"
   country: "国/地域"
   device: "デバイス"
-  unattributed: "帰属不明"
+  unattributed: "訪問との紐付けなし"
   otherValues: "その他 {count} 件"
   noCampaign: "キャンペーンなし"
   ordersTitle: "注文"

@@ -1594,7 +1594,7 @@ revenue:
   campaign: "廣告活動"
   country: "國家/地區"
   device: "裝置"
-  unattributed: "無法歸因"
+  unattributed: "未關聯訪問"
   otherValues: "其餘 {count} 項"
   noCampaign: "無廣告活動"
   ordersTitle: "訂單"

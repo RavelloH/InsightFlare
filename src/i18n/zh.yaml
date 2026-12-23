@@ -1591,7 +1591,7 @@ revenue:
   campaign: "广告系列"
   country: "国家/地区"
   device: "设备"
-  unattributed: "无法归因"
+  unattributed: "未关联访问"
   otherValues: "其余 {count} 项"
   noCampaign: "无广告系列"
   ordersTitle: "订单"

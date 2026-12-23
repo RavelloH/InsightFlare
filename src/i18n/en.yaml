@@ -1604,7 +1604,7 @@ revenue:
   campaign: "Campaign"
   country: "Country"
   device: "Device"
-  unattributed: "Not attributable"
+  unattributed: "No linked visit"
   otherValues: "{count} more values"
   noCampaign: "No campaign"
   ordersTitle: "Orders"
