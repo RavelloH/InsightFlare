@@ -2369,7 +2369,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           });
           const pickDays = async () => {
             // Cards far below the view do not read until they are near it.
-            await hourlyTitle.scrollIntoViewIfNeeded();
+            await expect(async () => {
+              await hourlyTitle.scrollIntoViewIfNeeded({ timeout: 2_000 });
+            }).toPass({ timeout: 20_000 });
             await expect(
               canvas.getByRole("button", {
                 name: "Choose a range of at most 100 complete hourly buckets.",
@@ -2412,8 +2414,11 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             await calendar
               .getByRole("button", { name: "Apply date range", exact: true })
               .click();
-            await hourlyTitle.scrollIntoViewIfNeeded();
-            await expect(bars).toHaveCount(2);
+            // The new range replaces the card, perhaps while it is scrolled to.
+            await expect(async () => {
+              await hourlyTitle.scrollIntoViewIfNeeded({ timeout: 2_000 });
+              await expect(bars).toHaveCount(2, { timeout: 2_000 });
+            }).toPass({ timeout: 20_000 });
             // Two adjacent hours, four events then one: both have real area,
             // stand apart and keep their proportion.
             await expect
