@@ -1611,6 +1611,7 @@ revenue:
   visitNotFound: "找不到訪問"
   noIdentity: "未附身分"
   cumulative: "累計收入"
+  orderPage: "下單頁面"
   grossDetail: "客戶實付，含稅和運費"
   refundsDetail: "占購買總額的 {share}"
   netDetail: "購買總額減去退款"

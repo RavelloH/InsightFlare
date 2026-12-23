@@ -33,6 +33,14 @@ vi.mock(
     ),
   }),
 );
+vi.mock(
+  "@/components/dashboard/site-pages/visitors/visitor-detail-client-page",
+  () => ({
+    VisitorDetailClientPage: ({ visitorId }: { visitorId: string }) => (
+      <div data-visitor={visitorId} />
+    ),
+  }),
+);
 
 const messages = getMessages("en");
 const labels = messages.revenue;
@@ -184,8 +192,17 @@ describe("RevenueClientPage", () => {
           kind: "renewal",
           identity: "visit",
           sessionId: "session-1",
+          visitorId: "visitor-1",
+          userId: null,
           channel: "direct",
+          referrer: "",
+          campaign: "",
+          pathname: "/checkout",
           country: "DE",
+          region: "",
+          device: "desktop",
+          browser: "Chrome",
+          os: "Windows",
         },
       ],
       pagination: { limit: 50, returned: 1, hasMore: false, nextCursor: null },
@@ -261,6 +278,17 @@ describe("RevenueClientPage", () => {
     await act(async () => row("order-1").click());
     expect(document.querySelector('[data-session="session-1"]')).not.toBeNull();
     expect(globalThis.window.location.search).toContain("session-1");
+  });
+
+  it("opens the visitor of an order without its session", async () => {
+    vi.mocked(fetchRevenueReport).mockResolvedValue(report([usd]));
+    await render();
+    await shows("visitor-1");
+    await act(async () =>
+      row("order-1").querySelector<HTMLButtonElement>("button")!.click(),
+    );
+    expect(document.querySelector('[data-visitor="visitor-1"]')).not.toBeNull();
+    expect(document.querySelector("[data-session]")).toBeNull();
   });
 
   it("reads the currency from the address", async () => {

@@ -1608,6 +1608,7 @@ revenue:
   visitNotFound: "找不到访问"
   noIdentity: "没带身份"
   cumulative: "累计收入"
+  orderPage: "下单页面"
   grossDetail: "客户实付，含税和运费"
   refundsDetail: "占购买总额的 {share}"
   netDetail: "购买总额减去退款"

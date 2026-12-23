@@ -30,6 +30,7 @@ import {
   parseDemoTimeZone,
 } from "@/lib/demo/realtime/shared";
 import type { DemoQueryFilters } from "@/lib/demo/realtime/types";
+import { demoOperatingSystemLabel } from "@/lib/demo/realtime/visit-helpers";
 import type { FilterExpression } from "@/lib/filter-contract";
 import {
   buildRevenueBreakdown,
@@ -229,20 +230,32 @@ export function generateDemoRevenueOrders(siteId: string, params: Params) {
           (back === 0 ? "none" : back < item.amount ? "partial" : "full")
       );
     })
-    .map((item): RevenueOrder => ({
-      eventId: item.event.eventId,
-      orderId: item.orderId,
-      occurredAt: item.event.occurredAt,
-      currency,
-      exponent: currencyExponent(currency),
-      amountMinor: String(item.amount),
-      refundedMinor: String(refunded.get(item.orderId) ?? 0),
-      kind: item.kind,
-      identity: item.identity,
-      sessionId: item.identity === "visit" ? item.event.visit.sessionId : null,
-      channel: demoDimension(item, "channel"),
-      country: demoDimension(item, "country"),
-    }));
+    .map((item): RevenueOrder => {
+      const visit = item.identity === "visit" ? item.event.visit : null;
+      return {
+        eventId: item.event.eventId,
+        orderId: item.orderId,
+        occurredAt: item.event.occurredAt,
+        currency,
+        exponent: currencyExponent(currency),
+        amountMinor: String(item.amount),
+        refundedMinor: String(refunded.get(item.orderId) ?? 0),
+        kind: item.kind,
+        identity: item.identity,
+        sessionId: visit?.sessionId ?? null,
+        visitorId: visit?.visitorId ?? null,
+        userId: visit?.userId || null,
+        channel: demoDimension(item, "channel"),
+        referrer: demoDimension(item, "referrer"),
+        campaign: demoDimension(item, "campaign"),
+        pathname: visit?.pathname ?? null,
+        country: demoDimension(item, "country"),
+        region: visit ? visit.regionName || visit.region : null,
+        device: demoDimension(item, "device"),
+        browser: visit?.browser ?? null,
+        os: visit ? demoOperatingSystemLabel(visit.osVersion) : null,
+      };
+    });
   return {
     ok: true,
     data: demoPage(

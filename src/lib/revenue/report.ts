@@ -96,8 +96,19 @@ export interface RevenueOrder {
   readonly kind: string | null;
   readonly identity: RevenueIdentity;
   readonly sessionId: string | null;
+  readonly visitorId: string | null;
+  readonly userId: string | null;
+  /** Entry of the session that ordered; null without a session. */
   readonly channel: string | null;
+  readonly referrer: string | null;
+  readonly campaign: string | null;
+  /** The visit that ordered; null without a visit. */
+  readonly pathname: string | null;
   readonly country: string | null;
+  readonly region: string | null;
+  readonly device: string | null;
+  readonly browser: string | null;
+  readonly os: string | null;
 }
 
 export interface RevenueOrdersPage {

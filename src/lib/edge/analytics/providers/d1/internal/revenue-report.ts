@@ -35,6 +35,8 @@ import {
   buildEventFilteredSourceCte,
   buildTimeBuckets,
   EVENT_SESSION_ID_SQL,
+  EVENT_USER_ID_SQL,
+  EVENT_VISITOR_ID_SQL,
   queryD1All,
   sessionEntryValueSql,
   timeBucketCase,
@@ -408,8 +410,17 @@ export async function queryRevenueOrdersFromD1(
     kind: string | null;
     identity: RevenueIdentity;
     sessionId: string | null;
+    visitorId: string | null;
+    userId: string | null;
     channel: string | null;
+    referrer: string | null;
+    campaign: string | null;
+    pathname: string | null;
     country: string | null;
+    region: string | null;
+    device: string | null;
+    browser: string | null;
+    os: string | null;
   }>(
     env,
     `${matches ? `${matches.cte},` : "WITH"}
@@ -433,13 +444,19 @@ revenue_orders AS (
 )
 SELECT o.event_pk AS pk, o.event_id AS eventId, o.orderId, o.occurred_at AS occurredAt,
   CAST(o.amount AS TEXT) AS amount, CAST(o.refunded AS TEXT) AS refunded, o.kind, o.identity,
-  NULLIF(o.session_id, '') AS sessionId, ${dimensionSql("channel")} AS channel,
-  ${dimensionSql("country")} AS country
+  NULLIF(o.session_id, '') AS sessionId, NULLIF(o.visitor_id, '') AS visitorId,
+  NULLIF(o.user_id, '') AS userId, ${dimensionSql("channel")} AS channel,
+  ${dimensionSql("referrer")} AS referrer, ${dimensionSql("campaign")} AS campaign,
+  ${visitColumn("pathname")} AS pathname, ${dimensionSql("country")} AS country,
+  ${visitColumn("region")} AS region, ${dimensionSql("device")} AS device,
+  ${visitColumn("browser")} AS browser, ${visitColumn("os")} AS os
 FROM (
   SELECT ce.event_pk, ce.event_id, ce.site_pk, ce.occurred_at, ce.amount, ce.refunded,
     ${property("ce", "orderId")} AS orderId, ${property("ce", "kind")} AS kind,
     ${IDENTITY_SQL} AS identity, ${EVENT_SESSION_ID_SQL} AS session_id,
-    v.visit_id IS NOT NULL AS has_visit, v.country
+    ${EVENT_VISITOR_ID_SQL} AS visitor_id, ${EVENT_USER_ID_SQL} AS user_id,
+    v.visit_id IS NOT NULL AS has_visit, v.pathname, v.country, v.region,
+    v.device_type, v.browser, v.os
   FROM revenue_page ce ${ORDER_VISIT_SQL}
 ) o
 ORDER BY o.occurred_at DESC, o.event_pk DESC`,

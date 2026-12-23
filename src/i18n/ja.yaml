@@ -1611,6 +1611,7 @@ revenue:
   visitNotFound: "訪問が見つかりません"
   noIdentity: "識別情報なし"
   cumulative: "累計収益"
+  orderPage: "注文ページ"
   grossDetail: "顧客の支払額（税・送料込み）"
   refundsDetail: "購入総額の {share}"
   netDetail: "購入総額から返金を引いた額"

@@ -1621,6 +1621,7 @@ revenue:
   visitNotFound: "Visit not found"
   noIdentity: "No identity"
   cumulative: "Cumulative revenue"
+  orderPage: "Order page"
   grossDetail: "Paid by customers, with tax and shipping"
   refundsDetail: "{share} of gross"
   netDetail: "Gross minus refunds"

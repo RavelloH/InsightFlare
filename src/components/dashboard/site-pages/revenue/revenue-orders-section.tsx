@@ -1,7 +1,6 @@
 import {
   Fragment,
   memo,
-  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -37,11 +36,18 @@ import {
   useCategoryPresentation,
 } from "@/components/dashboard/custom-dashboards/category-labels";
 import {
+  BrowserMeta,
   CountryRegionMeta,
+  DeviceMeta,
+  OsMeta,
+  ReferrerMeta,
   RelativeTimeValue,
+  resolveVisitorAvatarSeed,
+  VisitorAvatar,
 } from "@/components/dashboard/journeys/journey-display";
 import { DETAIL_QUERY_PARAM } from "@/components/dashboard/site-pages/common/detail-query-param";
 import { SessionDetailClientPage } from "@/components/dashboard/site-pages/sessions/session-detail-client-page";
+import { VisitorDetailClientPage } from "@/components/dashboard/site-pages/visitors/visitor-detail-client-page";
 import { fetchRevenueOrders } from "@/lib/dashboard/client/data/revenue";
 import {
   pushUrlWithoutNavigation,
@@ -69,21 +75,39 @@ const SKELETON_ROWS = 8;
 
 type OrderColumnId =
   | "orderId"
+  | "visitor"
   | "occurredAt"
   | "amount"
   | "refund"
+  | "net"
   | "kind"
   | "channel"
-  | "location";
+  | "referrer"
+  | "campaign"
+  | "page"
+  | "location"
+  | "device"
+  | "browser"
+  | "os"
+  | "eventId";
 
 const SKELETON_WIDTHS: Readonly<Record<OrderColumnId, string>> = {
   orderId: "w-40",
+  visitor: "w-28",
   occurredAt: "mx-auto w-28",
   amount: "ml-auto w-20",
   refund: "w-24",
+  net: "ml-auto w-20",
   kind: "w-20",
   channel: "w-28",
+  referrer: "w-28",
+  campaign: "w-24",
+  page: "w-32",
   location: "w-28",
+  device: "w-20",
+  browser: "w-24",
+  os: "w-24",
+  eventId: "w-28",
 };
 
 function refundState(order: RevenueOrder): RevenueRefundState {
@@ -92,13 +116,29 @@ function refundState(order: RevenueOrder): RevenueRefundState {
   return refunded < BigInt(order.amountMinor) ? "partial" : "full";
 }
 
+interface OrderDetail {
+  readonly kind: "session" | "visitor";
+  readonly id: string;
+}
+
+/** In the address, a session is its ID alone, as on the sessions page. */
+const VISITOR_PREFIX = "visitor:";
+const detailParam = ({ kind, id }: OrderDetail) =>
+  kind === "visitor" ? VISITOR_PREFIX + id : id;
+function parseDetail(value: string): OrderDetail | null {
+  if (!value.startsWith(VISITOR_PREFIX))
+    return value ? { kind: "session", id: value } : null;
+  const id = value.slice(VISITOR_PREFIX.length);
+  return id ? { kind: "visitor", id } : null;
+}
+
 function detailHref(
   pathname: string,
   search: URLSearchParams,
-  sessionId: string | null,
+  detail: OrderDetail | null,
 ): string {
   const params = new URLSearchParams(search.toString());
-  if (sessionId) params.set(DETAIL_QUERY_PARAM, sessionId);
+  if (detail) params.set(DETAIL_QUERY_PARAM, detailParam(detail));
   else params.delete(DETAIL_QUERY_PARAM);
   const query = serializeDashboardSearchParams(params);
   return query ? `${pathname}?${query}` : pathname;
@@ -146,12 +186,29 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
   >(
     () => [
       { id: "orderId", label: labels.orderId, required: true },
+      { id: "visitor", label: messages.events.visitor },
       { id: "occurredAt", label: labels.time },
       { id: "amount", label: labels.amount, required: true },
       { id: "refund", label: labels.refundStatus },
+      { id: "net", label: labels.net, defaultVisible: false },
       { id: "kind", label: labels.kind },
       { id: "channel", label: messages.overview.channelTab },
+      {
+        id: "referrer",
+        label: messages.common.referrer,
+        defaultVisible: false,
+      },
+      { id: "campaign", label: labels.campaign, defaultVisible: false },
+      { id: "page", label: labels.orderPage, defaultVisible: false },
       { id: "location", label: messages.common.location },
+      { id: "device", label: labels.device, defaultVisible: false },
+      { id: "browser", label: messages.common.browser, defaultVisible: false },
+      {
+        id: "os",
+        label: messages.common.operatingSystem,
+        defaultVisible: false,
+      },
+      { id: "eventId", label: messages.events.eventId, defaultVisible: false },
     ],
     [labels, messages],
   );
@@ -161,19 +218,30 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
   });
 
   const searchParams = useLiveSearchParams();
-  const sessionId = searchParams.get(DETAIL_QUERY_PARAM)?.trim() ?? "";
+  const detailValue = searchParams.get(DETAIL_QUERY_PARAM)?.trim() ?? "";
+  const detail = useMemo(() => parseDetail(detailValue), [detailValue]);
+  // Details opened from a drawer, on top of the one in the address.
+  const [nested, setNested] = useState<readonly OrderDetail[]>([]);
   const openedFromListRef = useRef(false);
   useEffect(() => {
-    if (!sessionId) openedFromListRef.current = false;
-  }, [sessionId]);
-  const openSession = useCallback(
-    (id: string) => {
+    setNested([]);
+    if (!detailValue) openedFromListRef.current = false;
+  }, [detailValue]);
+  const openDetail = useCallback(
+    (kind: OrderDetail["kind"], id: string) => {
       openedFromListRef.current = true;
-      pushUrlWithoutNavigation(detailHref(pathname, searchParams, id));
+      pushUrlWithoutNavigation(
+        detailHref(pathname, searchParams, { kind, id }),
+      );
     },
     [pathname, searchParams],
   );
-  const closeSession = useCallback(() => {
+  const openNested = useCallback(
+    (kind: OrderDetail["kind"], id: string) =>
+      setNested((current) => [...current, { kind, id }]),
+    [],
+  );
+  const closeDetail = useCallback(() => {
     const params = new URLSearchParams(window.location.search);
     if (!params.has(DETAIL_QUERY_PARAM)) return;
     if (openedFromListRef.current) {
@@ -220,40 +288,124 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
       void fetchNextPage();
   }, [fetchNextPage, hasNextPage, isFetching, isFetchNextPageError]);
 
-  const headers: Record<OrderColumnId, ReactNode> = {
-    orderId: <TableHead className="pl-4">{labels.orderId}</TableHead>,
-    occurredAt: <TableHead className="text-center">{labels.time}</TableHead>,
-    amount: (
-      <TableHead className="text-right">
-        {labels.amount} ({currency})
-      </TableHead>
-    ),
-    refund: <TableHead>{labels.refundStatus}</TableHead>,
-    kind: <TableHead>{labels.kind}</TableHead>,
-    channel: <TableHead>{messages.overview.channelTab}</TableHead>,
-    location: <TableHead>{messages.common.location}</TableHead>,
+  const header = (column: AnalyticsTableColumnDefinition<OrderColumnId>) => {
+    switch (column.id) {
+      case "orderId":
+        return <TableHead className="pl-4">{column.label}</TableHead>;
+      case "occurredAt":
+        return <TableHead className="text-center">{column.label}</TableHead>;
+      case "amount":
+      case "net":
+        return (
+          <TableHead className="text-right">
+            {column.label} ({currency})
+          </TableHead>
+        );
+      default:
+        return <TableHead>{column.label}</TableHead>;
+    }
+  };
+  const missing = (
+    <span className="text-muted-foreground">{messages.common.noData}</span>
+  );
+  const identityGap = (order: RevenueOrder) =>
+    order.identity === "missing"
+      ? labels.visitNotFound
+      : order.identity === "none"
+        ? labels.noIdentity
+        : null;
+  const copyable = (
+    key: string,
+    label: string,
+    value: string,
+    muted = false,
+  ) => (
+    <AnalyticsDetailsTooltipTarget
+      className="block truncate"
+      locale={locale}
+      request={{ key, items: [{ label, value, copyValue: value }] }}
+    >
+      <span
+        className={cn(
+          "block truncate font-mono",
+          muted && "text-muted-foreground",
+        )}
+      >
+        {value}
+      </span>
+    </AnalyticsDetailsTooltipTarget>
+  );
+  const visitor = (order: RevenueOrder) => {
+    const { userId, visitorId } = order;
+    const name = userId ?? visitorId;
+    if (!name)
+      return (
+        <span className="block truncate text-muted-foreground">
+          {identityGap(order) ?? messages.common.noData}
+        </span>
+      );
+    const content = (
+      <>
+        <VisitorAvatar
+          seed={resolveVisitorAvatarSeed(userId, visitorId)}
+          className="size-6"
+        />
+        <AnalyticsDetailsTooltipTarget
+          className="min-w-0 truncate"
+          locale={locale}
+          request={{
+            key: `order-visitor:${order.eventId}`,
+            items: [
+              { label: messages.visitorDetail.userId, value: userId },
+              { label: messages.visitorDetail.visitorId, value: visitorId },
+            ].flatMap(({ label, value }) =>
+              value ? [{ label, value, copyValue: value }] : [],
+            ),
+          }}
+        >
+          <span className="min-w-0 truncate font-mono">{name}</span>
+        </AnalyticsDetailsTooltipTarget>
+      </>
+    );
+    const className = "flex w-28 min-w-0 items-center gap-2";
+    // A user ID alone does not lead to a visitor.
+    return visitorId ? (
+      <button
+        type="button"
+        aria-label={`${messages.events.openVisitor}: ${name}`}
+        className={cn(
+          className,
+          "cursor-pointer text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70",
+        )}
+        onClick={(event) => {
+          event.stopPropagation();
+          openDetail("visitor", visitorId);
+        }}
+        // The row opens the session with the same keys.
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        {content}
+      </button>
+    ) : (
+      <div className={className}>{content}</div>
+    );
   };
   const renderCell = (order: RevenueOrder, column: OrderColumnId) => {
     switch (column) {
       case "orderId":
         return (
           <TableCell adjustCheckboxPadding={false} className="max-w-64 pl-4">
-            <AnalyticsDetailsTooltipTarget
-              className="block truncate"
-              locale={locale}
-              request={{
-                key: `order-id:${order.eventId}`,
-                items: [
-                  {
-                    label: labels.orderId,
-                    value: order.orderId,
-                    copyValue: order.orderId,
-                  },
-                ],
-              }}
-            >
-              <span className="block truncate font-mono">{order.orderId}</span>
-            </AnalyticsDetailsTooltipTarget>
+            {copyable(
+              `order-id:${order.eventId}`,
+              labels.orderId,
+              order.orderId,
+            )}
+          </TableCell>
+        );
+      case "visitor":
+        return (
+          <TableCell adjustCheckboxPadding={false} className="max-w-36">
+            {visitor(order)}
           </TableCell>
         );
       case "occurredAt":
@@ -309,14 +461,120 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
           <TableCell adjustCheckboxPadding={false} className="max-w-44">
             {order.channel === null ? (
               <span className="block truncate text-muted-foreground">
-                {order.identity === "missing"
-                  ? labels.visitNotFound
-                  : order.identity === "none"
-                    ? labels.noIdentity
-                    : labels.unattributed}
+                {identityGap(order) ?? labels.unattributed}
               </span>
             ) : (
               <CategoryLabel presentation={channel(order.channel)} />
+            )}
+          </TableCell>
+        );
+      case "net":
+        return (
+          <TableCell
+            adjustCheckboxPadding={false}
+            className="text-right font-mono tabular-nums"
+          >
+            {formatMinorAmount(
+              String(BigInt(order.amountMinor) - BigInt(order.refundedMinor)),
+              order.exponent,
+              locale,
+            )}
+          </TableCell>
+        );
+      case "referrer":
+        return (
+          <TableCell adjustCheckboxPadding={false} className="max-w-44">
+            {order.referrer === null ? (
+              missing
+            ) : (
+              <ReferrerMeta
+                referrerHost={order.referrer}
+                directLabel={messages.overview.direct}
+                className="w-full"
+              />
+            )}
+          </TableCell>
+        );
+      case "campaign":
+        return (
+          <TableCell adjustCheckboxPadding={false} className="max-w-44">
+            {order.campaign === null ? (
+              missing
+            ) : (
+              <span
+                className={cn(
+                  "block truncate",
+                  !order.campaign && "text-muted-foreground",
+                )}
+              >
+                {order.campaign || labels.noCampaign}
+              </span>
+            )}
+          </TableCell>
+        );
+      case "page":
+        return (
+          <TableCell adjustCheckboxPadding={false} className="max-w-64">
+            {order.pathname === null
+              ? missing
+              : copyable(
+                  `order-page:${order.eventId}`,
+                  labels.orderPage,
+                  order.pathname || "/",
+                )}
+          </TableCell>
+        );
+      case "device":
+        return (
+          <TableCell adjustCheckboxPadding={false} className="max-w-36">
+            {order.device === null ? (
+              missing
+            ) : (
+              <DeviceMeta
+                deviceType={order.device}
+                deviceLabels={messages.common.deviceLabels}
+                unknownLabel={messages.common.unknown}
+                className="w-full"
+              />
+            )}
+          </TableCell>
+        );
+      case "browser":
+        return (
+          <TableCell adjustCheckboxPadding={false} className="max-w-40">
+            {order.browser === null ? (
+              missing
+            ) : (
+              <BrowserMeta
+                browser={order.browser}
+                unknownLabel={messages.common.unknown}
+                className="w-full"
+              />
+            )}
+          </TableCell>
+        );
+      case "os":
+        return (
+          <TableCell adjustCheckboxPadding={false} className="max-w-40">
+            {order.os === null ? (
+              missing
+            ) : (
+              <OsMeta
+                os={order.os}
+                unknownLabel={messages.common.unknown}
+                className="w-full"
+              />
+            )}
+          </TableCell>
+        );
+      case "eventId":
+        return (
+          <TableCell adjustCheckboxPadding={false} className="max-w-32">
+            {copyable(
+              `order-event:${order.eventId}`,
+              messages.events.eventId,
+              order.eventId,
+              true,
             )}
           </TableCell>
         );
@@ -324,14 +582,13 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
         return (
           <TableCell adjustCheckboxPadding={false} className="max-w-52">
             {order.country === null ? (
-              <span className="text-muted-foreground">
-                {messages.common.noData}
-              </span>
+              missing
             ) : (
               <CountryRegionMeta
                 locale={locale}
                 messages={messages}
                 country={order.country}
+                region={order.region}
                 className="w-full"
               />
             )}
@@ -391,12 +648,14 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
       </div>
 
       <AnalyticsDataTable<RevenueOrder>
-        minTableWidth="64rem"
-        tableClassName="min-w-[64rem]"
+        minTableWidth="72rem"
+        tableClassName="min-w-[72rem]"
         header={
           <TableRow>
-            {columns.visibleIds.map((column) => (
-              <Fragment key={column}>{headers[column]}</Fragment>
+            {columns.visibleIds.map((id) => (
+              <Fragment key={id}>
+                {header(columnDefinitions.find((column) => column.id === id)!)}
+              </Fragment>
             ))}
           </TableRow>
         }
@@ -415,11 +674,11 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
                   tabIndex: 0,
                   className:
                     "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70",
-                  onClick: () => openSession(id),
+                  onClick: () => openDetail("session", id),
                   onKeyDown: (event) => {
                     if (event.key !== "Enter" && event.key !== " ") return;
                     event.preventDefault();
-                    openSession(id);
+                    openDetail("session", id);
                   },
                 }
               : undefined,
@@ -455,24 +714,43 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
         messages={messages}
       />
 
-      {sessionId ? (
+      {(detail ? [detail, ...nested] : []).map(({ kind, id }, index) => (
         <DetailDrawer
-          ariaLabel={messages.sessionDetail.visitDetailsTitle}
-          drawerKey={`session:${sessionId}`}
+          key={`${index}:${kind}:${id}`}
+          ariaLabel={
+            kind === "visitor"
+              ? messages.visitors.title
+              : messages.sessionDetail.visitDetailsTitle
+          }
+          drawerKey={`${index}:${kind}:${id}`}
           open
           onOpenChange={(open) => {
-            if (!open) closeSession();
+            if (open) return;
+            if (index === 0) closeDetail();
+            else setNested((current) => current.slice(0, index - 1));
           }}
         >
-          <SessionDetailClientPage
-            locale={locale}
-            messages={messages}
-            siteId={siteId}
-            pathname={pathname.replace(/\/revenue$/, "/sessions")}
-            sessionId={sessionId}
-          />
+          {kind === "visitor" ? (
+            <VisitorDetailClientPage
+              locale={locale}
+              messages={messages}
+              siteId={siteId}
+              pathname={pathname.replace(/\/revenue$/, "/visitors")}
+              visitorId={id}
+              onOpenSession={(next) => openNested("session", next)}
+            />
+          ) : (
+            <SessionDetailClientPage
+              locale={locale}
+              messages={messages}
+              siteId={siteId}
+              pathname={pathname.replace(/\/revenue$/, "/sessions")}
+              sessionId={id}
+              onOpenVisitor={(next) => openNested("visitor", next)}
+            />
+          )}
         </DetailDrawer>
-      ) : null}
+      ))}
     </section>
   );
 });

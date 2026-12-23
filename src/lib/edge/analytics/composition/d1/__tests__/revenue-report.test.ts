@@ -395,14 +395,23 @@ describe("revenue report", () => {
         kind: "renewal",
         identity: "visit",
         sessionId: "b",
+        visitorId: "visitor-b",
+        userId: null,
         channel: "direct",
+        referrer: "",
+        campaign: "",
+        pathname: "/checkout",
         country: "DE",
+        device: "desktop",
       }),
       expect.objectContaining({
         orderId: "direct",
         identity: "direct",
         channel: "email",
+        campaign: "august",
+        pathname: null,
         country: null,
+        browser: null,
       }),
     ]);
     const second = await read<RevenueOrdersPage>("revenue-orders", {
@@ -414,7 +423,9 @@ describe("revenue report", () => {
     expect(second.items[0]).toMatchObject({
       identity: "missing",
       sessionId: null,
+      visitorId: null,
       channel: null,
+      campaign: null,
     });
     const ids = async (params: Record<string, string>, filter?: string) =>
       (
