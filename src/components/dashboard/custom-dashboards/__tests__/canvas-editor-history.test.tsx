@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -92,6 +92,33 @@ describe("editor history", () => {
     expect(api().value).toBe("bound field");
     act(() => api().redo());
     expect(api().value).toBe("typed two");
+  });
+
+  it("keeps edits apart when React replays an update", () => {
+    vi.useFakeTimers();
+    let api!: ReturnType<typeof useEditorHistory<string>>;
+    function Probe() {
+      api = useEditorHistory(() => "a");
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    act(() =>
+      root.render(
+        <StrictMode>
+          <Probe />
+        </StrictMode>,
+      ),
+    );
+    roots.push(() => act(() => root.unmount()));
+    act(() => {
+      api.set("first");
+      vi.advanceTimersByTime(EDITOR_HISTORY_MERGE_MS + 1);
+      api.set("second");
+    });
+    act(() => api.undo());
+    expect(api.value).toBe("first");
+    act(() => api.undo());
+    expect(api.value).toBe("a");
   });
 
   it("undoes and redoes, merging rapid edits into one step", () => {

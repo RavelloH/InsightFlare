@@ -418,6 +418,39 @@ describe("Session and Visitor Explore (migrated SQLite)", () => {
     ).toMatchObject([{ measures: { none: null } }]);
   });
 
+  it("groups Visitors by the day they were last seen", async () => {
+    const lastSeen = {
+      measures: [{ id: "n", operation: "metric", metric: "visitors" }],
+      dimensions: [
+        { id: "at", field: { kind: "visitor", field: "lastSeenAt" } },
+      ],
+    } satisfies Partial<VisitorExploreQuery>;
+    // Only the first site's Ann came back on the second day.
+    const { rows } = await read(visitors({ ...lastSeen, interval: "day" }));
+    expect(
+      Object.fromEntries(
+        rows.map(({ dimensions, measures }) => [
+          dimensions.at?.kind === "value" ? dimensions.at.value : null,
+          measures.n,
+        ]),
+      ),
+    ).toEqual({ [from]: 4, [from + day]: 1 });
+    // More periods than one result can hold are refused before any read.
+    const before = f.trace.preparedSql.length;
+    await expect(
+      read(
+        visitors({
+          ...lastSeen,
+          interval: "hour",
+          time: createQueryTime(to - 50 * day, to, "UTC", to + day),
+        }),
+      ),
+    ).rejects.toMatchObject({
+      domainError: { kind: "query-cost-exceeded" },
+    });
+    expect(f.trace.preparedSql).toHaveLength(before);
+  });
+
   it("runs statistics across Sessions, not across their pages", async () => {
     const statistics = [
       {

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 
 /** Edits closer together than this (typing a title) undo as one step. */
 export const EDITOR_HISTORY_MERGE_MS = 600;
@@ -8,6 +8,8 @@ interface History<T> {
   readonly past: readonly T[];
   readonly present: T;
   readonly future: readonly T[];
+  /** When the last edit that a later one may join was made. */
+  readonly editedAt: number;
 }
 
 /**
@@ -20,36 +22,36 @@ export function useEditorHistory<T>(initial: () => T) {
     past: [],
     present: initial(),
     future: [],
+    editedAt: 0,
   }));
-  const last = useRef(0);
   const set = useCallback(
     (
       update: T | ((current: T) => T),
       options?: { readonly checkpoint?: boolean },
     ) => {
+      const now = Date.now();
       setHistory((current) => {
         const next =
           typeof update === "function"
             ? (update as (value: T) => T)(current.present)
             : update;
         if (Object.is(next, current.present)) return current;
-        const now = Date.now();
         const merge =
-          !options?.checkpoint && now - last.current < EDITOR_HISTORY_MERGE_MS;
-        last.current = options?.checkpoint ? 0 : now;
+          !options?.checkpoint &&
+          now - current.editedAt < EDITOR_HISTORY_MERGE_MS;
         return {
           past: merge
             ? current.past
             : [...current.past, current.present].slice(-LIMIT),
           present: next,
           future: [],
+          editedAt: options?.checkpoint ? 0 : now,
         };
       });
     },
     [],
   );
   const undo = useCallback(() => {
-    last.current = 0;
     setHistory((current) => {
       const previous = current.past.at(-1);
       if (previous === undefined) return current;
@@ -57,11 +59,11 @@ export function useEditorHistory<T>(initial: () => T) {
         past: current.past.slice(0, -1),
         present: previous,
         future: [current.present, ...current.future],
+        editedAt: 0,
       };
     });
   }, []);
   const redo = useCallback(() => {
-    last.current = 0;
     setHistory((current) => {
       const [next, ...future] = current.future;
       if (next === undefined) return current;
@@ -69,6 +71,7 @@ export function useEditorHistory<T>(initial: () => T) {
         past: [...current.past, current.present],
         present: next,
         future,
+        editedAt: 0,
       };
     });
   }, []);

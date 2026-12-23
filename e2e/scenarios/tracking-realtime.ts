@@ -825,7 +825,7 @@ export function registerOverviewPreviewScenario(context: E2eContext) {
       const values = ids.map((id) =>
         page
           .locator('[data-card-id="' + id + '"]')
-          .locator("span.font-mono.font-semibold"),
+          .locator("[data-canvas-scalar-display]"),
       );
       for (const value of values)
         await expect(value).toHaveText("0", { timeout: 20000 });

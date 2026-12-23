@@ -2,7 +2,13 @@ import { readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { type Browser, expect, type Page, test } from "@playwright/test";
+import {
+  type Browser,
+  expect,
+  type Page,
+  type Request,
+  test,
+} from "@playwright/test";
 
 import { buildGoalSeed } from "../../scripts/e2e/seed-goal";
 import { apiRequest, apiV1Request } from "../support/api";
@@ -17,6 +23,16 @@ const VISIT_ONLY_PATH = "/e2e-goal-other-visitor";
 
 function sqlText(value: string) {
   return "'" + value.replaceAll("'", "''") + "'";
+}
+
+/** Requests React's development double mount cancelled before sending again. */
+function cancelledRequests(page: Page) {
+  const cancelled = new WeakSet<Request>();
+  page.on("requestfailed", (request) => {
+    if (request.failure()?.errorText === "net::ERR_ABORTED")
+      cancelled.add(request);
+  });
+  return (request: Request) => cancelled.has(request);
 }
 
 function pageRow(page: Page, pathname: string) {
@@ -190,6 +206,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     page,
   }) => {
     test.setTimeout(180_000);
+    // Visit IDs are global and the Goals scenario seeds the same fixture.
+    const runId = context.runId + "-p2";
 
     const oldClock = await context.e2eControlRequest<{ nowMs: number }>(
       page,
@@ -256,19 +274,19 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         buildGoalSeed({
           eventName: EVENT_NAME,
           nowMs: anchor,
-          runId: context.runId,
+          runId,
           siteId,
         }).trimEnd(),
         "UPDATE events SET source='server' WHERE site_pk=" +
           sitePk +
           " AND event_id=" +
-          sqlText(context.runId + "-goal-event-b") +
+          sqlText(runId + "-goal-event-b") +
           ";",
         "INSERT INTO events (site_pk,event_id,event_name_id,occurred_at,received_at,source,node_count,payload_bytes) " +
           "SELECT " +
           sitePk +
           "," +
-          sqlText(context.runId + "-p2-independent") +
+          sqlText(runId + "-p2-independent") +
           ",id," +
           anchor +
           "," +
@@ -285,13 +303,13 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           "SELECT " +
           sitePk +
           "," +
-          sqlText(context.runId + "-p2-unrelated") +
+          sqlText(runId + "-p2-unrelated") +
           ",id," +
           anchor +
           "," +
           anchor +
           ",'browser'," +
-          sqlText(context.runId + "-goal-visit-b") +
+          sqlText(runId + "-goal-visit-b") +
           ",1,2 FROM event_names WHERE owner_scope=" +
           sitePk +
           " AND name='p2_unrelated';",
@@ -449,7 +467,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       );
 
       const card = page.locator('[data-card-id="' + cardId + '"]');
-      const metric = card.locator("span.font-mono.font-semibold");
+      const metric = card.locator("[data-canvas-scalar-display]");
       await expect(metric).toHaveText("33.3%", { timeout: 20_000 });
       await page.getByRole("button", { name: "Edit", exact: true }).click();
       // In edit mode the card body is pointer-inert. The section receives
@@ -465,8 +483,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       const formulaInput = cardEditor.getByLabel("Formula", { exact: true });
       await expect(formulaInput).toHaveValue("A / B");
       await formulaInput.fill(formula);
+      // The first Done closes the calculation, the last one the card.
+      await cardEditor
+        .getByRole("region", { name: "Calculation", exact: true })
+        .getByRole("button", { name: "Done", exact: true })
+        .click();
       await cardEditor
         .getByRole("button", { name: "Done", exact: true })
+        .last()
         .click();
       await expect(cardEditor).toBeHidden();
 
@@ -484,7 +508,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           cards: [
             {
               id: cardId,
-              slots: { value: { type: { semanticParams: { formula } } } },
+              transforms: expect.arrayContaining([
+                expect.objectContaining({
+                  kind: "formula",
+                  params: expect.objectContaining({
+                    outputs: [expect.objectContaining({ expression: formula })],
+                  }),
+                }),
+              ]),
             },
           ],
         },
@@ -3594,6 +3625,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     ).toBeVisible();
     await choose("Value", /Sessions/);
     await expect(figure).toHaveText("3");
+    // Edits made within 600 ms of each other undo as one step.
+    await page.waitForTimeout(700);
     await choose("Metric 1", "Average · Views");
     // Three, one and one page: "early" has only its page inside the window.
     await expect(figure).toHaveText(/^1\.6/);
@@ -4008,7 +4041,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await choose("Field 1", /views/i);
     await fill("Result field name", "perHour");
     await press("Add");
-    await bind(/perHour/);
+    await bind(/Step 3/);
     await expect(previewed).toHaveText("0.75");
     await done();
 
@@ -4402,13 +4435,19 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       url.pathname === detailPath &&
       url.searchParams.get("configVersion") === "3" &&
       url.searchParams.get("view") === "entity-observation-preview";
-    const operations: string[] = [];
+    const cancelled = cancelledRequests(page);
+    const operations: { name: string; request: Request }[] = [];
+    const operationNames = () =>
+      operations
+        .filter(({ request }) => !cancelled(request))
+        .map(({ name }) => name);
     page.on("request", (request) => {
       const url = new URL(request.url());
       if (url.pathname !== detailPath || request.method() === "GET") return;
-      operations.push(
-        observation(url, request.method()) ? "preview" : request.method(),
-      );
+      operations.push({
+        name: observation(url, request.method()) ? "preview" : request.method(),
+        request,
+      });
     });
     await page.goto(dashboardPath + "?configVersion=3", {
       waitUntil: "domcontentloaded",
@@ -4594,7 +4633,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     );
     await expect(preview).toBeDisabled();
     await expect(panel.getByRole("table")).toHaveCount(0);
-    expect(operations).toEqual(["preview", "preview", "preview"]);
+    expect(operationNames()).toEqual(["preview", "preview", "preview"]);
 
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(
@@ -4611,7 +4650,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const legacy = await v1();
     expect(legacy.status).toBe(beforeLegacy.status);
     expect(legacy.payload.error?.code).toBe(beforeLegacy.payload.error?.code);
-    expect(operations).toEqual(["preview", "preview", "preview"]);
+    expect(operationNames()).toEqual(["preview", "preview", "preview"]);
   }
 
   // Independent SQL oracle and genuine page-originated requests. No mocked
@@ -6110,6 +6149,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         return;
       }
 
+      const cancelled = cancelledRequests(page);
+      const sent: Request[] = [];
       const scopedRequests: {
         method: string;
         version: string | null;
@@ -6117,12 +6158,13 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       }[] = [];
       page.on("request", (request) => {
         const url = new URL(request.url());
-        if (url.pathname === detailPath)
-          scopedRequests.push({
-            method: request.method(),
-            version: url.searchParams.get("configVersion"),
-            view: url.searchParams.get("view"),
-          });
+        if (url.pathname !== detailPath) return;
+        sent.push(request);
+        scopedRequests.push({
+          method: request.method(),
+          version: url.searchParams.get("configVersion"),
+          view: url.searchParams.get("view"),
+        });
       });
       const waitForScoped = (view: string | null, compare = false) =>
         page.waitForResponse((response) => {
@@ -7592,9 +7634,11 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       await expect(canvas).toHaveCount(0);
       await expect(metric).toHaveCount(0);
       await expect(page.getByText(b.name, { exact: true })).toHaveCount(0);
-      expect(scopedRequests.slice(afterRevocation)).toEqual([
-        { method: "GET", version: "3", view: null },
-      ]);
+      expect(
+        scopedRequests
+          .slice(afterRevocation)
+          .filter((_, index) => !cancelled(sent[afterRevocation + index]!)),
+      ).toEqual([{ method: "GET", version: "3", view: null }]);
       if (!convert)
         expect(
           scopedRequests.every(

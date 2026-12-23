@@ -1636,6 +1636,184 @@ describe("static card schema", () => {
     expect(resolve({ datasetId: "wide", fieldId: "typo" })).toBeUndefined();
   });
 
+  describe("steps after a Pivot", () => {
+    const generated = "p-0123456789abcdef";
+    const infer = (steps: readonly object[]) => {
+      const schemas = inferCanvasCardSchema(
+        dashboardCardV2Schema.parse({
+          id: "c",
+          queries: [
+            {
+              id: "q",
+              kind: "explore",
+              source: { type: "site", siteId: "s" },
+              context: { filterMode: "inherit" },
+              definition: {
+                source: "visit",
+                dimensions: [
+                  { id: "at", field: { kind: "visit", field: "visitedAt" } },
+                  { id: "country", field: { kind: "visit", field: "country" } },
+                ],
+                interval: "day",
+                measures: [
+                  { id: "views", operation: "metric", metric: "views" },
+                ],
+              },
+            },
+          ],
+          transforms: [
+            {
+              id: "wide",
+              kind: "pivot",
+              inputs: ["q"],
+              params: {
+                rowFields: ["at"],
+                columnField: "country",
+                measures: ["views"],
+              },
+            },
+            {
+              id: "narrow",
+              kind: "project",
+              inputs: ["wide"],
+              params: {
+                fields: [{ fieldId: "at" }, { fieldId: generated, as: "home" }],
+              },
+            },
+            ...steps,
+          ],
+          visualization: {
+            mode: "preset",
+            presetId: "table",
+            presetVersion: 1,
+            bindings: {},
+          },
+        }),
+      );
+      return {
+        schemas,
+        field: (datasetId: string, fieldId: string) =>
+          canvasSchemaResolvers(schemas).field({ datasetId, fieldId }),
+      };
+    };
+    const unknown = { type: "unknown" };
+    const unpivot = (
+      id: string,
+      input: string,
+      key: string,
+      field: string,
+    ) => ({
+      id,
+      kind: "unpivot",
+      inputs: [input],
+      params: {
+        keyFields: [key],
+        fields: [field],
+        nameField: "name",
+        valueField: "value",
+      },
+    });
+
+    it("keeps fields that depend on the data unknown and refuses the rest", () => {
+      const { schemas, field } = infer([
+        {
+          id: "again",
+          kind: "pivot",
+          inputs: ["narrow"],
+          params: {
+            rowFields: ["home"],
+            columnField: "at",
+            measures: ["home"],
+          },
+        },
+        unpivot("long", "wide", "at", generated),
+        unpivot("keyed", "narrow", "home", "at"),
+        {
+          id: "totals",
+          kind: "group",
+          inputs: ["narrow"],
+          params: {
+            keys: ["home"],
+            measures: [
+              { as: "days", operator: "countRows" },
+              { as: "sum", fieldId: "home", operator: "sum" },
+              {
+                as: "some",
+                operator: "countRows",
+                where: {
+                  mode: "all",
+                  predicates: [{ fieldId: "home", operator: "isPresent" }],
+                },
+              },
+            ],
+          },
+        },
+      ]);
+      for (const id of ["again", "long", "keyed", "totals"])
+        expect(schemas.get(id), id).toMatchObject({ status: "dynamic" });
+      // A second Pivot has generated names of its own.
+      expect(field("again", "home")).toEqual(unknown);
+      expect(field("again", generated)).toEqual(unknown);
+      expect(field("again", "at")).toBeUndefined();
+      expect(field("long", "at")).toMatchObject({ type: "instant" });
+      expect(field("long", "value")).toEqual(unknown);
+      expect(field("long", generated)).toBeUndefined();
+      expect(field("keyed", "home")).toEqual(unknown);
+      expect(field("keyed", "value")).toMatchObject({ type: "instant" });
+      expect(field("totals", "days")).toMatchObject({ type: "integer" });
+      expect(field("totals", "some")).toMatchObject({ type: "integer" });
+      expect(field("totals", "sum")).toEqual(unknown);
+      expect(field("totals", "home")).toEqual(unknown);
+      expect(field("totals", "at")).toBeUndefined();
+    });
+
+    it("locates a missing field, a repeated name and lost coverage", () => {
+      const issue = (step: object) =>
+        infer([{ id: "next", ...step }]).schemas.get("next");
+      const ranked = (as: string) => ({
+        kind: "window",
+        inputs: ["narrow"],
+        params: {
+          operation: "rank",
+          fieldId: "home",
+          as,
+          partitionBy: [],
+          order: [{ fieldId: "at", direction: "asc", absent: "last" }],
+        },
+      });
+      expect(issue(ranked("place"))).toMatchObject({ status: "dynamic" });
+      for (const taken of ["at", "home"])
+        expect(issue(ranked(taken))).toMatchObject({
+          status: "error",
+          code: "duplicate_field",
+        });
+      expect(
+        issue({
+          kind: "group",
+          inputs: ["narrow"],
+          params: {
+            keys: ["typo"],
+            measures: [{ as: "n", operator: "countRows" }],
+          },
+        }),
+      ).toMatchObject({
+        status: "error",
+        code: "unknown_field",
+        path: ["transforms", 2, "params", "keys", 0],
+      });
+      expect(
+        issue({
+          kind: "union",
+          inputs: ["wide", "narrow"],
+          params: {
+            mode: "append",
+            source: { as: "from", labels: ["Wide", "Narrow"] },
+          },
+        }),
+      ).toMatchObject({ status: "error", code: "unsupported_shape" });
+    });
+  });
+
   it("checks a user-selected Pivot field against real fixed rows before reshaping or ranking it", () => {
     const root = {
       id: "countries",

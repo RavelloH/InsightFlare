@@ -160,6 +160,36 @@ describe("project-scoped Canvas config harness", () => {
     expect(principal).toHaveBeenCalledTimes(2);
   });
 
+  it("names the query that reads several sites or has a broken filter", async () => {
+    const principal = vi.fn(async () => ["user"]);
+    const check = (change: object) => {
+      const config = projectConfig();
+      const card = config.cards[0]!;
+      return validateProjectCanvasConfig(
+        {
+          ...config,
+          cards: [{ ...card, queries: [{ ...card.queries[0]!, ...change }] }],
+        },
+        policy,
+        principal,
+      );
+    };
+    const path = ["cards", 0, "queries", 0];
+    await expect(
+      check({ source: { type: "sites", siteIds: ["site-a", "site-b"] } }),
+    ).resolves.toEqual({
+      ok: false,
+      issues: [{ path: [...path, "kind"], code: "host_denied" }],
+    });
+    await expect(
+      check({ context: { filterMode: "independent", filterDsl: "(" } }),
+    ).resolves.toEqual({
+      ok: false,
+      issues: [{ path: [...path, "context"], code: "invalid_filter" }],
+    });
+    expect(principal).not.toHaveBeenCalled();
+  });
+
   it("checks each extra query even when the card does not display that query", async () => {
     const config = projectConfig();
     config.cards[0]!.queries.push({

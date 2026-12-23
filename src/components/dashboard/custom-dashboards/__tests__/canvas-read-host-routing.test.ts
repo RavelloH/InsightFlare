@@ -9,6 +9,7 @@ import {
 import type * as canvasApi from "@/lib/custom-dashboards/client/api";
 import {
   readCanvasCard,
+  readCanvasCardBatch,
   readPrivateScopedCanvasCardBatch,
 } from "@/lib/custom-dashboards/client/api";
 import { dashboardConfigV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
@@ -20,6 +21,7 @@ vi.mock("@/lib/custom-dashboards/client/api", async (importOriginal) => {
   return {
     ...actual,
     readCanvasCard: vi.fn(),
+    readCanvasCardBatch: vi.fn(),
     readPrivateScopedCanvasCardBatch: vi.fn(),
   };
 });
@@ -70,6 +72,40 @@ describe("Canvas read host ownership and cancellation", () => {
     ).rejects.toMatchObject({ status: 422, code: "invalid_dashboard" });
     expect(readCanvasCard).not.toHaveBeenCalled();
     expect(readPrivateScopedCanvasCardBatch).toHaveBeenCalledOnce();
+  });
+  it("reads saved cards together and lets a transport own its delivery", async () => {
+    const host = dashboardCanvasReadHost("viewer", "board", 1);
+    const signal = new AbortController().signal;
+    const failure = new Error("offline");
+    vi.mocked(readCanvasCardBatch).mockRejectedValueOnce(failure);
+    const reads = await Promise.allSettled([
+      host.read("a", {}, { signal }),
+      host.read("b", {}, { signal }),
+    ]);
+    // One request carried both cards, so both report its failure.
+    expect(readCanvasCardBatch).toHaveBeenCalledOnce();
+    expect(vi.mocked(readCanvasCardBatch).mock.calls[0]!.slice(0, 2)).toEqual([
+      "board",
+      ["a", "b"],
+    ]);
+    expect(reads).toEqual([
+      { status: "rejected", reason: failure },
+      { status: "rejected", reason: failure },
+    ]);
+    const transport = vi.fn() as unknown as PrivateReadTransport;
+    const answer = { id: "a" } as unknown as CanvasCardRead;
+    vi.mocked(readCanvasCard).mockResolvedValueOnce(answer);
+    await expect(host.read("a", {}, { signal, transport })).resolves.toBe(
+      answer,
+    );
+    expect(vi.mocked(readCanvasCard).mock.calls[0]!.slice(0, 6)).toEqual([
+      "board",
+      "a",
+      {},
+      signal,
+      undefined,
+      transport,
+    ]);
   });
   it("separates viewer, dashboard and revision and forwards the exact caller's scoped read", async () => {
     const host = dashboardCanvasReadHost("viewer-one", "board-one", 3);

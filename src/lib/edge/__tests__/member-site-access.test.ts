@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   assertSitesBelongToTeam,
+  memberSiteIdsFromInvitePayload,
+  parseMemberSiteIdsJson,
   readSiteSetTeam,
 } from "@/lib/edge/auth/member-site-access";
 import type { Env } from "@/lib/edge/types";
@@ -26,6 +28,21 @@ function teamSiteEnv() {
   };
   return { env: { DB: db } as unknown as Env, bindings };
 }
+
+describe("member site lists", () => {
+  it("reads each named site once from either invite shape", () => {
+    const siteIds = [" a ", "b", "a", "", null];
+    expect(memberSiteIdsFromInvitePayload({ siteIds })).toEqual(["a", "b"]);
+    expect(memberSiteIdsFromInvitePayload({ siteAccess: { siteIds } })).toEqual(
+      ["a", "b"],
+    );
+    for (const siteAccess of [undefined, [], "a", {}, { siteIds: "a" }])
+      expect(memberSiteIdsFromInvitePayload({ siteAccess })).toEqual([]);
+    expect(parseMemberSiteIdsJson('["a","b","a"]')).toEqual(["a", "b"]);
+    for (const stored of ["{", '{"a":1}', null])
+      expect(parseMemberSiteIdsJson(stored)).toEqual([]);
+  });
+});
 
 describe("assertSitesBelongToTeam", () => {
   it("splits team-scoped site checks before D1 reaches 100 bindings", async () => {
