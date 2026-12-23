@@ -22,6 +22,7 @@
 /packages/sdk-config/ @RavelloH
 /packages/sdk-browser/ @RavelloH
 /packages/web/ @RavelloH
+/packages/sdk-server/ @RavelloH
 
 # Authentication and dashboard server behavior.
 /src/lib/auth.ts @RavelloH

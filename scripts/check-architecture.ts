@@ -142,6 +142,7 @@ const WORKSPACE_PACKAGES = {
   "@insightflare/sdk-config": "packages/sdk-config",
   "@insightflare/sdk-browser": "packages/sdk-browser",
   "@insightflare/web": "packages/web",
+  "@insightflare/server": "packages/sdk-server",
 } as const;
 
 // SDK packages in dependency order. Each may use only the packages it lists,
@@ -157,6 +158,7 @@ const SDK_PACKAGES: ReadonlyArray<{
     allows: ["packages/sdk-config", "packages/sdk-core"],
   },
   { directory: "packages/web", allows: ["packages/sdk-browser"] },
+  { directory: "packages/sdk-server", allows: ["packages/sdk-core"] },
 ];
 
 type WorkspacePackageName = keyof typeof WORKSPACE_PACKAGES;

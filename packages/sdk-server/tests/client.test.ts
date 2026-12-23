@@ -1,0 +1,423 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  createInsightFlare,
+  type DeliveryError,
+  type InsightFlareServerOptions,
+} from "../src";
+
+interface SentBody {
+  siteId: string;
+  events: Array<Record<string, unknown>>;
+}
+
+const results = (body: SentBody) =>
+  body.events.map((event, index) => ({
+    index,
+    eventId: event.eventId,
+    status: "accepted",
+  }));
+
+const confirm = (list: unknown, status = 202) =>
+  Response.json(
+    { data: { durability: "accepted", results: list } },
+    { status },
+  );
+
+const accepted = (body: SentBody) => confirm(results(body));
+
+function setup(
+  reply: (
+    body: SentBody,
+    call: number,
+  ) => Response | Promise<Response> = accepted,
+  options: Partial<InsightFlareServerOptions> = {},
+) {
+  const bodies: SentBody[] = [];
+  const errors: DeliveryError[] = [];
+  const fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as SentBody;
+    bodies.push(body);
+    return reply(body, bodies.length);
+  });
+  const client = createInsightFlare({
+    host: "https://analytics.example",
+    siteId: "site-1",
+    apiKey: "key",
+    fetch: fetch as typeof globalThis.fetch,
+    onError: (error) => errors.push(error),
+    ...options,
+  });
+  return { client, bodies, errors, fetch };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("createInsightFlare", () => {
+  it("sends an authorized batch to the events endpoint", async () => {
+    const { client, bodies, fetch } = setup();
+    expect(client.track("signup", { userId: "u1", eventId: "e1" })).toBe(true);
+    expect(client.track("viewed", { visitId: "v1" })).toBe(true);
+    expect(await client.flush()).toBe(true);
+
+    const [url, init] = fetch.mock.calls[0];
+    expect(String(url)).toBe("https://analytics.example/api/v1/events");
+    expect(init?.headers).toMatchObject({ authorization: "Bearer key" });
+    expect(bodies[0].siteId).toBe("site-1");
+    expect(bodies[0].events[0]).toMatchObject({
+      eventId: "e1",
+      name: "signup",
+      userId: "u1",
+      occurredAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/),
+    });
+    expect(bodies[0].events[1]).toMatchObject({ visitId: "v1" });
+  });
+
+  it("sends an unlinked event when the visit id is null", async () => {
+    const { client, bodies } = setup();
+    client.track("signup", { visitId: null });
+    await client.flush();
+    expect(bodies[0].events[0]).not.toHaveProperty("visitId");
+  });
+
+  it("refuses events the server would reject", () => {
+    const { client, errors } = setup();
+    const mixed = { visitId: "v1", userId: "u1" } as never;
+    expect(client.track("signup", mixed)).toBe(false);
+    expect(client.track("")).toBe(false);
+    expect(client.track("big", { properties: { n: 1n } })).toBe(false);
+    expect(client.track("late", { occurredAt: Number.NaN })).toBe(false);
+    expect(errors.map((error) => error.code)).toEqual([
+      "invalid_identity",
+      "invalid_event_name",
+      "invalid_properties",
+      "invalid_occurred_at",
+    ]);
+  });
+
+  it("splits batches by count and by body size", async () => {
+    const { client, bodies } = setup(accepted, { flushAt: 1000 });
+    for (let i = 0; i < 60; i++) client.track("small");
+    await client.flush();
+    expect(bodies.map((body) => body.events.length)).toEqual([50, 10]);
+
+    bodies.length = 0;
+    const text = "x".repeat(15_000);
+    for (let i = 0; i < 40; i++)
+      client.track("large", { properties: { text } });
+    await client.flush();
+    expect(bodies.length).toBe(2);
+    for (const body of bodies)
+      expect(JSON.stringify(body).length).toBeLessThanOrEqual(512 * 1024);
+  });
+
+  it("retries the same event ids after a temporary failure", async () => {
+    vi.useFakeTimers();
+    const { client, bodies, errors } = setup((body, call) =>
+      call === 1
+        ? new Response(null, { status: 503, headers: { "retry-after": "2" } })
+        : accepted(body),
+    );
+    client.track("signup");
+    const flushed = client.flush();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await flushed).toBe(true);
+    expect(bodies[1]).toEqual(bodies[0]);
+    expect(errors).toEqual([]);
+  });
+
+  it("gives up after the retry limit", async () => {
+    const { client, errors, fetch } = setup(
+      () => Promise.reject(new Error("offline")),
+      { maxRetries: 0 },
+    );
+    client.track("signup", { eventId: "e1" });
+    expect(await client.flush()).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(errors).toEqual([{ code: "send_failed", eventIds: ["e1"] }]);
+  });
+
+  it("retries three times with growing delays by default", async () => {
+    vi.useFakeTimers();
+    const { client, fetch } = setup(() => new Response(null, { status: 503 }));
+    client.track("a");
+    const flushed = client.flush();
+    for (const [delay, calls] of [
+      [0, 1],
+      [500, 2],
+      [1000, 3],
+      [2000, 4],
+      [60_000, 4],
+    ]) {
+      await vi.advanceTimersByTimeAsync(delay);
+      expect(fetch).toHaveBeenCalledTimes(calls);
+    }
+    expect(await flushed).toBe(false);
+  });
+
+  const hang = (_url: unknown, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new Error("abort")));
+    });
+
+  it("times out a request that gets no reply", async () => {
+    vi.useFakeTimers();
+    const { client, errors } = setup(accepted, {
+      fetch: hang as typeof fetch,
+      maxRetries: 0,
+      timeoutMs: 100,
+    });
+    client.track("a", { eventId: "e1" });
+    const flushed = client.flush();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await flushed).toBe(false);
+    expect(errors).toEqual([{ code: "send_failed", eventIds: ["e1"] }]);
+  });
+
+  it.each([
+    ["a request", hang as typeof fetch],
+    [
+      "a retry delay",
+      (async () =>
+        new Response(null, {
+          status: 429,
+          headers: { "retry-after": "30" },
+        })) as typeof fetch,
+    ],
+  ])("ends shutdown during %s", async (_label, fetch) => {
+    vi.useFakeTimers();
+    const { client, errors } = setup(accepted, {
+      fetch,
+      timeoutMs: 60_000,
+      shutdownTimeoutMs: 1000,
+      flushAt: 1000,
+    });
+    for (let i = 0; i < 60; i++) client.track("a");
+    const done = client.shutdown();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await done).toBe(false);
+    expect(errors.map((error) => [error.code, error.eventIds.length])).toEqual([
+      ["shutdown_timeout", 50],
+      ["shutdown_timeout", 10],
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not wait for events queued after flush() was called", async () => {
+    const replies: Array<() => void> = [];
+    const { client, bodies } = setup(
+      (body) =>
+        new Promise<Response>((resolve) =>
+          replies.push(() => resolve(accepted(body))),
+        ),
+    );
+    client.track("a");
+    const flushed = client.flush();
+    client.track("b");
+    await vi.waitFor(() => expect(replies).toHaveLength(1));
+    replies[0]();
+    expect(await flushed).toBe(true);
+    await vi.waitFor(() => expect(replies).toHaveLength(2));
+    expect(bodies[1].events).toMatchObject([{ name: "b" }]);
+    replies[1]();
+  });
+
+  it("survives an async error handler that rejects", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    const { client } = setup(accepted, {
+      onError: async () => {
+        throw new Error("handler failed");
+      },
+    });
+    expect(client.track("")).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    process.off("unhandledRejection", unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  it("requires an offset in a time string", async () => {
+    const { client, bodies, errors } = setup();
+    expect(client.track("a", { occurredAt: "2026-12-22T13:55:12" })).toBe(
+      false,
+    );
+    const zoned = new Date(Date.now() - 60_000).toISOString();
+    expect(
+      client.track("a", { occurredAt: zoned.replace("Z", "+00:00") }),
+    ).toBe(true);
+    await client.flush();
+    expect(bodies[0].events[0].occurredAt).toBe(zoned);
+    expect(errors.map((error) => error.code)).toEqual(["invalid_occurred_at"]);
+  });
+
+  it("does not retry a refused key", async () => {
+    const { client, errors, fetch } = setup(() =>
+      Response.json({ error: { code: "unauthorized" } }, { status: 401 }),
+    );
+    client.track("signup", { eventId: "e1" });
+    expect(await client.flush()).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(errors).toEqual([
+      { code: "unauthorized", eventIds: ["e1"], status: 401 },
+    ]);
+  });
+
+  it("reports the events the server rejected", async () => {
+    const { client, errors } = setup(() =>
+      confirm([
+        {
+          index: 1,
+          eventId: "e2",
+          status: "rejected",
+          error: "system_event_forbidden",
+        },
+        { index: 0, eventId: "e1", status: "accepted" },
+      ]),
+    );
+    client.track("a", { eventId: "e1" });
+    client.track("b", { eventId: "e2" });
+    expect(await client.flush()).toBe(false);
+    expect(errors).toEqual([
+      { code: "system_event_forbidden", eventIds: ["e2"], status: 202 },
+    ]);
+  });
+
+  const ok = (index: number, eventId = `e${index + 1}`) => ({
+    index,
+    eventId,
+    status: "accepted",
+  });
+  it.each<[string, unknown, number?]>([
+    ["results that are not an array", {}],
+    ["a null result", [null, ok(1)]],
+    ["no results", []],
+    ["a missing result", [ok(0)]],
+    ["a repeated index", [ok(0), ok(0)]],
+    ["an index out of range", [ok(0), ok(2)]],
+    ["a negative index", [ok(0), ok(-1)]],
+    ["another event id", [ok(0), ok(1, "other")]],
+    ["an unknown status", [ok(0), { ...ok(1), status: "queued" }]],
+    ["a rejection without a code", [ok(0), { ...ok(1), status: "rejected" }]],
+    ["a confirmation with an error status", [ok(0), ok(1)], 500],
+    ["a confirmation with the wrong status", [ok(0), ok(1)], 200],
+  ])("does not trust %s", async (_label, list, status) => {
+    const { client, errors, fetch } = setup(() => confirm(list, status), {
+      maxRetries: 0,
+    });
+    client.track("a", { eventId: "e1" });
+    client.track("b", { eventId: "e2" });
+    expect(await client.flush()).toBe(false);
+    expect(errors).toMatchObject([
+      { code: "send_failed", eventIds: ["e1", "e2"] },
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries an unconfirmed batch unchanged", async () => {
+    vi.useFakeTimers();
+    const { client, bodies, errors } = setup((body, call) =>
+      call === 1 ? confirm({}) : accepted(body),
+    );
+    client.track("a");
+    const flushed = client.flush();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await flushed).toBe(true);
+    expect(bodies[1]).toEqual(bodies[0]);
+    expect(errors).toEqual([]);
+  });
+
+  it("keeps sending after a batch could not be confirmed", async () => {
+    const { client, bodies } = setup(
+      (body, call) => (call === 1 ? confirm([null]) : accepted(body)),
+      { maxRetries: 0 },
+    );
+    client.track("a");
+    expect(await client.flush()).toBe(false);
+    client.track("b");
+    expect(await client.shutdown()).toBe(true);
+    expect(bodies).toHaveLength(2);
+  });
+
+  it("releases the sender when a response is unusable", async () => {
+    const { client, errors } = setup(
+      () => ({ status: 503, json: async () => null }) as unknown as Response,
+    );
+    client.track("a", { eventId: "e1" });
+    expect(await client.flush()).toBe(false);
+    client.track("b", { eventId: "e2" });
+    expect(await client.flush()).toBe(false);
+    expect(errors.map((error) => error.eventIds)).toEqual([["e1"], ["e2"]]);
+  });
+
+  it("tells the next flush about a failed automatic send once", async () => {
+    const { client, fetch } = setup(
+      (body, call) =>
+        call === 1 ? new Response(null, { status: 503 }) : accepted(body),
+      { flushAt: 1, maxRetries: 0 },
+    );
+    client.track("a");
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await client.flush()).toBe(false);
+    client.track("b");
+    expect(await client.shutdown()).toBe(true);
+    expect(await client.shutdown()).toBe(true);
+  });
+
+  it("gives concurrent callers one send and one answer", async () => {
+    const { client, fetch } = setup(() => new Response(null, { status: 503 }), {
+      maxRetries: 0,
+    });
+    client.track("a");
+    expect(await Promise.all([client.flush(), client.shutdown()])).toEqual([
+      false,
+      false,
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends on the interval and when the batch threshold is reached", async () => {
+    vi.useFakeTimers();
+    const { client, bodies } = setup(accepted, { flushAt: 2 });
+    client.track("a");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(bodies).toHaveLength(1);
+    client.track("b");
+    client.track("c");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bodies).toHaveLength(2);
+  });
+
+  it("bounds the queue and closes on shutdown", async () => {
+    const { client, errors, bodies } = setup(accepted, {
+      maxQueueSize: 1,
+      flushAt: 10,
+    });
+    expect(client.track("a")).toBe(true);
+    expect(client.track("b")).toBe(false);
+    expect(await client.shutdown()).toBe(true);
+    expect(client.track("c")).toBe(false);
+    expect(bodies).toHaveLength(1);
+    expect(errors.map((error) => error.code)).toEqual(["queue_full", "closed"]);
+  });
+
+  it("rejects an unusable configuration", () => {
+    expect(() =>
+      createInsightFlare({ host: "ftp://x", siteId: "s", apiKey: "k" }),
+    ).toThrow(TypeError);
+    for (const options of [
+      { maxRetries: Number.NaN },
+      { maxRetries: Number.POSITIVE_INFINITY },
+      { maxRetries: -1 },
+      { flushAt: 0 },
+      { maxQueueSize: 1.5 },
+      { timeoutMs: 0 },
+      { flushIntervalMs: 2 ** 31 },
+      { shutdownTimeoutMs: 0 },
+    ])
+      expect(() => setup(accepted, options)).toThrow(TypeError);
+  });
+});
