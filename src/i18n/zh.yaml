@@ -1847,6 +1847,44 @@ performance:
   statusColumn: 状态
 share: {}
 siteSettings:
+  sdkGuide:
+    title: "高级用法"
+    description: "多数网站只需安装脚本。想统计更多内容或控制发送时，可以参考这些写法。"
+    copy: "复制代码"
+    copied: "代码已复制。"
+    copyFailed: "复制失败，请手动选择代码复制。"
+    ready: "脚本加载完成后才能调用，例如写在按钮点击的处理函数里。"
+    options: "window.insightflareOptions 要写在统计脚本之前。用到多个选项时，请合并到同一个对象中。"
+    events:
+      title: "记录自定义事件"
+      description: "统计注册、下单等操作。"
+      usage: "track 每次调用都会记录。trackOnce 在页面重新加载前，同名事件只记录一次。setGlobalProperties 设置的属性会附加到之后的每个事件。"
+    identify:
+      title: "识别登录用户"
+      description: "把访问和你网站的用户对应起来。"
+      usage: "登录后调用 identify，退出登录时调用 reset。页面重新加载后需要再次调用 identify。建议使用内部编号，不要使用邮箱或手机号。"
+    consent:
+      title: "等访客同意后再统计"
+      description: "配合网站的隐私同意提示使用。"
+      usage: "访客同意时设为 active，拒绝时设为 disabled，在此之前不会收集数据。访客的选择需要由你的网站保存，下次打开页面时直接使用。"
+      deferred: "如果开启了“{plugin}”插件，等待期间的记录会先保存在页面内存中，同意后再发送。"
+    beforeSend:
+      title: "发送前修改或过滤"
+      description: "跳过不需要的记录，或去掉敏感内容。"
+      usage: "返回 null 会丢弃这条记录，其他情况必须返回 record。可以修改页面标题，以及自定义事件的名称和属性；改动其他内容会导致整条记录被丢弃。"
+    transformUrl:
+      title: "改写页面网址"
+      description: "例如把订单号换成统一的路径。"
+      required: "请先在“{section}”中开启“{setting}”，否则添加这段代码后，访问不会被记录。"
+      usage: "只影响记录的网址，不影响访客实际打开的页面。路径可以修改，查询参数和 Hash 只能删除。"
+    disable:
+      title: "在部分页面关闭插件"
+      description: "只影响添加了这段代码的页面。"
+      usage: "填写插件 ID，可在“{section}”页的插件名称下方找到。只有标明支持“按页面关闭”的插件才能这样关闭。"
+    debug:
+      title: "查看发送情况"
+      description: "确认统计脚本是否正常工作。"
+      usage: "先开启“{plugin}”插件，再在浏览器控制台运行。之后发送的内容类型和服务器响应都会显示在控制台。"
   advanced:
     title: "高级设置"
     rulesTitle: "合并与映射"

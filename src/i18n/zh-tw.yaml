@@ -1850,6 +1850,44 @@ performance:
   statusColumn: 狀態
 share: {}
 siteSettings:
+  sdkGuide:
+    title: "進階用法"
+    description: "多數網站只需安裝指令碼。想統計更多內容或控制傳送時，可以參考這些寫法。"
+    copy: "複製程式碼"
+    copied: "程式碼已複製。"
+    copyFailed: "複製失敗，請手動選取程式碼複製。"
+    ready: "指令碼載入完成後才能呼叫，例如寫在按鈕點擊的處理函式裡。"
+    options: "window.insightflareOptions 要寫在統計指令碼之前。用到多個選項時，請合併到同一個物件中。"
+    events:
+      title: "記錄自訂事件"
+      description: "統計註冊、下單等操作。"
+      usage: "track 每次呼叫都會記錄。trackOnce 在頁面重新載入前，同名事件只記錄一次。setGlobalProperties 設定的屬性會附加到之後的每個事件。"
+    identify:
+      title: "識別登入使用者"
+      description: "把訪問和你網站的使用者對應起來。"
+      usage: "登入後呼叫 identify，登出時呼叫 reset。頁面重新載入後需要再次呼叫 identify。建議使用內部編號，不要使用電子郵件或手機號碼。"
+    consent:
+      title: "等訪客同意後再統計"
+      description: "搭配網站的隱私同意提示使用。"
+      usage: "訪客同意時設為 active，拒絕時設為 disabled，在此之前不會收集資料。訪客的選擇需要由你的網站儲存，下次開啟頁面時直接套用。"
+      deferred: "如果開啟了「{plugin}」外掛，等待期間的記錄會先保存在頁面記憶體中，同意後再傳送。"
+    beforeSend:
+      title: "傳送前修改或過濾"
+      description: "略過不需要的記錄，或去掉敏感內容。"
+      usage: "傳回 null 會捨棄這條記錄，其他情況必須傳回 record。可以修改頁面標題，以及自訂事件的名稱和屬性；改動其他內容會導致整條記錄被捨棄。"
+    transformUrl:
+      title: "改寫頁面網址"
+      description: "例如把訂單編號換成統一的路徑。"
+      required: "請先在「{section}」中開啟「{setting}」，否則加入這段程式碼後，訪問不會被記錄。"
+      usage: "只影響記錄的網址，不影響訪客實際開啟的頁面。路徑可以修改，查詢參數和 Hash 只能刪除。"
+    disable:
+      title: "在部分頁面關閉外掛"
+      description: "只影響加入了這段程式碼的頁面。"
+      usage: "填寫外掛 ID，可在「{section}」頁的外掛名稱下方找到。只有標明支援「依頁面關閉」的外掛才能這樣關閉。"
+    debug:
+      title: "查看傳送情況"
+      description: "確認統計指令碼是否正常運作。"
+      usage: "先開啟「{plugin}」外掛，再在瀏覽器主控台執行。之後傳送的內容類型和伺服器回應都會顯示在主控台。"
   advanced:
     title: "進階設定"
     rulesTitle: "合併與對應"

@@ -1879,6 +1879,44 @@ performance:
   statusColumn: Status
 share: {}
 siteSettings:
+  sdkGuide:
+    title: "Advanced usage"
+    description: "Most sites only need the script. Use these examples to track more, or to control what is sent."
+    copy: "Copy code"
+    copied: "Code copied."
+    copyFailed: "Couldn't copy. Select the code and copy it manually."
+    ready: "Call these after the script has loaded, for example in a button's click handler."
+    options: "Set window.insightflareOptions before the tracking script. To use several options, combine them in one object."
+    events:
+      title: "Track custom events"
+      description: "Count actions such as sign-ups and orders."
+      usage: "track records every call. trackOnce records each event name once until the page reloads. Properties set with setGlobalProperties are added to every later event."
+    identify:
+      title: "Identify signed-in users"
+      description: "Connect visits to the users of your site."
+      usage: "Call identify after sign-in and reset on sign-out. Call identify again whenever the page reloads. Use an internal ID rather than an email address or phone number."
+    consent:
+      title: "Wait for consent"
+      description: "Works with your site's consent banner."
+      usage: "Set active when the visitor accepts and disabled when they decline. Nothing is collected before that. Your site needs to remember the choice and apply it on the next page load."
+      deferred: "With the “{plugin}” plugin on, records made while waiting stay in the page's memory and are sent after consent."
+    beforeSend:
+      title: "Edit or filter before sending"
+      description: "Skip records you don't need, or remove sensitive content."
+      usage: "Return null to drop a record; otherwise always return record. You can change the page title, and the name and properties of your own events. Changing anything else drops the whole record."
+    transformUrl:
+      title: "Rewrite page URLs"
+      description: "For example, replace order numbers with one shared path."
+      required: "First turn on “{setting}” in “{section}”. Otherwise, visits stop being recorded once you add this code."
+      usage: "Only the recorded URL changes, not the page the visitor opens. You can change the path, but query parameters and the hash can only be removed."
+    disable:
+      title: "Turn plugins off on some pages"
+      description: "Only affects pages that include this code."
+      usage: "Enter plugin IDs, shown under each plugin's name in “{section}”. This only works for plugins that can be turned off per page."
+    debug:
+      title: "See what is sent"
+      description: "Check that the tracking script is working."
+      usage: "Turn on the “{plugin}” plugin, then run this in the browser console. From then on, the console shows each type of record sent and the server's response."
   advanced:
     title: "Advanced"
     rulesTitle: "Grouping and mapping"

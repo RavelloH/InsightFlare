@@ -23,6 +23,7 @@ import { toast } from "sonner";
 import { HighlightedCode } from "@/components/code/highlighted-code";
 import type { AppMessages } from "@/lib/i18n/messages";
 
+import { SdkGuide } from "./sdk-guide";
 import type { SiteInfo } from "./settings-draft";
 import { SettingsSection, SettingsSwitch } from "./settings-fields";
 import { randomPublicSlug } from "./settings-model";
@@ -282,6 +283,15 @@ export function BasicSection({
           </Button>
         </CardContent>
       </Card>
+
+      {!serverOnly && (
+        <SdkGuide
+          copy={copy}
+          onCopy={(code) =>
+            copyText(code, copy.sdkGuide.copied, copy.sdkGuide.copyFailed)
+          }
+        />
+      )}
     </SettingsSection>
   );
 }
