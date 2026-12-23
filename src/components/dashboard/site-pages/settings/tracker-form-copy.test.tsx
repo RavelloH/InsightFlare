@@ -3,7 +3,10 @@ import { createRoot } from "react-dom/client";
 import { DEFAULT_FILE_DOWNLOADS } from "@insightflare/sdk-config/file-download";
 import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
 import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
-import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/settings";
+import {
+  DEFAULT_TRACKER_FEATURE_SETTINGS,
+  isTrackerFeatureSettings,
+} from "@insightflare/sdk-config/settings";
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { describe, expect, it, vi } from "vitest";
 
@@ -41,13 +44,9 @@ describe("per-plugin layout", () => {
               savedSampleRate={0}
               onSampleRateChange={() => {}}
               trackingStrength="strong"
-              onSave={() => {}}
               unavailable={false}
               locked={false}
-              saving={false}
-              ready
               copy={copy}
-              loading={null}
             />,
           ),
         );
@@ -89,7 +88,7 @@ describe("per-plugin layout", () => {
 describe("per-plugin form and copy settings", () => {
   it("editing File Downloads updates only downloads, not File Selection", async () => {
     const copy = getMessages("en").siteSettings.plugins;
-    const saved = vi.fn();
+    const edited = vi.fn();
     const initial: TrackerFeatureSettings = {
       ...DEFAULT_TRACKER_FEATURE_SETTINGS,
       fileDownloads: {
@@ -106,7 +105,10 @@ describe("per-plugin form and copy settings", () => {
         <TrackerPlugins
           value={value}
           saved={initial}
-          onChange={onChange}
+          onChange={(next) => {
+            edited(next);
+            onChange(next);
+          }}
           outbound={false}
           savedOutbound={false}
           onOutboundChange={() => {}}
@@ -114,13 +116,9 @@ describe("per-plugin form and copy settings", () => {
           savedSampleRate={0}
           onSampleRateChange={() => {}}
           trackingStrength="strong"
-          onSave={() => saved(value)}
           unavailable={false}
           locked={false}
-          saving={false}
-          ready
           copy={copy}
-          loading={null}
         />
       );
     }
@@ -154,12 +152,7 @@ describe("per-plugin form and copy settings", () => {
         downloads.dispatchEvent(new Event("input", { bubbles: true }));
       });
       expect(selections()).toEqual(["attachment", "intake"]);
-      const save = Array.from(container.querySelectorAll("button")).find(
-        (b) => b.textContent?.trim() === copy.save,
-      )!;
-      expect(save.disabled).toBe(false);
-      await act(async () => save.click());
-      expect(saved).toHaveBeenCalledWith({
+      expect(edited).toHaveBeenLastCalledWith({
         ...initial,
         fileDownloads: {
           ...DEFAULT_FILE_DOWNLOADS,
@@ -197,13 +190,9 @@ describe("per-plugin form and copy settings", () => {
             savedSampleRate={0}
             onSampleRateChange={() => {}}
             trackingStrength="strong"
-            onSave={() => {}}
             unavailable={false}
             locked={false}
-            saving={false}
-            ready
             copy={copy}
-            loading={null}
           />,
         ),
       );
@@ -268,13 +257,9 @@ describe("per-plugin form and copy settings", () => {
           savedSampleRate={0}
           onSampleRateChange={() => {}}
           trackingStrength="strong"
-          onSave={() => {}}
           unavailable={false}
           locked={false}
-          saving={false}
-          ready
           copy={copy}
-          loading={null}
         />
       );
     }
@@ -321,7 +306,7 @@ describe("per-plugin form and copy settings", () => {
 
   it("reveals localized configuration under its own card, keeps other plugin off, and rejects unsafe edits", async () => {
     const copy = getMessages("en").siteSettings.plugins,
-      saving = vi.fn();
+      edited = vi.fn();
     const initial: TrackerFeatureSettings = {
       ...DEFAULT_TRACKER_FEATURE_SETTINGS,
       clipboard: { rules: [{ key: "snippet", type: "code" }] },
@@ -332,7 +317,10 @@ describe("per-plugin form and copy settings", () => {
         <TrackerPlugins
           value={value}
           saved={initial}
-          onChange={onChange}
+          onChange={(next) => {
+            edited(next);
+            onChange(next);
+          }}
           outbound={false}
           savedOutbound={false}
           onOutboundChange={() => {}}
@@ -340,13 +328,9 @@ describe("per-plugin form and copy settings", () => {
           savedSampleRate={0}
           onSampleRateChange={() => {}}
           trackingStrength="strong"
-          onSave={() => saving(value)}
           unavailable={false}
           locked={false}
-          saving={false}
-          ready
           copy={copy}
-          loading={null}
         />
       );
     }
@@ -403,14 +387,10 @@ describe("per-plugin form and copy settings", () => {
       await edit(name!, "signup");
       await edit(selector!, "body *");
       expect(selector!.getAttribute("aria-invalid")).toBe("true");
-      const save = Array.from(container.querySelectorAll("button")).find(
-        (b) => b.textContent?.trim() === copy.save,
-      )!;
-      expect(save.disabled).toBe(true);
+      expect(isTrackerFeatureSettings(edited.mock.lastCall![0])).toBe(false);
       await edit(selector!, "#signup");
       expect(selector!.getAttribute("aria-invalid")).toBe("false");
-      await act(async () => save.click());
-      expect(saving).toHaveBeenCalledWith({
+      expect(edited).toHaveBeenLastCalledWith({
         ...initial,
         formInteraction: {
           rules: [{ key: "signup", selector: "#signup" }],

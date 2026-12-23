@@ -1852,6 +1852,7 @@ share: {}
 siteSettings:
   advanced:
     title: "進階設定"
+    rulesTitle: "合併與對應"
     description: "多數網站無需設定。需要整理報表中的頁面路徑或事件名稱時再使用。"
     ruleCount: "{count} 條規則"
     modified: "有未儲存的變更"
@@ -1868,8 +1869,6 @@ siteSettings:
     previewUnavailable: "封鎖規則載入失敗，暫時無法預覽。"
     previewBlocked: "此路徑已被封鎖，不會記錄。"
     previewHint: "儲存前，先看看路徑會如何記錄。"
-    save: "儲存規則"
-    saving: "正在儲存…"
   ordinaryEvents:
     title: "事件對應"
     description: "無須更動網站程式碼，就能為事件改名、整理屬性。規則會套用到新的事件。"
@@ -1885,8 +1884,6 @@ siteSettings:
     previewDropped: "此事件不會記錄，因為它使用的是規則中的新名稱。請改用原名稱。"
     invalidSample: "請輸入事件名稱與有效的 JSON 物件。"
     previewHint: "儲存前，先看看事件會如何記錄。"
-    save: "儲存規則"
-    saving: "正在儲存…"
   plugins:
     outboundUrlHook:
       label: "由程式碼改寫的外部連結（選填）"
@@ -2059,8 +2056,6 @@ siteSettings:
     title: 外掛
     description: "依需求開啟這個網站要用的功能，統計指令碼只會包含你選擇的外掛。"
     unavailable: "為專案新增網域後，即可使用瀏覽器外掛。"
-    save: 儲存外掛
-    invalid: "部分外掛的設定需要調整，完成後才能儲存。"
     fields:
       max: "最多暫存記錄數"
       ttlSeconds: "保留時間（秒）"
@@ -2069,7 +2064,6 @@ siteSettings:
       retries: 重試次數
     selectedCount: "已選外掛"
     selectedSize: "總大小"
-    changes: "有 {count} 個外掛的變更尚未儲存"
     sampleRate: "量測的造訪比例"
     sampleHint: "量測載入速度、回應速度與版面穩定性（TTFB、FCP、LCP、CLS、INP）。比例越高結果越準確，越低則資料量越小。"
     groups:
@@ -2341,21 +2335,33 @@ siteSettings:
   title: "專案設定"
   subtitle: "管理專案資訊、資料蒐集和公開分享。"
   sections:
+    nav: "設定分類"
     basic:
       title: "基本資訊"
-      description: "管理專案資訊與公開分享。"
-    tracking:
-      title: 追蹤設定
-      description: 設定追蹤器如何採集造訪與效能資料。
+      description: "名稱、公開分享和安裝指令碼。"
+    collection:
+      title: "採集與隱私"
+      description: "決定記錄哪些造訪，以及記錄多少資訊。"
+    rules:
+      title: "資料規則"
+      description: "排除不需要的造訪，整理報表中的頁面路徑和事件名稱。"
     blocking:
-      title: 遮蔽規則
-      description: 在事件寫入儲存前，按請求上下文過濾採集資料。
+      title: "遮蔽規則"
+      description: "符合規則的造訪不會被記錄。"
     protection:
-      title: 請求防護
-      description: 控制檢測到的機器人以及託管或代理網路請求在進入分析資料前的處理方式。
+      title: "機器人流量"
+      description: "決定是否記錄自動化程式的造訪。"
     danger:
-      title: 危險區域
-      description: 包含破壞性操作和需要謹慎處理的設定。
+      title: "危險操作"
+      description: "轉移或刪除專案。"
+  unsaved:
+    message: "有未儲存的修改。"
+    invalid: "有設定需要調整，修正後才能儲存。"
+    discard: "復原修改"
+    leaveTitle: "放棄未儲存的修改？"
+    leaveDescription: "離開此頁面後，未儲存的修改會遺失。"
+    stay: "繼續編輯"
+    leave: "放棄並離開"
   editTitle: "專案資訊"
   editSubtitle: "修改專案名稱、私人路徑和網域。"
   nameLabel: "專案名稱"
@@ -2369,8 +2375,6 @@ siteSettings:
   publicSlugPlaceholder: 例如 my-site
   publicSlugHint: 自訂 URL 路徑標識。留空將自動產生。
   publicLinkLabel: 公開連結
-  publicLinkHint: 啟用公開存取後，可透過此連結分享分析資料。
-  publicDisabledHint: 啟用公開存取後將顯示分享連結。
   copiedLink: 連結已複製
   trackingStrengthGroupTitle: 追蹤強度
   trackingStrengthDescription: 選擇指令碼對訪客標識與統計精度的處理方式。
@@ -2385,7 +2389,7 @@ siteSettings:
   botProtectionEnabledHint: 開啟後攔截高置信度機器人請求；關閉後這類請求仍會計入統計。
   hostingProxyBlockingEnabledLabel: 攔截託管/代理網路請求
   hostingProxyBlockingEnabledHint: 開啟後攔截來自託管或代理網路的疑似機器人請求，預設關閉。
-  queryHashGroupTitle: "頁面網址"
+  queryHashGroupTitle: "網址記錄方式"
   queryHashGroupDescription: "選擇記錄頁面網址時，是否保留查詢參數與 Hash。"
   queryRulesInert: "不記錄查詢參數時，查詢參數封鎖規則不會生效。請開啟記錄，或刪除這些規則。"
   queryHashPreviewOriginal: "造訪的路徑"
@@ -2394,10 +2398,8 @@ siteSettings:
   pageUrlHookDescription: "在網站上加入 transformUrl 函式，即可在記錄前修改頁面網址，例如移除其中的訂單編號。請先開啟此項，再加入函式。"
   pageUrlHookPolicy: "不能與路徑、查詢參數或來源封鎖規則同時使用。"
   pageUrlHookBlocked: "已設定路徑、查詢參數或來源封鎖規則，此項暫時無法使用。如果頁面仍在使用 transformUrl，請移除這些規則或該函式，否則造訪不會被記錄。"
-  trackQueryParamsLabel: 開啟查詢參數追蹤
-  trackHashLabel: 開啟 Hash 追蹤
-  blockingRulesSave: 儲存遮蔽規則
-  blockingRulesSaving: 正在儲存遮蔽規則...
+  trackQueryParamsLabel: "記錄查詢參數"
+  trackHashLabel: "記錄 Hash"
   blockingRulesDialogs:
     testButton: 測試
     helpButton: 幫助
@@ -2649,11 +2651,7 @@ siteSettings:
   performanceGroupDescription: 透過取樣率控制 Web 效能指標採集。
   performanceSampleRateLabel: 效能取樣率（%）
   performanceSampleRateHint: 被取樣的造訪會在離開頁面時記錄 TTFB、FCP、LCP、CLS 和 INP。填 0 表示不採樣，100 表示全量採集。
-  booleanOn: 開啟
-  booleanOff: 關閉
   loadingSettings: 正在載入指令碼設定...
-  saveTracking: 儲存追蹤設定
-  savingTracking: 正在儲存追蹤設定…
   save: 儲存修改
   saving: 儲存中...
   transferTitle: 轉移到其他團隊

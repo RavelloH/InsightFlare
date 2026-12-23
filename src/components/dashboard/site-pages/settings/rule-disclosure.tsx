@@ -15,7 +15,6 @@ export function RuleDisclosure({
   count,
   valid,
   changed,
-  locked,
   children,
 }: {
   icon: ReactNode;
@@ -25,21 +24,17 @@ export function RuleDisclosure({
   count: number;
   valid: boolean;
   changed: boolean;
-  locked: boolean;
   children: ReactNode;
 }) {
-  const status = locked
-    ? "none"
-    : !valid
-      ? "invalid"
-      : changed
-        ? "modified"
-        : count
-          ? "saved"
-          : "none";
+  const status = !valid
+    ? "invalid"
+    : changed
+      ? "modified"
+      : count
+        ? "saved"
+        : "none";
   return (
     <Disclosure
-      disabled={locked}
       triggerClassName="px-4"
       contentClassName="space-y-4 px-4 text-foreground"
       title={

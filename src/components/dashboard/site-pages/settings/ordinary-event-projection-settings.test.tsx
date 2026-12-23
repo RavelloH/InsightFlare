@@ -8,6 +8,7 @@ import { getMessages } from "@/lib/i18n/messages";
 import {
   formatOrdinaryEventRules,
   OrdinaryEventProjectionSettings,
+  readOrdinaryEventDraft,
 } from "./ordinary-event-projection-settings";
 
 vi.mock("@insightflare/ui/auto-transition", () => ({
@@ -20,7 +21,7 @@ vi.mock("@insightflare/ui/auto-resizer", () => ({
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 describe("Tracking Settings ordinary event mapping", () => {
-  it("previews locally, treats a direct destination as dropped and saves only bounded rules", async () => {
+  it("previews locally, treats a direct destination as dropped and accepts only bounded rules", async () => {
     const copy = getMessages("en").siteSettings.ordinaryEvents;
     const saved = formatOrdinaryEventRules({
       rules: [
@@ -35,7 +36,7 @@ describe("Tracking Settings ordinary event mapping", () => {
     });
     expect(formatOrdinaryEventRules(undefined)).toBe("");
     expect(formatOrdinaryEventRules({ invalid: true })).not.toBe("");
-    const onSave = vi.fn();
+    let latest = saved;
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const features = normalizeTrackerFeatureSettings({
       customDom: {
@@ -45,6 +46,15 @@ describe("Tracking Settings ordinary event mapping", () => {
         ],
       },
     });
+    /** What saving would send, if there is something valid to send. */
+    const pending = () => {
+      const { draft, changed } = readOrdinaryEventDraft(
+        latest,
+        saved,
+        features,
+      );
+      return changed && draft ? draft.config : null;
+    };
     function TestEditor() {
       const [value, onChange] = useState(saved);
       return (
@@ -54,10 +64,11 @@ describe("Tracking Settings ordinary event mapping", () => {
           value={value}
           saved={saved}
           features={features}
-          onChange={onChange}
-          onSave={onSave}
+          onChange={(next) => {
+            latest = next;
+            onChange(next);
+          }}
           disabled={false}
-          saving={false}
         />
       );
     }
@@ -72,9 +83,6 @@ describe("Tracking Settings ordinary event mapping", () => {
       );
       const name = container.querySelector("input")!;
       const output = container.querySelector("output")!;
-      const save = container.querySelector<HTMLButtonElement>(
-        "[data-slot=disclosure-content] button",
-      )!;
       const type = async (field: HTMLElement, text: string) =>
         act(async () => {
           Object.getOwnPropertyDescriptor(
@@ -85,7 +93,7 @@ describe("Tracking Settings ordinary event mapping", () => {
         });
       expect(container.textContent).toContain(copy.scope);
       expect(container.textContent).toContain(copy.destination);
-      expect(save.disabled).toBe(true);
+      expect(pending()).toBeNull();
       expect(JSON.parse(output.textContent!)).toEqual({
         name: "signup_intent",
         properties: { tier: "paid" },
@@ -109,19 +117,18 @@ describe("Tracking Settings ordinary event mapping", () => {
       expect(output.textContent?.trim()).toBe(copy.invalidSample);
       await type(editor!, "signup_click | reserved_card");
       expect(editor!.getAttribute("aria-invalid")).toBe("true");
-      expect(save.disabled).toBe(true);
+      expect(pending()).toBeNull();
       await type(
         editor!,
         "signup_click | signup_ready | plan: tier (pro=paid) | phone: value (a=b)",
       );
-      expect(save.disabled).toBe(true);
+      expect(pending()).toBeNull();
       await type(
         editor!,
         "signup_click | signup_ready | plan: tier (pro=paid, free=free) | banner: group (blue=cool)",
       );
       expect(editor!.getAttribute("aria-invalid")).toBe("false");
-      await act(async () => save.click());
-      expect(onSave).toHaveBeenLastCalledWith({
+      expect(pending()).toEqual({
         rules: [
           {
             from: "signup_click",
@@ -145,9 +152,7 @@ describe("Tracking Settings ordinary event mapping", () => {
         ],
       });
       await type(editor!, "");
-      await act(async () => save.click());
-      expect(onSave).toHaveBeenLastCalledWith({ rules: [] });
-      expect(onSave).toHaveBeenCalledTimes(2);
+      expect(pending()).toEqual({ rules: [] });
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       await act(async () => root.unmount());

@@ -1254,8 +1254,10 @@ export function DashboardShell({
                     messages={messages}
                     siteId={activeSiteId}
                     resolvedScope={dashboardFilterResolvedScope}
+                    // Dates and filters do nothing on the settings page.
                     showControls={
                       !isNewDashboardRoute &&
+                      !(hasActiveSite && mainSiteSection === "settings") &&
                       (Boolean(liveActiveTeamSlug) ||
                         isAdminObservabilityRoute ||
                         isWorkspace ||

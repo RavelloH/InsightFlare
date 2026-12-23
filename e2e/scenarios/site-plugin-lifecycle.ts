@@ -347,7 +347,11 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       expect(await read(siteB, "system:#404")).toEqual([]);
 
       const siteURL = origin + "/en/app/plugin-e2e-owner/plugin-e2e-a/settings";
-      await page.goto(siteURL);
+      await page.goto(siteURL + "?section=plugins");
+      const save = page.getByRole("button", {
+        name: "Save Changes",
+        exact: true,
+      });
       const plugins = page.getByRole("region", {
         name: "Plugins",
         exact: true,
@@ -548,17 +552,14 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       });
       await expect(paths404).toHaveValue(browserRoute);
       await paths404.fill("https://example.com/not-allowed");
-      await expect(
-        plugins.getByRole("button", { name: "Save plugins", exact: true }),
-      ).toBeDisabled();
+      await expect(save).toBeDisabled();
       await paths404.fill("");
       const saved = page.waitForResponse(
         (r) => r.url().includes(endpoint) && r.request().method() === "POST",
       );
-      await plugins
-        .getByRole("button", { name: "Save plugins", exact: true })
-        .click();
+      await save.click();
       expect((await saved).status()).toBe(200);
+      await expect(save).toHaveCount(0);
       await page.reload();
       await expect(
         plugins.getByLabel("Max wait (ms)", { exact: true }),
@@ -662,9 +663,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       const toggled = page.waitForResponse(
         (r) => r.url().includes(endpoint) && r.request().method() === "POST",
       );
-      await plugins
-        .getByRole("button", { name: "Save plugins", exact: true })
-        .click();
+      await save.click();
       expect((await toggled).status()).toBe(200);
       await clickLink(siteB, true);
       await clickLink(siteA, false);

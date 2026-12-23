@@ -43,7 +43,7 @@ export function PageUrlHookOption({
 }) {
   const id = "site-settings-page-url-hook";
   return (
-    <div className="flex items-start justify-between gap-4 border-t pt-3">
+    <div className="flex items-start justify-between gap-4">
       <div className="space-y-1">
         <Label htmlFor={id}>{copy.pageUrlHookLabel}</Label>
         <p id={id + "-help"} className="text-xs text-muted-foreground">

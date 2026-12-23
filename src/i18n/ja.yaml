@@ -1854,6 +1854,7 @@ share: {}
 siteSettings:
   advanced:
     title: "詳細設定"
+    rulesTitle: "統合と変換"
     description: "ほとんどのサイトでは設定不要です。レポートのページパスやイベント名を整理したいときに使います。"
     ruleCount: "ルール {count} 件"
     modified: "未保存の変更があります"
@@ -1870,8 +1871,6 @@ siteSettings:
     previewUnavailable: "ブロックルールを読み込めないため、プレビューを表示できません。"
     previewBlocked: "このパスはブロックされているため、記録されません。"
     previewHint: "保存する前に、パスがどのように記録されるかを確認できます。"
-    save: "ルールを保存"
-    saving: "保存中…"
   ordinaryEvents:
     title: "イベントマッピング"
     description: "サイトのコードを変えずに、イベント名の変更やプロパティの整理ができます。ルールは新しいイベントから適用されます。"
@@ -1887,8 +1886,6 @@ siteSettings:
     previewDropped: "ルールの「新しい名前」と同じため、このイベントは記録されません。元の名前を使ってください。"
     invalidSample: "イベント名と有効な JSON オブジェクトを入力してください。"
     previewHint: "保存する前に、イベントがどのように記録されるかを確認できます。"
-    save: "ルールを保存"
-    saving: "保存中…"
   plugins:
     outboundUrlHook:
       label: "コードで書き換える外部リンク（任意）"
@@ -2061,8 +2058,6 @@ siteSettings:
     title: プラグイン
     description: "このサイトに必要な機能を有効にしてください。計測スクリプトには、選択したプラグインだけが含まれます。"
     unavailable: "プロジェクトにドメインを追加すると、ブラウザープラグインを利用できます。"
-    save: プラグインを保存
-    invalid: "設定の修正が必要なプラグインがあります。修正すると保存できます。"
     fields:
       max: "保持する最大件数"
       ttlSeconds: "保持する時間（秒）"
@@ -2071,7 +2066,6 @@ siteSettings:
       retries: 再試行回数
     selectedCount: "選択済みプラグイン"
     selectedSize: "合計サイズ"
-    changes: "{count} 個のプラグインに未保存の変更があります"
     sampleRate: "計測する訪問の割合"
     sampleHint: "読み込み速度、応答性、レイアウトの安定性（TTFB、FCP、LCP、CLS、INP）を計測します。割合を上げるほど正確になり、下げるほどデータ量を抑えられます。"
     groups:
@@ -2343,21 +2337,33 @@ siteSettings:
   title: "プロジェクト設定"
   subtitle: "プロジェクトの情報、計測、公開共有を管理します。"
   sections:
+    nav: "設定の分類"
     basic:
       title: "基本情報"
-      description: "プロジェクト情報と公開共有を管理します。"
-    tracking:
-      title: トラッキング設定
-      description: 訪問とパフォーマンスデータの収集方法を設定します。
+      description: "名前、公開共有、インストール用スクリプト。"
+    collection:
+      title: "収集とプライバシー"
+      description: "どの訪問を、どこまで詳しく記録するかを設定します。"
+    rules:
+      title: "データルール"
+      description: "不要な訪問を除外し、レポートのページパスとイベント名を整理します。"
     blocking:
-      title: ブロックルール
-      description: イベントを保存する前に、リクエストのコンテキストで収集を絞り込みます。
+      title: "ブロックルール"
+      description: "ルールに一致する訪問は記録されません。"
     protection:
-      title: リクエスト保護
-      description: 検出したボットやホスティング・プロキシネットワークのリクエストを分析データに入れる前の扱いを設定します。
+      title: "ボットのトラフィック"
+      description: "自動プログラムによる訪問を記録するかどうかを設定します。"
     danger:
-      title: 危険な操作
-      description: 破壊的な操作や慎重な取り扱いが必要な設定です。
+      title: "危険な操作"
+      description: "プロジェクトを移管または削除します。"
+  unsaved:
+    message: "未保存の変更があります。"
+    invalid: "修正が必要な設定があるため、まだ保存できません。"
+    discard: "変更を取り消す"
+    leaveTitle: "未保存の変更を破棄しますか？"
+    leaveDescription: "このページを離れると、未保存の変更は失われます。"
+    stay: "編集を続ける"
+    leave: "破棄して移動"
   editTitle: "プロジェクト情報"
   editSubtitle: "プロジェクト名、非公開パス、ドメインを変更します。"
   nameLabel: "プロジェクト名"
@@ -2371,8 +2377,6 @@ siteSettings:
   publicSlugPlaceholder: "例: my-site"
   publicSlugHint: URL パス識別子をカスタマイズします。空のままなら自動生成されます。
   publicLinkLabel: 公開リンク
-  publicLinkHint: 公開アクセスを有効にした後、このリンクで分析データを共有できます。
-  publicDisabledHint: 共有リンクは公開アクセスを有効にすると表示されます。
   copiedLink: リンクをコピーしました
   trackingStrengthGroupTitle: トラッキング強度
   trackingStrengthDescription: トラッカーが訪問者を識別する強さを選択します。
@@ -2387,7 +2391,7 @@ siteSettings:
   botProtectionEnabledHint: 有効にすると高信頼度のボットリクエストをブロックし、無効にすると統計に含めます。
   hostingProxyBlockingEnabledLabel: ホスティング・プロキシネットワークをブロック
   hostingProxyBlockingEnabledHint: 有効にするとホスティングまたはプロキシネットワークからの疑わしいボットリクエストをブロックします。デフォルトはオフです。
-  queryHashGroupTitle: "ページ URL"
+  queryHashGroupTitle: "URL の記録方法"
   queryHashGroupDescription: "ページ URL を記録するときに、クエリパラメータとハッシュを残すかどうかを選びます。"
   queryRulesInert: "クエリパラメータを記録しない場合、クエリパラメータのブロックルールは機能しません。記録を有効にするか、ルールを削除してください。"
   queryHashPreviewOriginal: "アクセスしたパス"
@@ -2396,10 +2400,8 @@ siteSettings:
   pageUrlHookDescription: "サイトに transformUrl 関数を追加すると、注文番号を取り除くなど、記録する前にページ URL を変更できます。先にこの設定を有効にしてから、関数を追加してください。"
   pageUrlHookPolicy: "パス、クエリパラメータ、参照元のブロックルールとは併用できません。"
   pageUrlHookBlocked: "パス、クエリパラメータ、参照元のブロックルールがあるため使用できません。transformUrl を使っているページの訪問は、ルールか関数のどちらかを削除するまで記録されません。"
-  trackQueryParamsLabel: クエリパラメータを追跡
-  trackHashLabel: URL ハッシュを追跡
-  blockingRulesSave: ブロックルールを保存
-  blockingRulesSaving: ブロックルールを保存中...
+  trackQueryParamsLabel: "クエリパラメータを記録"
+  trackHashLabel: "URL ハッシュを記録"
   blockingRulesDialogs:
     testButton: テスト
     helpButton: ヘルプ
@@ -2655,11 +2657,7 @@ siteSettings:
   performanceGroupDescription: サンプリング率で Web パフォーマンス指標の収集を制御します。
   performanceSampleRateLabel: パフォーマンスサンプリング率（%）
   performanceSampleRateHint: サンプリングされた訪問では、離脱時に TTFB、FCP、LCP、CLS、INP を記録します。0 で無効、100 で全量収集です。
-  booleanOn: オン
-  booleanOff: オフ
   loadingSettings: スクリプト設定を読み込み中...
-  saveTracking: トラッキング設定を保存
-  savingTracking: トラッキング設定を保存中...
   save: 変更を保存
   saving: 保存中...
   transferTitle: 別のチームへ移管

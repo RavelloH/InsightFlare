@@ -1849,6 +1849,7 @@ share: {}
 siteSettings:
   advanced:
     title: "高级设置"
+    rulesTitle: "合并与映射"
     description: "多数网站无需设置。需要整理报表中的页面路径或事件名称时再使用。"
     ruleCount: "{count} 条规则"
     modified: "有未保存的修改"
@@ -1865,8 +1866,6 @@ siteSettings:
     previewUnavailable: "屏蔽规则加载失败，暂时无法预览。"
     previewBlocked: "此路径已被屏蔽，不会记录。"
     previewHint: "保存前，先看看路径会如何记录。"
-    save: "保存规则"
-    saving: "正在保存…"
   ordinaryEvents:
     title: "事件映射"
     description: "无需改动网站代码，就能给事件改名、整理属性。规则对新事件生效。"
@@ -1882,8 +1881,6 @@ siteSettings:
     previewDropped: "此事件不会记录，因为它用的是规则中的新名称。请改用原名称。"
     invalidSample: "请输入事件名称和有效的 JSON 对象。"
     previewHint: "保存前，先看看事件会如何记录。"
-    save: "保存规则"
-    saving: "正在保存…"
   plugins:
     outboundUrlHook:
       label: "由代码改写的外链（可选）"
@@ -2056,8 +2053,6 @@ siteSettings:
     title: 插件
     description: "按需开启这个网站要用的功能，统计脚本只会包含你选择的插件。"
     unavailable: "为项目添加域名后，即可使用浏览器插件。"
-    save: 保存插件
-    invalid: "部分插件的设置需要调整，完成后才能保存。"
     fields:
       max: "最多暂存记录数"
       ttlSeconds: "保留时长（秒）"
@@ -2066,7 +2061,6 @@ siteSettings:
       retries: 重试次数
     selectedCount: "已选插件"
     selectedSize: "总大小"
-    changes: "有 {count} 个插件的修改尚未保存"
     sampleRate: "测量的访问比例"
     sampleHint: "测量加载速度、响应速度和布局稳定性（TTFB、FCP、LCP、CLS、INP）。比例越高结果越准，越低则数据量越小。"
     groups:
@@ -2338,21 +2332,33 @@ siteSettings:
   title: "项目设置"
   subtitle: "管理项目信息、数据采集和公开分享。"
   sections:
+    nav: "设置分类"
     basic:
       title: "基本信息"
-      description: "管理项目信息与公开分享。"
-    tracking:
-      title: 跟踪设置
-      description: 配置跟踪器如何采集访问与性能数据。
+      description: "名称、公开分享和安装脚本。"
+    collection:
+      title: "采集与隐私"
+      description: "决定记录哪些访问，以及记录多少信息。"
+    rules:
+      title: "数据规则"
+      description: "排除不需要的访问，整理报表中的页面路径和事件名称。"
     blocking:
-      title: 屏蔽规则
-      description: 在事件写入存储前，按请求上下文过滤采集数据。
+      title: "屏蔽规则"
+      description: "符合规则的访问不会被记录。"
     protection:
-      title: 请求防护
-      description: 控制检测到的机器人以及托管或代理网络请求在进入分析数据前的处理方式。
+      title: "机器人流量"
+      description: "决定是否记录自动化程序的访问。"
     danger:
-      title: 危险区域
-      description: 包含破坏性操作和需要谨慎处理的设置。
+      title: "危险操作"
+      description: "转移或删除项目。"
+  unsaved:
+    message: "有未保存的修改。"
+    invalid: "有设置需要调整，修正后才能保存。"
+    discard: "撤销修改"
+    leaveTitle: "放弃未保存的修改？"
+    leaveDescription: "离开此页面后，未保存的修改会丢失。"
+    stay: "继续编辑"
+    leave: "放弃并离开"
   editTitle: "项目信息"
   editSubtitle: "修改项目名称、私有路径和域名。"
   nameLabel: "项目名称"
@@ -2366,8 +2372,6 @@ siteSettings:
   publicSlugPlaceholder: 例如 my-site
   publicSlugHint: 自定义 URL 路径标识。留空将自动生成。
   publicLinkLabel: 公开链接
-  publicLinkHint: 启用公开访问后，可通过此链接分享分析数据。
-  publicDisabledHint: 启用公开访问后将显示分享链接。
   copiedLink: 链接已复制
   trackingStrengthGroupTitle: 跟踪强度
   trackingStrengthDescription: 选择脚本对访客标识与统计精度的处理方式。
@@ -2382,7 +2386,7 @@ siteSettings:
   botProtectionEnabledHint: 开启后拦截高置信度机器人请求；关闭后这类请求仍会计入统计。
   hostingProxyBlockingEnabledLabel: 拦截托管/代理网络请求
   hostingProxyBlockingEnabledHint: 开启后拦截来自托管或代理网络的疑似机器人请求，默认关闭。
-  queryHashGroupTitle: "页面网址"
+  queryHashGroupTitle: "网址记录方式"
   queryHashGroupDescription: "选择记录页面网址时，是否保留查询参数和 Hash。"
   queryRulesInert: "不记录查询参数时，查询参数屏蔽规则不会生效。请开启记录，或删除这些规则。"
   queryHashPreviewOriginal: "访问的路径"
@@ -2391,10 +2395,8 @@ siteSettings:
   pageUrlHookDescription: "在网站上添加 transformUrl 函数，即可在记录前修改页面网址，例如去掉其中的订单号。请先开启此项，再添加函数。"
   pageUrlHookPolicy: "不能与路径、查询参数或来源屏蔽规则同时使用。"
   pageUrlHookBlocked: "已设置路径、查询参数或来源屏蔽规则，此项暂不可用。如果页面仍在使用 transformUrl，请移除这些规则或该函数，否则访问不会被记录。"
-  trackQueryParamsLabel: 开启查询参数跟踪
-  trackHashLabel: 开启 Hash 跟踪
-  blockingRulesSave: 保存屏蔽规则
-  blockingRulesSaving: 正在保存屏蔽规则...
+  trackQueryParamsLabel: "记录查询参数"
+  trackHashLabel: "记录 Hash"
   blockingRulesDialogs:
     testButton: 测试
     helpButton: 帮助
@@ -2646,11 +2648,7 @@ siteSettings:
   performanceGroupDescription: 通过采样率控制 Web 性能指标采集。
   performanceSampleRateLabel: 性能采样率（%）
   performanceSampleRateHint: 被采样的访问会在离开页面时记录 TTFB、FCP、LCP、CLS 和 INP。填 0 表示不采样，100 表示全量采集。
-  booleanOn: 开启
-  booleanOff: 关闭
   loadingSettings: 正在加载脚本设置...
-  saveTracking: 保存跟踪设置
-  savingTracking: 正在保存跟踪设置…
   save: 保存修改
   saving: 保存中...
   transferTitle: 转移到其他团队

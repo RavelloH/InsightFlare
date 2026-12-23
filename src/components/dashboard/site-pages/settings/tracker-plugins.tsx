@@ -31,7 +31,6 @@ import { isSiteSearchConfig } from "@insightflare/sdk-config/site-search";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Badge } from "@insightflare/ui/badge";
-import { Button } from "@insightflare/ui/button";
 import {
   Card,
   CardContent,
@@ -44,7 +43,6 @@ import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import { OverlayScrollbar } from "@insightflare/ui/overlay-scrollbar";
 import { Slider } from "@insightflare/ui/slider";
-import { Spinner } from "@insightflare/ui/spinner";
 import { Switch } from "@insightflare/ui/switch";
 import {
   RiBugLine,
@@ -60,7 +58,6 @@ import {
   RiPagesLine,
   RiPlayCircleLine,
   RiRouteLine,
-  RiSave3Line,
   RiSearchLine,
   RiShieldCheckLine,
   RiSpeedUpLine,
@@ -446,9 +443,6 @@ type PluginsCopy = {
   sizeHint: string;
   selectedCount: string;
   selectedSize: string;
-  changes: string;
-  save: string;
-  invalid: string;
   unavailable: string;
   sampleRate: string;
   sampleHint: string;
@@ -802,13 +796,9 @@ export function TrackerPlugins({
   savedSampleRate,
   onSampleRateChange,
   trackingStrength,
-  onSave,
   unavailable,
   locked,
-  saving,
-  ready,
   copy,
-  loading,
 }: {
   value: TrackerFeatureSettings;
   saved: TrackerFeatureSettings;
@@ -823,13 +813,9 @@ export function TrackerPlugins({
   savedSampleRate: number;
   onSampleRateChange: (value: number) => void;
   trackingStrength: TrackingStrength;
-  onSave: () => void;
   unavailable: boolean;
   locked: boolean;
-  saving: boolean;
-  ready: boolean;
   copy: PluginsCopy;
-  loading: ReactNode;
 }) {
   // Switching a plugin off and on again must bring its configuration back.
   const lastConfig = useRef<Partial<TrackerFeatureSettings>>({});
@@ -921,12 +907,6 @@ export function TrackerPlugins({
     value.outboundUrlHookTargets,
     saved.outboundUrlHookTargets,
   );
-  const changes = features.filter(
-    (feature) =>
-      isChanged(pluginValue(feature, false), pluginValue(feature, true)) ||
-      (feature === "outbound" && outboundTargetsChanged),
-  ).length;
-  const valid = isTrackerFeatureSettings(value);
   /** Its own settings are complete and no other plugin claims the same event. */
   function bridgeValid<K extends "commerce" | "dataLayer" | "customDom">(
     key: K,
@@ -962,7 +942,7 @@ export function TrackerPlugins({
       changed: isChanged(current, previous),
       privacy,
       valid: true,
-      locked: locked || saving,
+      locked: locked,
       expanded: expandedFeature === feature,
       onExpand: (open: boolean) =>
         setExpandedFeature((previous) =>
@@ -990,7 +970,7 @@ export function TrackerPlugins({
               id="outbound-url-hook-targets"
               rows={3}
               aria-describedby="outbound-url-hook-hint"
-              disabled={locked || saving}
+              disabled={locked}
               value={
                 outboundTargetsDraft ??
                 value.outboundUrlHookTargets?.join("\n") ??
@@ -1046,7 +1026,7 @@ export function TrackerPlugins({
               id="site-settings-performance-sample-rate"
               min={1}
               max={100}
-              disabled={locked || saving}
+              disabled={locked}
               step={1}
               value={[Math.max(1, sampleRate)]}
               aria-label={copy.sampleRate}
@@ -1109,7 +1089,7 @@ export function TrackerPlugins({
                 <SettingsTextarea
                   id={id}
                   rows={3}
-                  disabled={locked || saving}
+                  disabled={locked}
                   value={linkDraft[id] ?? items.join("\n")}
                   onChange={(event) => {
                     const text = event.currentTarget.value;
@@ -1150,7 +1130,7 @@ export function TrackerPlugins({
                 <SettingsTextarea
                   id={id}
                   rows={3}
-                  disabled={locked || saving}
+                  disabled={locked}
                   value={downloadDraft[field] ?? downloads[field].join("\n")}
                   onChange={(event) => {
                     const text = event.currentTarget.value;
@@ -2112,18 +2092,14 @@ export function TrackerPlugins({
         <AutoResizer initial={false}>
           <AutoTransition
             initial={false}
-            transitionKey={
-              unavailable ? "unavailable" : ready ? "ready" : "loading"
-            }
+            transitionKey={unavailable ? "unavailable" : "ready"}
             duration={0.18}
             type="fade"
           >
             {unavailable ? (
               <p className="text-muted-foreground">{copy.unavailable}</p>
-            ) : !ready ? (
-              loading
             ) : (
-              <fieldset disabled={locked || saving} className="space-y-5">
+              <fieldset disabled={locked} className="space-y-5">
                 <div className="flex flex-wrap items-start gap-x-8 gap-y-3 border-b pb-4">
                   <div className="space-y-1">
                     <p className="text-xs text-muted-foreground">
@@ -2209,47 +2185,6 @@ export function TrackerPlugins({
                       </section>
                     ),
                   )}
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-                  <Button
-                    type="button"
-                    disabled={locked || saving || !changes || !valid}
-                    onClick={onSave}
-                  >
-                    <AutoTransition
-                      initial={false}
-                      className="inline-flex items-center gap-[var(--button-content-gap)]"
-                    >
-                      {saving ? (
-                        <Spinner key="saving" data-icon="inline-start" />
-                      ) : (
-                        <RiSave3Line key="save" data-icon="inline-start" />
-                      )}
-                    </AutoTransition>
-                    {copy.save}
-                  </Button>
-                  <div
-                    aria-live="polite"
-                    data-plugin-save-feedback
-                    className="min-w-0 text-xs text-muted-foreground"
-                  >
-                    <AutoResizer initial={false} duration={0.2}>
-                      <AutoTransition
-                        initial={false}
-                        transitionKey={!valid ? "invalid" : changes}
-                        duration={0.14}
-                        type="fade"
-                      >
-                        {!valid ? (
-                          <span role="alert" className="text-destructive">
-                            {copy.invalid}
-                          </span>
-                        ) : changes > 0 ? (
-                          copy.changes.replace("{count}", String(changes))
-                        ) : null}
-                      </AutoTransition>
-                    </AutoResizer>
-                  </div>
                 </div>
               </fieldset>
             )}
