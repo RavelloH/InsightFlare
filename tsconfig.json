@@ -2,7 +2,8 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@insightflare/server": ["./packages/sdk-server/src/index.ts"]
     },
     "types": ["node", "@cloudflare/workers-types"],
     "allowJs": false,

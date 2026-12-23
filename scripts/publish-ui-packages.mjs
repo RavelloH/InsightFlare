@@ -7,24 +7,35 @@
  * The first publication of each package must be bootstrapped manually because
  * npm only allows Trusted Publisher configuration for an existing package.
  *
- * node scripts/publish-ui-packages.mjs --check
- * node scripts/publish-ui-packages.mjs --publish
+ * With the "server" argument it releases @insightflare/server instead, which
+ * has its own version: prereleases go to the "beta" dist-tag and stable
+ * versions to "latest". Build it first (pnpm run build:package:server).
+ *
+ * node scripts/publish-ui-packages.mjs --check [server]
+ * node scripts/publish-ui-packages.mjs --publish [server]
  */
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const registry = "https://registry.npmjs.org";
-const packages = [
-  { name: "@insightflare/ui", dir: "packages/ui" },
-  { name: "@insightflare/product-ui", dir: "packages/product-ui" },
-];
-const mode = process.argv[2];
-if (mode !== "--audit" && mode !== "--check" && mode !== "--publish") {
+const groups = {
+  ui: [
+    { name: "@insightflare/ui", dir: "packages/ui" },
+    { name: "@insightflare/product-ui", dir: "packages/product-ui" },
+  ],
+  server: [{ name: "@insightflare/server", dir: "packages/sdk-server" }],
+};
+const [mode, group = "ui"] = process.argv.slice(2);
+if (
+  (mode !== "--audit" && mode !== "--check" && mode !== "--publish") ||
+  !Object.hasOwn(groups, group)
+) {
   throw new Error(
-    "Usage: node scripts/publish-ui-packages.mjs --audit|--check|--publish",
+    "Usage: node scripts/publish-ui-packages.mjs --audit|--check|--publish [ui|server]",
   );
 }
 
@@ -111,6 +122,19 @@ async function published(name, version) {
   return true;
 }
 
+/** Private workspace code must be bundled, never referred to. */
+function auditSelfContained(pkg, paths) {
+  for (const path of paths) {
+    const content = readFileSync(resolve(root, pkg.dir, path), "utf8");
+    // Its own name is the only one in the scope that the package may use.
+    if (/workspace:|@insightflare\/(?!server\b)/.test(content)) {
+      throw new Error(
+        pkg.name + " archive refers to a private package: " + path,
+      );
+    }
+  }
+}
+
 function auditArchive(pkg) {
   const dir = resolve(root, pkg.dir);
   const output = execFileSync(
@@ -129,23 +153,25 @@ function auditArchive(pkg) {
     throw new Error("npm pack returned an unexpected archive for " + pkg.name);
   }
   const paths = new Set(manifest.files?.map((file) => file.path) ?? []);
-  const required = pkg.name.endsWith("/product-ui")
-    ? [
-        "package.json",
-        "LICENSE",
-        "README.md",
-        "styles.css",
-        "dist/realtime/index.js",
-        "dist/realtime/index.d.ts",
-      ]
-    : [
-        "package.json",
-        "LICENSE",
-        "README.md",
-        "src/styles.css",
-        "dist/components/ui/button.js",
-        "dist/components/ui/button.d.ts",
-      ];
+  const entries = {
+    "@insightflare/ui": [
+      "src/styles.css",
+      "dist/components/ui/button.js",
+      "dist/components/ui/button.d.ts",
+    ],
+    "@insightflare/product-ui": [
+      "styles.css",
+      "dist/realtime/index.js",
+      "dist/realtime/index.d.ts",
+    ],
+    "@insightflare/server": ["dist/index.js", "dist/index.d.ts"],
+  };
+  const required = [
+    "package.json",
+    "LICENSE",
+    "README.md",
+    ...entries[pkg.name],
+  ];
   for (const path of required)
     if (!paths.has(path))
       throw new Error(pkg.name + " archive is missing " + path);
@@ -157,6 +183,7 @@ function auditArchive(pkg) {
       throw new Error(pkg.name + " archive includes a sensitive file: " + path);
     }
   }
+  if (group === "server") auditSelfContained(pkg, paths);
   console.log(
     "Archive verified: " +
       pkg.name +
@@ -168,17 +195,19 @@ function auditArchive(pkg) {
   );
 }
 
-const manifests = await Promise.all(packages.map(readPackage));
-const [ui, product] = manifests;
-if (ui.version !== product.version) {
-  throw new Error(
-    "UI and Product UI versions must match. Bump both package.json files together.",
-  );
-}
-if (product.manifest.peerDependencies?.["@insightflare/ui"] !== ui.version) {
-  throw new Error(
-    "Product UI peer dependency must exactly match the UI release version.",
-  );
+const manifests = await Promise.all(groups[group].map(readPackage));
+if (group === "ui") {
+  const [ui, product] = manifests;
+  if (ui.version !== product.version) {
+    throw new Error(
+      "UI and Product UI versions must match. Bump both package.json files together.",
+    );
+  }
+  if (product.manifest.peerDependencies?.["@insightflare/ui"] !== ui.version) {
+    throw new Error(
+      "Product UI peer dependency must exactly match the UI release version.",
+    );
+  }
 }
 for (const pkg of manifests) auditArchive(pkg);
 // PR archive validation must not depend on npm registry availability.
@@ -200,7 +229,11 @@ if (mode === "--check") process.exit(0);
 for (let i = 0; i < manifests.length; i++) {
   if (publishedVersions[i]) continue;
   const pkg = manifests[i];
-  if (!(await published(pkg.name, "latest"))) {
+  // The SDK's first manual publish is made with the "beta" tag.
+  if (
+    !(await published(pkg.name, "latest")) &&
+    !(group === "server" && (await published(pkg.name, "beta")))
+  ) {
     console.log(
       "::warning::" +
         pkg.name +
@@ -219,7 +252,12 @@ for (let i = 0; i < manifests.length; i++) {
     );
   }
   console.log("Publishing " + pkg.name + "@" + pkg.version);
-  execFileSync("npm", ["publish", "--access", "public"], {
+  // UI packages keep npm's default tag.
+  const tag =
+    group === "server"
+      ? ["--tag", pkg.version.includes("-") ? "beta" : "latest"]
+      : [];
+  execFileSync("npm", ["publish", "--access", "public", ...tag], {
     cwd: resolve(root, pkg.dir),
     env: { ...process.env, NODE_AUTH_TOKEN: "" },
     stdio: "inherit",
@@ -239,4 +277,4 @@ for (let i = 0; i < manifests.length; i++) {
       "Published version is not yet readable from npm; stopping dependent releases.",
     );
 }
-console.log("UI npm publication completed.");
+console.log("npm publication completed.");

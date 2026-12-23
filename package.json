@@ -24,6 +24,7 @@
     "build:packages": "pnpm run build:package:ui && pnpm run build:package:product-ui",
     "build:package:ui": "pnpm --filter @insightflare/ui build",
     "build:package:product-ui": "pnpm --filter @insightflare/product-ui build",
+    "build:package:server": "pnpm --filter @insightflare/server build",
     "typecheck:packages": "pnpm --filter @insightflare/ui exec tsc --noEmit -p tsconfig.json && pnpm --filter @insightflare/product-ui exec tsc --noEmit -p tsconfig.json && pnpm run typecheck:sdk",
     "typecheck:sdk": "tsc -p packages/sdk-core/tsconfig.build.json && tsc -p packages/sdk-core && tsc -p packages/sdk-config/tsconfig.build.json && tsc -p packages/sdk-config && tsc -p packages/sdk-browser && tsc -p packages/web && tsc -p packages/sdk-server/tsconfig.build.json && tsc -p packages/sdk-server",
     "check:packages": "pnpm run build:packages && pnpm run typecheck:packages",

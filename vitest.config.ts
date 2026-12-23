@@ -92,6 +92,10 @@ const config = defineConfig({
       : {}),
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      "@insightflare/server": path.resolve(
+        __dirname,
+        "./packages/sdk-server/src/index.ts",
+      ),
       "cloudflare:workers": path.resolve(
         __dirname,
         "./src/test/shims/cloudflare-workers.ts",
@@ -173,6 +177,10 @@ const config = defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      "@insightflare/server": path.resolve(
+        __dirname,
+        "./packages/sdk-server/src/index.ts",
+      ),
       "cloudflare:workers": path.resolve(
         __dirname,
         "./src/test/shims/cloudflare-workers.ts",
