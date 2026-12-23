@@ -4278,7 +4278,7 @@ function populateTypedApiV1Examples(spec: OpenAPISpec): void {
         ...Object.entries(
           (typedOperation.responses ?? {}) as Record<string, unknown>,
         )
-          .filter(([status]) => status === "200" || status === "201")
+          .filter(([status]) => ["200", "201", "202"].includes(status))
           .map(([, response]) => response),
       ];
       for (const body of bodies) {

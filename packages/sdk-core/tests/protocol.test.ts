@@ -175,6 +175,17 @@ describe("event protocol v1", () => {
         ok: false,
         error: "invalid_system_properties",
       });
+    const withKind = (kind: string) =>
+      purchase(
+        `{"orderId":"o1","amountMinor":1,"currency":"USD","kind":${kind}}`,
+      );
+    for (const kind of ['"one_time"', '"initial"', '"renewal"'])
+      expect(withKind(kind)).toMatchObject({ ok: true });
+    for (const kind of ['"Renewal"', '"subscription"', '""', "null", "1"])
+      expect(withKind(kind)).toEqual({
+        ok: false,
+        error: "invalid_system_properties",
+      });
     const refund = (props: string) =>
       validate(`{"eventId":"r","name":"@refund","properties":${props}}`);
     expect(

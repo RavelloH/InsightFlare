@@ -243,6 +243,7 @@ function queryParameters(
   );
 }
 function tagForOperation(operationId: string): string {
+  if (operationId === "events.ingest") return "Ingestion";
   if (operationId.includes(".performance")) return "Performance";
   if (operationId.includes(".realtime")) return "Realtime";
   if (
@@ -292,6 +293,7 @@ function operationDoc(operationId: string): ApiV1OperationDoc {
 }
 function successStatus(method: string, operationId: string): string {
   if (method === "DELETE") return "204";
+  if (operationId === "events.ingest") return "202";
   if (
     operationId === "sites.create" ||
     operationId === "projects.create" ||

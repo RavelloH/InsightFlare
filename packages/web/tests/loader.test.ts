@@ -23,6 +23,7 @@ function client(siteId = "demo"): InsightFlareClient {
     clearGlobalProperties: vi.fn(),
     debug: vi.fn(),
     flush: vi.fn(),
+    getVisitId: vi.fn(() => null),
     setMode: vi.fn(),
     getMode: vi.fn(() => "active"),
   };

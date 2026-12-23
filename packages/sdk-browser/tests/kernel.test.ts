@@ -90,6 +90,37 @@ describe("minimal manual SDK", () => {
     }
   });
 
+  it("getVisitId returns the visit that events attach to", async () => {
+    const t = load([]);
+    const api = t.api();
+    expect(api.getVisitId()).toBeNull();
+    api.page();
+    const first = api.getVisitId();
+    api.page();
+    const second = api.getVisitId();
+    expect(second).not.toBe(first);
+    api.setMode("disabled");
+    expect(api.getVisitId()).toBeNull();
+    api.setMode("active");
+    expect(api.getVisitId()).toBeNull();
+    // Reading the ID reports nothing by itself.
+    expect((await t.records()).map((record) => record.visitId)).toEqual([
+      first,
+      second,
+    ]);
+  });
+
+  it("getVisitId withholds a pending visit until consent", () => {
+    const options: Record<string, unknown> = { mode: "pending" };
+    const t = load(["deferred"], { options });
+    t.api().page();
+    expect(t.api().getVisitId()).toBeNull();
+    options.mode = "active";
+    expect(t.api().getVisitId()).toMatch(/^[\da-f-]{36}$/);
+    options.mode = "disabled";
+    expect(t.api().getVisitId()).toBeNull();
+  });
+
   it("keeps v6 track/trackOnce/global property semantics", async () => {
     const t = load([]);
     const api = t.api();
