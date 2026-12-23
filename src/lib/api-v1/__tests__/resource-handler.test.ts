@@ -1,3 +1,4 @@
+import { PluginSettingsError } from "@insightflare/sdk-config/plugin-settings";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -11,12 +12,14 @@ import { createResourceApplicationService } from "@/lib/api-v1/resources/applica
 import { handlePlannedResourceRoute } from "@/lib/api-v1/resources/handler";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import { InertQueryRulesError } from "@/lib/edge/sites/settings-store";
+import { pluginSettings } from "@/test/plugins";
 const resourceDependencies = vi.hoisted(() => ({
   createSiteWithDefaultSettings: vi.fn(),
   deleteSiteData: vi.fn(),
   ensurePublicSlugAvailable: vi.fn(),
-  readSiteScriptSettings: vi.fn(),
+  readSiteTrackingConfig: vi.fn(),
   upsertSiteScriptSettings: vi.fn(),
+  upsertSiteTrackingConfig: vi.fn(),
 }));
 vi.mock("@/lib/edge/admin/sites/handler", () => ({
   createSiteWithDefaultSettings:
@@ -26,8 +29,9 @@ vi.mock("@/lib/edge/admin/sites/handler", () => ({
 }));
 vi.mock("@/lib/edge/sites/settings-store", () => ({
   InertQueryRulesError: class InertQueryRulesError extends Error {},
-  readSiteScriptSettings: resourceDependencies.readSiteScriptSettings,
+  readSiteTrackingConfig: resourceDependencies.readSiteTrackingConfig,
   upsertSiteScriptSettings: resourceDependencies.upsertSiteScriptSettings,
+  upsertSiteTrackingConfig: resourceDependencies.upsertSiteTrackingConfig,
 }));
 const principal = (
   scopes: ApiKeyPrincipal["scopes"] = ["site:read"],
@@ -64,11 +68,10 @@ const scriptSettings = {
   trackingStrength: "smart" as const,
   trackQueryParams: true,
   trackHash: true,
-  autoTrackOutboundLinks: false,
+  plugins: pluginSettings(),
   domainWhitelist: [],
   pathBlacklist: [],
   respectPrivacySignals: false,
-  performanceSampleRate: 100,
 };
 const funnelRow = {
   id: "funnel-1",
@@ -130,7 +133,10 @@ describe("typed API v1 resource boundary", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resourceDependencies.ensurePublicSlugAvailable.mockResolvedValue(true);
-    resourceDependencies.readSiteScriptSettings.mockResolvedValue(
+    resourceDependencies.readSiteTrackingConfig.mockResolvedValue(
+      scriptSettings,
+    );
+    resourceDependencies.upsertSiteTrackingConfig.mockResolvedValue(
       scriptSettings,
     );
     resourceDependencies.upsertSiteScriptSettings.mockResolvedValue(
@@ -402,7 +408,7 @@ describe("typed API v1 resource boundary", () => {
       ok: true,
       value: { trackQuery: true, allowedDomains: ["example.test"] },
     });
-    expect(resourceDependencies.upsertSiteScriptSettings).toHaveBeenCalledWith(
+    expect(resourceDependencies.upsertSiteTrackingConfig).toHaveBeenCalledWith(
       db.env,
       "site-1",
       expect.objectContaining({
@@ -855,12 +861,11 @@ describe("typed API v1 resource boundary", () => {
 
   it("preserves explicit false settings and normalizes default settings reads", async () => {
     const db = resourceEnv();
-    resourceDependencies.readSiteScriptSettings.mockResolvedValueOnce(null);
+    resourceDependencies.readSiteTrackingConfig.mockResolvedValueOnce(null);
     resourceDependencies.upsertSiteScriptSettings.mockResolvedValueOnce({
       ...scriptSettings,
       trackingStrength: "weak",
       respectPrivacySignals: true,
-      performanceSampleRate: 0,
     });
     const service = createResourceApplicationService(db.env);
     const context = { teamId: "team-1", siteIds: [] };
@@ -896,7 +901,7 @@ describe("typed API v1 resource boundary", () => {
     );
   });
 
-  it("reports ineffective query rules as invalid input, not a server error", async () => {
+  it("reports refused settings as invalid input, not a server error", async () => {
     const service = createResourceApplicationService(resourceEnv().env);
     const update = () =>
       service.execute(
@@ -905,14 +910,19 @@ describe("typed API v1 resource boundary", () => {
         { siteId: "site-1", trackQuery: false },
         {},
       );
-    resourceDependencies.upsertSiteScriptSettings.mockRejectedValueOnce(
+    for (const refused of [
       new InertQueryRulesError(),
-    );
-    await expect(update()).resolves.toMatchObject({
-      ok: false,
-      error: { code: "invalid_input" },
-    });
-    resourceDependencies.upsertSiteScriptSettings.mockRejectedValueOnce(
+      new PluginSettingsError("outbound", "invalid settings"),
+    ]) {
+      resourceDependencies.upsertSiteTrackingConfig.mockRejectedValueOnce(
+        refused,
+      );
+      await expect(update()).resolves.toMatchObject({
+        ok: false,
+        error: { code: "invalid_input" },
+      });
+    }
+    resourceDependencies.upsertSiteTrackingConfig.mockRejectedValueOnce(
       new Error("KV unavailable"),
     );
     await expect(update()).resolves.toMatchObject({

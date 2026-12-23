@@ -1,9 +1,10 @@
 import { act, type ReactNode, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { normalizeTrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import { activePlugins } from "@insightflare/sdk-config/plugin-settings";
 import { describe, expect, it, vi } from "vitest";
 
 import { getMessages } from "@/lib/i18n/messages";
+import { pluginSettings } from "@/test/plugins";
 
 import {
   formatOrdinaryEventRules,
@@ -38,14 +39,20 @@ describe("Tracking Settings ordinary event mapping", () => {
     expect(formatOrdinaryEventRules({ invalid: true })).not.toBe("");
     let latest = saved;
     const fetchSpy = vi.spyOn(globalThis, "fetch");
-    const features = normalizeTrackerFeatureSettings({
-      customDom: {
-        maxPerMinute: 5,
-        rules: [
-          { source: "if:analytics:card", target: "reserved_card", fields: [] },
-        ],
-      },
-    });
+    const features = activePlugins(
+      pluginSettings({
+        customDom: {
+          maxPerMinute: 5,
+          rules: [
+            {
+              source: "if:analytics:card",
+              target: "reserved_card",
+              fields: [],
+            },
+          ],
+        },
+      }),
+    );
     /** What saving would send, if there is something valid to send. */
     const pending = () => {
       const { draft, changed } = readOrdinaryEventDraft(

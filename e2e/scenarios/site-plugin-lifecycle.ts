@@ -3,6 +3,7 @@ import { brotliCompressSync, gzipSync } from "node:zlib";
 import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
 import { expect, test } from "@playwright/test";
 
+import { pluginPatch } from "../../src/test/plugins";
 import { apiRequest } from "../support/api";
 import { signIn, verifySystemEventDetail } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
@@ -72,7 +73,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         trackingStrength: "strong",
         domainWhitelist: ["127.0.0.1"],
         botProtectionEnabled: false,
-        autoTrackOutboundLinks: true,
+        plugins: pluginPatch({ outbound: true, debug: true }),
       };
       await signIn(page, "plugin-e2e-owner", password);
       const origin = new URL(page.url()).origin;
@@ -239,7 +240,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
         (
           await apiRequest(page, "POST", endpoint, {
             siteId: siteB,
-            config: { autoTrackOutboundLinks: false },
+            config: { plugins: pluginPatch({ outbound: false }) },
           })
         ).status,
       );
@@ -317,7 +318,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
           await apiRequest(page, "POST", endpoint, {
             siteId: siteA,
             config: {
-              trackerFeatures: {
+              plugins: pluginPatch({
                 visitor: true,
                 hints: true,
                 pageview: true,
@@ -329,7 +330,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
                 deferred: false,
                 queue: false,
                 notFound: { configuredPaths: [browserRoute] },
-              },
+              }),
             },
           })
         ).status,
@@ -475,8 +476,11 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       await expect(
         webMcpCard.getByLabel("Record failure reasons"),
       ).not.toBeChecked();
+      // Switching it off keeps what was entered, which is still a change.
       await webToggle.click();
-      await expect(webMcpCard.locator("[data-plugin-status]")).toHaveCount(0);
+      await expect(
+        webMcpCard.locator('[data-plugin-status="modified"]'),
+      ).toBeVisible();
       const clickDocs = plugins.locator('[data-tracker-plugin="click"]');
       const collapsedHeight = await clickDocs.evaluate(
         (element) => element.getBoundingClientRect().height,

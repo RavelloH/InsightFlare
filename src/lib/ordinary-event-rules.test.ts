@@ -4,9 +4,11 @@ import {
 } from "@insightflare/sdk-config/commerce-bridge";
 import { validCustomDom } from "@insightflare/sdk-config/custom-dom";
 import { validDataLayer } from "@insightflare/sdk-config/data-layer";
+import { activePlugins } from "@insightflare/sdk-config/plugin-settings";
 import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
-import { normalizeTrackerFeatureSettings } from "@insightflare/sdk-config/settings";
 import { describe, expect, it } from "vitest";
+
+import { pluginSettings } from "@/test/plugins";
 
 import {
   compileOrdinaryEventRules,
@@ -131,7 +133,7 @@ describe("ordinary event projection", () => {
       if (raw.commerce) expect(validCommerce(raw.commerce)).toBe(true);
       if (raw.dataLayer) expect(validDataLayer(raw.dataLayer)).toBe(true);
       if (raw.customDom) expect(validCustomDom(raw.customDom)).toBe(true);
-      const normalized = normalizeTrackerFeatureSettings(raw);
+      const normalized = activePlugins(pluginSettings(raw));
       expect(() =>
         compileOrdinaryEventRules({ rules: [one] }, normalized),
       ).toThrow(OrdinaryEventRulesValidationError);
@@ -139,11 +141,13 @@ describe("ordinary event projection", () => {
     expect(
       compileOrdinaryEventRules(
         { rules: [one] },
-        normalizeTrackerFeatureSettings({
-          commerce: commerce({ add_to_cart: "commerce_product" }),
-          dataLayer: dataLayer("view_cart", "bridge_product"),
-          customDom: dataLayer("if:analytics:bookmark", "cms_product"),
-        }),
+        activePlugins(
+          pluginSettings({
+            commerce: commerce({ add_to_cart: "commerce_product" }),
+            dataLayer: dataLayer("view_cart", "bridge_product"),
+            customDom: dataLayer("if:analytics:bookmark", "cms_product"),
+          }),
+        ),
       ).isBridgeOwned("bridge_product"),
     ).toBe(true);
   });

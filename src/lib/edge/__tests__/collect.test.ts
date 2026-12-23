@@ -11,36 +11,38 @@ import {
   handleCollectRequest,
 } from "@/lib/edge/collector/collect";
 import type * as SiteSettingsStoreModule from "@/lib/edge/sites/settings-store";
-import { readSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
 import type { TrackerClientPayload } from "@/lib/edge/types";
-import type {
-  SiteSettingsJsonValue,
-  SiteTrackingConfig,
-} from "@/lib/site-settings";
+import type * as SiteSettingsModule from "@/lib/site-settings";
+import type { SiteSettingsJsonValue } from "@/lib/site-settings";
+// Holds what KV may contain; the real reader brings it up to date.
+const readSiteTrackingConfigMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/edge/sites/settings-store", async () => {
   const actual = await vi.importActual<typeof SiteSettingsStoreModule>(
     "@/lib/edge/sites/settings-store",
   );
+  const { normalizeSiteTrackingConfig } = await vi.importActual<
+    typeof SiteSettingsModule
+  >("@/lib/site-settings");
   return {
     ...actual,
-    readSiteTrackingConfig: vi.fn(),
+    readSiteTrackingConfig: async (...args: unknown[]) => {
+      const stored: unknown = await readSiteTrackingConfigMock(...args);
+      return stored && normalizeSiteTrackingConfig(stored);
+    },
   };
 });
-const readSiteTrackingConfigMock = vi.mocked(readSiteTrackingConfig);
 const CHROME_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-const baseSettings: SiteTrackingConfig = {
+const baseSettings = {
   siteId: "site-1",
   siteDomain: "example.com",
   allowedHostnames: [],
   trackingStrength: "smart",
   trackQueryParams: true,
   trackHash: true,
-  autoTrackOutboundLinks: false,
   domainWhitelist: [],
   pathBlacklist: [],
   respectPrivacySignals: false,
-  performanceSampleRate: 100,
 };
 const env = {
   INGEST_DO: {

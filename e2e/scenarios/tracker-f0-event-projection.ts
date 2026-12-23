@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
+import { pluginPatch } from "../../src/test/plugins";
 import { apiRequest, siteQueryPathForWindow } from "../support/api";
 import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
@@ -155,7 +156,7 @@ export function registerTrackerF0EventProjection(x: E2eContext) {
                 ingestEventRules: projection(target),
               }
             : {}),
-          trackerFeatures: {
+          plugins: pluginPatch({
             visitor: siteId !== standalone,
             hints: false,
             pageview: false,
@@ -166,18 +167,18 @@ export function registerTrackerF0EventProjection(x: E2eContext) {
             debug: false,
             deferred: false,
             queue: false,
-          },
+          }),
         });
         expect(result.status).toBe(200);
       }
       // Real SiteConfig bridge validator uses the effective settings, not a mock document.
       const collision = await save(on, {
-        trackerFeatures: {
+        plugins: pluginPatch({
           dataLayer: {
             maxPerMinute: 10,
             rules: [{ source: "ordinary_data_layer", target, fields: [] }],
           },
-        },
+        }),
       });
       expect(collision.status).toBe(422);
 

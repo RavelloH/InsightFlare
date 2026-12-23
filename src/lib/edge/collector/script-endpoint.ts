@@ -3,10 +3,8 @@ import {
   TRACKER_BUILD,
   TRACKER_FRAGMENTS,
 } from "@insightflare/sdk-browser/fragments.generated";
-import {
-  DEFAULT_TRACKER_FEATURE_SETTINGS,
-  planTrackerBuild,
-} from "@insightflare/sdk-config/settings";
+import { activePlugins } from "@insightflare/sdk-config/plugin-settings";
+import { planTrackerBuild } from "@insightflare/sdk-config/settings";
 
 import { matchBlockingRules, parseBlockingRules } from "@/lib/blocking";
 import {
@@ -74,8 +72,6 @@ function settingsFingerprint(input: {
   trackQueryParams: boolean;
   trackHash: boolean;
   respectPrivacySignals: boolean;
-  autoTrackOutboundLinks: boolean;
-  performanceSampleRate: number;
   siteDomain: string;
   sessionWindowMinutes: number;
 }): string {
@@ -84,8 +80,6 @@ function settingsFingerprint(input: {
     input.trackQueryParams ? "1" : "0",
     input.trackHash ? "1" : "0",
     input.respectPrivacySignals ? "1" : "0",
-    input.autoTrackOutboundLinks ? "1" : "0",
-    String(input.performanceSampleRate),
     input.siteDomain,
     String(input.sessionWindowMinutes),
   ].join("|");
@@ -162,12 +156,7 @@ export async function handleTrackerScriptRequest(
   const sessionWindowMinutes = resolveSessionWindowMinutes(env);
   const ttlSeconds = resolveScriptCacheTtlSeconds(env);
   const clientIp = requestIp(request);
-  const performanceSampleRate = Math.max(
-    0,
-    Math.min(100, Number(settings.performanceSampleRate || 0)),
-  );
-  const trackerFeatures =
-    settings.trackerFeatures ?? DEFAULT_TRACKER_FEATURE_SETTINGS;
+  const trackerFeatures = activePlugins(settings.plugins);
   const fingerprint = [
     `sdk-v7-${TRACKER_BUILD}`,
     JSON.stringify(trackerFeatures),
@@ -182,8 +171,6 @@ export async function handleTrackerScriptRequest(
     ]),
     settingsFingerprint({
       ...settings,
-      autoTrackOutboundLinks: settings.autoTrackOutboundLinks,
-      performanceSampleRate,
       sessionWindowMinutes,
     }),
   ].join("|");
@@ -257,7 +244,7 @@ export async function handleTrackerScriptRequest(
     trackerFeatures.vimeo
   ) {
     pathless404 = allowsWithheldUrl;
-    if (rule.ok && typeof notFound === "object") {
+    if (rule.ok && notFound) {
       allowed404Paths = notFound.configuredPaths.filter(
         (pathname) =>
           matchBlockingRules(rule, { pathname }).fields.paths.decision ===
@@ -268,7 +255,7 @@ export async function handleTrackerScriptRequest(
   const plan = planTrackerBuild({
     siteId,
     collectToken,
-    settings: { ...settings, performanceSampleRate },
+    settings,
     features: trackerFeatures,
     euMode,
     sessionWindowMs,

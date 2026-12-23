@@ -2155,6 +2155,7 @@ siteSettings:
       pendingDisable: "Turns off after saving"
       modified: "Unsaved changes"
       invalid: "Needs attention"
+      unsupported: "Needs a newer InsightFlare version"
       privacyBlocked: "Off in privacy mode"
       rulesBlocked: Paused by blocking rules
     metadata:

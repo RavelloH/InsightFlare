@@ -15,10 +15,7 @@ import { permitsElementObservation } from "@insightflare/sdk-config/element-obse
 import type { EngagementConfig } from "@insightflare/sdk-config/engagement";
 import { acceptsEngagement } from "@insightflare/sdk-config/engagement";
 import type { FileDownloadConfig } from "@insightflare/sdk-config/file-download";
-import {
-  acceptsFileDownload,
-  DEFAULT_FILE_DOWNLOADS,
-} from "@insightflare/sdk-config/file-download";
+import { acceptsFileDownload } from "@insightflare/sdk-config/file-download";
 import { acceptsFileSelection } from "@insightflare/sdk-config/file-selection";
 import { allowsFormCopyEvent } from "@insightflare/sdk-config/form-copy-settings";
 import { permitsLinkEvent } from "@insightflare/sdk-config/link-observations";
@@ -28,6 +25,10 @@ import {
   acceptsRemoteMedia,
 } from "@insightflare/sdk-config/media";
 import { acceptsOutboundUrlTarget } from "@insightflare/sdk-config/outbound-url-hook";
+import {
+  activePlugins,
+  outboundUrlTargets,
+} from "@insightflare/sdk-config/plugin-settings";
 import type {
   NetworkConfig,
   PrintConfig,
@@ -349,7 +350,8 @@ type CollectionPolicy = {
     "internalLinks" | "contactLinks" | "shareTracking"
   >;
   readonly fileDownloads?: FileDownloadConfig;
-  readonly outboundUrlHookTargets?: string[] | null;
+  readonly outboundEnabled: boolean;
+  readonly outboundUrlHookTargets: string[] | null;
   readonly pageUrlHookEnabled: boolean;
   readonly siteSearch?: false | SiteSearchConfig;
   readonly commerce?: false | CommerceConfig;
@@ -395,6 +397,7 @@ async function readCollectionPolicy(
     return null;
   });
   if (!settings?.siteDomain) return null;
+  const plugins = activePlugins(settings.plugins);
   const blockingRules = parseBlockingRules(settings);
   if (!blockingRules.ok) logger?.warn("collect.blocking_rules_invalid");
   let pathAliases: CompiledIngestPathRules | undefined;
@@ -415,7 +418,7 @@ async function readCollectionPolicy(
       // proof checks for facts accepted under earlier configuration.
       ordinaryEventRules = compileOrdinaryEventRules(
         settings.ingestEventRules,
-        settings.trackerFeatures,
+        plugins,
       );
     } catch {
       ordinaryEventRules = false;
@@ -428,37 +431,32 @@ async function readCollectionPolicy(
     blockingRules,
     scriptSettings: normalizeSiteScriptSettings(settings),
     pageUrlHookEnabled: settings.pageUrlHookEnabled === true,
-    outboundUrlHookTargets: settings.trackerFeatures?.outboundUrlHookTargets,
-    fileDownloads:
-      settings.trackerFeatures?.fileDownloads === true
-        ? DEFAULT_FILE_DOWNLOADS
-        : settings.trackerFeatures?.fileDownloads || undefined,
-    commerce: settings.trackerFeatures?.commerce,
-    customDom: settings.trackerFeatures?.customDom,
-    dataLayer: settings.trackerFeatures?.dataLayer,
-    pwa: settings.trackerFeatures?.pwa,
-    printTracking: settings.trackerFeatures?.printTracking,
-    networkConnectivity: settings.trackerFeatures?.networkConnectivity,
-    engagement: settings.trackerFeatures?.engagement,
-    webMcp: settings.trackerFeatures?.webMcp,
-    anchorNavigation: settings.trackerFeatures?.anchorNavigation,
-    uiInteraction: settings.trackerFeatures?.uiInteraction,
-    elementClick: settings.trackerFeatures?.elementClick,
-    elementImpression: settings.trackerFeatures?.elementImpression,
-    fileSelection: settings.trackerFeatures?.fileSelection,
-    links: settings.trackerFeatures ?? {},
-    formCopyFeatures: settings.trackerFeatures ?? {},
-    htmlMedia: settings.trackerFeatures?.htmlMedia,
-    siteSearch: settings.trackerFeatures?.siteSearch,
+    outboundEnabled: !!plugins.outbound,
+    outboundUrlHookTargets: outboundUrlTargets(settings.plugins),
+    fileDownloads: plugins.fileDownloads || undefined,
+    commerce: plugins.commerce,
+    customDom: plugins.customDom,
+    dataLayer: plugins.dataLayer,
+    pwa: plugins.pwa,
+    printTracking: plugins.printTracking,
+    networkConnectivity: plugins.networkConnectivity,
+    engagement: plugins.engagement,
+    webMcp: plugins.webMcp,
+    anchorNavigation: plugins.anchorNavigation,
+    uiInteraction: plugins.uiInteraction,
+    elementClick: plugins.elementClick,
+    elementImpression: plugins.elementImpression,
+    fileSelection: plugins.fileSelection,
+    links: plugins,
+    formCopyFeatures: plugins,
+    htmlMedia: plugins.htmlMedia,
+    siteSearch: plugins.siteSearch,
     remoteMedia: {
-      youtube: settings.trackerFeatures?.youtube,
-      vimeo: settings.trackerFeatures?.vimeo,
+      youtube: plugins.youtube,
+      vimeo: plugins.vimeo,
     },
-    notFoundEnabled: Boolean(settings.trackerFeatures?.notFound),
-    notFoundPaths:
-      typeof settings.trackerFeatures?.notFound === "object"
-        ? settings.trackerFeatures.notFound.configuredPaths
-        : [],
+    notFoundEnabled: Boolean(plugins.notFound),
+    notFoundPaths: plugins.notFound ? plugins.notFound.configuredPaths : [],
   };
 }
 
@@ -685,9 +683,9 @@ async function decideCollectionPolicy(
     kind === "custom_event" &&
     candidate.eventName === OUTBOUND_EVENT_NAME &&
     (outbound === null ||
-      (outbound?.length &&
+      (outbound.length &&
         (source !== "submit" ||
-          !policy.scriptSettings.autoTrackOutboundLinks ||
+          !policy.outboundEnabled ||
           !policy.pageUrlHookEnabled ||
           !allowsPathless404(parsedBlockingRules) ||
           requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
