@@ -194,8 +194,6 @@ export interface CanvasLayerChartProps {
   readonly valueLabels?: boolean;
   readonly legend: boolean;
   readonly tooltip: boolean;
-  readonly compact: boolean;
-  readonly focus: boolean;
   readonly polarity: ChartPolarity;
   readonly referenceLabels: ChartReferenceLabels;
   /** Shown instead of the plot when a scale cannot draw its values. */
@@ -321,8 +319,6 @@ export function CanvasLayerChart({
   valueLabels = false,
   legend: shouldLegend,
   tooltip: showTooltip,
-  compact,
-  focus,
   polarity,
   referenceLabels,
   unsupported,
@@ -750,28 +746,25 @@ export function CanvasLayerChart({
     const mark = l.mark;
     return mark === "area" || mark === "band";
   });
-  const legend = canvasLegend(
-    [
-      ...(hasComparisonLegend && comparisonMark
-        ? [
-            {
-              key: "previous-period",
-              label: referenceLabels.previous,
-              color: comparisonMark.color,
-              line: true,
-            },
-          ]
-        : []),
-      ...legendLayers.map(({ layer, dashed }) => ({
-        key: layer.key,
-        label: layer.label,
-        color: layer.color,
-        dashed,
-        pressed: !hidden.has(layer.key),
-      })),
-    ],
-    compact && !focus,
-  );
+  const legend = canvasLegend([
+    ...(hasComparisonLegend && comparisonMark
+      ? [
+          {
+            key: "previous-period",
+            label: referenceLabels.previous,
+            color: comparisonMark.color,
+            line: true,
+          },
+        ]
+      : []),
+    ...legendLayers.map(({ layer, dashed }) => ({
+      key: layer.key,
+      label: layer.label,
+      color: layer.color,
+      dashed,
+      pressed: !hidden.has(layer.key),
+    })),
+  ]);
   const legendShown =
     shouldLegend && legend.legend.length + Number(legend.more > 0) > 1;
   const counted =
@@ -832,7 +825,7 @@ export function CanvasLayerChart({
             tick={CHART_TICK}
             tickLine={false}
             axisLine={false}
-            minTickGap={compact ? 38 : CHART_MIN_TICK_GAP}
+            minTickGap={CHART_MIN_TICK_GAP}
           />
           {left ? (
             <YAxis

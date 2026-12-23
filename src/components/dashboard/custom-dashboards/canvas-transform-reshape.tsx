@@ -243,12 +243,7 @@ export function SeriesSplitParameters({
   );
 }
 
-export function ProjectParameters({
-  draft,
-  set,
-  kit,
-  maxFields = 32,
-}: KindProps<"project"> & { readonly maxFields?: number }) {
+export function ProjectParameters({ draft, set, kit }: KindProps<"project">) {
   const { copy, field } = kit;
   return (
     <List<ProjectField>
@@ -256,7 +251,7 @@ export function ProjectParameters({
       itemLabel={copy("field")}
       items={draft.params.fields}
       min={1}
-      max={maxFields}
+      max={32}
       make={(): ProjectField => ({ fieldId: "" })}
       onChange={(list) => set({ ...draft, params: { fields: list } })}
       copy={copy}

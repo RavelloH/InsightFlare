@@ -68,14 +68,10 @@ export function canvasAxisWidth(labels: readonly string[], max = 80) {
 }
 
 /**
- * Legend items for a card: compact cards keep the first four and count the
- * rest as "+N".
+ * Legend items for a card: at most sixteen, with the rest counted as "+N".
  */
-export function canvasLegend(
-  items: readonly ChartLegendItem[],
-  compact: boolean,
-) {
-  const cap = compact ? 4 : 16;
+export function canvasLegend(items: readonly ChartLegendItem[]) {
+  const cap = 16;
   return {
     legend: items.slice(0, cap),
     more: items.length > cap ? items.length - cap : 0,

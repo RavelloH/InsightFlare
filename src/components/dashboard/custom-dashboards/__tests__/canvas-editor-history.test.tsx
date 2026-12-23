@@ -22,7 +22,10 @@ import {
   type DashboardCardV2,
   dashboardCardV2Schema,
 } from "@/lib/custom-dashboards/contract/config-v2";
-import { compileCanvasVisualization } from "@/lib/custom-dashboards/contract/visualization-v2";
+import {
+  compileCanvasVisualization,
+  type PresetId,
+} from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
   canvasSchemaResolvers,
   inferCanvasCardSchema,
@@ -313,6 +316,41 @@ describe("editing the data behind a chart", () => {
       definition: { source: "event" },
     });
     expect(api().draft.card.queries[0]!.id).not.toBe(authored.id);
+  });
+
+  it("keeps the kind of data and the source picked on an example", () => {
+    const pick = (preset: PresetId) => {
+      const api = mount();
+      act(() => api().actions.choosePreset(preset));
+      const original = api().draft.card.queries[0]!;
+      expect(original.kind).toBe("fixed");
+      const source = { type: "team" as const, teamId: "team" };
+      act(() => api().actions.changeQuery(original, { ...original, source }));
+      const visits = {
+        ...makeCanvasQuery("site-a", "explore", original.id, "visit"),
+        source,
+      };
+      act(() => api().actions.changeQuery({ ...original, source }, visits));
+      return { source, visits, card: api().draft.card };
+    };
+    // The line chart still has its days to draw.
+    const line = pick("line");
+    expect(line.card.queries).toMatchObject([
+      {
+        source: line.source,
+        definition: {
+          source: "visit",
+          interval: "day",
+          dimensions: [{ field: { field: "visitedAt" } }],
+        },
+      },
+    ]);
+    expect(
+      compileCanvasVisualization(line.card.visualization, "fat"),
+    ).toMatchObject({ ok: true });
+    // A chart without a visit example takes the query as picked.
+    const gauge = pick("gauge");
+    expect(gauge.card.queries).toEqual([gauge.visits]);
   });
 
   it("fits the chosen recipe, then keeps a second source and its pipeline independently editable", () => {

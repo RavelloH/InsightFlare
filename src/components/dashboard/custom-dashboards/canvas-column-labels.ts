@@ -1,16 +1,12 @@
 import {
   type DatasetColumn,
   datasetValue,
-  PAGE_EVENT_CONVERSION_FIELDS,
-  readDatasetValue,
   type TypedDataset,
 } from "@/lib/analytics/dataset";
 import {
   type DashboardQueryV2,
-  privateCanvasEventSiteRanking,
   type PrivateCanvasPreviewCard,
   type PrivateCanvasQuery,
-  privateCanvasSiteRanking,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { CANVAS_STATISTIC_DEFAULT_LABELS } from "@/lib/custom-dashboards/query/canvas-statistic-labels";
 import type { Locale } from "@/lib/i18n/config";
@@ -247,144 +243,4 @@ export function nameCanvasSites(
     };
   });
   return changed ? next : datasets;
-}
-
-export const CANVAS_PRIVATE_SITE_RANK_KEY = "private-site-rank-key";
-const privateSiteRankLabel: DatasetColumn = {
-  id: "$scoped-site-name", // not an authorable Explore column ID
-  label: "",
-  role: "dimension",
-  type: "string",
-  unit: null,
-  nullable: false,
-  aggregation: null,
-  additivity: "unknown",
-  semanticType: "display-label",
-};
-
-/** Add localized browser labels without modifying the returned fact identity,
- * sort keys, metric, totals or provider metadata. The scoped route supplies
- * the existing authorized catalog; absent names never fall back to the ID. */
-export function presentPrivateSiteRanking(
-  card: PrivateCanvasPreviewCard,
-  datasets: readonly TypedDataset[],
-  siteName: (id: string) => string | undefined,
-  unknownLabel: string,
-): readonly TypedDataset[] {
-  const rank =
-    privateCanvasSiteRanking(card) ?? privateCanvasEventSiteRanking(card);
-  if (!rank) return datasets;
-  return datasets.map((dataset) => {
-    if (
-      dataset.kind !== "table" ||
-      dataset.id !== rank.queryId ||
-      dataset.columns.filter(({ role }) => role === "dimension").length !== 1 ||
-      !dataset.columns.some(({ id }) => id === rank.siteFieldId)
-    )
-      return dataset;
-    return {
-      ...dataset,
-      columns: [
-        ...dataset.columns.map((column) =>
-          column.id === rank.siteFieldId
-            ? { ...column, semanticType: CANVAS_PRIVATE_SITE_RANK_KEY }
-            : column,
-        ),
-        privateSiteRankLabel,
-      ],
-      rows: dataset.rows.map((row) => {
-        const id = readDatasetValue(row, rank.siteFieldId);
-        const label =
-          id.kind === "value" && typeof id.value === "string"
-            ? siteName(id.value)
-            : undefined;
-        return {
-          ...row,
-          values: {
-            ...row.values,
-            [privateSiteRankLabel.id]: datasetValue(label || unknownLabel),
-          },
-        };
-      }),
-    };
-  });
-}
-
-/** A successful empty scope is not evidence that no entities were observed
- * in accessible sites. Keep the provider's two distinct absence reasons. */
-export function pageEventCanvasState(
-  data: TypedDataset | undefined,
-): "empty-subject" | "observed" | "observed-rounded" | null {
-  if (
-    data?.kind !== "table" ||
-    data.metadata.completeness !== "complete" ||
-    data.metadata.truncated ||
-    data.metadata.cursor ||
-    data.columns.length !== PAGE_EVENT_CONVERSION_FIELDS.length ||
-    !PAGE_EVENT_CONVERSION_FIELDS.every((id, i) => data.columns[i]?.id === id)
-  )
-    return null;
-  const p = data.metadata.provider;
-  if (
-    !p ||
-    typeof p !== "object" ||
-    !("status" in p) ||
-    !("basis" in p) ||
-    p.basis !== "page-event-site-local-intersection" ||
-    !("countsPrecision" in p) ||
-    p.countsPrecision !== "exact" ||
-    !("ratePrecision" in p) ||
-    !["exact", "binary64", "not-applicable"].includes(
-      String(p.ratePrecision),
-    ) ||
-    data.metadata.precision !==
-      (p.ratePrecision === "binary64" ? "approximate" : "exact")
-  )
-    return null;
-  return p.status === "empty-subject" &&
-    p.ratePrecision === "not-applicable" &&
-    !data.rows.length
-    ? "empty-subject"
-    : p.status === "observed" &&
-        data.rows.length === 1 &&
-        (p.ratePrecision === "not-applicable") ===
-          (data.rows[0]?.values.conversionRate?.kind === "null") &&
-        PAGE_EVENT_CONVERSION_FIELDS.every(
-          (id) =>
-            data.rows[0]?.values[id]?.kind === "value" ||
-            (id === "conversionRate" &&
-              data.rows[0]?.values[id]?.kind === "null"),
-        )
-      ? p.ratePrecision === "binary64"
-        ? "observed-rounded"
-        : "observed"
-      : null;
-}
-
-export function observedCanvasNote(
-  grain: "session" | "visitor",
-  dataset: TypedDataset | null | undefined,
-) {
-  const provider = dataset?.metadata.provider;
-  if (
-    !dataset ||
-    dataset.kind !== "table" ||
-    dataset.rows.length ||
-    dataset.metadata.completeness !== "complete" ||
-    dataset.metadata.precision !== "exact" ||
-    dataset.metadata.truncated ||
-    dataset.metadata.cursor ||
-    !provider ||
-    typeof provider !== "object" ||
-    !("status" in provider) ||
-    provider.status !== "empty" ||
-    !("reason" in provider)
-  )
-    return "observedEvidence";
-  if (provider.reason === "empty_subject") return "observedEmptyScope";
-  if (grain === "session" && provider.reason === "no_observed_sessions")
-    return "observedEmptySessions";
-  if (grain === "visitor" && provider.reason === "no_observed_visitors")
-    return "observedEmptyVisitors";
-  return "observedEvidence";
 }
