@@ -85,6 +85,7 @@ import {
 } from "@/lib/site-settings";
 import { cn } from "@/lib/utils";
 
+import { AnimatedMessage } from "./animated-message";
 import { BlockingRuleEditorCard } from "./blocking-rule-controls";
 import {
   formatOrdinaryEventRules,
@@ -337,6 +338,11 @@ export function SettingsClientPage({
     trackQueryParams !== persistedSettings.trackQueryParams ||
     trackHash !== persistedSettings.trackHash ||
     urlHookPatch.pageUrlHookEnabled !== undefined;
+  // Query rules need recorded parameters. Saving a new conflict is refused;
+  // an existing one stays editable but is always pointed out.
+  const queryRulesInert = !trackQueryParams && persistedSettings.hasQueryRules;
+  const queryConflictExists =
+    !persistedSettings.trackQueryParams && persistedSettings.hasQueryRules;
 
   const normalizedPerformanceSampleRate = normalizeSiteScriptSettings({
     performanceSampleRate,
@@ -1539,6 +1545,9 @@ export function SettingsClientPage({
                           </SelectItem>
                         </SelectContent>
                       </Select>
+                      <AnimatedMessage error>
+                        {queryRulesInert && copy.queryRulesInert}
+                      </AnimatedMessage>
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="site-settings-track-hash">
@@ -1616,7 +1625,8 @@ export function SettingsClientPage({
                         transferring ||
                         deleting ||
                         settingsLocked ||
-                        !hasQueryHashChanges
+                        !hasQueryHashChanges ||
+                        (queryRulesInert && !queryConflictExists)
                       }
                     >
                       <AutoTransition
@@ -1757,6 +1767,14 @@ export function SettingsClientPage({
             unavailableLabel={copy.toasts.settingsLoadFailed}
             value={blockingInputs[field]}
             errors={blockingValidation[field]}
+            conflict={
+              field === "queryParameters" &&
+              !persistedSettings.trackQueryParams &&
+              blockingInputs[field].trim()
+                ? copy.queryRulesInert
+                : undefined
+            }
+            conflictBlocksSave={!queryConflictExists}
             disabled={
               saving ||
               trackingSaving ||

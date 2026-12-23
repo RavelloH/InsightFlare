@@ -58,12 +58,7 @@ describe("explicit HTML media capture", () => {
     }
   });
   it("observes natural start, quartiles and terminal separately, never replays context or payload", async () => {
-    const { t, media, playback, signal } = fixture({
-      beforeSend(record: { properties: Record<string, unknown> }) {
-        record.properties.title = "DO NOT SEND";
-        return record;
-      },
-    });
+    const { t, media, playback, signal } = fixture();
     try {
       media.src = "https://user.test/private?token=secret";
       media.setAttribute("data-insightflare-media-key", "intro_video");

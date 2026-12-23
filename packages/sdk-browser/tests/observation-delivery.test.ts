@@ -114,12 +114,17 @@ describe("projected observation delivery permission", () => {
     },
   );
 
-  it("drops an observation whose URL beforeSend changed", async () => {
+  it.each([
+    ["path", (r: any) => void (r.context.pathname = "/rewritten")],
+    ["title", (r: any) => void (r.context.title = "Injected")],
+    ["properties", (r: any) => void (r.properties.secret = "injected")],
+    ["name", (r: any) => void (r.name = "renamed")],
+  ])("drops an observation whose %s beforeSend changed", async (_, edit) => {
     const t = load(["notFound"], {
       url,
       options: {
-        beforeSend(record: { context: { pathname: string } }) {
-          record.context.pathname = "/rewritten";
+        beforeSend(record: unknown) {
+          edit(record);
           return record;
         },
       },

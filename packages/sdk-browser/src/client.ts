@@ -1,5 +1,5 @@
 import type { CapturePluginId } from "@insightflare/sdk-config/plugins";
-import type { CollectRecordV1 } from "@insightflare/sdk-core/collect-batch-v1";
+import type { HookRecord } from "@insightflare/sdk-core/hook-record";
 import type { MediaErrorCode } from "@insightflare/sdk-core/media";
 
 /** Bind only an iframe already owned and instrumented by the application. Times are in seconds. */
@@ -26,24 +26,33 @@ import type {
   UiAction,
   UiState,
 } from "@insightflare/sdk-core/anchor-ui";
+export type {
+  HookContext,
+  HookEventRecord,
+  HookPageviewRecord,
+  HookRecord,
+  HookVisitRecord,
+} from "@insightflare/sdk-core/hook-record";
 export type TrackerMode = "active" | "pending" | "disabled";
 
 export type UrlContextType = "page" | "internal" | "outbound" | "download";
 
-/** Rewrites a URL before it is recorded, never the real navigation. The site
- * must enable client URL rewriting first. Null, invalid output or an exception
- * drops the affected record instead of sending the original URL. */
+/** Rewrites a URL before it is recorded, never the real navigation. The path
+ * can change; query parameters and the hash can only be removed, and are already
+ * missing if the site does not record them. The site must enable client URL
+ * rewriting first. Null, invalid output or an exception drops the affected
+ * record instead of sending the original URL. */
 export type TransformUrlHook = (
   url: URL,
   context: Readonly<{ type: UrlContextType }>,
 ) => URL | string | null;
 
-/** Edits or vetoes one record. The page title and the properties of ordinary
- * events can change. Changing a URL field drops the record, as do an exception
- * and a missing, null or false result. */
+/** Edits or vetoes one record. The page title can change, and so can the name
+ * and properties of your own events. Changing anything else drops the record,
+ * as do an exception and a missing, null or false result. */
 export type BeforeSendHook = (
-  record: CollectRecordV1,
-) => CollectRecordV1 | null | false | void;
+  record: HookRecord,
+) => HookRecord | null | false | void;
 
 /** The page's `window.insightflareOptions`; later edits apply. */
 export interface InsightFlareOptions {

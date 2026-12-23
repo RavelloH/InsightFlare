@@ -23,6 +23,7 @@ describe("site page URL hook setting", () => {
   it("defaults off and writes only explicit valid changes", () => {
     const initial = readPageUrlHookSettings({});
     expect(initial).toEqual({
+      hasQueryRules: false,
       pageUrlHookEnabled: false,
       pageUrlHookAllowed: true,
     });
@@ -49,6 +50,7 @@ describe("site page URL hook setting", () => {
         blockingRules: [{ version: 2, data }],
       });
       expect(blocked.pageUrlHookAllowed).toBe(false);
+      expect(blocked.hasQueryRules).toBe("queryParameters" in data);
       expect(pageUrlHookPatch(true, blocked)).toEqual({});
       expect(
         pageUrlHookPatch(false, { ...blocked, pageUrlHookEnabled: true }),

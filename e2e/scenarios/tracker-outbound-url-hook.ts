@@ -65,11 +65,6 @@ function fixture(siteId: string, strict: boolean) {
           if (url.pathname === "/added-query") return "/alias?blocked=${canary}";
           return url;
         },
-        beforeSend(row) {
-          row.properties.url = "${alpha}/not-approved-before-send";
-          row.context.title = "not-approved title";
-          return row;
-        },
       }`
           : "{}"
       };

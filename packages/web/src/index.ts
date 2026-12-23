@@ -2,6 +2,11 @@ import type { InsightFlareClient } from "@insightflare/sdk-browser/client";
 
 export type {
   BeforeSendHook,
+  HookContext,
+  HookEventRecord,
+  HookPageviewRecord,
+  HookRecord,
+  HookVisitRecord,
   InsightFlareClient,
   InsightFlareOptions,
   TrackerMode,

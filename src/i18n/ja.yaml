@@ -2389,6 +2389,7 @@ siteSettings:
   hostingProxyBlockingEnabledHint: 有効にするとホスティングまたはプロキシネットワークからの疑わしいボットリクエストをブロックします。デフォルトはオフです。
   queryHashGroupTitle: "ページ URL"
   queryHashGroupDescription: "ページ URL を記録するときに、クエリパラメータとハッシュを残すかどうかを選びます。"
+  queryRulesInert: "クエリパラメータを記録しない場合、クエリパラメータのブロックルールは機能しません。記録を有効にするか、ルールを削除してください。"
   queryHashPreviewOriginal: "アクセスしたパス"
   queryHashPreviewResult: "記録される内容"
   pageUrlHookLabel: "コードでページ URL を書き換える"

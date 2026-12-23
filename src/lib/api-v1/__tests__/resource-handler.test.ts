@@ -10,6 +10,7 @@ import {
 import { createResourceApplicationService } from "@/lib/api-v1/resources/application-service";
 import { handlePlannedResourceRoute } from "@/lib/api-v1/resources/handler";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
+import { InertQueryRulesError } from "@/lib/edge/sites/settings-store";
 const resourceDependencies = vi.hoisted(() => ({
   createSiteWithDefaultSettings: vi.fn(),
   deleteSiteData: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock("@/lib/edge/admin/sites/handler", () => ({
   ensurePublicSlugAvailable: resourceDependencies.ensurePublicSlugAvailable,
 }));
 vi.mock("@/lib/edge/sites/settings-store", () => ({
+  InertQueryRulesError: class InertQueryRulesError extends Error {},
   readSiteScriptSettings: resourceDependencies.readSiteScriptSettings,
   upsertSiteScriptSettings: resourceDependencies.upsertSiteScriptSettings,
 }));
@@ -892,6 +894,31 @@ describe("typed API v1 resource boundary", () => {
         },
       }),
     );
+  });
+
+  it("reports ineffective query rules as invalid input, not a server error", async () => {
+    const service = createResourceApplicationService(resourceEnv().env);
+    const update = () =>
+      service.execute(
+        { teamId: "team-1", siteIds: ["site-1"] },
+        "settings.tracking.update",
+        { siteId: "site-1", trackQuery: false },
+        {},
+      );
+    resourceDependencies.upsertSiteScriptSettings.mockRejectedValueOnce(
+      new InertQueryRulesError(),
+    );
+    await expect(update()).resolves.toMatchObject({
+      ok: false,
+      error: { code: "invalid_input" },
+    });
+    resourceDependencies.upsertSiteScriptSettings.mockRejectedValueOnce(
+      new Error("KV unavailable"),
+    );
+    await expect(update()).resolves.toMatchObject({
+      ok: false,
+      error: { code: "internal_error" },
+    });
   });
 
   it("covers optional resource mutation fields without widening their contract", async () => {

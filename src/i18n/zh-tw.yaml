@@ -2387,6 +2387,7 @@ siteSettings:
   hostingProxyBlockingEnabledHint: 開啟後攔截來自託管或代理網路的疑似機器人請求，預設關閉。
   queryHashGroupTitle: "頁面網址"
   queryHashGroupDescription: "選擇記錄頁面網址時，是否保留查詢參數與 Hash。"
+  queryRulesInert: "不記錄查詢參數時，查詢參數封鎖規則不會生效。請開啟記錄，或刪除這些規則。"
   queryHashPreviewOriginal: "造訪的路徑"
   queryHashPreviewResult: "將記錄為"
   pageUrlHookLabel: "用程式碼改寫頁面網址"

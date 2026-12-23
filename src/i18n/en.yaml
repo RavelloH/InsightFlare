@@ -2424,6 +2424,7 @@ siteSettings:
     proxy networks. This is disabled by default.
   queryHashGroupTitle: "Page URLs"
   queryHashGroupDescription: "Choose whether query parameters and hashes are kept when page URLs are recorded."
+  queryRulesInert: "Query parameter blocking rules have no effect while query parameters aren't recorded. Record query parameters, or remove those rules."
   queryHashPreviewOriginal: "Visited"
   queryHashPreviewResult: "Recorded as"
   pageUrlHookLabel: "Rewrite page URLs in code"

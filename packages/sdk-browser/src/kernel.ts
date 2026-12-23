@@ -14,6 +14,10 @@ import type {
   CollectRecordV1,
   CollectUaClientHints,
 } from "@insightflare/sdk-core/collect-batch-v1";
+import {
+  applyHookEdits,
+  type HookRecord,
+} from "@insightflare/sdk-core/hook-record";
 import { compileUrlParameterProjection } from "@insightflare/sdk-config/url-parameter-projection";
 import type {
   InsightFlareClient,
@@ -267,7 +271,8 @@ export function cleanUrl(url: URL) {
 }
 
 /** Validate again after a page-owned hook. Only page paths within the
- * original origin can change; query and hash may only be removed. */
+ * original origin can change; query parameters and the hash may only be
+ * removed. */
 if (IF_PAGE_URL_HOOK)
   S.pageUrlHook_ = (() => {
     const rewritten_ = new WeakSet<CaptureRecord>();
@@ -307,8 +312,17 @@ if (IF_PAGE_URL_HOOK)
       )
         throw 0;
       cleanUrl(parsed);
+      // Compare decoded pairs: URLSearchParams edits can change the encoding.
+      const pairs = (value: string) =>
+        [...new URLSearchParams(value)].map((pair) => JSON.stringify(pair));
+      const left = pairs(search);
       if (
-        (parsed.search && parsed.search !== search) ||
+        parsed.search.length > 2048 ||
+        pairs(parsed.search).some((pair) => {
+          const at = left.indexOf(pair);
+          left.splice(at, 1);
+          return at < 0;
+        }) ||
         (parsed.hash && parsed.hash !== hash)
       )
         throw 0;
@@ -454,7 +468,7 @@ export function capture(
       IF_PAGE_URL_HOOK && !projection
         ? S.pageUrlHook_!.prepare_(visit, epoch, fields.kind === "pageview")
         : undefined;
-    const record = clone({
+    let record = clone({
       ...fields,
       recordId: uuid(),
       occurredAt: at,
@@ -465,25 +479,13 @@ export function capture(
     if (IF_PAGE_URL_HOOK && display && !admits(epoch)) return;
     const hook = options().beforeSend;
     if (hook) {
-      // The hook edits a copy; only page-owned content is taken back.
-      const result = hook(clone(record));
-      if (!result) return void syncMode();
-      // transformUrl is the only way to rewrite a URL. Dropping the record
-      // never sends what the page tried to remove here.
-      const page = result.context;
-      if (
-        (
-          ["hostname", "pathname", "query", "hash", "referrerUrl"] as const
-        ).some((key) => page[key] !== record.context[key])
-      )
-        return void syncMode();
-      // Strict browser observations grant veto only, not mutation of their
-      // privacy projection or the server-owned system event schema.
-      if (!projection) {
-        record.context.title = page.title?.slice(0, 1024);
-        if (record.kind == "event")
-          record.properties = clone((result as typeof record).properties);
-      }
+      // The hook edits a copy; only permitted edits are taken back.
+      const result = hook(clone(record) as HookRecord);
+      const edited =
+        result &&
+        applyHookEdits(record, clone(result) as CaptureRecord, !!projection);
+      if (!edited) return void syncMode();
+      record = edited;
     }
     if (!admits(epoch) || (projection && !projection.permitted())) return;
     if (projection)

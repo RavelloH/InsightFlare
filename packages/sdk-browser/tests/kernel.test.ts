@@ -289,26 +289,87 @@ describe("privacy mode", () => {
 });
 
 describe("developer hooks", () => {
-  it("beforeSend runs once and may only edit context and properties", async () => {
-    const beforeSend = vi.fn((record: Record<string, any>) => {
-      record.properties.extra = true;
-      record.context.title = "Edited";
-      record.recordId = "forged";
-      record.kind = "pageview";
-      record.identity = { kind: "visit", visitId: "forged" };
-      return record;
-    });
+  it("beforeSend runs once and may edit the title, name and properties", async () => {
+    const beforeSend = vi.fn((record: Record<string, any>) => ({
+      // A rebuilt record is fine: key order does not matter.
+      context: { ...record.context, title: "Edited" },
+      properties: { extra: true },
+      name: "renamed",
+      identity: record.identity,
+      kind: record.kind,
+      occurredAt: record.occurredAt,
+      recordId: record.recordId,
+    }));
     const t = load([], { options: { beforeSend } });
-    t.api().track("e");
+    expect(t.api().track("e", { secret: 1 })).toBe(true);
     const [record] = await t.records();
     expect(beforeSend).toHaveBeenCalledTimes(1);
     expect(record).toMatchObject({
       kind: "event",
-      properties: { extra: true },
+      name: "renamed",
       context: { title: "Edited" },
       identity: { kind: "standalone" },
     });
-    expect(record.recordId).not.toBe("forged");
+    expect(record.properties).toEqual({ extra: true });
+  });
+
+  it.each([
+    ["recordId", "forged"],
+    ["kind", "pageview"],
+    ["occurredAt", 1],
+    ["identity", { kind: "visit", visitId: "forged" }],
+    ["bridge", "commerce"],
+    ["name", "#404"],
+    ["name", "@purchase"],
+    ["name", ""],
+    ["name", " padded"],
+    ["name", "x".repeat(121)],
+    ["name", 1],
+    ["name", undefined],
+  ])("drops the record when beforeSend sets %s to %j", async (key, value) => {
+    const t = load([], {
+      options: {
+        beforeSend: (record: Record<string, any>) => ({
+          ...record,
+          [key]: value,
+        }),
+      },
+    });
+    expect(t.api().track("e")).toBe(false);
+    expect(await t.records()).toEqual([]);
+  });
+
+  it("lets transformUrl remove query parameters, but never add or change them", async () => {
+    const edits: Record<string, (url: URL) => void> = {
+      remove: (url) => url.searchParams.delete("token"),
+      hash: (url) => void (url.hash = ""),
+      add: (url) => url.searchParams.append("token", "2"),
+      change: (url) => url.searchParams.set("token", "2"),
+      repeat: (url) => url.searchParams.append("q", "a b"),
+    };
+    const run = async (edit: string, config = {}) => {
+      const t = load([], {
+        url: "https://example.com/s?q=a%20b&token=1&q=c#part",
+        config: { allowPageUrlHook: true, ...config },
+        options: {
+          transformUrl: (url: URL) => {
+            edits[edit](url);
+            return url;
+          },
+        },
+      });
+      t.api().page();
+      return (await t.records()).map(({ context }) => [
+        context.query,
+        context.hash,
+      ]);
+    };
+    expect(await run("remove")).toEqual([["?q=a+b&q=c", "#part"]]);
+    expect(await run("hash")).toEqual([["?q=a%20b&token=1&q=c", ""]]);
+    for (const edit of ["add", "change", "repeat"])
+      expect(await run(edit), edit).toEqual([]);
+    // The site setting is the upper limit: removed parts cannot come back.
+    expect(await run("add", { query: false })).toEqual([["", "#part"]]);
   });
 
   it("beforeSend can drop records and fails closed on errors", async () => {

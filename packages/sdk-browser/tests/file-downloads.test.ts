@@ -39,13 +39,6 @@ it("emits intent once per activation without sending filenames, URL secrets or p
   const t = load(["fileDownloads"], {
     config,
     url: "https://example.com/source-sensitive?private=1",
-    options: {
-      beforeSend(row: any) {
-        row.properties.inject = "bad";
-        row.context.title = "bad";
-        return row;
-      },
-    },
   });
   try {
     activate(t, "https://public.example/private/bank.zip?secret"); // excluded

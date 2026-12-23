@@ -8,11 +8,13 @@ import { allowsPathless404 } from "@/lib/tracker-settings";
 import { AnimatedMessage } from "./animated-message";
 
 export function readPageUrlHookSettings(raw: unknown) {
+  const rules = parseBlockingRules(raw);
   return {
+    hasQueryRules: rules.fields.queryParameters.rules.length > 0,
     pageUrlHookEnabled:
       (raw as { pageUrlHookEnabled?: unknown } | null)?.pageUrlHookEnabled ===
       true,
-    pageUrlHookAllowed: allowsPathless404(parseBlockingRules(raw)),
+    pageUrlHookAllowed: allowsPathless404(rules),
   };
 }
 

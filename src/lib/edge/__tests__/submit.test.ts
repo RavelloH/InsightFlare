@@ -262,6 +262,40 @@ describe("/submit version-independent contract", () => {
       expect(sent()[0].body.client.visitId).toBe("legacy");
     }
   });
+  it("removes URL parts the site does not record, after checking the rules", async () => {
+    const recs = (records() as { context: object }[]).map((record) => ({
+      ...record,
+      context: {
+        ...record.context,
+        query: "?token=secret",
+        hash: "#section",
+        referrerUrl: "https://ref.test/from?token=secret#section",
+      },
+    }));
+    const payload = await batch(recs);
+    const send = async (site: Partial<SiteTrackingConfig>) => {
+      fetchMock.mockClear();
+      readSettings.mockResolvedValue({ ...settings, ...site });
+      expect((await submit(req(payload))).status).toBe(204);
+      return fetchMock.mock.calls.length ? JSON.stringify(sent()) : "";
+    };
+    const kept = await send({ trackQueryParams: true, trackHash: true });
+    expect(kept).toContain("token=secret");
+    expect(kept).toContain("#section");
+    const noQuery = await send({ trackQueryParams: false, trackHash: true });
+    expect(noQuery).not.toContain("token=secret");
+    expect(noQuery).toContain("https://ref.test/from#section");
+    const neither = await send({ trackQueryParams: false, trackHash: false });
+    expect(neither).toContain('"https://ref.test/from"');
+    expect(neither).not.toMatch(/token=secret|#section/);
+    // An older page that still sends the parameter is still blocked by it.
+    expect(
+      await send({
+        trackQueryParams: false,
+        blockingRules: [{ version: 2, data: { queryParameters: ["token"] } }],
+      }),
+    ).toBe("");
+  });
   it("projects both v7 ordinary identities without rewriting system and legacy events", async () => {
     // A real migrated SQLite D1 handles the replay preflight. Inspect the
     // forwarded facts: the public empty 204 is deliberately not a receipt.

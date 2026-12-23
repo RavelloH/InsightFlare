@@ -39,6 +39,11 @@ const fileFor = (name: Fragment) =>
     ? "packages/sdk-config/src/url-parameter-projection.ts"
     : `packages/sdk-browser/src/${name === "kernel" || name === "boot" ? "" : "features/"}${name}.ts`;
 const files = TRACKER_MODULES.map(fileFor);
+/** Platform-neutral code shared with other SDKs, compiled into the kernel. */
+const KERNEL_HELPER = "packages/sdk-core/src/hook-record.ts";
+const sources = files.flatMap((file) =>
+  file === fileFor("kernel") ? [KERNEL_HELPER, file] : [file],
+);
 const asFeature = (name: Fragment) =>
   (TRACKER_FEATURES as readonly string[]).includes(name)
     ? (name as TrackerFeature)
@@ -79,9 +84,11 @@ function checkImports(meta: esbuild.Metafile) {
       value,
     ]),
   );
-  if (entries.size !== files.length + 1 || !entries.has("tracker-entry.ts"))
+  if (entries.size !== sources.length + 1 || !entries.has("tracker-entry.ts"))
     throw Error("unexpected tracker build inputs");
-  for (const [i, name] of TRACKER_MODULES.entries()) {
+  if (entries.get(KERNEL_HELPER)?.imports.length !== 0)
+    throw Error("kernel helper must not import anything");
+  for (const name of TRACKER_MODULES) {
     const file = fileFor(name);
     const feature = asFeature(name);
     const allows = new Set(
@@ -98,6 +105,7 @@ function checkImports(meta: esbuild.Metafile) {
             : ["kernel"]
       ).map((dependency) => fileFor(dependency as Fragment)),
     );
+    if (name === "kernel") allows.add(KERNEL_HELPER);
     const input = entries.get(file);
     if (!input) throw Error(`missing tracker input: ${file}`);
     for (const dependency of input.imports) {
@@ -105,7 +113,7 @@ function checkImports(meta: esbuild.Metafile) {
       if (
         dependency.external ||
         !allows.has(imported) ||
-        files.indexOf(imported) >= i
+        sources.indexOf(imported) >= sources.indexOf(file)
       ) {
         throw Error(`invalid fragment dependency: ${file} -> ${imported}`);
       }
@@ -133,16 +141,21 @@ function splitBundle(code: string): string[] {
   // Compare the full marker sequence, not just basenames; fail closed if
   // paths/order change, a marker repeats, or a module tree-shakes away.
   const parts = code.split(/^\/\/ ([^\r\n]+\.ts)\r?$/gm);
-  if (parts[0]?.trim() || parts.length !== 1 + 2 * files.length)
+  if (parts[0]?.trim() || parts.length !== 1 + 2 * sources.length)
     throw Error("unexpected tracker source markers");
-  return files.map((file, i) => {
+  let helper = "";
+  return sources.flatMap((file, i) => {
     const actual = parts[1 + i * 2];
     const source = parts[2 + i * 2];
     if (forwardSlashes(actual) !== file || !source.trim())
       throw Error(
         `unexpected tracker source marker: expected ${file}, got ${actual}`,
       );
-    return source;
+    if (file === KERNEL_HELPER) {
+      helper = source;
+      return [];
+    }
+    return file === fileFor("kernel") ? helper + source : source;
   });
 }
 

@@ -948,6 +948,25 @@ describe("resource resolution", () => {
       },
     });
 
+    // Query rules cannot match parameters the site no longer records.
+    const queryRules = (await run("update_site_settings", {
+      ...ruleInput,
+      expectedVersion: rules.version,
+      data: { queryParameters: ["token"] },
+      dryRun: false,
+    })) as { version: string };
+    for (const dryRun of [true, false])
+      await expect(
+        run("update_site_settings", {
+          subject,
+          id: siteId,
+          type: "tracking",
+          expectedVersion: queryRules.version,
+          dryRun,
+          data: { trackQuery: false },
+        }),
+      ).rejects.toThrow("validation_failed");
+
     db.prepare("DELETE FROM sites WHERE id=?").run(siteId);
     await expect(run("create_site", createInput)).rejects.toThrow("conflict");
     expect(

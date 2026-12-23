@@ -907,6 +907,9 @@ async function decideCollectionPolicy(
     };
   }
 
+  // Rules above see what the browser sent. An older page may still send URL
+  // parts the site has since stopped recording, so remove them before storage.
+  withholdUrlParts(candidate, policy.scriptSettings);
   return {
     shouldForward: true,
     allowOrigin: origin,
@@ -917,6 +920,26 @@ async function decideCollectionPolicy(
       : {}),
     scriptSettings: policy.scriptSettings,
   };
+}
+function withholdUrlParts(
+  payload: TrackerClientPayload,
+  {
+    trackQueryParams,
+    trackHash,
+  }: { trackQueryParams: boolean; trackHash: boolean },
+) {
+  if (trackQueryParams && trackHash) return;
+  if (!trackQueryParams) delete payload.query;
+  if (!trackHash) delete payload.hash;
+  if (!payload.referrerUrl) return;
+  try {
+    const referrer = new URL(String(payload.referrerUrl));
+    if (!trackQueryParams) referrer.search = "";
+    if (!trackHash) referrer.hash = "";
+    payload.referrerUrl = referrer.href;
+  } catch {
+    delete payload.referrerUrl;
+  }
 }
 function normalizeForwardPayload(
   payload: TrackerClientPayload,

@@ -258,6 +258,7 @@ const trackingNotes: Record<string, string[]> = {
     "respectDoNotTrack covers both Do Not Track and Global Privacy Control and is off by default. While it is on, visitors sending either signal are not recorded.",
   ],
   blocking: [
+    "Query parameter rules need trackQuery on. Updates that would combine them with trackQuery off fail with validation_failed.",
     "Read blocking.fields for canonical rules and source. Each supplied field replaces the complete list. A leading '-' is an allow exception.",
     "The shared KV content version is best effort; dry run does not reserve it.",
   ],

@@ -15,11 +15,20 @@ import {
   type SiteScriptSettings,
   type SiteTrackingConfig,
 } from "@/lib/site-settings";
+import { hasInertQueryRules } from "@/lib/tracker-settings";
 
 export class ConflictingBridgeMappingsError extends Error {
   constructor() {
     super(
       "Data Layer and Commerce mappings must use distinct sources and destinations",
+    );
+  }
+}
+
+export class InertQueryRulesError extends Error {
+  constructor() {
+    super(
+      "Query parameter blocking rules need query parameters to be recorded",
     );
   }
 }
@@ -357,6 +366,11 @@ export function previewSiteTrackingConfig(
     hasConflictingBridgeMappings(normalized.trackerFeatures)
   )
     throw new ConflictingBridgeMappingsError();
+  // Sites already in this state keep collecting and can still save other
+  // settings; the settings page tells them which rules have no effect.
+  const inert = (config: SiteTrackingConfig | null) =>
+    !!config && hasInertQueryRules(config, parseBlockingRules(config));
+  if (inert(normalized) && !inert(existing)) throw new InertQueryRulesError();
   return normalized;
 }
 export async function upsertSiteTrackingConfig(
