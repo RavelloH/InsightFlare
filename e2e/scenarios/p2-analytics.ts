@@ -4151,6 +4151,237 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     await expect(previewed).toHaveText("2");
   });
 
+  test("DAG Golden 6 a failed step leaves independent results on screen, is named in the editor and can be replaced", async ({
+    baseURL,
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    if (
+      !baseURL ||
+      !["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseURL).hostname)
+    )
+      throw new Error("This Canvas fixture needs a local Worker.");
+
+    const slug = "dag-golden-6";
+    const username = slug + "-owner";
+    const password = slug + "-local-password";
+    await signIn(page, "admin", context.adminPassword);
+    const owner = await apiRequest<User & { team: Team }>(
+      page,
+      "POST",
+      "/api/private/admin/users",
+      {
+        username,
+        email: username + "@example.test",
+        name: "Golden 6",
+        password,
+        systemRole: "user",
+        teamName: "Golden 6",
+        teamSlug: slug,
+      },
+    );
+    expect(owner.status, JSON.stringify(owner.payload)).toBe(200);
+    const { team } = owner.payload.data!;
+    const site = await apiRequest<{ id: string }>(
+      page,
+      "POST",
+      "/api/private/admin/sites",
+      {
+        teamId: team.id,
+        name: "Golden 6",
+        domain: slug + ".example.test",
+        publicEnabled: false,
+      },
+    );
+    expect(site.status, JSON.stringify(site.payload)).toBe(200);
+    const siteId = site.payload.data!.id;
+    const clock = await context.e2eControlRequest<{ nowMs: number }>(
+      page,
+      "GET",
+      "clock",
+    );
+    const present = clock.payload?.data?.nowMs;
+    if (present === undefined) throw new Error("Missing local Worker clock");
+    const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
+      sql: [
+        "INSERT OR IGNORE INTO site_identities(site_id) VALUES (" +
+          sqlText(siteId) +
+          ");",
+        ...["CA", "DE", "US"].map((country) => {
+          const id = sqlText(slug + "-" + country);
+          return (
+            "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,status,hostname,country) " +
+            `SELECT site_pk,site_id,${id},${id},${id},'/',${present - 60_000},${present - 60_000},'complete','fixture.test',${sqlText(country)}` +
+            " FROM site_identities WHERE site_id=" +
+            sqlText(siteId) +
+            ";"
+          );
+        }),
+      ].join("\n"),
+    });
+    expect(seed.status, JSON.stringify(seed.payload)).toBe(200);
+
+    // "Copied" sets one value beside each row, but is given three countries.
+    // Only reading the data can tell, so the card saves.
+    const makeCard = (id: string, datasetId: string, fieldId: string) => ({
+      id,
+      title: id,
+      queries: [
+        {
+          kind: "explore",
+          id: "Countries",
+          source: { type: "site", siteId },
+          context: {
+            filterMode: "inherit",
+            range: { preset: "custom", from: present - 600_000, to: present },
+          },
+          definition: {
+            source: "visit",
+            dimensions: [
+              { id: "country", field: { kind: "visit", field: "country" } },
+            ],
+            measures: [{ id: "views", operation: "metric", metric: "views" }],
+          },
+        },
+      ],
+      transforms: [
+        {
+          kind: "group",
+          id: "Counted",
+          inputs: ["Countries"],
+          params: { keys: [], measures: [{ as: "n", operator: "countRows" }] },
+        },
+        {
+          kind: "align",
+          id: "Copied",
+          inputs: ["Counted", "Countries"],
+          params: {
+            mode: "inner",
+            keys: [],
+            matchAbsent: "never",
+            broadcast: "right",
+            rightFields: [{ fieldId: "views", as: "all" }],
+          },
+        },
+      ],
+      visualization: {
+        mode: "preset",
+        presetId: "metric",
+        presetVersion: 1,
+        bindings: { value: [{ datasetId, fieldId }] },
+      },
+    });
+    await signIn(page, username, password);
+    const created = await apiRequest<{ dashboard: { id: string } }>(
+      page,
+      "POST",
+      "/api/private/dashboards",
+      {
+        teamId: team.id,
+        name: "Golden 6",
+        visibility: "private",
+        config: {
+          version: 2,
+          defaults: { range: { preset: "7d" }, comparison: { mode: "off" } },
+          layout: {
+            baseColumns: 6,
+            items: [
+              { cardId: "kept", size: "fat" },
+              { cardId: "lost", size: "fat" },
+            ],
+          },
+          cards: [
+            makeCard("kept", "Counted", "n"),
+            makeCard("lost", "Copied", "all"),
+          ],
+        },
+      },
+    );
+    expect(created.status, JSON.stringify(created.payload)).toBe(201);
+    const dashboardId = created.payload.dashboard!.id;
+    const detailPath = "/api/private/dashboards/" + dashboardId;
+    await page.goto(
+      "/en/app/" +
+        team.slug +
+        "/dashboards/" +
+        encodeURIComponent(dashboardId) +
+        "?range=7d&comparison=off",
+      { waitUntil: "domcontentloaded" },
+    );
+
+    const cardOf = (id: string) => page.locator('[data-card-id="' + id + '"]');
+    const metricOf = (id: string) =>
+      cardOf(id).locator("[data-canvas-scalar-display]");
+    const readCard = async (cardId: string) => {
+      const result = await apiRequest<{
+        data: {
+          datasets: { id: string }[];
+          transformIssues: { issue: { code: string } }[];
+        };
+      }>(
+        page,
+        "GET",
+        detailPath + "?configVersion=2&view=data&cardId=" + cardId,
+      );
+      expect(result.status).toBe(200);
+      return result.payload.data!;
+    };
+
+    // The failed card shows no number, least of all a zero.
+    await expect(metricOf("kept")).toHaveText("3");
+    await expect(cardOf("lost")).toContainText(
+      "Data is temporarily unavailable",
+    );
+    await expect(metricOf("lost")).toHaveCount(0);
+    const lost = await readCard("lost");
+    expect(lost.transformIssues.map(({ issue }) => issue.code)).toEqual([
+      "non_unique_key",
+    ]);
+    expect(lost.datasets.map(({ id }) => id)).toEqual(["Countries", "Counted"]);
+
+    // The editor runs every step: it names the failed one beside the result
+    // that does not depend on it.
+    const dialog = page.getByRole("dialog", { name: "Edit card", exact: true });
+    const previewed = dialog.locator(
+      "[data-card-editor-preview] [data-canvas-scalar-display]",
+    );
+    const problem = dialog
+      .getByRole("alert")
+      .filter({ hasText: "A dimension has repeated values" });
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await cardOf("kept").locator('section[data-slot="card"]').dblclick();
+    await expect(previewed).toHaveText("3");
+    await expect(problem).toContainText("Transform 2");
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    // Showing the independent result instead repairs the other card.
+    await cardOf("lost").locator('section[data-slot="card"]').dblclick();
+    await expect(problem).toContainText("Transform 2");
+    await expect(previewed).toHaveCount(0);
+    await dialog
+      .locator('[data-editor-section="mapping"]')
+      .getByRole("combobox", { name: "Value", exact: true })
+      .click();
+    await page.getByRole("option", { name: /Step 1/ }).click();
+    await expect(previewed).toHaveText("3");
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    const patch = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        new URL(response.url()).pathname === detailPath,
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    expect((await patch).status()).toBe(200);
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(metricOf("kept")).toHaveText("3");
+    await expect(metricOf("lost")).toHaveText("3");
+    // The failed step is still saved, but a view no longer needs it.
+    expect((await readCard("lost")).transformIssues).toEqual([]);
+  });
+
   test("DAG A2 private Canvas observed activity: owner preview without saving", async ({
     baseURL,
     page,
