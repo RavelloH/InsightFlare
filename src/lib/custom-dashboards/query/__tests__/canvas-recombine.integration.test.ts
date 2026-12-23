@@ -71,8 +71,8 @@ describe("combining group statistics equals asking the database directly", () =>
         "INSERT INTO site_identities(site_pk,site_id) VALUES (?,?)",
       ).run(pk, id);
       db.prepare(
-        "INSERT INTO event_names(id,site_pk,name) VALUES (?,?,'play')",
-      ).run(pk, pk);
+        "INSERT INTO event_names(id,site_pk,name) VALUES (?,?,'play'), (?,?,'other')",
+      ).run(pk, pk, pk + 10, pk);
     }
     for (const f of facts) {
       db.prepare(
@@ -106,11 +106,27 @@ describe("combining group statistics equals asking the database directly", () =>
         properties,
         properties.length,
       );
+      // A second event with a property of the same name, on another scale.
+      const other = JSON.stringify({ score: 100_000 + f.at / hour });
+      db.prepare(
+        `INSERT INTO events(site_pk,event_id,event_name_id,occurred_at,
+          received_at,source,visit_id,properties_json,node_count,payload_bytes)
+          VALUES (?,?,?,?,?,'browser',?,?,1,?)`,
+      ).run(
+        f.site,
+        "o" + f.id,
+        f.site + 10,
+        f.at,
+        f.at,
+        f.id,
+        other,
+        other.length,
+      );
     }
   });
   afterAll(() => db.close());
 
-  const read = async (definition: object): Promise<DatasetTable> => {
+  const read = async (definition: object, id = "q"): Promise<DatasetTable> => {
     const input = SiteExploreQueryDtoSchema.parse({
       timeRange: {
         kind: "absolute",
@@ -143,7 +159,7 @@ describe("combining group statistics equals asking the database directly", () =>
       const next = (await page(data.pagination.nextCursor)).data;
       data = { ...next, rows: [...data.rows, ...next.rows] };
     }
-    return adaptExploreDatasets("q", input, data, first.meta, true).current;
+    return adaptExploreDatasets(id, input, data, first.meta, true).current;
   };
   const group = (measures: readonly object[], keys: readonly string[] = []) =>
     canvasTransformSchema.parse({
@@ -344,6 +360,132 @@ describe("combining group statistics equals asking the database directly", () =>
       ],
     });
     expect(executeCanvasTransforms([other], [group([pooled])])).toMatchObject({
+      ok: false,
+      issue: { code: "unsupported_shape" },
+    });
+  });
+
+  it("does not pool a spread with the average of another event", async () => {
+    const field = { kind: "property", path: "/score", valueType: "number" };
+    const definition = (event: string) => ({
+      source: "event",
+      grain: "event",
+      eventTargets: [event],
+      measures: [
+        { id: "mean", operation: "avg", field },
+        { id: "known", operation: "count_present", field },
+      ],
+      statistics: [{ id: "spread", operation: "variance_population", field }],
+    });
+    const dimensions = [dim("visit", "pathname")];
+    const tables = [
+      await read({ ...definition("play"), dimensions }, "play"),
+      await read({ ...definition("other"), dimensions }, "other"),
+    ];
+    const run = (spread: string, mean: string, known: string) =>
+      executeCanvasTransforms(tables, [
+        canvasTransformSchema.parse({
+          id: "both",
+          kind: "align",
+          inputs: ["play", "other"],
+          params: {
+            mode: "inner",
+            keys: [{ left: "pathname", right: "pathname" }],
+            matchAbsent: "never",
+            broadcast: "none",
+            rightFields: ["mean", "known", "spread"].map((fieldId) => ({
+              fieldId,
+              as: "other_" + fieldId,
+            })),
+          },
+        }),
+        canvasTransformSchema.parse({
+          id: "g",
+          kind: "group",
+          inputs: ["both"],
+          params: {
+            keys: [],
+            measures: [
+              {
+                as: "spread",
+                fieldId: spread,
+                meanFieldId: mean,
+                weightFieldId: known,
+                operator: "pooledVariance",
+              },
+            ],
+          },
+        }),
+      ]);
+    for (const [prefix, event] of [
+      ["", "play"],
+      ["other_", "other"],
+    ] as const) {
+      const direct = numbers(await read(definition(event)))["[]"]!.spread!;
+      const result = run(prefix + "spread", prefix + "mean", prefix + "known");
+      if (!result.ok) throw new Error(JSON.stringify(result.issue));
+      const pooled = numbers(result.datasets.get("g") as DatasetTable);
+      expect(pooled["[]"]!.spread! / direct).toBeCloseTo(1, 10);
+    }
+    for (const [spread, mean, known] of [
+      ["spread", "other_mean", "known"],
+      ["spread", "mean", "other_known"],
+      ["other_spread", "mean", "other_known"],
+    ] as const)
+      expect(run(spread, mean, known)).toMatchObject({
+        ok: false,
+        issue: { code: "unsupported_shape" },
+      });
+  });
+
+  it("shows the total beside every site without adding it up per site", async () => {
+    const definition = {
+      source: "visit",
+      grain: "visit",
+      measures: [{ id: "views", operation: "metric", metric: "views" }],
+    };
+    const tables = [
+      await read(
+        { ...definition, dimensions: [dim("visit", "site")] },
+        "sites",
+      ),
+      await read(definition, "total"),
+    ];
+    const beside = canvasTransformSchema.parse({
+      id: "beside",
+      kind: "align",
+      inputs: ["sites", "total"],
+      params: {
+        mode: "inner",
+        keys: [],
+        matchAbsent: "never",
+        broadcast: "right",
+        rightFields: [{ fieldId: "views", as: "all" }],
+      },
+    });
+    const sum = (fieldId: string) =>
+      executeCanvasTransforms(tables, [
+        beside,
+        canvasTransformSchema.parse({
+          id: "g",
+          kind: "group",
+          inputs: ["beside"],
+          params: {
+            keys: [],
+            measures: [{ as: "sum", fieldId, operator: "sum" }],
+          },
+        }),
+      ]);
+    const views = sum("views");
+    if (!views.ok) throw new Error(JSON.stringify(views.issue));
+    expect(numbers(views.datasets.get("g") as DatasetTable)).toEqual({
+      "[]": { sum: facts.length },
+    });
+    const rows = views.datasets.get("beside") as DatasetTable;
+    expect(rows.rows.map(({ values }) => values.all)).toEqual(
+      sites.map(() => ({ kind: "value", value: facts.length })),
+    );
+    expect(sum("all")).toMatchObject({
       ok: false,
       issue: { code: "unsupported_shape" },
     });

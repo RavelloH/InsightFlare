@@ -17,6 +17,7 @@ import {
 import type { canonicalCastColumn } from "@/lib/analytics/canvas-transforms-table";
 import {
   appendNativeVisitRows,
+  inferCanvasTableColumns,
   nativeVisitCountColumns,
   topNativeVisitRows,
 } from "@/lib/analytics/canvas-transforms-table";
@@ -140,6 +141,316 @@ const calendar: DatasetTable = {
   ...calendarData,
   metadata: { ...metadata, totalBasis: "independent-query" },
 };
+
+describe("what a rearranged measure may still claim", () => {
+  const part = (id: string, aggregation: string): DatasetColumn => ({
+    ...measure(id, aggregation === "count_present"),
+    aggregation,
+    measuredField: '["property","/score","number"]',
+  });
+  /** One group per page: how many scores it has, their average and variance. */
+  const spreads = (id: string, means: readonly [number, number]) =>
+    table(
+      id,
+      [
+        dim("page"),
+        part("known", "count_present"),
+        part("mean", "avg"),
+        part("spread", "variance_population"),
+      ],
+      ["/a", "/b"].map((page, i) =>
+        row([v(page)], {
+          page: v(page),
+          known: v(2),
+          mean: v(means[i]!),
+          spread: v(0),
+        }),
+      ),
+    );
+  type Parts = readonly [spread: string, mean: string, known: string];
+  const pooled = (input: string, names: Parts) =>
+    step({
+      id: "pooled",
+      kind: "group",
+      inputs: [input],
+      params: {
+        keys: [],
+        measures: [
+          {
+            as: "variance",
+            fieldId: names[0],
+            meanFieldId: names[1],
+            weightFieldId: names[2],
+            operator: "pooledVariance",
+          },
+        ],
+      },
+    });
+  const refused = { ok: false, issue: { code: "unsupported_shape" } };
+  const byPage = (id: string, inputs: readonly string[], prefix: string) =>
+    step({
+      id,
+      kind: "align",
+      inputs,
+      params: {
+        mode: "inner",
+        keys: [{ left: "page", right: "page" }],
+        matchAbsent: "never",
+        broadcast: "none",
+        rightFields: ["known", "mean", "spread"].map((fieldId) => ({
+          fieldId,
+          as: prefix + fieldId,
+        })),
+      },
+    });
+
+  it("pools a spread only from parts of one table", () => {
+    const tables = [spreads("one", [0, 0]), spreads("two", [0, 100])];
+    const run = (names: Parts) =>
+      executeCanvasTransforms(tables, [
+        byPage("both", ["one", "two"], "b_"),
+        pooled("both", names),
+      ]);
+    const value = (names: Parts) =>
+      read(run(names), "pooled").rows[0]!.values.variance;
+    expect(value(["spread", "mean", "known"])).toEqual(v(0));
+    expect(value(["b_spread", "b_mean", "b_known"])).toEqual(v(2500));
+    for (const names of [
+      ["spread", "b_mean", "known"],
+      ["b_spread", "mean", "b_known"],
+      ["spread", "mean", "b_known"],
+    ] as const)
+      expect(run(names)).toMatchObject(refused);
+  });
+
+  it("keeps tables apart through a rename and a second alignment", () => {
+    const tables = ["one", "two", "three"].map((id) => spreads(id, [0, 100]));
+    const steps = [
+      byPage("ab", ["one", "two"], "b_"),
+      step({
+        id: "renamed",
+        kind: "project",
+        inputs: ["ab"],
+        params: {
+          fields: [
+            { fieldId: "page", as: "page" },
+            { fieldId: "known", as: "known" },
+            { fieldId: "spread", as: "spread" },
+            { fieldId: "b_mean", as: "mean" },
+          ],
+        },
+      }),
+      byPage("abc", ["renamed", "three"], "c_"),
+    ];
+    const run = (names: Parts) =>
+      executeCanvasTransforms(tables, [...steps, pooled("abc", names)]);
+    expect(run(["spread", "mean", "known"])).toMatchObject(refused);
+    expect(run(["c_spread", "mean", "c_known"])).toMatchObject(refused);
+    expect(
+      read(run(["c_spread", "c_mean", "c_known"]), "pooled").rows[0]!.values,
+    ).toEqual({ variance: v(2500) });
+  });
+
+  it("pools a pivoted spread only within one pivot value", () => {
+    const wide = table(
+      "q",
+      [dim("page"), dim("site"), ...spreads("q", [0, 0]).columns.slice(1)],
+      ["/a", "/b"].flatMap((page, i) =>
+        ["s1", "s2"].map((site) =>
+          row([v(page), v(site)], {
+            page: v(page),
+            site: v(site),
+            known: v(2),
+            mean: v(site === "s2" && i ? 100 : 0),
+            spread: v(0),
+          }),
+        ),
+      ),
+    );
+    const pivot = step({
+      id: "wide",
+      kind: "pivot",
+      inputs: ["q"],
+      params: {
+        rowFields: ["page"],
+        columnField: "site",
+        measures: ["known", "mean", "spread"],
+      },
+    });
+    const { columns } = read(executeCanvasTransforms([wide], [pivot]), "wide");
+    const id = (site: string, aggregation: string) =>
+      columns.find(
+        (column) =>
+          column.label.endsWith(" / " + site) &&
+          column.aggregation === aggregation,
+      )!.id;
+    const run = (spread: string, mean: string, known: string) =>
+      executeCanvasTransforms(
+        [wide],
+        [
+          pivot,
+          pooled("wide", [
+            id(spread, "variance_population"),
+            id(mean, "avg"),
+            id(known, "count_present"),
+          ]),
+        ],
+      );
+    expect(read(run("s2", "s2", "s2"), "pooled").rows[0]!.values).toEqual({
+      variance: v(2500),
+    });
+    expect(run("s1", "s2", "s1")).toMatchObject(refused);
+  });
+
+  const sum = (input: string, fieldId: string) =>
+    step({
+      id: "summed",
+      kind: "group",
+      inputs: [input],
+      params: { keys: [], measures: [{ as: "sum", fieldId, operator: "sum" }] },
+    });
+  const total = table("total", [measure("all")], [row([], { all: v(10) })]);
+  const bySite = (count: number) =>
+    table(
+      "sites",
+      [dim("site"), measure("visits")],
+      [3, 7]
+        .slice(0, count)
+        .map((visits, i) =>
+          row([v("s" + i)], { site: v("s" + i), visits: v(visits) }),
+        ),
+    );
+  const copyTotal = (side: "left" | "right") =>
+    step({
+      id: "copied",
+      kind: "align",
+      inputs: side === "right" ? ["sites", "total"] : ["total", "sites"],
+      params: {
+        mode: "inner",
+        keys: [],
+        matchAbsent: "never",
+        broadcast: side,
+      },
+    });
+
+  it.each(["left", "right"] as const)(
+    "never adds up a total repeated on every row (%s)",
+    (side) => {
+      for (const count of [0, 1, 2]) {
+        const sites = bySite(count);
+        const run = (...steps: CanvasTransform[]) =>
+          executeCanvasTransforms([sites, total], [copyTotal(side), ...steps]);
+        const copied = read(run(), "copied");
+        // Every row still shows the total, for a share or a comparison.
+        expect(copied.rows.map(({ values }) => values.all)).toEqual(
+          Array.from({ length: count }, () => v(10)),
+        );
+        expect(
+          inferCanvasTableColumns(
+            copyTotal(side) as Extract<CanvasTransform, { kind: "align" }>,
+            side === "right" ? [sites, total] : [total, sites],
+            { path: [] },
+          ),
+        ).toEqual(copied.columns);
+        expect(run(sum("copied", "all"))).toMatchObject(refused);
+        // The rows' own figures were not repeated.
+        const visits = read(run(sum("copied", "visits")), "summed");
+        if (count === 2) expect(visits.rows[0]!.values.sum).toEqual(v(10));
+      }
+    },
+  );
+
+  it("remembers a repeated total through a rename and another alignment", () => {
+    const run = (last: CanvasTransform) =>
+      executeCanvasTransforms(
+        [bySite(2), total],
+        [
+          copyTotal("right"),
+          step({
+            id: "renamed",
+            kind: "project",
+            inputs: ["copied"],
+            params: {
+              fields: [
+                { fieldId: "site", as: "site" },
+                { fieldId: "all", as: "again" },
+              ],
+            },
+          }),
+          step({
+            id: "joined",
+            kind: "align",
+            inputs: ["sites", "renamed"],
+            params: {
+              mode: "inner",
+              keys: [{ left: "site", right: "site" }],
+              matchAbsent: "never",
+              broadcast: "none",
+              rightFields: [{ fieldId: "again", as: "again" }],
+            },
+          }),
+          last,
+        ],
+      );
+    expect(run(sum("joined", "again"))).toMatchObject(refused);
+    expect(
+      run(
+        step({
+          id: "ratio",
+          kind: "group",
+          inputs: ["joined"],
+          params: {
+            keys: [],
+            measures: [
+              {
+                as: "ratio",
+                fieldId: "visits",
+                denominatorFieldId: "again",
+                operator: "ratioOfSums",
+              },
+            ],
+          },
+        }),
+      ),
+    ).toMatchObject(refused);
+  });
+
+  it("does not add up a measure repeated by unpivot or merged as a key", () => {
+    const data = table(
+      "q",
+      [dim("k"), measure("views"), measure("a"), measure("b")],
+      ["x", "y"].map((k) =>
+        row([v(k)], { k: v(k), views: v(5), a: v(1), b: v(2) }),
+      ),
+    );
+    const run = (first: CanvasTransform, fieldId: string) =>
+      executeCanvasTransforms([data], [first, sum(first.id, fieldId)]);
+    const unpivot = step({
+      id: "long",
+      kind: "unpivot",
+      inputs: ["q"],
+      params: {
+        keyFields: ["k", "views"],
+        fields: ["a", "b"],
+        nameField: "name",
+        valueField: "value",
+      },
+    });
+    expect(run(unpivot, "views")).toMatchObject(refused);
+    // Two rows of five views each become one key.
+    const keyed = step({
+      id: "keyed",
+      kind: "group",
+      inputs: ["q"],
+      params: {
+        keys: ["views"],
+        measures: [{ as: "a", fieldId: "a", operator: "sum" }],
+      },
+    });
+    expect(run(keyed, "views")).toMatchObject(refused);
+    expect(read(run(keyed, "a"), "summed").rows[0]!.values.sum).toEqual(v(2));
+  });
+});
 
 describe("portable bounded sort", () => {
   const bounded = (limit?: number, absent = "last") =>

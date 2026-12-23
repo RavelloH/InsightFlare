@@ -2322,7 +2322,12 @@ describe("static card schema", () => {
       });
       expect(plan.columns.get("aligned")).toEqual([
         { ...originalColumn, id: "team-views", label: "Team Views" },
-        { ...originalColumn, id: "chosen-views" },
+        // Repeated beside each left row, so it is no longer a sum of parts.
+        {
+          ...originalColumn,
+          id: "chosen-views",
+          additivity: "non-additive",
+        },
       ]);
       expect(runtime).not.toHaveBeenCalled();
     } finally {

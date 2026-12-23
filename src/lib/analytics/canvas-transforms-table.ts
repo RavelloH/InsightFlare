@@ -768,6 +768,29 @@ export function filterCanvasRows(
   return deriveCanvasTable(node.id, input, input.columns, rows);
 }
 
+/** A measure whose cells no longer stand for one group of facts each: they were
+ * repeated over several rows, or merged into a key. It is still worth showing
+ * and comparing, but its rows do not add up. */
+function repeatedCanvasColumn(column: DatasetColumn): DatasetColumn {
+  if (column.role !== "measure") return column;
+  const { measuredField: _measuredField, ...rest } = column;
+  return column.additivity === "additive"
+    ? { ...rest, additivity: "non-additive" }
+    : rest;
+}
+
+/** Statistics combine only when they summarize the same rows. Columns which a
+ * step sets beside those of other rows are told apart from them here, so a
+ * field name shared by two reads or two pivot values proves nothing. */
+function canvasColumnOfOtherRows(
+  column: DatasetColumn,
+  rows: string,
+): DatasetColumn {
+  return column.measuredField === undefined
+    ? column
+    : { ...column, measuredField: `${rows}/${column.measuredField}` };
+}
+
 /** Projection only; key checks and actual scalar cardinality stay at runtime. */
 export function alignCanvasColumns(
   node: Operation<"align">,
@@ -779,21 +802,29 @@ export function alignCanvasColumns(
   const rightFields =
     node.params.rightFields ??
     right.columns.map((col) => ({ fieldId: col.id, as: col.id }));
+  const { broadcast } = node.params;
   const columns = [
-    ...left.columns,
-    ...rightFields.map((field, index) => ({
-      ...getCanvasColumn(
-        right,
-        field.fieldId,
-        columnPath(location, precise, [
-          "params",
-          "rightFields",
-          index,
-          "fieldId",
-        ]),
-      ),
-      id: field.as,
-    })),
+    ...(broadcast === "left"
+      ? left.columns.map(repeatedCanvasColumn)
+      : left.columns),
+    ...rightFields.map((field, index) => {
+      const column = {
+        ...getCanvasColumn(
+          right,
+          field.fieldId,
+          columnPath(location, precise, [
+            "params",
+            "rightFields",
+            index,
+            "fieldId",
+          ]),
+        ),
+        id: field.as,
+      };
+      return broadcast === "right"
+        ? repeatedCanvasColumn(column)
+        : canvasColumnOfOtherRows(column, `align:${node.id}`);
+    }),
   ];
   uniqueCanvasColumns(
     columns,
@@ -1083,7 +1114,9 @@ function groupColumns(
   const time = coarserTimeColumn(node, input, meter);
   const columns = [
     ...p.keys.map((key) =>
-      time?.id === key ? time : getCanvasColumn(input, key, meter),
+      time?.id === key
+        ? time
+        : repeatedCanvasColumn(getCanvasColumn(input, key, meter)),
     ),
     ...measures.map((m) => m.column),
   ];
@@ -1108,7 +1141,7 @@ const POOLED_STATISTICS: readonly (string | null)[] = [
   "stddev_sample",
 ];
 
-/** Spread, mean and count must describe the same values. */
+/** Spread, mean and count must describe the same values of the same rows. */
 function assertPooledVarianceParts(
   measure: GroupMeasure,
   spread: DatasetColumn,
@@ -1128,7 +1161,7 @@ function assertPooledVarianceParts(
     failCanvasTransform(
       "unsupported_shape",
       meter.path,
-      "A pooled spread needs the variance or standard deviation, the average and the count of known values of one field",
+      "A pooled spread needs the variance or standard deviation, the average and the count of known values of one field, all from one query",
     );
 }
 
@@ -1374,7 +1407,7 @@ function pivotInputColumns(
   const p = node.params;
   const columnKey = getCanvasColumn(input, p.columnField, meter);
   const rowColumns = p.rowFields.map((field) =>
-    getCanvasColumn(input, field, meter),
+    repeatedCanvasColumn(getCanvasColumn(input, field, meter)),
   );
   const measures = p.measures.map((field) =>
     getCanvasColumn(input, field, meter),
@@ -1411,7 +1444,7 @@ export function pivotCanvasRows(
         key,
         measure,
         column: {
-          ...measure,
+          ...canvasColumnOfOtherRows(measure, `pivot:${hashKey(key)}`),
           id: "p-" + hashKey(JSON.stringify([key, measure.id])),
           label:
             measure.label +
@@ -1476,8 +1509,13 @@ function unpivotColumns(
       "Unpivot measures must share type, unit and aggregation semantics",
     );
   }
+  const repeated = source.length > 1;
+  const { measuredField, ...value } = sample;
   const columns: DatasetColumn[] = [
-    ...p.keyFields.map((id) => getCanvasColumn(input, id, meter)),
+    ...p.keyFields.map((id) => {
+      const column = getCanvasColumn(input, id, meter);
+      return repeated ? repeatedCanvasColumn(column) : column;
+    }),
     {
       id: p.nameField,
       label: "Field",
@@ -1489,7 +1527,14 @@ function unpivotColumns(
       additivity: "unknown",
       semanticType: "field-identity",
     },
-    { ...sample, id: p.valueField },
+    {
+      ...value,
+      id: p.valueField,
+      ...(measuredField !== undefined &&
+      source.every((column) => column.measuredField === measuredField)
+        ? { measuredField }
+        : {}),
+    },
   ];
   uniqueCanvasColumns(columns, meter);
   return { columns, source };
