@@ -1880,7 +1880,7 @@ siteSettings:
     disable:
       title: "在部分页面关闭插件"
       description: "只影响添加了这段代码的页面。"
-      usage: "填写插件 ID，可在“{section}”页的插件名称下方找到。只有标明支持“按页面关闭”的插件才能这样关闭。"
+      usage: "填写插件 ID，可在“{section}”页的插件名称下方找到。标有“仅整站设置”的插件不能这样关闭。"
     debug:
       title: "查看发送情况"
       description: "确认统计脚本是否正常工作。"
@@ -2088,7 +2088,14 @@ siteSettings:
     elementVisibleMs: "需要停留的时长（毫秒）"
     elementMaxObserved: "每页最多观察的元素数"
     notFoundPathsHint: "每行一个路径，例如 /404。网站有专门的错误页时填写。"
-    sizeHint: "仅计算插件压缩前的大小，不含 SDK 核心。"
+    sizeHint: "脚本压缩前的大小，包含 SDK 核心。多个插件共用的代码只计算一次。"
+    filters:
+      label: "筛选插件"
+      all: "全部"
+      enabled: "已开启"
+      changed: "有修改"
+      search: "搜索插件"
+      empty: "没有符合条件的插件。"
     title: 插件
     description: "按需开启这个网站要用的功能，统计脚本只会包含你选择的插件。"
     unavailable: "为项目添加域名后，即可使用浏览器插件。"
@@ -2099,7 +2106,7 @@ siteSettings:
       waitMs: "最长等待（毫秒）"
       retries: 重试次数
     selectedCount: "已选插件"
-    selectedSize: "总大小"
+    selectedSize: "脚本大小"
     sampleRate: "测量的访问比例"
     sampleHint: "测量加载速度、响应速度和布局稳定性（TTFB、FCP、LCP、CLS、INP）。比例越高结果越准，越低则数据量越小。"
     groups:
@@ -2117,11 +2124,10 @@ siteSettings:
       privacyBlocked: "隐私模式下不启用"
       rulesBlocked: 因屏蔽规则暂停
     metadata:
-      size: "大小"
-      category: "功能类别"
+      adds: "开启后增加"
+      saves: "关闭后减少"
       usage: "使用方式"
       runtime: "按页面关闭"
-      supported: "支持"
       projectOnly: "仅整站设置"
     usage:
       automatic: "开启即用"

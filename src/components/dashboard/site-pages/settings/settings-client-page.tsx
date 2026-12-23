@@ -452,6 +452,7 @@ export function SettingsClientPage({
                       })
                     }
                     trackingStrength={config.saved.trackingStrength}
+                    respectPrivacySignals={config.saved.respectPrivacySignals}
                     locked={disabled}
                     unavailable={serverOnly}
                     copy={copy.plugins}

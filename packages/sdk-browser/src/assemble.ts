@@ -65,6 +65,56 @@ export function scriptJson(value: unknown): string {
   );
 }
 
+function shippedUrlPolicy(config: RuntimeConfig) {
+  const query = config.query ? config.urlParameterPolicy?.query : undefined;
+  const hash = config.hash ? config.urlParameterPolicy?.hash : undefined;
+  return query || hash ? { query, hash } : undefined;
+}
+
+/** Which compiled fragments a script is made of, in delivery order. */
+export function trackerFragmentKeys(
+  features: readonly TrackerFeature[],
+  config: RuntimeConfig,
+): string[] {
+  const strictOutbound =
+    features.includes("outbound") && !!config.outboundUrlHookTargets?.length;
+  const useTargetHook =
+    config.allowPageUrlHook === true &&
+    (strictOutbound ||
+      features.some(
+        (feature) => feature !== "outbound" && urlTargetConsumer(feature),
+      ));
+  const urlParameterPolicy = shippedUrlPolicy(config);
+  const modules = trackerModules(
+    features,
+    config.respectPrivacySignals !== false,
+    strictOutbound,
+    !!urlParameterPolicy,
+  );
+  // Only the unparameterized kernel has a plain variant without the gate.
+  const kernel =
+    config.allowPageUrlHook !== true
+      ? urlParameterPolicy || modules.includes("observation")
+        ? "kernel"
+        : "kernelPlain"
+      : strictOutbound
+        ? "kernelOutboundUrlHook"
+        : useTargetHook
+          ? "kernelUrlTargets"
+          : "kernelUrlHook";
+  return modules.map((name) =>
+    name === "kernel"
+      ? kernel + (urlParameterPolicy ? "Parameters" : "")
+      : useTargetHook &&
+          urlTargetConsumer(name) &&
+          (name !== "outbound" || strictOutbound)
+        ? name + "UrlHook"
+        : name === "vitals" && features.includes("cmp")
+          ? "vitalsCmp"
+          : name,
+  );
+}
+
 export function assembleTracker(
   fragments: Readonly<Record<string, string>>,
   features: readonly TrackerFeature[],
@@ -100,44 +150,9 @@ export function assembleTracker(
     features.includes("outbound") && !!config.outboundUrlHookTargets?.length;
   if (strictOutbound && !config.allowPageUrlHook)
     throw new TrackerAssemblyFailure("invalid_config");
-  const useTargetHook =
-    config.allowPageUrlHook === true &&
-    (strictOutbound ||
-      features.some(
-        (feature) => feature !== "outbound" && urlTargetConsumer(feature),
-      ));
-  const { urlParameterPolicy: configuredPolicy, ...browserConfig } = config;
-  const query = config.query ? configuredPolicy?.query : undefined;
-  const hash = config.hash ? configuredPolicy?.hash : undefined;
-  const urlParameterPolicy = query || hash ? { query, hash } : undefined;
-  const modules = trackerModules(
-    features,
-    config.respectPrivacySignals !== false,
-    strictOutbound,
-    !!urlParameterPolicy,
-  );
-  // Only the unparameterized kernel has a plain variant without the gate.
-  const kernel =
-    config.allowPageUrlHook !== true
-      ? urlParameterPolicy || modules.includes("observation")
-        ? "kernel"
-        : "kernelPlain"
-      : strictOutbound
-        ? "kernelOutboundUrlHook"
-        : useTargetHook
-          ? "kernelUrlTargets"
-          : "kernelUrlHook";
-  const body = modules.map((name) => {
-    const key =
-      name === "kernel"
-        ? kernel + (urlParameterPolicy ? "Parameters" : "")
-        : useTargetHook &&
-            urlTargetConsumer(name) &&
-            (name !== "outbound" || strictOutbound)
-          ? name + "UrlHook"
-          : name === "vitals" && features.includes("cmp")
-            ? "vitalsCmp"
-            : name;
+  const { urlParameterPolicy: _policy, ...browserConfig } = config;
+  const urlParameterPolicy = shippedUrlPolicy(config);
+  const body = trackerFragmentKeys(features, config).map((key) => {
     const fragment = fragments[key];
     if (!fragment) throw new TrackerAssemblyFailure("missing_fragment");
     return fragment;

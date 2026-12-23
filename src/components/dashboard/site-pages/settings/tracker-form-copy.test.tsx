@@ -1,5 +1,5 @@
 import { act, type ReactNode, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { DEFAULT_FILE_DOWNLOADS } from "@insightflare/sdk-config/file-download";
 import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
 import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
@@ -8,7 +8,7 @@ import {
   isTrackerFeatureSettings,
 } from "@insightflare/sdk-config/settings";
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getMessages } from "@/lib/i18n/messages";
 
@@ -83,6 +83,137 @@ describe("per-plugin layout", () => {
       }
     },
   );
+});
+
+describe("finding plugins and their sizes", () => {
+  const copy = getMessages("en").siteSettings.plugins;
+  let container: HTMLDivElement;
+  let root: Root;
+  beforeEach(async () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    function Settings() {
+      const [value, onChange] = useState<TrackerFeatureSettings>(
+        DEFAULT_TRACKER_FEATURE_SETTINGS,
+      );
+      return (
+        <TrackerPlugins
+          value={value}
+          saved={DEFAULT_TRACKER_FEATURE_SETTINGS}
+          onChange={onChange}
+          outbound={false}
+          savedOutbound={false}
+          onOutboundChange={() => {}}
+          sampleRate={0}
+          savedSampleRate={0}
+          onSampleRateChange={() => {}}
+          trackingStrength="strong"
+          unavailable={false}
+          locked={false}
+          copy={copy}
+        />
+      );
+    }
+    await act(async () =>
+      root.render(
+        <LayerManagerProvider>
+          <Settings />
+        </LayerManagerProvider>,
+      ),
+    );
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  const card = (feature: string) =>
+    container.querySelector<HTMLElement>(`[data-tracker-plugin="${feature}"]`)!;
+  const shown = () =>
+    Array.from(container.querySelectorAll("[data-tracker-plugin]"))
+      .filter((item) => !item.closest("[hidden]"))
+      .map((item) => item.getAttribute("data-tracker-plugin"));
+  const total = () =>
+    Number(
+      container
+        .querySelector("[data-plugin-total]")!
+        .getAttribute("data-plugin-total"),
+    );
+  const size = (feature: string) =>
+    Number(
+      card(feature)
+        .querySelector("[data-plugin-bytes]")!
+        .getAttribute("data-plugin-bytes"),
+    );
+  const toggle = (feature: string) =>
+    act(async () =>
+      card(feature).querySelector<HTMLElement>("[role=switch]")!.click(),
+    );
+  const type = (input: HTMLInputElement | HTMLTextAreaElement, text: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(
+        Object.getPrototypeOf(input),
+        "value",
+      )!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const search = (text: string) =>
+    type(
+      container.querySelector<HTMLInputElement>("input[type=search]")!,
+      text,
+    );
+
+  it("changes the total by what the plugin says, counting shared code once", async () => {
+    const before = total();
+    const alone = size("youtube");
+    const vimeo = size("vimeo");
+    await toggle("youtube");
+    expect(total()).toBe(before + alone);
+    // Turning it off again saves the same amount.
+    expect(size("youtube")).toBe(alone);
+    // The player code is there now, so Vimeo needs less.
+    expect(size("vimeo")).toBeLessThan(vimeo);
+    await toggle("youtube");
+    expect(total()).toBe(before);
+  });
+
+  it("filters by text and state without dropping unfinished edits", async () => {
+    expect(shown()).toHaveLength(TRACKER_FEATURES.length);
+    await search("YouTube");
+    expect(shown()).toEqual(["youtube"]);
+    await toggle("youtube");
+    const node = card("youtube");
+    await search("no such plugin");
+    expect(shown()).toEqual([]);
+    expect(container.querySelector("[role=status]")?.textContent).toBe(
+      copy.filters.empty,
+    );
+    await search("");
+    expect(card("youtube")).toBe(node);
+    const changed = Array.from(
+      container.querySelectorAll<HTMLElement>("[role=tab]"),
+    ).find((item) => item.textContent?.startsWith(copy.filters.changed))!;
+    await act(async () => {
+      changed.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+      );
+      changed.click();
+    });
+    expect(shown()).toEqual(["youtube"]);
+  });
+
+  it("only notes page-level switching where it is unavailable", () => {
+    const noted = Array.from(
+      container.querySelectorAll("[data-tracker-plugin]"),
+    )
+      .filter((item) =>
+        item
+          .querySelector("[data-plugin-metadata]")!
+          .textContent!.includes(copy.metadata.projectOnly),
+      )
+      .map((item) => item.getAttribute("data-tracker-plugin"));
+    expect(noted).toEqual(["cmp", "debug", "deferred", "queue"]);
+  });
 });
 
 describe("per-plugin form and copy settings", () => {

@@ -1885,7 +1885,7 @@ siteSettings:
     disable:
       title: "一部のページでプラグインを無効にする"
       description: "このコードを追加したページにのみ影響します。"
-      usage: "プラグイン ID を指定します。ID は「{section}」の各プラグイン名の下に表示されています。ページごとの無効化に対応したプラグインでのみ使えます。"
+      usage: "プラグイン ID を指定します。ID は「{section}」の各プラグイン名の下に表示されています。「サイト全体のみ」と表示されたプラグインは、この方法では無効にできません。"
     debug:
       title: "送信状況を確認する"
       description: "計測スクリプトが正しく動作しているかを確認します。"
@@ -2093,7 +2093,14 @@ siteSettings:
     elementVisibleMs: "必要な表示時間（ミリ秒）"
     elementMaxObserved: "1 ページあたりの最大要素数"
     notFoundPathsHint: "/404 のように 1 行に 1 件入力します。専用のエラーページがある場合に指定してください。"
-    sizeHint: "プラグインのみの圧縮前サイズです。SDK 本体は含みません。"
+    sizeHint: "SDK 本体を含む、圧縮前のスクリプトサイズです。複数のプラグインで共有するコードは 1 回だけ計算します。"
+    filters:
+      label: "プラグインを絞り込む"
+      all: "すべて"
+      enabled: "有効"
+      changed: "変更あり"
+      search: "プラグインを検索"
+      empty: "該当するプラグインはありません。"
     title: プラグイン
     description: "このサイトに必要な機能を有効にしてください。計測スクリプトには、選択したプラグインだけが含まれます。"
     unavailable: "プロジェクトにドメインを追加すると、ブラウザープラグインを利用できます。"
@@ -2104,7 +2111,7 @@ siteSettings:
       waitMs: "最大待機時間（ミリ秒）"
       retries: 再試行回数
     selectedCount: "選択済みプラグイン"
-    selectedSize: "合計サイズ"
+    selectedSize: "スクリプトサイズ"
     sampleRate: "計測する訪問の割合"
     sampleHint: "読み込み速度、応答性、レイアウトの安定性（TTFB、FCP、LCP、CLS、INP）を計測します。割合を上げるほど正確になり、下げるほどデータ量を抑えられます。"
     groups:
@@ -2122,11 +2129,10 @@ siteSettings:
       privacyBlocked: "プライバシーモードでは無効"
       rulesBlocked: ブロックルールにより一時停止中
     metadata:
-      size: "サイズ"
-      category: "カテゴリー"
+      adds: "有効にすると増加"
+      saves: "無効にすると削減"
       usage: "使い方"
       runtime: "ページごとの無効化"
-      supported: "対応"
       projectOnly: "サイト全体のみ"
     usage:
       automatic: "有効にするだけ"

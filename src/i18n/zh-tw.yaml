@@ -1883,7 +1883,7 @@ siteSettings:
     disable:
       title: "在部分頁面關閉外掛"
       description: "只影響加入了這段程式碼的頁面。"
-      usage: "填寫外掛 ID，可在「{section}」頁的外掛名稱下方找到。只有標明支援「依頁面關閉」的外掛才能這樣關閉。"
+      usage: "填寫外掛 ID，可在「{section}」頁的外掛名稱下方找到。標有「僅限整站設定」的外掛不能這樣關閉。"
     debug:
       title: "查看傳送情況"
       description: "確認統計指令碼是否正常運作。"
@@ -2091,7 +2091,14 @@ siteSettings:
     elementVisibleMs: "需要停留的時間（毫秒）"
     elementMaxObserved: "每頁最多觀察的元素數"
     notFoundPathsHint: "每行一個路徑，例如 /404。網站有專用的錯誤頁時填寫。"
-    sizeHint: "僅計算外掛壓縮前的大小，不含 SDK 核心。"
+    sizeHint: "指令碼壓縮前的大小，包含 SDK 核心。多個外掛共用的程式碼只計算一次。"
+    filters:
+      label: "篩選外掛"
+      all: "全部"
+      enabled: "已開啟"
+      changed: "有變更"
+      search: "搜尋外掛"
+      empty: "沒有符合條件的外掛。"
     title: 外掛
     description: "依需求開啟這個網站要用的功能，統計指令碼只會包含你選擇的外掛。"
     unavailable: "為專案新增網域後，即可使用瀏覽器外掛。"
@@ -2102,7 +2109,7 @@ siteSettings:
       waitMs: "最長等待（毫秒）"
       retries: 重試次數
     selectedCount: "已選外掛"
-    selectedSize: "總大小"
+    selectedSize: "指令碼大小"
     sampleRate: "量測的造訪比例"
     sampleHint: "量測載入速度、回應速度與版面穩定性（TTFB、FCP、LCP、CLS、INP）。比例越高結果越準確，越低則資料量越小。"
     groups:
@@ -2120,11 +2127,10 @@ siteSettings:
       privacyBlocked: "隱私模式下不啟用"
       rulesBlocked: 因封鎖規則暫停
     metadata:
-      size: "大小"
-      category: "功能類別"
+      adds: "開啟後增加"
+      saves: "關閉後減少"
       usage: "使用方式"
       runtime: "依頁面關閉"
-      supported: "支援"
       projectOnly: "僅限整站設定"
     usage:
       automatic: "開啟即用"
