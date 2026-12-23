@@ -283,16 +283,28 @@ export function CanvasCard({
   ) => void;
 }) {
   const { ready, transport } = useCardReadState();
+  // Live visitors cannot be filtered; the server reads them unfiltered.
+  const filterUnsupported = card.queries.some(
+    ({ kind, context }) =>
+      kind === "realtime" &&
+      Boolean(
+        context.filterDsl?.trim() ||
+        (context.filterMode === "inherit" && selection.filterDsl?.trim()),
+      ),
+  );
   const read = useCanvasCardData({
     card,
     savedCard,
     draftConfig,
     host,
     selection,
-    enabled: ready,
+    enabled: ready && !filterUnsupported,
     transport,
   });
-  const liveDatasets = useLiveRealtimeDatasets(card, read.data);
+  const liveDatasets = useLiveRealtimeDatasets(
+    card,
+    filterUnsupported ? undefined : read.data,
+  );
   const title = canvasDefaultTitle(card, messages, read.data?.datasets);
   const seriesLabels = useMemo(
     () => canvasSeriesLabels(card, sourceLabel, messages, read.data?.datasets),
@@ -343,13 +355,15 @@ export function CanvasCard({
           status={
             noQuery
               ? "ready"
-              : read.isError
-                ? "error"
-                : !read.data
-                  ? "loading"
-                  : read.data.status === "unavailable"
-                    ? "unavailable"
-                    : "ready"
+              : filterUnsupported
+                ? "filter-unsupported"
+                : read.isError
+                  ? "error"
+                  : !read.data
+                    ? "loading"
+                    : read.data.status === "unavailable"
+                      ? "unavailable"
+                      : "ready"
           }
           note={
             [

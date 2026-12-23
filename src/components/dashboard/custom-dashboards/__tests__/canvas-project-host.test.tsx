@@ -393,15 +393,15 @@ it("shows a realtime card's channel count in place of the read, sharing one subs
       live.state = state;
       for (const listener of live.listeners) listener();
     });
-  try {
-    await act(async () =>
+  const render = (shown: CanvasCardSelection) =>
+    act(async () =>
       root.render(
         <QueryClientProvider client={client}>
           <LayerManagerProvider>
             <CanvasCard
               card={realtimeCard}
               host={host}
-              selection={selection}
+              selection={shown}
               size="cube"
               locale="en"
               messages={messages}
@@ -411,6 +411,8 @@ it("shows a realtime card's channel count in place of the read, sharing one subs
         </QueryClientProvider>,
       ),
     );
+  try {
+    await render(selection);
     await shows("7 count");
     expect(live.acquire.mock.calls).toEqual([["authorized-project"]]);
     await push({ status: "connected", snapshotActiveNow: 3, activeNow: 3 });
@@ -418,6 +420,15 @@ it("shows a realtime card's channel count in place of the read, sharing one subs
     // A dropped channel hands the card back to its last read.
     await push({ status: "failed", snapshotActiveNow: 3, activeNow: 3 });
     await shows("7 count");
+    // A filter cannot apply to live visitors: no figure, and no channel.
+    await render({ ...selection, filterDsl: 'page.path eq "/pricing"' });
+    await vi.waitFor(() =>
+      expect(rootNode.textContent).toContain(
+        messages.customDashboards.card.filterUnsupported,
+      ),
+    );
+    expect(rootNode.querySelector("[data-canvas-scalar]")).toBeNull();
+    expect(live.release).toHaveBeenCalledOnce();
   } finally {
     await act(async () => root.unmount());
     client.clear();
