@@ -193,11 +193,7 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
       { id: "net", label: labels.net, defaultVisible: false },
       { id: "kind", label: labels.kind },
       { id: "channel", label: messages.overview.channelTab },
-      {
-        id: "referrer",
-        label: messages.common.referrer,
-        defaultVisible: false,
-      },
+      { id: "referrer", label: messages.common.referrer },
       { id: "campaign", label: labels.campaign, defaultVisible: false },
       { id: "page", label: labels.orderPage, defaultVisible: false },
       { id: "location", label: messages.common.location },
@@ -651,8 +647,8 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
       </div>
 
       <AnalyticsDataTable<RevenueOrder>
-        minTableWidth="72rem"
-        tableClassName="min-w-[72rem]"
+        minTableWidth="80rem"
+        tableClassName="min-w-[80rem]"
         header={
           <TableRow>
             {columns.visibleIds.map((id) => (
