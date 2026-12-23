@@ -297,7 +297,13 @@ export function CanvasPairsPlot(props: CanvasPlotProps) {
       />
     );
   if (!scene || !scene.rows.length) return <PlotEmpty props={props} />;
-  const { legend, more } = plotLegend(props, pairsLegend(props, scene));
+  // Seven names under a short slope would leave its lines no height; there it
+  // is the bare chart, whose tooltip lists every line with its colour.
+  const bare = scene.mode === "slope" && props.short && !props.focus;
+  const { legend, more } = plotLegend(
+    props,
+    bare ? [] : pairsLegend(props, scene),
+  );
   return (
     <CanvasPairsChart
       scene={scene}

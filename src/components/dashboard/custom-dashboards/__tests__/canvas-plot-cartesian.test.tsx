@@ -1,9 +1,13 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   type CanvasLayer,
   CanvasLayerChart,
 } from "@insightflare/product-ui/canvas-charts";
-import { describe, expect, it } from "vitest";
+import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
+import { TooltipProvider } from "@insightflare/ui/tooltip";
+import { describe, expect, it, vi } from "vitest";
 
 import { canvasBarsScene } from "@/components/dashboard/custom-dashboards/canvas-plot-bars";
 import { CanvasCartesianPlot } from "@/components/dashboard/custom-dashboards/canvas-plot-cartesian";
@@ -29,6 +33,7 @@ import {
 } from "@/lib/analytics/dataset";
 import { presetVisualizationSchema } from "@/lib/custom-dashboards/contract/visualization-v2";
 import type { AppMessages } from "@/lib/i18n/messages";
+import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 const messages = {
   common: { noData: "Empty" },
@@ -568,6 +573,122 @@ describe("Canvas plot rendered coordinates", () => {
       expect(entries).toHaveLength(labels.length);
       for (const [index, label] of labels.entries())
         expect(entries[index]).toContain(label);
+    }
+  });
+
+  it("draws a slope measured too short for its legend as the bare chart", () => {
+    const data = source(
+      "short-slope",
+      [
+        col("group", "string"),
+        col("start", "number", "measure"),
+        col("end", "number", "measure"),
+      ],
+      [
+        { group: "astra", start: 1, end: 4 },
+        { group: "luna", start: 3, end: 2 },
+      ],
+    );
+    const keys = { category: "group", before: "start", after: "end" };
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "slope",
+      presetVersion: 1,
+      bindings: Object.fromEntries(
+        Object.entries(keys).map(([key, fieldId]) => [
+          key,
+          [{ datasetId: data.id, fieldId }],
+        ]),
+      ),
+    });
+    const entries = (short: boolean, focus = false) =>
+      renderToStaticMarkup(
+        <CanvasCartesianPlot
+          model={buildCanvasViewModel(visual, [data], [], "fat")}
+          size="fat"
+          locale="en"
+          messages={messages}
+          short={short}
+          focus={focus}
+        />,
+      ).split('data-chart-legend-entry=""').length - 1;
+    expect(entries(false)).toBe(2);
+    expect(entries(true)).toBe(0);
+    expect(entries(true, true)).toBe(2);
+  });
+
+  it("measures a card whose plot mounts after its loading state fades", async () => {
+    const observed: Element[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly report: ResizeObserverCallback) {}
+        observe(target: Element) {
+          if (!target.hasAttribute("data-canvas-density")) return;
+          observed.push(target);
+          this.report(
+            [
+              { target, contentRect: { width: 200, height: 100 } },
+            ] as unknown as ResizeObserverEntry[],
+            this as unknown as ResizeObserver,
+          );
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const data = source(
+      "measured",
+      [col("group", "string"), col("runs", "number", "measure")],
+      [{ group: "astra", runs: 1 }],
+    );
+    const visual = presetVisualizationSchema.parse({
+      mode: "preset",
+      presetId: "category-bar",
+      presetVersion: 1,
+      bindings: {
+        category: [{ datasetId: data.id, fieldId: "group" }],
+        value: [{ datasetId: data.id, fieldId: "runs" }],
+      },
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const render = (status: "loading" | "ready") =>
+      act(async () => {
+        root.render(
+          <LayerManagerProvider>
+            <TooltipProvider>
+              <CanvasRender
+                visual={visual}
+                datasets={status === "ready" ? [data] : []}
+                title="Measured"
+                size="tall"
+                locale="en"
+                messages={getRuntimeMessages("en")}
+                status={status}
+              />
+            </TooltipProvider>
+          </LayerManagerProvider>,
+        );
+      });
+    try {
+      await render("loading");
+      expect(observed).toHaveLength(0);
+      await render("ready");
+      await vi.waitFor(
+        () =>
+          expect(
+            host
+              .querySelector("[data-canvas-density]")
+              ?.getAttribute("data-canvas-density"),
+          ).toBe("compact"),
+        { timeout: 3000 },
+      );
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
     }
   });
 

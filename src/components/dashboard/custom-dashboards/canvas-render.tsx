@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Tabs, TabsList, TabsTrigger } from "@insightflare/ui/tabs";
 
@@ -41,6 +41,8 @@ export interface CanvasPlotProps {
   readonly messages: AppMessages;
   readonly focus?: boolean;
   readonly density?: "compact" | "standard" | "detailed";
+  /** Measured too short to hold both a plot and a wrapped legend. */
+  readonly short?: boolean;
   readonly onSelect?: (selection: CanvasSelection) => void;
   /** Series names by dataset, for series read from different queries. */
   readonly seriesLabels?: Readonly<Record<string, string>>;
@@ -67,6 +69,9 @@ interface CanvasRenderProps {
 }
 
 const EMPTY_DATASETS: readonly TypedDataset[] = [];
+
+/** Below this height in pixels, a wrapped legend leaves no room to plot. */
+const SHORT_PLOT = 120;
 
 /** Single-value meters whose scalar total is shown against a range or target. */
 const METER_PRESETS = new Set(["gauge", "bullet", "progress"]);
@@ -218,17 +223,23 @@ export function CanvasRender({
   );
   const [dataOpen, setDataOpen] = useState(false);
   const [width, setWidth] = useState(0);
-  const measure = useRef<HTMLDivElement>(null);
+  const [short, setShort] = useState(false);
+  // State, not a ref: the card's fade mounts the plot some time after it is
+  // ready, and measuring starts then.
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const element = measure.current;
     if (!element || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWidth(entry.contentRect.width);
+      if (!entry) return;
+      setWidth(entry.contentRect.width);
+      setShort(
+        entry.contentRect.height > 0 && entry.contentRect.height < SHORT_PLOT,
+      );
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [status, model.issues.length]);
+  }, [element]);
 
   const copy = canvasMessages.render;
   const density =
@@ -311,6 +322,7 @@ export function CanvasRender({
       messages={plotMessages}
       focus={focus}
       density={density}
+      short={short}
       onSelect={selection}
       seriesLabels={seriesLabels}
     />
@@ -327,7 +339,7 @@ export function CanvasRender({
     >
       {status === "ready" && readyStatus === "ready" ? (
         <div
-          ref={measure}
+          ref={setElement}
           /* CardShell mounts this inside its h-full block transition wrapper; flex-1 alone does not give Recharts a definite height. */
           className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden"
           data-canvas-preset={model.presetId ?? "spec"}
