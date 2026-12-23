@@ -100,6 +100,25 @@ describe("server SDK ingestion", () => {
     ]);
   });
 
+  it("accepts purchase() and refund() with the system scope", async () => {
+    const { client, stored, errors } = setup({
+      scopes: ["events:system:write"],
+    });
+    const order = {
+      orderId: "o".repeat(128),
+      amountMinor: 1999,
+      currency: "USD",
+      occurredAt: new Date(),
+    };
+    client.purchase({ ...order, kind: "initial", visitId: "v1" });
+    client.refund({ ...order, refundId: "r1" });
+    expect(await client.flush()).toBe(true);
+    expect(stored).toMatchObject([
+      [{ name: "@purchase" }, { name: "@refund", eventId: "refund:r1" }],
+    ]);
+    expect(errors).toEqual([]);
+  });
+
   it("treats an event id repeated in a batch as delivered", async () => {
     const { client, stored, errors } = setup();
     client.track("signup", { eventId: "e1" });

@@ -128,6 +128,8 @@ describe("public repository file policy", { timeout: 20000 }, () => {
       "scripts/example.mjs",
       "packages/ui/src/index.ts",
       "packages/product-ui/README.md",
+      "packages/sdk-server/README.md",
+      "packages/sdk-server/LICENSE",
       "packages/sdk-core/src/registry.ts",
       "packages/sdk-config/tsconfig.build.json",
       "packages/sdk-browser/build.ts",

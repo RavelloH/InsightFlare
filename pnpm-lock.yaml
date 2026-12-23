@@ -349,9 +349,9 @@ importers:
 
   packages/sdk-server:
     dependencies:
-      '@insightflare/sdk-core':
-        specifier: workspace:*
-        version: link:../sdk-core
+      '@noble/hashes':
+        specifier: ^2.5.0
+        version: 2.5.0
 
   packages/ui:
     dependencies:

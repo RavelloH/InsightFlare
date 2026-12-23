@@ -69,6 +69,7 @@ const allowed = [
   /^packages\/(?:sdk-core|sdk-config|sdk-browser|sdk-server|web)\/(?:package\.json|tsconfig(?:\.build)?\.json)$/,
   /^packages\/(?:sdk-core|sdk-config|sdk-browser|sdk-server|web)\/(?:src|tests)\/.+\.ts$/,
   /^packages\/sdk-browser\/build\.ts$/,
+  /^packages\/sdk-server\/(?:README\.md|LICENSE)$/,
   /^src\/.+\.(?:ts|tsx|js|jsx|mjs|cjs|css)$/,
   /^src\/i18n\/[a-z]{2}(?:-[a-z]{2})?\.yaml$/,
   /^(?:scripts|tests|e2e)\/.+\.(?:ts|tsx|js|jsx|mjs|cjs)$/,
