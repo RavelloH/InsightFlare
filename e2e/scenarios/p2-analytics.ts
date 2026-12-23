@@ -483,14 +483,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       const formulaInput = cardEditor.getByLabel("Formula", { exact: true });
       await expect(formulaInput).toHaveValue("A / B");
       await formulaInput.fill(formula);
-      // The first Done closes the calculation, the last one the card.
-      await cardEditor
-        .getByRole("region", { name: "Calculation", exact: true })
-        .getByRole("button", { name: "Done", exact: true })
-        .click();
       await cardEditor
         .getByRole("button", { name: "Done", exact: true })
-        .last()
         .click();
       await expect(cardEditor).toBeHidden();
 
@@ -1450,7 +1444,10 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     expect(
       JSON.parse(deniedMcp.result?.content?.[0]?.text ?? "{}"),
     ).toMatchObject({ code: "unavailable" });
-    expect(deniedMcp.result?.structuredContent).toBeUndefined();
+    // The structured copy repeats the error and nothing else.
+    expect(deniedMcp.result?.structuredContent).toEqual(
+      JSON.parse(deniedMcp.result?.content?.[0]?.text ?? "{}"),
+    );
     expect(JSON.stringify([deniedRest.payload, deniedMcp])).not.toContain(c);
 
     // The already-shipped one-site path still honors its all-Event rollup.
@@ -1851,7 +1848,9 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         request: denied,
       });
       expect(deniedMcp?.isError).toBe(true);
-      expect(deniedMcp?.structuredContent).toBeUndefined();
+      expect(deniedMcp?.structuredContent).toEqual(
+        JSON.parse(deniedMcp?.content?.[0]?.text ?? "{}"),
+      );
       expect(JSON.parse(deniedMcp?.content?.[0]?.text ?? "{}")).toMatchObject({
         code: "unavailable",
       });
@@ -2364,7 +2363,13 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           // Opening the dashboard applies its saved seven-day default, which
           // ends mid-hour. The card must say what to change, then draw both
           // observed hours once whole report days are picked.
+          const hourlyTitle = canvas.getByRole("heading", {
+            name: "Hourly ordinary events",
+            exact: true,
+          });
           const pickDays = async () => {
+            // Cards far below the view do not read until they are near it.
+            await hourlyTitle.scrollIntoViewIfNeeded();
             await expect(
               canvas.getByRole("button", {
                 name: "Choose a range of at most 100 complete hourly buckets.",
@@ -2407,6 +2412,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             await calendar
               .getByRole("button", { name: "Apply date range", exact: true })
               .click();
+            await hourlyTitle.scrollIntoViewIfNeeded();
             await expect(bars).toHaveCount(2);
             // Two adjacent hours, four events then one: both have real area,
             // stand apart and keep their proportion.
@@ -7114,11 +7120,11 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           const twoHours = centers[2]! - centers[1]!;
           expect(twoHours / oneHour).toBeGreaterThan(1.85);
           expect(twoHours / oneHour).toBeLessThan(2.15);
-          const tooltip = plot.locator(".recharts-tooltip-wrapper");
+          // The tooltip floats above the card, outside its plot.
           await bars.nth(0).hover();
-          await expect(tooltip.getByText(/01:00.*GMT-4/)).toBeVisible();
+          await expect(page.getByText(/01:00.*GMT-4/)).toBeVisible();
           await bars.nth(1).hover();
-          await expect(tooltip.getByText(/01:00.*GMT-5/)).toBeVisible();
+          await expect(page.getByText(/01:00.*GMT-5/)).toBeVisible();
         };
         await verifyVisible();
         const reloaded = waitForScoped("data-batch");
