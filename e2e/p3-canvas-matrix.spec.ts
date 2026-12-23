@@ -226,6 +226,10 @@ test("P3 matrix: real query results, responsive geometry and keyboard Focus", as
     await viewer.addInitScript(installP3DemoWorkerObservation, ids);
   }
   const page = await viewer.newPage();
+  // One control that never appears must not use up the time of every case.
+  page.setDefaultTimeout(15_000);
+  // The first page also waits for the Worker to start.
+  page.setDefaultNavigationTimeout(60_000);
   page.on("pageerror", (error) => {
     if (errorLog.length < 80) errorLog.push(reportError(error));
   });

@@ -23,7 +23,7 @@ const dimensions = {
   focus: { width: 1500, height: 980 },
 } as const;
 
-const viewData = /^(View data|查看数据|檢視資料|データを表示)$/;
+const viewData = /^(Data|数据|資料|データ)$/;
 const expand = /expand|focus|展开|展開|放大|拡大/i;
 const selectors = {
   canvas: "[data-canvas-preset][data-canvas-density]",
@@ -502,6 +502,41 @@ async function measureP3Geometry(root: Locator) {
       )
         visibleDataMarks++;
     }
+    // Ratio segments and waffle squares are filled HTML boxes of the tooltip
+    // layer; only one with a size and its series colour is a mark.
+    for (const box of Array.from(
+      element.querySelectorAll<HTMLElement>(
+        "button[data-canvas-tip],span[data-canvas-tip]",
+      ),
+    )) {
+      const geometry = box.getBoundingClientRect();
+      const fill = getComputedStyle(box).backgroundColor;
+      if (
+        geometry.width > 0 &&
+        geometry.height > 0 &&
+        fill !== "rgba(0, 0, 0, 0)" &&
+        fill !== "transparent"
+      )
+        visibleDataMarks++;
+    }
+    // A compact funnel is one row per step: a bar, then its rate at the end.
+    for (const step of Array.from(
+      element.querySelectorAll(
+        "[data-funnel-density='compact'] [data-canvas-tip]",
+      ),
+    )) {
+      const bar = step.querySelector<HTMLElement>(
+        "div[style*='width']:not([data-canvas-reference])",
+      );
+      const geometry = bar?.getBoundingClientRect();
+      if (
+        geometry &&
+        geometry.width > 0 &&
+        geometry.height > 0 &&
+        /[0-9].*[%％]/.test(step.lastElementChild?.textContent ?? "")
+      )
+        visibleDataMarks++;
+    }
     const htmlRows = Array.from(element.querySelectorAll("tbody tr")).filter(
       (n) => n.getBoundingClientRect().height > 0,
     );
@@ -744,9 +779,10 @@ export async function inspectP3Visual(
       .toBe(true);
     if (drawAs) await assertP3AliasMark(root, row.preset);
     if (["pie", "donut", "ratio-bar"].includes(row.preset)) {
+      // A ratio bar is its coloured HTML segments, each naming its share.
       const marks = root.locator(
         row.preset === "ratio-bar"
-          ? ".recharts-bar-rectangle path[d]"
+          ? "button[data-canvas-tip][aria-label*='%'][style*='background']"
           : ".recharts-pie-sector path[d]",
       );
       await expect
@@ -777,19 +813,34 @@ export async function inspectP3Visual(
       await expect(legend).not.toHaveText("");
     }
     if (row.preset === "sunburst") {
-      const legend = root.locator("[data-canvas-hierarchy-legend] li");
-      await expect(
-        legend.first(),
-        "Visible hierarchy group label",
-      ).toBeVisible();
-      await expect(legend.first()).not.toHaveText("");
+      if (row.size === "cube" && !focused) {
+        // A small tile is the bare chart, so each slice carries its name.
+        await expect(
+          root.locator(".recharts-pie-sector [aria-label]").first(),
+          "Hierarchy slices name their group",
+        ).toHaveAttribute("aria-label", /\S+: \S/);
+      } else {
+        const entry = root
+          .locator("[data-canvas-hierarchy-legend] [data-chart-legend-entry]")
+          .first();
+        await expect(entry, "Visible hierarchy group label").toBeVisible();
+        await expect(entry).not.toHaveText("");
+      }
     }
     if (row.preset === "geo-map") {
       const legend = root.locator("[data-canvas-geo-measure-legend]");
       await expect(legend, "Visible quantitative theme legend").toBeVisible();
-      expect(await legend.locator("span[aria-hidden]").count()).toBeGreaterThan(
-        2,
+      // One hue sized by value: the legend is its swatch and the measure name.
+      const swatch = legend.locator(":scope > span[aria-hidden]");
+      await expect(swatch).toHaveCount(1);
+      await expect(swatch).toBeVisible();
+      await expect(swatch).not.toHaveCSS(
+        "background-color",
+        "rgba(0, 0, 0, 0)",
       );
+      const measure = (await legend.getAttribute("aria-label"))?.trim();
+      expect(measure, "Map legend names its measure").toBeTruthy();
+      await expect(swatch.locator("+ span")).toHaveText(measure!);
     }
     const measured = await measureP3Geometry(root);
     expect(measured.width).toBeGreaterThan(20);
@@ -816,7 +867,9 @@ export async function inspectP3Visual(
       "not-applicable";
     if (focused && row.preset !== "text") {
       if (row.family !== "table") {
-        await root.getByRole("button", { name: viewData }).press("Enter");
+        const data = dialog.getByRole("tab", { name: viewData });
+        await data.press("Enter");
+        await expect(data).toHaveAttribute("aria-selected", "true");
       }
       const table = root.getByRole("table").first();
       await expect(table).toBeVisible();
