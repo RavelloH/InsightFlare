@@ -18,6 +18,12 @@ import {
 import type { CategoricalChartState } from "recharts/types/chart/types";
 
 import { cn } from "../utils/cn";
+import {
+  CHART_GRID,
+  CHART_MIN_TICK_GAP,
+  CHART_TICK,
+  chartPlotMargin,
+} from "./chart-chrome";
 import { durationFormat, intlLocale, percentFormat } from "./chart-format";
 import type { ChartLocale as Locale } from "./types";
 
@@ -466,7 +472,7 @@ function RequestObservationTrendChartComponent({
 
   return (
     <ChartContainer config={trendConfig} className={cn("w-full", className)}>
-      <ComposedChart data={chartData}>
+      <ComposedChart data={chartData} margin={chartPlotMargin(true, 12)}>
         {variant === "traffic-composition" ? (
           <defs>
             <linearGradient
@@ -561,16 +567,17 @@ function RequestObservationTrendChartComponent({
             </linearGradient>
           </defs>
         ) : null}
-        <CartesianGrid vertical={false} />
+        <CartesianGrid {...CHART_GRID} />
         <XAxis
           dataKey="timestampMs"
           tickLine={false}
           axisLine={false}
+          tick={CHART_TICK}
           tickMargin={8}
           tickFormatter={(value) =>
             trendTickFormatter.format(new Date(Number(value ?? 0)))
           }
-          minTickGap={14}
+          minTickGap={CHART_MIN_TICK_GAP}
         />
         {isLargeTrend ? (
           <YAxis
@@ -578,6 +585,7 @@ function RequestObservationTrendChartComponent({
             width={52}
             tickLine={false}
             axisLine={false}
+            tick={CHART_TICK}
             tickFormatter={(value) => numberFormatter.format(Number(value))}
           />
         ) : null}
@@ -588,6 +596,7 @@ function RequestObservationTrendChartComponent({
             width={44}
             tickLine={false}
             axisLine={false}
+            tick={CHART_TICK}
             tickFormatter={(value) => percentFormat(locale, Number(value))}
           />
         ) : null}
@@ -596,6 +605,7 @@ function RequestObservationTrendChartComponent({
             width={isLatency ? 60 : 52}
             tickLine={false}
             axisLine={false}
+            tick={CHART_TICK}
             tickFormatter={(value) =>
               isLatency
                 ? formatLatency(Number(value))

@@ -122,7 +122,7 @@ export function d1FilterSqlHistoryMiddleware(
   env: Env,
   diagnostics?: D1ReadDiagnostics,
 ): TypedQueryProviderMiddleware {
-  return async (_operation, input, next, execution) => {
+  return async (operation, input, next, execution) => {
     const query = input as FilterQuerySide & {
       readonly context: {
         readonly subject:
@@ -143,6 +143,27 @@ export function d1FilterSqlHistoryMiddleware(
       subject.kind === "site"
         ? [subject.siteId]
         : [...subject.authorizedSiteIds];
+    // The team Explore providers return typed empty for explicit authorized emptiness.
+    // Keep normal validation, but never infer history from other team members.
+    if (
+      operation === "explore" &&
+      (query.source === "visit" || query.source === "event") &&
+      subject.kind === "team" &&
+      siteIds.length === 0
+    ) {
+      if (
+        sides.some(
+          (side) => advancedSide(side) && !scopedFilterMetadata(side.filters),
+        )
+      )
+        throw new AnalyticsProviderDomainError({
+          kind: "invalid-input",
+          issues: [
+            { path: "filters", code: "scoped_dataset_metadata_required" },
+          ],
+        });
+      return next(input);
+    }
     const coverage = await readSiteCoverage(
       env,
       siteIds,

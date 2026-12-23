@@ -34,6 +34,8 @@ export const toolDetails = {
         "Required for type=resource. goal/funnel/saved_filter/annotation use site subject; dashboard uses personal/team subject.",
       queryType:
         "For metric, dimension or capability, restrict to a supported query. An explicit explore capability includes target-resolved detailed limits.",
+      scopedExplore:
+        "Only with type=capability. Supplies the subject and optional teamId for query_scoped_explore capability discovery, instead of legacy subject/queryType selectors.",
       source:
         "For Explore metric/dimension only: visit or event. Discover returns predefined Visit metrics and numeric field identifiers, or Event aggregate operations, count entities and permitted payload types. Dimension uses specify supported grains.",
       search: "Search returned catalog entries or names.",
@@ -89,6 +91,38 @@ export const toolDetails = {
       "Do not infer causation from a breakdown or sum distinct counts across buckets.",
     ],
   },
+  query_scoped_explore: {
+    useCases: [
+      "Count views or sum site-local distinct sessions or visitors, without filters or grouping.",
+      "Count occurrences of one exact ordinary or registered system event across accessible sites.",
+      "Rank views or occurrences of one exact Event across at most 50 authorized sites, using stable site IDs.",
+      "Read an exact raw Visit series over complete reporting hours, including both sides of a daylight-saving fold.",
+      "Count observed Sessions in visit-depth bands of 1, 2, 3–5 and 6+ views in the report window.",
+      "Count site-local observed Visitors by 0, 1, 2 or 3+ distinct nonblank Session keys on those same views.",
+      "For either histogram, count only Page observations matching one exact path.",
+      "For one eventKey, compare its occurrence count, observed Page visitors, and their overlap with identifiable Event visitors; this is not an ordered funnel.",
+    ],
+    parameters: {
+      request:
+        "Shared scoped Explore request with subject, validate/explain/execute mode, and a capability from discovery: visit.views, visit.sessions, visit.site_local_visitors, event.count, event.count_by_site or event.count_by_hour with one exact eventKey, visit.views_by_site for a views ranking, visit.views_by_hour for an hourly series, session.observed_views_histogram for observed Session depth, visitor.observed_sessions_histogram for observed Visitor Session memberships, or visitor.page_event_conversion for the Page/Event visitor intersection using one eventKey.",
+      teamId:
+        "Required for OAuth team selection. API keys derive the team from the credential.",
+    },
+    result:
+      "Execute returns an exact scalar value, complete site ranking, hourly rows, an observed Session or Visitor histogram, or counts and nullable rate for a Page/Event visitor intersection for the effective half-open range. For scalar metrics, zero means there were no qualifying observations or identities; a verified empty API-key team returns null. Explain counts planned fact statements, excluding authorization metadata reads.",
+    limitations: [
+      "No generic filters or scope selectors, compare, arbitrary dimensions or intervals, raw Session/Visitor rows, public shares or batch mode.",
+      'Only the two histograms accept query.pageObservations: {"field":"page.path","operator":"eq","value":"/pricing"}. Equality trims text but is case-sensitive. Grouping uses matching Pages only; it does not include the other Pages of matching Sessions or Visitors. When used, validate, explain and execute report observationScope=matching-report-pages. All in-window Pages, including nonmatches, still count toward the execution budget. Omit pageObservations for all observed report Pages.',
+      "visit.views_by_hour and event.count_by_hour need an absolute range with an explicit IANA time zone and at most 100 complete reporting-hour buckets. Start and end are UTC keys; utcOffsetSeconds distinguishes repeated local hours. Event series use occurrence time, including standalone events; an authorized custom name known to the selected sites may have no observations. Unregistered system keys and custom names unknown to these sites are errors; names belonging only to other sites are indistinguishable from unknown. Missing observations are not zero-filled. possibleBuckets counts calendar buckets, not collected data. A verified empty API-key team returns null rows.",
+      "visit.views_by_site and event.count_by_site fix the site dimension and sort by count descending, then stable site ID ascending for ties. Sites without observed views are omitted. No names, pagination, or partial ranking; narrow the subject if the authorized team has more than 50 sites.",
+      "For event.count and event.count_by_site, use custom:<name> or system:<registered name> (custom:@purchase and system:@purchase are separate). The count uses the Event's own site and occurrence time, whether linked to a Visit or standalone. No all-event rollups or payloads are available here.",
+      "session.observed_views_histogram counts only nonblank site-local Session keys observed in the report. No full-session depth or cross-window addition. Empty has null buckets; in an observed histogram a zero band is measured. No Session identifiers.",
+      "visitor.observed_sessions_histogram uses the Session keys observed on each Visitor’s own raw Pages. Zero means no nonblank Session key observed, not a confirmed absence of sessions. No Visitor identifiers, cross-site identity, lifetime claims, or addition of memberships across Visitors/time.",
+      "visitor.page_event_conversion uses the Event's own occurrence window and the Page window, with site-local visitor identity. Repeat events can increase eventCount without increasing convertedPageVisitors; countsPrecision is exact, while ratePrecision may be exact, binary64 (e.g. 2/3) or not-applicable; no Page visitor means a null rate, not zero. No event payloads, visitor IDs, ordering, or attribution.",
+      "Session and visitor IDs are distinct within each site for the full window. Totals are sums of those site-local counts, not cross-site unique people, and do not add across time buckets.",
+      "This capability does not override credential restrictions, turn an empty OAuth site grant into team access, or replace existing general single-site query Explore.",
+    ],
+  },
   query_batch: {
     useCases: [
       "Combine independent read questions with a consistent captured time.",
@@ -134,7 +168,10 @@ export const toolDetails = {
       view: "definition; data/both for supported analysis resources or one dashboard card.",
       timeRange:
         "Optional data read range. For dashboard cards, omission uses the dashboard default range in UTC; binding-specific ranges override it.",
-      includeConfig: "Site metadata or complete dashboard configuration.",
+      includeConfig:
+        "Site metadata or complete dashboard configuration; cannot be combined with cardId.",
+      configVersion:
+        "Dashboard only, optional 2 for the Canvas contract. A stored V1 dashboard can be read as V2 without saving or incrementing its revision; omit to keep the stored V1 view. A stored V2 dashboard returns V2 by default.",
       includeReferences:
         "OAuth definition reads for goal/funnel/saved_filter only. Bounded visible dashboard reference scan; never a global dependency check.",
       cardId: "Single dashboard card; mutually exclusive with includeConfig.",
@@ -142,7 +179,7 @@ export const toolDetails = {
     result:
       "Most analysis definition reads return data and version; project definition returns data (type, slug, domain) only. Use site metadata for the edit version. Dashboard summaries provide card IDs, revision and edit/delete indicators. Tracking settings contain tracking/privacy/blocking and one shared version.",
     limitations: [
-      "Dashboard data/both requires cardId and supports a bounded subset of dashboard definitions; see dashboard/data and dashboard/definitions for the executable shapes, dimensions and constraints. Unsupported bindings are explicitly reported; configuration alone is not evidence of rendered values.",
+      "Dashboard data/both requires cardId, no includeConfig. V1 returns binding results. V2 MCP responses use typed-dataset-refs-v1: resolve each query's datasetId/referenceDatasetId in datasets/referenceDatasets. If MCP text is a canvas_card_data_reference receipt, read the full result in structuredContent.data. See dashboard/data for limits and statuses.",
     ],
   },
   save_resource: {

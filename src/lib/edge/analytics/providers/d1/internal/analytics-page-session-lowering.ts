@@ -1,5 +1,34 @@
-import { compileD1Query, type CompiledQuery, lowerLogicalPlan } from "@/lib/db";
+import {
+  aggregate,
+  and,
+  callFunction,
+  caseWhen,
+  coalesce,
+  compileD1Query,
+  type CompiledQuery,
+  count,
+  eq,
+  filter,
+  gte,
+  inList,
+  lowerLogicalPlan,
+  lte,
+  mul,
+  neq,
+  param,
+  project,
+  scalar,
+  scan,
+  schema,
+  type SqlExpression,
+  sum,
+} from "@/lib/db";
 import { D1StatementBudgetError } from "@/lib/db/d1-budget";
+import type { Predicate } from "@/lib/db/query/expression";
+import {
+  OBSERVED_SESSION_VIEW_BANDS,
+  OBSERVED_VISITOR_SESSION_BANDS,
+} from "@/lib/edge/analytics/contract/operations/explore";
 import type {
   EpochMs,
   ReportingTimeZone,
@@ -10,6 +39,7 @@ import {
   LogicalPlanBuilder,
   lowerFilterDocumentToScope,
 } from "@/lib/edge/analytics/engine";
+import type { LogicalExpressionHandle } from "@/lib/edge/analytics/engine/logical/builder";
 import type {
   RelationId,
   SlotId,
@@ -25,14 +55,23 @@ import type {
 } from "@/lib/edge/analytics/engine/logical/plan";
 import { validateLogicalPlan } from "@/lib/edge/analytics/engine/logical/validator";
 import { resolveAnalyticsScope } from "@/lib/edge/analytics/engine/semantic/entities";
-import { createSemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic/subject";
-import { createSemanticTemporalDomains } from "@/lib/edge/analytics/engine/semantic/time";
+import {
+  createSemanticSubjectDomain,
+  type SemanticSubjectDomain,
+} from "@/lib/edge/analytics/engine/semantic/subject";
+import {
+  createSemanticTemporalDomains,
+  type SemanticTemporalDomains,
+} from "@/lib/edge/analytics/engine/semantic/time";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
 import {
   type AnalyzedFilterDocument,
   analyzeFilterDocument,
 } from "@/lib/filter-contract/filter-semantics";
-import { normalizeFilterDocument } from "@/lib/filter-contract/filters";
+import {
+  DEFAULT_FILTER_LIMITS,
+  normalizeFilterDocument,
+} from "@/lib/filter-contract/filters";
 
 import { nativePrimitiveFieldContract } from "./analytics-primitive-predicate-lowering";
 import type {
@@ -43,6 +82,9 @@ import {
   AnalyticsLogicalToDbLowerer as createAnalyticsLowerer,
   AnalyticsRelationalLoweringError,
 } from "./analytics-relational-lowering";
+import type { ObservedPageEntityGrain } from "./analytics-relational-storage";
+
+export { OBSERVED_PAGE_ENTITY_MAX_CANDIDATES } from "./analytics-relational-storage";
 
 export interface AnalyticsPageSessionLoweringInput {
   readonly document: unknown;
@@ -899,4 +941,394 @@ export function lowerAnalyticsPagePathToSessionQuery(
     { name: "entity", slot: "entity" },
   ]);
   return lowerAnalyticsPagePathSessionPlan(builder.finish());
+}
+
+/** Explicit Page observation qualification, not a dashboard filter and
+ * not a condition on the containing Session/Visitor. Only this one registered
+ * native field/operator is admitted to the internal histogram experiment. */
+export interface ObservedPagePathEquality {
+  readonly field: "page.path";
+  readonly operator: "eq";
+  readonly value: string;
+}
+
+export function resolveObservedPagePathEquality(
+  input: ObservedPagePathEquality | undefined,
+): ObservedPagePathEquality | null {
+  if (
+    input?.field !== "page.path" ||
+    Object.keys(input).length !== 3 ||
+    input.operator !== "eq" ||
+    typeof input.value !== "string" ||
+    input.value.length > DEFAULT_FILTER_LIMITS.maxValueLength ||
+    nativePrimitiveFieldContract("page.path")?.activity !== "page"
+  )
+    return null;
+  return { field: "page.path", operator: "eq", value: input.value.trim() };
+}
+
+export interface ObservedPageEntityCandidateRow {
+  readonly site_pk: number;
+  readonly entity_id: string | null;
+  readonly candidate_pages: number;
+  readonly distinct_sessions?: number;
+}
+
+/** Private bounded candidate materialization, not a wire capability. Sites
+ * stay wholly in one shard. Missing memberships are returned only for budget
+ * accounting; the provider emits nonblank facts after checking the budget. */
+function lowerObservedPageEntityShard(
+  grain: ObservedPageEntityGrain,
+  subject: SemanticSubjectDomain & { readonly teamId: string },
+  time: SemanticTemporalDomains,
+  siteIds: readonly SiteId[],
+  remainingPages: number,
+  intent?:
+    | { readonly kind: "path"; readonly equality: ObservedPagePathEquality }
+    | { readonly kind: "expanded-session" },
+) {
+  const expanded = intent?.kind === "expanded-session";
+  const pagePredicate = intent?.kind === "path" ? intent.equality : undefined;
+  const builder = new LogicalPlanBuilder({
+    subject,
+    time,
+    scope: resolveAnalyticsScope(grain),
+  });
+  const pages = builder.source("page", {
+    temporalDomain: expanded ? "read" : "candidate",
+    relationships:
+      grain === "session" ? ["page.session"] : ["page.visitor", "page.session"],
+    ...(pagePredicate ? { attributes: ["page.path"] } : {}),
+    ...(expanded ? { includeOccurrenceTime: true } : {}),
+  });
+  const bounded = builder.limit(pages, remainingPages + 1);
+  const phase: Record<string, LogicalExpressionHandle> = {};
+  if (expanded) {
+    phase.beforeReport = builder.compare(
+      "lt",
+      builder.slot(bounded, "time"),
+      builder.literal(new Date(time.candidate.startMs).toISOString(), {
+        kind: "scalar",
+        scalar: "datetime",
+      }),
+    );
+    phase.afterReport = builder.compare(
+      "gte",
+      builder.slot(bounded, "time"),
+      builder.literal(new Date(time.candidate.endExclusiveMs).toISOString(), {
+        kind: "scalar",
+        scalar: "datetime",
+      }),
+    );
+  }
+  // Qualify on individual bounded Pages, before their rows are combined.
+  // A second grouping key keeps rejected evidence in a separate partition:
+  // all partitions are charged, but only the true partition feeds any band.
+  const eligible = pagePredicate
+    ? builder.compare(
+        "eq",
+        builder.slot(bounded, "attribute:page.path"),
+        builder.literal(pagePredicate.value, {
+          kind: "scalar",
+          scalar: "string",
+        }),
+        "trim",
+      )
+    : undefined;
+  const visitor = grain === "visitor";
+  const grouped = builder.aggregate(
+    bounded,
+    {
+      key: builder.slot(bounded, `relationship:page.${grain}`),
+      ...(eligible ? { eligible } : {}),
+      ...phase,
+    },
+    [
+      { kind: "count-rows", name: "candidatePages" },
+      ...(visitor
+        ? [
+            {
+              kind: "count-distinct",
+              name: "distinctSessions",
+              expression: builder.slot(bounded, "relationship:page.session"),
+            } as const,
+          ]
+        : []),
+    ],
+  );
+  builder.output("observed-page-entity-candidates", grouped, [
+    { name: "key", slot: "key" },
+    { name: "candidatePages", slot: "candidatePages" },
+    ...(visitor
+      ? [{ name: "distinctSessions", slot: "distinctSessions" }]
+      : []),
+    ...(eligible ? [{ name: "eligible", slot: "eligible" }] : []),
+    ...(expanded
+      ? [
+          { name: "before_report", slot: "beforeReport" },
+          { name: "after_report", slot: "afterReport" },
+        ]
+      : []),
+  ]);
+  const plan = validateLogicalPlan(builder.finish());
+  const output = plan.outputs[0]!;
+  const lowerer = new createAnalyticsLowerer(plan, {
+    observedPageEntityShard: expanded
+      ? {
+          grain: "session",
+          teamId: subject.teamId,
+          siteIds,
+          evidence: "expanded-session",
+        }
+      : { grain, teamId: subject.teamId, siteIds },
+    time: plan.context.time,
+  });
+  return lowerer.projectOutput(lowerer.lower(output), [
+    { name: "site_pk", slot: output.fields[0]!.slot, component: 0 },
+    { name: "entity_id", slot: output.fields[0]!.slot, component: 1 },
+    { name: "candidate_pages", slot: output.fields[1]!.slot },
+    ...(visitor
+      ? [{ name: "distinct_sessions", slot: output.fields[2]!.slot }]
+      : []),
+    ...(eligible
+      ? [{ name: "eligible", slot: output.fields.at(-1)!.slot }]
+      : []),
+    ...(expanded
+      ? output.fields.slice(-2).map(({ name, slot }) => ({ name, slot }))
+      : []),
+  ]);
+}
+export function compileObservedPageEntityShard(
+  grain: ObservedPageEntityGrain,
+  subject: SemanticSubjectDomain & { readonly teamId: string },
+  time: SemanticTemporalDomains,
+  siteIds: readonly SiteId[],
+  remainingPages: number,
+): CompiledQuery<ObservedPageEntityCandidateRow> {
+  return compileD1Query(
+    lowerLogicalPlan(
+      lowerObservedPageEntityShard(
+        grain,
+        subject,
+        time,
+        siteIds,
+        remainingPages,
+      ),
+    ),
+    { tag: `analytics.${grain}-facts.observed-pages` },
+  ) as CompiledQuery<ObservedPageEntityCandidateRow>;
+}
+
+export type ObservedSessionEvidencePartitionRow = Omit<
+  ObservedPageEntityCandidateRow,
+  "distinct_sessions"
+> & {
+  readonly before_report: 0 | 1;
+  readonly after_report: 0 | 1;
+};
+
+/** Single bounded carrier: preserve every raw Page in the budget sentinel;
+ * only phase flags, membership and a count survive grouping. */
+export function compileObservedSessionEvidenceShard(
+  subject: SemanticSubjectDomain & { readonly teamId: string },
+  time: SemanticTemporalDomains,
+  siteIds: readonly SiteId[],
+  remainingPages: number,
+): CompiledQuery<ObservedSessionEvidencePartitionRow> {
+  return compileD1Query(
+    lowerLogicalPlan(
+      lowerObservedPageEntityShard(
+        "session",
+        subject,
+        time,
+        siteIds,
+        remainingPages,
+        {
+          kind: "expanded-session",
+        },
+      ),
+    ),
+    { tag: "analytics.session-facts.expanded-page-evidence" },
+  ) as CompiledQuery<ObservedSessionEvidencePartitionRow>;
+}
+
+export const OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS = {
+  session: OBSERVED_SESSION_VIEW_BANDS,
+  visitor: OBSERVED_VISITOR_SESSION_BANDS,
+} as const;
+export type ObservedPageEntityBuckets<Grain extends ObservedPageEntityGrain> = {
+  [Band in keyof (typeof OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS)[Grain]]: number;
+};
+export type ObservedPageEntityHistogramShard<
+  Grain extends ObservedPageEntityGrain,
+> = ObservedPageEntityBuckets<Grain> & {
+  readonly candidate_pages: number;
+  readonly sealed_sites?: number | null;
+};
+
+type ObservedCountExpression = SqlExpression<
+  number,
+  { readonly affinity: "integer"; readonly nullable: false }
+>;
+
+function observedPageEntityColumns(
+  candidates: ReturnType<typeof lowerObservedPageEntityShard>,
+  pagePredicate?: ObservedPagePathEquality,
+) {
+  // COUNT is a non-null native integer in the shared, validated lowerer.
+  const pages = candidates.columns.candidate_pages as ObservedCountExpression;
+  const localId = candidates.columns.entity_id as SqlExpression<
+    string | null,
+    { readonly affinity: "text"; readonly nullable: true }
+  >;
+  const present = neq(callFunction("trim", localId), param(""));
+  const eligible = pagePredicate
+    ? and(present, candidates.columns.eligible as Predicate)
+    : present;
+  return { pages, eligible };
+}
+
+function observedOwnedSiteSeal(teamId: string, siteIds: readonly SiteId[]) {
+  // Count owned site records, not compact identities. A fresh owned site
+  // still belongs to the requested domain but has no matching Page key.
+  const sites = scan(schema.sites);
+  const owned = filter(
+    sites,
+    and(
+      eq(sites.columns.team_id, param(teamId)),
+      inList(sites.columns.id, siteIds),
+    ),
+  );
+  return scalar(aggregate(owned, { groupBy: {}, aggregates: { n: count() } }));
+}
+
+/** Exact closed histogram over the same bounded observed fact candidates.
+ * Keep the raw Page budget sentinel even for invalid memberships. The
+ * statement never projects either component of the grouped entity key. */
+export function compileObservedPageEntityHistogramShard<
+  Grain extends ObservedPageEntityGrain,
+>(
+  grain: Grain,
+  subject: SemanticSubjectDomain & { readonly teamId: string },
+  time: SemanticTemporalDomains,
+  siteIds: readonly SiteId[],
+  remainingPages: number,
+  pagePredicate?: ObservedPagePathEquality,
+  sealedScope?: true,
+): CompiledQuery<ObservedPageEntityHistogramShard<Grain>> {
+  if (sealedScope && pagePredicate)
+    throw new AnalyticsRelationalLoweringError(
+      "histogram.scope",
+      "Only an unfiltered report observation may carry this scope seal.",
+    );
+  const candidates = lowerObservedPageEntityShard(
+    grain,
+    subject,
+    time,
+    siteIds,
+    remainingPages,
+    pagePredicate ? { kind: "path", equality: pagePredicate } : undefined,
+  );
+  const { pages, eligible } = observedPageEntityColumns(
+    candidates,
+    pagePredicate,
+  );
+  const observed = (
+    grain === "session" ? pages : candidates.columns.distinct_sessions
+  ) as ObservedCountExpression;
+  const bands: Readonly<
+    Record<string, { readonly min: number; readonly max: number | null }>
+  > = OBSERVED_PAGE_ENTITY_HISTOGRAM_BANDS[grain];
+  const counts = Object.fromEntries(
+    Object.entries(bands).map(([band, { min, max }]) => {
+      const within =
+        max === min
+          ? eq(observed, param(min))
+          : max === null
+            ? gte(observed, param(min))
+            : and(gte(observed, param(min)), lte(observed, param(max)));
+      return [
+        band,
+        count(caseWhen([{ when: and(eligible, within), then: param(1) }])),
+      ];
+    }),
+  );
+  const histogram = aggregate(candidates, {
+    groupBy: {},
+    aggregates: { candidate_pages: sum(pages), ...counts },
+  });
+  const seal = sealedScope
+    ? observedOwnedSiteSeal(subject.teamId, siteIds)
+    : undefined;
+  const projected = project(histogram, {
+    ...histogram.columns,
+    candidate_pages: coalesce(histogram.columns.candidate_pages, param(0)),
+    ...(seal ? { sealed_sites: seal } : {}),
+  });
+  return compileD1Query(lowerLogicalPlan(projected), {
+    tag: `analytics.${grain}-facts.observed-histogram`,
+  }) as CompiledQuery<ObservedPageEntityHistogramShard<Grain>>;
+}
+
+export interface ObservedSessionPageMomentShard {
+  readonly candidate_pages: number;
+  readonly sealed_sites: number | null;
+  readonly session_count: number;
+  readonly page_sum: number;
+  readonly page_square_sum: number;
+}
+
+/** Closed raw fixed-input moments of positive Page counts per observed
+ * site-local Session. No returned identities or sample rows. */
+export function compileObservedSessionPageMomentShard(
+  subject: SemanticSubjectDomain & { readonly teamId: string },
+  time: SemanticTemporalDomains,
+  siteIds: readonly SiteId[],
+  remainingPages: number,
+): CompiledQuery<ObservedSessionPageMomentShard> {
+  const candidates = lowerObservedPageEntityShard(
+    "session",
+    subject,
+    time,
+    siteIds,
+    remainingPages,
+  );
+  const { pages, eligible } = observedPageEntityColumns(candidates);
+  const sampleCarrier = project(candidates, {
+    raw_page_count: pages,
+    observed_page_count: caseWhen([{ when: eligible, then: pages }]),
+  });
+  const sample = sampleCarrier.columns.observed_page_count;
+  const moments = aggregate(sampleCarrier, {
+    groupBy: {},
+    aggregates: {
+      candidate_pages: sum(sampleCarrier.columns.raw_page_count),
+      session_count: count(sample),
+      page_sum: sum(sample),
+      page_square_sum: sum(mul(sample, sample)),
+    },
+  });
+  const projected = project(moments, {
+    session_count: moments.columns.session_count,
+    candidate_pages: coalesce(moments.columns.candidate_pages, param(0)),
+    page_sum: coalesce(moments.columns.page_sum, param(0)),
+    page_square_sum: coalesce(moments.columns.page_square_sum, param(0)),
+    sealed_sites: observedOwnedSiteSeal(subject.teamId, siteIds),
+  });
+  return compileD1Query(lowerLogicalPlan(projected), {
+    tag: "analytics.session-facts.report-page-moments",
+  }) as CompiledQuery<ObservedSessionPageMomentShard>;
+}
+
+export function isObservedPageEntityTime(
+  time: SemanticTemporalDomains,
+): boolean {
+  return (
+    rangeIsSafe(time.candidate) &&
+    Number.isSafeInteger(time.capturedAtMs) &&
+    time.filter === undefined &&
+    time.read.kind === "bounded" &&
+    time.read.range.startMs === time.candidate.startMs &&
+    time.read.range.endExclusiveMs === time.candidate.endExclusiveMs
+  );
 }

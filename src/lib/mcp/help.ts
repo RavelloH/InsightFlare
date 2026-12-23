@@ -29,7 +29,11 @@ import {
   type Tool,
   visible,
 } from "./contract";
-import { dashboardWriteSchemas } from "./dashboard-resource";
+import {
+  dashboardWriteSchemaLinks,
+  dashboardWriteSchemaModule,
+  dashboardWriteSchemas,
+} from "./dashboard-resource";
 import { describeExplore, exploreHelpParams } from "./explore-help";
 import {
   type Extra,
@@ -145,7 +149,7 @@ export function describeMcpTool(principal: ScopePrincipal, args: unknown) {
   return {
     ...result,
     searchIgnored:
-      "search only filters directories: the root directory, topic=skills, the query tool's query list, and dashboard definitions or visualizations. Drop item, or use get_help({ search }) to search everything.",
+      "search only filters directories: the root directory, topic=skills, the query tool's query list, and dashboard definitions, visualizations or the full Canvas V2 preset catalog. Drop item, or use get_help({ search }) to search everything.",
   };
 }
 
@@ -179,8 +183,14 @@ function describeHelp(
   const q = search?.trim();
   function page<T extends { id: string }>(
     entries: readonly T[],
-    matcher: (entry: T, search: string) => boolean = (entry, search) =>
-      textMatchesSearch(searchableText(entry), search),
+    {
+      matcher = (entry, search) =>
+        textMatchesSearch(searchableText(entry), search),
+      maxPageSize = Infinity,
+    }: {
+      matcher?: (entry: T, search: string) => boolean;
+      maxPageSize?: number;
+    } = {},
   ) {
     if (q) state.searched = true;
     const matches = entries.filter((entry) => !q || matcher(entry, q));
@@ -188,7 +198,10 @@ function describeHelp(
       ? matches.findIndex((entry) => entry.id === cursor)
       : -1;
     if (cursor && index < 0) throw Error("invalid_cursor");
-    const selected = matches.slice(index + 1, index + 1 + (limit ?? 20));
+    const selected = matches.slice(
+      index + 1,
+      index + 1 + Math.min(limit ?? 20, maxPageSize),
+    );
     const hasMore = index + 1 + selected.length < matches.length;
     return {
       items: selected,
@@ -240,12 +253,14 @@ function describeHelp(
       tools: Object.keys(tools),
       topics: page(
         topics.map(({ id }) => ({ id })),
-        ({ id }, search) => {
-          const entry = topics.find((topic) => topic.id === id);
-          return textMatchesSearch(
-            entry ? [entry.id, entry.summary, ...(entry.items ?? [])] : [id],
-            search,
-          );
+        {
+          matcher: ({ id }, search) => {
+            const entry = topics.find((topic) => topic.id === id);
+            return textMatchesSearch(
+              entry ? [entry.id, entry.summary, ...(entry.items ?? [])] : [id],
+              search,
+            );
+          },
         },
       ),
       ...(q ? { matches: rootSearchMatches(q) } : {}),
@@ -269,7 +284,7 @@ function describeHelp(
               : {}),
             help: { topic: "skills", item: entry.id },
           })),
-          (entry, search) => skillMatchesSearch(entry.id, search),
+          { matcher: (entry, search) => skillMatchesSearch(entry.id, search) },
         ),
       };
     const skill = readAgentSkill(selectedItem, "mcp");
@@ -378,6 +393,15 @@ function describeHelp(
     };
   }
   if (topic === "save_resource" && selectedItem) {
+    if (detail === "schema" && selectedItem.startsWith("dashboard_schema_")) {
+      const schema = dashboardWriteSchemaModule(selectedItem);
+      if (!schema) throw Error("invalid_topic");
+      return {
+        item,
+        schema,
+        schemaModules: dashboardWriteSchemaLinks,
+      };
+    }
     const guide = domainHelp("resources", selectedItem, detail);
     if (!guide) throw Error("invalid_topic");
     if (selectedItem === "dashboard")
@@ -385,7 +409,12 @@ function describeHelp(
         item,
         ...guide,
         ...(detail === "schema"
-          ? { dataSchemas: dashboardWriteSchemas() }
+          ? {
+              dataSchemas: dashboardWriteSchemas(),
+              schemaModules: dashboardWriteSchemaLinks,
+              schemaUsage:
+                "V1 remains an input format and new saves return V2. Resolve Canvas V2 $ref identifiers by fetching the listed Help items and registering each schema by its $id; do not fetch the URNs over the network. Validation also applies stored-version, layout, role, authorization, and CAS checks.",
+            }
           : {}),
       };
     if (
@@ -420,8 +449,13 @@ function describeHelp(
     if (topic === "dashboard") {
       const entries = guide as typeof guide & {
         definitions?: readonly { id: string }[];
+        presets?: readonly { id: string }[];
         visualizations?: readonly { type: string }[];
       };
+      if (item === "canvas_v2" && entries.presets) {
+        const { presets, ...rest } = entries;
+        return { ...rest, presets: page(presets, { maxPageSize: 20 }) };
+      }
       if (entries.definitions) {
         const { definitions, ...rest } = entries;
         return { ...rest, definitions: page(definitions) };

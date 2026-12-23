@@ -7,9 +7,14 @@ import type {
   DemoFilteredFacts,
   DemoVisitFact,
 } from "@/lib/demo/realtime/types";
-const { mockApplyDemoFilters, mockBuildDemoFactDataset } = vi.hoisted(() => ({
-  mockApplyDemoFilters: vi.fn(),
-  mockBuildDemoFactDataset: vi.fn(),
+const { mockApplyDemoFilters, mockBuildDemoFactDataset, mockSiteEvents } =
+  vi.hoisted(() => ({
+    mockApplyDemoFilters: vi.fn(),
+    mockBuildDemoFactDataset: vi.fn(),
+    mockSiteEvents: vi.fn(),
+  }));
+vi.mock("@/lib/demo/realtime/events-facts", () => ({
+  createDemoSiteEventFacts: mockSiteEvents,
 }));
 vi.mock("@/lib/demo/realtime/fact-builder", async () => {
   const actual = await vi.importActual<typeof FactBuilder>(
@@ -22,6 +27,67 @@ vi.mock("@/lib/demo/realtime/fact-builder", async () => {
   };
 });
 describe("mock/analytics-retention coverage", () => {
+  it("builds event cohorts from the start event and counts only return events", () => {
+    const visits = [
+      makeVisit({ visitId: "u1", visitorId: "u1", startedAt: 1_000 }),
+      makeVisit({ visitId: "u2", visitorId: "u2", sessionId: "s2" }),
+      makeVisit({ visitId: "u3", visitorId: "u3", sessionId: "s3" }),
+    ];
+    const event = (name: string, visit: DemoVisitFact, occurredAt: number) => ({
+      eventId: `${name}-${visit.visitId}-${occurredAt}`,
+      eventName: name,
+      occurredAt,
+      receivedAt: occurredAt,
+      sequence: 0,
+      visit,
+    });
+    mockBuildDemoFactDataset.mockReturnValue(makeDataset(visits));
+    mockApplyDemoFilters.mockReturnValue(makeFiltered(visits));
+    mockSiteEvents.mockReturnValue([
+      event("signup", visits[0]!, 1_000),
+      event("purchase", visits[0]!, 3_600_000 + 1_000),
+      event("signup", visits[1]!, 2_000),
+      event("purchase", visits[2]!, 3_000),
+    ]);
+
+    expect(
+      generateDemoRetention("site", {
+        from: 0,
+        to: 2 * 3_600_000,
+        granularity: "hour",
+        timeZone: "UTC",
+        startEvent: "custom:signup",
+        returnEvent: "custom:purchase",
+      }),
+    ).toEqual({
+      ok: true,
+      granularity: "hour",
+      cohorts: [
+        {
+          bucket: 0,
+          size: 2,
+          periods: [{ index: 1, visitors: 1, rate: 0.5 }],
+        },
+      ],
+    });
+  });
+
+  it("ignores retention event params that are not event keys", () => {
+    const visits = [makeVisit({ visitorId: "u1", startedAt: 1_000 })];
+    mockBuildDemoFactDataset.mockReturnValue(makeDataset(visits));
+    mockApplyDemoFilters.mockReturnValue(makeFiltered(visits));
+    mockSiteEvents.mockClear();
+
+    generateDemoRetention("site", {
+      from: 0,
+      to: 3_600_000,
+      granularity: "hour",
+      timeZone: "UTC",
+      startEvent: "signup",
+    });
+    expect(mockSiteEvents).not.toHaveBeenCalled();
+  });
+
   it("builds retention cohorts from first visitor bucket and weighted visitors", () => {
     const visits = [
       makeVisit({ visitId: "u1-a", visitorId: "u1", startedAt: 1_000 }),

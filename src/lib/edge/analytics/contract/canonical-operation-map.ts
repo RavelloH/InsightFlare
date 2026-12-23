@@ -201,6 +201,14 @@ export type CanonicalReferrersResult = ReferrersResult | ReferrerSummaryResult;
 
 export interface RetentionQuery extends BaseQuery {
   readonly granularity?: Interval;
+  /**
+   * Event keys (`custom:<name>` / `system:<name>`). With either set, cohorts
+   * come from events: a visitor joins in the first bucket with the start
+   * event (any event when unset) and counts in each later bucket with the
+   * return event (any event when unset). Without both, cohorts use visits.
+   */
+  readonly startEvent?: string;
+  readonly returnEvent?: string;
 }
 
 /** Revenue summary: a site time window and an optional ISO 4217 currency. */

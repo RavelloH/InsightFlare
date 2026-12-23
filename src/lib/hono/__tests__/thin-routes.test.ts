@@ -282,7 +282,38 @@ describe("thin Hono route modules", () => {
     const skillDirectory = (await skillIndex.json()) as {
       skills: { id: string; href: string }[];
     };
-    expect(skillDirectory.skills).toHaveLength(27);
+    expect(skillDirectory.skills.map(({ id }) => id).sort()).toEqual(
+      [
+        "connect_and_authorize",
+        "service_health",
+        "team_usage",
+        "site_inventory",
+        "project_inventory_and_management",
+        "site_traffic_overview",
+        "team_traffic_overview",
+        "site_traffic_comparison",
+        "team_traffic_comparison",
+        "site_traffic_segmentation",
+        "team_traffic_segmentation",
+        "page_referrer_and_filter_exploration",
+        "performance_analysis",
+        "event_analysis",
+        "revenue_analysis",
+        "event_schema_exploration",
+        "funnel_analysis_and_management",
+        "goal_analysis_and_management",
+        "site_annotation_management",
+        "retention_analysis",
+        "visitor_and_session_investigation",
+        "realtime_monitoring",
+        "saved_filter_inspection",
+        "site_management",
+        "site_settings_management",
+        "batch_reporting",
+        "tracker_installation_and_ingestion",
+        "scoped_visit_scalars",
+      ].sort(),
+    );
     for (const entry of skillDirectory.skills) {
       const response = await wellKnownRoutes.fetch(
         request(entry.href),

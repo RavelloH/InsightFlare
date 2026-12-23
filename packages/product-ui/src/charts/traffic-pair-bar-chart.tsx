@@ -21,6 +21,14 @@ import {
 import type { ChartAnnotation } from "../annotations/annotation-layout";
 import { ChartAnnotationLayer } from "../annotations/chart-annotation-layer";
 import { cn } from "../utils/cn";
+import {
+  CHART_FLUSH_MARGIN,
+  CHART_GRID,
+  CHART_LEGEND_CONTENT_CLASS,
+  CHART_MIN_TICK_GAP,
+  CHART_TICK,
+  chartPlotMargin,
+} from "./chart-chrome";
 import { intlLocale } from "./chart-format";
 import {
   type ChartAxisDateFormat,
@@ -259,15 +267,11 @@ const TrafficPairRegularBarChart = memo(function TrafficPairRegularBarChart({
       >
         <BarChart
           data={chartDataForDisplay}
-          margin={
-            compact
-              ? { left: 0, right: 0, top: 0, bottom: 0 }
-              : { left: 0, right: 8 }
-          }
+          margin={compact ? CHART_FLUSH_MARGIN : chartPlotMargin(true, 8)}
           barCategoryGap={comparisonChartData ? "12%" : undefined}
           barGap={comparisonChartData ? 2 : 0}
         >
-          {compact ? null : <CartesianGrid vertical={false} />}
+          {compact ? null : <CartesianGrid {...CHART_GRID} />}
           {compact ? null : (
             <XAxis
               dataKey="timestampMs"
@@ -276,8 +280,9 @@ const TrafficPairRegularBarChart = memo(function TrafficPairRegularBarChart({
               }
               tickLine={false}
               axisLine={false}
+              tick={CHART_TICK}
               tickMargin={8}
-              minTickGap={14}
+              minTickGap={CHART_MIN_TICK_GAP}
             />
           )}
           {compact ? null : (
@@ -289,6 +294,7 @@ const TrafficPairRegularBarChart = memo(function TrafficPairRegularBarChart({
               allowDecimals={false}
               tickLine={false}
               axisLine={false}
+              tick={CHART_TICK}
               tickMargin={4}
             />
           )}
@@ -394,7 +400,13 @@ const TrafficPairRegularBarChart = memo(function TrafficPairRegularBarChart({
             />
           ) : null}
           {showLegend && !compact ? (
-            <ChartLegend content={<ChartLegendContent className="pt-4" />} />
+            <ChartLegend
+              content={
+                <ChartLegendContent
+                  className={`pt-4 ${CHART_LEGEND_CONTENT_CLASS}`}
+                />
+              }
+            />
           ) : null}
         </BarChart>
       </ChartContainer>

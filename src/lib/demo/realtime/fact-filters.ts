@@ -2,6 +2,7 @@ import {
   classifyTrafficChannel,
   type TrafficChannelId,
 } from "@/lib/analytics/traffic-channel-rules";
+import { buildDemoCanvasEvents } from "@/lib/demo/realtime/canvas-events";
 import {
   createDemoCustomEventFacts,
   createDemoSiteEventFacts,
@@ -588,7 +589,7 @@ function applyCanonicalDemoFilters(
       fields: fieldsFor(visit, evaluationFacts),
       candidateFields: fieldsFor(visit, candidateFacts),
     }));
-    const events = (
+    const eventSource =
       usesEventIdentity && filters.siteId
         ? createDemoSiteEventFacts(
             filters.siteId,
@@ -596,24 +597,42 @@ function applyCanonicalDemoFilters(
             evaluationDataset.from,
             evaluationDataset.to,
           )
-        : createDemoCustomEventFacts(evaluationDataset.visits)
-    ).map((event) => ({
-      kind: "event" as const,
-      id: event.eventId,
-      visitId: event.visit.visitId,
-      sessionId: event.visit.sessionId,
-      visitorId: event.visit.visitorId,
-      time: event.occurredAt,
-      fields: {
-        ...fieldsFor(event.visit, evaluationFacts),
-        ...demoEventFilterFields(event),
-      },
-      candidateFields: {
-        ...fieldsFor(event.visit, candidateFacts),
-        ...demoEventFilterFields(event),
-      },
-      payload: demoEventRecordPayload(event),
-    }));
+        : createDemoCustomEventFacts(evaluationDataset.visits);
+    const modelSource = filters.siteId
+      ? buildDemoCanvasEvents(
+          filters.siteId,
+          evaluationDataset.visits,
+          evaluationDataset.from,
+          evaluationDataset.to,
+        )
+      : [];
+    const events = [...eventSource, ...modelSource].map((event) => {
+      const known = "sequence" in event;
+      const eventFields = known
+        ? demoEventFilterFields(event)
+        : {
+            "event.name": event.eventName,
+            "event.key": "custom:" + event.eventName,
+            "event.source": event.source,
+          };
+      return {
+        kind: "event" as const,
+        id: event.eventId,
+        visitId: event.visit?.visitId,
+        sessionId: event.visit?.sessionId,
+        visitorId: event.visit?.visitorId,
+        time: event.occurredAt,
+        fields: {
+          ...(event.visit ? fieldsFor(event.visit, evaluationFacts) : {}),
+          ...eventFields,
+        },
+        candidateFields: {
+          ...(event.visit ? fieldsFor(event.visit, candidateFacts) : {}),
+          ...eventFields,
+        },
+        payload: known ? demoEventRecordPayload(event) : event.properties,
+      };
+    });
     const evaluation = evaluateFilterDocument(
       normalized,
       {

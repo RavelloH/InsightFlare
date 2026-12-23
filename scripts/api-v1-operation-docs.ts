@@ -254,30 +254,32 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
         revision: 3,
         createdAt: 1797250000,
         updatedAt: 1797250300,
-        configVersion: 1,
+        configVersion: 2,
         cardCount: 1,
         config: {
+          version: 2,
           defaults: {},
           cards: [
             {
               id: "views",
               title: "Views",
-              visualization: { type: "metric", options: {} },
-              slots: {
-                value: {
-                  type: {
-                    definitionId: "traffic.views",
-                    shape: "scalar",
-                    semanticParams: {},
-                  },
-                  bindings: [
-                    {
-                      id: "views-binding",
-                      source: { type: "site", siteId: "site_123" },
-                      context: { filterMode: "inherit" },
-                    },
-                  ],
+              queries: [
+                {
+                  id: "views",
+                  kind: "fixed",
+                  definitionId: "traffic.views",
+                  shape: "scalar",
+                  source: { type: "site", siteId: "site_123" },
+                  context: { filterMode: "inherit" },
                 },
+              ],
+              transforms: [],
+              visualization: {
+                mode: "preset",
+                presetId: "metric",
+                presetVersion: 1,
+                bindings: { value: [{ datasetId: "views", fieldId: "value" }] },
+                options: {},
               },
             },
           ],
@@ -626,6 +628,17 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
       reference: { timeRange: { kind: "preset", preset: "last_week" } },
       page: { limit: 10 },
       sort: { by: "change.views.relative", direction: "desc" },
+    },
+  },
+
+  "team.analytics.explore": {
+    summary: "Explore exact analytics for authorized sites",
+    description:
+      "Runs only nine raw capabilities for one authorized site, an all-or-nothing set of 2–50 distinct sites, or the credential's team: visit.views, visit.sessions, visit.site_local_visitors, visit.views_by_site, visit.views_by_hour, event.count, event.count_by_site, event.count_by_hour, session.observed_views_histogram, and visitor.observed_sessions_histogram. Named Event counts and rankings require one custom: or system: event key. Site rankings need 1–50 authorized sites; hourly Visit and Event counts need a half-open absolute range of at most 100 complete reporting-hour buckets and an explicit IANA time zone. Use discover, then validate or explain to check the same static plan without reading facts; explain reports planned fact statements, not authorization reads. Execute enforces actual fact limits. Both histograms use only observed Pages in the half-open report window (up to 90 days; outside is unknown). Session view bands are 1, 2, 3–5, and 6+; Visitor bands count distinct observed nonblank Session keys per site-local Visitor: 0, 1, 2, and 3+. Only histograms accept an optional pageObservations object: one case-sensitive page.path eq value after trimming, applied before entity grouping. All report Pages still count against the 20,000-Page execution budget. No general filter DSL, arbitrary grouping, comparison, or whole-session inference. An empty histogram has null buckets and a reason; a Visitor's zero-session band is a measured value. General single-site Explore remains available.",
+    requestExample: {
+      mode: "execute",
+      subject: { type: "team" },
+      query: { capability: "visit.views", timeRange: last7Days },
     },
   },
 

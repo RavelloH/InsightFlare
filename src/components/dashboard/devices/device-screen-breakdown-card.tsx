@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DonutChart,
   type DonutChartDataPoint,
+  useHeldHighlight,
 } from "@insightflare/product-ui/charts";
 import { AsyncContent as ContentSwitch } from "@insightflare/ui/async-content";
 import { Button } from "@insightflare/ui/button";
@@ -260,7 +261,7 @@ function ScreenCategoryPieCard({
 
     return { current, comparison };
   }, [bucketSummary, comparisonBucketSummary, messages]);
-  const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
+  const [highlightedKey, setHighlightedKey] = useHeldHighlight();
   const hasComparison = donutData.comparison !== undefined;
   const chartData = donutData.current;
 
@@ -301,7 +302,7 @@ function ScreenCategoryPieCard({
               {percentFormat(locale, item.share)}
             </span>
             {comparisonItem ? (
-              <span className="font-mono tabular-nums text-chart-secondary">
+              <span className="font-mono tabular-nums text-chart-secondary-3">
                 {percentFormat(locale, comparisonItem.share)}
               </span>
             ) : null}

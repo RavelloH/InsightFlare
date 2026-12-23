@@ -1,4 +1,7 @@
 export {
+  type FittedFunnelLabels,
+  fittedFunnelSteps,
+  FittedFunnelVisualization,
   FunnelChangeRateInline,
   type FunnelChangeRateInlineProps,
   funnelComparisonChange,

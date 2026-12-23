@@ -2400,6 +2400,31 @@ describe("P5 final: visit-derived real production Readers over typed Event paylo
       expect(
         retention.cohorts.reduce((sum, cohort) => sum + cohort.size, 0),
       ).toBe(1);
+      const eventRetention = await queryRetentionFromD1(
+        env,
+        "site-a",
+        WINDOW,
+        ready("retention"),
+        "minute",
+        { startEvent: "custom:purchase", returnEvent: "custom:purchase" },
+      );
+      expect(
+        eventRetention.cohorts.map((cohort) => ({
+          size: cohort.size,
+          returned: cohort.periods.reduce((sum, p) => sum + p.visitors, 0),
+        })),
+      ).toEqual([{ size: 1, returned: 1 }]);
+      const neverReturned = await queryRetentionFromD1(
+        env,
+        "site-a",
+        WINDOW,
+        ready("retention"),
+        "minute",
+        { startEvent: "custom:purchase", returnEvent: "custom:missing" },
+      );
+      expect(neverReturned.cohorts).toEqual([
+        expect.objectContaining({ size: 1, periods: [] }),
+      ]);
       const geo = await queryGeoPointAggregate(
         env,
         "site-a",

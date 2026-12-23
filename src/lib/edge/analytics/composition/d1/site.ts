@@ -891,6 +891,10 @@ export function registerSiteContractProviders(
             parseRetentionGranularity(
               stringField(request, "granularity", "week"),
             ),
+            {
+              startEvent: request.startEvent,
+              returnEvent: request.returnEvent,
+            },
           ),
         };
       }),

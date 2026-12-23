@@ -9,6 +9,18 @@ import {
   type PaginationMeta,
 } from "@/lib/pagination";
 
+import type { ExploreFactBrush } from "./explore-fact-brush";
+import {
+  type ExploreStatistic,
+  exploreStatisticFields,
+  type ExploreStatisticResults,
+  type ExploreStatisticRollup,
+  exploreStatisticRollupSchema,
+  exploreStatisticSchema,
+  type scalarExploreStatisticSchema,
+  validateExploreStatistics,
+} from "./explore-statistics";
+
 export type {
   EventFieldValuesQuery,
   EventQuery,
@@ -93,10 +105,15 @@ const eventCountMeasureSchema = z
   })
   .strict();
 
+const eventStatisticField = z.strictObject({
+  kind: z.literal("property"),
+  path: eventPropertyPathSchema,
+  valueType: z.literal("number"),
+});
 const eventNumericMeasureSchema = z
   .object({
     id: eventColumnIdSchema,
-    operation: z.enum(["sum", "avg", "min", "max"]),
+    operation: z.enum(["sum", "avg", "min", "max", "count_present"]),
     field: z
       .object({
         kind: z.literal("property"),
@@ -144,7 +161,12 @@ export const EventExploreBaseParamsSchema = z
   .object({
     eventTargets: z.array(EventTargetInputSchema).min(1).max(50).optional(),
     grain: z.enum(["event", "visit"]).default("event"),
-    measures: z.array(EventMeasureSchema).min(1).max(5),
+    measures: z.array(EventMeasureSchema).max(5),
+    statistics: z
+      .array(exploreStatisticSchema(eventStatisticField))
+      .max(5)
+      .optional(),
+    statisticRollup: exploreStatisticRollupSchema.optional(),
     dimensions: z.array(EventDimensionSchema).max(3).default([]),
     interval: z.enum(["minute", "hour", "day", "week", "month"]).optional(),
     page: z
@@ -164,7 +186,15 @@ export const EventExploreBaseParamsSchema = z
 
 export const EventExploreParamsSchema =
   EventExploreBaseParamsSchema.superRefine((query, context) => {
+    validateExploreStatistics(query, context);
+    if (query.statisticRollup && !query.statistics?.length)
+      context.addIssue({
+        code: "custom",
+        path: ["statisticRollup"],
+        message: "A statistic rollup requires at least one statistic.",
+      });
     const ids = [
+      ...(query.statistics ?? []).map(({ id }) => id),
       ...query.measures.map((measure) => measure.id),
       ...query.dimensions.map((dimension) => dimension.id),
     ];
@@ -198,6 +228,12 @@ export const EventExploreParamsSchema =
     }
 
     if (query.grain === "visit") {
+      if (query.statistics?.length)
+        context.addIssue({
+          code: "custom",
+          path: ["statistics"],
+          message: "Event statistics require Event grain.",
+        });
       if (
         query.dimensions.some((dimension) => dimension.field.kind !== "visit")
       ) {
@@ -226,7 +262,11 @@ export const EventExploreParamsSchema =
       }
     }
 
+    const statisticalMoneyFields = exploreStatisticFields(
+      query.statistics,
+    ).some(({ path }) => path === "/amountMinor");
     const hasMinorUnitMeasure =
+      statisticalMoneyFields ||
       query.measures.some(
         (measure) =>
           measure.operation !== "count" &&
@@ -283,6 +323,35 @@ export const EventExploreParamsSchema =
       });
     }
 
+    if (
+      mayContainSystemRevenue &&
+      statisticalMoneyFields &&
+      query.statistics?.some(
+        (stat) =>
+          exploreStatisticFields([stat]).some(
+            ({ path }) => path === "/amountMinor",
+          ) && !["first", "last", "range"].includes(stat.operation),
+      )
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["statistics"],
+        message:
+          "Exact minor-unit statistics support first, last, and range only.",
+      });
+
+    if (
+      mayContainSystemRevenue &&
+      statisticalMoneyFields &&
+      query.statisticRollup?.operation === "avg"
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["statisticRollup"],
+        message:
+          "Minor-unit amounts cannot be averaged per visitor; use sum, min, or max.",
+      });
+
     if (query.comparison && query.page?.cursor) {
       context.addIssue({
         code: "custom",
@@ -297,15 +366,21 @@ export type EventFieldRef = z.infer<typeof EventFieldRefSchema>;
 export type EventMeasure = z.infer<typeof EventMeasureSchema>;
 export type EventDimension = z.infer<typeof EventDimensionSchema>;
 export type EventExploreParams = z.infer<typeof EventExploreParamsSchema>;
+export type EventExploreStatisticField = z.infer<typeof eventStatisticField>;
 
 export type EventExploreInterval = "minute" | "hour" | "day" | "week" | "month";
 
 export interface EventExploreQuery extends BaseQuery {
+  /** Trusted private Canvas raw-row restriction. Public DTOs do not admit it. */
+  readonly factBrush?: ExploreFactBrush;
   /** Trusted transport-generated identity; never accepted from the public DTO. */
   readonly authorizationFingerprint?: string;
   readonly eventTargets?: readonly EventTargetInput[];
   readonly grain: "event" | "visit";
   readonly measures: readonly EventMeasure[];
+  readonly statistics?: readonly ExploreStatistic<EventExploreStatisticField>[];
+  /** Reduce facts per visitor before the statistics; see the contract. */
+  readonly statisticRollup?: ExploreStatisticRollup;
   readonly dimensions?: readonly EventDimension[];
   readonly interval?: EventExploreInterval;
   readonly page?: PageRequest;
@@ -327,6 +402,7 @@ export interface EventExploreRow {
   readonly key: string;
   readonly dimensions: Readonly<Record<string, EventExploreDimensionValue>>;
   readonly measures: Readonly<Record<string, number | string | null>>;
+  readonly statistics?: ExploreStatisticResults;
 }
 
 export interface EventExploreColumn {
@@ -334,6 +410,7 @@ export interface EventExploreColumn {
   readonly role: "dimension" | "measure";
   readonly field?: EventFieldRef;
   readonly operation?: EventMeasure["operation"];
+  readonly statistic?: z.infer<typeof scalarExploreStatisticSchema>;
   readonly valueType: "string" | "number" | "boolean" | "integer" | "decimal";
   readonly nullable: boolean;
   readonly unit: string | null;

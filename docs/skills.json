@@ -236,6 +236,8 @@
         "core.team.dashboards.get"
       ],
       "decisionBranches": [
+        "To inspect an accessible Canvas definition, request includeConfig=true with configVersion=2; this is a definition read, not a card query or a migration write.",
+        "Treat configVersion as the wire representation, not the resource revision; storedConfigVersion may describe a normalized legacy resource.",
         "If the token lacks the required scope, explain the missing permission."
       ],
       "result": "Report usage values with their units, period, and any reported limits."
@@ -384,7 +386,8 @@
       "decisionBranches": [
         "Validate dimensions against the selected analytics schema.",
         "Use cross-breakdown when the question requires two dimensions.",
-        "Use site.analytics.explore with source=visit for custom measures and dimensions; read its operation schema first and preserve per-group distinct counts and ratios."
+        "Use site.analytics.explore with source=visit for custom measures and dimensions; read its operation schema first and preserve per-group distinct counts and ratios.",
+        "Request bounded statistics explicitly when needed. Use paired histogram cells for joint distributions, and report precision, null or missing observations, and out-of-range samples without filling them with synthetic zeros."
       ],
       "result": "Report ranked segments, selected metrics, filters, and the portion of traffic represented."
     },
@@ -405,6 +408,29 @@
         "Validate dimensions against the team analytics schema."
       ],
       "result": "Report ranked segments, selected metrics, filters, and the portion of traffic represented."
+    },
+    {
+      "id": "scoped_visit_scalars",
+      "intent": "Read exact raw Visit or named Event counts, site rankings, hourly views, or observed Session and Visitor histograms across authorized sites.",
+      "scope": "team",
+      "requiredContext": [
+        "approved subject",
+        "time range"
+      ],
+      "preparation": [
+        "team.analytics.schema"
+      ],
+      "operations": [
+        "team.analytics.explore"
+      ],
+      "decisionBranches": [
+        "Use mode=discover for the chosen subject. Select one of the supported capabilities: visit.views, visit.sessions, visit.site_local_visitors, visit.views_by_site, visit.views_by_hour, event.count, event.count_by_site, event.count_by_hour, session.observed_views_histogram, or visitor.observed_sessions_histogram.",
+        "Event counts and rankings need one custom:<name> or system:<registered name> key. Ranking requires 1 to 50 authorized sites; hourly series requires an absolute range with an explicit IANA zone and at most 100 complete reporting-hour buckets.",
+        "Histograms group only observed Pages in the half-open report window, up to 90 days: views per site-local Session in bands 1, 2, 3–5, 6+; distinct nonblank Session keys per site-local Visitor in bands 0, 1, 2, 3+. Outside the report is unknown. Histograms alone support one optional pageObservations condition with field=page.path and operator=eq; compare the trimmed path case-sensitively before grouping. Every report Page counts against the 20,000-Page limit, even if it does not match. No general filter DSL, comparisons, arbitrary grouping, or inference over whole Sessions.",
+        "Validate and explain check the same static plan as execute without reading facts. If execute exceeds the fact budget, shorten the range or select fewer sites.",
+        "Use the credential's existing team. An explicit site set must contain 2–50 distinct accessible sites; reject rather than silently omit an inaccessible requested site."
+      ],
+      "result": "Report the exact measure and window. Do not add per-site distinct counts or observed histograms across windows or claim cross-site unique identities. A scalar is null for an empty authorized subject and zero for no qualifying facts or identities. An empty histogram has null buckets and a reason; a Visitor in the zero-session band is an observation. Unlinked Events count on their own site and time. Rankings return stable site IDs, not names, and omit zero rows. Hourly rows omit gaps and include UTC start/end and offset to distinguish repeated local hours."
     },
     {
       "id": "page_referrer_and_filter_exploration",

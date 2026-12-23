@@ -159,35 +159,45 @@ export const queryDetails = {
   explore: {
     parameters: {
       source:
-        "Required: visit or event. Select the corresponding schema branch.",
+        "Required: visit, event, session or visitor. Select the corresponding schema branch.",
       grain:
-        "Visit uses visit; Event uses event or linked visit grain. Linked Visit grain permits only Visit dimensions, visit/session/visitor counts or distinct Visit fields.",
+        "Visit, Session and Visitor each use their own grain; Event uses event or linked visit grain. Linked Visit grain permits only Visit dimensions, visit/session/visitor counts or distinct Visit fields.",
       eventTargets:
         "Event source only: optional 1–50 observed eventKey strings, bare ordinary event names or {system:true,name} for a registered system event. Tagged keys are normalized only by Explore.",
       measures:
-        "1–5 unique named measures using the selected source's metric or aggregate contract.",
+        "Named measures for the source. Choose 1–5 measures and statistics combined. Supply measures: [] for a statistics-only query.",
+      statistics:
+        "Optional {id,operation,field,...} projections on numeric facts. Visit supports durationMs; Session and Visitor also support their view, event and session counts; Event grain supports authorized numeric payload fields, not linked Visit grain. Use capability listing for arguments, constraints and examples.",
+      statisticRollup:
+        'Event statistics only: optional {by:"visitor",operation:count|sum|avg|min|max}. Each visitor\'s values in a group are reduced first, then every statistic runs across those per-visitor values.',
       dimensions:
-        "At most three named dimensions supported by the source and permission-aware capability list. IDs must not collide with measures.",
+        "At most three named dimensions supported by the source and permission-aware capability list. IDs must not collide with measures or statistics.",
       interval:
-        "Specify exactly when a visitedAt or occurredAt dimension is requested, according to source.",
+        "Specify exactly when a time dimension is requested: visitedAt, occurredAt, startedAt, firstSeenAt or lastSeenAt, according to source.",
       page: "Optional limit 1–100 (default 50); pass the returned cursor unchanged with the same query.",
-      sort: "Optional declared column ID and asc/desc.",
+      sort: "Optional declared dimension, measure or scalar statistic ID and asc/desc; not a distribution.",
       comparison:
         "Optional explicit reference time range and comparison parameters from the schema; bounded first-page query, incompatible with cursor continuation.",
     },
     resultFields: {
-      "data.source": "Visit or Event fact source.",
-      "data.columns[]": "Declared IDs, roles, types, units and nullability.",
+      "data.source": "Visit, Event, Session or Visitor rows.",
+      "data.columns[]":
+        "Declared IDs, roles, types, units and nullability. Scalar statistics also declare their statistic operation.",
       "data.rows[]":
-        "Stable row key, dimensions keyed by column ID as {kind:value,value} / {kind:null} / {kind:missing}, and measures keyed by column ID as number, exact decimal string or null.",
+        "Stable row key, dimensions keyed by column ID as {kind:value,value} / {kind:null} / {kind:missing}, and measures keyed by column ID as number, decimal string or null. Check statistic precision before treating a computed decimal as exact.",
+      "data.rows[].statistics":
+        "Optional results keyed by statistic ID with value or distribution, sample counts, and precision. Scalar values also appear in measures. Read structured histogram, box, density or CDF values here, not as raw facts.",
       "data.pagination": "Bounded page continuation.",
       "data.comparison": "Optional reference time and reference rows.",
     },
     interpretation: [
       "Source, grain and filter scope are separate. Standalone events do not create visits or sessions. Distinct counts and rates cannot be added across groups.",
       "Visit bounces use qualifying single-visit sessions in the entire unfiltered window; divide by distinct Visit sessions in each group. Empty denominator is null.",
+      "Session and Visitor rows are assembled from the Visits and Events inside the window, per site. First and last values are not lifetime ones. Their counts and views add across groups; their averages and rates do not. Filters must select whole rows (scope auto, session or visitor).",
       "Event evidence incurs bounded raw budgets; exceeding the budget is an error, not partial totals. Visit-only queries do not incur Event budgets.",
-      "Exact money amounts are integer minor-unit text; do not mix currencies. OAuth payload projection requires event_schema:read and analytics_detail:read. See capabilities for permitted fields.",
+      "Exact minor-unit text cannot mix currencies. System purchase/refund statistics support first, last and range with an explicit currency group. OAuth payload projections, including both weights and paired fields, require event_schema:read and analytics_detail:read.",
+      "One distribution per query. Two-dimensional histograms count real same-fact pairs; contours are not returned. Histogram-derived density and CDF are marked approximations. Do not infer samples, Tukey outliers, or full coverage from missing bins or clipped axes.",
+      "Statistics run on bounded authorized facts, not hourly averages. Read valid/null/missing counts and tails; compare periods independently. If execution exceeds budget, narrow time, grouping or bin counts rather than presenting partial totals.",
       "For event.key/source filters use Explore's validate mode rather than generic process_filter. Discover the target capability first. Read filter/event_identity for identity mapping and nested selectors.",
     ],
   },

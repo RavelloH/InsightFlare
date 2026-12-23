@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { queryPolicyForAudience } from "@/lib/edge/analytics/contract/policy";
 import type {
   EpochMs,
   ReportingTimeZone,
@@ -16,6 +17,7 @@ import {
 import {
   createSemanticSubjectDomain,
   isCanonicalSemanticSubjectDomain,
+  semanticSubjectAuthorizationKey,
   semanticSubjectFromQuerySubject,
 } from "@/lib/edge/analytics/engine/semantic/subject";
 import {
@@ -130,6 +132,78 @@ describe("semantic foundation", () => {
         siteIds: [],
       }),
     ).toThrow("exactly one authorized site");
+  });
+
+  it("isolates canonical authorized membership, grants and projection in the authority key", () => {
+    const teamId = "team-1" as TeamId;
+    const a = "a" as SiteId;
+    const b = "b" as SiteId;
+    const input = [b, a, b];
+    const selected = createSemanticSubjectDomain({
+      origin: "sites",
+      siteIds: input,
+      teamId,
+    });
+    input.push("new" as SiteId);
+    expect(selected.siteIds).toEqual([a, b]);
+    expect(Object.isFrozen(selected.siteIds)).toBe(true);
+    expect(isCanonicalSemanticSubjectDomain(selected)).toBe(true);
+    expect(() =>
+      createSemanticSubjectDomain({ origin: "sites", siteIds: [a, a], teamId }),
+    ).toThrow("at least two authorized sites");
+
+    const policy = queryPolicyForAudience("private-dashboard");
+    const identity = ["grant"];
+    const requestKey = semanticSubjectAuthorizationKey(
+      selected,
+      policy,
+      identity,
+    );
+    const sameSet = createSemanticSubjectDomain({
+      origin: "sites",
+      siteIds: [a, b],
+      teamId,
+    });
+    expect(semanticSubjectAuthorizationKey(sameSet, policy, identity)).toEqual(
+      requestKey,
+    );
+    expect(
+      semanticSubjectAuthorizationKey(
+        sameSet,
+        { ...policy, allowedDetails: new Set() },
+        identity,
+      ),
+    ).not.toEqual(requestKey);
+    expect(
+      semanticSubjectAuthorizationKey(sameSet, policy, ["other-grant"]),
+    ).not.toEqual(requestKey);
+    expect(
+      semanticSubjectAuthorizationKey(
+        sameSet,
+        queryPolicyForAudience("public-share"),
+        identity,
+      ),
+    ).not.toEqual(requestKey);
+
+    const actualTeam = createSemanticSubjectDomain({
+      origin: "team",
+      siteIds: [a, b],
+      teamId,
+    });
+    const emptyTeam = createSemanticSubjectDomain({
+      origin: "team",
+      siteIds: [],
+      teamId,
+    });
+    expect(isCanonicalSemanticSubjectDomain(emptyTeam)).toBe(true);
+    expect(
+      semanticSubjectAuthorizationKey(actualTeam, policy, identity),
+    ).not.toEqual(requestKey);
+    expect(
+      semanticSubjectAuthorizationKey(emptyTeam, policy, identity),
+    ).not.toEqual(
+      semanticSubjectAuthorizationKey(actualTeam, policy, identity),
+    );
   });
 
   it("preserves candidate, filter, bounded read, and retained-history domains", () => {

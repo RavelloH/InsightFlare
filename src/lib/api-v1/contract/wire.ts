@@ -3,12 +3,27 @@ import { z } from "zod";
 import { TRAFFIC_CHANNEL_IDS } from "@/lib/analytics/traffic-channel-rules";
 import { TypedBatchItemSchema } from "@/lib/api-v1/contract/dto/batch";
 import {
+  SCOPED_EXPLORE_SUBJECT_TYPES,
+  ScopedEventHourlyCapabilitySchema,
+  ScopedEventSiteRankingCapabilitySchema,
+  ScopedExploreCapabilitySchema,
+  ScopedExploreScalarCapabilitySchema,
+  ScopedObservedSessionHistogramCapabilitySchema,
+  ScopedObservedVisitorHistogramCapabilitySchema,
+  ScopedPageEventConversionCapabilitySchema,
+  ScopedVisitHourlyCapabilitySchema,
+  ScopedVisitSiteRankingCapabilitySchema,
+} from "@/lib/api-v1/contract/dto/explore";
+import {
   SavedFilterDefinitionSchema,
   SavedFilterPageSchema,
 } from "@/lib/api-v1/contract/resources";
 import {
+  EXPLORE_SOURCES,
   ExploreColumnSchema,
   ExploreRowSchema,
+  SCOPED_SITE_RANKING_MAX_SITES,
+  SCOPED_VISIT_HOURLY_MAX_BUCKETS,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import {
   ActiveVisitorsSchema,
@@ -73,6 +88,235 @@ export function apiV1SuccessEnvelopeSchema<
     })
     .strict();
 }
+const scopedExploreSubject = {
+  subjectType: z.enum(SCOPED_EXPLORE_SUBJECT_TYPES),
+};
+const scopedPossibleHourBuckets = z
+  .number()
+  .int()
+  .min(1)
+  .max(SCOPED_VISIT_HOURLY_MAX_BUCKETS)
+  .describe(
+    "All possible complete reporting-hour buckets in the requested window, including omitted intervals.",
+  );
+const scopedRankRowSchema = z.strictObject({ siteId: z.string().min(1) });
+const scopedExploreWindow = {
+  ...scopedExploreSubject,
+  capability: ScopedExploreCapabilitySchema,
+  eventKey: z
+    .string()
+    .optional()
+    .describe("Exact requested key for scoped Event queries only."),
+  timeRange: ApiV1AnalyticsResponseMetaSchema.shape.timeRange,
+};
+const scopedHistogramObservationScope = {
+  observationScope: z
+    .literal("matching-report-pages")
+    .optional()
+    .describe(
+      "Present only for a histogram qualified by pageObservations. Counts describe the matching raw Pages, not complete entities. The path value is not returned.",
+    ),
+};
+const scopedSessionHistogram = {
+  ...scopedExploreSubject,
+  ...scopedHistogramObservationScope,
+  mode: z.literal("execute"),
+  timeRange: scopedExploreWindow.timeRange,
+  capability: ScopedObservedSessionHistogramCapabilitySchema,
+};
+const scopedVisitorHistogram = {
+  ...scopedSessionHistogram,
+  capability: ScopedObservedVisitorHistogramCapabilitySchema,
+};
+const scopedPageEventConversionWindow = {
+  ...scopedExploreSubject,
+  mode: z.literal("execute"),
+  timeRange: scopedExploreWindow.timeRange,
+  capability: ScopedPageEventConversionCapabilitySchema,
+  eventKey: z.string(),
+  countsPrecision: z
+    .literal("exact")
+    .describe("E, D and N are exact safe-integer counts."),
+};
+const observedEntityBandCount = z.number().int().nonnegative();
+export const ScopedExploreResponseSchema = apiV1SuccessEnvelopeSchema(
+  z.union([
+    z.strictObject({
+      ...scopedExploreSubject,
+      mode: z.literal("discover"),
+      capabilities: z.array(ScopedExploreCapabilitySchema),
+    }),
+    z.strictObject({
+      ...scopedExploreWindow,
+      ...scopedHistogramObservationScope,
+      mode: z.literal("validate"),
+      possibleBuckets: scopedPossibleHourBuckets.optional(),
+      valid: z.literal(true),
+    }),
+    z.strictObject({
+      ...scopedExploreWindow,
+      ...scopedHistogramObservationScope,
+      mode: z.literal("explain"),
+      possibleBuckets: scopedPossibleHourBuckets.optional(),
+      plannedFactStatements: z.number().int().nonnegative(),
+      checksFactVolumeAtExecution: z.literal(true),
+    }),
+    z.strictObject({
+      ...scopedExploreWindow,
+      mode: z.literal("execute"),
+      capability: ScopedExploreScalarCapabilitySchema,
+      value: z.number().int().nonnegative().nullable(),
+    }),
+    z.strictObject({
+      ...scopedExploreSubject,
+      timeRange: scopedExploreWindow.timeRange,
+      mode: z.literal("execute"),
+      capability: ScopedVisitSiteRankingCapabilitySchema,
+      rows: z
+        .array(
+          scopedRankRowSchema.extend({ views: z.number().int().positive() }),
+        )
+        .max(SCOPED_SITE_RANKING_MAX_SITES)
+        .describe(
+          "Complete ranked set of sites with observed views. Missing sites are not zero-filled; no page or cursor.",
+        ),
+    }),
+    z.strictObject({
+      ...scopedExploreSubject,
+      timeRange: scopedExploreWindow.timeRange,
+      mode: z.literal("execute"),
+      capability: ScopedVisitHourlyCapabilitySchema,
+      possibleBuckets: scopedPossibleHourBuckets,
+      rows: z
+        .array(
+          z.strictObject({
+            bucketStart: z.string().datetime(),
+            bucketEndExclusive: z.string().datetime(),
+            utcOffsetSeconds: z.number().int(),
+            views: z.number().int().positive(),
+          }),
+        )
+        .max(SCOPED_VISIT_HOURLY_MAX_BUCKETS)
+        .nullable()
+        .describe(
+          "Positive observed raw counts ordered by UTC. Missing buckets are not zero-filled. Null means the verified team has no authorized sites.",
+        ),
+    }),
+    z.strictObject({
+      ...scopedPageEventConversionWindow,
+      status: z.literal("empty-subject"),
+      eventCount: z.literal(0),
+      observedPageVisitors: z.literal(0),
+      convertedPageVisitors: z.literal(0),
+      ratePrecision: z.literal("not-applicable"),
+      conversionRate: z.null(),
+    }),
+    z.strictObject({
+      ...scopedPageEventConversionWindow,
+      status: z.literal("observed"),
+      eventCount: observedEntityBandCount.describe(
+        "Selected raw Event occurrences, including repeats and events without a usable visitor.",
+      ),
+      observedPageVisitors: observedEntityBandCount.describe(
+        "Distinct (site, Visitor) pairs observed on raw Pages inside this report.",
+      ),
+      convertedPageVisitors: observedEntityBandCount.describe(
+        "Observed Page visitor pairs also identified on at least one selected Event inside the same report. No ordering or causation is implied.",
+      ),
+      ratePrecision: z
+        .enum(["exact", "binary64", "not-applicable"])
+        .describe(
+          "Binary64 indicates a rounded finite IEEE-754 quotient, not an estimated visitor count. Not-applicable only when D=0.",
+        ),
+      conversionRate: z
+        .number()
+        .finite()
+        .min(0)
+        .max(1)
+        .nullable()
+        .describe(
+          "Intersection divided by observed Page visitors. Null when the denominator is zero, measured zero when the denominator is positive but the intersection is empty.",
+        ),
+    }),
+    z.strictObject({
+      ...scopedExploreSubject,
+      timeRange: scopedExploreWindow.timeRange,
+      mode: z.literal("execute"),
+      capability: ScopedEventHourlyCapabilitySchema,
+      eventKey: z.string(),
+      possibleBuckets: scopedPossibleHourBuckets,
+      rows: z
+        .array(
+          z.strictObject({
+            bucketStart: z.string().datetime(),
+            bucketEndExclusive: z.string().datetime(),
+            utcOffsetSeconds: z.number().int(),
+            events: z.number().int().positive(),
+          }),
+        )
+        .max(SCOPED_VISIT_HOURLY_MAX_BUCKETS)
+        .nullable()
+        .describe(
+          "Positive observed raw counts ordered by UTC. Missing buckets are not zero-filled. Null means the verified team has no authorized sites.",
+        ),
+    }),
+    z.strictObject({
+      ...scopedSessionHistogram,
+      status: z.literal("empty"),
+      reason: z.enum(["empty_subject", "no_observed_sessions"]),
+      observedSessionCount: z.literal(0),
+      buckets: z.null(),
+    }),
+    z.strictObject({
+      ...scopedSessionHistogram,
+      status: z.literal("observed"),
+      observedSessionCount: z.number().int().positive(),
+      buckets: z.strictObject({
+        one: observedEntityBandCount,
+        two: observedEntityBandCount,
+        threeToFive: observedEntityBandCount,
+        sixPlus: observedEntityBandCount,
+      }),
+    }),
+    z.strictObject({
+      ...scopedVisitorHistogram,
+      status: z.literal("empty"),
+      reason: z.enum(["empty_subject", "no_observed_visitors"]),
+      observedVisitorCount: z.literal(0),
+      buckets: z.null(),
+    }),
+    z.strictObject({
+      ...scopedVisitorHistogram,
+      status: z.literal("observed"),
+      observedVisitorCount: z.number().int().positive(),
+      buckets: z.strictObject({
+        zero: observedEntityBandCount,
+        one: observedEntityBandCount,
+        two: observedEntityBandCount,
+        threePlus: observedEntityBandCount,
+      }),
+    }),
+    z.strictObject({
+      ...scopedExploreSubject,
+      timeRange: scopedExploreWindow.timeRange,
+      mode: z.literal("execute"),
+      capability: ScopedEventSiteRankingCapabilitySchema,
+      eventKey: z.string(),
+      rows: z
+        .array(
+          scopedRankRowSchema.extend({ events: z.number().int().positive() }),
+        )
+        .max(SCOPED_SITE_RANKING_MAX_SITES)
+        .describe(
+          "Complete ranking of sites with observations of the requested event. No zero fill, names, page or cursor.",
+        ),
+    }),
+  ]),
+);
+export type ScopedExploreResponse = z.output<
+  typeof ScopedExploreResponseSchema
+>["data"];
+
 /** Cursor pagination metadata shared by all newly paginated collections. */
 export const AnalyticsPaginationSchema = z
   .object({
@@ -84,7 +328,7 @@ export const AnalyticsPaginationSchema = z
   .strict();
 export type AnalyticsPagination = z.infer<typeof AnalyticsPaginationSchema>;
 const ExploreResultSchema = z.strictObject({
-  source: z.enum(["visit", "event"]),
+  source: z.enum(EXPLORE_SOURCES),
   columns: z.array(ExploreColumnSchema),
   rows: z.array(ExploreRowSchema),
   pagination: AnalyticsPaginationSchema,

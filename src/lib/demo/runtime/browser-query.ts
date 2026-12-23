@@ -140,11 +140,25 @@ export async function executeDemoBrowserQuery(
     } catch {
       return resultFrom(bad("Invalid dashboard ID"));
     }
+    if (["data", "data-batch"].includes(url.searchParams.get("view") ?? "")) {
+      const { handleDemoCanvasCardData } =
+        await import("@/lib/custom-dashboards/demo/store");
+      const result = await handleDemoCanvasCardData({
+        method,
+        dashboardId,
+        params: url.searchParams,
+        body,
+      });
+      return { status: result.status, payload: result.body };
+    }
     const result = handleDemoDashboards({
       method,
       dashboardId,
       teamId: url.searchParams.get("teamId") || null,
+      configVersion:
+        url.searchParams.get("configVersion") === "2" ? 2 : undefined,
       body,
+      locale: url.searchParams.get("locale"),
     });
     return { status: result.status, payload: result.body };
   }

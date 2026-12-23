@@ -1,0 +1,136 @@
+import { expect, it } from "vitest";
+
+import { hasCanvasScaffold } from "@/components/dashboard/custom-dashboards/canvas-editor-scaffold";
+import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
+import {
+  compileCanvasVisualization,
+  P3_PRESETS,
+} from "@/lib/custom-dashboards/contract/visualization-v2";
+
+import { showcaseCardCases } from "./canvas-showcase-cases";
+
+/**
+ * E0 baseline for "every showcase card can be built in the editor".
+ * Until the field lenses exist (E3) this is a static approximation: it lists
+ * the config features a card uses and flags those the editor has no control
+ * for. Each list here may only shrink; E3 replaces this file with a real
+ * construct-from-blank test.
+ */
+
+/** Config features the editor cannot set from any control. Options are
+ * covered by the preset declarations (E1). */
+const NO_CONTROL = new Set([
+  "source:sites",
+  "spec.mark:arc",
+  "spec.mark:tick",
+  "spec.mark:symbol",
+  "spec.mark:path",
+  "spec.layer:color",
+  "spec.layer:reference",
+  "spec.scale:domain",
+  "spec:specialized",
+]);
+
+function features(card: DashboardCardV2): string[] {
+  const out = new Set<string>();
+  const visual = card.visualization;
+  if (visual.mode === "preset") {
+    for (const [key, value] of Object.entries(visual.options ?? {}))
+      if (value !== undefined) out.add(`option:${key}`);
+    for (const override of visual.overrides ?? [])
+      for (const [key, value] of Object.entries(override.style))
+        if (value !== undefined) out.add(`override:${key}`);
+  } else {
+    for (const layer of visual.layers) {
+      out.add(`spec.mark:${layer.mark}`);
+      if (layer.color) out.add("spec.layer:color");
+      if (layer.reference) out.add("spec.layer:reference");
+    }
+    for (const scale of visual.scales ?? [])
+      if (scale.domain) out.add("spec.scale:domain");
+    if (visual.specialized) out.add("spec:specialized");
+  }
+  for (const query of card.queries) {
+    out.add(`source:${query.source.type}`);
+    if (query.context.operandFilterDsl) out.add("context:operandFilterDsl");
+    if (query.kind === "fixed" || query.kind === "realtime") {
+      for (const [key, value] of Object.entries(query.semanticParams ?? {}))
+        if (value !== undefined && key !== "dimension")
+          out.add(`fixed.param:${key}`);
+    }
+    if (query.kind === "explore") {
+      const definition = query.definition as {
+        source: string;
+        statistics?: { operation?: string; kind?: string; edges?: unknown }[];
+      };
+      for (const statistic of definition.statistics ?? []) {
+        const kind = statistic.operation ?? statistic.kind;
+        if (kind === "histogram_2d") out.add("explore.stat:histogram_2d");
+        if (statistic.edges) out.add("explore.stat:edges");
+      }
+      if (definition.source === "visit" && definition.statistics?.length)
+        out.add("explore.visit:statistics");
+    }
+  }
+  for (const transform of card.transforms)
+    if (transform.kind === "formula" && transform.inputs.length > 1)
+      out.add("transform:formula.multiInput");
+  return [...out].sort();
+}
+
+/** Showcase cards that use features without a control (E0 baseline). */
+const KNOWN_CONSTRUCTION_GAPS: Record<string, string[]> = {};
+
+it("every showcase card uses only features the editor can set", () => {
+  const gaps: Record<string, string[]> = {};
+  for (const item of showcaseCardCases()) {
+    // V1-migrated cards are produced by the migration, not by editing.
+    if (item.id.startsWith("v1:")) continue;
+    const missing = features(item.card).filter((key) => NO_CONTROL.has(key));
+    if (missing.length) gaps[item.id] = missing;
+  }
+  expect(gaps).toEqual(KNOWN_CONSTRUCTION_GAPS);
+});
+
+/** Presets without starting data: their data is something only the user can
+ * name (two numeric event properties; a funnel, given once the site has one). */
+const KNOWN_PRESETS_WITHOUT_START: string[] = ["histogram-2d", "funnel"];
+
+it("every preset can start from example data that fits it", () => {
+  expect(
+    P3_PRESETS.map((preset) => preset.id).filter(
+      (id) => !hasCanvasScaffold(id),
+    ),
+  ).toEqual(KNOWN_PRESETS_WITHOUT_START);
+});
+
+it("every showcase card compiles against its preset declaration", () => {
+  const problems: Record<string, string[]> = {};
+  for (const item of showcaseCardCases()) {
+    const compiled = compileCanvasVisualization(
+      item.card.visualization,
+      item.size,
+    );
+    if (!compiled.ok)
+      problems[item.id] = compiled.issues.map(
+        (issue) => issue.path.join(".") + " " + issue.code,
+      );
+  }
+  expect(problems).toEqual({});
+});
+
+/**
+ * Features V1-migrated cards carry that the editor keeps but cannot edit
+ * yet. The cards still round-trip unchanged (see the round-trip test); this
+ * list may only shrink.
+ */
+const KNOWN_V1_UNEDITABLE: string[] = [];
+
+it("lists the V1 features the editor keeps but cannot edit", () => {
+  const found = new Set<string>();
+  for (const item of showcaseCardCases())
+    if (item.id.startsWith("v1:"))
+      for (const key of features(item.card))
+        if (NO_CONTROL.has(key)) found.add(key);
+  expect([...found].sort()).toEqual(KNOWN_V1_UNEDITABLE);
+});

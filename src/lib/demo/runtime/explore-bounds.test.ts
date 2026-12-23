@@ -66,6 +66,70 @@ describe("Demo Explore bounded query semantics", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
+  it("groups whole Sessions by what was first or last seen", () => {
+    type Visits = ReturnType<typeof fixture>;
+    const sessions = new Map<string, Visits>();
+    for (const visit of fixture().sort((a, b) => a.startedAt - b.startedAt))
+      sessions.set(visit.sessionId, [
+        ...(sessions.get(visit.sessionId) ?? []),
+        visit,
+      ]);
+    const metric = (id: string) => ({ id, operation: "metric", metric: id });
+    const fields: [string, (own: Visits) => unknown][] = [
+      ["site", () => site],
+      ["exitPage", (own) => own.at(-1)!.pathname],
+      ["os", (own) => own[0]!.osVersion],
+      ["browser", (own) => own[0]!.browser],
+    ];
+    for (const [field, read] of fields) {
+      const expected = new Map<unknown, [number, number]>();
+      for (const own of sessions.values()) {
+        const [n, views] = expected.get(read(own)) ?? [0, 0];
+        expected.set(read(own), [n + 1, views + own.length]);
+      }
+      const { rows } = execute({
+        source: "session",
+        grain: "session",
+        timeRange,
+        measures: [metric("sessions"), metric("viewsPerSession")],
+        dimensions: [{ id: "by", field: { kind: "session", field } }],
+        page: { limit: 100 },
+      });
+      expect(rows.length, field).toBe(expected.size);
+      for (const row of rows) {
+        const cell = row.dimensions.by!;
+        const [n, views] = expected.get(
+          cell.kind === "value" ? cell.value : null,
+        )!;
+        expect(row.measures.sessions, field).toBe(n);
+        expect(Number(row.measures.viewsPerSession), field).toBeCloseTo(
+          views / n,
+          10,
+        );
+      }
+    }
+  });
+  it("refuses a brush or a cursor made for another query", () => {
+    expect(
+      executeDemoExplore(site, visits, now, { source: "event" } as never),
+    ).toMatchObject({
+      status: 400,
+      payload: { error: { issues: [{ code: "invalid_fact_brush" }] } },
+    });
+    const paged = {
+      ...visits,
+      dimensions: [{ id: "page", field: { kind: "visit", field: "pathname" } }],
+      page: { limit: 1 },
+    };
+    const { nextCursor } = execute(paged).pagination;
+    expect(nextCursor).toBeTruthy();
+    expect(
+      error({ ...paged, page: { limit: 2, cursor: nextCursor } }),
+    ).toMatchObject({
+      status: 400,
+      payload: { error: { kind: "invalid-cursor" } },
+    });
+  });
   it("calculates numeric summaries and distinct OS values directly from eligible visits", () => {
     const data = fixture();
     const durations = data

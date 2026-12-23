@@ -10,6 +10,8 @@ import type { PerformanceMetricKey } from "@/lib/dashboard-api/client/edge";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
+import { HoverHint } from "./hover-hint";
+
 /** The Web Vitals metric behind a dashboard definition, if any. */
 export function performanceMetricOf(
   definitionId: string,
@@ -63,13 +65,14 @@ export function PerformanceStatusIcon({
   const Icon = style.icon;
   const label = statusLabel(messages, status);
   return (
-    <span
-      role="img"
-      aria-label={label}
-      title={label}
-      className={cn("inline-flex shrink-0", style.labelClassName, className)}
-    >
-      <Icon className="size-4" aria-hidden />
-    </span>
+    <HoverHint content={label}>
+      <span
+        role="img"
+        aria-label={label}
+        className={cn("inline-flex shrink-0", style.labelClassName, className)}
+      >
+        <Icon className="size-4" aria-hidden />
+      </span>
+    </HoverHint>
   );
 }

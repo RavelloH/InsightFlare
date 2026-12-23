@@ -7,8 +7,16 @@ import {
   SiteEventFieldValuesQueryDtoSchema,
   SiteQueryFilterDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
+import {
+  ScopedExploreExecutionRequestSchema,
+  type ScopedExploreRequest,
+  ScopedExploreSubjectSchema,
+} from "@/lib/api-v1/contract/dto/explore";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
-import { ExploreParamsSchema } from "@/lib/edge/analytics/contract/operations/explore";
+import {
+  EXPLORE_SOURCES,
+  ExploreParamsSchema,
+} from "@/lib/edge/analytics/contract/operations/explore";
 import { SitePerformanceBreakdownDimensionSchema } from "@/lib/edge/analytics/contract/performance-dimensions";
 import { aggregateFields } from "@/lib/edge/auth/principal";
 
@@ -211,6 +219,14 @@ export const query = z.strictObject({
     )
     .optional(),
 });
+const scopedExploreDiscovery = z.strictObject({
+  subject: ScopedExploreSubjectSchema,
+  teamId: resourceId.optional(),
+});
+const scopedExploreTool = z.strictObject({
+  request: ScopedExploreExecutionRequestSchema,
+  teamId: resourceId.optional(),
+});
 export const schemas = {
   ...(Object.fromEntries(
     Object.entries(extra).map(([key, v]) => [key, v.schema]),
@@ -237,6 +253,7 @@ export const schemas = {
         "Filter site discovery to this team; required for OAuth project discovery.",
       ),
     subject: resourceSubject.optional(),
+    scopedExplore: scopedExploreDiscovery.optional(),
     includeConfiguration: z
       .boolean()
       .optional()
@@ -249,7 +266,7 @@ export const schemas = {
         "Scope metric, dimension or capability discovery to one query.",
       ),
     source: z
-      .enum(["visit", "event"])
+      .enum(EXPLORE_SOURCES)
       .optional()
       .describe("Explore metric/dimension discovery only."),
     resourceType: z
@@ -259,6 +276,7 @@ export const schemas = {
     limit: z.number().int().min(1).max(100).default(20),
   }),
   query,
+  query_scoped_explore: scopedExploreTool,
   query_batch: z.strictObject({
     queries: z
       .array(
@@ -290,6 +308,41 @@ export const schemas = {
 export type Tool = keyof typeof schemas;
 export type QueryType = keyof typeof registry;
 export type ScopePrincipal = Pick<Principal, "kind" | "scopes">;
+
+/** This opt-in branch must not widen the previously published query and
+ * resource subject schemas or make their existing discovery claims broader. */
+export function readScopedMcpExplore(
+  name: Tool,
+  args: unknown,
+): { request: ScopedExploreRequest; teamId?: string } | null {
+  if (name === "query_scoped_explore")
+    return schemas.query_scoped_explore.parse(args);
+  if (
+    name !== "discover" ||
+    !args ||
+    typeof args !== "object" ||
+    !Object.hasOwn(args, "scopedExplore")
+  )
+    return null;
+  const input = schemas.discover.parse(args);
+  const target = input.scopedExplore;
+  if (
+    input.type !== "capability" ||
+    !target ||
+    input.subject ||
+    input.teamId ||
+    input.queryType ||
+    input.source ||
+    input.resourceType ||
+    input.cursor ||
+    input.search
+  )
+    throw Error("invalid_input");
+  return {
+    request: { mode: "discover", subject: target.subject },
+    teamId: target.teamId,
+  };
+}
 export function visible(name: Tool, principal: ScopePrincipal) {
   return (
     principal.scopes.includes("analytics:read") &&

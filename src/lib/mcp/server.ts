@@ -24,6 +24,7 @@ import {
   toolsFor,
   visible,
 } from "./analytics";
+import { boundedMcpCanvasCardReceipt } from "./canvas-card-wire";
 import { describeMcpError } from "./errors";
 import {
   type Extra,
@@ -33,6 +34,30 @@ import {
 } from "./operations";
 import { toolsForUser } from "./user-dispatch";
 const limit = 65536;
+
+/**
+ * Its request variants share most of their fields. Written out for each one
+ * they would leave the tool list too large for a single response.
+ */
+function advertisedInput(name: Tool) {
+  const schema = schemas[name];
+  if (name !== "query_scoped_explore") return schema;
+  const standard = schema["~standard"];
+  return {
+    ...schema,
+    "~standard": {
+      ...standard,
+      jsonSchema: {
+        ...standard.jsonSchema,
+        input: (options: Parameters<typeof standard.jsonSchema.input>[0]) =>
+          standard.jsonSchema.input({
+            ...options,
+            libraryOptions: { ...options.libraryOptions, reused: "ref" },
+          }),
+      },
+    },
+  };
+}
 function isDashboardResourceCall(tool: unknown, args: unknown) {
   if (!args || typeof args !== "object") return false;
   const input = args as { type?: unknown; resourceType?: unknown };
@@ -214,7 +239,7 @@ export async function mcp(
           name,
           {
             description: toolDescriptions[name],
-            inputSchema: schemas[name],
+            inputSchema: advertisedInput(name),
             annotations: {
               readOnlyHint: ![
                 "save_resource",
@@ -241,8 +266,16 @@ export async function mcp(
                 ],
                 structuredContent: result,
               };
-              if (serializedUtf8ByteLength(output) > limit - 1024)
+              if (serializedUtf8ByteLength(output) > limit - 1024) {
+                // Keep the exact legacy prose/JSON mirror unless its second
+                // copy alone would exceed the normal MCP transport budget.
+                const compact =
+                  name === "get_resource"
+                    ? boundedMcpCanvasCardReceipt(result, limit - 1024)
+                    : null;
+                if (compact) return compact;
                 throw Error("response_too_large");
+              }
               return output;
             } catch (error) {
               const diagnostic = describeMcpError(error, name, args);

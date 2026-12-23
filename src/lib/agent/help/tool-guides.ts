@@ -22,6 +22,7 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
       "Use dashboard_definition and visualization to discover dashboard binding IDs and chart compatibility. These are static product definitions, not proof that a source is accessible.",
       "Use system_event with an authorized site subject to get registered system event identities and typed targets for Explore. By default no settings or observed data are read. With site OAuth tracking:read, includeConfiguration reports browser producer selection only. Use query(type=event_types) for observations.",
       "Use capability with a site/team subject to inspect effective query types. Connection-level capability is only a ceiling.",
+      "For bounded raw Visit or named Event counts and scoped views rankings or series, use capability with scopedExplore.subject. Do not combine it with legacy discovery selectors.",
       "For static catalogs use items, cursor and hasMore with search and limit. Each item describes a capability; continue pagination when needed.",
     ],
   },
@@ -34,6 +35,32 @@ export const toolGuides: Record<Tool, { example: object; notes: string[] }> = {
       "UV and sessions are distinct counts and are not additive across breakdown cells.",
       "validate checks parameters, subject, time and filter plan without executing analytics; explain adds the logical source requirement and reference range. Neither proves data availability or resource existence. execute returns analytics results.",
       "Use mode=execute to answer a numerical question. Do not report validated parameters as observed metrics.",
+    ],
+  },
+  query_scoped_explore: {
+    example: {
+      request: {
+        mode: "validate",
+        subject: {
+          type: "sites",
+          siteIds: ["<first site ID>", "<second site ID>"],
+        },
+        query: { capability: "visit.views", timeRange: helpRange },
+      },
+    },
+    notes: [
+      "Use discover with type=capability and scopedExplore.subject before choosing this operation.",
+      "Use 2–50 distinct sites from the same tenant for an explicit set. One inaccessible site rejects the whole request; team reads include only accessible sites.",
+      "For an OAuth team subject, pass a top-level teamId from team discovery. For an API key, omit teamId to use the authenticated tenant.",
+      "For event.count and event.count_by_site, pass one exact namespaced eventKey such as custom:checkout or system:@purchase. Validation does not prove the event has occurred.",
+      "For a complete ranking, use visit.views_by_site or event.count_by_site on 1 to 50 authorized sites. Rows return site IDs and counts only; there are no zero-filled sites.",
+      "For visit.views_by_hour or event.count_by_hour, choose a half-open absolute range aligned to complete local-hour boundaries, 100 buckets maximum. Use UTC bucket boundaries, not a repeated local label, as keys.",
+      "For session.observed_views_histogram, use one report window and read only observed views per site-local Session. Do not infer lifetime depth; empty returns null buckets, unlike zeros in measured bands.",
+      "For visitor.observed_sessions_histogram, 0 is an observed Visitor with no nonblank Session key in the report; a report without observed Visitors instead returns null buckets.",
+      "For visitor.page_event_conversion, send one exact eventKey. eventCount counts occurrences, not visitors. The rate divides observed Page visitors who also had the event by all observed Page visitors in the same site-local window. Counts are exact. ratePrecision is exact for binary-exact quotients, binary64 for a rounded finite quotient (e.g. 2/3), and not-applicable when D=0. Null means no denominator; neither ordering nor attribution is implied.",
+      "Only the two histograms accept query.pageObservations with field=page.path, operator=eq and an exact value such as /pricing. Counts use matching Pages before grouping; no whole-entity eligibility, other filters, or comparison. A zero Visitor band means no Session key on matching Pages, even if that Visitor had a Session elsewhere.",
+      "For distinct counts use one full window; do not sum across time buckets or interpret site-local visitors as cross-site unique people.",
+      "Validate and explain read no analytics facts. Execute still checks actual fact volume. The range end is exclusive.",
     ],
   },
   query_batch: {

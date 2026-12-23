@@ -11,7 +11,7 @@ async function dashboardsRoute(c: Context<AppEnv>) {
   if (!session) throw new Error("private session context missing");
   const dashboardId = c.req.param("dashboardId") || undefined;
   if (isDemoBuild) {
-    const { handleDemoDashboards } =
+    const { handleDemoCanvasCardData, handleDemoDashboards } =
       await import("@/lib/custom-dashboards/demo/store");
     let body: unknown;
     if (c.req.method === "POST" || c.req.method === "PATCH") {
@@ -21,12 +21,23 @@ async function dashboardsRoute(c: Context<AppEnv>) {
         body = undefined;
       }
     }
-    const result = handleDemoDashboards({
-      method: c.req.method,
-      dashboardId,
-      teamId: c.req.query("teamId") || null,
-      body,
-    });
+    const params = new URL(c.req.url).searchParams;
+    const result =
+      params.get("view") === "data"
+        ? await handleDemoCanvasCardData({
+            method: c.req.method,
+            dashboardId,
+            params,
+            body,
+            signal: c.req.raw.signal,
+          })
+        : handleDemoDashboards({
+            method: c.req.method,
+            dashboardId,
+            teamId: c.req.query("teamId") || null,
+            configVersion: c.req.query("configVersion") === "2" ? 2 : undefined,
+            body,
+          });
     return c.json(result.body as object, result.status as 200, {
       "cache-control": "private, no-store",
     });

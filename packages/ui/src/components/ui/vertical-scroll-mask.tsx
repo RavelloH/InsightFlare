@@ -9,6 +9,7 @@ import {
 
 import { cn } from "../../lib/utils";
 import {
+  BOTH_SCROLLBAR_OPTIONS,
   observeScrollbarResize,
   SCROLLBAR_UPDATED_EVENT,
   type ScrollbarOptions,
@@ -18,6 +19,8 @@ import {
 
 export interface VerticalScrollMaskProps extends ComponentPropsWithoutRef<"div"> {
   children: ReactNode;
+  /** "both" also scrolls wide content sideways in the same viewport. */
+  axis?: "vertical" | "both";
   contentClassName?: string;
   enabled?: boolean;
   hostRef?: Ref<HTMLDivElement>;
@@ -28,6 +31,7 @@ export interface VerticalScrollMaskProps extends ComponentPropsWithoutRef<"div">
 
 export function VerticalScrollMask({
   children,
+  axis = "vertical",
   className,
   contentClassName,
   enabled = true,
@@ -44,7 +48,8 @@ export function VerticalScrollMask({
   const bottomMaskRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<number | null>(null);
   const resolvedScrollbarOptions =
-    scrollbarOptions ?? VERTICAL_SCROLLBAR_OPTIONS;
+    scrollbarOptions ??
+    (axis === "both" ? BOTH_SCROLLBAR_OPTIONS : VERTICAL_SCROLLBAR_OPTIONS);
   const scrollbarRef = useReactOverlayScrollbar({
     hostRef: hostElementRef,
     viewportRef,
@@ -145,7 +150,7 @@ export function VerticalScrollMask({
             }
           }}
           className={cn("os-scrollbar-viewport", "h-full min-h-0")}
-          data-scrollbar-axis="vertical"
+          data-scrollbar-axis={axis}
         >
           <div
             ref={contentRef}

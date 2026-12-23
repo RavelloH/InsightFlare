@@ -1,3 +1,4 @@
+import { OBSERVED_PAGE_ENTITY_MAX_CANDIDATES } from "@/lib/analytics/calculation";
 import {
   and,
   eq,
@@ -47,7 +48,7 @@ export type AnalyticsSourceValue =
     }
   | {
       readonly kind: "entity";
-      readonly entity: "observation" | "page" | "event" | "session";
+      readonly entity: "observation" | "page" | "event" | "session" | "visitor";
       readonly keys: readonly AnyExpression[];
       readonly present: Predicate;
       readonly nullable: boolean;
@@ -59,10 +60,24 @@ export interface LoweredAnalyticsSource {
   readonly values: ReadonlyMap<SlotId, AnalyticsSourceValue>;
 }
 
-export interface AnalyticsRelationalStorageContext {
-  readonly siteId: string;
+export type ObservedPageEntityGrain = "session" | "visitor";
+export { OBSERVED_PAGE_ENTITY_MAX_CANDIDATES };
+export const OBSERVED_PAGE_ENTITY_MAX_WINDOW_MS = 90 * 86_400_000;
+
+export type AnalyticsRelationalStorageContext = {
   readonly time: SemanticTemporalDomains;
-}
+} & (
+  | { readonly siteId: string }
+  | {
+      readonly observedPageEntityShard: {
+        readonly teamId: string;
+        readonly siteIds: readonly string[];
+      } & (
+        | { readonly grain: ObservedPageEntityGrain; readonly evidence?: never }
+        | { readonly grain: "session"; readonly evidence: "expanded-session" }
+      );
+    }
+);
 
 function column(relation: AnalyticsDbRelation, name: string): AnyExpression {
   const expression = relation.columns[name];
@@ -87,7 +102,7 @@ function requireStorageTextColumn(
 
 /** D1-only physical carrier catalog for the currently proven Page/Event subset. */
 export class AnalyticsRelationalStorage {
-  readonly #siteId: string;
+  readonly #context: AnalyticsRelationalStorageContext;
   readonly #time: SemanticTemporalDomains;
   #sitesCache?: AnalyticsDbRelation;
   #pagesCache?: AnalyticsDbRelation;
@@ -102,7 +117,7 @@ export class AnalyticsRelationalStorage {
   >();
 
   constructor(context: AnalyticsRelationalStorageContext) {
-    this.#siteId = context.siteId;
+    this.#context = context;
     this.#time = context.time;
   }
 
@@ -137,7 +152,14 @@ export class AnalyticsRelationalStorage {
         throw new Error(
           `${path}.values: A Page source cannot bind Event fields.`,
         );
-      this.#requireRelationships(relationships, ["page.session"], path);
+      this.#requireRelationships(
+        relationships,
+        "observedPageEntityShard" in this.#context &&
+          this.#context.observedPageEntityShard.grain === "visitor"
+          ? ["page.session", "page.visitor"]
+          : ["page.session"],
+        path,
+      );
       activity = "page";
       carrier = this.#pages(node.temporalDomain, pageColumns);
     } else if (node.entity === "event") {
@@ -250,6 +272,18 @@ export class AnalyticsRelationalStorage {
               ),
             );
             break;
+          case "page.visitor": {
+            const id = column(carrier, "visitor_id");
+            values.set(binding.slot, {
+              kind: "entity",
+              entity: "visitor",
+              keys: [column(carrier, "site_pk"), id],
+              present: isNotNull(id),
+              nullable: true,
+              candidateBounded: node.temporalDomain === "candidate",
+            });
+            break;
+          }
           case "event.observation":
             if (node.entity !== "event")
               throw new Error(
@@ -310,6 +344,22 @@ export class AnalyticsRelationalStorage {
           value: fieldColumn,
           candidateBounded: false,
         });
+      } else if (binding.kind === "occurrence-time" && node.entity === "page") {
+        // This is the same native Visit start that bounds the Page carrier,
+        // not an activity update or a timestamp from a related Event.
+        const occurrence = column(carrier, "started_at");
+        if (
+          occurrence.resultType.affinity !== "integer" ||
+          occurrence.resultType.nullable
+        )
+          throw new Error(
+            `${path}.values: Page occurrence time requires a non-null D1 INTEGER start in epoch milliseconds.`,
+          );
+        values.set(binding.slot, {
+          kind: "scalar",
+          value: occurrence,
+          candidateBounded: false,
+        });
       } else {
         throw new Error(
           `${path}.values: Occurrence-time bindings are outside the current D1 capability set.`,
@@ -331,14 +381,34 @@ export class AnalyticsRelationalStorage {
   #sites(): AnalyticsDbRelation {
     if (this.#sitesCache) return this.#sitesCache;
     const identities = scan(schema.site_identities);
-    const selected = filter(
-      identities,
-      inList(identities.columns.site_id, [this.#siteId]),
-    );
-    this.#sitesCache = project(selected, {
-      site_pk: selected.columns.site_pk,
-      site_id: selected.columns.site_id,
-    });
+    if ("observedPageEntityShard" in this.#context) {
+      const { teamId, siteIds } = this.#context.observedPageEntityShard;
+      const sites = scan(schema.sites);
+      const owned = filter(sites, eq(sites.columns.team_id, param(teamId)));
+      // Enforce live ownership in the same statement as the fact read.
+      const selected = filter(
+        identities,
+        inList(identities.columns.site_id, siteIds),
+      );
+      const scoped = semiJoin(
+        selected,
+        owned,
+        eq(selected.columns.site_id, owned.columns.id),
+      );
+      this.#sitesCache = project(scoped, {
+        site_pk: scoped.columns.site_pk,
+        site_id: scoped.columns.site_id,
+      });
+    } else {
+      const selected = filter(
+        identities,
+        inList(identities.columns.site_id, [this.#context.siteId]),
+      );
+      this.#sitesCache = project(selected, {
+        site_pk: selected.columns.site_pk,
+        site_id: selected.columns.site_id,
+      });
+    }
     return this.#sitesCache;
   }
 
@@ -443,23 +513,33 @@ export class AnalyticsRelationalStorage {
     const cacheKey = `${String(domain)}:${columns.join(",")}`;
     const existing = this.#pageCarriers.get(cacheKey);
     if (existing) return existing;
-    const pages = scan(schema.visits);
+    const visits = scan(schema.visits);
+    // The new clock is only consumed through the projected Page carrier.
+    // Keep the existing SQL for all plans that do not request this value.
+    const pages: AnalyticsDbRelation = columns.includes("started_at")
+      ? project(
+          visits,
+          Object.fromEntries(
+            columns.map((name) => [name, column(visits, name)]),
+          ),
+        )
+      : visits;
     const scoped = join(
       pages,
       this.#sites(),
-      eq(pages.columns.site_pk, this.#sites().columns.site_pk),
+      eq(column(pages, "site_pk"), this.#sites().columns.site_pk),
     );
     const ranged = this.#inRange(
       scoped,
       domain,
-      scoped.columns.left_started_at,
+      column(scoped, "left_started_at"),
     );
     const carrierColumns: Record<string, AnyExpression> = {};
     for (const name of columns)
       carrierColumns[name] =
         name === "site_pk"
-          ? ranged.columns.left_site_pk
-          : ranged.columns[`left_${name}`]!;
+          ? column(ranged, "left_site_pk")
+          : column(ranged, `left_${name}`);
     const carrier = project(ranged, carrierColumns);
     this.#pageCarriers.set(cacheKey, carrier);
     return carrier;
@@ -484,6 +564,14 @@ export class AnalyticsRelationalStorage {
     )
       columns.add("visit_id");
     if (
+      node.entity === "page" &&
+      node.values.some(
+        (binding) =>
+          binding.kind === "occurrence-time" && requiredSlots.has(binding.slot),
+      )
+    )
+      columns.add("started_at");
+    if (
       node.values.some(
         (binding) =>
           binding.kind === "related-entity" &&
@@ -499,6 +587,16 @@ export class AnalyticsRelationalStorage {
         ))
     )
       columns.add("session_id");
+    if (
+      node.entity === "page" &&
+      node.values.some(
+        (binding) =>
+          binding.kind === "related-entity" &&
+          binding.relationship === "page.visitor" &&
+          requiredSlots.has(binding.slot),
+      )
+    )
+      columns.add("visitor_id");
     for (const { binding, contract } of contracts) {
       if (!requiredSlots.has(binding.slot) || contract.activity !== "page")
         continue;
@@ -672,11 +770,17 @@ export class AnalyticsRelationalStorage {
     siteColumn: string,
     domain: SourceNode["temporalDomain"],
   ): AnalyticsSourceValue {
+    const id = column(source, sessionColumn);
     return {
       kind: "entity",
       entity: "session",
-      keys: [column(source, siteColumn), column(source, sessionColumn)],
-      present: this.#sessionPresent(column(source, sessionColumn)),
+      keys: [column(source, siteColumn), id],
+      // The bounded candidate materialization charges absent/blank Pages too;
+      // it removes missing memberships after counting the complete result.
+      present:
+        "observedPageEntityShard" in this.#context
+          ? isNotNull(id)
+          : this.#sessionPresent(id),
       nullable: true,
       candidateBounded: domain === "candidate",
     };

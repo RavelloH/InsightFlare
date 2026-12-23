@@ -6,7 +6,10 @@ import {
   cardSchema,
   dashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config";
-
+import {
+  dashboardCardV2Schema,
+  dashboardConfigV2Schema,
+} from "@/lib/custom-dashboards/contract/config-v2";
 export type ApiV1CoreRouteId =
   | "core.root"
   | "core.token.get"
@@ -122,6 +125,8 @@ export const DashboardListQuerySchema = z.strictObject({
 export const DashboardGetQuerySchema = z.strictObject({
   dashboardId: z.string().min(1).max(120),
   includeConfig: z.boolean().default(false),
+  /** Opt in to a Canvas projection of a stored V1 without migrating it. */
+  configVersion: z.literal(2).optional(),
   cardId: z.string().min(1).max(64).optional(),
 });
 export const TeamDashboardSummarySchema = z.strictObject({
@@ -140,19 +145,32 @@ export const TeamDashboardSummarySchema = z.strictObject({
   configVersion: z.number().int(),
   cardCount: z.number().int(),
 });
-export const TeamDashboardDetailSchema = TeamDashboardSummarySchema.extend({
-  config: dashboardConfigSchema.optional(),
-  card: cardSchema.optional(),
-  cards: z
-    .array(
-      z.strictObject({
-        id: z.string(),
-        title: z.string(),
-        visualization: z.string(),
-      }),
-    )
-    .optional(),
-});
+const teamDashboardCardSummaries = z.array(
+  z.strictObject({
+    id: z.string(),
+    title: z.string(),
+    visualization: z.string(),
+  }),
+);
+export const TeamDashboardDetailSchema = z.discriminatedUnion("configVersion", [
+  TeamDashboardSummarySchema.extend({
+    configVersion: z.literal(1),
+    config: dashboardConfigSchema.optional(),
+    card: cardSchema.optional(),
+    cards: teamDashboardCardSummaries.optional(),
+  }),
+  TeamDashboardSummarySchema.extend({
+    configVersion: z.literal(2),
+    storedConfigVersion: z.literal(1).optional(),
+    config: dashboardConfigV2Schema.optional(),
+    card: dashboardCardV2Schema.optional(),
+    cards: teamDashboardCardSummaries.optional(),
+  }),
+  TeamDashboardSummarySchema.extend({
+    configVersion: z.literal(3),
+    cards: teamDashboardCardSummaries,
+  }),
+]);
 export const TeamDashboardPageSchema = z.strictObject({
   items: z.array(TeamDashboardSummarySchema),
   pagination: z.strictObject({

@@ -1,8 +1,10 @@
 import type { RetentionResult } from "@/lib/edge/analytics/contract";
+import { eventKeySql } from "@/lib/edge/analytics/contract/event-identity";
 import type { Env } from "@/lib/edge/types";
 
 import type { FilterDocument, Interval, QueryWindow } from "./core";
 import {
+  buildEventFilteredSourceCte,
   buildTimeBuckets,
   buildVisitFilterSql,
   buildVisitSourceCte,
@@ -25,13 +27,29 @@ export function parseRetentionGranularity(value: string | null): Interval {
 
 export type { RetentionResult } from "@/lib/edge/analytics/contract";
 
+/** Event keys (`custom:<name>` / `system:<name>`) that define an event cohort. */
+export interface RetentionEvents {
+  readonly startEvent?: string;
+  readonly returnEvent?: string;
+}
+
 export async function queryRetentionFromD1(
   env: Env,
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
   granularity: Interval,
+  events?: RetentionEvents,
 ): Promise<RetentionResult> {
+  if (events?.startEvent || events?.returnEvent)
+    return queryEventRetentionFromD1(
+      env,
+      siteId,
+      window,
+      filters,
+      granularity,
+      events,
+    );
   const buckets = buildTimeBuckets(window, granularity);
   const bucket = timeBucketCase(buckets, "started_at", {
     compactUniform: true,
@@ -177,6 +195,91 @@ ${cohortSql}
           .sort(([a], [b]) => a - b)
           .map(([vb, visitors]) => ({
             index: Math.max(0, vb - bucket),
+            visitors,
+            rate: size > 0 ? visitors / size : 0,
+          })),
+      })),
+  };
+}
+
+/**
+ * Event cohorts: a visitor joins in the first bucket with the start event
+ * (any event when unset) and counts in each bucket from then on with the
+ * return event (any event when unset). Cohort size is everyone who joined,
+ * so a period-0 cell below 100% means some never fired the return event in
+ * their first bucket.
+ */
+async function queryEventRetentionFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  granularity: Interval,
+  events: RetentionEvents,
+): Promise<RetentionResult> {
+  const buckets = buildTimeBuckets(window, granularity);
+  const bucket = timeBucketCase(buckets, "e.occurred_at", {
+    compactUniform: true,
+  });
+  const source = buildEventFilteredSourceCte(siteId, window, filters);
+  const sql = `${source.cte},
+event_buckets AS MATERIALIZED (
+  SELECT e.visitor_id, ${bucket.sql} AS bucket, ${eventKeySql("e")} AS event_key
+  FROM filtered_events e
+  WHERE e.visitor_id != ''
+),
+cohort_assign AS MATERIALIZED (
+  SELECT visitor_id, MIN(bucket) AS cohort_bucket
+  FROM event_buckets
+  WHERE bucket IS NOT NULL${events.startEvent ? " AND event_key = ?" : ""}
+  GROUP BY visitor_id
+),
+activity AS (
+  SELECT eb.visitor_id, eb.bucket
+  FROM event_buckets eb
+  JOIN cohort_assign ca ON ca.visitor_id = eb.visitor_id
+  WHERE eb.bucket IS NOT NULL AND eb.bucket >= ca.cohort_bucket${events.returnEvent ? " AND eb.event_key = ?" : ""}
+  GROUP BY eb.visitor_id, eb.bucket
+)
+SELECT ca.cohort_bucket AS cohortBucket, a.bucket AS visitBucket, COUNT(*) AS visitors
+FROM activity a
+JOIN cohort_assign ca ON ca.visitor_id = a.visitor_id
+GROUP BY ca.cohort_bucket, a.bucket
+UNION ALL
+SELECT cohort_bucket AS cohortBucket, -1 AS visitBucket, COUNT(*) AS visitors
+FROM cohort_assign
+GROUP BY cohort_bucket
+`;
+  const rows = await queryD1All<Record<string, unknown>>(env, sql, [
+    ...source.bindings,
+    ...bucket.bindings,
+    ...(events.startEvent ? [events.startEvent] : []),
+    ...(events.returnEvent ? [events.returnEvent] : []),
+  ]);
+  const cohortMap = new Map<
+    number,
+    { size: number; periods: Map<number, number> }
+  >();
+  for (const row of rows) {
+    const cb = Number(row.cohortBucket ?? 0);
+    const vb = Number(row.visitBucket ?? 0);
+    const visitors = Number(row.visitors ?? 0);
+    const cohort = cohortMap.get(cb) ?? { size: 0, periods: new Map() };
+    cohortMap.set(cb, cohort);
+    if (vb < 0) cohort.size = visitors;
+    else cohort.periods.set(vb, visitors);
+  }
+  return {
+    granularity,
+    cohorts: Array.from(cohortMap.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([cohortBucket, { size, periods }]) => ({
+        bucket: timeBucketTimestamp(buckets, cohortBucket),
+        size,
+        periods: Array.from(periods.entries())
+          .sort(([a], [b]) => a - b)
+          .map(([vb, visitors]) => ({
+            index: Math.max(0, vb - cohortBucket),
             visitors,
             rate: size > 0 ? visitors / size : 0,
           })),

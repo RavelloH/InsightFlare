@@ -25,6 +25,32 @@ const timeZoneNameFormatterCache = new Map<string, Intl.DateTimeFormat>();
 const timeZoneValidityCache = new Map<string, boolean>();
 const MAX_TIME_ZONE_VALIDITY_CACHE_ENTRIES = 128;
 
+const canonicalUtcMillis = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const lastAnalyticsUtcMs = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+
+/** Exact modern analytics instants, not local times or reporting buckets. */
+export function formatCanonicalAnalyticsUtcMs(
+  timestampMs: number,
+): string | null {
+  if (
+    !Number.isSafeInteger(timestampMs) ||
+    Object.is(timestampMs, -0) ||
+    timestampMs < 0 ||
+    timestampMs > lastAnalyticsUtcMs
+  )
+    return null;
+  return new Date(timestampMs).toISOString();
+}
+
+export function parseCanonicalAnalyticsUtcMs(text: string): number | null {
+  if (text.length !== 24 || !canonicalUtcMillis.test(text)) return null;
+  const timestampMs = Date.parse(text);
+  // The engine's potentially permissive calendar parser is not the contract.
+  return formatCanonicalAnalyticsUtcMs(timestampMs) === text
+    ? timestampMs
+    : null;
+}
+
 export interface ZonedDateTimeParts {
   year: number;
   month: number;

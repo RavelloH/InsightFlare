@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { DashboardResponse } from "@/lib/custom-dashboards/contract/resource";
+import type { CanvasDashboardDetail } from "@/lib/custom-dashboards/contract/resource-v2";
 import { demoOverviewConfig } from "@/lib/custom-dashboards/demo/store";
 import { executeDemoBrowserQuery } from "@/lib/demo/runtime/browser-query";
 import { restoreDemoState, snapshotDemoState } from "@/lib/demo/runtime/state";
@@ -170,7 +170,9 @@ describe("local Demo mutable state", () => {
       config: boundConfig,
     });
     expect(created.status).toBe(201);
-    const { dashboard } = created.payload as DashboardResponse;
+    const { dashboard } = created.payload as {
+      dashboard: CanvasDashboardDetail;
+    };
     const path = "dashboards/" + dashboard.id;
     expect((await call("dashboards")).payload).toMatchObject({
       items: expect.arrayContaining([
@@ -200,12 +202,20 @@ describe("local Demo mutable state", () => {
       (await call("goals", "GET", undefined, { id: goal.id })).status,
     ).toBe(404);
     restoreDemoState(checkpoint);
-    const restored = (await call(path)).payload as DashboardResponse;
+    const restored = (await call(path)).payload as {
+      dashboard: CanvasDashboardDetail;
+    };
     expect(restored.dashboard.name).toBe("Edited dashboard");
-    expect(
-      restored.dashboard.config.cards[0]?.slots.value?.bindings[0]?.sourceParams
-        .goalId,
-    ).toBe(goal.id);
+    expect(restored.dashboard.configVersion).toBe(2);
+    expect(restored.dashboard.config.cards[0]?.queries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "fixed",
+          definitionId: "goal.conversion-rate",
+          sourceParams: { goalId: goal.id },
+        }),
+      ]),
+    );
     expect(
       (
         await call("goal-summary", "GET", undefined, {

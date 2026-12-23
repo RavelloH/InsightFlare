@@ -1,9 +1,8 @@
 import {
-  addZonedInterval,
-  isValidTimeZone,
-  normalizeTimeZone,
-  startOfZonedInterval,
-} from "@/lib/analytics/time-zone";
+  createUtcOffsetReader,
+  zonedIntervalBuckets,
+} from "@/lib/analytics/calendar-buckets";
+import { isValidTimeZone, normalizeTimeZone } from "@/lib/analytics/time-zone";
 import {
   FILTER_DOCUMENT_VERSION,
   type FilterDocument,
@@ -130,6 +129,12 @@ export function hasFilters(
 ): boolean {
   return Boolean(filters?.root);
 }
+/** Read the exact historical offset at a real instant. The same offset
+ * defines reporting-hour boundaries and describes the two sides of a fold. */
+export const createCalendarUtcOffsetReader: (
+  zone: ReportingTimeZone,
+) => (ms: number) => number = createUtcOffsetReader;
+
 export function buildCalendarBucketPlan(input: {
   readonly range: TimeRange;
   readonly granularity: CalendarGranularity;
@@ -140,33 +145,20 @@ export function buildCalendarBucketPlan(input: {
   if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1) {
     throw new RangeError("maxBuckets must be a positive integer");
   }
-  const buckets: CalendarBucket[] = [];
-  let cursor = startOfZonedInterval(
-    input.range.startMs,
-    input.granularity,
-    input.reportingTimeZone,
+  const { buckets: periods, truncated } = zonedIntervalBuckets({
+    fromMs: input.range.startMs,
+    toMs: input.range.endExclusiveMs,
+    interval: input.granularity,
+    timeZone: input.reportingTimeZone,
+    maxBuckets,
+  });
+  const buckets = periods.map(
+    ({ startMs, endExclusiveMs }, index): CalendarBucket => ({
+      index,
+      startMs: epoch(startMs),
+      endExclusiveMs: epoch(endExclusiveMs),
+    }),
   );
-  let truncated = false;
-  while (cursor < input.range.endExclusiveMs) {
-    if (buckets.length >= maxBuckets) {
-      truncated = true;
-      break;
-    }
-    const next = addZonedInterval(
-      cursor,
-      input.granularity,
-      input.reportingTimeZone,
-    );
-    if (!Number.isFinite(next) || next <= cursor) {
-      throw new RangeError("Unable to advance calendar bucket");
-    }
-    buckets.push({
-      index: buckets.length,
-      startMs: epoch(cursor),
-      endExclusiveMs: epoch(next),
-    });
-    cursor = next;
-  }
   const hourAligned = buckets.every(
     (bucket) =>
       bucket.startMs % 3_600_000 === 0 &&

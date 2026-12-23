@@ -170,8 +170,9 @@ describe("columnsForWidth", () => {
     expect(columnsForWidth(360)).toBe(2);
     expect(columnsForWidth(599)).toBe(2);
     expect(columnsForWidth(600)).toBe(4);
-    expect(columnsForWidth(959)).toBe(4);
-    expect(columnsForWidth(960)).toBe(6);
+    expect(columnsForWidth(960)).toBe(4);
+    expect(columnsForWidth(1079)).toBe(4);
+    expect(columnsForWidth(1080)).toBe(6);
     expect(
       columnsForWidth(4000, {
         fourColumnsMinWidth: 720,

@@ -5,7 +5,14 @@ import {
 import {
   type DashboardConfig,
   dashboardConfigSchema,
+  type Slot,
 } from "@/lib/custom-dashboards/contract/config";
+import {
+  type DashboardConfigV2,
+  dashboardConfigV2Schema,
+  dropRetiredCanvasFields,
+  isDashboardConfigV2,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
 import {
   type DashboardAccess,
@@ -19,58 +26,107 @@ export type ReferenceTarget = {
   siteId: string;
   id: string;
 };
-export function dashboardReferences(
-  config: DashboardConfig,
+type DashboardReference = {
+  cardId: string;
+  slotId: string;
+  bindingId: string;
+  operand?: string;
+};
+
+/** Only known V1 definitions and referenced formula operands carry semantic
+ * references. Opaque option/parameter bags are never searched for IDs. */
+function addLegacySlotReferences(
+  matches: DashboardReference[],
   target: ReferenceTarget,
+  cardId: string,
+  slotId: string,
+  type: Slot["type"],
+  bindings: readonly Slot["bindings"][number][],
 ) {
-  const matches: {
-    cardId: string;
-    slotId: string;
-    bindingId: string;
-    operand?: string;
-  }[] = [];
-  for (const card of config.cards)
-    for (const [slotId, slot] of Object.entries(card.slots)) {
-      if (!slot.type) continue;
-      const definition = dataDefinition(slot.type.definitionId);
-      for (const binding of slot.bindings) {
+  if (!type) return;
+  const definition = dataDefinition(type.definitionId);
+  for (const binding of bindings) {
+    if (
+      definition?.params?.includes(target.type) &&
+      binding.source.type === "site" &&
+      binding.source.siteId === target.siteId &&
+      binding.sourceParams[target.type === "goal" ? "goalId" : "funnelId"] ===
+        target.id
+    )
+      matches.push({ cardId, slotId, bindingId: binding.id });
+    if (target.type !== "goal" || type.definitionId !== "calculated") continue;
+    const parsed = calculatedParamsSchema.safeParse(type.semanticParams);
+    if (!parsed.success) continue;
+    const formula = parseFormula(parsed.data.formula);
+    if (!formula.ok) continue;
+    for (const key of formula.operands) {
+      const operand = parsed.data.operands[key];
+      if (
+        !operand ||
+        operand.goalId !== target.id ||
+        !dataDefinition(operand.definitionId)?.params?.includes("goal")
+      )
+        continue;
+      const source =
+        operand.source === "inherit" ? binding.source : operand.source;
+      if (source.type === "site" && source.siteId === target.siteId)
+        matches.push({ cardId, slotId, bindingId: binding.id, operand: key });
+    }
+  }
+}
+
+export function dashboardReferences(
+  config: DashboardConfig | DashboardConfigV2,
+  target: ReferenceTarget,
+): DashboardReference[] {
+  const matches: DashboardReference[] = [];
+  if (isDashboardConfigV2(config)) {
+    for (const card of config.cards) {
+      const queryIds = new Set<string>();
+      for (const query of card.queries) {
         if (
-          definition?.params?.includes(target.type) &&
-          binding.source.type === "site" &&
-          binding.source.siteId === target.siteId &&
-          binding.sourceParams[
-            target.type === "goal" ? "goalId" : "funnelId"
-          ] === target.id
+          query.kind === "explore" ||
+          query.source.type !== "site" ||
+          query.source.siteId !== target.siteId ||
+          !dataDefinition(query.definitionId)?.params?.includes(target.type) ||
+          query.sourceParams[target.type === "goal" ? "goalId" : "funnelId"] !==
+            target.id
         )
-          matches.push({ cardId: card.id, slotId, bindingId: binding.id });
-        if (target.type !== "goal" || slot.type.definitionId !== "calculated")
           continue;
-        const parsed = calculatedParamsSchema.safeParse(
-          slot.type.semanticParams,
-        );
-        if (!parsed.success) continue;
-        const formula = parseFormula(parsed.data.formula);
-        if (!formula.ok) continue;
-        for (const key of formula.operands) {
-          const operand = parsed.data.operands[key];
-          if (
-            !operand ||
-            operand.goalId !== target.id ||
-            !dataDefinition(operand.definitionId)?.params?.includes("goal")
-          )
-            continue;
-          const source =
-            operand.source === "inherit" ? binding.source : operand.source;
-          if (source.type === "site" && source.siteId === target.siteId)
-            matches.push({
-              cardId: card.id,
-              slotId,
-              bindingId: binding.id,
-              operand: key,
-            });
-        }
+        queryIds.add(query.id);
+        const slotId =
+          card.visualization.mode === "preset"
+            ? (Object.entries(card.visualization.bindings).find(([, refs]) =>
+                refs.some((ref) => ref.datasetId === query.id),
+              )?.[0] ?? "queries")
+            : "queries";
+        matches.push({ cardId: card.id, slotId, bindingId: query.id });
+      }
+      for (const node of card.transforms) {
+        if (node.kind !== "formula") continue;
+        for (const output of node.params.outputs)
+          for (const variable of output.variables)
+            if (queryIds.has(variable.ref.datasetId))
+              matches.push({
+                cardId: card.id,
+                slotId: node.id,
+                bindingId: variable.ref.datasetId,
+                operand: variable.name,
+              });
       }
     }
+    return matches;
+  }
+  for (const card of config.cards)
+    for (const [slotId, slot] of Object.entries(card.slots))
+      addLegacySlotReferences(
+        matches,
+        target,
+        card.id,
+        slotId,
+        slot.type,
+        slot.bindings,
+      );
   return matches;
 }
 export const REFERENCE_SCAN_LIMITS = {
@@ -122,11 +178,14 @@ export async function scanVisibleDashboardReferences(
             "get_resource",
             { subject, id: entry.id, view: "definition", includeConfig: true },
           );
-          const parsed = dashboardConfigSchema.safeParse(
+          const raw =
             "data" in detail && detail.data && "config" in detail.data
               ? detail.data.config
-              : undefined,
+              : undefined;
+          const v2 = dashboardConfigV2Schema.safeParse(
+            dropRetiredCanvasFields(raw),
           );
+          const parsed = v2.success ? v2 : dashboardConfigSchema.safeParse(raw);
           if (!parsed.success) continue;
           for (const match of dashboardReferences(parsed.data, target)) {
             if (items.length >= REFERENCE_SCAN_LIMITS.bindings) {

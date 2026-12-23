@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { buildDemoCanvasEvents } from "@/lib/demo/realtime/canvas-events";
 import { createDemoSiteEventFacts } from "@/lib/demo/realtime/events-facts";
 import { buildDemoFactDataset } from "@/lib/demo/realtime/fact-builder";
 import { guardEventExploreExecution } from "@/lib/edge/analytics/application/event-explore-policy";
@@ -35,14 +36,26 @@ describe("isolated demo Event Explore", () => {
       from,
       now,
     ).filter((e) => e.occurredAt >= from && e.occurredAt < now);
+    const model = buildDemoCanvasEvents(siteId, dataset.visits, from, now);
     const result = executeDemoEventExplore(siteId, base, now);
     expect(facts.length).toBeGreaterThan(0);
     expect(result).toMatchObject({
       status: 200,
       payload: {
         ok: true,
-        data: { rows: [{ measures: { n: facts.length } }] },
+        data: { rows: [{ measures: { n: facts.length + model.length } }] },
         meta: { source: "mock" },
+      },
+    });
+  });
+  it("refuses a malformed query before building any facts", () => {
+    expect(
+      executeDemoEventExplore(siteId, { ...base, measures: [] }, now),
+    ).toMatchObject({
+      status: 400,
+      payload: {
+        ok: false,
+        error: { issues: [{ path: "body", code: "invalid_event_query" }] },
       },
     });
   });
@@ -55,7 +68,16 @@ describe("isolated demo Event Explore", () => {
       from,
       now,
     ).filter((e) => e.occurredAt >= from && e.occurredAt < now);
-    const visits = new Set(facts.map((e) => e.visit.visitId)).size;
+    const model = buildDemoCanvasEvents(
+      siteId,
+      buildDemoFactDataset(siteId, from, now).visits,
+      from,
+      now,
+    );
+    const visits = new Set([
+      ...facts.map((e) => e.visit.visitId),
+      ...model.flatMap((e) => (e.visit ? [e.visit.visitId] : [])),
+    ]).size;
     expect(
       executeDemoEventExplore(
         siteId,
@@ -134,5 +156,89 @@ describe("isolated demo Event Explore", () => {
         now: () => 20,
       }),
     ).toThrow("request-cancelled");
+  });
+});
+
+describe("demo Event Explore rejections", () => {
+  const grouped = {
+    ...base,
+    dimensions: [{ id: "key", field: { kind: "event", field: "key" } }],
+  };
+
+  it.each([
+    ["a malformed query", { source: "event" }],
+    ["a saved filter", { ...base, filter: { type: "saved", filterId: "f1" } }],
+    ["unparsable DSL", { ...base, filter: { type: "dsl", expression: "((" } }],
+    [
+      "a range that cannot be resolved",
+      { ...base, timeRange: { ...timeRange, from: timeRange.to } },
+    ],
+  ])("refuses %s", (_label, query) => {
+    expect(executeDemoEventExplore(siteId, query, now)).toMatchObject({
+      status: 400,
+      payload: { ok: false },
+    });
+  });
+
+  it("continues a page and refuses a cursor naming no row", () => {
+    const first = executeDemoEventExplore(
+      siteId,
+      { ...grouped, page: { limit: 1 } },
+      now,
+    );
+    if (!first.payload.ok) throw new Error("Event fixture did not run");
+    const cursor = first.payload.data.pagination.nextCursor;
+    expect(cursor).toEqual(expect.any(String));
+    const next = executeDemoEventExplore(
+      siteId,
+      { ...grouped, page: { limit: 1, cursor } },
+      now,
+    );
+    if (!next.payload.ok) throw new Error("Event continuation did not run");
+    expect(next.payload.data.rows[0]?.key).not.toBe(
+      first.payload.data.rows[0]?.key,
+    );
+    expect(
+      executeDemoEventExplore(
+        siteId,
+        { ...grouped, page: { limit: 1, cursor: "not-a-cursor" } },
+        now,
+      ).status,
+    ).toBe(400);
+  });
+
+  it("counts only the brushed observations", () => {
+    const count = (brush?: { fromMs: number; toMs: number }) => {
+      const result = executeDemoEventExplore(
+        siteId,
+        base,
+        now,
+        brush && { source: "event", ...brush },
+      );
+      if (!result.payload.ok) throw new Error("Event fixture did not run");
+      return result.payload.data.rows[0]?.measures.n as number;
+    };
+    expect(count({ fromMs: from, toMs: from + 86400000 })).toBeLessThan(
+      count(),
+    );
+  });
+
+  it("names the statistic a field cannot answer", () => {
+    const result = executeDemoEventExplore(
+      siteId,
+      {
+        ...base,
+        measures: [],
+        statistics: [
+          {
+            id: "median",
+            operation: "median",
+            field: { kind: "event", field: "name" },
+          },
+        ],
+      },
+      now,
+    );
+    expect(result).toMatchObject({ status: 400, payload: { ok: false } });
   });
 });

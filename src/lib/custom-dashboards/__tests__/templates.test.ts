@@ -100,8 +100,9 @@ describe("dashboard templates", () => {
     if (!team) throw new Error("missing template");
     expect(templateSourceKind("team")).toBe("team");
     expect(
-      instantiateTemplate(team, sourcesFor(["team"]))?.cards[0]?.slots.series
-        ?.bindings[0]?.source,
+      instantiateTemplate(team, sourcesFor(["team"]))?.cards.find(
+        (card) => card.visualization.type === "time-series",
+      )?.slots.series?.bindings[0]?.source,
     ).toEqual({ type: "team", teamId: "team-1" });
   });
 });

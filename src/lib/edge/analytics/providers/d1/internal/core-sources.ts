@@ -17,6 +17,7 @@ import {
 import {
   SITE_PK_FROM_SITE_ID_SQL,
   sitePksFromSiteIdsSql,
+  teamSiteObservationBoundsSql,
 } from "@/lib/edge/sites/identity-sql";
 import type { Env } from "@/lib/edge/types";
 
@@ -400,20 +401,58 @@ export function detailCustomEventSourceBindings(
 ): Array<string | number> {
   return [siteId];
 }
-export function buildVisitSourceCteForSites(siteCount: number): string {
-  return `
+/** Current canonical membership and lower bound, in the same SQLite
+ * statement that reads the retained raw facts. The bound binds as seconds. */
+export function observedVisitWindowCte(siteCount: number) {
+  return `authorized_visit_sites AS MATERIALIZED ${teamSiteObservationBoundsSql(siteCount)},
+observed_visit_window AS MATERIALIZED (
+  SELECT count(*) AS authorized,
+    count(CASE WHEN typeof(created_at)='integer' AND created_at>0
+      AND created_at<=? THEN 1 END) AS covered
+  FROM authorized_visit_sites
+)`;
+}
+export function buildVisitSourceCteForSites(
+  siteCount: number,
+  authority?: "team" | "team-observed-window",
+): string {
+  const observed = authority === "team-observed-window";
+  const sites = sitePksFromSiteIdsSql(
+    siteCount,
+    authority ? "team" : undefined,
+  );
+  const selected =
+    authority === "team"
+      ? `\nauthorized_visit_sites AS MATERIALIZED ${sites},`
+      : observed
+        ? `\n${observedVisitWindowCte(siteCount)},`
+        : "";
+  return `${selected}
 visit_source AS (
   SELECT ${VISIT_SOURCE_COLUMNS}
   FROM visits
-  WHERE site_pk IN ${sitePksFromSiteIdsSql(siteCount)}
-    AND started_at >= ? AND started_at < ?
+  WHERE site_pk IN ${authority ? "(SELECT site_pk FROM authorized_visit_sites)" : sites}
+    AND started_at >= ? AND started_at < ?${
+      observed
+        ? `
+    AND (SELECT covered FROM observed_visit_window)=${siteCount}`
+        : ""
+    }
 )`;
 }
 export function visitSourceBindingsForSites(
   siteIds: string[],
   window: QueryWindow,
+  teamId?: string,
+  proveObservedLowerBound?: true,
 ): Array<string | number> {
-  return [...siteIds, window.startMs, window.endExclusiveMs];
+  return [
+    ...siteIds,
+    ...(teamId === undefined ? [] : [teamId]),
+    ...(proveObservedLowerBound ? [Math.floor(window.startMs / 1000)] : []),
+    window.startMs,
+    window.endExclusiveMs,
+  ];
 }
 export async function queryD1All<T extends object>(
   env: Env,

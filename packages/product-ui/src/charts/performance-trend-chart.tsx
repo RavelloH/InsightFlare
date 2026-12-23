@@ -24,6 +24,13 @@ import {
   useAnnotationTimeFormatter,
 } from "../annotations/use-annotation-layer";
 import { cn } from "../utils/cn";
+import {
+  CHART_GRID,
+  CHART_LEGEND_CONTENT_CLASS,
+  CHART_MIN_TICK_GAP,
+  CHART_TICK,
+  chartPlotMargin,
+} from "./chart-chrome";
 import { intlLocale } from "./chart-format";
 import type { ChartTimeWindow as TimeWindow } from "./types";
 import type { PerformanceMetricKey } from "./types";
@@ -69,8 +76,7 @@ const PERFORMANCE_COMPARISON_SERIES_COLORS = {
 const PERFORMANCE_TREND_ANIMATION_DURATION_MS = 1200;
 const PERFORMANCE_TREND_CONNECTOR_DELAY_MS =
   PERFORMANCE_TREND_ANIMATION_DURATION_MS + 120;
-const PERFORMANCE_TREND_LEGEND_CLASS =
-  "pt-6 flex-wrap justify-center gap-x-4 gap-y-2 [&>div>div]:h-2.5 [&>div>div]:w-2.5 [&>div>div]:shrink-0 [&>div>div]:rounded-none";
+const PERFORMANCE_TREND_LEGEND_CLASS = `pt-6 ${CHART_LEGEND_CONTENT_CLASS}`;
 const ZONE_COLORS = {
   great: "var(--color-success-indicator)",
   needsImprovement: "var(--color-warning-indicator)",
@@ -566,13 +572,13 @@ export const PerformanceTrendChart = memo(function PerformanceTrendChart({
         <LineChart
           accessibilityLayer
           data={chartData}
-          margin={{ left: 12, right: 12, top: 12, bottom: 4 }}
+          margin={chartPlotMargin(true, 12)}
         >
           <TrendZones
             activePanel={activePanel}
             metricThresholds={metricThresholds}
           />
-          <CartesianGrid vertical={false} strokeDasharray="3 3" />
+          <CartesianGrid {...CHART_GRID} />
           <XAxis
             type="number"
             dataKey="timestampMs"
@@ -582,14 +588,16 @@ export const PerformanceTrendChart = memo(function PerformanceTrendChart({
             }
             tickLine={false}
             axisLine={false}
+            tick={CHART_TICK}
             tickMargin={8}
-            minTickGap={12}
+            minTickGap={CHART_MIN_TICK_GAP}
           />
           <YAxis
             domain={[0, domainMax]}
             tickFormatter={(value) => formatValue(Number(value ?? 0))}
             tickLine={false}
             axisLine={false}
+            tick={CHART_TICK}
             width={activePanel === "cls" ? 64 : 80}
           />
           <ChartTooltip

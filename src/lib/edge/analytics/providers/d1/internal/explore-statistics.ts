@@ -1,0 +1,220 @@
+import {
+  decodeExploreStatisticSample,
+  evaluateExploreStatistic,
+  exploreDistributionCellCount,
+  ExploreStatisticInputError,
+  type ExploreStatisticObservations,
+  resolveExploreStatisticEdges,
+} from "@/lib/analytics/explore-statistic-values";
+import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
+import type { EventExploreRow } from "@/lib/edge/analytics/contract/operations/events";
+import {
+  EXPLORE_MAX_DISTRIBUTION_CELLS,
+  type ExploreStatistic,
+  type ExploreStatisticValue,
+} from "@/lib/edge/analytics/contract/operations/explore-statistics";
+import type { Env } from "@/lib/edge/types";
+
+import { queryD1All } from "./core";
+
+const MAX_PROJECTED_BYTES = 1_500_000;
+const MAX_FACTS = 20_000;
+function invalid(code: string): never {
+  throw new AnalyticsProviderDomainError({
+    kind: "invalid-input",
+    issues: [{ path: "statistics", code }],
+  });
+}
+function tooExpensive(): never {
+  throw new AnalyticsProviderDomainError({
+    kind: "query-cost-exceeded",
+    cost: 10_000,
+  });
+}
+
+/** Internal trusted SQL: tagged JSON scalar projected by the Event provider. */
+export function eventStatisticSql(field: string) {
+  const value = "json_extract(" + field + ",'$.v')";
+  return `CASE WHEN ${field} IS NULL THEN json_array('missing')
+    WHEN json_extract(${field},'$.t')=0 THEN json_array('null')
+    WHEN json_extract(${field},'$.t')=2 THEN ${numericStatisticSql(value)}
+    ELSE json_array('invalid') END`;
+}
+export function numericStatisticSql(field: string) {
+  return `CASE typeof(${field})
+    WHEN 'null' THEN json_array('null')
+    WHEN 'integer' THEN json_array('integer',CAST(${field} AS TEXT))
+    WHEN 'real' THEN json_array('real',printf('%!.17g',${field}))
+    ELSE json_array('invalid') END`;
+}
+
+interface SqlProjection {
+  readonly ctes: string;
+  readonly aggregateSql: string;
+  readonly aggregateColumns: readonly string[];
+  readonly from: string;
+  readonly groupBy: readonly string[];
+  readonly dimensions: readonly string[];
+  readonly chronological: string;
+  readonly values: readonly (readonly [string, string?])[];
+  readonly onGroup: (dimensions: readonly unknown[]) => string;
+}
+
+/**
+ * Aggregate and bounded, numeric-only statistic projection share a single
+ * SQLite snapshot. The Worker computes non-built-in statistical reducers;
+ * fact rows are not part of the public result, even if limits are exceeded.
+ */
+export async function readExploreStatistics<F>(
+  env: Env,
+  planned: SqlProjection,
+  bindings: readonly (string | number | null)[],
+  statistics: readonly ExploreStatistic<F>[],
+  guard: () => void,
+) {
+  const projection = planned.values.flatMap(([x, y], i) => [
+    `${x} AS x${i}`,
+    ...(y ? [`${y} AS y${i}`] : []),
+  ]);
+  const packed = planned.values.map(
+    ([, y], i) => `json_array(json(x${i})${y ? `,json(y${i})` : ""})`,
+  );
+  const group = planned.groupBy.length ? planned.groupBy.join(",") : "";
+  const cellsPerGroup = statistics.reduce(
+    (limit, stat) => Math.max(limit, exploreDistributionCellCount(stat)),
+    1,
+  );
+  const sql = `${planned.ctes},
+  stats_ranked AS (
+    SELECT ${group ? `dense_rank() OVER (ORDER BY ${group})` : 1} AS group_id,
+      row_number() OVER (${group ? `PARTITION BY ${group} ` : ""}ORDER BY ${planned.chronological}) AS fact_order,
+      ${[...planned.dimensions, ...projection].join(",")}
+    FROM ${planned.from}
+  ),
+  stats_payload AS MATERIALIZED (
+    SELECT group_id, json_array(group_id,fact_order,
+      json(CASE WHEN fact_order=1 THEN json_array(${planned.dimensions.join(",")}) END),
+      json_array(${packed.join(",")})) AS payload
+    FROM stats_ranked
+  ),
+  stats_aggregate AS MATERIALIZED (${planned.aggregateSql}),
+  stats_aggregate_payload AS MATERIALIZED (
+    SELECT json_array(${planned.aggregateColumns.join(",")}) AS payload FROM stats_aggregate
+  ),
+  stats_guard AS MATERIALIZED (
+    SELECT
+      ((SELECT count(*) FROM stats_payload) <= ${MAX_FACTS}
+       AND (SELECT coalesce(max(group_id),0) FROM stats_payload) * ${cellsPerGroup} <= ${EXPLORE_MAX_DISTRIBUTION_CELLS}
+       AND (SELECT coalesce(sum(length(CAST(payload AS BLOB))+64),0) FROM stats_payload)
+         + (SELECT coalesce(sum(length(CAST(payload AS BLOB))+64),0) FROM stats_aggregate_payload) <= ${MAX_PROJECTED_BYTES}) AS allowed
+  )
+  SELECT 'aggregate' AS kind,payload FROM stats_aggregate_payload, stats_guard WHERE allowed
+  UNION ALL SELECT 'fact',payload FROM stats_payload, stats_guard WHERE allowed
+  UNION ALL SELECT 'budget',NULL FROM stats_guard WHERE NOT allowed`;
+  const raw = await queryD1All<{ kind: string; payload: string | null }>(
+    env,
+    sql,
+    [...bindings],
+  );
+  guard();
+  if (
+    raw.some(({ kind }) => kind === "budget") ||
+    raw.length > MAX_FACTS + EXPLORE_MAX_DISTRIBUTION_CELLS + 1
+  )
+    tooExpensive();
+  const aggregates: Record<string, unknown>[] = [];
+  const groups = new Map<
+    number,
+    {
+      dimensions?: readonly unknown[];
+      entries: { ordinal: number; values: unknown[] }[];
+    }
+  >();
+  for (const [index, { kind, payload }] of raw.entries()) {
+    if (index % 256 === 0) guard();
+    if (payload === null) invalid("invalid_statistic_projection");
+    const value: unknown = JSON.parse(payload);
+    if (!Array.isArray(value)) invalid("invalid_statistic_projection");
+    if (kind === "aggregate") {
+      aggregates.push(
+        Object.fromEntries(
+          planned.aggregateColumns.map((key, i) => [key, value[i]]),
+        ),
+      );
+      continue;
+    }
+    const [id, ordinal, dimensions, fields] = value;
+    if (
+      kind !== "fact" ||
+      !Number.isSafeInteger(id) ||
+      !Number.isSafeInteger(ordinal) ||
+      !Array.isArray(fields) ||
+      fields.length !== statistics.length
+    )
+      invalid("invalid_statistic_projection");
+    let group = groups.get(id);
+    if (!group) groups.set(id, (group = { entries: [] }));
+    if (ordinal === 1 && Array.isArray(dimensions))
+      group.dimensions = dimensions;
+    group.entries.push({ ordinal, values: fields });
+  }
+  const byKey = new Map<string, Record<string, ExploreStatisticValue>>();
+  let resolved: readonly ExploreStatistic<F>[] = statistics;
+  const summarize = (entries: { values: unknown[] }[]) =>
+    Object.fromEntries(
+      resolved.map((stat, i) => {
+        const observations: ExploreStatisticObservations = {
+          first: [],
+          second: [],
+        };
+        for (const entry of entries) {
+          const values = entry.values[i];
+          if (!Array.isArray(values)) invalid("invalid_statistic_projection");
+          observations.first.push(decodeExploreStatisticSample(values[0]));
+          if (values.length === 2)
+            observations.second.push(decodeExploreStatisticSample(values[1]));
+        }
+        return [stat.id, evaluateExploreStatistic(stat, observations)];
+      }),
+    );
+  try {
+    resolved = resolveExploreStatisticEdges(statistics, function* (_, i) {
+      for (const group of groups.values())
+        for (const entry of group.entries) {
+          const values = entry.values[i];
+          if (!Array.isArray(values)) invalid("invalid_statistic_projection");
+          yield decodeExploreStatisticSample(values[0]);
+        }
+    });
+    for (const group of groups.values()) {
+      guard();
+      if (!group.dimensions) invalid("invalid_statistic_group");
+      group.entries.sort((a, b) => a.ordinal - b.ordinal);
+      byKey.set(planned.onGroup(group.dimensions), summarize(group.entries));
+    }
+    if (!planned.dimensions.length && !groups.size)
+      byKey.set("[]", summarize([]));
+  } catch (error) {
+    if (error instanceof ExploreStatisticInputError) invalid(error.issue);
+    throw error;
+  }
+  guard();
+  return { aggregates, byKey };
+}
+
+export function attachExploreStatistics(
+  row: EventExploreRow,
+  byKey:
+    | ReadonlyMap<string, Readonly<Record<string, ExploreStatisticValue>>>
+    | undefined,
+): EventExploreRow {
+  if (!byKey) return row;
+  const statistics = byKey.get(row.key);
+  if (!statistics) invalid("invalid_statistic_group");
+  const scalar = Object.fromEntries(
+    Object.entries(statistics).flatMap(([id, stat]) =>
+      "value" in stat ? [[id, stat.value] as const] : [],
+    ),
+  );
+  return { ...row, measures: { ...row.measures, ...scalar }, statistics };
+}

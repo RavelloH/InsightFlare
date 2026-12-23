@@ -252,6 +252,14 @@ function addMetricAccumulator(
     addOverviewSessionCount(target.sessionCounts, sessionId, count);
   }
 }
+/** UTC full-hour candidate bounds; site checkpoints may shorten them. */
+export function fullHourlyRollupBounds(window: QueryWindow) {
+  const firstFullHour = Math.ceil(window.startMs / ONE_HOUR_MS);
+  const endExclusiveHour = Math.floor(window.endExclusiveMs / ONE_HOUR_MS);
+  return firstFullHour < endExclusiveHour
+    ? { firstFullHour, endExclusiveHour }
+    : null;
+}
 function splitRollupWindow(
   window: QueryWindow,
   aggregatedUntilHour: number,
@@ -261,8 +269,9 @@ function splitRollupWindow(
   prefix: QueryWindow | null;
   suffix: QueryWindow | null;
 } | null {
-  const firstFullHour = Math.ceil(window.startMs / ONE_HOUR_MS);
-  const endExclusiveHour = Math.floor(window.endExclusiveMs / ONE_HOUR_MS);
+  const bounds = fullHourlyRollupBounds(window);
+  if (!bounds) return null;
+  const { firstFullHour, endExclusiveHour } = bounds;
   const aggregatedEndExclusiveHour = aggregatedUntilHour + 1;
   const rollupEndExclusiveHour = Math.min(
     endExclusiveHour,
@@ -349,6 +358,18 @@ function groupSitesByRollupWindow(
   }
   return [...groups.values()];
 }
+/** Prove none of the selected sites would use the Overview rollup path.
+ * The grouped raw reader rechecks this in its own D1 snapshot. */
+export async function allOverviewSitesUseRaw(
+  env: Env,
+  siteIds: string[],
+  window: QueryWindow,
+): Promise<boolean> {
+  if (!fullHourlyRollupBounds(window)) return true;
+  const states = await queryAggregationStates(env, siteIds);
+  return groupSitesByRollupWindow(siteIds, states, window).length === 0;
+}
+
 async function queryDetailAccumulatorsForSites(
   env: Env,
   siteIds: string[],
