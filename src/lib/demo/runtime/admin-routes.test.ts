@@ -304,6 +304,39 @@ describe("demo admin route dispatch", () => {
     ).toMatchObject({ ok: true });
   });
 
+  it("remembers saved settings and blocking rules for known demo sites", () => {
+    const path = "/api/private/admin/site-config";
+    const request = (
+      method: string,
+      siteId: string,
+      bodyRecord: Record<string, unknown> = {},
+    ) =>
+      handleDemoAdminRoutes({
+        ...baseContext,
+        path,
+        method,
+        siteId,
+        bodyRecord,
+        body: bodyRecord,
+      });
+    const read = (siteId: string) => request("GET", siteId);
+    const write = (siteId: string, body: Record<string, unknown>) =>
+      request("POST", siteId, body);
+    write("demo-site-002", { config: { trackHash: false } });
+    write("demo-site-002", {
+      config: {},
+      blockingPatch: { queryParameters: ["token"] },
+    });
+    expect(read("demo-site-002")).toMatchObject({
+      data: {
+        trackHash: false,
+        blockingRules: [{ version: 2, data: { queryParameters: ["token"] } }],
+      },
+    });
+    write("unknown-site", { config: { trackHash: false } });
+    expect(read("unknown-site")).toMatchObject({ data: { trackHash: true } });
+  });
+
   it("validates API keys and invite creation and returns notification action responses", () => {
     expect(
       call("/api/private/admin/api-keys", "POST", {

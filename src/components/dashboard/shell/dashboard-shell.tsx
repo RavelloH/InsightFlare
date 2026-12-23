@@ -1,6 +1,4 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo } from "react";
-import { AutoResizer } from "@insightflare/ui/auto-resizer";
-import { AutoTransition } from "@insightflare/ui/auto-transition";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -57,6 +55,12 @@ import { DashboardQueryProvider } from "@/components/dashboard/shell/dashboard-q
 import { SidebarFooterMenus } from "@/components/dashboard/shell/sidebar-footer-menus";
 import { SidebarMenuStage } from "@/components/dashboard/shell/sidebar-menu-stage";
 import { SidebarSiteDetails } from "@/components/dashboard/shell/sidebar-site-details";
+import {
+  SETTINGS_SECTIONS,
+  settingsSectionTitles,
+  useUnsavedSections,
+} from "@/components/dashboard/site-pages/settings/settings-sections";
+import { HeaderReveal } from "@/components/header-reveal";
 import { useAccountPreferencesFromUser } from "@/components/time-zone-provider";
 import { APP_WEBSITE_URL } from "@/lib/constants";
 import { canManageTeam } from "@/lib/dashboard/permissions";
@@ -517,6 +521,23 @@ export function DashboardShell({
         : systemPerformanceSections.length > 0
           ? systemPerformanceSections
           : integrationSections;
+  const unsavedSections = useUnsavedSections();
+  // The second row, for sections that are split further.
+  const settingsTitles = settingsSectionTitles(messages.siteSettings);
+  const topbarSubsections =
+    hasActiveSite && activeSiteBase && mainSiteSection === "settings"
+      ? SETTINGS_SECTIONS.map((section) => ({
+          key: `settings-${section}` as const,
+          href: `${activeSiteBase}/settings`,
+          label: settingsTitles[section],
+          queryKey: "section",
+          queryValue: section,
+          queryDefault: section === "basic",
+          notice: unsavedSections.includes(section)
+            ? messages.siteSettings.unsaved.message
+            : undefined,
+        }))
+      : [];
   const isAdminObservabilityRoute =
     isRequestObservationRoute || isSystemPerformanceRoute;
   const isGeoRoute = Boolean(
@@ -1180,7 +1201,7 @@ export function DashboardShell({
         header={
           <>
             <div className="p-3">
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-h-9 min-w-0 items-center gap-2">
                 <SidebarTrigger />
                 <div className="min-w-0 flex-1">
                   <Breadcrumb className="md:hidden">
@@ -1278,32 +1299,33 @@ export function DashboardShell({
               </div>
             </div>
 
-            <AutoResizer className="px-3" duration={0.24}>
-              <AutoTransition
-                type="slideDown"
-                duration={0.2}
-                initial={false}
-                presenceMode="sync"
-              >
-                {topbarSections.length > 0 ? (
-                  <div key="analytics-tabs">
-                    <AnalyticsTabs
-                      items={topbarSections.map((item) => ({
-                        key: item.key,
-                        href: item.href,
-                        label: analyticsTabLabel(item, messages),
-                        queryKey: item.queryKey,
-                        queryValue: item.queryValue,
-                        queryDefault: item.queryDefault,
-                      }))}
-                    />
-                  </div>
-                ) : (
-                  <div key="analytics-tabs-empty" className="h-0" aria-hidden />
-                )}
-              </AutoTransition>
-            </AutoResizer>
+            <HeaderReveal
+              fade
+              open={topbarSections.length > 0}
+              className="shrink-0 px-3"
+            >
+              <AnalyticsTabs
+                items={topbarSections.map((item) => ({
+                  key: item.key,
+                  href: item.href,
+                  label: analyticsTabLabel(item, messages),
+                  queryKey: item.queryKey,
+                  queryValue: item.queryValue,
+                  queryDefault: item.queryDefault,
+                }))}
+              />
+            </HeaderReveal>
           </>
+        }
+        subheader={
+          topbarSubsections.length > 0 ? (
+            <div className="px-3">
+              <AnalyticsTabs
+                items={topbarSubsections}
+                label={messages.siteSettings.sections.nav}
+              />
+            </div>
+          ) : null
         }
         contentClassName={contentContainerClassName}
         contentDataAttributes={{ "data-dashboard-content": "" }}

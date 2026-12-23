@@ -1,3 +1,4 @@
+import { applyBlockingRulesPatch } from "@/lib/blocking";
 import type {
   ApiKeyData,
   ApiKeyScope,
@@ -200,7 +201,24 @@ export function generateDemoTeamInvites(teamId: string) {
     },
   ];
 }
-export function getDemoSiteConfig() {
+const demoSiteConfigs = new Map<string, Record<string, unknown>>();
+
+/** Kept in memory like other demo edits, for known sites only. */
+export function updateDemoSiteConfig(
+  siteId: string,
+  config: Record<string, unknown>,
+  blockingPatch?: unknown,
+) {
+  const current = { ...getDemoSiteConfig(siteId), ...config };
+  const next =
+    blockingPatch === undefined
+      ? current
+      : { ...current, ...applyBlockingRulesPatch(current, blockingPatch) };
+  if (DEMO_SITE_PROFILES.some((site) => site.id === siteId))
+    demoSiteConfigs.set(siteId, next);
+  return next;
+}
+export function getDemoSiteConfig(siteId = "") {
   return {
     trackingStrength: "smart" as const,
     trackQueryParams: true,
@@ -209,6 +227,7 @@ export function getDemoSiteConfig() {
     pathBlacklist: [] as string[],
     respectPrivacySignals: false,
     performanceSampleRate: 100,
+    ...demoSiteConfigs.get(siteId),
   };
 }
 export function getDemoScriptSnippet(siteId: string) {

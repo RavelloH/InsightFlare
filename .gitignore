@@ -12,7 +12,6 @@ dist
 *.ae-disabled.toml
 *.ae-disabled.json
 packages/sdk-browser/src/fragments.generated.ts
-packages/sdk-browser/src/plugin-sizes.generated.ts
 coverage
 logs/
 plan/

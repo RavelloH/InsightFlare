@@ -184,7 +184,7 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
         .map(({ from, to }) => from + " | " + to)
         .join("\n");
       await page.goto(
-        origin + "/en/app/" + username + "/path-alias-a/settings",
+        origin + "/en/app/" + username + "/path-alias-a/settings?section=rules",
       );
       const openRules = () =>
         page.getByRole("button", { name: /^Path grouping/ }).click();
@@ -218,7 +218,7 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
             new URL(r.url()).pathname === configEndpoint &&
             r.request().method() === "POST",
         ),
-        page.getByRole("button", { name: "Save rules", exact: true }).click(),
+        page.getByRole("button", { name: "Save Changes", exact: true }).click(),
       ]);
       expect(saved.status()).toBe(200);
       expect(saved.request().postDataJSON()).toEqual({
@@ -243,6 +243,9 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
           })
         ).status,
       ).toBe(200);
+      await expect(
+        page.getByRole("button", { name: "Save Changes", exact: true }),
+      ).toHaveCount(0);
       await page.reload();
       await openRules();
       await expect(editor).toHaveValue(savedText);

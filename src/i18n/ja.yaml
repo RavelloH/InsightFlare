@@ -1852,10 +1852,50 @@ performance:
   statusColumn: 状態
 share: {}
 siteSettings:
+  sdkGuide:
+    title: "高度な使い方"
+    description: "ほとんどのサイトはスクリプトの設置だけで十分です。より多くの項目を計測したい場合や、送信内容を調整したい場合に参考にしてください。"
+    copy: "コードをコピー"
+    copied: "コードをコピーしました。"
+    copyFailed: "コピーできませんでした。コードを選択して手動でコピーしてください。"
+    ready: "スクリプトの読み込み後に呼び出してください。たとえば、ボタンのクリック処理の中に記述します。"
+    options: "window.insightflareOptions は必ず計測スクリプトより前に記述してください。ページにすでに計測スクリプトがある場合は、重複して追加しないでください。複数のオプションを使う場合は、1 つのオブジェクトにまとめます。"
+    events:
+      title: "カスタムイベントを記録する"
+      description: "登録や注文などの操作を計測します。"
+      usage: "track は呼び出すたびに記録します。trackOnce は、ページを再読み込みするまで同じ名前のイベントを 1 回だけ記録します。setGlobalProperties で設定したプロパティは、以降のすべてのイベントに追加されます。"
+    identify:
+      title: "ログインユーザーを識別する"
+      description: "訪問とサイトのユーザーを関連付けます。"
+      usage: "ログイン後に identify、ログアウト時に reset を呼び出します。ページを再読み込みした場合は、もう一度 identify を呼び出してください。メールアドレスや電話番号ではなく、内部 ID の使用をおすすめします。"
+    consent:
+      title: "同意を得てから計測する"
+      description: "サイトの同意バナーと組み合わせて使います。"
+      usage: "訪問者が同意したら active、拒否したら disabled に設定します。それまでデータは収集されません。選択内容はサイト側で保存し、次にページを開いたときに適用してください。"
+      deferred: "「{plugin}」プラグインを有効にすると、待機中の記録はページのメモリに保持され、同意後に送信されます。"
+    beforeSend:
+      title: "送信前に編集・除外する"
+      description: "不要な記録を除外したり、機密情報を取り除いたりします。"
+      usage: "null を返すとその記録は破棄されます。それ以外の場合は必ず record を返してください。変更できるのは、ページタイトルと、カスタムイベントの名前とプロパティです。それ以外を変更すると、記録全体が破棄されます。"
+    transformUrl:
+      title: "ページ URL を書き換える"
+      description: "たとえば、注文番号を共通のパスに置き換えます。"
+      required: "先に「{section}」で「{setting}」を有効にしてください。有効にせずにこのコードを追加すると、訪問が記録されなくなります。"
+      usage: "変わるのは記録される URL だけで、訪問者が開くページには影響しません。パスは変更できますが、クエリパラメータとハッシュは削除のみ可能です。"
+    disable:
+      title: "一部のページでプラグインを無効にする"
+      description: "このコードを追加したページにのみ影響します。"
+      usage: "プラグイン ID を指定します。ID は「{section}」の各プラグイン名の下に表示されています。「サイト全体のみ」と表示されたプラグインは、この方法では無効にできません。"
+    debug:
+      title: "送信状況を確認する"
+      description: "計測スクリプトが正しく動作しているかを確認します。"
+      usage: "「{plugin}」プラグインを有効にしてから、ブラウザーのコンソールで実行してください。以降、送信した記録の種類とサーバーの応答がコンソールに表示されます。"
   advanced:
     title: "詳細設定"
+    rulesTitle: "統合と変換"
     description: "ほとんどのサイトでは設定不要です。レポートのページパスやイベント名を整理したいときに使います。"
     ruleCount: "ルール {count} 件"
+    unset: "未設定"
     modified: "未保存の変更があります"
     invalid: "設定の確認が必要"
   pathAliases:
@@ -1870,8 +1910,6 @@ siteSettings:
     previewUnavailable: "ブロックルールを読み込めないため、プレビューを表示できません。"
     previewBlocked: "このパスはブロックされているため、記録されません。"
     previewHint: "保存する前に、パスがどのように記録されるかを確認できます。"
-    save: "ルールを保存"
-    saving: "保存中…"
   ordinaryEvents:
     title: "イベントマッピング"
     description: "サイトのコードを変えずに、イベント名の変更やプロパティの整理ができます。ルールは新しいイベントから適用されます。"
@@ -1887,8 +1925,6 @@ siteSettings:
     previewDropped: "ルールの「新しい名前」と同じため、このイベントは記録されません。元の名前を使ってください。"
     invalidSample: "イベント名と有効な JSON オブジェクトを入力してください。"
     previewHint: "保存する前に、イベントがどのように記録されるかを確認できます。"
-    save: "ルールを保存"
-    saving: "保存中…"
   plugins:
     outboundUrlHook:
       label: "コードで書き換える外部リンク（任意）"
@@ -1915,7 +1951,7 @@ siteSettings:
       searchKeys: "検索ボックス名（カンマ区切り）"
       routes: "検索結果ページ"
       terms: "集計する検索語（任意）"
-      termsHint: "ここに追加した検索語だけがレポートに表示されます。"
+      termsHint: "検索語はコードから keyword として送信します。ここに入力した語だけがレポートに表示されます。"
     cmpFields:
       category: "同意カテゴリ"
       timeout: "同意を待つ時間（ミリ秒）"
@@ -2057,12 +2093,19 @@ siteSettings:
     elementVisibleMs: "必要な表示時間（ミリ秒）"
     elementMaxObserved: "1 ページあたりの最大要素数"
     notFoundPathsHint: "/404 のように 1 行に 1 件入力します。専用のエラーページがある場合に指定してください。"
-    sizeHint: "プラグインのみの圧縮前サイズです。SDK 本体は含みません。"
+    sizeHint: "gzip 圧縮での推定値です。SDK 本体とこのサイトの設定を含みます。実際のサイズとは少し異なる場合があります。複数のプラグインで共有するコードは 1 回だけ計算します。"
+    compressedSize: "約 {size}"
+    uncompressedSize: "圧縮前 {size}"
+    filters:
+      label: "プラグインを絞り込む"
+      all: "すべて"
+      enabled: "有効"
+      changed: "変更あり"
+      search: "プラグインを検索"
+      empty: "該当するプラグインはありません。"
     title: プラグイン
     description: "このサイトに必要な機能を有効にしてください。計測スクリプトには、選択したプラグインだけが含まれます。"
     unavailable: "プロジェクトにドメインを追加すると、ブラウザープラグインを利用できます。"
-    save: プラグインを保存
-    invalid: "設定の修正が必要なプラグインがあります。修正すると保存できます。"
     fields:
       max: "保持する最大件数"
       ttlSeconds: "保持する時間（秒）"
@@ -2070,8 +2113,7 @@ siteSettings:
       waitMs: "最大待機時間（ミリ秒）"
       retries: 再試行回数
     selectedCount: "選択済みプラグイン"
-    selectedSize: "合計サイズ"
-    changes: "{count} 個のプラグインに未保存の変更があります"
+    selectedSize: "スクリプトサイズ"
     sampleRate: "計測する訪問の割合"
     sampleHint: "読み込み速度、応答性、レイアウトの安定性（TTFB、FCP、LCP、CLS、INP）を計測します。割合を上げるほど正確になり、下げるほどデータ量を抑えられます。"
     groups:
@@ -2089,13 +2131,13 @@ siteSettings:
       privacyBlocked: "プライバシーモードでは無効"
       rulesBlocked: ブロックルールにより一時停止中
     metadata:
-      size: "サイズ"
-      category: "カテゴリー"
+      adds: "有効にすると増加（約）"
+      saves: "無効にすると削減（約）"
       usage: "使い方"
       runtime: "ページごとの無効化"
-      supported: "対応"
       projectOnly: "サイト全体のみ"
     usage:
+      configure: "設定を入力して使用"
       automatic: "有効にするだけ"
       declarative: "HTML 属性を追加"
       onDemand: "コードから呼び出し"
@@ -2154,31 +2196,31 @@ siteSettings:
         impact: "パスは完全一致です。/docs には /docs/start は含まれません。"
         usage: "計測したいページを入力します。複数のドメインを使っている場合は、それらも追加してください。レポートでリンクを区別するには、名前を追加し、リンクの data-insightflare-key に同じ名前を設定します。"
       contactLinks:
-        behavior: "メール、電話、SMS、WhatsApp、Telegram のリンクを自動で認識し、使われたチャネルを記録します。"
+        behavior: "メール、電話、SMS、WhatsApp（wa.me）、Telegram（t.me）のリンクを自動で認識し、使われたチャネルを記録します。"
         impact: "レポートに表示されるのはチャネルのみです。電話番号やメールアドレスは収集しません。"
         usage: "リンクはそのまま計測できます。独自のボタンには、email などのチャネル名を値にした data-insightflare-contact を追加します。"
       shareTracking:
         behavior: "共有ボタンのクリックを記録します。共有の完了、キャンセル、失敗をコードから送信することもできます。"
         impact: "クリックは「共有しようとした」操作として数えます。完了した共有を数えるには、コードから結果を送信してください。"
-        usage: "共有ボタンに data-insightflare-share を追加し、値にチャネル名を指定します。結果をコードから送信する場合は、そのボタンにはこの属性を付けず、共有の開始時に beginShare(channel) を呼び出し、返された関数を completed、cancelled、failed のいずれかで呼び出します。"
+        usage: "共有ボタンに data-insightflare-share を追加し、値にチャネル名を指定します。共有の結果を送信する場合は、そのボタンにはこの属性を付けず、例のように beginShare を呼び出します。結果には completed、cancelled、failed のいずれかを渡します。"
       fileSelection:
         behavior: "選択されたファイルの数と、画像、文書、アーカイブなどの種類を記録します。"
         impact: "ファイル名や中身は収集しません。アップロードの有無にかかわらず、選択した時点で数えます。"
         usage: "アップロード欄に data-insightflare-file-input を追加し、ここで入力した名前を設定します。ドラッグ＆ドロップの場合は、drop イベントの処理で reportFileDrop(element, event) を呼び出します。"
       fileDownloads:
         behavior: "ファイル拡張子または download 属性からダウンロードリンクを認識し、クリックを記録します。"
-        impact: "ダウンロードの完了にかかわらず、クリック数を数えます。ほかのサイトにあるファイルは、ドメインのみ表示されます。"
-        usage: "一般的なファイル形式は、有効にするだけで計測できます。ファイルのパスを入力すると、そのファイルだけを計測し、レポートにパスを表示します。フォルダー全体を除外するには、パスの末尾を / にします。名前を付けるには、リンクに data-insightflare-file-key を設定するか、コードから reportFileDownload(key) を呼び出します。"
+        impact: "ダウンロードの完了にかかわらず、クリック数を数えます。ほかのサイトにあるファイルは、ドメインとファイル形式のみ表示されます。"
+        usage: "一般的なファイル形式は、有効にするだけで計測できます。ファイルのパスを入力すると、自サイトではそのファイルと名前を付けたファイルだけを計測し、レポートにパスを表示します。ほかのサイトにあるファイルには影響しません。フォルダー全体を除外するには、パスの末尾を / にします。名前を付けるには、リンクに data-insightflare-file-key を設定するか、コードから reportFileDownload(key) を呼び出します。"
       youtube:
         behavior: "プレーヤーのイベントをもとに、再生、進み具合、終了、エラーを記録します。"
         impact: "ページ上の既存のプレーヤーを利用します。YouTube のコードを追加で読み込むことはありません。"
-        usage: "ここに動画の名前を入力し、observeYouTubePlayer でプレーヤーを接続して再生イベントを渡します。プレーヤーを取り除くときは destroy() を呼び出します。"
+        usage: "ここに動画の名前を入力し、例のようにプレーヤーを接続します。再生の進み具合を計測するには、現在の再生位置を 1 秒ごとに送信します。プレーヤーを取り除くときは destroy() を呼び出します。"
       vimeo:
         behavior: "プレーヤーのイベントをもとに、再生、進み具合、終了、エラーを記録します。"
         impact: "ページ上の既存のプレーヤーを利用します。Vimeo のコードを追加で読み込むことはありません。"
-        usage: "ここに動画の名前を入力し、observeVimeoPlayer でプレーヤーを接続して再生イベントを渡します。プレーヤーを取り除くときは destroy() を呼び出します。"
+        usage: "ここに動画の名前を入力し、例のようにプレーヤーを接続します。再生の進み具合を計測するには、timeupdate イベントを渡します。プレーヤーを取り除くときは destroy() を呼び出します。"
       htmlMedia:
-        behavior: "再生の開始、到達ポイント、終了を記録します。一時停止も計測できます。"
+        behavior: "再生の開始、到達ポイント、終了、エラーを記録します。一時停止も計測できます。"
         impact: "進み具合は、ページが表示されている間だけ計測します。スキップした部分は視聴に含まれません。"
         usage: "audio または video 要素に data-insightflare-media-key を追加し、ここで入力した名前を設定します。"
       siteSearch:
@@ -2188,10 +2230,10 @@ siteSettings:
       cmp:
         behavior: "訪問者の同意をサイト側で確認するまで、計測は行われません。同意が取り消されると計測を停止し、未送信の記録を消去します。"
         impact: "回答がない間は計測しません。待ち時間を過ぎると getAnalyticsConsent() がタイムアウトを返すので、バナーの動作確認に使えます。"
-        usage: "どの同意バナーとも組み合わせられます。訪問者が選択したら、カテゴリと granted または denied を渡して setAnalyticsConsent を呼び出します。"
+        usage: "どの同意バナーとも組み合わせられます。訪問者が選択したら、カテゴリと granted または denied を渡して setAnalyticsConsent を呼び出します。SDK は選択を保存しないため、ページを読み込むたびに呼び出してください。"
       commerce:
         behavior: "商品の閲覧、カートの追加と削除、購入手続きの開始、購入の意思を、指定したイベント名で記録します。"
-        impact: "購入に至る行動を示すイベントで、売上には加算されません。完了した注文はサーバーから送信してください。"
+        impact: "購入に至る行動を示すイベントで、売上には加算されません。完了した注文はサーバーから送信してください。商品の閲覧とカートの操作は、商品とカテゴリのどちらも一覧にない場合、記録されません。"
         usage: "計測する操作を有効にし、商品の識別名またはカテゴリを入力します。操作が行われたら reportCommerce を呼び出してください。金額を含めるには通貨を入力し、セントなどの最小単位で送信します。"
       customDom:
         behavior: "指定したブラウザーイベントを監視し、設定した名前で記録します。"
@@ -2215,7 +2257,7 @@ siteSettings:
         usage: "設定は不要です。4G などの接続の種類や、データセーバーの状態も記録できます。"
       engagement:
         behavior: "ページが表示され、クリック、タップ、キー操作が続いている間の時間を数えます。操作がなくなると計測を止めます。"
-        impact: "アクティブ時間は推定値です。操作せずに読んでいる人は対象外になることがあるため、長い記事が多いサイトでは無操作の時間を長めに設定してください。"
+        impact: "アクティブ時間は推定値です。マウスホイールでのスクロールや入力欄での文字入力は操作に含まれないため、読んでいるだけの人は対象外になることがあります。長い記事が多いサイトでは、無操作の時間を長めに設定してください。"
         usage: "設定は不要です。サイトの使われ方に合わせて、無操作とみなす時間を調整できます。"
       webMcp:
         behavior: "ツール呼び出しの開始から終了までの時間と、成功、失敗、キャンセルの結果を記録します。"
@@ -2223,7 +2265,7 @@ siteSettings:
         usage: "ここにツール名を入力します。ツールの処理の中でツール名を渡して beginWebMcpCall を呼び出し、終了時に返された関数へ結果を渡します。"
       anchorNavigation:
         behavior: "リンクを使って同じページ内のセクションに移動したことを記録します。"
-        impact: "目次のある長い記事やドキュメントに向いています。スクロールでの移動は含まれません。"
+        impact: "目次のある長い記事やドキュメントに向いています。スクロールでの移動は含まれません。自動で認識できるのは、#install のように英字で始まり、英数字、-、_ だけを使ったアンカーです。日本語などのアンカーは、コードから送信してください。"
         usage: "ここにセクション名を入力し、各リンクの data-insightflare-anchor に同じ名前を設定します。アプリ側で移動を処理する場合は、「コードからの送信も受け付ける」を有効にして reportAnchorNavigation を呼び出します。"
       uiInteraction:
         behavior: "コンポーネントの開閉、展開、折りたたみ、選択の切り替えを記録します。"
@@ -2231,7 +2273,7 @@ siteSettings:
         usage: "ここにコンポーネントと操作を指定します。操作されたときに現在の状態を渡して beginUiInteraction を呼び出し、状態が変わったら、返された関数に操作と新しい状態を渡します。"
       elementClick:
         behavior: "指定した要素に対する、マウス、タッチ、キーボードでのクリックを記録します。"
-        impact: "複数のボタンを 1 つのイベントで比較するのに向いています。ボタンごとに別のイベントを送信したい場合は、「クリックイベント」を使ってください。"
+        impact: "複数のボタンを 1 つのイベントで比較するのに向いています。1 回のページ表示につき、最大 20 回のクリックを記録します。ボタンごとに別のイベントを送信したい場合は、「クリックイベント」を使ってください。"
         usage: "ここに要素を追加し、その要素の data-insightflare-click に同じ名前を設定します。HTML を変更したくない場合は、セレクターでも指定できます。"
       elementImpression:
         behavior: "要素が指定した面積と時間以上表示されると、1 回と数えます。同じ要素は、ページの表示ごとに 1 回だけ数えます。"
@@ -2244,7 +2286,7 @@ siteSettings:
       formField:
         behavior: "項目の操作回数、変更の有無、かかった時間を記録し、フォームの送信時またはページを離れるときにまとめて送信します。"
         impact: "入力された内容は収集しません。パスワード、支払い情報、メールアドレスなど、個人情報の項目は自動的に除外されます。"
-        usage: "フォームに data-insightflare-form、各項目に data-insightflare-field を追加し、ここで入力した名前を設定します。入力チェックの結果を記録するには、data-insightflare-valid を true または false にします。"
+        usage: "フォームに data-insightflare-form、各項目に data-insightflare-field を追加し、ここで入力した名前を設定します。項目の種類がページ上のものと一致しない場合は記録されません。入力チェックの結果を記録するには、data-insightflare-valid を true または false にします。"
       clipboard:
         behavior: "指定した範囲からのコピーや、コピーボタンの利用を記録します。"
         impact: "レポートにはコピー元の範囲が表示されます。コピーされた文字は収集しません。"
@@ -2252,7 +2294,7 @@ siteSettings:
       notFound:
         behavior: "サーバーの 404 応答、HTML の目印、またはルーターからの通知でエラーページを判別します。"
         impact: "アドレスが記録されるのは、指定したエラーページだけです。そのほかの 404 は回数のみ数えます。"
-        usage: "サーバーが 404 ステータスを返す場合、設定は不要です。それ以外の場合は、エラーページに data-insightflare-not-found を追加するか、ルーターから reportNotFound を呼び出します。"
+        usage: "サーバーが 404 ステータスを返す場合、通常は設定不要です。返さない場合や古いブラウザーにも対応する場合は、ここにエラーページのパスを入力するか、エラーページに data-insightflare-not-found を追加するか、ルーターから reportNotFound を呼び出します。"
       visitor:
         behavior: "このサイト専用のランダムな ID をブラウザーに保存します。"
         impact: "無効にすると、リピーターを識別できません。トラッキング強度が「弱」の場合やプライバシーモードでは使用されません。"
@@ -2292,11 +2334,11 @@ siteSettings:
       debug:
         behavior: "SDK が送信した記録の種類とサーバーの応答を、コンソールに出力します。ログは手動で開始します。"
         impact: "訪問者にログは表示されません。動作を確認できたら無効にしてかまいません。"
-        usage: "ブラウザーのコンソールで insightflare.debug() を実行します。"
+        usage: "ブラウザーのコンソールで insightflare.debug() を実行します。ページを再読み込みしたら、もう一度実行してください。"
       deferred:
         behavior: "同意を待つ間、記録はページのメモリーにだけ保持されます。許可されると送信し、拒否されると削除します。"
-        impact: "ページを閉じると、保持中の記録は失われます。同意前の一時保持が、自社のプライバシーポリシーで認められているか確認してください。"
-        usage: "スクリプトの読み込み前に mode を pending に設定します。訪問者が選択したら、許可の場合は setMode('active')、拒否の場合は setMode('disabled') を呼び出します。"
+        impact: "ページを閉じると、保持中の記録は失われます。同意前の一時保持が、自社のプライバシーポリシーで認められているか確認してください。「同意管理」とは併用しないでください。同意前には何も収集しないため、保持する記録がなくなります。"
+        usage: "スクリプトの読み込み前に mode を pending に設定します。訪問者が選択したら、許可の場合は setMode('active')、拒否の場合は setMode('disabled') を呼び出します。以降のページでは、選択に合わせて最初から mode を設定してください。"
       queue:
         behavior: "件数がまとまるか、待機時間が過ぎると送信します。サーバーが混雑しているときや接続が切れたときは、自動で再試行します。"
         impact: "イベントの多いサイトに向いています。データの到着は少し遅くなります。オフラインのままブラウザーを閉じると、未送信の記録が失われることがあります。"
@@ -2341,23 +2383,34 @@ siteSettings:
       deferred: "同意まで保留"
       queue: "まとめて送信"
   title: "プロジェクト設定"
-  subtitle: "プロジェクトの情報、計測、公開共有を管理します。"
   sections:
+    nav: "設定の分類"
     basic:
       title: "基本情報"
-      description: "プロジェクト情報と公開共有を管理します。"
-    tracking:
-      title: トラッキング設定
-      description: 訪問とパフォーマンスデータの収集方法を設定します。
+      description: "名前、公開共有、インストール用スクリプト。"
+    collection:
+      title: "収集とプライバシー"
+      description: "どの訪問を、どこまで詳しく記録するかを設定します。"
+    rules:
+      title: "データルール"
+      description: "不要な訪問を除外し、レポートのページパスとイベント名を整理します。"
     blocking:
-      title: ブロックルール
-      description: イベントを保存する前に、リクエストのコンテキストで収集を絞り込みます。
+      title: "ブロックルール"
+      description: "ルールに一致する訪問は記録されません。"
     protection:
-      title: リクエスト保護
-      description: 検出したボットやホスティング・プロキシネットワークのリクエストを分析データに入れる前の扱いを設定します。
+      title: "ボットのトラフィック"
+      description: "自動プログラムによる訪問を記録するかどうかを設定します。"
     danger:
-      title: 危険な操作
-      description: 破壊的な操作や慎重な取り扱いが必要な設定です。
+      title: "危険な操作"
+      description: "プロジェクトを移管または削除します。"
+  unsaved:
+    message: "未保存の変更があります。"
+    invalid: "修正が必要な設定があるため、まだ保存できません。"
+    discard: "変更を取り消す"
+    leaveTitle: "未保存の変更を破棄しますか？"
+    leaveDescription: "このページを離れると、未保存の変更は失われます。"
+    stay: "編集を続ける"
+    leave: "破棄して移動"
   editTitle: "プロジェクト情報"
   editSubtitle: "プロジェクト名、非公開パス、ドメインを変更します。"
   nameLabel: "プロジェクト名"
@@ -2371,8 +2424,6 @@ siteSettings:
   publicSlugPlaceholder: "例: my-site"
   publicSlugHint: URL パス識別子をカスタマイズします。空のままなら自動生成されます。
   publicLinkLabel: 公開リンク
-  publicLinkHint: 公開アクセスを有効にした後、このリンクで分析データを共有できます。
-  publicDisabledHint: 共有リンクは公開アクセスを有効にすると表示されます。
   copiedLink: リンクをコピーしました
   trackingStrengthGroupTitle: トラッキング強度
   trackingStrengthDescription: トラッカーが訪問者を識別する強さを選択します。
@@ -2387,7 +2438,7 @@ siteSettings:
   botProtectionEnabledHint: 有効にすると高信頼度のボットリクエストをブロックし、無効にすると統計に含めます。
   hostingProxyBlockingEnabledLabel: ホスティング・プロキシネットワークをブロック
   hostingProxyBlockingEnabledHint: 有効にするとホスティングまたはプロキシネットワークからの疑わしいボットリクエストをブロックします。デフォルトはオフです。
-  queryHashGroupTitle: "ページ URL"
+  queryHashGroupTitle: "URL の記録方法"
   queryHashGroupDescription: "ページ URL を記録するときに、クエリパラメータとハッシュを残すかどうかを選びます。"
   queryRulesInert: "クエリパラメータを記録しない場合、クエリパラメータのブロックルールは機能しません。記録を有効にするか、ルールを削除してください。"
   queryHashPreviewOriginal: "アクセスしたパス"
@@ -2396,10 +2447,8 @@ siteSettings:
   pageUrlHookDescription: "サイトに transformUrl 関数を追加すると、注文番号を取り除くなど、記録する前にページ URL を変更できます。先にこの設定を有効にしてから、関数を追加してください。"
   pageUrlHookPolicy: "パス、クエリパラメータ、参照元のブロックルールとは併用できません。"
   pageUrlHookBlocked: "パス、クエリパラメータ、参照元のブロックルールがあるため使用できません。transformUrl を使っているページの訪問は、ルールか関数のどちらかを削除するまで記録されません。"
-  trackQueryParamsLabel: クエリパラメータを追跡
-  trackHashLabel: URL ハッシュを追跡
-  blockingRulesSave: ブロックルールを保存
-  blockingRulesSaving: ブロックルールを保存中...
+  trackQueryParamsLabel: "クエリパラメータを記録"
+  trackHashLabel: "URL ハッシュを記録"
   blockingRulesDialogs:
     testButton: テスト
     helpButton: ヘルプ
@@ -2423,7 +2472,6 @@ siteSettings:
     actionsDescription: 通常の行は一致をブロックします。ルールの先頭に - を付けると許可します。複数の行が一致した場合は、最後に一致した行が結果を決めます。
     actionBlock: "{example} に一致した場合はブロック"
     actionAllow: "{example} に一致した場合は許可"
-    statusEmpty: "{field} に対するブロックルールは現在ありません。"
     statusValid: 現在のルールは有効です。
     statusInvalid: 現在のルールは無効です。詳しくは右側の「ヘルプ」をクリックしてください。
     errorInvalidRule: 無効なルールです。
@@ -2655,11 +2703,7 @@ siteSettings:
   performanceGroupDescription: サンプリング率で Web パフォーマンス指標の収集を制御します。
   performanceSampleRateLabel: パフォーマンスサンプリング率（%）
   performanceSampleRateHint: サンプリングされた訪問では、離脱時に TTFB、FCP、LCP、CLS、INP を記録します。0 で無効、100 で全量収集です。
-  booleanOn: オン
-  booleanOff: オフ
   loadingSettings: スクリプト設定を読み込み中...
-  saveTracking: トラッキング設定を保存
-  savingTracking: トラッキング設定を保存中...
   save: 変更を保存
   saving: 保存中...
   transferTitle: 別のチームへ移管

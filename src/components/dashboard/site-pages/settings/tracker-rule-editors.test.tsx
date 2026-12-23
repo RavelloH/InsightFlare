@@ -82,13 +82,9 @@ async function open(settings: Partial<TrackerFeatureSettings>) {
         savedSampleRate={0}
         onSampleRateChange={() => {}}
         trackingStrength="strong"
-        onSave={() => {}}
         unavailable={false}
         locked={false}
-        saving={false}
-        ready
         copy={copy}
-        loading={null}
       />
     );
   }

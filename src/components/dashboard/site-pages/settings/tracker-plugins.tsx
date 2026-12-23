@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { useRef, useState } from "react";
-import { TRACKER_PLUGIN_BYTES } from "@insightflare/sdk-browser/plugin-sizes.generated";
 import { validAnchor, validUi } from "@insightflare/sdk-config/anchor-ui";
 import type { CommerceConfig } from "@insightflare/sdk-config/commerce-bridge";
 import type { ElementMarker } from "@insightflare/sdk-config/element-observations";
@@ -26,12 +25,12 @@ import {
   hasConflictingBridgeMappings,
   isTrackerFeatureSettings,
   pausedByBlockingRules,
+  planTrackerBuild,
 } from "@insightflare/sdk-config/settings";
 import { isSiteSearchConfig } from "@insightflare/sdk-config/site-search";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Badge } from "@insightflare/ui/badge";
-import { Button } from "@insightflare/ui/button";
 import {
   Card,
   CardContent,
@@ -44,8 +43,8 @@ import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import { OverlayScrollbar } from "@insightflare/ui/overlay-scrollbar";
 import { Slider } from "@insightflare/ui/slider";
-import { Spinner } from "@insightflare/ui/spinner";
 import { Switch } from "@insightflare/ui/switch";
+import { Tabs, TabsList, TabsTrigger } from "@insightflare/ui/tabs";
 import {
   RiBugLine,
   RiClipboardLine,
@@ -60,7 +59,6 @@ import {
   RiPagesLine,
   RiPlayCircleLine,
   RiRouteLine,
-  RiSave3Line,
   RiSearchLine,
   RiShieldCheckLine,
   RiSpeedUpLine,
@@ -79,6 +77,7 @@ import {
 import type { TrackingStrength } from "@/lib/site-settings";
 
 import { AnimatedMessage } from "./animated-message";
+import { formatScriptSize, useScriptSizes } from "./script-size";
 import { SettingsTextarea } from "./settings-textarea";
 import {
   BindingEditor,
@@ -144,17 +143,7 @@ const pluginIcons = {
 } satisfies Record<PluginCardFeature, typeof RiBugLine>;
 
 const pluginGroups = {
-  collection: [
-    "visitor",
-    "hints",
-    "pageview",
-    "spa",
-    "lifecycle",
-    "notFound",
-    "pwa",
-    "siteSearch",
-    "engagement",
-  ],
+  collection: ["visitor", "hints", "pageview", "spa", "lifecycle"],
   links: [
     "click",
     "outbound",
@@ -171,15 +160,27 @@ const pluginGroups = {
     "form",
     "formInteraction",
     "formField",
-    "fileSelection",
+    "siteSearch",
+    "engagement",
     "clipboard",
+    "fileSelection",
     "printTracking",
-    "customDom",
   ],
-  media: ["htmlMedia", "youtube", "vimeo", "vitals", "networkConnectivity"],
-  integrations: ["webMcp", "dataLayer", "commerce"],
+  media: [
+    "vitals",
+    "notFound",
+    "htmlMedia",
+    "youtube",
+    "vimeo",
+    "networkConnectivity",
+    "pwa",
+  ],
+  integrations: ["dataLayer", "customDom", "commerce", "webMcp"],
   privacy: ["cmp", "debug", "deferred", "queue"],
 } as const satisfies Record<string, readonly PluginCardFeature[]>;
+
+const pluginFilters = ["all", "enabled", "changed"] as const;
+type PluginFilter = (typeof pluginFilters)[number];
 
 const pluginUsage = {
   visitor: "automatic",
@@ -191,7 +192,7 @@ const pluginUsage = {
   form: "declarative",
   outbound: "automatic",
   notFound: "automatic",
-  internalLinks: "automatic",
+  internalLinks: "configure",
   contactLinks: "automatic",
   shareTracking: "declarative",
   fileDownloads: "automatic",
@@ -213,7 +214,7 @@ const pluginUsage = {
   formField: "declarative",
   clipboard: "declarative",
   htmlMedia: "declarative",
-  siteSearch: "onDemand",
+  siteSearch: "configure",
   youtube: "onDemand",
   vimeo: "onDemand",
   vitals: "automatic",
@@ -232,8 +233,16 @@ const pluginExamples: Partial<
   >
 > = {
   visitor: { source: "window.insightflare.reset();", language: "javascript" },
-  pageview: { source: "window.insightflare.page();", language: "javascript" },
-  spa: { source: "window.insightflare.page();", language: "javascript" },
+  pageview: {
+    source: `// Only if this plugin is off:
+window.insightflare?.page();`,
+    language: "javascript",
+  },
+  spa: {
+    source: `// Only if this plugin is off, after each route change:
+window.insightflare?.page();`,
+    language: "javascript",
+  },
   click: {
     source:
       '<button data-insightflare-event="cta_click"\n  data-insightflare-event-section="header">\n  Get started\n</button>',
@@ -254,7 +263,20 @@ const pluginExamples: Partial<
     language: "html",
   },
   shareTracking: {
-    source: '<button data-insightflare-share="copy_link">Copy link</button>',
+    source: `<button data-insightflare-share="copy_link">Copy link</button>
+
+<!-- Or report the result, without the attribute: -->
+<script>
+  async function share() {
+    const finish = window.insightflare?.beginShare?.("native");
+    try {
+      await navigator.share({ url: location.href });
+      finish?.("completed");
+    } catch (error) {
+      finish?.(error.name === "AbortError" ? "cancelled" : "failed");
+    }
+  }
+</script>`,
     language: "html",
   },
   fileSelection: {
@@ -267,18 +289,54 @@ const pluginExamples: Partial<
     language: "html",
   },
   youtube: {
-    source: `const video = window.insightflare?.observeYouTubePlayer?.(iframe, "intro_video");
+    source: `let video, timer;
+const kinds = { 0: "ended", 1: "playing", 2: "pause", 3: "buffering" };
+const send = (kind) =>
+  video?.observe({
+    kind,
+    position: player.getCurrentTime(),
+    duration: player.getDuration(),
+    rate: player.getPlaybackRate(),
+  });
 
-// When the player starts playing:
-video?.observe({ kind: "playing" });
+const player = new YT.Player("player", {
+  events: {
+    onReady() {
+      video = window.insightflare?.observeYouTubePlayer?.(
+        player.getIframe(),
+        "intro_video",
+      );
+      timer = setInterval(() => send("progress"), 1000);
+    },
+    onStateChange({ data }) {
+      if (kinds[data]) send(kinds[data]);
+    },
+    onError() {
+      video?.observe({ kind: "error" });
+    },
+  },
+});
 
 // When you remove the player:
+clearInterval(timer);
 video?.destroy();`,
     language: "javascript",
   },
   vimeo: {
-    source: `const video = window.insightflare?.observeVimeoPlayer?.(iframe, "intro_video");
-player.on("playing", () => video?.observe({ kind: "playing" }));
+    source: `const player = new Vimeo.Player(iframe);
+const video = window.insightflare?.observeVimeoPlayer?.(iframe, "intro_video");
+let rate = 1;
+const send = (kind) => ({ seconds, duration }) =>
+  video?.observe({ kind, position: seconds, duration, rate });
+
+player.on("playing", send("playing"));
+player.on("timeupdate", send("progress"));
+player.on("pause", send("pause"));
+player.on("ended", send("ended"));
+player.on("error", () => video?.observe({ kind: "error" }));
+player.on("playbackratechange", (event) => {
+  rate = event.playbackRate;
+});
 
 // When you remove the player:
 video?.destroy();`,
@@ -327,11 +385,9 @@ window.insightflare?.reportPwaPrompt?.(installEvent, outcome);`,
     language: "javascript",
   },
   printTracking: {
-    source: `// When you open the print window:
+    source: `// Just before you open the print dialog:
 window.insightflare?.reportPrintDialog?.("dialog_opened", "invoice");
-
-// When it closes:
-window.insightflare?.reportPrintDialog?.("dialog_closed", "invoice");`,
+window.print();`,
     language: "javascript",
   },
   webMcp: {
@@ -365,6 +421,7 @@ finish?.("expand", true);`,
     source: `<form data-insightflare-form="signup">…</form>
 
 <script>
+  const form = document.querySelector("[data-insightflare-form=signup]");
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const finish = window.insightflare?.beginFormAttempt?.(form, event);
@@ -384,6 +441,7 @@ finish?.("expand", true);`,
 
 <button data-insightflare-copy="snippet" data-insightflare-copy-app>Copy</button>
 <script>
+  const button = document.querySelector("[data-insightflare-copy-app]");
   button.addEventListener("click", async () => {
     const finish = window.insightflare?.beginCopy?.(button);
     await navigator.clipboard.writeText(code);
@@ -398,18 +456,21 @@ finish?.("expand", true);`,
   },
   debug: { source: "window.insightflare.debug();", language: "javascript" },
   deferred: {
-    source:
-      'window.insightflareOptions = {\n  ...window.insightflareOptions,\n  mode: "pending",\n};',
+    source: `// Before the tracking script:
+window.insightflareOptions = {
+  ...window.insightflareOptions,
+  mode: "pending",
+};
+
+// The visitor accepts:
+window.insightflare?.setMode("active");
+
+// The visitor declines:
+window.insightflare?.setMode("disabled");`,
     language: "javascript",
   },
   queue: { source: "window.insightflare.flush();", language: "javascript" },
 };
-
-const pluginCategory = Object.fromEntries(
-  Object.entries(pluginGroups).flatMap(([group, features]) =>
-    features.map((feature) => [feature, group]),
-  ),
-) as Record<PluginCardFeature, keyof typeof pluginGroups>;
 
 type DeliveryField = keyof typeof DEFAULT_DEFERRED | keyof typeof DEFAULT_QUEUE;
 /** Enabled, but the current site policy keeps it out of the script. */
@@ -423,11 +484,10 @@ type PluginsCopy = {
   fields: Record<DeliveryField, string>;
   usage: Record<(typeof pluginUsage)[PluginCardFeature], string>;
   metadata: {
-    size: string;
-    category: string;
+    adds: string;
+    saves: string;
     usage: string;
     runtime: string;
-    supported: string;
     projectOnly: string;
   };
   documentation: {
@@ -444,11 +504,11 @@ type PluginsCopy = {
     { behavior: string; impact: string; usage: string }
   >;
   sizeHint: string;
+  compressedSize: string;
+  uncompressedSize: string;
+  filters: Record<PluginFilter | "label" | "search" | "empty", string>;
   selectedCount: string;
   selectedSize: string;
-  changes: string;
-  save: string;
-  invalid: string;
   unavailable: string;
   sampleRate: string;
   sampleHint: string;
@@ -507,6 +567,7 @@ function isChanged(value: unknown, saved: unknown) {
 function TrackerPluginCard({
   feature,
   copy,
+  bytes,
   enabled,
   previousEnabled,
   changed,
@@ -520,6 +581,8 @@ function TrackerPluginCard({
 }: {
   feature: PluginCardFeature;
   copy: PluginsCopy;
+  /** Compressed size next to the other selected plugins, once measured. */
+  bytes: number | undefined;
   enabled: boolean;
   previousEnabled: boolean;
   changed: boolean;
@@ -595,20 +658,14 @@ function TrackerPluginCard({
             data-plugin-metadata
           >
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-              <dt className="text-muted-foreground">{copy.metadata.size}</dt>
+              <dt className="text-muted-foreground">
+                {enabled ? copy.metadata.saves : copy.metadata.adds}
+              </dt>
               <dd
-                data-plugin-bytes={TRACKER_PLUGIN_BYTES[feature]}
+                data-plugin-bytes={bytes}
                 className="font-medium tabular-nums"
               >
-                {TRACKER_PLUGIN_BYTES[feature].toLocaleString()} B
-              </dd>
-            </div>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-              <dt className="text-muted-foreground">
-                {copy.metadata.category}
-              </dt>
-              <dd className="font-medium">
-                {copy.groups[pluginCategory[feature]]}
+                {formatScriptSize(bytes)}
               </dd>
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
@@ -617,14 +674,14 @@ function TrackerPluginCard({
                 {copy.usage[pluginUsage[feature]]}
               </dd>
             </div>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-              <dt className="text-muted-foreground">{copy.metadata.runtime}</dt>
-              <dd className="font-medium">
-                {supportsRuntimeDisable
-                  ? copy.metadata.supported
-                  : copy.metadata.projectOnly}
-              </dd>
-            </div>
+            {!supportsRuntimeDisable && (
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                <dt className="text-muted-foreground">
+                  {copy.metadata.runtime}
+                </dt>
+                <dd className="font-medium">{copy.metadata.projectOnly}</dd>
+              </div>
+            )}
           </dl>
           <div id={`${id}-status`} data-plugin-status-region aria-live="polite">
             <AutoResizer initial={false} duration={0.2}>
@@ -802,13 +859,10 @@ export function TrackerPlugins({
   savedSampleRate,
   onSampleRateChange,
   trackingStrength,
-  onSave,
+  respectPrivacySignals = false,
   unavailable,
   locked,
-  saving,
-  ready,
   copy,
-  loading,
 }: {
   value: TrackerFeatureSettings;
   saved: TrackerFeatureSettings;
@@ -823,13 +877,10 @@ export function TrackerPlugins({
   savedSampleRate: number;
   onSampleRateChange: (value: number) => void;
   trackingStrength: TrackingStrength;
-  onSave: () => void;
+  respectPrivacySignals?: boolean;
   unavailable: boolean;
   locked: boolean;
-  saving: boolean;
-  ready: boolean;
   copy: PluginsCopy;
-  loading: ReactNode;
 }) {
   // Switching a plugin off and on again must bring its configuration back.
   const lastConfig = useRef<Partial<TrackerFeatureSettings>>({});
@@ -912,21 +963,32 @@ export function TrackerPlugins({
   );
   const paused = (feature: PluginCardFeature) =>
     !withheldUrlsAllowed && pausedByBlockingRules(feature, value);
-  const bytes = selected.reduce(
-    (sum, feature) =>
-      paused(feature) ? sum : sum + TRACKER_PLUGIN_BYTES[feature],
-    0,
-  );
+  // Plan the script the way the Worker does, so the sizes are the real ones.
+  const plan = planTrackerBuild({
+    siteId: "",
+    collectToken: "",
+    settings: {
+      trackQueryParams: true,
+      trackHash: true,
+      respectPrivacySignals,
+      autoTrackOutboundLinks: outbound,
+      performanceSampleRate: sampleRate,
+    },
+    features: value,
+    euMode: trackingStrength === "weak",
+    sessionWindowMs: 1,
+    ...(typeof value.notFound === "object"
+      ? { allowed404Paths: value.notFound.configuredPaths }
+      : {}),
+    pathless404: withheldUrlsAllowed,
+    allowPageUrlHook: outboundUrlHookAvailable,
+    allowPathlessDownloads: withheldUrlsAllowed,
+  });
+  const sizes = useScriptSizes(plan);
   const outboundTargetsChanged = isChanged(
     value.outboundUrlHookTargets,
     saved.outboundUrlHookTargets,
   );
-  const changes = features.filter(
-    (feature) =>
-      isChanged(pluginValue(feature, false), pluginValue(feature, true)) ||
-      (feature === "outbound" && outboundTargetsChanged),
-  ).length;
-  const valid = isTrackerFeatureSettings(value);
   /** Its own settings are complete and no other plugin claims the same event. */
   function bridgeValid<K extends "commerce" | "dataLayer" | "customDom">(
     key: K,
@@ -944,6 +1006,29 @@ export function TrackerPlugins({
     );
   }
 
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<PluginFilter>("all");
+  const matchesFilter = {
+    all: () => true,
+    // Switching a plugin off must not take its card away.
+    enabled: (feature) =>
+      Boolean(pluginValue(feature, false) || pluginValue(feature, true)),
+    changed: (feature) =>
+      isChanged(pluginValue(feature, false), pluginValue(feature, true)) ||
+      (feature === "outbound" && outboundTargetsChanged),
+  } satisfies Record<PluginFilter, (feature: PluginCardFeature) => boolean>;
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const visible = new Set(
+    features.filter((feature) => {
+      const text =
+        `${copy.labels[feature]} ${feature} ${copy.descriptions[feature]}`.toLowerCase();
+      return (
+        matchesFilter[filter](feature) &&
+        words.every((word) => text.includes(word))
+      );
+    }),
+  );
+
   function renderPlugin(feature: PluginCardFeature) {
     const current = pluginValue(feature, false);
     const previous = pluginValue(feature, true);
@@ -957,12 +1042,16 @@ export function TrackerPlugins({
     const cardProps = {
       feature,
       copy,
+      bytes:
+        enabled && !plan.features.includes(feature)
+          ? 0
+          : sizes?.plugins[feature],
       enabled,
       previousEnabled: Boolean(previous),
       changed: isChanged(current, previous),
       privacy,
       valid: true,
-      locked: locked || saving,
+      locked: locked,
       expanded: expandedFeature === feature,
       onExpand: (open: boolean) =>
         setExpandedFeature((previous) =>
@@ -990,7 +1079,7 @@ export function TrackerPlugins({
               id="outbound-url-hook-targets"
               rows={3}
               aria-describedby="outbound-url-hook-hint"
-              disabled={locked || saving}
+              disabled={locked}
               value={
                 outboundTargetsDraft ??
                 value.outboundUrlHookTargets?.join("\n") ??
@@ -1046,7 +1135,7 @@ export function TrackerPlugins({
               id="site-settings-performance-sample-rate"
               min={1}
               max={100}
-              disabled={locked || saving}
+              disabled={locked}
               step={1}
               value={[Math.max(1, sampleRate)]}
               aria-label={copy.sampleRate}
@@ -1109,7 +1198,7 @@ export function TrackerPlugins({
                 <SettingsTextarea
                   id={id}
                   rows={3}
-                  disabled={locked || saving}
+                  disabled={locked}
                   value={linkDraft[id] ?? items.join("\n")}
                   onChange={(event) => {
                     const text = event.currentTarget.value;
@@ -1150,7 +1239,7 @@ export function TrackerPlugins({
                 <SettingsTextarea
                   id={id}
                   rows={3}
-                  disabled={locked || saving}
+                  disabled={locked}
                   value={downloadDraft[field] ?? downloads[field].join("\n")}
                   onChange={(event) => {
                     const text = event.currentTarget.value;
@@ -2106,156 +2195,138 @@ export function TrackerPlugins({
     );
   }
 
+  if (unavailable)
+    return (
+      <Card className="lg:col-span-2">
+        <CardContent>
+          <p className="text-muted-foreground">{copy.unavailable}</p>
+        </CardContent>
+      </Card>
+    );
+
   return (
-    <Card className="lg:col-span-2">
-      <CardContent>
-        <AutoResizer initial={false}>
-          <AutoTransition
-            initial={false}
-            transitionKey={
-              unavailable ? "unavailable" : ready ? "ready" : "loading"
-            }
-            duration={0.18}
-            type="fade"
+    <div className="space-y-8 lg:col-span-2">
+      <Card>
+        <CardContent
+          data-plugin-total={sizes?.compressed}
+          className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4"
+        >
+          <div className="flex flex-wrap items-start gap-x-8 gap-y-3">
+            {[
+              {
+                label: copy.selectedCount,
+                value: selected.length.toLocaleString(),
+                unit: `/ ${features.length}`,
+              },
+              {
+                label: copy.selectedSize,
+                value: sizes
+                  ? copy.compressedSize.replace(
+                      "{size}",
+                      formatScriptSize(sizes.compressed),
+                    )
+                  : "—",
+                unit:
+                  sizes &&
+                  copy.uncompressedSize.replace(
+                    "{size}",
+                    formatScriptSize(sizes.raw),
+                  ),
+              },
+            ].map((item) => (
+              <div key={item.label} className="space-y-1">
+                <p className="text-xs text-muted-foreground">{item.label}</p>
+                <p className="text-xl font-semibold tabular-nums leading-tight">
+                  <AutoTransition
+                    as="span"
+                    initial={false}
+                    transitionKey={item.value}
+                    duration={0.14}
+                    type="fade"
+                    className="inline-block"
+                  >
+                    {item.value}
+                  </AutoTransition>{" "}
+                  <span className="text-sm font-normal text-muted-foreground">
+                    {item.unit}
+                  </span>
+                </p>
+              </div>
+            ))}
+          </div>
+          <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
+            <Tabs
+              value={filter}
+              onValueChange={(next) => setFilter(next as PluginFilter)}
+            >
+              <TabsList aria-label={copy.filters.label}>
+                {pluginFilters.map((name) => (
+                  <TabsTrigger key={name} value={name} className="px-2.5">
+                    {copy.filters[name]}
+                    <span className="tabular-nums text-muted-foreground">
+                      {features.filter(matchesFilter[name]).length}
+                    </span>
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+            <div className="relative min-w-48 flex-1 lg:w-64 lg:flex-none">
+              <RiSearchLine className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                className="pl-8"
+                aria-label={copy.filters.search}
+                placeholder={copy.filters.search}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </div>
+          </div>
+          <p
+            data-plugin-size-hint
+            className="w-full text-xs text-muted-foreground"
           >
-            {unavailable ? (
-              <p className="text-muted-foreground">{copy.unavailable}</p>
-            ) : !ready ? (
-              loading
-            ) : (
-              <fieldset disabled={locked || saving} className="space-y-5">
-                <div className="flex flex-wrap items-start gap-x-8 gap-y-3 border-b pb-4">
-                  <div className="space-y-1">
-                    <p className="text-xs text-muted-foreground">
-                      {copy.selectedCount}
-                    </p>
-                    <p className="text-xl font-semibold tabular-nums leading-tight">
-                      <AutoTransition
-                        as="span"
-                        initial={false}
-                        transitionKey={selected.length}
-                        duration={0.14}
-                        type="fade"
-                        className="inline-block"
-                      >
-                        {selected.length}
-                      </AutoTransition>{" "}
-                      <span className="text-sm font-normal text-muted-foreground">
-                        / {features.length}
-                      </span>
-                    </p>
-                  </div>
-                  <div className="space-y-1">
-                    <p className="text-xs text-muted-foreground">
-                      {copy.selectedSize}
-                    </p>
-                    <p className="text-xl font-semibold tabular-nums leading-tight">
-                      <AutoTransition
-                        as="span"
-                        initial={false}
-                        transitionKey={bytes}
-                        duration={0.14}
-                        type="fade"
-                        className="inline-block"
-                      >
-                        {bytes.toLocaleString()}
-                      </AutoTransition>{" "}
-                      <span className="text-sm font-normal text-muted-foreground">
-                        B
-                      </span>
-                    </p>
-                  </div>
-                  <p
-                    data-plugin-size-hint
-                    className="min-w-0 flex-[1_1_16rem] self-center text-xs text-muted-foreground"
-                  >
-                    {copy.sizeHint}
-                  </p>
+            {copy.sizeHint}
+          </p>
+        </CardContent>
+      </Card>
+      {/* Hidden cards stay mounted, so unfinished edits are not lost. */}
+      <fieldset
+        disabled={locked}
+        className="min-w-0 space-y-8"
+        data-plugin-grid
+      >
+        {Object.entries(pluginGroups).map(([group, groupFeatures]) => (
+          <section
+            key={group}
+            aria-labelledby={`tracker-plugin-group-${group}`}
+            data-plugin-group={group}
+            hidden={!groupFeatures.some((feature) => visible.has(feature))}
+            className="space-y-3"
+          >
+            <h3
+              id={`tracker-plugin-group-${group}`}
+              className="text-sm font-medium"
+            >
+              {copy.groups[group as keyof typeof pluginGroups]}
+            </h3>
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {groupFeatures.map((feature) => (
+                <div
+                  key={feature}
+                  hidden={!visible.has(feature)}
+                  className="min-w-0"
+                >
+                  {renderPlugin(feature)}
                 </div>
-                <div className="space-y-7" data-plugin-grid>
-                  {Object.entries(pluginGroups).map(
-                    ([group, groupFeatures]) => (
-                      <section
-                        key={group}
-                        aria-labelledby={`tracker-plugin-group-${group}`}
-                        data-plugin-group={group}
-                        className="space-y-3"
-                      >
-                        <h3
-                          id={`tracker-plugin-group-${group}`}
-                          className="text-sm font-medium"
-                        >
-                          {copy.groups[group as keyof typeof pluginGroups]}
-                        </h3>
-                        <div className="space-y-4">
-                          {Array.from(
-                            { length: Math.ceil(groupFeatures.length / 2) },
-                            (_, index) =>
-                              groupFeatures.slice(index * 2, index * 2 + 2),
-                          ).map((pair) => (
-                            <div
-                              key={pair[0]}
-                              className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2"
-                              data-plugin-row
-                            >
-                              {pair.map((feature) => (
-                                <div key={feature} className="min-w-0">
-                                  {renderPlugin(feature)}
-                                </div>
-                              ))}
-                            </div>
-                          ))}
-                        </div>
-                      </section>
-                    ),
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-                  <Button
-                    type="button"
-                    disabled={locked || saving || !changes || !valid}
-                    onClick={onSave}
-                  >
-                    <AutoTransition
-                      initial={false}
-                      className="inline-flex items-center gap-[var(--button-content-gap)]"
-                    >
-                      {saving ? (
-                        <Spinner key="saving" data-icon="inline-start" />
-                      ) : (
-                        <RiSave3Line key="save" data-icon="inline-start" />
-                      )}
-                    </AutoTransition>
-                    {copy.save}
-                  </Button>
-                  <div
-                    aria-live="polite"
-                    data-plugin-save-feedback
-                    className="min-w-0 text-xs text-muted-foreground"
-                  >
-                    <AutoResizer initial={false} duration={0.2}>
-                      <AutoTransition
-                        initial={false}
-                        transitionKey={!valid ? "invalid" : changes}
-                        duration={0.14}
-                        type="fade"
-                      >
-                        {!valid ? (
-                          <span role="alert" className="text-destructive">
-                            {copy.invalid}
-                          </span>
-                        ) : changes > 0 ? (
-                          copy.changes.replace("{count}", String(changes))
-                        ) : null}
-                      </AutoTransition>
-                    </AutoResizer>
-                  </div>
-                </div>
-              </fieldset>
-            )}
-          </AutoTransition>
-        </AutoResizer>
-      </CardContent>
-    </Card>
+              ))}
+            </div>
+          </section>
+        ))}
+      </fieldset>
+      <p role="status" className="text-center text-sm text-muted-foreground">
+        {visible.size === 0 && copy.filters.empty}
+      </p>
+    </div>
   );
 }

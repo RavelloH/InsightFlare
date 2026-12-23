@@ -3,12 +3,6 @@ import { useEffect, useRef, useState } from "react";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@insightflare/ui/card";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import { OverlayScrollbar } from "@insightflare/ui/overlay-scrollbar";
@@ -22,13 +16,11 @@ import {
   ResponsiveDialogHeader,
   ResponsiveDialogTitle,
 } from "@insightflare/ui/responsive-dialog";
-import { Spinner } from "@insightflare/ui/spinner";
 import {
   RiCheckLine,
   RiCloseLine,
   RiErrorWarningLine,
   RiQuestionLine,
-  RiSave3Line,
   RiSearchLine,
   RiTestTubeLine,
 } from "@remixicon/react";
@@ -41,10 +33,12 @@ import {
   parseBlockingRules,
 } from "@/lib/blocking";
 import type { Locale } from "@/lib/i18n/config";
+import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import { cn } from "@/lib/utils";
 
 import { AnimatedMessage } from "./animated-message";
+import { RuleDisclosure } from "./rule-disclosure";
 import {
   blockingEditorLines,
   type BlockingRuleDialogCopy,
@@ -373,51 +367,38 @@ function BlockingRuleTestDialog({
     </ResponsiveDialog>
   );
 }
-export function BlockingRuleEditorCard({
+
+/** One kind of blocking rule: a row that opens into its editor. */
+export function BlockingRuleRow({
   copy,
+  advancedCopy,
   dialogCopy,
   value,
+  saved,
   errors,
   conflict,
-  conflictBlocksSave = false,
   disabled,
-  saving,
-  changed,
   onChange,
-  onSave,
   icon: Icon,
   field,
   locale,
-  saveLabel,
-  savingLabel,
-  loading = false,
-  unavailable = false,
-  loadingLabel,
-  unavailableLabel,
 }: {
   copy: BlockingRuleFieldCopy;
+  advancedCopy: AppMessages["siteSettings"]["advanced"];
   dialogCopy: BlockingRuleDialogCopy;
   value: string;
+  saved: string;
   errors: readonly BlockingRuleSyntaxError[];
   /** Why valid rules would still have no effect. */
   conflict?: string;
-  conflictBlocksSave?: boolean;
   disabled: boolean;
-  saving: boolean;
-  changed: boolean;
   onChange: (value: string) => void;
-  onSave: () => void;
   icon: ComponentType<{ className?: string }>;
   field: BlockingFieldId;
   locale: Locale;
-  saveLabel: string;
-  savingLabel: string;
-  loading?: boolean;
-  unavailable?: boolean;
-  loadingLabel?: string;
-  unavailableLabel?: string;
 }) {
   const inputId = `site-settings-blocking-${field}`;
+  const hintId = `${inputId}-hint`;
   const statusId = `${inputId}-status`;
   const errorId = `${inputId}-errors`;
   const [testOpen, setTestOpen] = useState(false);
@@ -434,206 +415,149 @@ export function BlockingRuleEditorCard({
     }
   }, [value]);
 
-  const hasRules = blockingEditorLines(value).some(
-    (line) => line.trim().length > 0,
-  );
-  const statusMessage =
-    errors.length > 0
-      ? dialogCopy.statusInvalid
-      : hasRules
-        ? dialogCopy.statusValid
-        : formatI18nTemplate(dialogCopy.statusEmpty, {
-            field: copy.title,
-          });
-  const statusTransitionKey =
-    errors.length > 0 ? "invalid" : hasRules ? "valid" : "empty";
-  const statusClassName =
-    errors.length > 0
-      ? "text-destructive"
-      : hasRules
-        ? "text-success-text"
-        : "text-muted-foreground";
+  const count = blockingEditorLines(value).filter(
+    (line) => line.trim() && !line.trim().startsWith("#"),
+  ).length;
+  const status = errors.length > 0 ? "invalid" : count > 0 ? "valid" : "empty";
   return (
-    <Card className="h-full">
-      <CardHeader>
-        <CardTitle className="inline-flex items-center gap-2">
-          <Icon className="size-4" />
-          {copy.title}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="flex h-full flex-col gap-4">
-        <AutoResizer initial={false}>
-          <AutoTransition
-            initial={false}
-            duration={0.2}
-            transitionKey={
-              loading ? "loading" : unavailable ? "error" : "ready"
-            }
-          >
-            {loading || unavailable ? (
-              <div className="flex h-28 items-center justify-center text-sm text-muted-foreground">
-                {unavailable ? (
-                  unavailableLabel
-                ) : (
-                  <Spinner className="size-5" aria-label={loadingLabel} />
-                )}
-              </div>
-            ) : (
-              <div className="flex h-full flex-col gap-4">
+    <RuleDisclosure
+      icon={<Icon className="size-4" />}
+      title={copy.title}
+      copy={advancedCopy}
+      count={count}
+      valid={errors.length === 0 && !conflict}
+      changed={value !== saved}
+    >
+      <div className="space-y-2">
+        <Label htmlFor={inputId}>{copy.label}</Label>
+        <p id={hintId} className="text-muted-foreground">
+          {copy.hint}
+        </p>
+        <textarea
+          id={inputId}
+          ref={textareaRef}
+          defaultValue={value}
+          onInput={(event) => {
+            const nextValue = event.currentTarget.value;
+            lastEmittedValueRef.current = nextValue;
+            onChange(nextValue);
+          }}
+          placeholder={copy.placeholder}
+          rows={4}
+          aria-invalid={errors.length > 0}
+          aria-describedby={[
+            hintId,
+            status === "empty" ? null : statusId,
+            errors.length > 0 ? errorId : null,
+          ]
+            .filter((id): id is string => id !== null)
+            .join(" ")}
+          disabled={disabled}
+          className="min-h-24 w-full rounded-none border border-input bg-transparent px-2.5 py-1.5 text-xs outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 dark:bg-input/30 dark:disabled:bg-input/80"
+        />
+      </div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <AutoResizer>
+            <AutoTransition
+              transitionKey={status}
+              initial={false}
+              duration={0.15}
+            >
+              {status !== "empty" && (
                 <div className="space-y-2">
-                  <Label htmlFor={inputId}>{copy.label}</Label>
-                  <textarea
-                    id={inputId}
-                    ref={textareaRef}
-                    defaultValue={value}
-                    onInput={(event) => {
-                      const nextValue = event.currentTarget.value;
-                      lastEmittedValueRef.current = nextValue;
-                      onChange(nextValue);
-                    }}
-                    placeholder={copy.placeholder}
-                    rows={4}
-                    aria-invalid={errors.length > 0}
-                    aria-describedby={[
-                      statusId,
-                      errors.length > 0 ? errorId : null,
-                    ]
-                      .filter((id): id is string => id !== null)
-                      .join(" ")}
-                    disabled={disabled}
-                    className="min-h-24 w-full rounded-none border border-input bg-transparent px-2.5 py-1.5 text-xs outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 dark:bg-input/30 dark:disabled:bg-input/80"
-                  />
-                  <AutoResizer>
-                    <AutoTransition
-                      transitionKey={statusTransitionKey}
-                      initial={false}
-                      duration={0.15}
-                    >
-                      <div className="space-y-2">
-                        <p
-                          id={statusId}
-                          role="status"
-                          className={cn("text-xs", statusClassName)}
-                        >
-                          {statusMessage}
-                        </p>
-                        {errors.length > 0 ? (
-                          <ul
-                            id={errorId}
-                            className="space-y-1 text-xs text-destructive"
-                          >
-                            {errors.map((error, index) => (
-                              <li
-                                key={`${error.code}-${error.line ?? "x"}-${index}`}
-                              >
-                                {blockingRuleErrorMessage(
-                                  error,
-                                  copy,
-                                  dialogCopy,
-                                )}
-                              </li>
-                            ))}
-                          </ul>
-                        ) : null}
-                      </div>
-                    </AutoTransition>
-                  </AutoResizer>
-                </div>
-                <AnimatedMessage error>{conflict}</AnimatedMessage>
-                <div className="mt-auto flex flex-wrap items-center justify-between gap-2">
-                  <Button
-                    type="button"
-                    onClick={onSave}
-                    disabled={
-                      disabled ||
-                      !changed ||
-                      errors.length > 0 ||
-                      (!!conflict && conflictBlocksSave)
+                  <p
+                    id={statusId}
+                    role="status"
+                    className={
+                      status === "invalid"
+                        ? "text-destructive"
+                        : "text-success-text"
                     }
                   >
-                    <AutoTransition
-                      initial={false}
-                      className="inline-flex items-center gap-[var(--button-content-gap)]"
+                    {status === "invalid"
+                      ? dialogCopy.statusInvalid
+                      : dialogCopy.statusValid}
+                  </p>
+                  {errors.length > 0 ? (
+                    <ul
+                      id={errorId}
+                      className="space-y-1 text-xs text-destructive"
                     >
-                      {saving ? (
-                        <span className="inline-flex items-center gap-[var(--button-content-gap)]">
-                          <Spinner data-icon="inline-start" />
-                          {savingLabel}
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-[var(--button-content-gap)]">
-                          <RiSave3Line data-icon="inline-start" />
-                          {saveLabel}
-                        </span>
-                      )}
-                    </AutoTransition>
-                  </Button>
-                  <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-                    {field === "countries" || field === "regions" ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => setSearchOpen(true)}
-                      >
-                        <RiSearchLine data-icon="inline-start" />
-                        <span>{dialogCopy.searchButton}</span>
-                      </Button>
-                    ) : null}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setTestOpen(true)}
-                    >
-                      <RiTestTubeLine data-icon="inline-start" />
-                      <span>{dialogCopy.testButton}</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setHelpOpen(true)}
-                    >
-                      <RiQuestionLine data-icon="inline-start" />
-                      <span>{dialogCopy.helpButton}</span>
-                    </Button>
-                  </div>
+                      {errors.map((error, index) => (
+                        <li key={`${error.code}-${error.line ?? "x"}-${index}`}>
+                          {blockingRuleErrorMessage(error, copy, dialogCopy)}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </div>
-                <BlockingRuleTestDialog
-                  field={field}
-                  copy={copy}
-                  dialogCopy={dialogCopy}
-                  value={value}
-                  errors={errors}
-                  open={testOpen}
-                  onOpenChange={setTestOpen}
-                />
-                <BlockingRuleHelpDialog
-                  copy={copy}
-                  dialogCopy={dialogCopy}
-                  open={helpOpen}
-                  onOpenChange={setHelpOpen}
-                />
-                {field === "countries" || field === "regions" ? (
-                  <BlockingRuleGeoSearchDialog
-                    field={field}
-                    title={copy.title}
-                    locale={locale}
-                    copy={dialogCopy}
-                    open={searchOpen}
-                    onOpenChange={setSearchOpen}
-                    onSelect={(selectedValue) => {
-                      const lines = blockingEditorLines(value);
-                      const nextLines = lines.includes(selectedValue)
-                        ? lines
-                        : [...lines, selectedValue];
-                      onChange(nextLines.join("\n"));
-                    }}
-                  />
-                ) : null}
-              </div>
-            )}
-          </AutoTransition>
-        </AutoResizer>
-      </CardContent>
-    </Card>
+              )}
+            </AutoTransition>
+          </AutoResizer>
+          <AnimatedMessage error>{conflict}</AnimatedMessage>
+        </div>
+        <div className="ml-auto flex shrink-0 gap-2">
+          {field === "countries" || field === "regions" ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setSearchOpen(true)}
+            >
+              <RiSearchLine data-icon="inline-start" />
+              <span>{dialogCopy.searchButton}</span>
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setTestOpen(true)}
+          >
+            <RiTestTubeLine data-icon="inline-start" />
+            <span>{dialogCopy.testButton}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setHelpOpen(true)}
+          >
+            <RiQuestionLine data-icon="inline-start" />
+            <span>{dialogCopy.helpButton}</span>
+          </Button>
+        </div>
+      </div>
+      <BlockingRuleTestDialog
+        field={field}
+        copy={copy}
+        dialogCopy={dialogCopy}
+        value={value}
+        errors={errors}
+        open={testOpen}
+        onOpenChange={setTestOpen}
+      />
+      <BlockingRuleHelpDialog
+        copy={copy}
+        dialogCopy={dialogCopy}
+        open={helpOpen}
+        onOpenChange={setHelpOpen}
+      />
+      {field === "countries" || field === "regions" ? (
+        <BlockingRuleGeoSearchDialog
+          field={field}
+          title={copy.title}
+          locale={locale}
+          copy={dialogCopy}
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+          onSelect={(selectedValue) => {
+            const lines = blockingEditorLines(value);
+            const nextLines = lines.includes(selectedValue)
+              ? lines
+              : [...lines, selectedValue];
+            onChange(nextLines.join("\n"));
+          }}
+        />
+      ) : null}
+    </RuleDisclosure>
   );
 }

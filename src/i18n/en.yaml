@@ -1879,10 +1879,50 @@ performance:
   statusColumn: Status
 share: {}
 siteSettings:
+  sdkGuide:
+    title: "Advanced usage"
+    description: "Most sites only need the script. Use these examples to track more, or to control what is sent."
+    copy: "Copy code"
+    copied: "Code copied."
+    copyFailed: "Couldn't copy. Select the code and copy it manually."
+    ready: "Call these after the script has loaded, for example in a button's click handler."
+    options: "window.insightflareOptions must come before the tracking script. If the page already has the tracking script, don't add it again. To use several options, combine them in one object."
+    events:
+      title: "Track custom events"
+      description: "Count actions such as sign-ups and orders."
+      usage: "track records every call. trackOnce records each event name once until the page reloads. Properties set with setGlobalProperties are added to every later event."
+    identify:
+      title: "Identify signed-in users"
+      description: "Connect visits to the users of your site."
+      usage: "Call identify after sign-in and reset on sign-out. Call identify again whenever the page reloads. Use an internal ID rather than an email address or phone number."
+    consent:
+      title: "Wait for consent"
+      description: "Works with your site's consent banner."
+      usage: "Set active when the visitor accepts and disabled when they decline. Nothing is collected before that. Your site needs to remember the choice and apply it on the next page load."
+      deferred: "With the “{plugin}” plugin on, records made while waiting stay in the page's memory and are sent after consent."
+    beforeSend:
+      title: "Edit or filter before sending"
+      description: "Skip records you don't need, or remove sensitive content."
+      usage: "Return null to drop a record; otherwise always return record. You can change the page title, and the name and properties of your own events. Changing anything else drops the whole record."
+    transformUrl:
+      title: "Rewrite page URLs"
+      description: "For example, replace order numbers with one shared path."
+      required: "First turn on “{setting}” in “{section}”. Otherwise, visits stop being recorded once you add this code."
+      usage: "Only the recorded URL changes, not the page the visitor opens. You can change the path, but query parameters and the hash can only be removed."
+    disable:
+      title: "Turn plugins off on some pages"
+      description: "Only affects pages that include this code."
+      usage: "Enter plugin IDs, shown under each plugin's name in “{section}”. Plugins marked “Whole site only” can't be turned off this way."
+    debug:
+      title: "See what is sent"
+      description: "Check that the tracking script is working."
+      usage: "Turn on the “{plugin}” plugin, then run this in the browser console. From then on, the console shows each type of record sent and the server's response."
   advanced:
     title: "Advanced"
+    rulesTitle: "Grouping and mapping"
     description: "Most sites can skip these. Use them to tidy up page paths and event names in your reports."
     ruleCount: "Rules: {count}"
+    unset: "Not set"
     modified: "Unsaved changes"
     invalid: "Needs attention"
   pathAliases:
@@ -1897,8 +1937,6 @@ siteSettings:
     previewUnavailable: "Preview is unavailable because the blocking rules couldn't be loaded."
     previewBlocked: "This path is blocked and won't be recorded."
     previewHint: "See how a path will be recorded before you save."
-    save: "Save rules"
-    saving: "Saving…"
   ordinaryEvents:
     title: "Event mapping"
     description: "Rename events and tidy up their properties without changing your site's code. Rules apply to new events."
@@ -1914,8 +1952,6 @@ siteSettings:
     previewDropped: "This event won't be recorded because its name is the new name in a rule. Use the original name instead."
     invalidSample: "Enter an event name and a valid JSON object."
     previewHint: "See how an event will be recorded before you save."
-    save: "Save rules"
-    saving: "Saving…"
   plugins:
     outboundUrlHook:
       label: "External links your code rewrites (optional)"
@@ -1942,7 +1978,7 @@ siteSettings:
       searchKeys: "Search box names, separated by commas"
       routes: "Search results pages"
       terms: "Search terms to report (optional)"
-      termsHint: "Only the terms listed here appear in reports."
+      termsHint: "Send search terms from your code as keyword. Only the terms listed here appear in reports."
     cmpFields:
       category: "Consent category"
       timeout: "Consent wait time (ms)"
@@ -2084,12 +2120,19 @@ siteSettings:
     elementVisibleMs: "Time on screen needed (ms)"
     elementMaxObserved: "Max elements per page"
     notFoundPathsHint: "One path per line, such as /404. Add these if your site has dedicated error pages."
-    sizeHint: "Plugins only, before compression. The SDK core is not included."
+    sizeHint: "Estimated with gzip compression, including the SDK core and this site's settings. The actual size may differ slightly. Code shared by several plugins is counted once."
+    compressedSize: "About {size}"
+    uncompressedSize: "{size} uncompressed"
+    filters:
+      label: "Filter plugins"
+      all: "All"
+      enabled: "On"
+      changed: "Changed"
+      search: "Search plugins"
+      empty: "No plugins match."
     title: Plugins
     description: "Turn on what this site needs. The tracking script includes only the plugins you select."
     unavailable: "Add a domain to this project to use browser plugins."
-    save: Save plugins
-    invalid: "Some plugins need attention before you can save."
     fields:
       max: "Records to keep"
       ttlSeconds: "Keep for (seconds)"
@@ -2097,8 +2140,7 @@ siteSettings:
       waitMs: "Max wait (ms)"
       retries: Retries
     selectedCount: "Selected plugins"
-    selectedSize: "Total size"
-    changes: "{count} plugins have unsaved changes"
+    selectedSize: "Script size"
     sampleRate: "Share of visits to measure"
     sampleHint: "Measures loading speed, responsiveness and layout stability (TTFB, FCP, LCP, CLS and INP). A higher share gives more precise results; a lower one stores less data."
     groups:
@@ -2116,13 +2158,13 @@ siteSettings:
       privacyBlocked: "Off in privacy mode"
       rulesBlocked: Paused by blocking rules
     metadata:
-      size: "Size"
-      category: "Category"
+      adds: "Adds about"
+      saves: "Turning off saves about"
       usage: "Setup"
       runtime: "Turn off per page"
-      supported: "Supported"
       projectOnly: "Whole site only"
     usage:
+      configure: "Add details here"
       automatic: "Works automatically"
       declarative: "Add HTML attributes"
       onDemand: "Call from your code"
@@ -2181,31 +2223,31 @@ siteSettings:
         impact: "Paths match exactly, so /docs doesn't include /docs/start."
         usage: "List the pages you want to track. If your site spans several domains, add the others too. To tell links apart in reports, add a name here and set it as data-insightflare-key on the link."
       contactLinks:
-        behavior: "Recognizes email, phone, SMS, WhatsApp and Telegram links, and records which channel was used."
+        behavior: "Recognizes email, phone, SMS, WhatsApp (wa.me) and Telegram (t.me) links, and records which channel was used."
         impact: "Reports show the channel only. Phone numbers and addresses aren't collected."
         usage: "Links work right away. For a custom button, add data-insightflare-contact with the channel, such as email."
       shareTracking:
         behavior: "Records when a visitor clicks a share button. Your code can also report whether the share was completed, canceled or failed."
         impact: "A click counts as an intent to share. Report the result from your code to count completed shares."
-        usage: "Add data-insightflare-share to your share buttons, set to the channel name. To report results from code instead, leave the attribute off that button and call beginShare(channel) when sharing starts, then call the function it returns with completed, cancelled or failed."
+        usage: "Add data-insightflare-share to your share buttons, set to the channel name. To report results, leave the attribute off that button and call beginShare as shown in the example. The result can be completed, cancelled or failed."
       fileSelection:
         behavior: "Records the number and type of files chosen, such as image, document or archive."
         impact: "File names and contents are never collected. Files count when chosen, before any upload starts."
         usage: "Add data-insightflare-file-input to the upload field, using the same name you entered here. For drag and drop, call reportFileDrop(element, event) in your drop handler."
       fileDownloads:
         behavior: "Recognizes download links by their file extension or download attribute, and records each click."
-        impact: "Clicks are counted, whether or not the download finishes. For files on other sites, reports show the domain only."
-        usage: "Works for common file types right away. List file paths to track only those files and see each one in reports. To skip a whole folder, end its path with /. To name a file, set data-insightflare-file-key on its link, or call reportFileDownload(key) from your code."
+        impact: "Clicks are counted, whether or not the download finishes. For files on other sites, reports show only the domain and file type."
+        usage: "Works for common file types right away. If you list file paths, only those files and files you've named are tracked on your site, and reports show their paths. Files on other sites aren't affected. To skip a whole folder, end its path with /. To name a file, set data-insightflare-file-key on its link, or call reportFileDownload(key) from your code."
       youtube:
         behavior: "Records plays, progress, completions and errors, based on the events your player sends."
         impact: "Works with the player already on your page and doesn't load any YouTube code of its own."
-        usage: "Add the video's name here, then connect the player with observeYouTubePlayer and pass its events along. Call destroy() when you remove the player."
+        usage: "Add the video's name here, then connect the player as shown in the example. To track progress, send the current position once a second. Call destroy() when you remove the player."
       vimeo:
         behavior: "Records plays, progress, completions and errors, based on the events your player sends."
         impact: "Works with the player already on your page and doesn't load any Vimeo code of its own."
-        usage: "Add the video's name here, then connect the player with observeVimeoPlayer and pass its events along. Call destroy() when you remove the player."
+        usage: "Add the video's name here, then connect the player as shown in the example. To track progress, pass along the timeupdate event. Call destroy() when you remove the player."
       htmlMedia:
-        behavior: "Records when playback starts, reaches a milestone and ends. Pauses are optional."
+        behavior: "Records when playback starts, reaches a milestone, ends or fails. Pauses are optional."
         impact: "Milestones count only while the page is visible. Skipping ahead doesn't count as watching."
         usage: "Add data-insightflare-media-key to the audio or video element, using the same name you entered here."
       siteSearch:
@@ -2215,10 +2257,10 @@ siteSettings:
       cmp:
         behavior: "Tracking stays off until your site confirms that the visitor accepted. If they withdraw consent, tracking stops and unsent records are cleared."
         impact: "Without an answer, tracking stays off. After the wait time, getAnalyticsConsent() reports a timeout so you can check your banner."
-        usage: "Works with any consent banner. When the visitor makes a choice, call setAnalyticsConsent with your category and granted or denied."
+        usage: "Works with any consent banner. When the visitor makes a choice, call setAnalyticsConsent with your category and granted or denied. The SDK doesn't remember the choice, so call it every time a page loads."
       commerce:
         behavior: "Records product views, cart changes, checkout starts and purchase intent under the event names you choose."
-        impact: "These events show shopping activity and aren't added to revenue. Report completed orders from your server."
+        impact: "These events show shopping activity and aren't added to revenue. Report completed orders from your server. Product views and cart changes are skipped if neither the product nor its category is on your list."
         usage: "Turn on the actions you want, and list your products or categories. Then call reportCommerce when the action happens. To include a price, enter the currency and send the amount in the smallest unit, such as cents."
       customDom:
         behavior: "Listens for the browser events you list and records each one under the name you choose."
@@ -2242,7 +2284,7 @@ siteSettings:
         usage: "No setup needed. You can also record the connection type, such as 4G, and whether data saver is on."
       engagement:
         behavior: "Time counts while the page is visible and the visitor keeps clicking, tapping or typing. It pauses when they go idle."
-        impact: "Engaged time is an estimate. Someone reading without touching the page may be counted as idle, so allow a longer idle time for long articles."
+        impact: "Engaged time is an estimate. Scrolling with a mouse wheel and typing in form fields don't count as activity, so someone who is only reading may be counted as idle. Allow a longer idle time for long articles."
         usage: "No setup needed. Adjust the idle time to suit how visitors use your site."
       webMcp:
         behavior: "Times each tool call from start to finish, and records whether it succeeded, failed or was canceled."
@@ -2250,7 +2292,7 @@ siteSettings:
         usage: "Add your tool names here. In each tool's handler, call beginWebMcpCall with the tool name, then call the function it returns with the result."
       anchorNavigation:
         behavior: "Records when a visitor uses a link to jump to a section on the same page."
-        impact: "Best for tables of contents and long documentation pages. Scrolling to a section isn't counted."
+        impact: "Best for tables of contents and long documentation pages. Scrolling to a section isn't counted. Links are recognized automatically only if the anchor starts with an English letter and uses letters, numbers, - and _, such as #install. Report other anchors from your code."
         usage: "Add your section names here, then set data-insightflare-anchor to the same name on each link. If your app handles the jump, turn on “Also accept reports from your code” and call reportAnchorNavigation."
       uiInteraction:
         behavior: "Records when a component opens, closes, expands, collapses or switches to another option."
@@ -2258,7 +2300,7 @@ siteSettings:
         usage: "List your components and their actions here. When a visitor interacts, call beginUiInteraction with the current state, then call the function it returns with the action and the new state."
       elementClick:
         behavior: "Records mouse, touch and keyboard activation of the elements you choose."
-        impact: "Use this to compare buttons under one shared event. To send a different event for each button, use Click events."
+        impact: "Use this to compare buttons under one shared event. Up to 20 clicks are recorded per page view. To send a different event for each button, use Click events."
         usage: "Add each element here, then set data-insightflare-click to the same name on it. You can use a selector instead if you'd rather not edit the HTML."
       elementImpression:
         behavior: "Records an impression when enough of an element stays on screen for the time you set. Each element counts once per page view."
@@ -2271,7 +2313,7 @@ siteSettings:
       formField:
         behavior: "Records how often a field is used, whether it changed, and how long visitors spend on it. Results are sent when the form is submitted or the visitor leaves."
         impact: "What visitors type is never collected. Fields for passwords, payment details, email addresses and other personal information are skipped automatically."
-        usage: "Add data-insightflare-form to the form and data-insightflare-field to each field, using the names you entered here. To record validation, set data-insightflare-valid to true or false."
+        usage: "Add data-insightflare-form to the form and data-insightflare-field to each field, using the names you entered here. The field type must match the one on your page, or nothing is recorded. To record validation, set data-insightflare-valid to true or false."
       clipboard:
         behavior: "Records when a visitor copies from an area you've marked, or uses your copy button."
         impact: "Reports show which area was copied from. The copied text isn't collected."
@@ -2279,7 +2321,7 @@ siteSettings:
       notFound:
         behavior: "Detects error pages from the server's 404 response, a marker in your HTML, or a report from your router."
         impact: "Addresses are recorded only for the error pages you list. Other 404s are counted without an address."
-        usage: "If your server returns a 404 status, there's nothing to set up. Otherwise, add data-insightflare-not-found to the error page, or call reportNotFound from your router."
+        usage: "If your server returns a 404 status, there's usually nothing to set up. If it doesn't, or you need to support older browsers, list the error page's path here, add data-insightflare-not-found to the page, or call reportNotFound from your router."
       visitor:
         behavior: "Stores a random ID in the browser, used only for this site."
         impact: "Without it, returning visitors can't be recognized. It isn't used when tracking strength is set to weak or a visitor is in privacy mode."
@@ -2319,11 +2361,11 @@ siteSettings:
       debug:
         behavior: "Logs what the SDK sends and how the server responds. Logging stays off until you start it."
         impact: "Visitors don't see any logs. You can turn this off once your setup works."
-        usage: "Run insightflare.debug() in the browser console."
+        usage: "Run insightflare.debug() in the browser console. Run it again after reloading the page."
       deferred:
         behavior: "While consent is pending, records stay in memory on the page. They're sent if the visitor accepts and deleted if they decline."
-        impact: "Held records are lost if the visitor closes the page. Check that your privacy policy allows holding activity before consent."
-        usage: "Set mode to pending before the script loads. When the visitor chooses, call setMode('active') to accept or setMode('disabled') to decline."
+        impact: "Held records are lost if the visitor closes the page. Check that your privacy policy allows holding activity before consent. Don't use this together with Consent management, which collects nothing before consent and so leaves nothing to hold."
+        usage: "Set mode to pending before the script loads. When the visitor chooses, call setMode('active') to accept or setMode('disabled') to decline. On later pages, set mode to match their choice from the start."
       queue:
         behavior: "Sends records when a batch is full or the wait time is up, and tries again if the server is busy or the connection drops."
         impact: "Useful for sites that send many events. Records may arrive slightly later, and any still waiting can be lost if the browser closes while offline."
@@ -2368,25 +2410,34 @@ siteSettings:
       deferred: "Hold until consent"
       queue: "Batch sending"
   title: "Project settings"
-  subtitle: "Configure project details, tracking, and sharing."
   sections:
+    nav: "Settings sections"
     basic:
-      title: "Project information"
-      description: "Manage project identity and public sharing."
-    tracking:
-      title: Tracking Settings
-      description: Configure how the tracker captures visits and performance data.
+      title: "General"
+      description: "Name, public sharing and install script."
+    collection:
+      title: "Collection and privacy"
+      description: "Choose which visits are recorded and how much detail is kept."
+    rules:
+      title: "Data rules"
+      description: "Leave out unwanted visits, and tidy up page paths and event names in reports."
     blocking:
-      title: Blocking Rules
-      description: Filter collection by request context before events reach storage.
+      title: "Blocking rules"
+      description: "Visits that match a rule are not recorded."
     protection:
-      title: Request Protection
-      description:
-        Control how detected bots and hosting or proxy traffic are handled
-        before requests enter analytics.
+      title: "Bot traffic"
+      description: "Choose whether automated visits are recorded."
     danger:
-      title: Danger Zone
-      description: Destructive actions and operationally sensitive settings.
+      title: "Danger zone"
+      description: "Transfer or delete this project."
+  unsaved:
+    message: "You have unsaved changes."
+    invalid: "Some settings need attention before you can save."
+    discard: "Discard"
+    leaveTitle: "Discard unsaved changes?"
+    leaveDescription: "Your unsaved changes will be lost if you leave this page."
+    stay: "Keep editing"
+    leave: "Discard and leave"
   editTitle: "Project details"
   editSubtitle: "Update the project name, private path, and domain."
   nameLabel: "Project name"
@@ -2400,8 +2451,6 @@ siteSettings:
   publicSlugPlaceholder: e.g. my-site
   publicSlugHint: Customize the URL path identifier. Leave blank to generate one.
   publicLinkLabel: Public Link
-  publicLinkHint: Share analytics data with this link after public access is enabled.
-  publicDisabledHint: The sharing link appears after public access is enabled.
   copiedLink: Link copied
   trackingStrengthGroupTitle: Tracking Strength
   trackingStrengthDescription: Choose how aggressively the tracker identifies visitors.
@@ -2422,7 +2471,7 @@ siteSettings:
   hostingProxyBlockingEnabledLabel: Block hosting and proxy traffic
   hostingProxyBlockingEnabledHint: Block suspected bot requests from hosting or
     proxy networks. This is disabled by default.
-  queryHashGroupTitle: "Page URLs"
+  queryHashGroupTitle: "Recorded URLs"
   queryHashGroupDescription: "Choose whether query parameters and hashes are kept when page URLs are recorded."
   queryRulesInert: "Query parameter blocking rules have no effect while query parameters aren't recorded. Record query parameters, or remove those rules."
   queryHashPreviewOriginal: "Visited"
@@ -2431,10 +2480,8 @@ siteSettings:
   pageUrlHookDescription: "Add a transformUrl function to your site to change page URLs before they're recorded, for example to remove an order number. Turn this on first, then add the function."
   pageUrlHookPolicy: "Can't be used together with path, query parameter or referrer blocking rules."
   pageUrlHookBlocked: "Unavailable while path, query parameter or referrer blocking rules are set. Visits to pages that still use transformUrl aren't recorded until you remove the rules or the function."
-  trackQueryParamsLabel: Track Query Parameters
-  trackHashLabel: Track URL Hash
-  blockingRulesSave: Save Blocking Rules
-  blockingRulesSaving: Saving Blocking Rules...
+  trackQueryParamsLabel: "Record query parameters"
+  trackHashLabel: "Record URL hash"
   blockingRulesDialogs:
     testButton: Test
     helpButton: Help
@@ -2460,7 +2507,6 @@ siteSettings:
       it. If multiple lines match, the last matching line wins.
     actionBlock: Blocks when {example} matches
     actionAllow: Allows when {example} matches
-    statusEmpty: No blocking rules are currently set for {field}.
     statusValid: The current rules are valid.
     statusInvalid: The current rules are invalid. Click Help on the right for details.
     errorInvalidRule: Invalid rule.
@@ -2711,11 +2757,7 @@ siteSettings:
   performanceSampleRateHint:
     A sampled visit records TTFB, FCP, LCP, CLS, and INP
     on leave. Use 0 to disable sampling or 100 for full coverage.
-  booleanOn: On
-  booleanOff: Off
   loadingSettings: Loading script settings...
-  saveTracking: Save Tracking Settings
-  savingTracking: Saving Tracking Settings...
   save: Save Changes
   saving: Saving...
   transferTitle: Transfer to Another Team

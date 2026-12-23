@@ -1850,10 +1850,50 @@ performance:
   statusColumn: 狀態
 share: {}
 siteSettings:
+  sdkGuide:
+    title: "進階用法"
+    description: "多數網站只需安裝指令碼。想統計更多內容或控制傳送時，可以參考這些寫法。"
+    copy: "複製程式碼"
+    copied: "程式碼已複製。"
+    copyFailed: "複製失敗，請手動選取程式碼複製。"
+    ready: "指令碼載入完成後才能呼叫，例如寫在按鈕點擊的處理函式裡。"
+    options: "window.insightflareOptions 必須寫在統計指令碼之前。如果頁面上已經有統計指令碼，請不要重複加入。用到多個選項時，合併到同一個物件中。"
+    events:
+      title: "記錄自訂事件"
+      description: "統計註冊、下單等操作。"
+      usage: "track 每次呼叫都會記錄。trackOnce 在頁面重新載入前，同名事件只記錄一次。setGlobalProperties 設定的屬性會附加到之後的每個事件。"
+    identify:
+      title: "識別登入使用者"
+      description: "把訪問和你網站的使用者對應起來。"
+      usage: "登入後呼叫 identify，登出時呼叫 reset。頁面重新載入後需要再次呼叫 identify。建議使用內部編號，不要使用電子郵件或手機號碼。"
+    consent:
+      title: "等訪客同意後再統計"
+      description: "搭配網站的隱私同意提示使用。"
+      usage: "訪客同意時設為 active，拒絕時設為 disabled，在此之前不會收集資料。訪客的選擇需要由你的網站儲存，下次開啟頁面時直接套用。"
+      deferred: "如果開啟了「{plugin}」外掛，等待期間的記錄會先保存在頁面記憶體中，同意後再傳送。"
+    beforeSend:
+      title: "傳送前修改或過濾"
+      description: "略過不需要的記錄，或去掉敏感內容。"
+      usage: "傳回 null 會捨棄這條記錄，其他情況必須傳回 record。可以修改頁面標題，以及自訂事件的名稱和屬性；改動其他內容會導致整條記錄被捨棄。"
+    transformUrl:
+      title: "改寫頁面網址"
+      description: "例如把訂單編號換成統一的路徑。"
+      required: "請先在「{section}」中開啟「{setting}」，否則加入這段程式碼後，訪問不會被記錄。"
+      usage: "只影響記錄的網址，不影響訪客實際開啟的頁面。路徑可以修改，查詢參數和 Hash 只能刪除。"
+    disable:
+      title: "在部分頁面關閉外掛"
+      description: "只影響加入了這段程式碼的頁面。"
+      usage: "填寫外掛 ID，可在「{section}」頁的外掛名稱下方找到。標有「僅限整站設定」的外掛不能這樣關閉。"
+    debug:
+      title: "查看傳送情況"
+      description: "確認統計指令碼是否正常運作。"
+      usage: "先開啟「{plugin}」外掛，再在瀏覽器主控台執行。之後傳送的內容類型和伺服器回應都會顯示在主控台。"
   advanced:
     title: "進階設定"
+    rulesTitle: "合併與對應"
     description: "多數網站無需設定。需要整理報表中的頁面路徑或事件名稱時再使用。"
     ruleCount: "{count} 條規則"
+    unset: "未設定"
     modified: "有未儲存的變更"
     invalid: "設定需要調整"
   pathAliases:
@@ -1868,8 +1908,6 @@ siteSettings:
     previewUnavailable: "封鎖規則載入失敗，暫時無法預覽。"
     previewBlocked: "此路徑已被封鎖，不會記錄。"
     previewHint: "儲存前，先看看路徑會如何記錄。"
-    save: "儲存規則"
-    saving: "正在儲存…"
   ordinaryEvents:
     title: "事件對應"
     description: "無須更動網站程式碼，就能為事件改名、整理屬性。規則會套用到新的事件。"
@@ -1885,8 +1923,6 @@ siteSettings:
     previewDropped: "此事件不會記錄，因為它使用的是規則中的新名稱。請改用原名稱。"
     invalidSample: "請輸入事件名稱與有效的 JSON 物件。"
     previewHint: "儲存前，先看看事件會如何記錄。"
-    save: "儲存規則"
-    saving: "正在儲存…"
   plugins:
     outboundUrlHook:
       label: "由程式碼改寫的外部連結（選填）"
@@ -1913,7 +1949,7 @@ siteSettings:
       searchKeys: "搜尋框名稱，以逗號分隔"
       routes: "搜尋結果頁"
       terms: "要統計的搜尋字詞（選填）"
-      termsHint: "只有此處列出的字詞會出現在報表中。"
+      termsHint: "搜尋字詞需要在程式碼中透過 keyword 回報。只有這裡列出的字詞會出現在報表中。"
     cmpFields:
       category: "同意類別"
       timeout: "等待同意的時間（毫秒）"
@@ -2055,12 +2091,19 @@ siteSettings:
     elementVisibleMs: "需要停留的時間（毫秒）"
     elementMaxObserved: "每頁最多觀察的元素數"
     notFoundPathsHint: "每行一個路徑，例如 /404。網站有專用的錯誤頁時填寫。"
-    sizeHint: "僅計算外掛壓縮前的大小，不含 SDK 核心。"
+    sizeHint: "以 gzip 壓縮估算，包含 SDK 核心與此網站的設定，實際大小可能略有不同。多個外掛共用的程式碼只計算一次。"
+    compressedSize: "約 {size}"
+    uncompressedSize: "壓縮前 {size}"
+    filters:
+      label: "篩選外掛"
+      all: "全部"
+      enabled: "已開啟"
+      changed: "有變更"
+      search: "搜尋外掛"
+      empty: "沒有符合條件的外掛。"
     title: 外掛
     description: "依需求開啟這個網站要用的功能，統計指令碼只會包含你選擇的外掛。"
     unavailable: "為專案新增網域後，即可使用瀏覽器外掛。"
-    save: 儲存外掛
-    invalid: "部分外掛的設定需要調整，完成後才能儲存。"
     fields:
       max: "最多暫存記錄數"
       ttlSeconds: "保留時間（秒）"
@@ -2068,8 +2111,7 @@ siteSettings:
       waitMs: "最長等待（毫秒）"
       retries: 重試次數
     selectedCount: "已選外掛"
-    selectedSize: "總大小"
-    changes: "有 {count} 個外掛的變更尚未儲存"
+    selectedSize: "指令碼大小"
     sampleRate: "量測的造訪比例"
     sampleHint: "量測載入速度、回應速度與版面穩定性（TTFB、FCP、LCP、CLS、INP）。比例越高結果越準確，越低則資料量越小。"
     groups:
@@ -2087,13 +2129,13 @@ siteSettings:
       privacyBlocked: "隱私模式下不啟用"
       rulesBlocked: 因封鎖規則暫停
     metadata:
-      size: "大小"
-      category: "功能類別"
+      adds: "開啟後約增加"
+      saves: "關閉後約減少"
       usage: "使用方式"
       runtime: "依頁面關閉"
-      supported: "支援"
       projectOnly: "僅限整站設定"
     usage:
+      configure: "填寫設定後生效"
       automatic: "開啟即用"
       declarative: "加入 HTML 屬性"
       onDemand: "在程式碼中呼叫"
@@ -2152,31 +2194,31 @@ siteSettings:
         impact: "路徑採完整比對，/docs 不包含 /docs/start。"
         usage: "填寫要統計的頁面。如果網站使用多個網域，也一併填寫。想在報表中區分不同連結，可新增名稱，並在連結上設定同名的 data-insightflare-key。"
       contactLinks:
-        behavior: "自動識別電子郵件、電話、簡訊、WhatsApp 與 Telegram 連結，並記錄訪客使用的管道。"
+        behavior: "自動識別電子郵件、電話、簡訊、WhatsApp（wa.me）與 Telegram（t.me）連結，並記錄訪客使用的管道。"
         impact: "報表只顯示管道，不會收集電話號碼與電子郵件地址。"
         usage: "連結無須額外設定。自訂按鈕可加上 data-insightflare-contact，值為管道名稱，例如 email。"
       shareTracking:
         behavior: "記錄訪客點擊分享按鈕的操作。你的程式碼也可以回報分享是完成、取消還是失敗。"
         impact: "點擊按鈕算作分享意向。要統計實際完成的分享，請在程式碼中回報結果。"
-        usage: "為分享按鈕加上 data-insightflare-share，值為管道名稱。如果要在程式碼中回報結果，該按鈕就不要加上此屬性，改為在開始分享時呼叫 beginShare(channel)，再以 completed、cancelled 或 failed 呼叫它回傳的函式。"
+        usage: "為分享按鈕加上 data-insightflare-share，值為管道名稱。如果要回報分享結果，該按鈕就不要加上此屬性，改為依範例呼叫 beginShare，結果可以是 completed、cancelled 或 failed。"
       fileSelection:
         behavior: "記錄選擇的檔案數量與類型，例如圖片、文件或壓縮檔。"
         impact: "不會收集檔案名稱與檔案內容。選取檔案時即計入，與之後是否上傳無關。"
         usage: "在上傳控制項加上 data-insightflare-file-input，值與此處填寫的名稱相同。支援拖放時，請在 drop 事件中呼叫 reportFileDrop(element, event)。"
       fileDownloads:
         behavior: "根據檔案副檔名或 download 屬性識別下載連結，並記錄每次點擊。"
-        impact: "統計的是點擊次數，與下載是否完成無關。其他網站上的檔案只顯示網域。"
-        usage: "常見檔案類型開啟後即可統計。填寫檔案路徑後，只統計這些檔案，並在報表中顯示具體路徑。排除整個目錄時，路徑以 / 結尾。想為檔案命名，可在連結上設定 data-insightflare-file-key，或在程式碼中呼叫 reportFileDownload(key)。"
+        impact: "統計的是點擊次數，與下載是否完成無關。其他網站上的檔案只顯示網域與檔案類型。"
+        usage: "常見檔案類型開啟後即可統計。填寫檔案路徑後，本站只統計這些檔案與已命名的檔案，並在報表中顯示路徑；其他網站上的檔案不受影響。排除整個目錄時，路徑以 / 結尾。想為檔案命名，可在連結上設定 data-insightflare-file-key，或在程式碼中呼叫 reportFileDownload(key)。"
       youtube:
         behavior: "根據播放器發出的事件，記錄播放、進度、播畢與錯誤。"
         impact: "使用頁面上現有的播放器，不會額外載入 YouTube 程式碼。"
-        usage: "在此填寫影片名稱，再用 observeYouTubePlayer 連接播放器，並轉送播放事件。移除播放器時呼叫 destroy()。"
+        usage: "在此填寫影片名稱，然後依範例連接播放器。要統計播放進度，需要每秒回報一次目前位置。移除播放器時呼叫 destroy()。"
       vimeo:
         behavior: "根據播放器發出的事件，記錄播放、進度、播畢與錯誤。"
         impact: "使用頁面上現有的播放器，不會額外載入 Vimeo 程式碼。"
-        usage: "在此填寫影片名稱，再用 observeVimeoPlayer 連接播放器，並轉送播放事件。移除播放器時呼叫 destroy()。"
+        usage: "在此填寫影片名稱，然後依範例連接播放器。要統計播放進度，需要轉送 timeupdate 事件。移除播放器時呼叫 destroy()。"
       htmlMedia:
-        behavior: "記錄開始播放、到達進度節點與播放結束，也可以統計暫停。"
+        behavior: "記錄開始播放、到達進度節點、播放結束與播放錯誤，也可以統計暫停。"
         impact: "只有頁面可見時才計算進度，拖曳跳過的部分不算觀看。"
         usage: "在音訊或影片元素加上 data-insightflare-media-key，值與此處填寫的名稱相同。"
       siteSearch:
@@ -2186,10 +2228,10 @@ siteSettings:
       cmp:
         behavior: "網站確認訪客同意之前，統計保持關閉。訪客撤回同意後，統計會停止，未傳送的記錄也會清除。"
         impact: "訪客沒有選擇時，統計保持關閉。超過等待時間後，getAnalyticsConsent() 會傳回逾時狀態，方便排查橫幅問題。"
-        usage: "可搭配任何同意橫幅使用。訪客做出選擇後，以同意類別和 granted 或 denied 呼叫 setAnalyticsConsent。"
+        usage: "可搭配任何同意橫幅使用。訪客做出選擇後，以同意類別和 granted 或 denied 呼叫 setAnalyticsConsent。SDK 不會儲存訪客的選擇，因此每次載入頁面都要呼叫一次。"
       commerce:
         behavior: "以你指定的事件名稱，記錄瀏覽商品、增減購物車、開始結帳與購買意向。"
-        impact: "這些事件反映購物行為，不計入營收。已完成的訂單請從伺服器端回報。"
+        impact: "這些事件反映購物行為，不計入營收，已完成的訂單請從伺服器端回報。瀏覽商品與購物車操作中，商品與分類都不在清單裡的不會記錄。"
         usage: "開啟要統計的操作，填寫商品識別碼或分類，然後在操作發生時呼叫 reportCommerce。要附帶金額，請填寫幣別，並以最小貨幣單位（如「分」）回報。"
       customDom:
         behavior: "監聽你列出的瀏覽器事件，並以你指定的名稱記錄。"
@@ -2213,7 +2255,7 @@ siteSettings:
         usage: "無須額外設定。也可以記錄網路類型（如 4G）與省流量模式是否開啟。"
       engagement:
         behavior: "頁面可見且訪客持續點擊、觸控或按鍵時計入時間，閒置後停止計時。"
-        impact: "有效時間是估算值。只閱讀、不操作的訪客可能被算作閒置，長文網站可適當調高閒置時間。"
+        impact: "有效時間是估算值。以滾輪捲動、在輸入框中打字都不算操作，因此只閱讀的訪客可能被算作閒置，長文網站可適當調高閒置時間。"
         usage: "無須額外設定，可依訪客的使用習慣調整閒置時間。"
       webMcp:
         behavior: "記錄每次工具呼叫從開始到結束的耗時，以及成功、失敗或取消。"
@@ -2221,7 +2263,7 @@ siteSettings:
         usage: "在此填寫工具名稱，然後在工具的處理函式中以工具名稱呼叫 beginWebMcpCall，結束時以結果呼叫它傳回的函式。"
       anchorNavigation:
         behavior: "記錄訪客透過連結跳轉到同一頁面某個章節的操作。"
-        impact: "適合帶目錄的長文與文件頁。捲動到某個章節不計入。"
+        impact: "適合帶目錄的長文與文件頁，捲動到某個章節不計入。只能自動識別以英文字母開頭、由字母、數字、- 與 _ 組成的錨點，例如 #install；中文等其他錨點請在程式碼中回報。"
         usage: "在此填寫章節名稱，並在對應連結上設定同名的 data-insightflare-anchor。如果由應用程式處理跳轉，請開啟「允許在程式碼中回報」，並呼叫 reportAnchorNavigation。"
       uiInteraction:
         behavior: "記錄元件的開啟、關閉、展開、收合與選項切換。"
@@ -2229,7 +2271,7 @@ siteSettings:
         usage: "在此列出元件與對應操作。訪客操作時，以目前狀態呼叫 beginUiInteraction，狀態變化後再以操作與新狀態呼叫它傳回的函式。"
       elementClick:
         behavior: "記錄訪客以滑鼠、觸控或鍵盤點擊所選元素的次數。"
-        impact: "適合用同一個事件比較多個按鈕。如果想讓每個按鈕回報不同的事件，請使用「點擊事件」。"
+        impact: "適合用同一個事件比較多個按鈕，每次頁面造訪最多記錄 20 次點擊。如果想讓每個按鈕回報不同的事件，請使用「點擊事件」。"
         usage: "在此新增元素，並在元素上設定同名的 data-insightflare-click。不方便修改 HTML 時，也可以改用選擇器。"
       elementImpression:
         behavior: "元素露出足夠面積並停留到設定時間後，記錄一次曝光。每次頁面造訪中，同一元素只計一次。"
@@ -2242,7 +2284,7 @@ siteSettings:
       formField:
         behavior: "記錄欄位的操作次數、是否修改以及停留時間，在送出表單或離開頁面時彙整傳送。"
         impact: "不會收集訪客填寫的內容。密碼、付款資訊、電子郵件等個人資訊欄位會自動略過。"
-        usage: "在表單加上 data-insightflare-form，在欄位加上 data-insightflare-field，值與此處填寫的名稱相同。要記錄驗證結果，請將 data-insightflare-valid 設為 true 或 false。"
+        usage: "在表單加上 data-insightflare-form，在欄位加上 data-insightflare-field，值與此處填寫的名稱相同。欄位類型必須與頁面上的一致，否則不會記錄。要記錄驗證結果，請將 data-insightflare-valid 設為 true 或 false。"
       clipboard:
         behavior: "記錄訪客在所標記區域內複製，或使用複製按鈕的操作。"
         impact: "報表顯示訪客從哪個區域複製，不會收集複製的文字。"
@@ -2250,7 +2292,7 @@ siteSettings:
       notFound:
         behavior: "透過伺服器的 404 回應、HTML 中的標記或路由回報來識別錯誤頁。"
         impact: "只有所列錯誤頁會記錄網址，其他 404 只計次數。"
-        usage: "伺服器傳回 404 狀態碼時無須設定。否則，請在錯誤頁加上 data-insightflare-not-found，或在路由中呼叫 reportNotFound。"
+        usage: "伺服器傳回 404 狀態碼時通常無須設定。如果沒有傳回，或需要相容舊版瀏覽器，請在此填寫錯誤頁路徑、在錯誤頁加上 data-insightflare-not-found，或在路由中呼叫 reportNotFound。"
       visitor:
         behavior: "在瀏覽器中儲存一個隨機識別碼，僅用於目前網站。"
         impact: "關閉後無法識別回訪訪客。追蹤強度為「弱」或處於隱私模式時，不會使用此識別碼。"
@@ -2290,11 +2332,11 @@ siteSettings:
       debug:
         behavior: "在主控台輸出 SDK 的傳送內容類型與伺服器回應，需要手動開啟。"
         impact: "訪客不會看到記錄。偵錯完成後可以關閉。"
-        usage: "在瀏覽器主控台執行 insightflare.debug()。"
+        usage: "在瀏覽器主控台執行 insightflare.debug()。重新整理頁面後需要再次執行。"
       deferred:
         behavior: "等待同意期間，記錄只保存在頁面記憶體中。訪客同意後傳送，拒絕則刪除。"
-        impact: "訪客關閉頁面後，暫存的記錄會遺失。請確認你的隱私權政策允許在同意前暫存資料。"
-        usage: "在指令碼載入前將 mode 設為 pending。訪客選擇後，同意時呼叫 setMode('active')，拒絕時呼叫 setMode('disabled')。"
+        impact: "訪客關閉頁面後，暫存的記錄會遺失。請確認你的隱私權政策允許在同意前暫存資料。不要與「同意管理」同時開啟，後者在同意前不會收集任何資料，也就沒有可暫存的記錄。"
+        usage: "在指令碼載入前將 mode 設為 pending。訪客選擇後，同意時呼叫 setMode('active')，拒絕時呼叫 setMode('disabled')。之後的頁面請直接依訪客的選擇設定 mode。"
       queue:
         behavior: "達到每批數量或最長等待時間後傳送。伺服器忙碌或連線中斷時自動重試。"
         impact: "適合事件較多的網站。資料會稍晚到達；如果在斷線時關閉瀏覽器，未傳送的記錄可能遺失。"
@@ -2339,23 +2381,34 @@ siteSettings:
       deferred: "同意前暫存"
       queue: "批次傳送"
   title: "專案設定"
-  subtitle: "管理專案資訊、資料蒐集和公開分享。"
   sections:
+    nav: "設定分類"
     basic:
       title: "基本資訊"
-      description: "管理專案資訊與公開分享。"
-    tracking:
-      title: 追蹤設定
-      description: 設定追蹤器如何採集造訪與效能資料。
+      description: "名稱、公開分享和安裝指令碼。"
+    collection:
+      title: "採集與隱私"
+      description: "決定記錄哪些造訪，以及記錄多少資訊。"
+    rules:
+      title: "資料規則"
+      description: "排除不需要的造訪，整理報表中的頁面路徑和事件名稱。"
     blocking:
-      title: 遮蔽規則
-      description: 在事件寫入儲存前，按請求上下文過濾採集資料。
+      title: "遮蔽規則"
+      description: "符合規則的造訪不會被記錄。"
     protection:
-      title: 請求防護
-      description: 控制檢測到的機器人以及託管或代理網路請求在進入分析資料前的處理方式。
+      title: "機器人流量"
+      description: "決定是否記錄自動化程式的造訪。"
     danger:
-      title: 危險區域
-      description: 包含破壞性操作和需要謹慎處理的設定。
+      title: "危險操作"
+      description: "轉移或刪除專案。"
+  unsaved:
+    message: "有未儲存的修改。"
+    invalid: "有設定需要調整，修正後才能儲存。"
+    discard: "復原修改"
+    leaveTitle: "放棄未儲存的修改？"
+    leaveDescription: "離開此頁面後，未儲存的修改會遺失。"
+    stay: "繼續編輯"
+    leave: "放棄並離開"
   editTitle: "專案資訊"
   editSubtitle: "修改專案名稱、私人路徑和網域。"
   nameLabel: "專案名稱"
@@ -2369,8 +2422,6 @@ siteSettings:
   publicSlugPlaceholder: 例如 my-site
   publicSlugHint: 自訂 URL 路徑標識。留空將自動產生。
   publicLinkLabel: 公開連結
-  publicLinkHint: 啟用公開存取後，可透過此連結分享分析資料。
-  publicDisabledHint: 啟用公開存取後將顯示分享連結。
   copiedLink: 連結已複製
   trackingStrengthGroupTitle: 追蹤強度
   trackingStrengthDescription: 選擇指令碼對訪客標識與統計精度的處理方式。
@@ -2385,7 +2436,7 @@ siteSettings:
   botProtectionEnabledHint: 開啟後攔截高置信度機器人請求；關閉後這類請求仍會計入統計。
   hostingProxyBlockingEnabledLabel: 攔截託管/代理網路請求
   hostingProxyBlockingEnabledHint: 開啟後攔截來自託管或代理網路的疑似機器人請求，預設關閉。
-  queryHashGroupTitle: "頁面網址"
+  queryHashGroupTitle: "網址記錄方式"
   queryHashGroupDescription: "選擇記錄頁面網址時，是否保留查詢參數與 Hash。"
   queryRulesInert: "不記錄查詢參數時，查詢參數封鎖規則不會生效。請開啟記錄，或刪除這些規則。"
   queryHashPreviewOriginal: "造訪的路徑"
@@ -2394,10 +2445,8 @@ siteSettings:
   pageUrlHookDescription: "在網站上加入 transformUrl 函式，即可在記錄前修改頁面網址，例如移除其中的訂單編號。請先開啟此項，再加入函式。"
   pageUrlHookPolicy: "不能與路徑、查詢參數或來源封鎖規則同時使用。"
   pageUrlHookBlocked: "已設定路徑、查詢參數或來源封鎖規則，此項暫時無法使用。如果頁面仍在使用 transformUrl，請移除這些規則或該函式，否則造訪不會被記錄。"
-  trackQueryParamsLabel: 開啟查詢參數追蹤
-  trackHashLabel: 開啟 Hash 追蹤
-  blockingRulesSave: 儲存遮蔽規則
-  blockingRulesSaving: 正在儲存遮蔽規則...
+  trackQueryParamsLabel: "記錄查詢參數"
+  trackHashLabel: "記錄 Hash"
   blockingRulesDialogs:
     testButton: 測試
     helpButton: 幫助
@@ -2421,7 +2470,6 @@ siteSettings:
     actionsDescription: 一般規則會遮蔽；在規則前加上 - 表示允許。如果多條規則同時符合，則以最後符合的規則為準。
     actionBlock: 符合 {example} 時遮蔽
     actionAllow: 符合 {example} 時允許
-    statusEmpty: 目前無任何針對 {field} 的遮蔽規則。
     statusValid: 目前規則有效。
     statusInvalid: 目前規則無效，請點選右側“幫助”取得詳細資訊。
     errorInvalidRule: 無效規則。
@@ -2649,11 +2697,7 @@ siteSettings:
   performanceGroupDescription: 透過取樣率控制 Web 效能指標採集。
   performanceSampleRateLabel: 效能取樣率（%）
   performanceSampleRateHint: 被取樣的造訪會在離開頁面時記錄 TTFB、FCP、LCP、CLS 和 INP。填 0 表示不採樣，100 表示全量採集。
-  booleanOn: 開啟
-  booleanOff: 關閉
   loadingSettings: 正在載入指令碼設定...
-  saveTracking: 儲存追蹤設定
-  savingTracking: 正在儲存追蹤設定…
   save: 儲存修改
   saving: 儲存中...
   transferTitle: 轉移到其他團隊

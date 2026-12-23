@@ -347,7 +347,11 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       expect(await read(siteB, "system:#404")).toEqual([]);
 
       const siteURL = origin + "/en/app/plugin-e2e-owner/plugin-e2e-a/settings";
-      await page.goto(siteURL);
+      await page.goto(siteURL + "?section=plugins");
+      const save = page.getByRole("button", {
+        name: "Save Changes",
+        exact: true,
+      });
       const plugins = page.getByRole("region", {
         name: "Plugins",
         exact: true,
@@ -377,17 +381,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       expect(groupCardsByKey).toEqual([
         {
           group: "collection",
-          keys: [
-            "visitor",
-            "hints",
-            "pageview",
-            "spa",
-            "lifecycle",
-            "notFound",
-            "pwa",
-            "siteSearch",
-            "engagement",
-          ],
+          keys: ["visitor", "hints", "pageview", "spa", "lifecycle"],
         },
         {
           group: "links",
@@ -410,36 +404,38 @@ export function registerSitePluginLifecycle(x: E2eContext) {
             "form",
             "formInteraction",
             "formField",
-            "fileSelection",
+            "siteSearch",
+            "engagement",
             "clipboard",
+            "fileSelection",
             "printTracking",
-            "customDom",
           ],
         },
         {
           group: "media",
           keys: [
+            "vitals",
+            "notFound",
             "htmlMedia",
             "youtube",
             "vimeo",
-            "vitals",
             "networkConnectivity",
+            "pwa",
           ],
         },
-        { group: "integrations", keys: ["webMcp", "dataLayer", "commerce"] },
+        {
+          group: "integrations",
+          keys: ["dataLayer", "customDom", "commerce", "webMcp"],
+        },
         { group: "privacy", keys: ["cmp", "debug", "deferred", "queue"] },
       ]);
-      for (const group of await groups.all()) {
-        const groupCards = await group.locator("[data-tracker-plugin]").count();
-        const rows = group.locator("[data-plugin-row]");
-        expect(groupCards).toBeGreaterThan(0);
-        await expect(rows).toHaveCount(Math.ceil(groupCards / 2));
-        for (const [index, row] of (await rows.all()).entries()) {
-          await expect(row.locator("[data-tracker-plugin]")).toHaveCount(
-            index === Math.floor(groupCards / 2) ? 1 : 2,
-          );
-        }
-      }
+      const search = plugins.getByRole("searchbox", { name: "Search plugins" });
+      await search.fill("youtube");
+      await expect(cards.filter({ visible: true })).toHaveCount(1);
+      await search.fill("");
+      await expect(cards.filter({ visible: true })).toHaveCount(
+        TRACKER_FEATURES.length,
+      );
       for (const card of await cards.all()) {
         await expect(card.locator("[data-slot=card-title]")).not.toBeEmpty();
         await expect(card.locator("[data-plugin-name]")).toHaveText(
@@ -452,7 +448,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
           card.locator("[data-slot=card-description]"),
         ).not.toBeEmpty();
         await expect(card.locator("[data-plugin-bytes]")).toHaveText(
-          /^[\d,]+ B$/,
+          /^[\d.]+ K?B$/,
         );
         await expect(card.locator("[data-plugin-status]")).toHaveCount(0);
         await expect(card.locator("[data-plugin-metadata]")).toBeVisible();
@@ -548,17 +544,14 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       });
       await expect(paths404).toHaveValue(browserRoute);
       await paths404.fill("https://example.com/not-allowed");
-      await expect(
-        plugins.getByRole("button", { name: "Save plugins", exact: true }),
-      ).toBeDisabled();
+      await expect(save).toBeDisabled();
       await paths404.fill("");
       const saved = page.waitForResponse(
         (r) => r.url().includes(endpoint) && r.request().method() === "POST",
       );
-      await plugins
-        .getByRole("button", { name: "Save plugins", exact: true })
-        .click();
+      await save.click();
       expect((await saved).status()).toBe(200);
+      await expect(save).toHaveCount(0);
       await page.reload();
       await expect(
         plugins.getByLabel("Max wait (ms)", { exact: true }),
@@ -662,9 +655,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
       const toggled = page.waitForResponse(
         (r) => r.url().includes(endpoint) && r.request().method() === "POST",
       );
-      await plugins
-        .getByRole("button", { name: "Save plugins", exact: true })
-        .click();
+      await save.click();
       expect((await toggled).status()).toBe(200);
       await clickLink(siteB, true);
       await clickLink(siteA, false);
