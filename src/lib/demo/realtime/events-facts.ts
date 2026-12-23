@@ -1,5 +1,6 @@
 import type { StoredEventSource } from "@insightflare/sdk-core/registry";
 
+import { DEMO_REVENUE_PROFILES } from "@/lib/demo/data/revenue-profiles";
 import { fnv1a } from "@/lib/demo/generators/utils";
 import type { DemoVisitFact } from "@/lib/demo/realtime/types";
 import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
@@ -62,7 +63,7 @@ export function createDemoCustomEventFacts(
     );
 }
 
-/** Trusted business facts for the e-commerce demo. These are separate events
+/** Trusted business facts of what a demo site sells. These are separate events
  * associated with existing visits, never additional page views. The ordinary
  * browser purchase remains an ordinary event. */
 export function createDemoSiteEventFacts(
@@ -73,17 +74,17 @@ export function createDemoSiteEventFacts(
   includeSystem = true,
 ): DemoCustomEventFact[] {
   const events = createDemoCustomEventFacts(visits);
-  if (siteId !== "demo-site-002" || !includeSystem) return events;
+  const profile = DEMO_REVENUE_PROFILES[siteId];
+  if (!profile || !includeSystem) return events;
   for (const purchase of [...events]) {
-    if (purchase.eventName !== "purchase") continue;
+    if (purchase.eventName !== profile.eventName) continue;
     const score = fnv1a(purchase.eventId);
-    const currency = ["USD", "EUR", "JPY"][score % 3]!;
-    const amountMinor =
-      currency === "JPY" ? 3000 + (score % 27000) : 2000 + (score % 18000);
+    if (Math.floor(score / 65_536) % profile.every !== 0) continue;
+    const { currency, min, span } =
+      profile.prices[score % profile.prices.length]!;
+    const amountMinor = min + (score % span);
     const orderId = "order-" + purchase.visit.visitId;
-    const kind = ["one_time", "one_time", "initial", "renewal", null][
-      Math.floor(score / 256) % 5
-    ];
+    const kind = profile.kinds[Math.floor(score / 256) % profile.kinds.length];
     const fact = {
       ...purchase,
       eventId: purchase.eventId + ":system:purchase",

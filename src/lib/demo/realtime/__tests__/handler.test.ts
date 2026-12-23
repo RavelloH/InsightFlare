@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { findSiteProfile } from "@/lib/demo/data/site-profiles";
+import {
+  DEMO_SITE_PROFILES,
+  findSiteProfile,
+} from "@/lib/demo/data/site-profiles";
 import { handleDemoNotificationEmailPreview } from "@/lib/demo/notifications/email-preview";
 import {
   createMockRealtimeSocket,
@@ -110,6 +113,22 @@ describe("mock — handleDemoRequest", () => {
           .length,
     );
     expect(states.reduce((sum, count) => sum + count, 0)).toBe(total.orders);
+  });
+
+  it("has revenue on every demo site", () => {
+    for (const { id } of DEMO_SITE_PROFILES) {
+      const { data } = handleDemoRequest({
+        path: "/api/private/revenue-report",
+        params: {
+          ...ANALYTICS_PARAMS,
+          siteId: id,
+          to: FIXED_FROM + 14 * DAY_MS,
+        },
+      }) as { data: RevenueReport };
+      const [main] = data.currencies;
+      expect(main?.orders, id).toBeGreaterThan(0);
+      expect(main!.buyers, id).toBeLessThanOrEqual(data.visitors!);
+    }
   });
 
   it("exposes revenue only on private analytics and preserves business event identities", () => {
