@@ -1,0 +1,14 @@
+{
+  "name": "@insightflare/sdk-config",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Tracker plugin identifiers, dependencies, defaults and validation.",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@insightflare/sdk-core": "workspace:*"
+  }
+}

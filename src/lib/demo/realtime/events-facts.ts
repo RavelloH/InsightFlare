@@ -1,7 +1,8 @@
+import type { StoredEventSource } from "@insightflare/sdk-core/registry";
+
 import { fnv1a } from "@/lib/demo/generators/utils";
 import type { DemoVisitFact } from "@/lib/demo/realtime/types";
 import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
-import type { StoredEventSource } from "@/lib/events/registry";
 
 export interface DemoCustomEventFact {
   eventId: string;

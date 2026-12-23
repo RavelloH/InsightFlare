@@ -1,6 +1,7 @@
+import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/settings";
+import { systemEventRegistry } from "@insightflare/sdk-core/registry";
+
 import type { Env } from "@/lib/edge/types";
-import { systemEventRegistry } from "@/lib/events/registry";
-import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@/lib/tracker-settings";
 
 import { readSiteTrackingConfig } from "./settings-store";
 

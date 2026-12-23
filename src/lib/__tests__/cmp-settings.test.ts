@@ -1,13 +1,13 @@
-import { expect, it } from "vitest";
-
-import { previewSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
-import { normalizeSiteTrackingConfig } from "@/lib/site-settings";
 import {
   DEFAULT_CMP,
   DEFAULT_TRACKER_FEATURE_SETTINGS as base,
   isTrackerFeatureSettings,
   planTrackerBuild,
-} from "@/lib/tracker-settings";
+} from "@insightflare/sdk-config/settings";
+import { expect, it } from "vitest";
+
+import { previewSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
+import { normalizeSiteTrackingConfig } from "@/lib/site-settings";
 const config = { cmp: DEFAULT_CMP };
 it("validates only an explicit provider; old editor cannot silently remove the policy", () => {
   for (const v of [

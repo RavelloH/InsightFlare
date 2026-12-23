@@ -138,7 +138,26 @@ function runtimeBoundaryPackageTarget(specifier: string): string | null {
 const WORKSPACE_PACKAGES = {
   "@insightflare/ui": "packages/ui",
   "@insightflare/product-ui": "packages/product-ui",
+  "@insightflare/sdk-core": "packages/sdk-core",
+  "@insightflare/sdk-config": "packages/sdk-config",
+  "@insightflare/sdk-browser": "packages/sdk-browser",
+  "@insightflare/web": "packages/web",
 } as const;
+
+// SDK packages in dependency order. Each may use only the packages it lists,
+// so platform-neutral code can never reach the browser SDK or the application.
+const SDK_PACKAGES: ReadonlyArray<{
+  directory: string;
+  allows: readonly string[];
+}> = [
+  { directory: "packages/sdk-core", allows: [] },
+  { directory: "packages/sdk-config", allows: ["packages/sdk-core"] },
+  {
+    directory: "packages/sdk-browser",
+    allows: ["packages/sdk-config", "packages/sdk-core"],
+  },
+  { directory: "packages/web", allows: ["packages/sdk-browser"] },
+];
 
 type WorkspacePackageName = keyof typeof WORKSPACE_PACKAGES;
 
@@ -653,6 +672,9 @@ function ruleViolations(
     target === "__package__:@tanstack/react-router" ||
     target === "__package__:@tanstack/router-core";
   const honoRuntime = target === "__package__:hono";
+  const trackerRuntime =
+    isWithin(target, "packages/sdk-browser") ||
+    isWithin(target, "packages/web");
   const databaseFoundation = [
     "src/lib/db/schema",
     "src/lib/db/query",
@@ -706,7 +728,7 @@ function ruleViolations(
       routerRuntime ||
       honoRuntime ||
       edgeImplementation ||
-      isWithin(target, "src/tracker")
+      trackerRuntime
     )
       findings.push({
         rule: "analytics-contract-direction",
@@ -728,7 +750,7 @@ function ruleViolations(
       routerRuntime ||
       honoRuntime ||
       edgeImplementation ||
-      isWithin(target, "src/tracker")
+      trackerRuntime
     )
       findings.push({
         rule: "analytics-application-direction",
@@ -748,7 +770,7 @@ function ruleViolations(
       reactRuntime ||
       routerRuntime ||
       honoRuntime ||
-      isWithin(target, "src/tracker")
+      trackerRuntime
     )
       findings.push({
         rule: "analytics-provider-direction",
@@ -789,20 +811,30 @@ function ruleViolations(
         "Dashboard must use the Analytics runtime boundary instead of concrete providers.",
     });
 
-  if (isWithin(source, "src/tracker")) {
-    if (
-      targetDashboard ||
-      isWithin(target, "src/lib/edge") ||
-      reactRuntime ||
-      routerRuntime ||
-      honoRuntime
-    )
+  if (SDK_PACKAGES.some(({ directory }) => isWithin(source, directory))) {
+    if (isWithin(target, "src") || reactRuntime || routerRuntime || honoRuntime)
       findings.push({
         rule: "tracker-runtime-isolation",
         message:
-          "Tracker must not depend on Dashboard or Edge runtime implementation.",
+          "SDK packages must not depend on application source or a UI, router, or HTTP runtime.",
       });
   }
+
+  const sdkPackage = SDK_PACKAGES.find(({ directory }) =>
+    isWithin(source, directory),
+  );
+  if (
+    sdkPackage &&
+    isWithin(target, "packages") &&
+    ![sdkPackage.directory, ...sdkPackage.allows].some((directory) =>
+      isWithin(target, directory),
+    )
+  )
+    findings.push({
+      rule: "sdk-package-direction",
+      message:
+        "SDK packages may depend only on lower layers: core, then config, then browser, then web.",
+    });
 
   const sharedDomainRoots = [
     "src/lib/auth",
@@ -946,6 +978,7 @@ export function collectArchitectureViolations(
     path.join(root, "src"),
     path.join(root, "packages/ui/src"),
     path.join(root, "packages/product-ui/src"),
+    ...SDK_PACKAGES.map(({ directory }) => path.join(root, directory, "src")),
   ];
   const violations: ArchitectureViolation[] = [];
 

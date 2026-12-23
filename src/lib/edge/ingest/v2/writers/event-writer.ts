@@ -1,8 +1,9 @@
+import { EVENT_IDENTIFIER_LIMITS } from "@insightflare/sdk-core/protocol";
+import { systemEventRegistry } from "@insightflare/sdk-core/registry";
+
 import type { DatabaseStatement } from "@/lib/db";
 import { expandCustomEventDataJson } from "@/lib/edge/ingest/custom-event-json";
 import { type EventRecord, isEventRecordV4 } from "@/lib/edge/ingest/v2/lines";
-import { EVENT_IDENTIFIER_LIMITS } from "@/lib/events/protocol";
-import { systemEventRegistry } from "@/lib/events/registry";
 
 /** One canonical M3 fact, independent of the WAL version it came from. */
 export interface M3EventRecord {

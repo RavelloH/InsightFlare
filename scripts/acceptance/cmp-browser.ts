@@ -2,11 +2,10 @@
 import assert from "node:assert/strict";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 
+import { assembleTracker } from "@insightflare/sdk-browser/assemble";
+import type { InsightFlareV7Client } from "@insightflare/sdk-browser/client";
+import { TRACKER_FRAGMENTS } from "@insightflare/sdk-browser/fragments.generated";
 import { chromium } from "@playwright/test";
-
-import type { InsightFlareV7Client } from "../../src/tracker/client";
-import { assembleTracker } from "../../src/tracker/next/assemble";
-import { TRACKER_FRAGMENTS } from "../../src/tracker/next/fragments.generated";
 const config = {
   site: "test-site",
   token: "test-token",

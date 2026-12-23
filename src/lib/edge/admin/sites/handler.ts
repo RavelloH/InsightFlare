@@ -1,3 +1,5 @@
+import { isTrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+
 import { BlockingRulesValidationError } from "@/lib/blocking";
 import {
   add,
@@ -64,7 +66,6 @@ import {
   normalizeWebDomain,
 } from "@/lib/project-type";
 import { DEFAULT_SITE_SCRIPT_SETTINGS } from "@/lib/site-settings";
-import { isTrackerFeatureSettings } from "@/lib/tracker-settings";
 
 function database(env: Env) {
   return createD1DatabaseClient(env.DB);

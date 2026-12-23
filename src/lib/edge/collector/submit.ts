@@ -1,3 +1,26 @@
+import { COMMERCE_PATH } from "@insightflare/sdk-config/commerce-bridge";
+import { CUSTOM_DOM_PATH } from "@insightflare/sdk-config/custom-dom";
+import { DATA_LAYER_PATH } from "@insightflare/sdk-config/data-layer";
+import {
+  COLLECT_BATCH_LIMITS,
+  type CollectBatchV1,
+  type CollectProperties,
+  type CollectPublicError,
+  type CollectPublicIssue,
+  type CollectRecordV1,
+  validateCollectBatchV1,
+} from "@insightflare/sdk-core/collect-batch-v1";
+import {
+  type EventEnvelopeV1,
+  jsonNodeCount,
+} from "@insightflare/sdk-core/protocol";
+import {
+  isReservedEventName,
+  OUTBOUND_EVENT_NAME,
+  resolveEventName,
+} from "@insightflare/sdk-core/registry";
+import { parseStrictJsonObject } from "@insightflare/sdk-core/strict-json";
+
 import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
 import { requestIp, verifyCollectToken } from "@/lib/edge/auth/collect-token";
 import {
@@ -19,25 +42,6 @@ import type {
   TrackerPerformancePayload,
 } from "@/lib/edge/types";
 import { clampString, coerceString, deriveEuVisitorId } from "@/lib/edge/utils";
-import {
-  COLLECT_BATCH_LIMITS,
-  type CollectBatchV1,
-  type CollectProperties,
-  type CollectPublicError,
-  type CollectPublicIssue,
-  type CollectRecordV1,
-  validateCollectBatchV1,
-} from "@/lib/events/collect-batch-v1";
-import { COMMERCE_PATH } from "@/lib/events/commerce-bridge";
-import { CUSTOM_DOM_PATH } from "@/lib/events/custom-dom";
-import { DATA_LAYER_PATH } from "@/lib/events/data-layer";
-import { type EventEnvelopeV1, jsonNodeCount } from "@/lib/events/protocol";
-import {
-  isReservedEventName,
-  OUTBOUND_EVENT_NAME,
-  resolveEventName,
-} from "@/lib/events/registry";
-import { parseStrictJsonObject } from "@/lib/events/strict-json";
 import { jsonResponse } from "@/lib/response";
 import { visitorDailySaltSecret } from "@/lib/secrets";
 

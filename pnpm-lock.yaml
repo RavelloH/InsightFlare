@@ -56,6 +56,15 @@ importers:
       '@insightflare/product-ui':
         specifier: 0.8.0
         version: link:packages/product-ui
+      '@insightflare/sdk-browser':
+        specifier: workspace:*
+        version: link:packages/sdk-browser
+      '@insightflare/sdk-config':
+        specifier: workspace:*
+        version: link:packages/sdk-config
+      '@insightflare/sdk-core':
+        specifier: workspace:*
+        version: link:packages/sdk-core
       '@insightflare/ui':
         specifier: 0.8.0
         version: link:packages/ui
@@ -308,6 +317,33 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
+  packages/sdk-browser:
+    dependencies:
+      '@insightflare/sdk-config':
+        specifier: workspace:*
+        version: link:../sdk-config
+      '@insightflare/sdk-core':
+        specifier: workspace:*
+        version: link:../sdk-core
+    devDependencies:
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
+      terser:
+        specifier: ^5.51.3
+        version: 5.51.4
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  packages/sdk-config:
+    dependencies:
+      '@insightflare/sdk-core':
+        specifier: workspace:*
+        version: link:../sdk-core
+
+  packages/sdk-core: {}
+
   packages/ui:
     dependencies:
       '@number-flow/react':
@@ -374,6 +410,12 @@ importers:
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
+
+  packages/web:
+    dependencies:
+      '@insightflare/sdk-browser':
+        specifier: workspace:*
+        version: link:../sdk-browser
 
 packages:
 

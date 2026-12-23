@@ -1,3 +1,12 @@
+import {
+  EVENT_PROTOCOL_VERSION,
+  type EventEnvelopeV1,
+  type EventRejection,
+  SERVER_EVENT_LIMITS,
+  validateServerEvent,
+} from "@insightflare/sdk-core/protocol";
+import { parseStrictJsonObject } from "@insightflare/sdk-core/strict-json";
+
 import { readBoundedBody } from "@/lib/api-v1/application/request-budget";
 import { jsonError, jsonSuccess } from "@/lib/api-v1/contract/wire-helpers";
 import { createDatabaseRuntime } from "@/lib/db";
@@ -7,14 +16,6 @@ import {
   hasApiScope,
 } from "@/lib/edge/auth/api-key-auth";
 import type { Env } from "@/lib/edge/types";
-import {
-  EVENT_PROTOCOL_VERSION,
-  type EventEnvelopeV1,
-  type EventRejection,
-  SERVER_EVENT_LIMITS,
-  validateServerEvent,
-} from "@/lib/events/protocol";
-import { parseStrictJsonObject } from "@/lib/events/strict-json";
 
 /**
  * POST /api/v1/events — trusted server-side Event ingestion (protocol v1).

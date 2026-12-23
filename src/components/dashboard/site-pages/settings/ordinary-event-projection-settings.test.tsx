@@ -1,9 +1,9 @@
 import { act, type ReactNode, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { normalizeTrackerFeatureSettings } from "@insightflare/sdk-config/settings";
 import { describe, expect, it, vi } from "vitest";
 
 import { getMessages } from "@/lib/i18n/messages";
-import { normalizeTrackerFeatureSettings } from "@/lib/tracker-settings";
 
 import {
   formatOrdinaryEventRules,

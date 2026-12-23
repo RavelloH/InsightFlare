@@ -1,0 +1,11 @@
+{
+  "name": "@insightflare/sdk-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Platform-neutral event, identity and collection protocol contracts.",
+  "exports": {
+    "./*": "./src/*.ts"
+  }
+}

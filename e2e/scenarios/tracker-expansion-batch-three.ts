@@ -3,9 +3,9 @@ import os from "node:os";
 import nodePath from "node:path";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 
+import type { InsightFlareV7Client } from "@insightflare/sdk-browser/client";
 import { expect, test } from "@playwright/test";
 
-import type { InsightFlareV7Client } from "../../src/tracker/client";
 import { apiRequest } from "../support/api";
 import { signIn, verifySystemEventDetail } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";

@@ -1,14 +1,13 @@
-import { describe, expect, it } from "vitest";
-
-import { systemEventRegistry } from "@/lib/events/registry";
 import {
   allowsFormCopyEvent,
   validFormCopyConfig,
-} from "@/lib/form-copy-settings";
+} from "@insightflare/sdk-config/form-copy-settings";
 import {
   DEFAULT_TRACKER_FEATURE_SETTINGS,
   isTrackerFeatureSettings,
-} from "@/lib/tracker-settings";
+} from "@insightflare/sdk-config/settings";
+import { systemEventRegistry } from "@insightflare/sdk-core/registry";
+import { describe, expect, it } from "vitest";
 describe("browser-only form/copy registry and site allowlists", () => {
   it("freezes event identities and rejects unknown fields or claims of native success", () => {
     for (const [name, id] of [

@@ -1,4 +1,6 @@
 import { useId, useMemo, useState } from "react";
+import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import type { CollectProperties } from "@insightflare/sdk-core/collect-batch-v1";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
@@ -6,7 +8,6 @@ import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import { RiFilter3Line } from "@remixicon/react";
 
-import type { CollectProperties } from "@/lib/events/collect-batch-v1";
 import type { AppMessages } from "@/lib/i18n/messages";
 import {
   compileOrdinaryEventRules,
@@ -15,7 +16,6 @@ import {
   OrdinaryEventRuleDocument,
   ordinaryEventRuleName,
 } from "@/lib/ordinary-event-rules";
-import type { TrackerFeatureSettings } from "@/lib/tracker-settings";
 
 import { AnimatedMessage } from "./animated-message";
 import { RuleDisclosure } from "./rule-disclosure";

@@ -1,10 +1,11 @@
-import type { DatabaseRuntime } from "@/lib/db";
 import {
   businessFingerprint,
   businessKey,
   businessKeyPath,
   systemEventRegistry,
-} from "@/lib/events/registry";
+} from "@insightflare/sdk-core/registry";
+
+import type { DatabaseRuntime } from "@/lib/db";
 
 import type { M3EventRecord } from "./writers/event-writer";
 import type { PlannedEvent } from "./d1-planner";

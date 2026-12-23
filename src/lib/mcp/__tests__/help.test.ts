@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { STORED_EVENT_SOURCES } from "@insightflare/sdk-core/registry";
 import { describe, expect, it } from "vitest";
 
 import { helpTopics } from "@/lib/agent/help/domain-guides";
@@ -35,7 +36,6 @@ import {
 import { assertAnalyticsFilterAccess } from "@/lib/edge/analytics/contract/filter-access";
 import { normalizeExploreEventTarget } from "@/lib/edge/analytics/contract/operations/explore";
 import { SCHEDULED_TASKS } from "@/lib/edge/scheduled-tasks/registry";
-import { STORED_EVENT_SOURCES } from "@/lib/events/registry";
 import { FILTER_DSL_SYNTAX } from "@/lib/filter-contract/filter-dsl";
 import {
   describeMcpDiscovery,

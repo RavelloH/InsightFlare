@@ -2,11 +2,10 @@
  * never read or modify the host clipboard, deploy anything or access production. */
 import assert from "node:assert/strict";
 
+import { assembleTracker } from "@insightflare/sdk-browser/assemble";
+import { TRACKER_FRAGMENTS } from "@insightflare/sdk-browser/fragments.generated";
+import type { CollectRecordV1 } from "@insightflare/sdk-core/collect-batch-v1";
 import { chromium } from "@playwright/test";
-
-import type { CollectRecordV1 } from "../src/lib/events/collect-batch-v1";
-import { assembleTracker } from "../src/tracker/next/assemble";
-import { TRACKER_FRAGMENTS } from "../src/tracker/next/fragments.generated";
 
 async function main() {
   const origin = "https://form-copy-fixture.test";

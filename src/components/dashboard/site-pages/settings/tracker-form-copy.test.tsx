@@ -1,15 +1,13 @@
 import { act, type ReactNode, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { DEFAULT_FILE_DOWNLOADS } from "@insightflare/sdk-config/file-download";
+import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
+import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/settings";
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { describe, expect, it, vi } from "vitest";
 
-import { DEFAULT_FILE_DOWNLOADS } from "@/lib/events/file-download";
 import { getMessages } from "@/lib/i18n/messages";
-import {
-  DEFAULT_TRACKER_FEATURE_SETTINGS,
-  type TrackerFeatureSettings,
-} from "@/lib/tracker-settings";
-import { TRACKER_FEATURES } from "@/tracker/next/config";
 
 import { TrackerPlugins } from "./tracker-plugins";
 

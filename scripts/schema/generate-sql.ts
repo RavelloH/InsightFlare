@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
-import { SYSTEM_EVENTS } from "../../src/lib/events/registry";
+import { SYSTEM_EVENTS } from "@insightflare/sdk-core/registry";
+
 import type { SchemaObject } from "./introspect";
 
 interface MasterRow {

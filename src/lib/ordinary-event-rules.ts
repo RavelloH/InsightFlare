@@ -1,8 +1,7 @@
+import { safeMappingField } from "@insightflare/sdk-config/data-layer";
+import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import type { CollectProperties } from "@insightflare/sdk-core/collect-batch-v1";
 import { z } from "zod";
-
-import type { CollectProperties } from "@/lib/events/collect-batch-v1";
-import { safeMappingField } from "@/lib/events/data-layer";
-import type { TrackerFeatureSettings } from "@/lib/tracker-settings";
 
 export const ORDINARY_EVENT_RULE_LIMITS = {
   rules: 24,
