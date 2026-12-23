@@ -33,7 +33,7 @@ import {
 import { AnalyticsDataTable } from "@/components/dashboard/common/analytics-data-table";
 import {
   CategoryLabel,
-  useCategoryPresentation,
+  presentCategory,
 } from "@/components/dashboard/custom-dashboards/category-labels";
 import {
   BrowserMeta,
@@ -188,7 +188,6 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
     const timer = setTimeout(() => setSearch(query.trim()), SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [query]);
-  const channel = useCategoryPresentation("source.channel", locale, messages);
 
   const columnDefinitions = useMemo<
     readonly AnalyticsTableColumnDefinition<OrderColumnId>[]
@@ -491,7 +490,14 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
                 {identityGap(order) ?? labels.unattributed}
               </span>
             ) : (
-              <CategoryLabel presentation={channel(order.channel)} />
+              <CategoryLabel
+                presentation={presentCategory(
+                  "channel",
+                  order.channel,
+                  locale,
+                  messages,
+                )}
+              />
             )}
           </TableCell>
         );

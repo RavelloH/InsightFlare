@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 
-import { useCategoryPresentation } from "@/components/dashboard/custom-dashboards/category-labels";
+import { presentCategory } from "@/components/dashboard/custom-dashboards/category-labels";
+import type { CanvasValueDisplay } from "@/lib/custom-dashboards/contract/visualization-v2";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import type { RevenueDimension } from "@/lib/revenue/report";
@@ -8,11 +9,11 @@ import type { RevenueDimension } from "@/lib/revenue/report";
 import { revenueKindLabel } from "./revenue-kinds";
 
 /** Categories that the analysis pages already label. */
-const CATEGORY: Partial<Record<RevenueDimension, string>> = {
-  channel: "source.channel",
-  referrer: "source.domain",
-  country: "geo.country",
-  device: "client.deviceType",
+const CATEGORY: Partial<Record<RevenueDimension, CanvasValueDisplay>> = {
+  channel: "channel",
+  referrer: "domain",
+  country: "country",
+  device: "device",
 };
 
 export const plainPresentation = (label: string) => ({
@@ -42,11 +43,6 @@ export function useRevenueValuePresentation(
   messages: AppMessages,
 ) {
   const labels = messages.revenue;
-  const category = useCategoryPresentation(
-    CATEGORY[dimension],
-    locale,
-    messages,
-  );
   return useCallback(
     (value: string | null) => {
       if (value === null) return plainPresentation(labels.unattributed);
@@ -54,8 +50,13 @@ export function useRevenueValuePresentation(
         return plainPresentation(revenueKindLabel(labels, value));
       if (dimension === "campaign")
         return plainPresentation(value || labels.noCampaign);
-      return category(value);
+      return presentCategory(
+        CATEGORY[dimension] ?? "plain",
+        value,
+        locale,
+        messages,
+      );
     },
-    [category, dimension, labels],
+    [dimension, labels, locale, messages],
   );
 }
