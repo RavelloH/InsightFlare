@@ -3,6 +3,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -18,6 +19,9 @@ import {
   type ChartValueTone,
 } from "./chart-chrome";
 import { continuousColor } from "./chart-palette";
+
+const useIsomorphicLayoutEffect =
+  typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /**
  * V1 chart language for the hand-drawn SVG scenes (scatter, matrix, hierarchy
@@ -110,19 +114,29 @@ export function useSvgBox(fallback: { width: number; height: number }) {
     null,
   );
   const node = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
+  // Before paint, so a plot is never shown at its design size first.
+  useIsomorphicLayoutEffect(() => {
     const element = node.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (!entry) return;
-      const width = Math.round(entry.contentRect.width);
-      const height = Math.round(entry.contentRect.height);
+    if (!element) return;
+    const measure = (contentWidth: number, contentHeight: number) => {
+      const width = Math.round(contentWidth);
+      const height = Math.round(contentHeight);
       if (width > 40 && height > 40)
         setBox((current) =>
           current?.width === width && current.height === height
             ? current
             : { width, height },
         );
+    };
+    const style = getComputedStyle(element);
+    const px = (value: string) => Number.parseFloat(value) || 0;
+    measure(
+      element.clientWidth - px(style.paddingLeft) - px(style.paddingRight),
+      element.clientHeight - px(style.paddingTop) - px(style.paddingBottom),
+    );
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) measure(entry.contentRect.width, entry.contentRect.height);
     });
     observer.observe(element);
     return () => observer.disconnect();

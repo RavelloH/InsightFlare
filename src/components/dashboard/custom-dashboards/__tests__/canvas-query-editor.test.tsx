@@ -5,14 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { makeCanvasQuery } from "@/components/dashboard/custom-dashboards/canvas-editor-model";
 import { CanvasQueryEditor } from "@/components/dashboard/custom-dashboards/canvas-query-editor";
-import {
-  ObservedActivityResult,
-  retainsPrivateVisitCardDraft,
-  terminalPrivateVisitDraftError,
-} from "@/components/dashboard/custom-dashboards/dashboard-page";
 import type { SourceCatalog } from "@/components/dashboard/custom-dashboards/source-catalog";
-import { SCOPED_EXPLORE_CAPABILITIES } from "@/lib/api-v1/contract/dto/explore";
-import { DashboardRequestError } from "@/lib/custom-dashboards/client/api";
 import type { DashboardQueryV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import { getMessages } from "@/lib/i18n/messages";
 
@@ -101,81 +94,6 @@ const catalog: SourceCatalog = {
   scopeTeamId: "team",
   loading: false,
 };
-
-describe("private Visits form draft reauthorization", () => {
-  it("discards only known terminal write rejections, not a transport or generic error", () => {
-    expect(
-      terminalPrivateVisitDraftError(
-        new DashboardRequestError(409, "dashboard_revision_conflict", 4),
-      ),
-    ).toBe("revision");
-    expect(
-      terminalPrivateVisitDraftError(
-        new DashboardRequestError(404, "dashboard_not_found"),
-      ),
-    ).toBe("authority");
-    expect(
-      terminalPrivateVisitDraftError(
-        new DashboardRequestError(400, "dashboard_source_out_of_scope"),
-      ),
-    ).toBe("source");
-    for (const failure of [
-      new TypeError("Failed to fetch"),
-      new DashboardRequestError(404, "request_failed"),
-      new DashboardRequestError(502, "request_failed"),
-      new DashboardRequestError(400, "invalid_dashboard"),
-      null,
-    ]) {
-      expect(terminalPrivateVisitDraftError(failure)).toBeNull();
-    }
-  });
-
-  it("retains pending input and accepts only the same revision and complete scoped selection", () => {
-    const draft = {
-      revision: 3,
-      open: true,
-      title: "Unsaved",
-      metric: "visitors" as const,
-      choice: { wholeTeam: false, siteIds: ["site", "other"] },
-    };
-    const ready = { status: "ready", revision: 3, catalog } as const;
-    expect(retainsPrivateVisitCardDraft(draft, { status: "pending" })).toBe(
-      true,
-    );
-    expect(retainsPrivateVisitCardDraft(draft, ready)).toBe(true);
-    expect(retainsPrivateVisitCardDraft(draft, { ...ready, revision: 4 })).toBe(
-      false,
-    );
-    expect(retainsPrivateVisitCardDraft(draft, { status: "unavailable" })).toBe(
-      false,
-    );
-    expect(
-      retainsPrivateVisitCardDraft(draft, {
-        ...ready,
-        catalog: { ...catalog, sites: [], loading: true },
-      }),
-    ).toBe(true);
-    for (const changed of [
-      { ...catalog, sites: [catalog.sites[0]!] },
-      { ...catalog, unavailable: true },
-      {
-        ...catalog,
-        sites: catalog.sites.map((site) =>
-          site.id === "other" ? { ...site, teamId: "different" } : site,
-        ),
-      },
-    ]) {
-      expect(
-        retainsPrivateVisitCardDraft(draft, { ...ready, catalog: changed }),
-      ).toBe(false);
-    }
-    expect(draft).toMatchObject({
-      title: "Unsaved",
-      metric: "visitors",
-      choice: { siteIds: ["site", "other"] },
-    });
-  });
-});
 
 async function harness(
   start: DashboardQueryV2,
@@ -538,112 +456,5 @@ describe("Canvas query editor", () => {
         expect(removed()).toBe(1);
       },
     );
-  });
-});
-
-describe("private observed activity preview", () => {
-  it("renders exact measured zero bands, but no invented table for empty evidence", async () => {
-    const host = document.createElement("div");
-    document.body.appendChild(host);
-    const root = createRoot(host);
-    const client = new QueryClient();
-    const timeRange = {
-      kind: "absolute",
-      from: "2026-11-01T05:00:00.000Z",
-      to: "2026-11-01T07:00:00.000Z",
-      timeZone: "America/New_York",
-    } as const;
-    const request = {
-      capability: "visitor.observed_sessions_histogram",
-      source: { type: "team", teamId: "team" },
-      timeRange,
-    } as const;
-    const originalFetch = globalThis.fetch;
-    const copy = messages.customDashboards.canvas.editor;
-    const response = (status: "empty" | "observed") =>
-      Response.json({
-        data: {
-          source: request.source,
-          result: {
-            mode: "execute",
-            subjectType: "team",
-            timeRange: {
-              from: timeRange.from,
-              to: timeRange.to,
-              timeZone: timeRange.timeZone,
-            },
-            capability: SCOPED_EXPLORE_CAPABILITIES[request.capability],
-            ...(status === "empty"
-              ? {
-                  status,
-                  reason: "no_observed_visitors",
-                  observedVisitorCount: 0,
-                  buckets: null,
-                }
-              : {
-                  status,
-                  observedVisitorCount: 2,
-                  buckets: { zero: 1, one: 0, two: 1, threePlus: 0 },
-                }),
-          },
-        },
-      });
-    const render = (attempt: number) =>
-      act(async () => {
-        root.render(
-          <QueryClientProvider client={client}>
-            <ObservedActivityResult
-              dashboardId="board"
-              requestKey="same-authority"
-              request={request}
-              attempt={attempt}
-              locale="en"
-            />
-          </QueryClientProvider>,
-        );
-      });
-    try {
-      globalThis.fetch = vi.fn(async () => response("observed"));
-      await render(1);
-      await vi.waitFor(async () => {
-        await act(async () => {});
-        expect(
-          Array.from(host.querySelectorAll("tbody tr")).map(
-            (row) => row.textContent,
-          ),
-        ).toEqual(["01", "10", "21", "3+0"]);
-      });
-      expect(host.textContent).toContain(copy.observedZeroVisitors);
-      expect(host.textContent).toContain(timeRange.timeZone);
-      expect(host.textContent).toContain(timeRange.from);
-      let finishObsolete!: (value: Response) => void;
-      const obsolete = new Promise<Response>((resolve) => {
-        finishObsolete = resolve;
-      });
-      const fetch = vi.fn<typeof globalThis.fetch>();
-      fetch.mockImplementationOnce(() => obsolete);
-      fetch.mockImplementationOnce(async () => response("empty"));
-      globalThis.fetch = fetch;
-      await render(2);
-      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-      const oldSignal = fetch.mock.calls[0]?.[1]?.signal;
-      await render(3);
-      await vi.waitFor(async () => {
-        await act(async () => {});
-        expect(host.textContent).toContain(copy.observedEmptyVisitors);
-      });
-      expect(oldSignal?.aborted).toBe(true);
-      await act(async () => {
-        finishObsolete(response("observed"));
-        await obsolete;
-      });
-      expect(host.textContent).toContain(copy.observedEmptyVisitors);
-      expect(host.querySelector("table")).toBeNull();
-    } finally {
-      globalThis.fetch = originalFetch;
-      await act(async () => root.unmount());
-      client.clear();
-      host.remove();
-    }
   });
 });

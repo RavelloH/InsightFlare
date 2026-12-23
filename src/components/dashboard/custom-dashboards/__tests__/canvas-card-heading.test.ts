@@ -330,7 +330,6 @@ describe("Canvas series labels", () => {
         messages,
         locale: "zh",
         size: "fat",
-        density: "standard",
         seriesLabels: names,
       }),
     );

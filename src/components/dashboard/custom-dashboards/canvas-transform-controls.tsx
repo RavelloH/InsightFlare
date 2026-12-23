@@ -8,10 +8,7 @@ import {
   type CanvasTransform,
   canvasTransformSchema,
 } from "@/lib/analytics/canvas-transforms-schema";
-import type {
-  DashboardCardV2,
-  PrivateCanvasPreviewCard,
-} from "@/lib/custom-dashboards/contract/config-v2";
+import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -19,10 +16,7 @@ import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import { EditorIssueList, schemaIssues } from "./canvas-editor-issues";
-import {
-  type BindableField,
-  scopedVisitDifference,
-} from "./canvas-editor-model";
+import type { BindableField } from "./canvas-editor-model";
 import { Growing, Reveal, Row } from "./canvas-editor-motion";
 import { CanvasLegacyFormulaControl } from "./canvas-legacy-formula-control";
 import { Parameters } from "./canvas-transform-parameters";
@@ -37,139 +31,26 @@ import {
 import type { SourceCatalog } from "./source-catalog";
 
 type TransformControlsProps = {
+  readonly card: DashboardCardV2;
   readonly fields: readonly BindableField[];
   readonly locale: Locale;
   /** Names a query or step the way the form does, instead of by its ID. */
   readonly datasetLabel?: (id: string) => string;
   readonly onChange: (transforms: CanvasTransform[]) => void;
-} & (
-  | {
-      readonly scope?: "portable";
-      readonly card: DashboardCardV2;
-      /** Needed to edit formulas carried over from classic cards. */
-      readonly catalog?: SourceCatalog;
-      readonly onCardChange?: (card: DashboardCardV2) => void;
-    }
-  | {
-      readonly scope: "scoped-project";
-      readonly card: PrivateCanvasPreviewCard;
-    }
-);
-
-type ScopedDifferenceControls = {
-  readonly scope: "scoped-alignment";
-  readonly card: PrivateCanvasPreviewCard;
-  readonly locale: Locale;
-  readonly sourceLabels: readonly [string, string];
-  readonly orderLabel: string;
-  readonly onChange: (transforms: CanvasTransform[]) => void;
+  /** Needed to edit formulas carried over from classic cards. */
+  readonly catalog?: SourceCatalog;
+  readonly onCardChange?: (card: DashboardCardV2) => void;
 };
 
-export function CanvasTransformControls(
-  props: TransformControlsProps | ScopedDifferenceControls,
-) {
-  return props.scope === "scoped-alignment" ? (
-    <ScopedDifferenceTransforms {...props} />
-  ) : (
-    <EditableCanvasTransforms {...props} />
-  );
-}
-
-function ScopedDifferenceTransforms({
+export function CanvasTransformControls({
   card,
+  fields,
   locale,
-  sourceLabels,
-  orderLabel,
+  datasetLabel = (id) => id,
   onChange,
-}: ScopedDifferenceControls) {
-  const diff = scopedVisitDifference(card);
-  if (!diff) return null;
-  const { align, formula, output } = diff;
-  const copy = getRuntimeMessages(locale).customDashboards.canvas.transforms;
-  const imported = align.params.rightFields?.[0];
-  const rightField = imported?.as ?? imported?.fieldId;
-  const a = output.variables.find((v) => v.name === "a");
-  const b = output.variables.find((v) => v.name === "b");
-  if (!a || !b) return null;
-  const firstSourceId = card.queries[0]?.id;
-  const originalLeft = card.transforms.find(
-    (node) => node.id === align.inputs[0],
-  );
-  const leftIsFirst =
-    (originalLeft?.inputs[0] ?? align.inputs[0]) === firstSourceId;
-  const first = (a.ref.fieldId !== rightField) === leftIsFirst;
-  return (
-    <div className="grid gap-3">
-      {card.transforms.map((step, index) => (
-        <Row
-          key={step.id}
-          id={step.id}
-          className="grid gap-2 border border-border px-3 py-2"
-        >
-          <span className="text-sm font-medium">
-            {formatI18nTemplate(copy.stepLabel, { index: index + 1 })} ·{" "}
-            {copy[step.kind as Kind]}
-          </span>
-          {step.kind === "project" && (
-            <span className="text-xs text-muted-foreground">
-              {step.params.fields[0]?.label}
-            </span>
-          )}
-          {step.kind === "align" && (
-            <span className="text-xs text-muted-foreground">
-              {sourceLabels.join(" + ")}
-            </span>
-          )}
-          {step.kind === "formula" && (
-            <Pick
-              label={orderLabel}
-              value={first ? "first" : "second"}
-              options={[
-                {
-                  value: "first",
-                  label: `${sourceLabels[0]} − ${sourceLabels[1]}`,
-                },
-                {
-                  value: "second",
-                  label: `${sourceLabels[1]} − ${sourceLabels[0]}`,
-                },
-              ]}
-              onChange={(value) => {
-                if ((value === "first") === first) return;
-                onChange(
-                  card.transforms.map((node) =>
-                    node.id === formula.id
-                      ? {
-                          ...formula,
-                          params: {
-                            ...formula.params,
-                            outputs: [
-                              {
-                                ...output,
-                                variables: output.variables.map((v) => ({
-                                  ...v,
-                                  ref: v.name === "a" ? b.ref : a.ref,
-                                })),
-                              },
-                            ],
-                          },
-                        }
-                      : node,
-                  ),
-                );
-              }}
-            />
-          )}
-        </Row>
-      ))}
-    </div>
-  );
-}
-
-function EditableCanvasTransforms(props: TransformControlsProps) {
-  const { card, fields, locale, datasetLabel = (id) => id, onChange } = props;
-  const portable = props.scope !== "scoped-project" ? props : null;
-  const kinds: readonly Kind[] = portable ? KINDS : ["project"];
+  catalog,
+  onCardChange,
+}: TransformControlsProps) {
   const messages: AppMessages = getRuntimeMessages(locale);
   const all = messages.customDashboards.canvas.transforms;
   const copy: Copy = (key) => all[key];
@@ -187,14 +68,13 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
   }));
   const queryIds = card.queries.map((q) => q.id);
   const prior = card.transforms.slice(0, position);
-  const appendSources =
-    portable && draft
-      ? new Map(
-          available.map(
-            (id) => [id, canvasAppendOrigin(id, queryIds, prior)] as const,
-          ),
-        )
-      : undefined;
+  const appendSources = draft
+    ? new Map(
+        available.map(
+          (id) => [id, canvasAppendOrigin(id, queryIds, prior)] as const,
+        ),
+      )
+    : undefined;
   const sameOrigin = (a: string | undefined, b: string | undefined) => {
     const origin = a && appendSources?.get(a);
     return Boolean(origin && b && a !== b && origin === appendSources?.get(b));
@@ -213,7 +93,7 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
     setEditing(index);
     set(
       step ??
-        initial(portable ? "formula" : "project", newEditorId("calc"), [
+        initial("formula", newEditorId("calc"), [
           card.transforms.at(-1)?.id ?? card.queries[0]?.id ?? "",
         ]),
     );
@@ -266,34 +146,7 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
         return;
       }
     }
-    let applied = parsed.data;
-    if (!portable) {
-      if (applied.kind !== "project" || applied.params.fields.length !== 1)
-        return;
-      const [field] = applied.params.fields;
-      if (field?.fieldId !== "views" || !field.label?.trim()) {
-        setIssues([
-          {
-            where: copy("displayName"),
-            what: messages.customDashboards.canvas.editor
-              .scopedProjectIncomplete,
-          },
-        ]);
-        return;
-      }
-      applied = {
-        ...applied,
-        params: {
-          fields: [
-            {
-              ...field,
-              as: field.as ?? "projected-views",
-              label: field.label.trim(),
-            },
-          ],
-        },
-      };
-    }
+    const applied = parsed.data;
     onChange(
       editing === undefined
         ? [...card.transforms, applied]
@@ -303,7 +156,7 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
     set(undefined);
   };
   const changeKind = (value: string) => {
-    const kind = kinds.find((item) => item === value);
+    const kind = KINDS.find((item) => item === value);
     if (!draft || !kind) return;
     setIssues([]);
     if (kind === "union") {
@@ -393,13 +246,13 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
                   <RiDeleteBinLine />
                 </Button>
               </div>
-              {portable?.catalog && portable.onCardChange ? (
+              {catalog && onCardChange ? (
                 <CanvasLegacyFormulaControl
-                  card={portable.card}
+                  card={card}
                   transform={t}
-                  catalog={portable.catalog}
+                  catalog={catalog}
                   messages={messages}
-                  onChange={portable.onCardChange}
+                  onChange={onCardChange}
                 />
               ) : (
                 <p className="text-xs text-muted-foreground">
@@ -457,7 +310,7 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
               <Pick
                 label={copy("type")}
                 value={draft.kind}
-                options={kinds.map((kind) => ({
+                options={KINDS.map((kind) => ({
                   value: kind,
                   label: copy(kind),
                 }))}
@@ -544,7 +397,6 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
                 copy={copy}
                 options={all.options}
                 datasetLabel={datasetLabel}
-                singleProjectField={!portable}
               />
             </Reveal>
             <Reveal
@@ -577,10 +429,7 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
               type="button"
               size="sm"
               variant="outline"
-              disabled={
-                card.transforms.length >= (portable ? 16 : 1) ||
-                !card.queries.length
-              }
+              disabled={card.transforms.length >= 16 || !card.queries.length}
               onClick={() => begin()}
             >
               <RiAddLine data-icon="inline-start" />

@@ -20,9 +20,7 @@ import {
 export type { ParameterProps } from "./canvas-transform-kit";
 
 /** The parameter form for one step, by its kind. */
-export function Parameters(
-  props: ParameterProps & { readonly singleProjectField?: boolean },
-) {
+export function Parameters(props: ParameterProps) {
   const { draft, set } = props;
   const kit = parameterKit(props);
   switch (draft.kind) {
@@ -47,14 +45,7 @@ export function Parameters(
     case "seriesSplit":
       return <SeriesSplitParameters draft={draft} set={set} kit={kit} />;
     case "project":
-      return (
-        <ProjectParameters
-          draft={draft}
-          set={set}
-          kit={kit}
-          maxFields={props.singleProjectField ? 1 : 32}
-        />
-      );
+      return <ProjectParameters draft={draft} set={set} kit={kit} />;
     case "union":
       return <UnionParameters draft={draft} set={set} kit={kit} />;
     case "align":

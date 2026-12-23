@@ -1,13 +1,8 @@
 import type { ColumnRef, DatasetColumn } from "@/lib/analytics/dataset";
-import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import {
   type DashboardCardV2,
   type DashboardQueryV2,
   dashboardQueryV2Schema,
-  type PrivateCanvasPreviewCard,
-  privateCanvasPreviewCardSchema,
-  privateCanvasVisitProjectState,
-  samePrivateCanvasSource,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
   CANVAS_FIELD_STYLES,
@@ -21,7 +16,6 @@ import {
   presetSupportsOption,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { newEditorId } from "@/lib/custom-dashboards/editor/draft";
-import { compileScopedVisitAlignmentGraph } from "@/lib/custom-dashboards/query/canvas-card-schema";
 import type {
   VISIT_EXPLORE_DIMENSIONS,
   VISIT_EXPLORE_METRICS,
@@ -51,99 +45,6 @@ export const newVisual = (id: PresetId): PresetVisual => ({
   options: {},
   overrides: [],
 });
-/** Only the server-authorable signed-metric form enters this editor. */
-export function scopedVisitDifference(card: PrivateCanvasPreviewCard) {
-  const formula = card.transforms.at(-1);
-  if (formula?.kind !== "formula" || !compileScopedVisitAlignmentGraph(card).ok)
-    return null;
-  const align = card.transforms.at(-2);
-  const output = formula.params.outputs[0];
-  return align?.kind === "align" && output ? { align, formula, output } : null;
-}
-
-export function withScopedVisitSecondSource(
-  card: PrivateCanvasPreviewCard,
-  source: DataSource,
-): PrivateCanvasPreviewCard | null {
-  const [left, right] = card.queries;
-  if (
-    !left ||
-    left.source.type === "site" ||
-    source.type === "site" ||
-    samePrivateCanvasSource(left.source, source)
-  )
-    return null;
-  const previous = scopedVisitDifference(card);
-  if (previous && right) {
-    const next = privateCanvasPreviewCardSchema.safeParse({
-      ...card,
-      queries: [left, { ...right, source }],
-    });
-    return next.success && scopedVisitDifference(next.data) ? next.data : null;
-  }
-  const oneSource = privateCanvasVisitProjectState(card);
-  if (!oneSource || card.visualization.mode !== "preset") return null;
-  const { project } = oneSource;
-  const taken = new Set(
-    [...card.queries, ...card.transforms].map((node) => node.id),
-  );
-  const fresh = (hint: string) => {
-    const result = taken.has(hint) ? newEditorId(hint) : hint;
-    taken.add(result);
-    return result;
-  };
-  const second = fresh("second-views");
-  const aligned = fresh("aligned-views");
-  const difference = fresh("difference");
-  const leftField = project?.as ?? "views";
-  const rightField =
-    leftField === "second-views" ? "second-views-total" : "second-views";
-  const next = privateCanvasPreviewCardSchema.safeParse({
-    ...card,
-    queries: [left, { ...left, id: second, source }],
-    transforms: [
-      ...card.transforms,
-      {
-        id: aligned,
-        kind: "align",
-        inputs: [project?.id ?? left.id, second],
-        params: {
-          mode: "inner",
-          broadcast: "right",
-          keys: [],
-          matchAbsent: "never",
-          rightFields: [{ fieldId: "views", as: rightField }],
-        },
-      },
-      {
-        id: difference,
-        kind: "formula",
-        inputs: [aligned],
-        params: {
-          dialect: "expr-v1",
-          outputs: [
-            {
-              fieldId: "views-difference",
-              expression: "a - b",
-              variables: [
-                { name: "a", ref: { datasetId: aligned, fieldId: leftField } },
-                { name: "b", ref: { datasetId: aligned, fieldId: rightField } },
-              ],
-            },
-          ],
-        },
-      },
-    ],
-    visualization: {
-      ...card.visualization,
-      bindings: {
-        value: [{ datasetId: difference, fieldId: "views-difference" }],
-      },
-    },
-  });
-  return next.success && scopedVisitDifference(next.data) ? next.data : null;
-}
-
 export const queryContext = {
   filterMode: "inherit",
   filterDsl: "",

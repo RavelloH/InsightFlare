@@ -22,6 +22,7 @@ import { canvasCardReads, useCanvasCardData } from "./canvas-card";
 import { nameCanvasSites, relabelCanvasDatasets } from "./canvas-column-labels";
 import { type Copy, SizeChoice } from "./canvas-editor-fields";
 import { Reveal } from "./canvas-editor-motion";
+import { canvasReadStatus } from "./canvas-read-failure";
 import type { CanvasReadHost } from "./canvas-read-host";
 import { CanvasRender } from "./canvas-render";
 import { CardEditorPreview } from "./card-editor-frame";
@@ -137,9 +138,7 @@ export function useCanvasEditorPreview({
       ? "error"
       : !read.data
         ? "loading"
-        : read.data.status === "unavailable"
-          ? "unavailable"
-          : "ready";
+        : canvasReadStatus(read.data);
   const note = read.data?.queries.some(
     (query) =>
       query.status === "partial" &&
@@ -175,7 +174,6 @@ export function EditorPreviewPane({
   locale,
   messages,
   seriesLabels,
-  emptyNotice,
   notes,
   copy,
 }: {
@@ -188,7 +186,6 @@ export function EditorPreviewPane({
   readonly messages: AppMessages;
   readonly seriesLabels: Parameters<typeof CanvasRender>[0]["seriesLabels"];
   readonly notes: ReactNode;
-  readonly emptyNotice?: string;
   readonly copy: Copy;
 }) {
   const dashboardCopy = messages.customDashboards;
@@ -232,7 +229,6 @@ export function EditorPreviewPane({
         seriesLabels={seriesLabels}
         status={state.status}
         note={state.note}
-        emptyNotice={emptyNotice}
       />
     </CardEditorPreview>
   );

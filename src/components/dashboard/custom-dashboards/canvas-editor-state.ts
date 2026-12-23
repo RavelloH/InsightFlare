@@ -179,6 +179,10 @@ export function canvasDatasetLabeler(card: DashboardCardV2, copy: Copy) {
   };
 }
 
+/** The queries apart from where they read, to tell an untouched example. */
+const withoutSource = (queries: readonly DashboardQueryV2[]) =>
+  JSON.stringify(queries.map((query) => ({ ...query, source: null })));
+
 /**
  * The edits that change more than one place: picking a chart, the example
  * data, and removing data together with what reads it.
@@ -310,18 +314,27 @@ export function useCanvasEditorActions({
   };
   const changeQuery = (query: DashboardQueryV2, next: DashboardQueryV2) => {
     // Still on the example: switching what it reads gives the chart's
-    // example for that kind of data.
+    // example for that kind of data, if it has one, from the same source.
     const was = queryFact(query);
     const now = queryFact(next);
-    const swapped =
-      onExample && now && now !== was && currentPreset
+    const unchanged =
+      example !== null &&
+      withoutSource(card.queries) === withoutSource(JSON.parse(example));
+    const replacement =
+      unchanged && now && now !== was && currentPreset
         ? scaffoldCanvasCard(card, currentPreset, {
-            siteId: next.source.type === "site" ? next.source.siteId : site,
+            siteId: site,
+            source: next.source,
             fact: now,
+            explore: true,
           })
         : null;
+    const first = replacement?.queries[0];
+    const swapped = first && queryFact(first) === now ? replacement : null;
     if (swapped) {
-      setExample(JSON.stringify(swapped.queries));
+      // Another chart's example reads one site, so a wider choice is kept.
+      if (next.source.type === "site")
+        setExample(JSON.stringify(swapped.queries));
       setCard(swapped);
     } else
       setCard({

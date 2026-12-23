@@ -83,8 +83,6 @@ export interface CanvasMeterChartProps {
   readonly fieldDescription?: string;
   /** Use a larger central figure for the 2×2 gauge tile. */
   readonly large?: boolean;
-  /** Use the compact metric figure size in narrow tiles. */
-  readonly compact?: boolean;
   /** Change against the previous period, drawn beside the figure. */
   readonly badge?: ReactNode;
   /** The actual value itself, which thresholds are compared with. */
@@ -241,7 +239,6 @@ export function CanvasMeterChart({
   valueLabel,
   fieldDescription,
   large = false,
-  compact = false,
   badge,
   actual,
   min,
@@ -509,11 +506,7 @@ export function CanvasMeterChart({
         exactActual={exactActual}
         actualText={actualText}
         actualClassName={
-          compact
-            ? "text-lg leading-none"
-            : large
-              ? "text-3xl leading-none"
-              : "text-2xl leading-none"
+          large ? "text-3xl leading-none" : "text-2xl leading-none"
         }
         // Progress keeps its figure row for the percentage; the change sits
         // with the previous period below.
@@ -733,7 +726,6 @@ export interface CanvasMetricTileChartProps {
   /** "list" shows one row per value; "tile" shows the first row large. */
   readonly layout: "list" | "tile";
   readonly rows: readonly CanvasMetricRowScene[];
-  readonly compact: boolean;
   /** List rows stack label over value (every size but the fat card). */
   readonly stacked?: boolean;
   /** The big square card sets its figure larger. */
@@ -787,7 +779,6 @@ function MetricScalar({
 export function CanvasMetricTileChart({
   layout,
   rows,
-  compact,
   stacked = false,
   bigCube = false,
   hideLabel = false,
@@ -827,7 +818,7 @@ export function CanvasMetricTileChart({
               <span className="flex shrink-0 items-baseline gap-1.5">
                 <MetricScalar
                   row={row}
-                  className={stacked && !compact ? "text-lg" : "text-base"}
+                  className={stacked ? "text-lg" : "text-base"}
                 />
                 {row.delta}
               </span>
@@ -847,7 +838,7 @@ export function CanvasMetricTileChart({
         <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
           <MetricScalar
             row={row}
-            className={compact ? "text-lg" : bigCube ? "text-3xl" : "text-2xl"}
+            className={bigCube ? "text-3xl" : "text-2xl"}
           />
           {row.delta}
           {rating}

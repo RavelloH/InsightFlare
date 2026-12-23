@@ -15,13 +15,7 @@ import {
   canvasDashboardDetailQueryOptions,
   createCanvasDashboard,
   getCanvasDashboard,
-  getPrivateScopedCanvasDashboard,
-  previewPrivateCanvasCardSource,
-  previewPrivateCanvasObservedActivity,
   readCanvasCard,
-  readPrivateScopedCanvasCard,
-  readPrivateScopedCanvasCardBatch,
-  savePrivateCanvasCardSource,
   updateCanvasDashboard,
 } from "@/lib/custom-dashboards/client/api";
 import type { CanvasCardSelection } from "@/lib/custom-dashboards/contract/canvas-http";
@@ -77,6 +71,14 @@ import { createQueryTime } from "@/lib/edge/analytics/contract";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import type { EdgeSessionClaims } from "@/lib/edge/auth/session-auth";
 import type { Env } from "@/lib/edge/types";
+
+import {
+  getPrivateScopedCanvasDashboard,
+  previewPrivateCanvasCardSource,
+  readPrivateScopedCanvasCard,
+  readPrivateScopedCanvasCardBatch,
+  savePrivateCanvasCardSource,
+} from "./private-scoped-routes";
 
 const databases = new Set<DatabaseSync>();
 afterEach(() => {
@@ -1596,64 +1598,6 @@ describe("dashboard resource API", () => {
       );
     }
     expect(count()).toBe(admitted);
-  });
-
-  it("does not accept an observed preview response from another source or window", async () => {
-    const { database, env } = fixture();
-    const id = "4317dcb9-6ab3-461a-a582-1a176a5b0db3";
-    insertReadOnlyScopedDashboard(database, id, "owner", "team-a", {
-      type: "team",
-      teamId: "team-a",
-    });
-    const timeRange = {
-      kind: "absolute",
-      from: "2026-12-15T05:00:00.000Z",
-      to: "2026-12-15T06:00:00.000Z",
-      timeZone: "UTC",
-    } as const;
-    const input = {
-      source: { type: "site", siteId: "site-a1" },
-      capability: "session.observed_views_histogram",
-      timeRange,
-    } as const;
-    const originalFetch = globalThis.fetch;
-    const route = (url: string, init: RequestInit | undefined) =>
-      handleDashboards(
-        new Request(new URL(url, "https://app.test"), init),
-        env,
-        { session: session("owner"), dashboardId: id },
-      );
-    try {
-      globalThis.fetch = vi.fn(async (url, init) => route(String(url), init));
-      expect(
-        await previewPrivateCanvasObservedActivity(id, input),
-      ).toMatchObject({
-        status: "empty",
-        reason: "no_observed_sessions",
-      });
-      const mutate = (change: "window" | "source") =>
-        vi.fn(async (url, init) => {
-          const actual = await route(String(url), init);
-          const body = (await actual.json()) as {
-            data: { source: DataSource; result: { timeRange: { to: string } } };
-          };
-          if (change === "window")
-            body.data.result.timeRange.to = "2026-12-15T07:00:00.000Z";
-          else body.data.source = { type: "site", siteId: "site-a2" };
-          return Response.json(body);
-        });
-      for (const change of ["source", "window"] as const) {
-        globalThis.fetch = mutate(change);
-        await expect(
-          previewPrivateCanvasObservedActivity(id, input),
-        ).rejects.toMatchObject({
-          status: 502,
-          code: "request_failed",
-        });
-      }
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
   });
 
   it("reads a persisted private team card with its exact current scope and leaves old clients read-only", async () => {

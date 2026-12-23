@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DEMO_SITE_PROFILES } from "@/lib/demo/data/site-profiles";
 import { createDemoSiteEventFacts } from "@/lib/demo/realtime/events-facts";
 import { demoEventRecordPayload } from "@/lib/demo/realtime/events-payload";
 import { buildDemoFactDataset } from "@/lib/demo/realtime/fact-builder";
@@ -385,6 +386,27 @@ describe("Demo Explore bounded query semantics", () => {
       });
     },
   );
+
+  it("reads a whole team's visits in a page, and keeps the D1 limit in a Worker", () => {
+    const teamId = DEMO_SITE_PROFILES[0]!.teamId;
+    const team = DEMO_SITE_PROFILES.filter(
+      (profile) => profile.teamId === teamId,
+    ).map(({ id }) => id);
+    try {
+      vi.stubGlobal("location", undefined);
+      expect(executeDemoExplore(team, visits, now)).toMatchObject({
+        status: 422,
+        payload: { error: { kind: "query-cost-exceeded", cost: 20_000 } },
+      });
+      vi.stubGlobal("location", { href: "https://demo.test/" });
+      expect(executeDemoExplore(team, visits, now)).toMatchObject({
+        status: 200,
+        payload: { ok: true },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }, 60_000);
 
   it("applies inline filters to both Explore sources on the existing Demo dataset", () => {
     const facts = fixture();

@@ -11,7 +11,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type * as ChartModule from "@insightflare/ui/chart";
 import { describe, expect, it, vi } from "vitest";
 
-import { CANVAS_PRIVATE_SITE_RANK_KEY } from "@/components/dashboard/custom-dashboards/canvas-column-labels";
 // Static rendering cannot measure a chart; a test that reads its marks sets this.
 const chartBox = vi.hoisted(() => ({ fixed: false }));
 vi.mock("@insightflare/ui/chart", async (importOriginal) => {
@@ -154,61 +153,6 @@ describe("Canvas Focus details and pivot totals", () => {
       act(() => root.unmount());
       el.remove();
     }
-  });
-
-  it("renders scoped site ties in provider order, not localized label or key order", () => {
-    const data: DatasetTable = {
-      id: "r",
-      kind: "table",
-      metadata: {
-        factSource: "visit",
-        precision: "exact",
-        completeness: "complete",
-        provenance: "raw",
-      },
-      columns: [
-        { ...dimension("site"), semanticType: CANVAS_PRIVATE_SITE_RANK_KEY },
-        measure,
-        { ...dimension("$name"), semanticType: "display-label" },
-      ],
-      rows: [
-        {
-          key: [value("site-Z")],
-          values: { site: value("site-Z"), v: value(4), $name: value("Zulu") },
-        },
-        {
-          key: [value("site-a")],
-          values: { site: value("site-a"), v: value(4), $name: value("Alpha") },
-        },
-      ],
-    };
-    const visual = presetVisualizationSchema.parse({
-      mode: "preset",
-      presetId: "table",
-      presetVersion: 1,
-      bindings: {
-        dimensions: [{ datasetId: "r", fieldId: "site" }],
-        measures: [{ datasetId: "r", fieldId: "v" }],
-      },
-    });
-    const model = buildCanvasViewModel(visual, [data], [], "fat");
-    expect(model.issues).toEqual([]);
-    const el = document.createElement("div");
-    el.innerHTML = renderToStaticMarkup(
-      <CanvasDataTable model={model} locale="en" messages={messages} />,
-    );
-    expect(cells(el)).toEqual(["Zulu", "4", "Alpha", "4"]);
-    const countHeader = Array.from(el.querySelectorAll("th")).find(
-      (node) => node.textContent === "Count",
-    );
-    expect(countHeader?.getAttribute("aria-sort")).toBe("none");
-    expect(
-      countHeader
-        ?.querySelector("button")
-        ?.classList.contains("cursor-default"),
-    ).toBe(true);
-    expect(countHeader?.querySelector("svg")).toBeNull();
-    expect(el.textContent).not.toMatch(/site-Z|site-a/);
   });
 
   it("renders real metric history at its timestamps without connecting null gaps", () => {

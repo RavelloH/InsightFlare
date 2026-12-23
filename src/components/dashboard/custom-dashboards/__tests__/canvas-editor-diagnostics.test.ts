@@ -4,7 +4,6 @@ import {
   diagnoseEditor,
   type DiagnosticInput,
   type DiagnosticRead,
-  queryFailureReason,
 } from "@/components/dashboard/custom-dashboards/canvas-editor-diagnostics";
 import {
   type BindableField,
@@ -12,6 +11,10 @@ import {
   newVisual,
 } from "@/components/dashboard/custom-dashboards/canvas-editor-model";
 import { scaffoldCanvasCard } from "@/components/dashboard/custom-dashboards/canvas-editor-scaffold";
+import {
+  canvasReadStatus,
+  queryFailureReason,
+} from "@/components/dashboard/custom-dashboards/canvas-read-failure";
 import type { DatasetTable } from "@/lib/analytics/dataset";
 import { getCanvasPreset } from "@/lib/custom-dashboards/contract/visualization-v2";
 import { getMessages } from "@/lib/i18n/messages";
@@ -141,6 +144,40 @@ describe("editor diagnostics", () => {
         read: { status: "unavailable", queries: [], datasets: [] },
       }),
     ).toEqual(["unavailable"]);
+    // One failure is explained once, by its own reason.
+    expect(
+      diagnoseEditor(
+        input({
+          read: {
+            status: "unavailable",
+            queries: [
+              { status: "error", queryId: "q", code: "query-cost-exceeded" },
+            ],
+            datasets: [],
+          },
+        }),
+      ),
+    ).toMatchObject([{ id: "query-q", detail: copy.reasonBudget }]);
+  });
+
+  it("calls only a missing or forbidden source unavailable", () => {
+    const status = (...codes: string[]) =>
+      canvasReadStatus({
+        status: "unavailable",
+        queries: codes.map((code) => ({
+          status: "error",
+          queryId: code,
+          code,
+        })),
+      });
+    expect(status()).toBe("unavailable");
+    expect(status("query-cost-exceeded", "capability-denied")).toBe(
+      "unavailable",
+    );
+    expect(status("query-cost-exceeded")).toBe("over-limit");
+    expect(status("query_too_expensive")).toBe("over-limit");
+    expect(status("internal")).toBe("error");
+    expect(canvasReadStatus({ status: "partial", queries: [] })).toBe("ready");
   });
 
   it("maps the failure codes to plain reasons", () => {
@@ -159,6 +196,12 @@ describe("editor diagnostics", () => {
     );
     expect(queryFailureReason("query_budget_exceeded", copy)).toBe(
       copy.reasonBudget,
+    );
+    // The codes D1 and the classic definitions report for the same limit.
+    for (const code of ["query-cost-exceeded", "query_too_expensive"])
+      expect(queryFailureReason(code, copy)).toBe(copy.reasonBudget);
+    expect(queryFailureReason("capability-denied", copy)).toBe(
+      copy.unavailableDetail,
     );
     expect(queryFailureReason("boom", copy)).toBe("Error code: boom.");
   });
