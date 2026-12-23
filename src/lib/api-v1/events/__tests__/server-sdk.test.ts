@@ -108,6 +108,7 @@ describe("server SDK ingestion", () => {
       orderId: "o".repeat(128),
       amountMinor: 1999,
       currency: "USD",
+      occurredAt: new Date(),
     };
     client.purchase({ ...order, kind: "initial", visitId: "v1" });
     client.refund({ ...order, refundId: "r1" });

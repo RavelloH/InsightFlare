@@ -79,8 +79,8 @@ export type PurchaseOptions = EventIdentity & {
   properties?: Record<string, unknown>;
   /** Derived from orderId by default, so that retries count once. */
   eventId?: string;
-  /** Defaults to the time of the call. Pass the payment time if you have it. */
-  occurredAt?: TrackOptions["occurredAt"];
+  /** When the payment happened. A string needs "Z" or an offset. */
+  occurredAt: NonNullable<TrackOptions["occurredAt"]>;
 };
 
 export interface RefundOptions {
@@ -96,8 +96,8 @@ export interface RefundOptions {
   properties?: Record<string, unknown>;
   /** Derived from refundId by default, so that retries count once. */
   eventId?: string;
-  /** Defaults to the time of the call. Pass the refund time if you have it. */
-  occurredAt?: TrackOptions["occurredAt"];
+  /** When the refund happened. A string needs "Z" or an offset. */
+  occurredAt: NonNullable<TrackOptions["occurredAt"]>;
 }
 
 export interface InsightFlareServer {
@@ -192,6 +192,14 @@ function businessEventId(type: "purchase" | "refund", id: unknown) {
   return eventId.length <= EVENT_IDENTIFIER_LIMITS.eventId
     ? eventId
     : `${type}-sha256:${bytesToHex(sha256(utf8ToBytes(id)))}`;
+}
+
+/**
+ * A payment or refund has its own time: defaulting to now would give a repeated
+ * call another one. An invalid time makes validation refuse a missing one.
+ */
+function factTime(occurredAt: TrackOptions["occurredAt"]) {
+  return occurredAt ?? Number.NaN;
 }
 
 function requireInteger(name: string, value: number, min: number, max: number) {
@@ -453,11 +461,13 @@ export function createInsightFlare(
         kind,
         properties,
         eventId,
-        ...rest
+        occurredAt,
+        ...identity
       } = purchase ?? ({} as PurchaseOptions);
       return track("@purchase", {
-        ...rest,
+        ...identity,
         eventId: eventId ?? businessEventId("purchase", orderId),
+        occurredAt: factTime(occurredAt),
         properties: { ...properties, orderId, amountMinor, currency, kind },
       } as TrackOptions);
     },
@@ -473,7 +483,7 @@ export function createInsightFlare(
       } = refund ?? ({} as RefundOptions);
       return track("@refund", {
         eventId: eventId ?? businessEventId("refund", refundId),
-        occurredAt,
+        occurredAt: factTime(occurredAt),
         properties: {
           ...properties,
           refundId,

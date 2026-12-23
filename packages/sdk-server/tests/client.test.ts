@@ -425,7 +425,9 @@ describe("createInsightFlare", () => {
 });
 
 describe("purchase() and refund()", () => {
-  const order = { orderId: "o1", amountMinor: 1999, currency: "USD" };
+  const properties = { orderId: "o1", amountMinor: 1999, currency: "USD" };
+  const occurredAt = new Date(Date.now() - 60_000).toISOString();
+  const order = { ...properties, occurredAt };
 
   it("sends system events with ids derived from the business ids", async () => {
     const { client, bodies } = setup();
@@ -436,22 +438,22 @@ describe("purchase() and refund()", () => {
       {
         eventId: "purchase:o1",
         name: "@purchase",
-        occurredAt: expect.any(String),
-        properties: order,
+        occurredAt,
+        properties,
         visitId: "v1",
       },
       {
         eventId: "refund:r1",
         name: "@refund",
-        occurredAt: expect.any(String),
-        properties: { ...order, refundId: "r1" },
+        occurredAt,
+        properties: { ...properties, refundId: "r1" },
       },
     ]);
   });
 
   it("keeps the given event id, time, identity and kind", async () => {
     const { client, bodies } = setup();
-    const occurredAt = new Date(Date.now() - 60_000);
+    const time = new Date(Date.now() - 30_000);
     const kinds: readonly PurchaseKind[] = PURCHASE_KINDS;
     for (const kind of kinds)
       client.purchase({
@@ -459,9 +461,14 @@ describe("purchase() and refund()", () => {
         kind,
         userId: "u1",
         eventId: kind,
-        occurredAt,
+        occurredAt: time,
       });
-    client.refund({ ...order, refundId: "r1", eventId: "mine", occurredAt });
+    client.refund({
+      ...order,
+      refundId: "r1",
+      eventId: "mine",
+      occurredAt: time.getTime(),
+    });
     await client.flush();
     expect(bodies[0].events.map((event) => event.eventId)).toEqual([
       ...kinds,
@@ -469,15 +476,15 @@ describe("purchase() and refund()", () => {
     ]);
     expect(bodies[0].events[0]).toMatchObject({
       userId: "u1",
-      occurredAt: occurredAt.toISOString(),
+      occurredAt: time.toISOString(),
       properties: { kind: "one_time" },
     });
-    expect(bodies[0].events[3].occurredAt).toBe(occurredAt.toISOString());
+    expect(bodies[0].events[3].occurredAt).toBe(time.toISOString());
   });
 
   it("lets the reserved fields win over extra properties", async () => {
     const { client, bodies } = setup();
-    const properties = {
+    const extra = {
       orderId: "x",
       refundId: "x",
       amountMinor: 1,
@@ -485,17 +492,17 @@ describe("purchase() and refund()", () => {
       kind: "renewal",
       plan: "pro",
     };
-    client.purchase({ ...order, properties });
-    client.refund({ ...order, refundId: "r1", properties });
+    client.purchase({ ...order, properties: extra });
+    client.refund({ ...order, refundId: "r1", properties: extra });
     await client.flush();
     // Without a kind of its own, a purchase has none.
     expect(bodies[0].events[0].properties).toEqual({
-      ...order,
+      ...properties,
       refundId: "x",
       plan: "pro",
     });
     expect(bodies[0].events[1].properties).toEqual({
-      ...order,
+      ...properties,
       refundId: "r1",
       kind: "renewal",
       plan: "pro",
@@ -519,6 +526,23 @@ describe("purchase() and refund()", () => {
     expect(ids[4]).toMatch(/^refund-sha256:[0-9a-f]{64}$/);
   });
 
+  it("refuses a missing time instead of using the current one", async () => {
+    const { client, errors, fetch } = setup();
+    for (const missing of [undefined, null, ""]) {
+      const input = { ...order, occurredAt: missing as never };
+      expect(client.purchase(input)).toBe(false);
+      expect(client.refund({ ...input, refundId: "r1" })).toBe(false);
+    }
+    expect(client.purchase(properties as never)).toBe(false);
+    expect(client.purchase(undefined as never)).toBe(false);
+    expect(client.refund(undefined as never)).toBe(false);
+    expect(errors.map((error) => error.code)).toEqual(
+      Array(9).fill("invalid_occurred_at"),
+    );
+    expect(await client.flush()).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("refuses invalid input without throwing", async () => {
     const { client, errors } = setup();
     expect(client.purchase({ ...order, amountMinor: 19.99 })).toBe(false);
@@ -527,10 +551,8 @@ describe("purchase() and refund()", () => {
     expect(client.refund({ ...order, refundId: "r1", amountMinor: 0 })).toBe(
       false,
     );
-    expect(client.purchase(undefined as never)).toBe(false);
-    expect(client.refund(undefined as never)).toBe(false);
     expect(errors.map((error) => error.code)).toEqual(
-      Array(6).fill("invalid_system_properties"),
+      Array(4).fill("invalid_system_properties"),
     );
     await client.shutdown();
     expect(client.purchase(order)).toBe(false);
