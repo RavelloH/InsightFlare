@@ -2,6 +2,7 @@ import { currencyExponent } from "@insightflare/sdk-core/currencies";
 import { SYSTEM_EVENT_IDS } from "@insightflare/sdk-core/protocol";
 
 import type { DatabaseRuntime } from "@/lib/db";
+import { divideHalfUp } from "@/lib/revenue/report";
 
 /**
  * Revenue metrics from trusted system facts (@purchase / @refund). This is
@@ -65,12 +66,6 @@ export class RevenueAmountOverflowError extends Error {
   }
 }
 
-function divideHalfUp(numerator: bigint, denominator: bigint): string {
-  const quotient = numerator / denominator;
-  const remainder = numerator % denominator;
-  return (remainder * 2n >= denominator ? quotient + 1n : quotient).toString();
-}
-
 function ratio(numerator: bigint, denominator: bigint): number | null {
   if (denominator === 0n) return null;
   // Scaled integer division keeps 6 significant decimals exactly.
@@ -88,7 +83,7 @@ function windowValid(window: RevenueWindow): void {
     throw new Error("invalid_revenue_window");
 }
 
-async function guardOverflow<T>(work: () => Promise<T>): Promise<T> {
+export async function guardOverflow<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
@@ -96,6 +91,65 @@ async function guardOverflow<T>(work: () => Promise<T>): Promise<T> {
       throw new RevenueAmountOverflowError();
     throw error;
   }
+}
+
+export async function queryRevenueDiagnostics(
+  db: DatabaseRuntime,
+  window: RevenueWindow,
+): Promise<RevenueDiagnostics> {
+  windowValid(window);
+  const purchase = SYSTEM_EVENT_IDS["@purchase"];
+  const refund = SYSTEM_EVENT_IDS["@refund"];
+  const currencyFilter = window.currency
+    ? "AND json_extract(properties_json, '$.currency') = ?"
+    : "";
+  const currencyBinding = window.currency ? [window.currency] : [];
+  const counts = await guardOverflow(() =>
+    db.first<{
+      unmatched: number;
+      mismatched: number;
+      over: number;
+    }>({
+      sql: `WITH refunds AS (
+          SELECT json_extract(properties_json, '$.orderId') AS order_id,
+            json_extract(properties_json, '$.currency') AS currency
+          FROM events
+          WHERE site_pk = ? AND event_name_id = ${refund}
+            AND occurred_at >= ? AND occurred_at < ? ${currencyFilter}
+        ), matched AS (
+          SELECT r.order_id, r.currency, p.properties_json AS purchase
+          FROM refunds r LEFT JOIN events p ON p.site_pk = ? AND p.event_name_id = ${purchase}
+            AND json_extract(p.properties_json, '$.orderId') = r.order_id
+        ), orders AS (SELECT DISTINCT order_id FROM refunds)
+        SELECT
+          (SELECT count(*) FROM matched WHERE purchase IS NULL) AS unmatched,
+          (SELECT count(*) FROM matched WHERE purchase IS NOT NULL
+            AND json_extract(purchase, '$.currency') <> currency) AS mismatched,
+          (SELECT count(*) FROM orders o
+            JOIN events p ON p.site_pk = ? AND p.event_name_id = ${purchase}
+              AND json_extract(p.properties_json, '$.orderId') = o.order_id
+            WHERE (SELECT sum(json_extract(r.properties_json, '$.amountMinor'))
+              FROM events r WHERE r.site_pk = ? AND r.event_name_id = ${refund}
+                AND json_extract(r.properties_json, '$.orderId') = o.order_id
+                AND json_extract(r.properties_json, '$.currency') = json_extract(p.properties_json, '$.currency'))
+              > p.purchase_amount_minor_gen) AS over`,
+      bindings: [
+        window.sitePk,
+        window.fromMs,
+        window.toMs,
+        ...currencyBinding,
+        window.sitePk,
+        window.sitePk,
+        window.sitePk,
+      ],
+      tag: "events.revenue.diagnostics",
+    }),
+  );
+  return {
+    unmatchedRefunds: Number(counts?.unmatched ?? 0),
+    currencyMismatchedRefunds: Number(counts?.mismatched ?? 0),
+    overRefundedOrders: Number(counts?.over ?? 0),
+  };
 }
 
 export async function queryRevenueSummary(
@@ -150,47 +204,7 @@ export async function queryRevenueSummary(
     byCurrency.set(row.currency, entry);
   }
 
-  const diagnostics = await guardOverflow(() =>
-    db.first<{
-      unmatched: number;
-      mismatched: number;
-      over: number;
-    }>({
-      sql: `WITH refunds AS (
-          SELECT json_extract(properties_json, '$.orderId') AS order_id,
-            json_extract(properties_json, '$.currency') AS currency
-          FROM events
-          WHERE site_pk = ? AND event_name_id = ${refund}
-            AND occurred_at >= ? AND occurred_at < ? ${currencyFilter}
-        ), matched AS (
-          SELECT r.order_id, r.currency, p.properties_json AS purchase
-          FROM refunds r LEFT JOIN events p ON p.site_pk = ? AND p.event_name_id = ${purchase}
-            AND json_extract(p.properties_json, '$.orderId') = r.order_id
-        ), orders AS (SELECT DISTINCT order_id FROM refunds)
-        SELECT
-          (SELECT count(*) FROM matched WHERE purchase IS NULL) AS unmatched,
-          (SELECT count(*) FROM matched WHERE purchase IS NOT NULL
-            AND json_extract(purchase, '$.currency') <> currency) AS mismatched,
-          (SELECT count(*) FROM orders o
-            JOIN events p ON p.site_pk = ? AND p.event_name_id = ${purchase}
-              AND json_extract(p.properties_json, '$.orderId') = o.order_id
-            WHERE (SELECT sum(json_extract(r.properties_json, '$.amountMinor'))
-              FROM events r WHERE r.site_pk = ? AND r.event_name_id = ${refund}
-                AND json_extract(r.properties_json, '$.orderId') = o.order_id
-                AND json_extract(r.properties_json, '$.currency') = json_extract(p.properties_json, '$.currency'))
-              > p.purchase_amount_minor_gen) AS over`,
-      bindings: [
-        window.sitePk,
-        window.fromMs,
-        window.toMs,
-        ...currencyBinding,
-        window.sitePk,
-        window.sitePk,
-        window.sitePk,
-      ],
-      tag: "events.revenue.diagnostics",
-    }),
-  );
+  const diagnostics = await queryRevenueDiagnostics(db, window);
 
   return {
     currencies: [...byCurrency]
@@ -209,10 +223,6 @@ export async function queryRevenueSummary(
             : null,
         refundRateSameWindow: ratio(entry.refunds, entry.gross),
       })),
-    diagnostics: {
-      unmatchedRefunds: Number(diagnostics?.unmatched ?? 0),
-      currencyMismatchedRefunds: Number(diagnostics?.mismatched ?? 0),
-      overRefundedOrders: Number(diagnostics?.over ?? 0),
-    },
+    diagnostics,
   };
 }

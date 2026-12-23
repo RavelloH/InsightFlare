@@ -39,6 +39,7 @@ navigation:
   events: 事件
   funnels: 漏斗
   goals: 目標
+  revenue: 收入
   campaigns: 推廣
   visitors: 訪客
   retention: 留存
@@ -959,6 +960,18 @@ filterBuilder:
     purchaseWithoutRefund:
       name: "購買但無退款記錄"
       description: "篩選符合「購買但無退款記錄」條件的訪客。 此為分析範例，請依站點實際路徑、事件名稱、Payload 屬性與閾值調整。"
+    confirmedOrders:
+      name: "已確認訂單"
+      description: "篩選由伺服器以 @purchase 回報的訂單。"
+    confirmedRenewals:
+      name: "已確認續訂"
+      description: "篩選由伺服器以 @purchase 回報的訂閱續訂。"
+    confirmedRepeatBuyers:
+      name: "已確認的回購訪客"
+      description: "篩選伺服器回報了至少兩筆訂單的訪客。"
+    confirmedSpend:
+      name: "已確認消費滿 100 USD"
+      description: "篩選伺服器回報的訂單合計至少 100 USD 的訪客。請依站點實際情況調整幣別與金額（以最小貨幣單位計）。"
     pageAndEventSession:
       name: "同時包含瀏覽和自訂事件"
       description: "篩選符合「同時包含瀏覽和自訂事件」條件的工作階段。"
@@ -1409,23 +1422,6 @@ sessionDetail:
   performanceTitle: 目前工作階段效能
   range: 範圍
 events:
-  revenue:
-    title: "收入"
-    subtitle: "依幣別統計伺服器回報的已確認購買與退款。為分析口徑，並非會計帳目。"
-    empty: "此時間範圍內沒有購買或退款事件。從伺服器傳送 @purchase 與 @refund 事件即可檢視收入。"
-    filtersIgnored: "收入不受儀表板篩選條件影響。"
-    currency: "幣別"
-    gross: "購買總額"
-    refunds: "退款"
-    net: "淨收入"
-    orders: "訂單數"
-    averageOrderValue: "平均訂單價值"
-    refundRate: "退款率（同時間範圍）"
-    diagnosticsTitle: "資料檢查"
-    unmatchedRefunds: "找不到對應購買的退款"
-    currencyMismatchedRefunds: "幣別與原購買不同的退款"
-    overRefundedOrders: "退款超過購買金額的訂單"
-    loadFailed: "無法載入收入資料。"
   title: 自訂事件
   subtitle: 檢視事件規模、上下文、事件載荷欄位與原始觸發記錄。
   detailTitle: 事件詳情
@@ -1566,6 +1562,105 @@ funnels:
   stepConversion: 步驟轉換率
   dropOff: 流失
   updated: 更新於
+revenue:
+  title: "收入"
+  subtitle: "統計伺服器回報的已確認購買與退款。為分析口徑，並非會計帳目。"
+  empty: "此時間範圍內沒有訂單"
+  emptyHint: "依照下方說明從伺服器回報購買，即可在此檢視收入。"
+  emptyFiltered: "沒有符合篩選條件的訂單"
+  emptyFilteredHint: "調整篩選條件或時間範圍以檢視其他訂單。"
+  loadFailed: "無法載入收入資料。"
+  currency: "幣別"
+  kind: "訂單類型"
+  allKinds: "全部訂單類型"
+  kindOneTime: "一次性購買"
+  kindInitial: "首次訂閱"
+  kindRenewal: "續訂"
+  unclassified: "未分類"
+  gross: "購買總額"
+  refunds: "退款"
+  net: "淨收入"
+  orders: "訂單數"
+  averageOrderValue: "平均訂單價值"
+  linkedOrders: "已關聯訪客"
+  allLinked: "所有訂單均已關聯"
+  notLinked: "{none} 筆未提供訪客資訊 · {missing} 筆未找到訪問"
+  filterNotice: "篩選條件選取訂單，退款跟隨其訂單。找不到對應購買的退款不計入。"
+  scopeNotice: "在目前的篩選範圍下，會計入符合條件的工作階段或訪客的全部訂單；未關聯工作階段或訪客的訂單不計入。"
+  unmatchedRefunds: "找不到對應購買的退款"
+  currencyMismatchedRefunds: "幣別與原購買不同的退款"
+  overRefundedOrders: "退款超過購買金額的訂單"
+  trendTitle: "收入趨勢"
+  campaign: "廣告活動"
+  country: "國家/地區"
+  device: "裝置"
+  unattributed: "未關聯訪問"
+  otherValues: "其餘 {count} 項"
+  noCampaign: "無廣告活動"
+  ordersTitle: "訂單"
+  searchOrders: "搜尋訂單編號"
+  ordersEmpty: "沒有符合條件的訂單"
+  time: "時間"
+  orderId: "訂單編號"
+  amount: "金額"
+  refundStatus: "退款狀態"
+  allRefundStates: "全部退款狀態"
+  refundNone: "未退款"
+  refundPartial: "部分退款"
+  refundFull: "已退款"
+  visitNotFound: "未找到訪問"
+  noIdentity: "未提供訪客資訊"
+  orderDetails: "訂單詳情"
+  paid: "實付"
+  purchase: "購買"
+  refundId: "退款編號"
+  transactions: "交易記錄"
+  extraData: "附加資料"
+  noExtraData: "此事件沒有附加資料"
+  technicalDetails: "技術資訊"
+  orderUnlinked: "此訂單未關聯訪問，沒有來源和訪客資訊。"
+  orderNoPurchase: "未找到此退款對應的購買。"
+  orderOtherCurrency: "有退款的幣種與購買不同，未計入退款金額。"
+  orderOverRefunded: "退款總額超過了購買金額。"
+  orderRefundsLimited: "僅列出 {shown} 筆退款，共 {total} 筆；上方金額已包含全部退款。"
+  cumulative: "累計收入"
+  viewRevenue: "收入"
+  viewComposition: "構成"
+  compositionBy: "構成維度"
+  otherSeries: "其他"
+  cumulativeGross: "累計購買總額"
+  cumulativeOrders: "累計訂單數"
+  conversionRate: "轉換率"
+  conversionDetail: "{visitors} 位訪客中有 {buyers} 位下單"
+  revenuePerVisitor: "每訪客收入"
+  revenuePerVisitorShort: "每訪客"
+  revenuePerVisitorDetail: "購買總額除以全部訪客數"
+  visitorsUnavailable: "依事件或訂單類型篩選時無法計算"
+  orderPage: "下單頁面"
+  grossDetail: "客戶實付，含稅和運費"
+  refundsDetail: "占購買總額的 {share}"
+  netDetail: "購買總額減去退款"
+  ordersDetail: "{count} 筆退款"
+  averageDetail: "購買總額除以訂單數"
+  guide:
+    title: "串接收入統計"
+    description: "由您的伺服器回報已確認的購買與退款。"
+    apiKey: "程式碼需在伺服器執行。API Key 需要 events:system:write 權限，請勿放入網頁。"
+    visit:
+      title: "關聯訪客"
+      description: "下單時取得造訪 ID，訂單才能顯示來源和訪客。"
+      usage: "建立訂單時取得，並將它與訂單一起儲存。付款回呼中沒有瀏覽器環境，無法再取得。"
+      missing: "訪客未同意統計或統計指令碼未執行時，結果為 null。訂單仍可回報並計入收入，但沒有來源資訊。"
+    purchase:
+      title: "回報購買"
+      description: "確認收款後傳送 @purchase。"
+      amount: "amountMinor 是客戶實付總額，含稅和運費，以幣別的最小單位表示，例如 19.99 USD 為 1999，500 JPY 為 500。"
+      kind: "kind 可選：one_time 為一次性購買，initial 為首次訂閱，renewal 為續費。"
+      repeat: "傳送失敗時用相同的 eventId 重試，不會重複計算。同一訂單號只保留第一次回報的內容，最多可補報 30 天內的訂單。"
+    refund:
+      title: "回報退款"
+      description: "退款完成後傳送 @refund，支援部分退款。"
+      usage: "orderId 和幣別需與原購買一致，每筆退款使用不同的 refundId。無需提供造訪 ID，來源取自原購買。"
 goals:
   title: 目標分析
   subtitle: 使用一個可重複使用的事件或頁面條件衡量轉換。

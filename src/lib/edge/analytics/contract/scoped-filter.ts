@@ -121,8 +121,11 @@ export const FILTER_SCOPE_CAPABILITIES: Readonly<
   performance: scoped("event"),
   realtime: none,
   "event-summary": scoped("event"),
-  // Revenue reads trusted system facts only; filters are not supported yet.
+  // The summary of API v1 has no filter. The reports select orders with it.
   "revenue-summary": none,
+  "revenue-report": scoped("event"),
+  "revenue-breakdown": scoped("event"),
+  "revenue-orders": scoped("event"),
   "event-trend": scoped("event"),
   "event-types": scoped("event"),
   "event-type-detail": scoped("event"),

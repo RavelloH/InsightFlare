@@ -47,7 +47,10 @@ import {
   SessionsTableCard,
   type SessionsTableLabels,
 } from "@/components/dashboard/sessions/sessions-table-card";
-import { EventDetailDrawer } from "@/components/dashboard/site-pages/events/event-detail-drawer";
+import {
+  EventDetailDrawer,
+  isOrderEventName,
+} from "@/components/dashboard/site-pages/events/event-detail-drawer";
 import { OverviewPagesSection } from "@/components/dashboard/site-pages/overview/pages-section";
 import { type OverviewPagesSectionCardData } from "@/components/dashboard/site-pages/overview/types";
 import {
@@ -1199,6 +1202,7 @@ export function DetailContent({
           loading={eventDetailLoading}
           error={eventDetailError}
           eventKind={selectedEvent?.kind ?? "pageview"}
+          expectsOrder={isOrderEventName(selectedEvent?.eventType)}
         />
       </div>
     </div>

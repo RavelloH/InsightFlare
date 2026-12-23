@@ -16,6 +16,7 @@ import {
   metricAreaChartContract,
   performanceRadarChartContract,
   performanceTrendChartContract,
+  revenueTrendChartContract,
   shareTrendAreaChartContract,
   sitePulseHeatmapContract,
   siteTrafficStackChartContract,
@@ -2376,6 +2377,18 @@ const galleryContracts = {
       ),
     ]),
   ]),
+  revenueTrendChart: registerPropCards(revenueTrendChartContract, [
+    propCard("loading", [propValue(false), propValue(true)]),
+    propCard("comparison", [
+      propValue("none", "No comparison", {}, false),
+      propValue(
+        "previous-period",
+        "Previous period",
+        { ...revenueTrendChartContract.fixtures[3].props },
+        false,
+      ),
+    ]),
+  ]),
   stackedBreakdownBarChart: registerPropCards(
     stackedBreakdownBarChartContract,
     [
@@ -2895,6 +2908,14 @@ export const uiGalleryRegistry: readonly UiGalleryEntry[] = [
     maxValuesPerRow: 2,
     previewAlignment: "start",
     contract: galleryContracts.eventTrendBarChart,
+  },
+  {
+    slug: "revenue-trend-chart",
+    packageType: "product-ui",
+    apiEntry: "@insightflare/product-ui/charts",
+    maxValuesPerRow: 2,
+    previewAlignment: "start",
+    contract: galleryContracts.revenueTrendChart,
   },
   {
     slug: "stacked-breakdown-bar-chart",

@@ -314,6 +314,7 @@ export async function handleEventRecordDetailContract(
       time: queryWindowToTime(window),
       filters: { version: 1, root: null },
       eventId,
+      includeOrder: queryContext.policy.audience === "private-dashboard",
     },
   );
   if (!result.ok) return queryErrorResponse(result.error);

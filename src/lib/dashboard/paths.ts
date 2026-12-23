@@ -9,6 +9,7 @@ export type SiteSection =
   | "events"
   | "funnels"
   | "goals"
+  | "revenue"
   | "visitors"
   | "retention"
   | "geo"

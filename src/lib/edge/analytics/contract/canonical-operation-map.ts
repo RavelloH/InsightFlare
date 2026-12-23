@@ -1,4 +1,12 @@
 import type { PageRequest, PaginationMeta } from "@/lib/pagination";
+import type {
+  RevenueBreakdown,
+  RevenueBreakdownTrend,
+  RevenueDimension,
+  RevenueOrdersPage,
+  RevenueRefundState,
+  RevenueReport,
+} from "@/lib/revenue/report";
 
 import type { ExploreQuery, ExploreResult } from "./operations/explore";
 import type { JourneyAnalysisContext } from "./journey-analysis";
@@ -216,6 +224,25 @@ export interface RevenueSummaryQuery extends BaseQuery {
   readonly currency?: string;
 }
 
+export interface RevenueReportQuery extends BaseQuery {
+  readonly interval: Interval;
+}
+
+export interface RevenueBreakdownQuery extends BaseQuery {
+  readonly dimension: RevenueDimension;
+  readonly currency: string;
+  readonly limit: number;
+  /** Also read each value over time. */
+  readonly interval?: Interval;
+}
+
+export interface RevenueOrdersQuery extends BaseQuery {
+  readonly currency: string;
+  readonly search?: string;
+  readonly refund?: RevenueRefundState;
+  readonly page: PageRequest;
+}
+
 export type LegacyEventQuery = BaseQuery & {
   readonly page?: PageRequest;
   readonly eventId?: string;
@@ -236,6 +263,8 @@ export type LegacyEventQuery = BaseQuery & {
   readonly selectedKeys?: readonly string[];
   readonly includeContext?: boolean;
   readonly includeBreakdowns?: boolean;
+  /** Event detail of the private dashboard only. */
+  readonly includeOrder?: boolean;
   readonly timeZone?: string;
   readonly limit?: number;
   readonly interval?: CalendarGranularity;
@@ -476,6 +505,18 @@ export interface CanonicalOperationMap {
   readonly "revenue-summary": {
     readonly query: RevenueSummaryQuery;
     readonly result: CanonicalRevenueSummaryResult;
+  };
+  readonly "revenue-report": {
+    readonly query: RevenueReportQuery;
+    readonly result: RevenueReport;
+  };
+  readonly "revenue-breakdown": {
+    readonly query: RevenueBreakdownQuery;
+    readonly result: RevenueBreakdown | RevenueBreakdownTrend;
+  };
+  readonly "revenue-orders": {
+    readonly query: RevenueOrdersQuery;
+    readonly result: RevenueOrdersPage;
   };
   readonly "event-trend": {
     readonly query: LegacyEventQuery;

@@ -1,3 +1,5 @@
+import type { EventOrder } from "@/lib/revenue/order";
+
 import type { PaginatedCollection } from "./pagination";
 
 /** Event namespace: ordinary names, "#" observation or "@" business system events. */
@@ -216,6 +218,8 @@ export interface EventRecordDetailData {
     event: EventRecord;
     context: EventRecordDetailContext;
     eventData: unknown;
+    /** Of a confirmed purchase or refund. */
+    order?: EventOrder;
   } | null;
 }
 
@@ -282,30 +286,5 @@ export interface EventRecordDetailContext {
     lcp: number | null;
     cls: number | null;
     inp: number | null;
-  };
-}
-
-/** Private dashboard revenue summary (`/api/private/revenue-summary`). */
-export interface RevenueCurrencySummaryData {
-  currency: string;
-  exponent: number | null;
-  grossMinor: string;
-  refundsMinor: string;
-  netMinor: string;
-  orders: number;
-  refunds: number;
-  averageOrderValueMinor: string | null;
-  refundRateSameWindow: number | null;
-}
-
-export interface RevenueSummaryData {
-  ok: true;
-  data: {
-    currencies: RevenueCurrencySummaryData[];
-    diagnostics: {
-      unmatchedRefunds: number;
-      currencyMismatchedRefunds: number;
-      overRefundedOrders: number;
-    };
   };
 }

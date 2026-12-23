@@ -13,6 +13,7 @@ import "@/lib/demo/realtime/site-curves";
 import "@/lib/demo/realtime/visitor-pool";
 
 import { zonedParts } from "@/lib/analytics/time-zone";
+import type { DemoCustomEventFact } from "@/lib/demo/realtime/events-facts";
 import {
   type DemoSortDirection,
   parseDemoScreenSize,
@@ -52,6 +53,7 @@ export function createDemoJourneyLocationPoints(
 export function createDemoJourneySession(
   sessionId: string,
   visits: DemoVisitFact[],
+  orders = 0,
 ): Record<string, unknown> | null {
   if (visits.length === 0) return null;
   const ordered = [...visits].sort(
@@ -83,7 +85,8 @@ export function createDemoJourneySession(
     durationMs,
     active: endedAt > Date.now() - 5 * 60 * 1000,
     views: ordered.length,
-    events: ordered.filter((visit) => visit.eventType !== "pageview").length,
+    events:
+      ordered.filter((visit) => visit.eventType !== "pageview").length + orders,
     bounce: ordered.length <= 1,
     entryPath: first.pathname,
     exitPath: last.pathname,
@@ -127,7 +130,11 @@ export function demoVisitsBySession(
 }
 export function createDemoJourneyEvents(
   visits: DemoVisitFact[],
-  options?: { includeSessionStart?: boolean; includeSessionEnd?: boolean },
+  options?: {
+    includeSessionStart?: boolean;
+    includeSessionEnd?: boolean;
+    orders?: readonly DemoCustomEventFact[];
+  },
 ): Array<Record<string, unknown>> {
   const events: Array<Record<string, unknown>> = [];
   const bySession = demoVisitsBySession(visits);
@@ -204,6 +211,12 @@ export function createDemoJourneyEvents(
     }
   }
 
+  const orders = new Map<string, DemoCustomEventFact[]>();
+  for (const order of options?.orders ?? [])
+    orders.set(order.visit.visitId, [
+      ...(orders.get(order.visit.visitId) ?? []),
+      order,
+    ]);
   for (const visit of visits) {
     const screen = parseDemoScreenSize(visit.screenSize);
     const base = {
@@ -247,6 +260,14 @@ export function createDemoJourneyEvents(
         ),
       });
     }
+    for (const order of orders.get(visit.visitId) ?? [])
+      events.push({
+        ...base,
+        id: order.eventId,
+        kind: "custom",
+        eventType: order.eventName,
+        occurredAt: order.occurredAt,
+      });
   }
 
   return events.sort(
