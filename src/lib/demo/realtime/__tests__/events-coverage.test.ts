@@ -8,9 +8,12 @@ import {
   generateDemoEventTypeDetail,
   generateDemoEventTypeFieldValues,
   generateDemoEventTypes,
-  generateDemoRevenueSummary,
 } from "@/lib/demo/realtime/events";
 import type * as FactBuilder from "@/lib/demo/realtime/fact-builder";
+import {
+  generateDemoRevenueOrders,
+  generateDemoRevenueReport,
+} from "@/lib/demo/realtime/revenue";
 import type {
   DemoFactDataset,
   DemoFilteredFacts,
@@ -422,7 +425,7 @@ describe("mock/events coverage", () => {
     mockApplyDemoFilters.mockReturnValue(makeFiltered(visits));
     const params = { from: 0, to: 10000 };
     const site = "demo-site-002";
-    const summary = generateDemoRevenueSummary(site, params) as any;
+    const summary = generateDemoRevenueReport(site, params) as any;
     expect(summary.ok).toBe(true);
     expect(summary.data.currencies).toHaveLength(3);
     const totals = new Map<
@@ -509,17 +512,12 @@ describe("mock/events coverage", () => {
         eventKey: "system:@purchase",
       }),
     ).toMatchObject({ eventName: "@purchase", summary: { events: 35 } });
-    expect(generateDemoRevenueSummary("demo-site-001", params)).toMatchObject({
+    expect(generateDemoRevenueReport("demo-site-001", params)).toMatchObject({
       ok: true,
       data: { currencies: [] },
     });
     expect(
-      generateDemoRevenueSummary(site, { ...params, currency: "USD" }),
-    ).toMatchObject({
-      data: { currencies: [expect.objectContaining({ currency: "USD" })] },
-    });
-    expect(
-      generateDemoRevenueSummary(site, { ...params, currency: "BAD" }),
+      generateDemoRevenueOrders(site, { ...params, currency: "BAD" }),
     ).toMatchObject({ ok: false, error: { message: "Invalid currency" } });
   });
 

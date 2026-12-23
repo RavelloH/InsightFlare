@@ -12,15 +12,9 @@ import "@/lib/demo/realtime/visit-helpers";
 import "@/lib/demo/realtime/visitor-pool";
 
 import {
-  currencyExponent,
-  isRevenueCurrency,
-} from "@insightflare/sdk-core/currencies";
-
-import {
   buildDemoComparisonRows,
   resolveDemoComparison,
 } from "@/lib/demo/realtime/comparison";
-import { demoBadRequest } from "@/lib/demo/realtime/envelope";
 import { demoEventIdentityRows } from "@/lib/demo/realtime/events-context";
 import {
   createDemoSiteEventFacts,
@@ -790,80 +784,5 @@ export function generateDemoEventTypes(
       20,
       200,
     ),
-  };
-}
-
-export function generateDemoRevenueSummary(
-  siteId: string,
-  params: Record<string, string | number>,
-) {
-  const now = Date.now();
-  const from = Number(params.from ?? now - 86400000),
-    to = Number(params.to ?? now);
-  if (!Number.isFinite(from) || !Number.isFinite(to) || from < 0 || to <= from)
-    return demoBadRequest("Invalid time window");
-  const currency = params.currency;
-  if (currency !== undefined && !isRevenueCurrency(currency))
-    return demoBadRequest("Invalid currency");
-  if (parseDemoFilters(params).filterDocument?.root)
-    return demoBadRequest("Filters are not supported for revenue");
-  const dataset = buildDemoFactDataset(siteId, from, to);
-  const facts = createDemoSiteEventFacts(
-    siteId,
-    dataset.visits,
-    from,
-    to,
-  ).filter((event) => event.system);
-  const rows = new Map<
-    string,
-    { gross: bigint; refunds: bigint; orders: number; refundCount: number }
-  >();
-  for (const event of facts) {
-    const code = String(event.properties?.currency);
-    if (currency !== undefined && code !== currency) continue;
-    const amount = BigInt(Number(event.properties?.amountMinor));
-    const row = rows.get(code) ?? {
-      gross: 0n,
-      refunds: 0n,
-      orders: 0,
-      refundCount: 0,
-    };
-    if (event.eventName === "@purchase") {
-      row.gross += amount;
-      row.orders++;
-    } else {
-      row.refunds += amount;
-      row.refundCount++;
-    }
-    rows.set(code, row);
-  }
-  return {
-    ok: true,
-    data: {
-      currencies: [...rows]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([code, row]) => ({
-          currency: code,
-          exponent: currencyExponent(code),
-          grossMinor: row.gross.toString(),
-          refundsMinor: row.refunds.toString(),
-          netMinor: (row.gross - row.refunds).toString(),
-          orders: row.orders,
-          refunds: row.refundCount,
-          averageOrderValueMinor: row.orders
-            ? (
-                (row.gross * 2n + BigInt(row.orders)) /
-                (2n * BigInt(row.orders))
-              ).toString()
-            : null,
-          refundRateSameWindow:
-            row.gross > 0n ? Number(row.refunds) / Number(row.gross) : null,
-        })),
-      diagnostics: {
-        unmatchedRefunds: 0,
-        currencyMismatchedRefunds: 0,
-        overRefundedOrders: 0,
-      },
-    },
   };
 }

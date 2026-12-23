@@ -81,12 +81,20 @@ export function createDemoSiteEventFacts(
     const amountMinor =
       currency === "JPY" ? 3000 + (score % 27000) : 2000 + (score % 18000);
     const orderId = "order-" + purchase.visit.visitId;
+    const kind = ["one_time", "one_time", "initial", "renewal", null][
+      Math.floor(score / 256) % 5
+    ];
     const fact = {
       ...purchase,
       eventId: purchase.eventId + ":system:purchase",
       eventName: "@purchase",
       system: true,
-      properties: { orderId, currency, amountMinor },
+      properties: {
+        orderId,
+        currency,
+        amountMinor,
+        ...(kind ? { kind } : {}),
+      },
     };
     if (fact.occurredAt >= from && fact.occurredAt < to) events.push(fact);
     if (score % 7 === 0) {
@@ -102,7 +110,8 @@ export function createDemoSiteEventFacts(
           properties: {
             orderId,
             currency,
-            amountMinor: Math.floor(amountMinor / 2),
+            amountMinor:
+              score % 14 === 0 ? amountMinor : Math.floor(amountMinor / 2),
             refundId: "refund-" + purchase.visit.visitId,
           },
         });

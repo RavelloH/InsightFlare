@@ -1,0 +1,475 @@
+import { currencyExponent } from "@insightflare/sdk-core/currencies";
+import { SYSTEM_EVENT_IDS } from "@insightflare/sdk-core/protocol";
+
+import { buildTrafficChannelSqlExpression } from "@/lib/analytics/traffic-channel-rules";
+import {
+  attachScopedFilterMetadata,
+  createTimeRange,
+  scopedFilterMetadata,
+} from "@/lib/edge/analytics/contract";
+import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
+import type { Env } from "@/lib/edge/types";
+import {
+  decodePageCursor,
+  encodePageCursor,
+  hasExactKeys,
+  type PageRequest,
+  pageResponse,
+  pageResult,
+  paginationBinding,
+} from "@/lib/pagination";
+import {
+  buildRevenueBreakdown,
+  buildRevenueReport,
+  type RevenueBreakdown,
+  type RevenueDiagnosticCounts,
+  type RevenueDimension,
+  type RevenueIdentity,
+  type RevenueOrdersPage,
+  type RevenueRefundState,
+  type RevenueReport,
+} from "@/lib/revenue/report";
+
+import type { FilterDocument, Interval, QueryWindow } from "./core";
+import {
+  buildEventFilteredSourceCte,
+  buildTimeBuckets,
+  EVENT_SESSION_ID_SQL,
+  queryD1All,
+  sessionEntryValueSql,
+  timeBucketCase,
+} from "./core";
+
+const PURCHASE = SYSTEM_EVENT_IDS["@purchase"];
+const REFUND = SYSTEM_EVENT_IDS["@refund"];
+
+type Binding = string | number | null;
+
+const property = (alias: string, name: string) =>
+  `json_extract(${alias}.properties_json, '$.${name}')`;
+
+/** The purchase `p` of a refund `r`. */
+const REFUND_PURCHASE_SQL = `p.site_pk = r.site_pk AND p.event_name_id = ${PURCHASE}
+    AND ${property("p", "orderId")} = ${property("r", "orderId")}`;
+
+function isFiltered(filters: FilterDocument): boolean {
+  // A session or visitor scope leaves out orders without that identity even
+  // when the filter itself is empty.
+  const scope = scopedFilterMetadata(filters)?.plan.scope;
+  return filters.root !== null || (scope !== undefined && scope !== "event");
+}
+
+/** `revenue_matches`: the purchases in the window that the filter selects. */
+function matchingOrders(
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+): { cte: string; bindings: Binding[] } {
+  const source = buildEventFilteredSourceCte(siteId, window, filters);
+  return {
+    cte: `${source.cte},
+revenue_matches AS MATERIALIZED (
+  SELECT site_pk, event_id FROM filtered_events
+  WHERE event_system = 1 AND event_name = '@purchase'
+)`,
+    bindings: source.bindings,
+  };
+}
+
+const MATCHED_ORDERS_SQL = `revenue_matches m CROSS JOIN events p
+    ON p.site_pk = m.site_pk AND p.event_id = m.event_id AND p.event_name_id = ${PURCHASE}`;
+
+/**
+ * Time range of the purchases that are refunded in the window but were made
+ * outside it. The filter compiler only reads its own window, so these need a
+ * second pass over the range that contains them.
+ */
+async function refundedOutsideWindow(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+): Promise<QueryWindow | null> {
+  const [range] = await queryD1All<{ first: number | null; last: number }>(
+    env,
+    `SELECT min(p.occurred_at) AS first, max(p.occurred_at) AS last
+FROM events r INNER JOIN events p ON ${REFUND_PURCHASE_SQL}
+WHERE r.site_pk = ${SITE_PK_FROM_SITE_ID_SQL} AND r.event_name_id = ${REFUND}
+  AND r.occurred_at >= ? AND r.occurred_at < ?
+  AND (p.occurred_at < ? OR p.occurred_at >= ?)`,
+    [
+      siteId,
+      window.startMs,
+      window.endExclusiveMs,
+      window.startMs,
+      window.endExclusiveMs,
+    ],
+  );
+  if (!range || range.first === null) return null;
+  return {
+    ...window,
+    startMs: Math.min(window.startMs, range.first),
+    endExclusiveMs: Math.max(window.endExclusiveMs, range.last + 1),
+  };
+}
+
+/** Conditions about a visitor or session are evaluated over the same range. */
+function filtersForWindow(
+  filters: FilterDocument,
+  { startMs, endExclusiveMs }: QueryWindow,
+): FilterDocument {
+  const metadata = scopedFilterMetadata(filters);
+  if (!metadata) return filters;
+  const { time } = metadata;
+  return attachScopedFilterMetadata(filters, {
+    ...metadata,
+    time: {
+      ...time,
+      range: createTimeRange(startMs, endExclusiveMs),
+      ...(time.readRange
+        ? {
+            readRange: createTimeRange(
+              Math.min(time.readRange.startMs, startMs),
+              Math.max(time.readRange.endExclusiveMs, endExclusiveMs),
+            ),
+          }
+        : {}),
+    },
+  });
+}
+
+function factSelect(kind: "purchase" | "refund", alias: string): string {
+  return `SELECT '${kind}' AS fact, ${property(alias, "currency")} AS currency,
+    ${property(alias, "amountMinor")} AS amount, ${alias}.occurred_at, p.event_pk AS order_pk`;
+}
+
+const MATCHED_REFUNDS_SQL = `${factSelect("refund", "r")}
+  FROM ${MATCHED_ORDERS_SQL}
+  CROSS JOIN events r ON r.site_pk = p.site_pk AND r.event_name_id = ${REFUND}
+    AND ${property("r", "orderId")} = ${property("p", "orderId")}
+  WHERE r.occurred_at >= ? AND r.occurred_at < ?`;
+
+/**
+ * Run `select` over `revenue_facts`: the selected purchases of the window and
+ * the refunds of the window that belong to a selected purchase. `order_pk` is
+ * the purchase of either; only unfiltered refunds can lack one.
+ */
+async function queryRevenueFacts<Row extends object>(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  select: string,
+  bindings: readonly Binding[],
+): Promise<Row[]> {
+  const range = [window.startMs, window.endExclusiveMs];
+  if (!isFiltered(filters)) {
+    return queryD1All<Row>(
+      env,
+      `WITH revenue_facts AS (
+  ${factSelect("purchase", "p")} FROM events p
+  WHERE p.site_pk = ${SITE_PK_FROM_SITE_ID_SQL} AND p.event_name_id = ${PURCHASE}
+    AND p.occurred_at >= ? AND p.occurred_at < ?
+  UNION ALL
+  ${factSelect("refund", "r")} FROM events r
+  LEFT JOIN events p ON ${REFUND_PURCHASE_SQL}
+  WHERE r.site_pk = ${SITE_PK_FROM_SITE_ID_SQL} AND r.event_name_id = ${REFUND}
+    AND r.occurred_at >= ? AND r.occurred_at < ?
+)
+${select}`,
+      [siteId, ...range, siteId, ...range, ...bindings],
+    );
+  }
+  const inside = matchingOrders(siteId, window, filters);
+  const outsideWindow = await refundedOutsideWindow(env, siteId, window);
+  const outside = outsideWindow
+    ? matchingOrders(
+        siteId,
+        outsideWindow,
+        filtersForWindow(filters, outsideWindow),
+      )
+    : null;
+  const passes = await Promise.all([
+    queryD1All<Row>(
+      env,
+      `${inside.cte},
+revenue_facts AS (
+  ${factSelect("purchase", "p")} FROM ${MATCHED_ORDERS_SQL}
+  UNION ALL
+  ${MATCHED_REFUNDS_SQL}
+)
+${select}`,
+      [...inside.bindings, ...range, ...bindings],
+    ),
+    outside
+      ? queryD1All<Row>(
+          env,
+          `${outside.cte},
+revenue_facts AS (
+  ${MATCHED_REFUNDS_SQL} AND (p.occurred_at < ? OR p.occurred_at >= ?)
+)
+${select}`,
+          [...outside.bindings, ...range, ...range, ...bindings],
+        )
+      : [],
+  ]);
+  return passes.flat();
+}
+
+/** Identity of the order `ce` with its visit `v`. */
+const IDENTITY_SQL = `CASE
+    WHEN v.visit_id IS NOT NULL THEN 'visit'
+    WHEN ce.visit_id IS NOT NULL THEN 'missing'
+    WHEN COALESCE(ce.session_id, ce.visitor_id, ce.user_id) IS NOT NULL THEN 'direct'
+    ELSE 'none' END`;
+
+const ORDER_VISIT_SQL =
+  "LEFT JOIN visits v ON v.site_pk = ce.site_pk AND v.visit_id = ce.visit_id";
+
+/** Value on the first visit of the order's session; null without a session. */
+const entryValue = (expression: string) =>
+  sessionEntryValueSql("o", expression, "NULL");
+
+const entryColumn = (column: string) =>
+  entryValue(`TRIM(COALESCE(attribution_entry.${column}, ''))`);
+
+const visitColumn = (column: string) =>
+  `CASE WHEN o.has_visit THEN TRIM(COALESCE(o.${column}, '')) END`;
+
+/** Orders without the data are null. `lib/revenue/filters` turns the other
+ * values into a filter that selects the same orders. */
+function dimensionSql(dimension: RevenueDimension): string {
+  switch (dimension) {
+    case "channel":
+      return entryValue(
+        buildTrafficChannelSqlExpression({
+          referrerHost: "attribution_entry.referrer_host",
+          utmSource: "attribution_entry.utm_source",
+          utmMedium: "attribution_entry.utm_medium",
+          utmCampaign: "attribution_entry.utm_campaign",
+        }),
+      );
+    case "referrer":
+      return entryColumn("referrer_host");
+    case "campaign":
+      return entryColumn("utm_campaign");
+    case "country":
+      return visitColumn("country");
+    case "device":
+      return visitColumn("device_type");
+    case "kind":
+      return "CASE WHEN o.order_pk IS NOT NULL THEN COALESCE(o.kind, '') END";
+  }
+}
+
+export async function queryRevenueReportFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  interval: Interval,
+  filters: FilterDocument,
+  diagnostics: () => Promise<RevenueDiagnosticCounts>,
+): Promise<RevenueReport> {
+  const buckets = buildTimeBuckets(window, interval);
+  const bucket = timeBucketCase(buckets, "f.occurred_at", {
+    compactUniform: true,
+  });
+  const [rows, checks] = await Promise.all([
+    queryRevenueFacts<{
+      fact: "purchase" | "refund";
+      currency: string;
+      bucket: number;
+      identity: RevenueIdentity | null;
+      facts: number;
+      amount: string;
+    }>(
+      env,
+      siteId,
+      window,
+      filters,
+      `SELECT f.fact, f.currency, ${bucket.sql} AS bucket,
+  CASE WHEN f.fact = 'purchase' THEN ${IDENTITY_SQL} END AS identity,
+  count(*) AS facts, CAST(sum(f.amount) AS TEXT) AS amount
+FROM revenue_facts f
+LEFT JOIN events ce ON ce.event_pk = f.order_pk AND f.fact = 'purchase'
+${ORDER_VISIT_SQL}
+GROUP BY 1, 2, 3, 4`,
+      bucket.bindings,
+    ),
+    isFiltered(filters) ? null : diagnostics(),
+  ]);
+  return buildRevenueReport(
+    rows.map((row) => ({ ...row, amount: BigInt(row.amount) })),
+    buckets.map((item) => item.timestampMs),
+    checks,
+  );
+}
+
+export async function queryRevenueBreakdownFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  dimension: RevenueDimension,
+  currency: string,
+  limit: number,
+): Promise<RevenueBreakdown> {
+  const rows = await queryRevenueFacts<{
+    fact: "purchase" | "refund";
+    value: string | null;
+    facts: number;
+    amount: string;
+  }>(
+    env,
+    siteId,
+    window,
+    filters,
+    `SELECT o.fact, ${dimensionSql(dimension)} AS value,
+  count(*) AS facts, CAST(sum(o.amount) AS TEXT) AS amount
+FROM (
+  SELECT f.fact, f.amount, f.order_pk, ce.site_pk, ${EVENT_SESSION_ID_SQL} AS session_id,
+    v.visit_id IS NOT NULL AS has_visit, v.country, v.device_type,
+    ${property("ce", "kind")} AS kind
+  FROM revenue_facts f
+  LEFT JOIN events ce ON ce.event_pk = f.order_pk
+  ${ORDER_VISIT_SQL}
+  WHERE f.currency = ?
+) o
+GROUP BY 1, 2`,
+    [currency],
+  );
+  return buildRevenueBreakdown(
+    rows.map((row) => ({ ...row, amount: BigInt(row.amount) })),
+    limit,
+  );
+}
+
+interface OrderCursorKey {
+  readonly occurredAt: number;
+  readonly pk: number;
+}
+
+function decodeOrderCursorKey(value: unknown): OrderCursorKey | null {
+  if (typeof value !== "object" || value === null) return null;
+  const key = value as Record<string, unknown>;
+  return hasExactKeys(key, ["occurredAt", "pk"]) &&
+    Number.isSafeInteger(key.occurredAt) &&
+    Number.isSafeInteger(key.pk)
+    ? { occurredAt: key.occurredAt as number, pk: key.pk as number }
+    : null;
+}
+
+const REFUND_STATE_SQL: Readonly<Record<RevenueRefundState, string>> = {
+  none: "refunded = 0",
+  partial: "refunded > 0 AND refunded < amount",
+  full: "refunded > 0 AND refunded >= amount",
+};
+
+export async function queryRevenueOrdersFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  options: {
+    readonly currency: string;
+    readonly search?: string;
+    readonly refund?: RevenueRefundState;
+    readonly page: PageRequest;
+  },
+): Promise<RevenueOrdersPage> {
+  const { currency, search, refund, page } = options;
+  const binding = await paginationBinding([
+    "revenue-orders",
+    siteId,
+    window.startMs,
+    window.endExclusiveMs,
+    filters,
+    scopedFilterMetadata(filters)?.plan.scope,
+    currency,
+    search,
+    refund,
+  ]);
+  const cursor = await decodePageCursor(
+    env,
+    binding,
+    page.cursor,
+    "revenue-orders",
+    decodeOrderCursorKey,
+  );
+  const matches = isFiltered(filters)
+    ? matchingOrders(siteId, window, filters)
+    : null;
+  const rows = await queryD1All<{
+    pk: number;
+    eventId: string;
+    orderId: string;
+    occurredAt: number;
+    amount: string;
+    refunded: string;
+    kind: string | null;
+    identity: RevenueIdentity;
+    sessionId: string | null;
+    channel: string | null;
+    country: string | null;
+  }>(
+    env,
+    `${matches ? `${matches.cte},` : "WITH"}
+revenue_orders AS (
+  SELECT ce.*, ${property("ce", "amountMinor")} AS amount,
+    COALESCE((SELECT sum(${property("r", "amountMinor")}) FROM events r
+      WHERE r.site_pk = ce.site_pk AND r.event_name_id = ${REFUND}
+        AND ${property("r", "orderId")} = ${property("ce", "orderId")}
+        AND ${property("r", "currency")} = ${property("ce", "currency")}), 0) AS refunded
+  FROM events ce
+  WHERE ce.site_pk = ${SITE_PK_FROM_SITE_ID_SQL} AND ce.event_name_id = ${PURCHASE}
+    AND ce.occurred_at >= ? AND ce.occurred_at < ?
+    AND ${property("ce", "currency")} = ?
+    ${matches ? "AND ce.event_id IN (SELECT event_id FROM revenue_matches)" : ""}
+    ${search ? `AND instr(lower(${property("ce", "orderId")}), lower(?)) > 0` : ""}
+    ${cursor ? "AND (ce.occurred_at, ce.event_pk) < (?, ?)" : ""}
+), revenue_page AS MATERIALIZED (
+  SELECT * FROM revenue_orders
+  ${refund ? `WHERE ${REFUND_STATE_SQL[refund]}` : ""}
+  ORDER BY occurred_at DESC, event_pk DESC LIMIT ?
+)
+SELECT o.event_pk AS pk, o.event_id AS eventId, o.orderId, o.occurred_at AS occurredAt,
+  CAST(o.amount AS TEXT) AS amount, CAST(o.refunded AS TEXT) AS refunded, o.kind, o.identity,
+  NULLIF(o.session_id, '') AS sessionId, ${dimensionSql("channel")} AS channel,
+  ${dimensionSql("country")} AS country
+FROM (
+  SELECT ce.event_pk, ce.event_id, ce.site_pk, ce.occurred_at, ce.amount, ce.refunded,
+    ${property("ce", "orderId")} AS orderId, ${property("ce", "kind")} AS kind,
+    ${IDENTITY_SQL} AS identity, ${EVENT_SESSION_ID_SQL} AS session_id,
+    v.visit_id IS NOT NULL AS has_visit, v.country
+  FROM revenue_page ce ${ORDER_VISIT_SQL}
+) o
+ORDER BY o.occurred_at DESC, o.event_pk DESC`,
+    [
+      ...(matches?.bindings ?? []),
+      siteId,
+      window.startMs,
+      window.endExclusiveMs,
+      currency,
+      ...(search ? [search] : []),
+      ...(cursor ? [cursor.occurredAt, cursor.pk] : []),
+      page.limit + 1,
+    ],
+  );
+  const result = pageResult(rows, page.limit);
+  const exponent = currencyExponent(currency);
+  return pageResponse(
+    result.rows.map(({ pk: _pk, amount, refunded, ...row }) => ({
+      ...row,
+      currency,
+      exponent,
+      amountMinor: amount,
+      refundedMinor: refunded,
+    })),
+    page.limit,
+    result.hasMore && result.last
+      ? await encodePageCursor<OrderCursorKey>(env, binding, {
+          occurredAt: result.last.occurredAt,
+          pk: result.last.pk,
+        })
+      : null,
+  );
+}

@@ -7,6 +7,16 @@ import {
   type RealtimeSocketLike,
 } from "@/lib/demo/realtime/socket";
 import { handleDemoRequest } from "@/lib/demo/runtime";
+import {
+  analyticsFilterRegistry,
+  formatFilterDsl,
+} from "@/lib/filter-contract";
+import { withRevenueRow } from "@/lib/revenue/filters";
+import {
+  REVENUE_DIMENSIONS,
+  type RevenueBreakdown,
+  type RevenueReport,
+} from "@/lib/revenue/report";
 const SITE_ID = "demo-site-001";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FIXED_FROM = Date.UTC(2026, 0, 5);
@@ -35,13 +45,59 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 describe("mock — handleDemoRequest", () => {
+  it("breaks down demo revenue and filters it like the page does", () => {
+    const request = (
+      path: string,
+      extra: Record<string, string | number> = {},
+    ) =>
+      (
+        handleDemoRequest({
+          path: `/api/private/${path}`,
+          params: { ...ANALYTICS_PARAMS, siteId: "demo-site-002", ...extra },
+        }) as { data: any }
+      ).data;
+    const usd = (report: RevenueReport) =>
+      report.currencies.find((item) => item.currency === "USD");
+    const total = usd(request("revenue-report"))!;
+    expect(total.orders).toBeGreaterThan(0);
+    for (const dimension of REVENUE_DIMENSIONS) {
+      const { items } = request("revenue-breakdown", {
+        currency: "USD",
+        dimension,
+      }) as RevenueBreakdown;
+      expect(items.reduce((sum, row) => sum + row.orders, 0)).toBe(
+        total.orders,
+      );
+      const row = items.find((item) => item.value !== null)!;
+      const document = withRevenueRow(
+        { version: 1, root: null },
+        dimension,
+        row.value,
+      );
+      const filtered = request("revenue-report", {
+        __filterDsl: formatFilterDsl(document),
+      }) as RevenueReport;
+      expect(filtered.diagnostics).toBeNull();
+      expect(usd(filtered), dimension).toMatchObject({
+        grossMinor: row.grossMinor,
+        orders: row.orders,
+      });
+    }
+    const states = ["none", "partial", "full"].map(
+      (refund) =>
+        request("revenue-orders", { currency: "USD", refund, limit: 200 }).items
+          .length,
+    );
+    expect(states.reduce((sum, count) => sum + count, 0)).toBe(total.orders);
+  });
+
   it("exposes revenue only on private analytics and preserves business event identities", () => {
     const params = { ...ANALYTICS_PARAMS, siteId: "demo-site-002" };
     const request = (
       path: string,
       extra: Record<string, string | number> = {},
     ) => handleDemoRequest({ path, params: { ...params, ...extra } });
-    const revenue = asRecord(request("/api/private/revenue-summary"));
+    const revenue = asRecord(request("/api/private/revenue-report"));
     expect(revenue).toMatchObject({
       ok: true,
       data: {
@@ -54,18 +110,12 @@ describe("mock — handleDemoRequest", () => {
       },
     });
     expect(
-      request("/api/private/revenue-summary", { from: params.to }),
+      request("/api/private/revenue-report", { from: params.to }),
     ).toMatchObject({ ok: false, error: { message: "Invalid time window" } });
-    expect(
-      request("/api/private/revenue-summary", {
-        __filterDsl: 'page.path eq "/checkout"',
-      }),
-    ).toMatchObject({
-      ok: false,
-      error: { message: "Filters are not supported for revenue" },
-    });
     for (const route of [
-      "revenue-summary",
+      "revenue-report",
+      "revenue-breakdown",
+      "revenue-orders",
       "events-records",
       "event-record-detail",
       "events-trend",

@@ -28,7 +28,6 @@ import {
   generateDemoEventTypeDetail,
   generateDemoEventTypeFieldValues,
   generateDemoEventTypes,
-  generateDemoRevenueSummary,
 } from "@/lib/demo/realtime/events";
 import { parseDemoInterval } from "@/lib/demo/realtime/filters";
 import { generateDemoFunnels } from "@/lib/demo/realtime/funnels";
@@ -40,6 +39,11 @@ import {
   generateDemoVisitorDetail,
   generateDemoVisitors,
 } from "@/lib/demo/realtime/journeys";
+import {
+  generateDemoRevenueBreakdown,
+  generateDemoRevenueOrders,
+  generateDemoRevenueReport,
+} from "@/lib/demo/realtime/revenue";
 import {
   generateDemoBrowserEngineTrend,
   generateDemoBrowserTrend,
@@ -97,7 +101,7 @@ export function handleDemoAnalyticsRoutes(
   // Public shares must not expose private event facts or business data.
   if (
     path.includes("/api/public/share/") &&
-    /\/(?:events-(?:summary|trend|records|compare-[^/]+)|event-(?:type-[^/]+|record-detail)|revenue-summary)$/.test(
+    /\/(?:events-(?:summary|trend|records|compare-[^/]+)|event-(?:type-[^/]+|record-detail)|revenue-(?:report|breakdown|orders))$/.test(
       path,
     ) &&
     !isPublicDashboardQueryPath(path.split("/").at(-1) ?? "")
@@ -312,8 +316,13 @@ export function handleDemoAnalyticsRoutes(
       params,
     );
   }
-  if (path.includes("/api/private/") && path.endsWith("/revenue-summary")) {
-    return generateDemoRevenueSummary(siteId, params);
+  if (path.includes("/api/private/")) {
+    if (path.endsWith("/revenue-report"))
+      return generateDemoRevenueReport(siteId, params);
+    if (path.endsWith("/revenue-breakdown"))
+      return generateDemoRevenueBreakdown(siteId, params);
+    if (path.endsWith("/revenue-orders"))
+      return generateDemoRevenueOrders(siteId, params);
   }
   if (path.includes("/event-record-detail")) {
     return generateDemoEventRecordDetail(siteId, params);

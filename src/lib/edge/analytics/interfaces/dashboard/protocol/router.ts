@@ -56,7 +56,9 @@ export const DASHBOARD_QUERY_PATHS = [
   "events-compare-title",
   "events-compare-hostname",
   "events-summary",
-  "revenue-summary",
+  "revenue-report",
+  "revenue-breakdown",
+  "revenue-orders",
   "events-trend",
   "events-records",
   "event-type-fields",
@@ -153,7 +155,9 @@ export function operationForQueryRoute(pathname: string): QueryOperation {
   if (pathname === "goal-timeseries") return "goal-timeseries";
   if (pathname === "team-dashboard") return "team-dashboard";
   if (pathname === "events-summary") return "event-summary";
-  if (pathname === "revenue-summary") return "revenue-summary";
+  if (pathname === "revenue-report") return "revenue-report";
+  if (pathname === "revenue-breakdown") return "revenue-breakdown";
+  if (pathname === "revenue-orders") return "revenue-orders";
   if (pathname === "events-trend") return "event-trend";
   if (pathname === "event-types") return "event-types";
   if (pathname === "event-type-detail") return "event-type-detail";

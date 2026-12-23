@@ -42,6 +42,7 @@ export const SITE_SEARCH_SECTIONS = [
   "events",
   "funnels",
   "goals",
+  "revenue",
   "retention",
   "geo",
   "devices",

@@ -1,4 +1,11 @@
 import type { PageRequest, PaginationMeta } from "@/lib/pagination";
+import type {
+  RevenueBreakdown,
+  RevenueDimension,
+  RevenueOrdersPage,
+  RevenueRefundState,
+  RevenueReport,
+} from "@/lib/revenue/report";
 
 import type { ExploreQuery, ExploreResult } from "./operations/explore";
 import type { JourneyAnalysisContext } from "./journey-analysis";
@@ -206,6 +213,23 @@ export interface RetentionQuery extends BaseQuery {
 /** Revenue summary: a site time window and an optional ISO 4217 currency. */
 export interface RevenueSummaryQuery extends BaseQuery {
   readonly currency?: string;
+}
+
+export interface RevenueReportQuery extends BaseQuery {
+  readonly interval: Interval;
+}
+
+export interface RevenueBreakdownQuery extends BaseQuery {
+  readonly dimension: RevenueDimension;
+  readonly currency: string;
+  readonly limit: number;
+}
+
+export interface RevenueOrdersQuery extends BaseQuery {
+  readonly currency: string;
+  readonly search?: string;
+  readonly refund?: RevenueRefundState;
+  readonly page: PageRequest;
 }
 
 export type LegacyEventQuery = BaseQuery & {
@@ -468,6 +492,18 @@ export interface CanonicalOperationMap {
   readonly "revenue-summary": {
     readonly query: RevenueSummaryQuery;
     readonly result: CanonicalRevenueSummaryResult;
+  };
+  readonly "revenue-report": {
+    readonly query: RevenueReportQuery;
+    readonly result: RevenueReport;
+  };
+  readonly "revenue-breakdown": {
+    readonly query: RevenueBreakdownQuery;
+    readonly result: RevenueBreakdown;
+  };
+  readonly "revenue-orders": {
+    readonly query: RevenueOrdersQuery;
+    readonly result: RevenueOrdersPage;
   };
   readonly "event-trend": {
     readonly query: LegacyEventQuery;

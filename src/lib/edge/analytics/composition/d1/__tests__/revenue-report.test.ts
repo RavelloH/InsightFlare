@@ -1,0 +1,452 @@
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import { handleRevenueContract } from "@/lib/edge/analytics/interfaces/dashboard/protocol/revenue";
+import { operationForQueryRoute } from "@/lib/edge/analytics/interfaces/dashboard/protocol/router";
+import type { Env } from "@/lib/edge/types";
+import {
+  analyticsFilterRegistry,
+  formatFilterDsl,
+  parseFilterDsl,
+  serializeFilterParams,
+} from "@/lib/filter-contract/index";
+import { withRevenueRow } from "@/lib/revenue/filters";
+import {
+  REVENUE_DIMENSIONS,
+  type RevenueBreakdown,
+  type RevenueOrdersPage,
+  type RevenueReport,
+} from "@/lib/revenue/report";
+
+const DAY = 86_400_000;
+const FROM = Date.parse("2026-08-10T00:00:00.000Z");
+const TO = FROM + 3 * DAY;
+
+let db: DatabaseSync;
+let env: Env;
+
+function visit(
+  id: string,
+  session: string,
+  startedAt: number,
+  values: Partial<
+    Record<
+      "pathname" | "country" | "utm_source" | "utm_medium" | "utm_campaign",
+      string
+    >
+  > = {},
+): void {
+  db.prepare(
+    `INSERT INTO visits(visit_id, site_id, site_pk, visitor_id, session_id, status, started_at,
+      last_activity_at, pathname, hostname, country, device_type, utm_source, utm_medium, utm_campaign)
+     VALUES (?, 'site-1', 1, ?, ?, 'finalized', ?, ?, ?, 'shop.test', ?, 'desktop', ?, ?, ?)`,
+  ).run(
+    id,
+    `visitor-${session}`,
+    session,
+    startedAt,
+    startedAt + 1000,
+    values.pathname ?? "/checkout",
+    values.country ?? "US",
+    values.utm_source ?? "",
+    values.utm_medium ?? "",
+    values.utm_campaign ?? "",
+  );
+}
+
+function event(
+  id: string,
+  nameId: number,
+  occurredAt: number,
+  properties: object,
+  identity: { visitId?: string; sessionId?: string; visitorId?: string } = {},
+): void {
+  db.prepare(
+    `INSERT INTO events(site_pk, event_id, event_name_id, occurred_at, received_at, source,
+      visit_id, session_id, visitor_id, properties_json, node_count, payload_bytes)
+     VALUES (1, ?, ?, ?, ?, 'server', ?, ?, ?, ?, 4, 40)`,
+  ).run(
+    id,
+    nameId,
+    occurredAt,
+    occurredAt,
+    identity.visitId ?? null,
+    identity.sessionId ?? null,
+    identity.visitorId ?? null,
+    JSON.stringify(properties),
+  );
+}
+
+const purchase = (
+  orderId: string,
+  at: number,
+  amountMinor: number,
+  extra: object = {},
+  identity = {},
+) =>
+  event(
+    `p-${orderId}`,
+    -1,
+    at,
+    { orderId, amountMinor, currency: "USD", ...extra },
+    identity,
+  );
+const refund = (
+  refundId: string,
+  orderId: string,
+  at: number,
+  amountMinor: number,
+  currency = "USD",
+) => event(refundId, -2, at, { refundId, orderId, amountMinor, currency });
+
+beforeEach(() => {
+  db = new DatabaseSync(":memory:");
+  db.exec(readFileSync("docs/schema.sql", "utf8"));
+  db.exec(`INSERT INTO site_identities(site_pk, site_id) VALUES (1, 'site-1');
+    PRAGMA foreign_keys = OFF;
+    INSERT INTO sites(id, team_id, name, domain, created_at)
+      VALUES ('site-1', 'team-1', 'Shop', 'shop.test', ${FROM / 1000 - 3_000_000});`);
+  env = {
+    DB: createSqliteD1Database(db),
+    DAILY_SALT_SECRET: "test-secret",
+  } as unknown as Env;
+
+  // Session a enters from a campaign and orders on a later page.
+  visit("a1", "a", FROM + 1000, {
+    pathname: "/pricing",
+    utm_source: "newsletter",
+    utm_medium: "email",
+    utm_campaign: "august",
+  });
+  visit("a2", "a", FROM + 2000);
+  purchase(
+    "a",
+    FROM + 3000,
+    1000,
+    { kind: "initial" },
+    {
+      visitId: "a2",
+    },
+  );
+  // Session b orders without a campaign, a day later.
+  visit("b1", "b", FROM + DAY, { country: "DE" });
+  purchase(
+    "b",
+    FROM + DAY + 1000,
+    2000,
+    { kind: "renewal" },
+    { visitId: "b1" },
+  );
+  // Orders without a usable visit.
+  purchase("none", FROM + 5000, 400);
+  purchase("missing", FROM + 6000, 500, {}, { visitId: "unknown" });
+  purchase("direct", FROM + 7000, 600, {}, { sessionId: "a" });
+  purchase("jpy", FROM + 8000, 300, { currency: "JPY" });
+  // An order of the campaign made before the window, refunded inside it.
+  visit("old1", "old", FROM - 5 * DAY, {
+    utm_source: "newsletter",
+    utm_medium: "email",
+    utm_campaign: "july",
+  });
+  purchase(
+    "old",
+    FROM - 5 * DAY + 1000,
+    5000,
+    { kind: "initial" },
+    {
+      visitId: "old1",
+    },
+  );
+  refund("r-old", "old", FROM + DAY, 700);
+  refund("r-b", "b", FROM + 2 * DAY, 2000);
+  refund("r-late", "a", TO + DAY, 250);
+  refund("r-unmatched", "gone", FROM + 9000, 50);
+});
+
+afterEach(() => db.close());
+
+async function read<T>(
+  operation: "revenue-report" | "revenue-breakdown" | "revenue-orders",
+  params: Record<string, string> = {},
+  filter?: string,
+): Promise<T> {
+  const url = new URL(`https://app.test/api/private/${operation}`);
+  for (const [key, value] of Object.entries({
+    from: String(FROM),
+    to: String(TO),
+    interval: "day",
+    timeZone: "UTC",
+    ...params,
+  }))
+    url.searchParams.set(key, value);
+  if (filter)
+    for (const [key, value] of serializeFilterParams(
+      parseFilterDsl(filter, analyticsFilterRegistry),
+      analyticsFilterRegistry,
+    ))
+      url.searchParams.append(key, value);
+  const response = await handleRevenueContract(env, "site-1", operation, url, {
+    request: new Request("https://app.test/"),
+  } as never);
+  const body = (await response.json()) as { data: T };
+  if (response.status !== 200)
+    throw new Error(`${response.status}: ${JSON.stringify(body)}`);
+  return body.data;
+}
+
+async function usd(filter?: string, params?: Record<string, string>) {
+  const report = await read<RevenueReport>("revenue-report", params, filter);
+  const row = report.currencies.find((item) => item.currency === "USD");
+  return row
+    ? [row.grossMinor, row.refundsMinor, row.netMinor, row.orders, row.refunds]
+    : null;
+}
+
+describe("revenue report", () => {
+  it("adds up each currency with its trend and identities", async () => {
+    for (const operation of [
+      "revenue-report",
+      "revenue-breakdown",
+      "revenue-orders",
+    ])
+      expect(operationForQueryRoute(operation)).toBe(operation);
+    const report = await read<RevenueReport>("revenue-report");
+    expect(report.timestamps).toEqual([FROM, FROM + DAY, FROM + 2 * DAY]);
+    expect(report.currencies.map((row) => row.currency)).toEqual([
+      "USD",
+      "JPY",
+    ]);
+    expect(report.currencies[0]).toEqual({
+      currency: "USD",
+      exponent: 2,
+      grossMinor: "4500",
+      refundsMinor: "2750",
+      netMinor: "1750",
+      orders: 5,
+      refunds: 3,
+      averageOrderValueMinor: "900",
+      identity: { visit: 2, direct: 1, missing: 1, none: 1 },
+      points: [
+        { bucket: 0, grossMinor: "2500", refundsMinor: "50", orders: 4 },
+        { bucket: 1, grossMinor: "2000", refundsMinor: "700", orders: 1 },
+        { bucket: 2, grossMinor: "0", refundsMinor: "2000", orders: 0 },
+      ],
+    });
+    expect(report.diagnostics).toEqual({
+      unmatchedRefunds: 1,
+      currencyMismatchedRefunds: 0,
+      overRefundedOrders: 0,
+    });
+  });
+
+  it("selects orders with a filter and lets refunds follow their order", async () => {
+    // Order properties also match orders without an identity.
+    expect(await usd('event.payload("/currency") eq "USD"')).toEqual([
+      "4500",
+      "2700",
+      "1800",
+      5,
+      2,
+    ]);
+    // The refund belongs to an order made before the window.
+    expect(await usd('event.payload("/kind") eq "initial"')).toEqual([
+      "1000",
+      "700",
+      "300",
+      1,
+      1,
+    ]);
+    // A campaign is the entry of the session, not the checkout page.
+    expect(await usd('utm.source eq "newsletter"')).toEqual([
+      "1600",
+      "700",
+      "900",
+      2,
+      1,
+    ]);
+    expect(await usd('geo.country eq "DE"')).toEqual([
+      "2000",
+      "2000",
+      "0",
+      1,
+      1,
+    ]);
+    // Refunds without a purchase and their checks need an unfiltered report.
+    const filtered = await read<RevenueReport>(
+      "revenue-report",
+      {},
+      'geo.country eq "DE"',
+    );
+    expect(filtered.diagnostics).toBeNull();
+    expect(await usd('geo.country eq "FR"')).toBeNull();
+  });
+
+  it("applies the session scope to every order of a matching session", async () => {
+    const pricing = 'page.path eq "/pricing"';
+    expect(await usd(pricing)).toBeNull();
+    // Includes the order that was sent with only the session ID.
+    expect(await usd(pricing, { scope: "session" })).toEqual([
+      "1600",
+      "0",
+      "1600",
+      2,
+      0,
+    ]);
+  });
+
+  it("supports conditions on what a visitor bought", async () => {
+    const bought =
+      'EVENT { $.key eq "system:@purchase" AND $.payload("/currency") eq "USD" }';
+    expect(await usd(`${bought} exists`, { scope: "visitor" })).toEqual([
+      "3000",
+      "2700",
+      "300",
+      2,
+      2,
+    ]);
+    expect(
+      await usd(`sum(${bought} -> payload("/amountMinor")) gte 1500`, {
+        scope: "visitor",
+      }),
+    ).toEqual(["2000", "2700", "-700", 1, 2]);
+  });
+
+  it("breaks down without losing orders", async () => {
+    const byChannel = await read<RevenueBreakdown>("revenue-breakdown", {
+      currency: "USD",
+      dimension: "channel",
+    });
+    expect(byChannel.other).toBeNull();
+    expect(
+      byChannel.items.map((row) => [
+        row.value,
+        row.grossMinor,
+        row.refundsMinor,
+        row.orders,
+      ]),
+    ).toEqual([
+      ["direct", "2000", "2000", 1],
+      ["email", "1600", "700", 2],
+      [null, "900", "50", 2],
+    ]);
+    for (const [dimension, values] of [
+      ["campaign", ["", "august", "july", null]],
+      ["country", ["DE", "US", null]],
+      ["device", ["desktop", null]],
+      ["kind", ["renewal", "", "initial", null]],
+      ["referrer", ["", null]],
+    ] as const) {
+      const { items } = await read<RevenueBreakdown>("revenue-breakdown", {
+        currency: "USD",
+        dimension,
+      });
+      expect(items.map((row) => row.value)).toEqual(values);
+      const sum = (key: "grossMinor" | "refundsMinor") =>
+        items.reduce((total, row) => total + Number(row[key]), 0);
+      expect([sum("grossMinor"), sum("refundsMinor")]).toEqual([4500, 2750]);
+    }
+    const short = await read<RevenueBreakdown>("revenue-breakdown", {
+      currency: "USD",
+      dimension: "campaign",
+      limit: "1",
+    });
+    expect(short.items).toHaveLength(2);
+    expect(short.other).toMatchObject({
+      values: 2,
+      grossMinor: "1600",
+      refundsMinor: "700",
+    });
+  });
+
+  it("turns every breakdown row into a filter with the same numbers", async () => {
+    for (const dimension of REVENUE_DIMENSIONS) {
+      const { items } = await read<RevenueBreakdown>("revenue-breakdown", {
+        currency: "USD",
+        dimension,
+      });
+      for (const row of items) {
+        if (row.value === null) continue;
+        const document = withRevenueRow(
+          { version: 1, root: null },
+          dimension,
+          row.value,
+        );
+        expect(
+          (await usd(formatFilterDsl(document)))?.slice(0, 4),
+          `${dimension}: ${row.value}`,
+        ).toEqual([row.grossMinor, row.refundsMinor, row.netMinor, row.orders]);
+      }
+    }
+  });
+
+  it("lists orders with their refunds, newest first", async () => {
+    const first = await read<RevenueOrdersPage>("revenue-orders", {
+      currency: "USD",
+      limit: "2",
+    });
+    expect(first.items).toEqual([
+      expect.objectContaining({
+        orderId: "b",
+        amountMinor: "2000",
+        refundedMinor: "2000",
+        kind: "renewal",
+        identity: "visit",
+        sessionId: "b",
+        channel: "direct",
+        country: "DE",
+      }),
+      expect.objectContaining({
+        orderId: "direct",
+        identity: "direct",
+        channel: "email",
+        country: null,
+      }),
+    ]);
+    const second = await read<RevenueOrdersPage>("revenue-orders", {
+      currency: "USD",
+      limit: "2",
+      cursor: first.pagination.nextCursor!,
+    });
+    expect(second.items.map((row) => row.orderId)).toEqual(["missing", "none"]);
+    expect(second.items[0]).toMatchObject({
+      identity: "missing",
+      sessionId: null,
+      channel: null,
+    });
+    const ids = async (params: Record<string, string>, filter?: string) =>
+      (
+        await read<RevenueOrdersPage>(
+          "revenue-orders",
+          { currency: "USD", ...params },
+          filter,
+        )
+      ).items.map((row) => row.orderId);
+    expect(await ids({ refund: "full" })).toEqual(["b"]);
+    // Refunded after the window.
+    expect(await ids({ refund: "partial" })).toEqual(["a"]);
+    expect(await ids({ refund: "none" })).toEqual([
+      "direct",
+      "missing",
+      "none",
+    ]);
+    expect(await ids({ search: "MISS" })).toEqual(["missing"]);
+    expect(await ids({}, 'utm.campaign eq "august"')).toEqual(["direct", "a"]);
+    await expect(
+      ids({ search: "other", cursor: first.pagination.nextCursor! }),
+    ).rejects.toThrow(/^400/);
+  });
+
+  it("rejects invalid requests", async () => {
+    for (const [operation, params] of [
+      ["revenue-report", { from: "nope" }],
+      ["revenue-breakdown", { currency: "usd", dimension: "channel" }],
+      ["revenue-breakdown", { currency: "USD", dimension: "city" }],
+      ["revenue-orders", {}],
+      ["revenue-orders", { currency: "USD", refund: "some" }],
+    ] as const)
+      await expect(read(operation, params)).rejects.toThrow(/^400/);
+  });
+});

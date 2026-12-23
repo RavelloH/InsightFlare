@@ -284,28 +284,3 @@ export interface EventRecordDetailContext {
     inp: number | null;
   };
 }
-
-/** Private dashboard revenue summary (`/api/private/revenue-summary`). */
-export interface RevenueCurrencySummaryData {
-  currency: string;
-  exponent: number | null;
-  grossMinor: string;
-  refundsMinor: string;
-  netMinor: string;
-  orders: number;
-  refunds: number;
-  averageOrderValueMinor: string | null;
-  refundRateSameWindow: number | null;
-}
-
-export interface RevenueSummaryData {
-  ok: true;
-  data: {
-    currencies: RevenueCurrencySummaryData[];
-    diagnostics: {
-      unmatchedRefunds: number;
-      currencyMismatchedRefunds: number;
-      overRefundedOrders: number;
-    };
-  };
-}

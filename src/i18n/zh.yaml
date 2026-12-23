@@ -39,6 +39,7 @@ navigation:
   events: 事件
   funnels: 漏斗
   goals: 目标
+  revenue: 收入
   campaigns: 推广
   visitors: 访客
   retention: 留存
@@ -956,6 +957,18 @@ filterBuilder:
     purchaseWithoutRefund:
       name: "购买但无退款记录"
       description: "筛选符合「购买但无退款记录」条件的访客。 此为分析示例，请根据站点实际路径、事件名称、Payload 属性和阈值调整。"
+    confirmedOrders:
+      name: "已确认订单"
+      description: "筛选由服务端以 @purchase 上报的订单。"
+    confirmedRenewals:
+      name: "已确认续费"
+      description: "筛选由服务端以 @purchase 上报的订阅续费。"
+    confirmedRepeatBuyers:
+      name: "已确认的复购访客"
+      description: "筛选服务端上报了至少两笔订单的访客。"
+    confirmedSpend:
+      name: "已确认消费满 100 USD"
+      description: "筛选服务端上报的订单合计至少 100 USD 的访客。请按站点实际情况调整币种与金额（以最小货币单位计）。"
     pageAndEventSession:
       name: "同时包含浏览和自定义事件"
       description: "筛选符合「同时包含浏览和自定义事件」条件的会话。"
@@ -1406,23 +1419,6 @@ sessionDetail:
   performanceTitle: 当前会话性能
   range: 范围
 events:
-  revenue:
-    title: "收入"
-    subtitle: "按币种统计服务端上报的已确认购买与退款。为分析口径，并非会计账目。"
-    empty: "此时间范围内没有购买或退款事件。从服务端发送 @purchase 与 @refund 事件即可查看收入。"
-    filtersIgnored: "收入不受仪表盘筛选条件影响。"
-    currency: "币种"
-    gross: "购买总额"
-    refunds: "退款"
-    net: "净收入"
-    orders: "订单数"
-    averageOrderValue: "平均订单价值"
-    refundRate: "退款率（同时间范围）"
-    diagnosticsTitle: "数据检查"
-    unmatchedRefunds: "找不到对应购买的退款"
-    currencyMismatchedRefunds: "币种与原购买不同的退款"
-    overRefundedOrders: "退款超过购买金额的订单"
-    loadFailed: "无法加载收入数据。"
   title: 自定义事件
   subtitle: 查看事件规模、上下文、事件载荷字段与原始触发记录。
   detailTitle: 事件详情
@@ -1563,6 +1559,57 @@ funnels:
   stepConversion: 步骤转化率
   dropOff: 流失
   updated: 更新于
+revenue:
+  title: "收入"
+  subtitle: "统计服务端上报的已确认购买与退款。为分析口径，并非会计账目。"
+  empty: "此时间范围内没有订单"
+  emptyHint: "从服务端发送 @purchase 与 @refund 事件即可在此查看收入。"
+  emptyFiltered: "没有符合筛选条件的订单"
+  emptyFilteredHint: "调整筛选条件或时间范围以查看其他订单。"
+  loadFailed: "无法加载收入数据。"
+  currency: "币种"
+  kind: "订单类型"
+  allKinds: "全部订单类型"
+  kindOneTime: "一次性购买"
+  kindInitial: "首次订阅"
+  kindRenewal: "续费"
+  unclassified: "未分类"
+  gross: "购买总额"
+  refunds: "退款"
+  net: "净收入"
+  orders: "订单数"
+  averageOrderValue: "平均订单价值"
+  linkedOrders: "已关联访客"
+  allLinked: "所有订单均已关联"
+  notLinked: "{none} 单没带身份 · {missing} 单找不到访问"
+  filterNotice: "筛选条件选中订单，退款跟随其订单。找不到对应购买的退款不计入。"
+  scopeNotice: "在当前筛选范围下，会计入符合条件的会话或访客的全部订单；没有对应身份的订单不计入。"
+  diagnosticsTitle: "数据检查"
+  unmatchedRefunds: "找不到对应购买的退款"
+  currencyMismatchedRefunds: "币种与原购买不同的退款"
+  overRefundedOrders: "退款超过购买金额的订单"
+  trendTitle: "收入趋势"
+  breakdownTitle: "收入细分"
+  breakdownHint: "按下单会话的入口来源统计，退款计入原订单的来源。点击一行即可筛选。"
+  campaign: "广告系列"
+  country: "国家/地区"
+  device: "设备"
+  unattributed: "无法归因"
+  otherValues: "其余 {count} 项"
+  noCampaign: "无广告系列"
+  ordersTitle: "订单"
+  searchOrders: "搜索订单号"
+  ordersEmpty: "没有符合条件的订单"
+  time: "时间"
+  orderId: "订单号"
+  amount: "金额"
+  refundStatus: "退款状态"
+  allRefundStates: "全部退款状态"
+  refundNone: "未退款"
+  refundPartial: "部分退款"
+  refundFull: "已退款"
+  visitNotFound: "找不到访问"
+  noIdentity: "没带身份"
 goals:
   title: 目标分析
   subtitle: 使用一个可复用的事件或页面条件衡量转化。

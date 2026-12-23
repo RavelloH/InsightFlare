@@ -274,6 +274,7 @@ export function DashboardShell({
             { key: "events", href: `${activeSiteBase}/events` },
             { key: "funnels", href: `${activeSiteBase}/funnels` },
             { key: "goals", href: `${activeSiteBase}/goals` },
+            { key: "revenue", href: `${activeSiteBase}/revenue` },
             { key: "retention", href: `${activeSiteBase}/retention` },
             { key: "geo", href: `${activeSiteBase}/geo` },
             { key: "devices", href: `${activeSiteBase}/devices` },

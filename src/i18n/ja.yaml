@@ -39,6 +39,7 @@ navigation:
   events: イベント
   funnels: ファネル
   goals: 目標
+  revenue: 収益
   campaigns: キャンペーン
   visitors: 訪問者
   retention: リテンション
@@ -957,6 +958,18 @@ filterBuilder:
     purchaseWithoutRefund:
       name: "返金記録のない購入者"
       description: "返金記録のない購入者に該当する訪問者を抽出します。 分析例です。サイトのパス、イベント名、Payloadの属性、しきい値に合わせて調整してください。"
+    confirmedOrders:
+      name: "確定済みの注文"
+      description: "サーバーが @purchase として報告した注文を抽出します。"
+    confirmedRenewals:
+      name: "確定済みの更新"
+      description: "サーバーが @purchase として報告したサブスクリプションの更新を抽出します。"
+    confirmedRepeatBuyers:
+      name: "確定済みのリピート購入者"
+      description: "サーバーが 2 件以上の注文を報告した訪問者を抽出します。"
+    confirmedSpend:
+      name: "確定済みの購入額が 100 USD 以上"
+      description: "サーバーが報告した注文の合計が 100 USD 以上の訪問者を抽出します。通貨と最小通貨単位の金額はサイトに合わせて調整してください。"
     pageAndEventSession:
       name: "ページ閲覧とイベントの両方があるセッション"
       description: "ページ閲覧とイベントの両方があるセッションに該当するセッションを抽出します。"
@@ -1407,23 +1420,6 @@ sessionDetail:
   performanceTitle: 現在のセッションパフォーマンス
   range: 範囲
 events:
-  revenue:
-    title: "収益"
-    subtitle: "サーバーから報告された確定済みの購入と返金を通貨別に集計します。会計帳簿ではなく分析用の値です。"
-    empty: "この期間に購入または返金イベントはありません。サーバーから @purchase と @refund イベントを送信すると収益が表示されます。"
-    filtersIgnored: "収益にはダッシュボードのフィルターは適用されません。"
-    currency: "通貨"
-    gross: "購入総額"
-    refunds: "返金"
-    net: "純収益"
-    orders: "注文数"
-    averageOrderValue: "平均注文額"
-    refundRate: "返金率（同期間）"
-    diagnosticsTitle: "データチェック"
-    unmatchedRefunds: "対応する購入がない返金"
-    currencyMismatchedRefunds: "購入と異なる通貨の返金"
-    overRefundedOrders: "購入額を超えて返金された注文"
-    loadFailed: "収益を読み込めませんでした。"
   title: カスタムイベント
   subtitle: イベント数、コンテキスト、ペイロードフィールド、元の発火記録を確認します。
   detailTitle: イベント詳細
@@ -1566,6 +1562,57 @@ funnels:
   stepConversion: ステップコンバージョン率
   dropOff: 離脱
   updated: 更新
+revenue:
+  title: "収益"
+  subtitle: "サーバーから報告された確定済みの購入と返金を集計します。会計帳簿ではなく分析用の値です。"
+  empty: "この期間に注文はありません"
+  emptyHint: "サーバーから @purchase と @refund イベントを送信すると、ここに収益が表示されます。"
+  emptyFiltered: "フィルターに一致する注文はありません"
+  emptyFilteredHint: "フィルターまたは期間を変更すると、他の注文を確認できます。"
+  loadFailed: "収益を読み込めませんでした。"
+  currency: "通貨"
+  kind: "注文の種類"
+  allKinds: "すべての種類"
+  kindOneTime: "単発購入"
+  kindInitial: "初回サブスクリプション"
+  kindRenewal: "更新"
+  unclassified: "未分類"
+  gross: "購入総額"
+  refunds: "返金"
+  net: "純収益"
+  orders: "注文数"
+  averageOrderValue: "平均注文額"
+  linkedOrders: "訪問者に紐づく注文"
+  allLinked: "すべての注文が紐づいています"
+  notLinked: "識別情報なし {none} 件 · 訪問が不明 {missing} 件"
+  filterNotice: "フィルターは注文を選択し、返金は元の注文に従います。対応する購入がない返金は集計されません。"
+  scopeNotice: "このフィルター範囲では、一致するセッションまたは訪問者のすべての注文が集計されます。該当する識別情報のない注文は除外されます。"
+  diagnosticsTitle: "データチェック"
+  unmatchedRefunds: "対応する購入がない返金"
+  currencyMismatchedRefunds: "購入と異なる通貨の返金"
+  overRefundedOrders: "購入額を超えて返金された注文"
+  trendTitle: "収益の推移"
+  breakdownTitle: "収益の内訳"
+  breakdownHint: "注文したセッションの流入元で集計します。返金は元の注文の流入元に計上されます。行を選択すると絞り込めます。"
+  campaign: "キャンペーン"
+  country: "国/地域"
+  device: "デバイス"
+  unattributed: "帰属不明"
+  otherValues: "その他 {count} 件"
+  noCampaign: "キャンペーンなし"
+  ordersTitle: "注文"
+  searchOrders: "注文 ID を検索"
+  ordersEmpty: "一致する注文はありません"
+  time: "日時"
+  orderId: "注文 ID"
+  amount: "金額"
+  refundStatus: "返金状況"
+  allRefundStates: "すべての返金状況"
+  refundNone: "返金なし"
+  refundPartial: "一部返金"
+  refundFull: "返金済み"
+  visitNotFound: "訪問が見つかりません"
+  noIdentity: "識別情報なし"
 goals:
   title: 目標
   subtitle: 再利用可能なイベントまたはページ条件でコンバージョンを測定します。
