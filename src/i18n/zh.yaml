@@ -1852,6 +1852,7 @@ siteSettings:
     rulesTitle: "合并与映射"
     description: "多数网站无需设置。需要整理报表中的页面路径或事件名称时再使用。"
     ruleCount: "{count} 条规则"
+    unset: "未设置"
     modified: "有未保存的修改"
     invalid: "设置需要调整"
   pathAliases:
@@ -2419,7 +2420,6 @@ siteSettings:
     actionsDescription: 普通行表示屏蔽；在规则前加 - 表示允许。如果多行同时匹配，则最后一条匹配行决定结果。
     actionBlock: 匹配 {example} 时屏蔽
     actionAllow: 匹配 {example} 时允许
-    statusEmpty: 当前无任何针对 {field} 的屏蔽规则。
     statusValid: 当前规则有效。
     statusInvalid: 当前规则无效，请点击右侧“帮助”获取详细信息。
     errorInvalidRule: 无效规则。

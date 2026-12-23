@@ -19,7 +19,7 @@ export function RuleDisclosure({
 }: {
   icon: ReactNode;
   title: string;
-  description: string;
+  description?: string;
   copy: AppMessages["siteSettings"]["advanced"];
   count: number;
   valid: boolean;
@@ -44,9 +44,11 @@ export function RuleDisclosure({
               {icon}
               {title}
             </span>
-            <span className="block font-normal text-muted-foreground">
-              {description}
-            </span>
+            {description && (
+              <span className="block font-normal text-muted-foreground">
+                {description}
+              </span>
+            )}
           </span>
           <AutoTransition
             as="span"
@@ -54,7 +56,11 @@ export function RuleDisclosure({
             transitionKey={status}
             duration={0.14}
           >
-            {status !== "none" && (
+            {status === "none" ? (
+              <span className="font-normal text-muted-foreground">
+                {copy.unset}
+              </span>
+            ) : (
               <Badge
                 data-rule-status={status}
                 variant={status === "invalid" ? "destructive" : "outline"}

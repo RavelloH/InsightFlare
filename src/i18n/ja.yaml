@@ -1857,6 +1857,7 @@ siteSettings:
     rulesTitle: "統合と変換"
     description: "ほとんどのサイトでは設定不要です。レポートのページパスやイベント名を整理したいときに使います。"
     ruleCount: "ルール {count} 件"
+    unset: "未設定"
     modified: "未保存の変更があります"
     invalid: "設定の確認が必要"
   pathAliases:
@@ -2424,7 +2425,6 @@ siteSettings:
     actionsDescription: 通常の行は一致をブロックします。ルールの先頭に - を付けると許可します。複数の行が一致した場合は、最後に一致した行が結果を決めます。
     actionBlock: "{example} に一致した場合はブロック"
     actionAllow: "{example} に一致した場合は許可"
-    statusEmpty: "{field} に対するブロックルールは現在ありません。"
     statusValid: 現在のルールは有効です。
     statusInvalid: 現在のルールは無効です。詳しくは右側の「ヘルプ」をクリックしてください。
     errorInvalidRule: 無効なルールです。

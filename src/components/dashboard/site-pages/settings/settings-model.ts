@@ -120,7 +120,6 @@ export interface BlockingRuleDialogCopy {
   actionsDescription: string;
   actionBlock: string;
   actionAllow: string;
-  statusEmpty: string;
   statusValid: string;
   statusInvalid: string;
   errorInvalidRule: string;

@@ -1884,6 +1884,7 @@ siteSettings:
     rulesTitle: "Grouping and mapping"
     description: "Most sites can skip these. Use them to tidy up page paths and event names in your reports."
     ruleCount: "Rules: {count}"
+    unset: "Not set"
     modified: "Unsaved changes"
     invalid: "Needs attention"
   pathAliases:
@@ -2459,7 +2460,6 @@ siteSettings:
       it. If multiple lines match, the last matching line wins.
     actionBlock: Blocks when {example} matches
     actionAllow: Allows when {example} matches
-    statusEmpty: No blocking rules are currently set for {field}.
     statusValid: The current rules are valid.
     statusInvalid: The current rules are invalid. Click Help on the right for details.
     errorInvalidRule: Invalid rule.

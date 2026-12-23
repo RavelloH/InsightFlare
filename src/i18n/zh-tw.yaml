@@ -1855,6 +1855,7 @@ siteSettings:
     rulesTitle: "合併與對應"
     description: "多數網站無需設定。需要整理報表中的頁面路徑或事件名稱時再使用。"
     ruleCount: "{count} 條規則"
+    unset: "未設定"
     modified: "有未儲存的變更"
     invalid: "設定需要調整"
   pathAliases:
@@ -2422,7 +2423,6 @@ siteSettings:
     actionsDescription: 一般規則會遮蔽；在規則前加上 - 表示允許。如果多條規則同時符合，則以最後符合的規則為準。
     actionBlock: 符合 {example} 時遮蔽
     actionAllow: 符合 {example} 時允許
-    statusEmpty: 目前無任何針對 {field} 的遮蔽規則。
     statusValid: 目前規則有效。
     statusInvalid: 目前規則無效，請點選右側“幫助”取得詳細資訊。
     errorInvalidRule: 無效規則。

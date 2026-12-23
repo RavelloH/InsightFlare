@@ -4,12 +4,12 @@ import {
   CardHeader,
   CardTitle,
 } from "@insightflare/ui/card";
-import { RiListSettingsLine } from "@remixicon/react";
+import { RiForbidLine, RiListSettingsLine } from "@remixicon/react";
 
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 
-import { BlockingRuleEditorCard } from "./blocking-rule-controls";
+import { BlockingRuleRow } from "./blocking-rule-controls";
 import { OrdinaryEventProjectionSettings } from "./ordinary-event-projection-settings";
 import { PathAliasSettings } from "./path-alias-settings";
 import {
@@ -75,33 +75,42 @@ export function RulesSection({
           </div>
         </Card>
       )}
-      <div className="space-y-1 pt-2 lg:col-span-2">
-        <h3 className="text-sm font-medium">{copy.sections.blocking.title}</h3>
-        <p className="text-sm text-muted-foreground">
-          {copy.sections.blocking.description}
-        </p>
-      </div>
-      {BLOCKING_RULE_FIELD_DEFINITIONS.map(({ field, icon }) => (
-        <BlockingRuleEditorCard
-          key={field}
-          field={field}
-          icon={icon}
-          locale={locale}
-          copy={copy.blockingRulesFields[field]}
-          dialogCopy={copy.blockingRulesDialogs}
-          value={draft.blocking[field]}
-          errors={errors[field]}
-          conflict={
-            field === "queryParameters" && queryRuleConflict(state).rules
-              ? copy.queryRulesInert
-              : undefined
-          }
-          disabled={disabled}
-          onChange={(value) =>
-            onChange({ blocking: { ...draft.blocking, [field]: value } })
-          }
-        />
-      ))}
+      <Card className="gap-4 pb-0 lg:col-span-2">
+        <CardHeader>
+          <CardTitle className="inline-flex items-center gap-2">
+            <RiForbidLine className="size-4" />
+            {copy.sections.blocking.title}
+          </CardTitle>
+          <CardDescription>
+            {copy.sections.blocking.description}
+          </CardDescription>
+        </CardHeader>
+        <div>
+          {BLOCKING_RULE_FIELD_DEFINITIONS.map(({ field, icon }) => (
+            <BlockingRuleRow
+              key={field}
+              field={field}
+              icon={icon}
+              locale={locale}
+              copy={copy.blockingRulesFields[field]}
+              advancedCopy={copy.advanced}
+              dialogCopy={copy.blockingRulesDialogs}
+              value={draft.blocking[field]}
+              saved={saved.blocking[field]}
+              errors={errors[field]}
+              conflict={
+                field === "queryParameters" && queryRuleConflict(state).rules
+                  ? copy.queryRulesInert
+                  : undefined
+              }
+              disabled={disabled}
+              onChange={(value) =>
+                onChange({ blocking: { ...draft.blocking, [field]: value } })
+              }
+            />
+          ))}
+        </div>
+      </Card>
     </SettingsSection>
   );
 }
