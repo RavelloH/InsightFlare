@@ -1118,6 +1118,7 @@ async function readPrivateCanvasBatch<T extends PrivateCanvasPreviewCard>(
           {
             ...input,
             card,
+            visibleOnly: true,
             scheduler,
           },
           group,
@@ -2451,6 +2452,7 @@ async function canvasCardData(
   return readSinglePrivateCanvasCard(request, env, {
     ...input,
     card,
+    visibleOnly: request.method === "GET",
     ownerDraftNativeReads,
   });
 }

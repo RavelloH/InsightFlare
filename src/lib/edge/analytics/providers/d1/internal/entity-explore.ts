@@ -94,6 +94,7 @@ type EntityStatistic = ExploreStatistic<{ readonly field: EntityValue }>;
 /** How one requested measure is finished from the merged atoms. */
 type EntityOutput = { readonly id: string } & (
   | { readonly from: "entities" }
+  | { readonly from: "known"; readonly count: string }
   | { readonly from: "atom"; readonly atom: string; readonly count: boolean }
   | { readonly from: "ratio"; readonly over: string; readonly count: string }
 );
@@ -146,6 +147,10 @@ function atomsFor(input: EntityExploreQuery) {
       };
     }
     const field = m.field.field;
+    if (m.operation === "count_present") {
+      add(field, "sum");
+      return { id: m.id, from: "known", count: `n_${field}` };
+    }
     if (m.operation === "avg")
       return {
         id: m.id,
@@ -277,7 +282,8 @@ async function readEntities(
   ];
   const averaged = new Set(
     outputs.flatMap((output) =>
-      output.from === "ratio" && output.count !== "entities"
+      output.from === "known" ||
+      (output.from === "ratio" && output.count !== "entities")
         ? [output.count]
         : [],
     ),
@@ -504,6 +510,8 @@ async function readEntities(
         measures: Object.fromEntries(
           outputs.map((output) => {
             if (output.from === "entities") return [output.id, group.entities];
+            if (output.from === "known")
+              return [output.id, group.values[output.count] ?? 0];
             if (output.from === "ratio") {
               const count =
                 output.count === "entities"

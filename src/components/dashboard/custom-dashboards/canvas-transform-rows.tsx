@@ -1,4 +1,11 @@
-import { CANVAS_SORT_MAX_ROWS } from "@/lib/analytics/canvas-transforms-schema";
+import { Fragment } from "react";
+
+import {
+  CANVAS_SORT_MAX_ROWS,
+  type CoarserTimeInterval,
+  coarserTimeIntervals,
+  groupCompanionFields,
+} from "@/lib/analytics/canvas-transforms-schema";
 
 import type { ParameterKit } from "./canvas-transform-kit";
 import type { Step } from "./canvas-transform-parts";
@@ -182,13 +189,144 @@ function ConditionParameters({
   );
 }
 
-export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
-  const { copy, field, choose, fieldList } = kit;
+/** What to call the second field of a summary, which depends on its use. */
+const companionLabel = (operator: string, name: string) =>
+  name === "denominatorFieldId"
+    ? "divideBy"
+    : name === "meanFieldId"
+      ? "averageField"
+      : operator === "pooledVariance"
+        ? "countField"
+        : "weightBy";
+
+/** Two branches of one query need no names; separate queries do. */
+export function UnionParameters({ draft, set, kit }: KindProps<"union">) {
+  const { copy, choose } = kit;
+  const { source } = draft.params;
+  const change = (next: typeof source) =>
+    set({
+      ...draft,
+      params: { mode: "append", ...(next ? { source: next } : {}) },
+    });
   return (
     <>
-      {fieldList(copy("groupBy"), copy("key"), draft.params.keys, (keys) =>
-        set({ ...draft, params: { ...draft.params, keys } }),
+      <Pick
+        label={copy("appendSource")}
+        value={source ? "named" : "unnamed"}
+        options={choose("appendSource", ["unnamed", "named"])}
+        onChange={(mode) =>
+          change(
+            mode === "named"
+              ? (source ?? { as: "source", labels: ["", ""] })
+              : undefined,
+          )
+        }
+      />
+      {source ? (
+        <>
+          <p className="text-xs text-muted-foreground">
+            {copy("appendSourceHint")}
+          </p>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Text
+              label={copy("appendFirst")}
+              value={source.labels[0]}
+              onChange={(name) =>
+                change({ ...source, labels: [name, source.labels[1]] })
+              }
+            />
+            <Text
+              label={copy("appendSecond")}
+              value={source.labels[1]}
+              onChange={(name) =>
+                change({ ...source, labels: [source.labels[0], name] })
+              }
+            />
+            <Text
+              label={copy("outputName")}
+              value={source.as}
+              onChange={(as) => change({ ...source, as })}
+            />
+          </div>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+export function GapFillParameters({ draft, set, kit }: KindProps<"gapFill">) {
+  const { copy, field, choose, known, times } = kit;
+  const p = draft.params;
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      {field(
+        copy("timeField"),
+        p.timeField,
+        (timeField) => set({ ...draft, params: { ...p, timeField } }),
+        times.length
+          ? known.filter(({ value }) => times.some(({ id }) => id === value))
+          : known,
       )}
+      <Pick
+        label={copy("missingPeriods")}
+        value={p.missing}
+        options={choose("missingPeriods", [
+          "empty",
+          "previous",
+          "next",
+          "linear",
+        ])}
+        onChange={(value) => {
+          const missing = (
+            ["empty", "previous", "next", "linear"] as const
+          ).find((item) => item === value);
+          if (missing) set({ ...draft, params: { ...p, missing } });
+        }}
+      />
+    </div>
+  );
+}
+
+export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
+  const { copy, field, choose, fieldList, times } = kit;
+  const { time } = draft.params;
+  const key = times.find(({ id }) => draft.params.keys.includes(id));
+  const longer = key ? coarserTimeIntervals(key.interval) : [];
+  return (
+    <>
+      {fieldList(copy("groupBy"), copy("key"), draft.params.keys, (keys) => {
+        const { time: _time, ...params } = draft.params;
+        set({
+          ...draft,
+          params: {
+            ...params,
+            ...(time && keys.includes(time.fieldId) ? { time } : {}),
+            keys,
+          },
+        });
+      })}
+      {longer.length || time ? (
+        <Pick
+          label={copy("timeStep")}
+          value={time?.interval ?? "asQueried"}
+          options={choose("timeStep", ["asQueried", ...longer])}
+          onChange={(value) => {
+            const { time: _time, ...params } = draft.params;
+            const interval = longer.find(
+              (item): item is CoarserTimeInterval => item === value,
+            );
+            set({
+              ...draft,
+              params: {
+                ...params,
+                ...(interval && key
+                  ? { time: { fieldId: key.id, interval } }
+                  : {}),
+              },
+            });
+          }}
+        />
+      ) : null}
       <List
         label={copy("measures")}
         itemLabel={copy("measure")}
@@ -210,6 +348,8 @@ export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
                 "sum",
                 "avg",
                 "weightedAvg",
+                "ratioOfSums",
+                "pooledVariance",
                 "min",
                 "max",
                 "countRows",
@@ -217,10 +357,26 @@ export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
                 "countDistinct",
               ])}
               onChange={(operator) => {
-                const { fieldId = "", weightFieldId = "", ...rest } = m;
+                const {
+                  fieldId = "",
+                  weightFieldId = "",
+                  denominatorFieldId = "",
+                  meanFieldId = "",
+                  ...rest
+                } = m;
                 if (operator === "countRows") edit({ ...rest, operator });
                 else if (operator === "weightedAvg")
                   edit({ ...rest, operator, fieldId, weightFieldId });
+                else if (operator === "ratioOfSums")
+                  edit({ ...rest, operator, fieldId, denominatorFieldId });
+                else if (operator === "pooledVariance")
+                  edit({
+                    ...rest,
+                    operator,
+                    fieldId,
+                    meanFieldId,
+                    weightFieldId,
+                  });
                 else if (
                   operator === "sum" ||
                   operator === "avg" ||
@@ -246,13 +402,15 @@ export function GroupParameters({ draft, set, kit }: KindProps<"group">) {
               value={m.as}
               onChange={(as) => edit({ ...m, as })}
             />
-            {m.operator === "weightedAvg"
-              ? field(
-                  `${copy("weightBy")} ${index + 1}`,
-                  m.weightFieldId ?? "",
-                  (weightFieldId) => edit({ ...m, weightFieldId }),
-                )
-              : null}
+            {groupCompanionFields(m.operator).map((name) => (
+              <Fragment key={name}>
+                {field(
+                  `${copy(companionLabel(m.operator, name))} ${index + 1}`,
+                  m[name] ?? "",
+                  (id) => edit({ ...m, [name]: id }),
+                )}
+              </Fragment>
+            ))}
             <div className="grid gap-3 sm:col-span-3">
               <Pick
                 label={`${copy("rowsIncluded")} ${index + 1}`}
@@ -307,6 +465,7 @@ export function WindowParameters({ draft, set, kit }: KindProps<"window">) {
             "rollingAvg",
             "rollingSum",
             "cumulativeSum",
+            "cumulativeAvg",
             "difference",
             "rateOfChange",
             "lag",
@@ -319,6 +478,7 @@ export function WindowParameters({ draft, set, kit }: KindProps<"window">) {
                 "rollingAvg",
                 "rollingSum",
                 "cumulativeSum",
+                "cumulativeAvg",
                 "difference",
                 "rateOfChange",
                 "lag",

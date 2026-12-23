@@ -32,6 +32,7 @@ export const KINDS = [
   "filter",
   "sort",
   "group",
+  "gapFill",
   "window",
   "normalize",
   "cast",
@@ -104,6 +105,13 @@ export function initial(
         kind,
         inputs: first,
         params: { keys: [], measures: [measure(0)] },
+      };
+    case "gapFill":
+      return {
+        id,
+        kind,
+        inputs: first,
+        params: { timeField: "", missing: "empty" },
       };
     case "window":
       return {

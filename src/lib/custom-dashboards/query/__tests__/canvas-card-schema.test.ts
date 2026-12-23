@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { showcaseCardCases } from "@/components/dashboard/custom-dashboards/__tests__/canvas-showcase-cases";
 import * as canvasRuntime from "@/lib/analytics/canvas-transforms";
-import { type DatasetColumn, datasetValue } from "@/lib/analytics/dataset";
+import {
+  type DatasetColumn,
+  type DatasetTable,
+  datasetValue,
+} from "@/lib/analytics/dataset";
 import {
   applyPrivateCanvasVisitProject,
   buildPrivateCanvasVisitCard,
@@ -604,6 +608,245 @@ describe("static card schema", () => {
     expect(distinct.error.issues.map(({ path }) => path)).toContainEqual([
       "transforms",
       2,
+      "inputs",
+    ]);
+  });
+
+  it("infers named appends and combined statistics exactly as they run", () => {
+    const field = { kind: "session", field: "durationMs" };
+    const query = (id: string, siteId: string) => ({
+      id,
+      kind: "explore",
+      source: { type: "site", siteId },
+      context: { filterMode: "inherit" },
+      definition: {
+        source: "session",
+        grain: "session",
+        dimensions: [
+          { id: "country", field: { kind: "session", field: "country" } },
+        ],
+        measures: [
+          { id: "sum", operation: "sum", field },
+          { id: "known", operation: "count_present", field },
+          { id: "mean", operation: "avg", field },
+        ],
+        statistics: [{ id: "spread", operation: "stddev_sample", field }],
+      },
+    });
+    const union = {
+      id: "both",
+      kind: "union",
+      inputs: ["a", "b"],
+      params: {
+        mode: "append",
+        source: { as: "site", labels: ["Alpha", "Beta"] },
+      },
+    };
+    const overall = {
+      id: "overall",
+      kind: "group",
+      inputs: ["a"],
+      params: {
+        keys: ["country"],
+        measures: [
+          {
+            as: "mean",
+            fieldId: "sum",
+            denominatorFieldId: "known",
+            operator: "ratioOfSums",
+          },
+          {
+            as: "spread",
+            fieldId: "spread",
+            meanFieldId: "mean",
+            weightFieldId: "known",
+            operator: "pooledVariance",
+          },
+        ],
+      },
+    };
+    const raw = {
+      id: "report",
+      queries: [query("a", "site-a"), query("b", "site-b")],
+      transforms: [overall, union],
+      visualization: {
+        mode: "preset",
+        presetId: "table",
+        presetVersion: 1,
+        bindings: {
+          dimensions: [{ datasetId: "both", fieldId: "site" }],
+          measures: [{ datasetId: "both", fieldId: "known" }],
+        },
+      },
+    };
+    const card = dashboardCardV2Schema.parse(raw);
+    const inferred = inferCanvasCardSchema(card);
+    const columnsOf = (id: string) => {
+      const item = inferred.get(id);
+      if (item?.status !== "known") throw new Error(JSON.stringify(item));
+      return item.columns;
+    };
+    const table = (id: string) =>
+      ({
+        id,
+        kind: "table",
+        columns: columnsOf(id),
+        rows: [
+          {
+            key: [datasetValue("DE")],
+            values: {
+              country: datasetValue("DE"),
+              sum: datasetValue(30),
+              known: datasetValue(4),
+              mean: datasetValue(7.5),
+              spread: datasetValue("2"),
+            },
+          },
+        ],
+        metadata: {
+          factSource: "session",
+          grain: "session",
+          precision: "exact",
+          completeness: "complete",
+          provenance: "raw",
+          truncated: false,
+          cursor: null,
+          window: { fromMs: 0, toMs: 1, timeZone: "UTC" },
+        },
+      }) as DatasetTable;
+    const ran = canvasRuntime.executeCanvasTransforms(
+      [table("a"), table("b")],
+      card.transforms,
+    );
+    if (!ran.ok) throw new Error(JSON.stringify(ran.issue));
+    for (const id of ["overall", "both"])
+      expect(columnsOf(id)).toEqual(
+        (ran.datasets.get(id) as DatasetTable).columns,
+      );
+    const values = (ran.datasets.get("overall") as DatasetTable).rows[0]!
+      .values;
+    expect(values.mean).toEqual(datasetValue(7.5));
+    expect(Number((values.spread as { value: unknown }).value)).toBeCloseTo(
+      2,
+      12,
+    );
+
+    // Separate queries need names, and a spread needs its own field's parts.
+    const wrong = (step: object) => {
+      const parsed = dashboardCardV2Schema.safeParse({
+        ...raw,
+        transforms: [{ ...step, id: "both" }],
+      });
+      return parsed.success
+        ? inferCanvasCardSchema(parsed.data).get("both")
+        : parsed.error.issues.map(({ path }) => path.slice(0, 3));
+    };
+    expect(
+      wrong({ ...union, params: { mode: "append" } } as typeof union),
+    ).toContainEqual(["transforms", 0, "inputs"]);
+    expect(
+      wrong({
+        ...union,
+        params: {
+          mode: "append",
+          source: { as: "known", labels: ["Alpha", "Beta"] },
+        },
+      }),
+    ).toMatchObject({ status: "error", code: "duplicate_field" });
+    const [, spread] = overall.params.measures;
+    const swapped = {
+      ...overall,
+      params: { keys: [], measures: [{ ...spread, weightFieldId: "sum" }] },
+    };
+    expect(wrong(swapped)).toMatchObject({
+      status: "error",
+      code: "unsupported_shape",
+    });
+  });
+
+  it("infers filled and combined periods, and fills only a query", () => {
+    const card = (transforms: unknown[]) =>
+      dashboardCardV2Schema.safeParse({
+        id: "c",
+        queries: [
+          {
+            id: "q",
+            kind: "explore",
+            source: { type: "site", siteId: "s" },
+            context: { filterMode: "inherit" },
+            definition: {
+              source: "visit",
+              dimensions: [
+                { id: "at", field: { kind: "visit", field: "visitedAt" } },
+              ],
+              interval: "hour",
+              measures: [{ id: "views", operation: "metric", metric: "views" }],
+            },
+          },
+        ],
+        transforms,
+        visualization: {
+          mode: "preset",
+          presetId: "metric",
+          presetVersion: 1,
+          bindings: { value: [{ datasetId: "q", fieldId: "views" }] },
+        },
+      });
+    const fill = (input: string, missing: string) => ({
+      id: "filled",
+      kind: "gapFill",
+      inputs: [input],
+      params: { timeField: "at", missing },
+    });
+    const days = (interval: string) => ({
+      id: "days",
+      kind: "group",
+      inputs: ["filled"],
+      params: {
+        keys: ["at"],
+        time: { fieldId: "at", interval },
+        measures: [{ as: "views", fieldId: "views", operator: "sum" }],
+      },
+    });
+    const parsed = card([fill("q", "empty"), days("week")]);
+    if (!parsed.success) throw parsed.error;
+    const inferred = inferCanvasCardSchema(parsed.data);
+    expect(inferred.get("filled")).toMatchObject({
+      status: "known",
+      grain: "hour",
+      columns: [{ id: "at", timeInterval: "hour" }, { id: "views" }],
+    });
+    expect(inferred.get("days")).toMatchObject({
+      status: "known",
+      grain: "week",
+      columns: [
+        { id: "at", timeInterval: "week" },
+        { id: "views", additivity: "additive" },
+      ],
+    });
+    // Estimates cannot be added up.
+    const estimated = card([fill("q", "linear"), days("day")]);
+    if (!estimated.success) throw estimated.error;
+    expect(inferCanvasCardSchema(estimated.data).get("days")).toMatchObject({
+      status: "error",
+      code: "unsupported_shape",
+    });
+    const late = card([
+      {
+        id: "first",
+        kind: "filter",
+        inputs: ["q"],
+        params: {
+          mode: "all",
+          predicates: [{ fieldId: "views", operator: "isPresent" }],
+        },
+      },
+      fill("first", "empty"),
+    ]);
+    expect(late.success).toBe(false);
+    expect(late.error!.issues.map(({ path }) => path)).toContainEqual([
+      "transforms",
+      1,
       "inputs",
     ]);
   });

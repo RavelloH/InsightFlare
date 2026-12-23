@@ -8,8 +8,8 @@ import {
   planNamedCanvasFormulaOutput,
 } from "@/lib/analytics/canvas-transforms";
 import {
+  canAppendCanvasInputs,
   CANVAS_TRANSFORM_LIMITS,
-  canvasAppendOrigin,
   type CanvasDemandTransform,
   type CanvasTransform,
   canvasTransformSchema,
@@ -31,6 +31,7 @@ import {
   isCanvasPivotGeneratedFieldId,
   projectCanvasColumns,
 } from "@/lib/analytics/canvas-transforms-table";
+import { gapFillColumns } from "@/lib/analytics/canvas-transforms-time";
 import {
   coveredVisitPeriodColumns,
   coveredVisitPrefixColumns,
@@ -498,6 +499,33 @@ export function compileScopedVisitAlignmentGraph(
   }
 }
 
+function collectDatasetRefs(value: unknown, into: Set<string>): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectDatasetRefs(item, into);
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  for (const [key, child] of Object.entries(value))
+    if (key === "datasetId" && typeof child === "string") into.add(child);
+    else collectDatasetRefs(child, into);
+}
+
+/** The queries and steps a card's visualization is made from. Undefined when
+ * the visualization names no field, because it then picks from every result. */
+export function visibleCanvasDatasets(card: {
+  readonly transforms: readonly Pick<CanvasTransform, "id" | "inputs">[];
+  readonly visualization: unknown;
+}): ReadonlySet<string> | undefined {
+  const live = new Set<string>();
+  collectDatasetRefs(card.visualization, live);
+  if (!live.size) return undefined;
+  for (let index = card.transforms.length - 1; index >= 0; index--) {
+    const step = card.transforms[index]!;
+    if (live.has(step.id)) for (const input of step.inputs) live.add(input);
+  }
+  return live;
+}
+
 export interface CanvasDemandPlan {
   /** Full validated stored graph for scope/policy checks, never the live subset. */
   readonly card: DashboardCardV2;
@@ -818,8 +846,10 @@ function declaredColumns(
         rawVisitHourColumns,
         rawVisitHourColumns.find((c) => c.id === "views")!,
       );
+    case "gapFill":
+      return gapFillColumns(node, inputs[0]!, { path });
     case "union":
-      return canvasAppendColumns(inputs[0]!, inputs[1]!, { path });
+      return canvasAppendColumns(inputs[0]!, inputs[1]!, { path }, node);
     case "formula":
       return inferCanvasFormulaColumns(node, inputs, { path });
     case "normalize":
@@ -888,6 +918,7 @@ function inferDynamicCanvasColumns(
   };
   const wildcard = first.deferred?.generated ?? false;
   switch (node.kind) {
+    case "gapFill":
     case "fillTimeGaps":
     case "compareStoredPeriods":
     case "runningHourlyMean":
@@ -965,7 +996,14 @@ function inferDynamicCanvasColumns(
         return false;
       });
       const measures = node.params.measures.flatMap((m, i) => {
-        const resolved = (["fieldId", "weightFieldId"] as const).map(
+        const resolved = (
+          [
+            "fieldId",
+            "weightFieldId",
+            "denominatorFieldId",
+            "meanFieldId",
+          ] as const
+        ).map(
           (name) =>
             m[name] === undefined ||
             read(first, m[name], ["measures", i, name]) !== undefined,
@@ -991,7 +1029,7 @@ function inferDynamicCanvasColumns(
       });
       return finish(
         inferCanvasTableColumns(
-          { ...node, params: { keys, measures } },
+          { ...node, params: { ...node.params, keys, measures } },
           inputs,
           locate,
         ),
@@ -1360,8 +1398,7 @@ export function inferCanvasCardSchema(
       if (node.kind === "union") {
         const roots = card.queries.map((q) => q.id);
         const prior = card.transforms.slice(0, index);
-        const origin = canvasAppendOrigin(ids[0]!, roots, prior);
-        if (!origin || canvasAppendOrigin(ids[1]!, roots, prior) !== origin)
+        if (!canAppendCanvasInputs(node, roots, prior))
           failCanvasTransform(
             "unsupported_shape",
             [...path, "inputs"],
@@ -1400,9 +1437,11 @@ export function inferCanvasCardSchema(
             ? "visit-observation-day"
             : node.kind === "fillTimeGaps" || node.kind === "runningHourlyMean"
               ? "visit-observation-hour"
-              : grainSource
-                ? tables.get(grainSource)?.grain
-                : undefined;
+              : node.kind === "group" && node.params.time
+                ? node.params.time.interval
+                : grainSource
+                  ? tables.get(grainSource)?.grain
+                  : undefined;
       const table = { id: node.id, columns, ...(grain ? { grain } : {}) };
       let firstTimeDimension: DatasetColumn | undefined;
       if (node.kind === "pivot") {

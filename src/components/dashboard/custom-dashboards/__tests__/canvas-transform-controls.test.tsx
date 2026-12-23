@@ -135,6 +135,21 @@ async function harness(
               semanticType: null,
             },
           },
+          {
+            datasetId: "q",
+            column: {
+              id: "at",
+              label: "Time",
+              type: "instant",
+              role: "dimension",
+              unit: "epoch-ms",
+              nullable: false,
+              aggregation: null,
+              additivity: "unknown",
+              semanticType: "time-bucket",
+              timeInterval: "day",
+            },
+          },
         ]}
         onChange={(next) => {
           saved = next;
@@ -190,6 +205,12 @@ async function harness(
     host.remove();
   }
 }
+
+/** What a stored card returns for these steps. */
+const stored = (transforms: CanvasTransform[]) =>
+  dashboardCardV2Schema.parse(
+    JSON.parse(JSON.stringify({ ...fixture, transforms })),
+  ).transforms;
 
 describe("Canvas calculations", () => {
   it("builds, edits and removes a named formula with fields picked from the data", async () => {
@@ -247,7 +268,7 @@ describe("Canvas calculations", () => {
       await choose("Calculation", "union");
       await click("Add");
       expect(result()).toEqual([]);
-      expect(contents()).toContain("two different branches of the same query");
+      expect(contents()).toContain("Choose two different inputs");
     });
     const branches: CanvasTransform[] = ["first", "second"].map((id) => ({
       id,
@@ -284,6 +305,177 @@ describe("Canvas calculations", () => {
         ...branches,
         { ...saved[2], inputs: ["second", "first"] },
       ]);
+    }, saved);
+  });
+
+  it("appends separate inputs under names, then reopens them", async () => {
+    const before: CanvasTransform[] = [
+      {
+        id: "totals",
+        kind: "group",
+        inputs: ["q"],
+        params: {
+          keys: ["page"],
+          measures: [{ as: "value", fieldId: "value", operator: "sum" }],
+        },
+      },
+    ];
+    let saved: CanvasTransform[] = [];
+    await harness(async ({ click, fill, choose, contents, result }) => {
+      await click("Add calculation");
+      await choose("Calculation", "union");
+      await choose("Left data", "q");
+      await choose("Right data", "totals");
+      // Unnamed inputs are not saved.
+      await click("Add");
+      expect(result()).toEqual(before);
+      expect(contents()).toContain("This is required");
+      await fill("Name for the left data", "Every row");
+      await fill("Name for the right data", "Totals");
+      await fill("Result field name", "origin");
+      await click("Add");
+      expect(result().at(-1)).toMatchObject({
+        kind: "union",
+        inputs: ["q", "totals"],
+        params: {
+          mode: "append",
+          source: { as: "origin", labels: ["Every row", "Totals"] },
+        },
+      });
+      saved = stored(result());
+    }, before);
+    await harness(async ({ click, fill, choose, contents, result }) => {
+      await click("Edit", 1);
+      await choose("Tell the inputs apart", "unnamed");
+      await click("Save");
+      // Separate results cannot be appended without names.
+      expect(contents()).toContain("Choose two different inputs");
+      expect(result()).toEqual(saved);
+      await choose("Tell the inputs apart", "named");
+      await fill("Name for the left data", "All");
+      await fill("Name for the right data", "Sums");
+      await click("Save");
+      expect(result()[1]).toMatchObject({
+        params: { source: { as: "source", labels: ["All", "Sums"] } },
+      });
+    }, saved);
+  });
+
+  it("fills missing periods of a query and combines days into weeks", async () => {
+    const before: CanvasTransform[] = [
+      {
+        id: "first",
+        kind: "sort",
+        inputs: ["q"],
+        params: {
+          order: [{ fieldId: "value", direction: "asc", absent: "last" }],
+        },
+      },
+    ];
+    let saved: CanvasTransform[] = [];
+    await harness(async ({ click, fill, choose, result }) => {
+      await click("Add calculation");
+      await choose("Input data", "first");
+      await choose("Calculation", "gapFill");
+      await choose("Time field", "at");
+      await choose("Periods without data", "previous");
+      await choose("Periods without data", "empty");
+      await click("Add");
+      // Only a query proves that nothing was recorded, so it is the input.
+      expect(result().at(-1)).toMatchObject({
+        kind: "gapFill",
+        inputs: ["q"],
+        params: { timeField: "at", missing: "empty" },
+      });
+      await click("Add calculation");
+      await choose("Calculation", "group");
+      await choose("Input data", "q");
+      await click("Add Field");
+      await choose("Field 1", "at", 0);
+      await choose("Combine periods into", "month");
+      await choose("Combine periods into", "week");
+      await choose("Field 1", "value", 1);
+      await fill("Result field name", "weekly");
+      await click("Add");
+      expect(result().at(-1)).toMatchObject({
+        kind: "group",
+        params: {
+          keys: ["at"],
+          time: { fieldId: "at", interval: "week" },
+          measures: [{ as: "weekly", fieldId: "value", operator: "sum" }],
+        },
+      });
+      saved = stored(result());
+    }, before);
+    await harness(async ({ click, choose, result }) => {
+      await click("Edit", 2);
+      await choose("Combine periods into", "asQueried");
+      await click("Save");
+      expect(result()[2]!.params).not.toHaveProperty("time");
+      await click("Edit", 2);
+      await choose("Combine periods into", "month");
+      // Another key no longer has periods to combine.
+      await choose("Field 1", "page", 0);
+      await click("Save");
+      expect(result()[2]!.params).toMatchObject({ keys: ["page"] });
+      expect(result()[2]!.params).not.toHaveProperty("time");
+    }, saved);
+  });
+
+  it("authors a ratio of totals and a combined spread, then reopens them", async () => {
+    let saved: CanvasTransform[] = [];
+    await harness(async ({ click, fill, choose, result }) => {
+      await click("Add calculation");
+      await choose("Calculation", "group");
+      await choose("Summarize as", "ratioOfSums");
+      await choose("Field 1", "value");
+      await fill("Result field name", "rate");
+      await click("Add");
+      expect(result()).toEqual([]);
+      await choose("Divide by 1", "value");
+      await click("Add summary");
+      await choose("Summarize as", "pooledVariance", 1);
+      await choose("Field 2", "value");
+      await choose("Average of the same field 2", "value");
+      await choose("Known values of the same field 2", "value");
+      await fill("Result field name", "spread", 1);
+      await click("Add");
+      expect(result()).toMatchObject([
+        {
+          kind: "group",
+          params: {
+            measures: [
+              {
+                operator: "ratioOfSums",
+                fieldId: "value",
+                denominatorFieldId: "value",
+                as: "rate",
+              },
+              {
+                operator: "pooledVariance",
+                fieldId: "value",
+                meanFieldId: "value",
+                weightFieldId: "value",
+                as: "spread",
+              },
+            ],
+          },
+        },
+      ]);
+      saved = stored(result());
+    });
+    await harness(async ({ click, choose, result }) => {
+      await click("Edit");
+      await choose("Summarize as", "sum", 0);
+      await choose("Summarize as", "avg", 1);
+      await click("Save");
+      expect(result()[0]?.params).toEqual({
+        keys: [],
+        measures: [
+          { operator: "sum", fieldId: "value", as: "rate" },
+          { operator: "avg", fieldId: "value", as: "spread" },
+        ],
+      });
     }, saved);
   });
 

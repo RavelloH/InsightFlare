@@ -953,6 +953,7 @@ export function CanvasDataTable({
       label: f.column.label,
       getValue: (row) => (measure ? (measureOf(f, row.row) ?? NaN) : NaN),
       sortable: measure && !providerRanked,
+      headerClassName: "min-w-0",
       align: measure ? "end" : "start",
       className: measure ? "font-mono tabular-nums" : undefined,
       format: (_value, row) => (

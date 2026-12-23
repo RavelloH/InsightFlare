@@ -8049,7 +8049,8 @@
                                                                       "sum",
                                                                       "avg",
                                                                       "min",
-                                                                      "max"
+                                                                      "max",
+                                                                      "count_present"
                                                                     ]
                                                                   },
                                                                   "field": {
@@ -8611,7 +8612,8 @@
                                                                       "sum",
                                                                       "avg",
                                                                       "min",
-                                                                      "max"
+                                                                      "max",
+                                                                      "count_present"
                                                                     ]
                                                                   },
                                                                   "field": {
@@ -9355,7 +9357,8 @@
                                                                       "sum",
                                                                       "avg",
                                                                       "min",
-                                                                      "max"
+                                                                      "max",
+                                                                      "count_present"
                                                                     ]
                                                                   },
                                                                   "field": {
@@ -9902,7 +9905,8 @@
                                                                       "sum",
                                                                       "avg",
                                                                       "min",
-                                                                      "max"
+                                                                      "max",
+                                                                      "count_present"
                                                                     ]
                                                                   },
                                                                   "field": {
@@ -10709,6 +10713,58 @@
                                                 },
                                                 "kind": {
                                                   "type": "string",
+                                                  "const": "gapFill"
+                                                },
+                                                "inputs": {
+                                                  "minItems": 1,
+                                                  "maxItems": 1,
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "string",
+                                                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                  }
+                                                },
+                                                "params": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "timeField": {
+                                                      "type": "string",
+                                                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                    },
+                                                    "missing": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "empty",
+                                                        "previous",
+                                                        "next",
+                                                        "linear"
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "timeField",
+                                                    "missing"
+                                                  ],
+                                                  "additionalProperties": false
+                                                }
+                                              },
+                                              "required": [
+                                                "id",
+                                                "kind",
+                                                "inputs",
+                                                "params"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "id": {
+                                                  "type": "string",
+                                                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                },
+                                                "kind": {
+                                                  "type": "string",
                                                   "const": "fillTimeGaps"
                                                 },
                                                 "inputs": {
@@ -11128,6 +11184,38 @@
                                                     "mode": {
                                                       "type": "string",
                                                       "const": "append"
+                                                    },
+                                                    "source": {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "as": {
+                                                          "type": "string",
+                                                          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                        },
+                                                        "labels": {
+                                                          "type": "array",
+                                                          "prefixItems": [
+                                                            {
+                                                              "type": "string",
+                                                              "minLength": 1,
+                                                              "maxLength": 80
+                                                            },
+                                                            {
+                                                              "type": "string",
+                                                              "minLength": 1,
+                                                              "maxLength": 80
+                                                            }
+                                                          ],
+                                                          "items": false,
+                                                          "minItems": 2,
+                                                          "maxItems": 2
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "as",
+                                                        "labels"
+                                                      ],
+                                                      "additionalProperties": false
                                                     }
                                                   },
                                                   "required": [
@@ -11369,6 +11457,29 @@
                                                         "pattern": "^[A-Za-z0-9_-]{1,64}$"
                                                       }
                                                     },
+                                                    "time": {
+                                                      "type": "object",
+                                                      "properties": {
+                                                        "fieldId": {
+                                                          "type": "string",
+                                                          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                        },
+                                                        "interval": {
+                                                          "type": "string",
+                                                          "enum": [
+                                                            "hour",
+                                                            "day",
+                                                            "week",
+                                                            "month"
+                                                          ]
+                                                        }
+                                                      },
+                                                      "required": [
+                                                        "fieldId",
+                                                        "interval"
+                                                      ],
+                                                      "additionalProperties": false
+                                                    },
                                                     "measures": {
                                                       "minItems": 1,
                                                       "maxItems": 12,
@@ -11393,11 +11504,21 @@
                                                               "sum",
                                                               "avg",
                                                               "weightedAvg",
+                                                              "ratioOfSums",
+                                                              "pooledVariance",
                                                               "min",
                                                               "max"
                                                             ]
                                                           },
                                                           "weightFieldId": {
+                                                            "type": "string",
+                                                            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                          },
+                                                          "denominatorFieldId": {
+                                                            "type": "string",
+                                                            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                          },
+                                                          "meanFieldId": {
                                                             "type": "string",
                                                             "pattern": "^[A-Za-z0-9_-]{1,64}$"
                                                           },
@@ -11864,6 +11985,7 @@
                                                       "type": "string",
                                                       "enum": [
                                                         "cumulativeSum",
+                                                        "cumulativeAvg",
                                                         "rollingSum",
                                                         "rollingAvg",
                                                         "difference",
@@ -13980,7 +14102,8 @@
                                                                 "sum",
                                                                 "avg",
                                                                 "min",
-                                                                "max"
+                                                                "max",
+                                                                "count_present"
                                                               ]
                                                             },
                                                             "field": {
@@ -14542,7 +14665,8 @@
                                                                 "sum",
                                                                 "avg",
                                                                 "min",
-                                                                "max"
+                                                                "max",
+                                                                "count_present"
                                                               ]
                                                             },
                                                             "field": {
@@ -15286,7 +15410,8 @@
                                                                 "sum",
                                                                 "avg",
                                                                 "min",
-                                                                "max"
+                                                                "max",
+                                                                "count_present"
                                                               ]
                                                             },
                                                             "field": {
@@ -15833,7 +15958,8 @@
                                                                 "sum",
                                                                 "avg",
                                                                 "min",
-                                                                "max"
+                                                                "max",
+                                                                "count_present"
                                                               ]
                                                             },
                                                             "field": {
@@ -16640,6 +16766,58 @@
                                           },
                                           "kind": {
                                             "type": "string",
+                                            "const": "gapFill"
+                                          },
+                                          "inputs": {
+                                            "minItems": 1,
+                                            "maxItems": 1,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string",
+                                              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                            }
+                                          },
+                                          "params": {
+                                            "type": "object",
+                                            "properties": {
+                                              "timeField": {
+                                                "type": "string",
+                                                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                              },
+                                              "missing": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "empty",
+                                                  "previous",
+                                                  "next",
+                                                  "linear"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "timeField",
+                                              "missing"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "kind",
+                                          "inputs",
+                                          "params"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string",
+                                            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                          },
+                                          "kind": {
+                                            "type": "string",
                                             "const": "fillTimeGaps"
                                           },
                                           "inputs": {
@@ -17059,6 +17237,38 @@
                                               "mode": {
                                                 "type": "string",
                                                 "const": "append"
+                                              },
+                                              "source": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "as": {
+                                                    "type": "string",
+                                                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                  },
+                                                  "labels": {
+                                                    "type": "array",
+                                                    "prefixItems": [
+                                                      {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 80
+                                                      },
+                                                      {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 80
+                                                      }
+                                                    ],
+                                                    "items": false,
+                                                    "minItems": 2,
+                                                    "maxItems": 2
+                                                  }
+                                                },
+                                                "required": [
+                                                  "as",
+                                                  "labels"
+                                                ],
+                                                "additionalProperties": false
                                               }
                                             },
                                             "required": [
@@ -17300,6 +17510,29 @@
                                                   "pattern": "^[A-Za-z0-9_-]{1,64}$"
                                                 }
                                               },
+                                              "time": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "fieldId": {
+                                                    "type": "string",
+                                                    "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                  },
+                                                  "interval": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "hour",
+                                                      "day",
+                                                      "week",
+                                                      "month"
+                                                    ]
+                                                  }
+                                                },
+                                                "required": [
+                                                  "fieldId",
+                                                  "interval"
+                                                ],
+                                                "additionalProperties": false
+                                              },
                                               "measures": {
                                                 "minItems": 1,
                                                 "maxItems": 12,
@@ -17324,11 +17557,21 @@
                                                         "sum",
                                                         "avg",
                                                         "weightedAvg",
+                                                        "ratioOfSums",
+                                                        "pooledVariance",
                                                         "min",
                                                         "max"
                                                       ]
                                                     },
                                                     "weightFieldId": {
+                                                      "type": "string",
+                                                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                    },
+                                                    "denominatorFieldId": {
+                                                      "type": "string",
+                                                      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                                                    },
+                                                    "meanFieldId": {
                                                       "type": "string",
                                                       "pattern": "^[A-Za-z0-9_-]{1,64}$"
                                                     },
@@ -17795,6 +18038,7 @@
                                                 "type": "string",
                                                 "enum": [
                                                   "cumulativeSum",
+                                                  "cumulativeAvg",
                                                   "rollingSum",
                                                   "rollingAvg",
                                                   "difference",
@@ -45584,7 +45828,8 @@
                                     "sum",
                                     "avg",
                                     "min",
-                                    "max"
+                                    "max",
+                                    "count_present"
                                   ]
                                 },
                                 "field": {
@@ -46499,7 +46744,8 @@
                                     "sum",
                                     "avg",
                                     "min",
-                                    "max"
+                                    "max",
+                                    "count_present"
                                   ]
                                 },
                                 "field": {
@@ -47139,7 +47385,8 @@
                                     "sum",
                                     "avg",
                                     "min",
-                                    "max"
+                                    "max",
+                                    "count_present"
                                   ]
                                 },
                                 "field": {
@@ -47795,7 +48042,8 @@
                                     "sum",
                                     "avg",
                                     "min",
-                                    "max"
+                                    "max",
+                                    "count_present"
                                   ]
                                 },
                                 "field": {
@@ -49343,6 +49591,7 @@
                                 "enum": [
                                   "count",
                                   "count_distinct",
+                                  "count_present",
                                   "sum",
                                   "avg",
                                   "min",

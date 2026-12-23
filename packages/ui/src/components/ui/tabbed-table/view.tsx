@@ -197,7 +197,7 @@ export function TabbedDataTableHeader<
                   });
                 }}
               >
-                {column.label}
+                <span className="truncate">{column.label}</span>
                 {sortable ? (
                   active ? (
                     sort.direction === "desc" ? (

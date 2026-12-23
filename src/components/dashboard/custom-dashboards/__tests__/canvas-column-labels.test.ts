@@ -352,6 +352,23 @@ describe("site names in ordinary cards", () => {
       ["p2", "Views"],
     ]);
     expect(untouched).toBe(plain);
+    // Whole Sessions and Visitors belong to a site as visits do.
+    for (const kind of ["session", "visitor"]) {
+      const [entity] = nameCanvasSites(
+        [
+          {
+            ...table,
+            columns: table.columns.map((item) =>
+              item.id === "s"
+                ? { ...item, dimensionIdentity: JSON.stringify([kind, "site"]) }
+                : item,
+            ),
+          },
+        ],
+        names,
+      ) as DatasetTable[];
+      expect(entity!.rows[0]!.values.s).toEqual(datasetValue("Shop · a.test"));
+    }
     const all = [table];
     expect(nameCanvasSites(all, new Map())).toBe(all);
     const same = [plain];

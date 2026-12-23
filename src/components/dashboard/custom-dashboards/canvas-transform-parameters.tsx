@@ -10,8 +10,10 @@ import {
 } from "./canvas-transform-reshape";
 import {
   FilterParameters,
+  GapFillParameters,
   GroupParameters,
   SortParameters,
+  UnionParameters,
   WindowParameters,
 } from "./canvas-transform-rows";
 
@@ -30,6 +32,8 @@ export function Parameters(
       return <FilterParameters draft={draft} set={set} kit={kit} />;
     case "group":
       return <GroupParameters draft={draft} set={set} kit={kit} />;
+    case "gapFill":
+      return <GapFillParameters draft={draft} set={set} kit={kit} />;
     case "window":
       return <WindowParameters draft={draft} set={set} kit={kit} />;
     case "cast":
@@ -52,8 +56,7 @@ export function Parameters(
         />
       );
     case "union":
-      // Append only needs its two dataset inputs, shown by the shared form.
-      return null;
+      return <UnionParameters draft={draft} set={set} kit={kit} />;
     case "align":
       return <AlignParameters draft={draft} set={set} kit={kit} />;
     case "formula":

@@ -1570,7 +1570,10 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
                 sqlText(site) +
                 ")",
               sqlText(site),
-              sqlText("dag-private-fixture-" + visit),
+              // Both variants of this scenario can share one database.
+              sqlText(
+                "dag-private-fixture-" + (qualified ? "page-" : "") + visit,
+              ),
               sqlText(session),
               sqlText(visitor),
               sqlText(
@@ -2338,6 +2341,10 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
               }),
             ).toBeVisible();
             await expect(bars).toHaveCount(0);
+            // The notice covers the end of the menu, and hovering keeps it.
+            await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, {
+              timeout: 15_000,
+            });
             await page
               .getByRole("button", { name: "Last 7 days", exact: true })
               .click();
@@ -2856,12 +2863,16 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         .getByRole("combobox", { name: label, exact: true })
         .nth(nth)
         .click();
-      await page
+      const choice = page
+        .getByRole("listbox")
+        .filter({ visible: true })
+        .last()
         .getByRole("option", {
           name: option,
           exact: typeof option === "string",
-        })
-        .click();
+        });
+      await choice.click();
+      await expect(page.getByRole("listbox")).toHaveCount(0);
     };
     const fill = (label: string, value: string, nth = 0) =>
       steps.getByLabel(label, { exact: true }).nth(nth).fill(value);
@@ -2873,6 +2884,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         .getByRole("combobox", { name: "Value", exact: true })
         .click();
       await page.getByRole("option", { name: option }).click();
+      await expect(page.getByRole("listbox")).toHaveCount(0);
     };
     const open = async (id: string) => {
       await cardOf(id).locator('section[data-slot="card"]').dblclick();
@@ -3549,12 +3561,16 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         .getByRole("combobox", { name: label, exact: true })
         .first()
         .click();
-      await page
+      const choice = page
+        .getByRole("listbox")
+        .filter({ visible: true })
+        .last()
         .getByRole("option", {
           name: option,
           exact: typeof option === "string",
-        })
-        .click();
+        });
+      await choice.click();
+      await expect(page.getByRole("listbox")).toHaveCount(0);
     };
     const open = async (id: string) => {
       await cardOf(id).locator('section[data-slot="card"]').dblclick();
@@ -3670,6 +3686,425 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       dialog.getByRole("combobox", { name: "Data type", exact: true }).first(),
     ).toHaveText("Session analysis");
     await expect(figure).toHaveText(/^1\.6/);
+  });
+
+  test("DAG A5 a combined average and two named queries are authored, saved and read back from D1", async ({
+    baseURL,
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    if (
+      !baseURL ||
+      !["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseURL).hostname)
+    )
+      throw new Error("This Canvas fixture needs a local Worker.");
+
+    const slug = "dag-a5-recombine";
+    const username = slug + "-owner";
+    const password = slug + "-local-password";
+    await signIn(page, "admin", context.adminPassword);
+    const owner = await apiRequest<User & { team: Team }>(
+      page,
+      "POST",
+      "/api/private/admin/users",
+      {
+        username,
+        email: username + "@example.test",
+        name: "A5 recombine",
+        password,
+        systemRole: "user",
+        teamName: "A5 recombine",
+        teamSlug: slug,
+      },
+    );
+    expect(owner.status, JSON.stringify(owner.payload)).toBe(200);
+    const { team } = owner.payload.data!;
+    const addSite = async (name: string) => {
+      const added = await apiRequest<{ id: string }>(
+        page,
+        "POST",
+        "/api/private/admin/sites",
+        {
+          teamId: team.id,
+          name,
+          domain: slug + "-" + name.toLowerCase() + ".example.test",
+          publicEnabled: false,
+        },
+      );
+      expect(added.status, JSON.stringify(added.payload)).toBe(200);
+      return added.payload.data!.id;
+    };
+    const alpha = await addSite("Alpha");
+    const beta = await addSite("Beta");
+    const clock = await context.e2eControlRequest<{ nowMs: number }>(
+      page,
+      "GET",
+      "clock",
+    );
+    const present = clock.payload?.data?.nowMs;
+    if (present === undefined) throw new Error("Missing local Worker clock");
+    const from = present - 600_000;
+    const anHour = 3_600_000;
+    const firstHour = Math.floor(present / anHour) * anHour - 5 * anHour;
+    // On Alpha the country means are 9000, 1000 and 3000 ms. Averaging them
+    // gives 4333 ms and dividing by all seven visits gives 2143 ms; the five
+    // visits with a known time average 3000 ms.
+    const facts = [
+      [alpha, "ca", "CA", 9000, present - 60_000],
+      [alpha, "de-1", "DE", 500, present - 60_000],
+      [alpha, "de-2", "DE", 1000, present - 60_000],
+      [alpha, "de-3", "DE", 1500, present - 60_000],
+      [alpha, "de-4", "DE", null, present - 60_000],
+      [alpha, "us", "US", 3000, present - 60_000],
+      [alpha, "fr", "FR", null, present - 60_000],
+      [beta, "b-de", "DE", 700, present - 60_000],
+      [beta, "b-us", "US", 800, present - 60_000],
+      // Four hours with two visits, none, none and one.
+      [beta, "h-1", "DE", 1, firstHour],
+      [beta, "h-2", "DE", 1, firstHour + 1],
+      [beta, "h-3", "DE", 1, firstHour + 3 * anHour],
+    ] as const;
+    const seed = await context.e2eControlRequest(page, "POST", "d1/execute", {
+      sql: [
+        "INSERT OR IGNORE INTO site_identities(site_id) VALUES " +
+          [alpha, beta].map((id) => "(" + sqlText(id) + ")").join(",") +
+          ";",
+        ...facts.map(
+          ([siteId, suffix, country, duration, timestamp]) =>
+            "INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at,last_activity_at,duration_ms,status,hostname,country) " +
+            "SELECT site_pk,site_id," +
+            [
+              sqlText(slug + "-" + suffix),
+              sqlText(slug + "-" + suffix),
+              sqlText(slug + "-" + suffix),
+              "'/'",
+              timestamp,
+              timestamp,
+              duration ?? "NULL",
+              "'complete'",
+              "'fixture.test'",
+              sqlText(country),
+            ].join(",") +
+            " FROM site_identities WHERE site_id=" +
+            sqlText(siteId) +
+            ";",
+        ),
+      ].join("\n"),
+    });
+    expect(seed.status, JSON.stringify(seed.payload)).toBe(200);
+
+    const makeQuery = (id: string, siteId: string, measures: unknown[]) => ({
+      kind: "explore",
+      id,
+      source: { type: "site", siteId },
+      context: {
+        filterMode: "inherit",
+        range: { preset: "custom", from, to: present },
+      },
+      definition: {
+        source: "visit",
+        dimensions: [
+          { id: "country", field: { kind: "visit", field: "country" } },
+        ],
+        measures,
+      },
+    });
+    const views = { id: "views", operation: "metric", metric: "views" };
+    const time = (id: string, operation: string) => ({
+      id,
+      operation,
+      field: { kind: "visit", field: "durationMs" },
+    });
+    const makeCard = (
+      id: string,
+      title: string,
+      queries: ({ id: string } & Record<string, unknown>)[],
+    ) => ({
+      id,
+      title,
+      queries,
+      transforms: [
+        {
+          kind: "group",
+          id: "start",
+          inputs: [queries[0]!.id],
+          params: { keys: [], measures: [{ as: "n", operator: "countRows" }] },
+        },
+      ],
+      visualization: {
+        mode: "preset",
+        presetId: "metric",
+        presetVersion: 1,
+        bindings: { value: [{ datasetId: "start", fieldId: "n" }] },
+      },
+    });
+    const config = {
+      version: 2,
+      defaults: { range: { preset: "7d" }, comparison: { mode: "off" } },
+      layout: {
+        baseColumns: 6,
+        items: [
+          { cardId: "average", size: "fat" },
+          { cardId: "joined", size: "fat" },
+          { cardId: "hours", size: "fat" },
+        ],
+      },
+      cards: [
+        makeCard("average", "Average time", [
+          makeQuery("Countries", alpha, [
+            time("known", "max"),
+            time("total", "sum"),
+          ]),
+        ]),
+        makeCard("joined", "Joined sites", [
+          makeQuery("Here", alpha, [views]),
+          makeQuery("There", beta, [views]),
+        ]),
+        makeCard("hours", "Visits per hour", [
+          {
+            ...makeQuery("Hours", beta, [views]),
+            context: {
+              filterMode: "inherit",
+              range: {
+                preset: "custom",
+                from: firstHour,
+                to: firstHour + 4 * anHour,
+              },
+            },
+            definition: {
+              source: "visit",
+              dimensions: [
+                { id: "at", field: { kind: "visit", field: "visitedAt" } },
+              ],
+              interval: "hour",
+              measures: [views],
+            },
+          },
+        ]),
+      ],
+    };
+    await signIn(page, username, password);
+    const created = await apiRequest<{ dashboard: { id: string } }>(
+      page,
+      "POST",
+      "/api/private/dashboards",
+      { teamId: team.id, name: "A5 recombine", visibility: "private", config },
+    );
+    expect(created.status, JSON.stringify(created.payload)).toBe(201);
+    const dashboardId = created.payload.dashboard!.id;
+    const detailPath = "/api/private/dashboards/" + dashboardId;
+    const detail = detailPath + "?configVersion=2";
+    await page.goto(
+      "/en/app/" +
+        team.slug +
+        "/dashboards/" +
+        encodeURIComponent(dashboardId) +
+        "?range=7d&comparison=off",
+      { waitUntil: "domcontentloaded" },
+    );
+
+    const cardOf = (id: string) => page.locator('[data-card-id="' + id + '"]');
+    const metricOf = (id: string) =>
+      cardOf(id).locator("[data-canvas-scalar-display]");
+    const dialog = page.getByRole("dialog", { name: "Edit card", exact: true });
+    const steps = dialog.locator('[data-editor-section="pipeline"]');
+    const previewed = dialog.locator(
+      "[data-card-editor-preview] [data-canvas-scalar-display]",
+    );
+    const choose = async (label: string, option: string | RegExp, nth = 0) => {
+      await dialog
+        .getByRole("combobox", { name: label, exact: true })
+        .nth(nth)
+        .click();
+      const choice = page
+        .getByRole("listbox")
+        .filter({ visible: true })
+        .last()
+        .getByRole("option", {
+          name: option,
+          exact: typeof option === "string",
+        });
+      await choice.click();
+      await expect(page.getByRole("listbox")).toHaveCount(0);
+    };
+    const fill = (label: string, value: string, nth = 0) =>
+      steps.getByLabel(label, { exact: true }).nth(nth).fill(value);
+    const press = (name: string) =>
+      steps.getByRole("button", { name, exact: true }).click();
+    const bind = async (option: RegExp) => {
+      await dialog
+        .locator('[data-editor-section="mapping"]')
+        .getByRole("combobox", { name: "Value", exact: true })
+        .click();
+      await page.getByRole("option", { name: option }).click();
+      await expect(page.getByRole("listbox")).toHaveCount(0);
+    };
+    const open = async (id: string) => {
+      await cardOf(id).locator('section[data-slot="card"]').dblclick();
+      await expect(dialog).toBeVisible();
+      await expect(previewed).toHaveCount(1);
+    };
+    const done = async () => {
+      await dialog.getByRole("button", { name: "Done", exact: true }).click();
+      await expect(dialog).toBeHidden();
+    };
+    const threeSeconds = /^3(?:\.0+)?\s?s$/;
+
+    await expect(metricOf("average")).toHaveText("4");
+    await expect(metricOf("joined")).toHaveText("4");
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+
+    // Count the visits whose time is known, then divide the totals.
+    await open("average");
+    await choose("Metric 1", /^Known values · /);
+    await press("Add calculation");
+    await choose("Calculation", "Group and summarize");
+    await choose("Input data", "Data 1");
+    await choose("Summarize as", "Combined ratio");
+    await choose("Field 1", /sum|total/i);
+    await choose("Divide by 1", /known/i);
+    await fill("Result field name", "duration");
+    await press("Add");
+    await bind(/duration$/);
+    await expect(previewed).toHaveText(threeSeconds);
+    await done();
+
+    // Two sites' separate queries, one below the other.
+    await open("joined");
+    await press("Add calculation");
+    await choose("Calculation", "Append rows");
+    await choose("Left data", "Data 1");
+    await choose("Right data", "Data 2");
+    await fill("Name for the left data", "Alpha");
+    await fill("Name for the right data", "Beta");
+    await fill("Result field name", "origin");
+    await press("Add");
+    await expect(steps.getByText(/Step 2 .*Append rows/)).toBeVisible();
+    await press("Add calculation");
+    await choose("Calculation", "Group and summarize");
+    await choose("Summarize as", "Row count");
+    await fill("Result field name", "fromBeta");
+    await choose("Rows to include 1", "Only rows that match");
+    await choose("Condition field 1 · 1", /origin/i);
+    await fill("Value", "Beta");
+    await press("Add");
+    await bind(/fromBeta/);
+    await expect(previewed).toHaveText("2");
+    await done();
+
+    // Hours without a visit count as zero in the average.
+    await open("hours");
+    await press("Add calculation");
+    await choose("Calculation", "Fill in missing periods");
+    await choose("Time field", /at/i);
+    await press("Add");
+    await expect(
+      steps.getByText(/Step 2 .*Fill in missing periods/),
+    ).toBeVisible();
+    await press("Add calculation");
+    await choose("Calculation", "Group and summarize");
+    await choose("Input data", "Step 2");
+    await choose("Summarize as", "Average");
+    await choose("Field 1", /views/i);
+    await fill("Result field name", "perHour");
+    await press("Add");
+    await bind(/perHour/);
+    await expect(previewed).toHaveText("0.75");
+    await done();
+
+    const patch = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        new URL(response.url()).pathname === detailPath,
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    expect((await patch).status()).toBe(200);
+
+    type Saved = {
+      dashboard: {
+        revision: number;
+        config: {
+          cards: {
+            queries: { definition: { measures: unknown[] } }[];
+            transforms: { id: string }[];
+          }[];
+        };
+      };
+    };
+    const stored = (await apiRequest<Saved>(page, "GET", detail)).payload
+      .dashboard!;
+    expect(stored.revision).toBe(2);
+    const [average, joined, hourly] = stored.config.cards;
+    expect(average!.queries[0]!.definition.measures[0]).toMatchObject({
+      operation: "count_present",
+      field: { kind: "visit", field: "durationMs" },
+    });
+    const ratio = average!.transforms.at(-1)!;
+    expect(ratio).toMatchObject({
+      kind: "group",
+      inputs: ["Countries"],
+      params: { measures: [{ as: "duration", operator: "ratioOfSums" }] },
+    });
+    const [, union, counted] = joined!.transforms;
+    expect(union).toMatchObject({
+      kind: "union",
+      inputs: ["Here", "There"],
+      params: {
+        mode: "append",
+        source: { as: "origin", labels: ["Alpha", "Beta"] },
+      },
+    });
+    const datasetsOf = async (cardId: string) => {
+      const result = await apiRequest<{
+        data: { datasets: { id: string; rows: { values: unknown }[] }[] };
+      }>(page, "GET", detail + "&view=data&cardId=" + cardId);
+      expect(result.status).toBe(200);
+      return Object.fromEntries(
+        result.payload.data!.datasets.map(({ id, rows }) => [
+          id,
+          rows.map(({ values }) => values),
+        ]),
+      );
+    };
+    const value = (item: unknown) => ({ kind: "value", value: item });
+    const times = await datasetsOf("average");
+    expect(times[ratio.id]).toEqual([{ duration: value(3000) }]);
+    // The first summary is no longer shown, so a view leaves it out.
+    expect(Object.keys(times).sort()).toEqual(["Countries", ratio.id].sort());
+    const sites = await datasetsOf("joined");
+    expect(sites[counted!.id]).toEqual([{ fromBeta: value(2) }]);
+    expect(sites[union!.id]).toHaveLength(6);
+    expect(sites[union!.id]).toEqual(
+      expect.arrayContaining([
+        { origin: value("Alpha"), country: value("DE"), views: value(4) },
+        { origin: value("Beta"), country: value("DE"), views: value(1) },
+      ]),
+    );
+
+    const [, filled, perHour] = hourly!.transforms;
+    expect(filled).toMatchObject({
+      kind: "gapFill",
+      inputs: ["Hours"],
+      params: { timeField: "at", missing: "empty" },
+    });
+    const periods = await datasetsOf("hours");
+    expect(periods.Hours).toHaveLength(2);
+    expect(periods[filled!.id]).toEqual(
+      [2, 0, 0, 1].map((n, i) => ({
+        at: value(firstHour + i * anHour),
+        views: value(n),
+      })),
+    );
+    expect(periods[perHour!.id]).toEqual([{ perHour: value(0.75) }]);
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(metricOf("average")).toHaveText(threeSeconds);
+    await expect(metricOf("joined")).toHaveText("2");
+    await expect(metricOf("hours")).toHaveText("0.75");
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await open("joined");
+    await expect(steps.getByText(/Step 2 .*Append rows/)).toBeVisible();
+    await expect(previewed).toHaveText("2");
   });
 
   test("DAG A2 private Canvas observed activity: owner preview without saving", async ({
@@ -6021,6 +6456,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             name: "Field 1",
             exact: true,
           });
+          // The new step slides open; a list opened before that would follow
+          // its field out of the visible part of the panel.
+          await expect(async () => {
+            const before = await transformField.boundingBox();
+            await page.waitForTimeout(250);
+            expect(before).not.toBeNull();
+            expect(await transformField.boundingBox()).toEqual(before);
+          }).toPass({ timeout: 10_000 });
           await transformField.click();
           await page
             .getByRole("option", { name: "Views (views)", exact: true })
@@ -7032,7 +7475,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         canvas.getByRole("heading", { name: dashboardName }),
       ).toBeVisible();
       await expect(canvas).toContainText(
-        "Only supported data sources can be changed.",
+        "Add a multi-site card or change a supported data source.",
       );
       await expect(canvas).toContainText(a.name);
       await expect(canvas).toContainText(b.name);

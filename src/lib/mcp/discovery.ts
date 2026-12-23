@@ -111,6 +111,7 @@ export function describeMcpDiscovery(
               "avg",
               "min",
               "max",
+              "count_present",
             ],
             numericFields: explore[input.source].numericFields,
             help: { topic: "query", item: "explore" },

@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { OBSERVED_FIXED_BAND_RECIPES } from "@/lib/analytics/calculation";
 import {
-  canvasAppendOrigin,
+  canAppendCanvasInputs,
   canvasTransformSchema,
 } from "@/lib/analytics/canvas-transforms-schema";
 import {
@@ -352,11 +352,9 @@ function validateCanvasCardGraph(
       else depth = Math.max(depth, previous + 1);
     }
     if (transform.kind === "union") {
-      const [left, right] = transform.inputs;
       const roots = card.queries.map((query) => query.id);
       const previous = card.transforms.slice(0, ix);
-      const origin = canvasAppendOrigin(left!, roots, previous);
-      if (!origin || canvasAppendOrigin(right!, roots, previous) !== origin)
+      if (!canAppendCanvasInputs(transform, roots, previous))
         ctx.addIssue({
           code: "custom",
           path: ["transforms", ix, "inputs"],
@@ -364,6 +362,15 @@ function validateCanvasCardGraph(
             "Append requires two row-preserving branches of a single query",
         });
     }
+    if (
+      transform.kind === "gapFill" &&
+      !card.queries.some(({ id }) => id === transform.inputs[0])
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["transforms", ix, "inputs"],
+        message: "Periods can only be filled in directly after their query",
+      });
     if (depth > 8)
       ctx.addIssue({
         code: "custom",

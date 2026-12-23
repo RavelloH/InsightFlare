@@ -4,7 +4,11 @@ import {
   CANVAS_FORMULA_LIMITS,
   isCanvasFormulaVariable,
 } from "./canvas-formula";
-import { columnRefSchema, type DatasetColumn } from "./dataset";
+import {
+  columnRefSchema,
+  type DatasetColumn,
+  type DatasetTimeInterval,
+} from "./dataset";
 
 export const CANVAS_SORT_MAX_ROWS = 50;
 
@@ -103,15 +107,38 @@ const aggregation = z.enum([
   "sum",
   "avg",
   "weightedAvg",
+  "ratioOfSums",
+  "pooledVariance",
   "min",
   "max",
 ]);
+/** What a summary reads besides its own field. A mean, rate or variance of
+ * groups is only recoverable from the parts it was calculated from. */
+export const GROUP_COMPANION_FIELDS = {
+  weightedAvg: ["weightFieldId"],
+  ratioOfSums: ["denominatorFieldId"],
+  pooledVariance: ["meanFieldId", "weightFieldId"],
+} as const;
+const GROUP_COMPANIONS = [
+  "weightFieldId",
+  "denominatorFieldId",
+  "meanFieldId",
+] as const;
+export function groupCompanionFields(
+  operator: string,
+): readonly (typeof GROUP_COMPANIONS)[number][] {
+  return Object.hasOwn(GROUP_COMPANION_FIELDS, operator)
+    ? GROUP_COMPANION_FIELDS[operator as keyof typeof GROUP_COMPANION_FIELDS]
+    : [];
+}
 const groupMeasure = z
   .strictObject({
     fieldId: id.optional(),
     as: output,
     operator: aggregation,
     weightFieldId: id.optional(),
+    denominatorFieldId: id.optional(),
+    meanFieldId: id.optional(),
     where: rowConditions.optional(),
   })
   .refine((m) =>
@@ -119,10 +146,18 @@ const groupMeasure = z
       ? m.fieldId === undefined
       : m.fieldId !== undefined,
   )
-  .refine(
-    (m) => (m.operator === "weightedAvg") === (m.weightFieldId !== undefined),
-    { path: ["weightFieldId"] },
-  );
+  .superRefine((m, ctx) => {
+    const companions = groupCompanionFields(m.operator);
+    for (const name of GROUP_COMPANIONS)
+      if (companions.includes(name) !== (m[name] !== undefined))
+        ctx.addIssue({
+          code: "custom",
+          path: [name],
+          message: companions.includes(name)
+            ? "This summary needs another field"
+            : "Unexpected field for this summary",
+        });
+  });
 
 /** Internal trusted provider path; deliberately absent from the saved/wire union. */
 export const canvasRuntimeReaggregateSchema = transform(
@@ -148,11 +183,26 @@ export const canvasRuntimeTopSchema = transform(
 
 export type CanvasRuntimeTop = z.output<typeof canvasRuntimeTopSchema>;
 
-/** Append row occurrences, never distinct populations. No proof or authority on the wire. */
+/** Append row occurrences, never distinct populations. No proof or authority
+ * on the wire. A source field names which input each row came from; with it the
+ * inputs can be separate queries or results. */
 export const canvasRuntimeUnionSchema = transform(
   "union",
   2,
-  z.strictObject({ mode: z.literal("append") }),
+  z.strictObject({
+    mode: z.literal("append"),
+    source: z
+      .strictObject({
+        as: output,
+        labels: z
+          .tuple([
+            z.string().trim().min(1).max(80),
+            z.string().trim().min(1).max(80),
+          ])
+          .refine(([first, second]) => first !== second),
+      })
+      .optional(),
+  }),
 );
 
 export type CanvasRuntimeUnion = z.output<typeof canvasRuntimeUnionSchema>;
@@ -179,6 +229,22 @@ export function canvasAppendOrigin(
     if (origin !== undefined) origins.set(step.id, origin);
   }
   return origins.get(id);
+}
+
+/** Unlabelled rows of two different queries could not be told apart, so only
+ * two row-preserving branches of one query can be appended without a label. */
+export function canAppendCanvasInputs(
+  node: CanvasRuntimeUnion,
+  queryIds: readonly string[],
+  prior: readonly CanvasTransform[],
+): boolean {
+  if (node.params.source) return true;
+  const [left, right] = node.inputs;
+  const origin = canvasAppendOrigin(left!, queryIds, prior);
+  return (
+    origin !== undefined &&
+    canvasAppendOrigin(right!, queryIds, prior) === origin
+  );
 }
 
 /** The saved and executed operator share one exact cast contract. */
@@ -361,8 +427,36 @@ export function isCanvasDemandTransform(
   return Object.hasOwn(demandOperatorSchemas, node.kind);
 }
 
+/** Longer periods that always contain whole shorter ones. Weeks do not fit
+ * into months. */
+export function coarserTimeIntervals(
+  interval: DatasetTimeInterval,
+): readonly CoarserTimeInterval[] {
+  switch (interval) {
+    case "minute":
+      return ["hour", "day", "week", "month"];
+    case "hour":
+      return ["day", "week", "month"];
+    case "day":
+      return ["week", "month"];
+    default:
+      return [];
+  }
+}
+
+const coarserInterval = z.enum(["hour", "day", "week", "month"]);
+export type CoarserTimeInterval = z.infer<typeof coarserInterval>;
+
 export const canvasTransformSchema = z
   .discriminatedUnion("kind", [
+    transform(
+      "gapFill",
+      1,
+      z.strictObject({
+        timeField: id,
+        missing: z.enum(["empty", "previous", "next", "linear"]),
+      }),
+    ),
     transform(
       "fillTimeGaps",
       1,
@@ -404,6 +498,10 @@ export const canvasTransformSchema = z
       1,
       z.strictObject({
         keys: fields,
+        /** Combine the periods of this key into longer ones. */
+        time: z
+          .strictObject({ fieldId: id, interval: coarserInterval })
+          .optional(),
         measures: z.array(groupMeasure).min(1).max(12),
       }),
     ),
@@ -449,6 +547,7 @@ export const canvasTransformSchema = z
       z.strictObject({
         operation: z.enum([
           "cumulativeSum",
+          "cumulativeAvg",
           "rollingSum",
           "rollingAvg",
           "difference",
@@ -497,6 +596,16 @@ export const canvasTransformSchema = z
         "ranking",
       ]);
     }
+    if (
+      node.kind === "group" &&
+      node.params.time &&
+      !node.params.keys.includes(node.params.time.fieldId)
+    )
+      issue("the combined time field must be a group key", [
+        "params",
+        "time",
+        "fieldId",
+      ]);
     if (node.kind === "align") {
       if (
         (node.params.broadcast === "none") ===

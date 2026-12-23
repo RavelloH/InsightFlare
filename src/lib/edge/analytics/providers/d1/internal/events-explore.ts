@@ -309,7 +309,8 @@ function mergeEventMeasures(
     measures.map((m) => {
       const a = previous[m.id] ?? null;
       const b = next[m.id] ?? null;
-      if (m.operation === "count") return [m.id, Number(a) + Number(b)];
+      if (m.operation === "count" || m.operation === "count_present")
+        return [m.id, Number(a) + Number(b)];
       if (a === null || b === null) return [m.id, a ?? b];
       if (m.operation === "min" || m.operation === "max")
         return [m.id, lessThan(a, b) === (m.operation === "min") ? a : b];
@@ -455,6 +456,7 @@ async function readEventRowsFromSource(
     const v = `CASE WHEN json_extract(${name},'$.t') NOT IN (0,4,5) THEN json_extract(${name},'$.v') END`;
     if (m.operation === "count_distinct")
       return `count(DISTINCT ${v}) AS ${alias}`;
+    if (m.operation === "count_present") return `count(${v}) AS ${alias}`;
     return `CAST(${m.operation}(${v}) AS TEXT) AS ${alias}`;
   });
   const meanStates = siteNamespaced
@@ -605,7 +607,11 @@ bounded AS MATERIALIZED (
           input.measures.map((m, i) => {
             const value = r["m" + i];
             if (value === null || value === undefined) return [m.id, null];
-            if (m.operation === "count" || m.operation === "count_distinct")
+            if (
+              m.operation === "count" ||
+              m.operation === "count_distinct" ||
+              m.operation === "count_present"
+            )
               return [m.id, Number(value)];
             const decimal = String(value);
             if (

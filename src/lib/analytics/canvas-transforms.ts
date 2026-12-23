@@ -60,6 +60,7 @@ import {
   topNativeVisitRows,
   unpivotCanvasRows,
 } from "./canvas-transforms-table";
+import { gapFillCanvasRows } from "./canvas-transforms-time";
 import {
   compareCoveredVisitPeriods,
   cumulativeObservedVisitMean,
@@ -823,7 +824,10 @@ function evaluateCanvasNode(
         table = appendNativeVisitRows(node, first, second, meter);
       } else {
         const root = appendOrigins?.get(first);
-        if (!root || root !== appendOrigins?.get(second))
+        if (
+          !node.params.source &&
+          (!root || root !== appendOrigins?.get(second))
+        )
           return failCanvasTransform(
             "unsupported_shape",
             [...meter.path, "inputs"],
@@ -895,6 +899,9 @@ function evaluateCanvasNode(
     case "filter":
       table = filterCanvasRows(node, first, meter);
       break;
+    case "gapFill":
+      table = gapFillCanvasRows(node, first, meter);
+      break;
     case "group":
       table = groupCanvasRows(node, first, meter);
       break;
@@ -923,12 +930,20 @@ function evaluateCanvasNode(
   return table;
 }
 
+/** Two steps with one kind, input and settings have one result. A formula
+ * that reads its own earlier outputs names itself, so it is never shared. */
+function sharedStepKey(node: CanvasRuntimeNode): string | undefined {
+  const key = JSON.stringify([node.kind, node.inputs, node.params]);
+  return key.includes(JSON.stringify(node.id)) ? undefined : key;
+}
+
 function run(
   inputs: readonly TypedDataset[],
   transforms: readonly CanvasRuntimeNode[],
   makeMeter: ReturnType<typeof makeCanvasTransformMeter>,
   proof?: InternalMetricProof,
   isolateNodeFailures = false,
+  live?: ReadonlySet<string>,
 ): Extract<CanvasTransformExecution, { ok: true }> {
   if (transforms.length > CANVAS_TRANSFORM_LIMITS.nodes)
     failCanvasTransform("budget", ["transforms"], "Too many transforms");
@@ -941,6 +956,7 @@ function run(
     );
   const depths = new Map(inputs.map((input) => [input.id, 0]));
   const issues: CanvasTransformIssue[] = [];
+  const shared = new Map<string, DatasetTable>();
   const verifiedInputs = new Set<TypedDataset>();
   // Identity refers to a concrete already-admitted read in this invocation:
   // equal metadata, identical query parameters, or another period are not authority.
@@ -1019,15 +1035,20 @@ function run(
         meter.path,
         "Transform dependency depth exceeded",
       );
-    const table = evaluateCanvasNode(
-      node,
-      source,
-      meter,
-      issues,
-      proof,
-      sameNativeSource,
-      appendOrigins,
-    );
+    const key = proof ? undefined : sharedStepKey(node);
+    const same = key === undefined ? undefined : shared.get(key);
+    const table = same
+      ? { ...same, id: node.id }
+      : evaluateCanvasNode(
+          node,
+          source,
+          meter,
+          issues,
+          proof,
+          sameNativeSource,
+          appendOrigins,
+        );
+    if (key !== undefined && !same) shared.set(key, table);
     if (
       appendOrigins &&
       preservesCanvasAppendRows(node.kind) &&
@@ -1049,6 +1070,7 @@ function run(
     depths.set(node.id, depth);
   }
   for (const [index, raw] of transforms.entries()) {
+    if (live && !live.has(raw.id)) continue;
     try {
       evaluateStep(index, raw);
     } catch (error) {
@@ -1236,17 +1258,22 @@ export function executeCanvasCardTransforms(
   reference: readonly TypedDataset[],
   transforms: readonly CanvasTransform[],
   signal?: AbortSignal,
+  /** Steps outside this set are not needed by the caller and do not run. */
+  live?: ReadonlySet<string>,
 ) {
   const meter = makeCanvasTransformMeter(signal);
+  const steps = live
+    ? transforms.filter(({ id }) => live.has(id)).length
+    : transforms.length;
   function evaluate(tables: readonly TypedDataset[]) {
     try {
       if (signal?.aborted)
         failCanvasTransform("aborted", ["transforms"], "Transform cancelled");
-      const result = run(tables, transforms, meter, undefined, true);
+      const result = run(tables, transforms, meter, undefined, true, live);
       return {
         datasets: [...result.datasets.values()],
         issues: result.issues,
-        complete: result.datasets.size === tables.length + transforms.length,
+        complete: result.datasets.size === tables.length + steps,
       };
     } catch (error) {
       if (!(error instanceof CanvasTransformFailure)) throw error;

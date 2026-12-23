@@ -54,6 +54,7 @@ import {
   compileScopedVisitAlignment,
   compileScopedVisitAlignmentGraph,
   isNativeDemandVisitViews,
+  visibleCanvasDatasets,
 } from "@/lib/custom-dashboards/query/canvas-card-schema";
 import {
   adaptExploreDatasets,
@@ -1531,6 +1532,9 @@ export interface CanvasCardReadOptions {
   readonly privateDashboard?: boolean;
   /** Set only after the existing validated portable private owner draft path. */
   readonly ownerDraftNativeReads?: boolean;
+  /** A view only shows the card, so it reads and computes nothing that the
+   * visualization does not use. Editors and data exports leave this off. */
+  readonly visibleOnly?: boolean;
   /** Private Web granularity, bounded by the existing binding-window rules. */
   readonly interval?: DashboardInterval;
   /** Private Web header choice, parsed by the host, never from stored query. */
@@ -1924,7 +1928,7 @@ async function exploreCanvasQuery(
   options: CanvasCardReadOptions,
   run: CanvasExecute,
   runResolved: ResolvedCanvasRead,
-  hasContinuationBudget: () => boolean,
+  hasContinuationBudget: () => boolean | Promise<boolean>,
   resolvedScope?: ResolvedCanvasScopedExplore,
   boundedHourlyVisit = false,
   admittedFirstPage?: AnalyticsResult<ExploreResult>,
@@ -2269,7 +2273,7 @@ async function exploreCanvasQuery(
       status: "error",
       code: "dataset_byte_budget_exceeded",
     };
-  while (!compare && hasMore && nextCursor && hasContinuationBudget()) {
+  while (!compare && hasMore && nextCursor && (await hasContinuationBudget())) {
     options.signal?.throwIfAborted();
     if (cursorKeys.has(nextCursor)) {
       continuationReason = "invalid-cursor";
@@ -2553,6 +2557,7 @@ async function readCanvasCardQueries(
     readonly editorParity?: true;
   },
   requirePair: CanvasPairDemand = false,
+  live?: ReadonlySet<string>,
 ) {
   const timeLimit = AbortSignal.timeout(EVENT_EXPLORE_DEADLINE_MS);
   options = {
@@ -2624,7 +2629,6 @@ async function readCanvasCardQueries(
     );
     return runResolved(authority, operation, execute);
   };
-  const queries: CanvasQueryRead[] = [];
   type FixedQuery = Exclude<DashboardQueryV2, { kind: "explore" }>;
   const delayedReferences: { index: number; query: FixedQuery }[] = [];
   // Classic private Dashboard cards contain only fixed providers. All
@@ -2742,30 +2746,59 @@ async function readCanvasCardQueries(
   // scheduling still permits four genuine simultaneous provider reads.
   const requested = demand
     ? card.queries.filter(({ id }) => demand.plan.queryIds.has(id))
-    : card.queries;
-  for (const [queryIndex, query] of requested.entries()) {
+    : live
+      ? card.queries.filter(({ id }) => live.has(id))
+      : card.queries;
+  const queries: CanvasQueryRead[] = Array(requested.length);
+  // Every query reads at most itself and one reference before continuing to
+  // further pages. When those certainly fit, the queries cannot compete for
+  // the card's budget and are read together; otherwise stored order decides.
+  const together =
+    requested.length > 1 &&
+    requested.length * 2 <= DASHBOARD_CARD_QUERY_LIMIT &&
+    requested.every(({ source }) => source.type === "site");
+  /** Resolves once a query needs no more pages. */
+  const finished: Promise<unknown>[] = [];
+  /** Resolves once a query has issued its first page. */
+  const started = requested.map(() => {
+    let resolve = () => {};
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  });
+  const readQuery = async (
+    query: (typeof requested)[number],
+    queryIndex: number,
+  ): Promise<CanvasQueryRead> => {
     try {
       options.signal?.throwIfAborted();
-      if (query.kind === "explore") {
-        queries.push(
-          await exploreCanvasQuery(
-            config,
-            query,
-            global,
-            options,
-            run,
-            runResolved,
-            () =>
-              readsUsed + (requested.length - queryIndex - 1) <
-              DASHBOARD_CARD_QUERY_LIMIT,
-            undefined,
-            boundedHourlyVisit,
-            undefined,
-            requirePair,
-          ),
+      if (query.kind === "explore")
+        return await exploreCanvasQuery(
+          config,
+          query,
+          global,
+          options,
+          run,
+          runResolved,
+          async () => {
+            if (!together)
+              return (
+                readsUsed + (requested.length - queryIndex - 1) <
+                DASHBOARD_CARD_QUERY_LIMIT
+              );
+            // Later pages are shared out in stored order, after every first
+            // page, so concurrency never changes which rows a card gets.
+            started[queryIndex]!.resolve();
+            await Promise.all(started.map(({ promise }) => promise));
+            await Promise.all(finished.slice(0, queryIndex));
+            return readsUsed < DASHBOARD_CARD_QUERY_LIMIT;
+          },
+          undefined,
+          boundedHourlyVisit,
+          undefined,
+          requirePair,
         );
-        continue;
-      }
       const defer =
         currentFirst &&
         query.kind === "fixed" &&
@@ -2781,18 +2814,29 @@ async function readCanvasCardQueries(
         run,
         runResolved,
       );
-      queries.push(current);
       if (defer && current.status !== "error")
         delayedReferences.push({ index: queryIndex, query });
+      return current;
     } catch (error) {
-      queries.push({
+      return {
         queryId: query.id,
         status: "error",
         code: errorCode(error),
         ...(error instanceof CanvasDatasetError ? { path: error.path } : {}),
-      });
+      };
+    } finally {
+      started[queryIndex]!.resolve();
     }
+  };
+  for (const [index, query] of requested.entries()) {
+    const read = readQuery(query, index).then((result) => {
+      queries[index] = result;
+    });
+    finished.push(read);
+    if (!together) await read;
   }
+  await Promise.all(finished);
+  delayedReferences.sort((left, right) => left.index - right.index);
   for (const { index, query } of delayedReferences) {
     const current = queries[index];
     if (!current || current.status === "error") continue;
@@ -3606,11 +3650,14 @@ export async function readCanvasCardData(
   options: CanvasCardReadOptions,
 ): Promise<CanvasCardRead> {
   const demand = nativeOwnerMetricDraft(config, card, options);
+  const live = options.visibleOnly ? visibleCanvasDatasets(card) : undefined;
   const { queries, readsUsed, signal } = await readCanvasCardQueries(
     config,
     card,
     options,
     demand,
+    false,
+    live,
   );
   const inputs = queries.flatMap((query) =>
     query.status === "error" ? [] : [query.current],
@@ -3623,6 +3670,7 @@ export async function readCanvasCardData(
     reference,
     card.transforms,
     signal,
+    live,
   );
   const final = card.transforms.at(-1);
   const signed =

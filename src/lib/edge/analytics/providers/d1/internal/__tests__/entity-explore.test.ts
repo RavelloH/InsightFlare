@@ -722,6 +722,27 @@ describe("Session and Visitor Explore (migrated SQLite)", () => {
               ]),
             ),
           );
+          const { value: overall } = await queryEntityExploreFromD1(
+            local.env,
+            query(siteIds, source, {
+              measures: [
+                {
+                  id: "known",
+                  operation: "count_present",
+                  field: { kind: source, field: "durationMs" },
+                },
+              ],
+            } as never),
+            {},
+          );
+          expect(overall.rows.map(({ measures }) => measures)).toEqual([
+            {
+              known: [...expected.values()].reduce(
+                (sum, [, , , known]) => sum + known!,
+                0,
+              ),
+            },
+          ]);
         }
       }
     } finally {

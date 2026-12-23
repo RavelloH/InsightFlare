@@ -51,7 +51,7 @@ const ADDITIVE_METRICS: Readonly<
 
 function adaptColumn(
   column: ExploreColumn,
-  input: Pick<SiteExploreQueryDto, "measures" | "source">,
+  input: Pick<SiteExploreQueryDto, "measures" | "source" | "interval">,
   siteLocalDistinct: boolean,
 ): DatasetColumn {
   const declared = input.measures.find((measure) => measure.id === column.id);
@@ -79,6 +79,7 @@ function adaptColumn(
     !column.statistic &&
     ((metric !== null && ADDITIVE_METRICS[input.source].includes(metric)) ||
       (declared?.operation === "count" && declared.entity === "event") ||
+      column.operation === "count_present" ||
       (column.operation === "sum" && column.unit !== "minor-unit"));
   return {
     id: column.id,
@@ -99,15 +100,17 @@ function adaptColumn(
       : (scopedIdentity ??
         geographic ??
         (column.unit === "ms" ? "duration" : column.unit)),
-    ...(column.role === "dimension" && field
+    ...(field
       ? {
-          dimensionIdentity: JSON.stringify(
-            field.kind === "property"
-              ? [field.kind, field.path, field.valueType]
-              : [field.kind, field.field],
-          ),
+          [column.role === "dimension" ? "dimensionIdentity" : "measuredField"]:
+            JSON.stringify(
+              field.kind === "property"
+                ? [field.kind, field.path, field.valueType]
+                : [field.kind, field.field],
+            ),
         }
       : {}),
+    ...(time && input.interval ? { timeInterval: input.interval } : {}),
   };
 }
 
@@ -312,7 +315,10 @@ function provenAdditiveTotals(
 }
 /** Semantic fields from the declared Explore query, independent of returned rows. */
 export function canvasExploreColumns(
-  input: Pick<SiteExploreQueryDto, "measures" | "statistics" | "source">,
+  input: Pick<
+    SiteExploreQueryDto,
+    "measures" | "statistics" | "source" | "interval"
+  >,
   declared: readonly ExploreColumn[],
   siteLocalDistinct = false,
 ): { readonly base: DatasetColumn[]; readonly all: DatasetColumn[] } {
@@ -448,6 +454,14 @@ export function adaptExploreDatasets(
           timeZone: time.reportingTimeZone,
         },
         grain: eventSiteRanking ? "site" : (input.interval ?? input.grain),
+        // Without another page, every period with a fact has a row.
+        ...(input.interval && !reference && !truncated && !distribution
+          ? {
+              observedPeriods: {
+                untilMs: Math.min(time.range.endExclusiveMs, time.capturedAtMs),
+              },
+            }
+          : {}),
         truncated,
         cursor: reference ? null : result.pagination.nextCursor,
         provider: { query: meta, ...(statistics.length ? { statistics } : {}) },

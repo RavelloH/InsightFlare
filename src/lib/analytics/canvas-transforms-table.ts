@@ -5,6 +5,7 @@ import {
   type CanvasRuntimeTop,
   type CanvasRuntimeUnion,
   type CanvasTransform,
+  groupCompanionFields,
 } from "./canvas-transforms-schema";
 import {
   applyCanvasNumeric,
@@ -24,8 +25,10 @@ import {
   sortCanvasRows,
   uniqueCanvasColumns,
 } from "./canvas-transforms-support";
+import { coarsenCanvasTime, coarserTimeColumn } from "./canvas-transforms-time";
 import {
   type CanvasNumeric,
+  canvasNumericValue,
   compareCanvasNumeric,
   formatCanonicalCanvasIntegerText,
   parseCanonicalCanvasIntegerText,
@@ -287,7 +290,8 @@ export function canvasAppendColumns(
   left: CanvasColumns,
   right: CanvasColumns,
   location: CanvasColumnPath,
-) {
+  node?: CanvasRuntimeUnion,
+): readonly DatasetColumn[] {
   if (
     left.columns.length !== right.columns.length ||
     left.columns.some((a, i) => {
@@ -301,6 +305,8 @@ export function canvasAppendColumns(
         a.nullable !== b.nullable ||
         a.dimensionIdentity !== b.dimensionIdentity ||
         a.semanticType !== b.semanticType ||
+        a.measuredField !== b.measuredField ||
+        a.timeInterval !== b.timeInterval ||
         a.aggregation !== b.aggregation ||
         a.additivity !== b.additivity
       );
@@ -311,14 +317,25 @@ export function canvasAppendColumns(
       [...location.path, "inputs"],
       "Append requires the same ordered fields, types, units and statistical meaning",
     );
-  return left.columns.map((column) =>
-    column.role === "measure"
-      ? { ...column, additivity: "non-additive" as const }
-      : column,
-  );
+  const source = node && canvasAppendSourceColumn(node);
+  const columns = [
+    ...(source ? [source] : []),
+    ...left.columns.map((column) =>
+      column.role === "measure"
+        ? { ...column, additivity: "non-additive" as const }
+        : column,
+    ),
+  ];
+  uniqueCanvasColumns(columns, location);
+  return columns;
 }
 
-function compatibleAppendWindow(left: DatasetTable, right: DatasetTable) {
+/** Labelled inputs may be different kinds of rows; the label says which. */
+function compatibleAppendWindow(
+  left: DatasetTable,
+  right: DatasetTable,
+  labelled = false,
+) {
   const lw = left.metadata.window,
     rw = right.metadata.window;
   return (
@@ -331,10 +348,31 @@ function compatibleAppendWindow(left: DatasetTable, right: DatasetTable) {
     lw.toMs === rw.toMs &&
     !!lw.timeZone &&
     lw.timeZone === rw.timeZone &&
-    left.metadata.precision === "exact" &&
-    right.metadata.precision === "exact" &&
-    left.metadata.factSource === right.metadata.factSource &&
-    left.metadata.grain === right.metadata.grain
+    (labelled ||
+      (left.metadata.precision === "exact" &&
+        right.metadata.precision === "exact" &&
+        left.metadata.factSource === right.metadata.factSource &&
+        left.metadata.grain === right.metadata.grain))
+  );
+}
+
+/** Which input an appended row came from. */
+export function canvasAppendSourceColumn(
+  node: CanvasRuntimeUnion,
+): DatasetColumn | undefined {
+  const { source } = node.params;
+  return (
+    source && {
+      id: source.as,
+      label: source.as,
+      role: "dimension",
+      type: "string",
+      unit: null,
+      nullable: false,
+      aggregation: null,
+      additivity: "unknown",
+      semanticType: null,
+    }
   );
 }
 
@@ -349,14 +387,14 @@ export function appendCanvasRows(
   requireCompleteCanvasTable(right, meter);
   if (
     left.metadata.factSource === "realtime" ||
-    !compatibleAppendWindow(left, right)
+    !compatibleAppendWindow(left, right, node.params.source !== undefined)
   )
     return failCanvasTransform(
       "incompatible_keys",
       [...meter.path, "inputs"],
       "Append requires compatible exact inputs in the same reporting window and grain",
     );
-  const columns = canvasAppendColumns(left, right, meter);
+  const columns = canvasAppendColumns(left, right, meter, node);
   meter.reserve(left.rows.length + right.rows.length, columns.length);
   for (const [index, table] of [left, right].entries()) {
     const seen = new Set<string>();
@@ -405,9 +443,9 @@ export function appendNativeVisitRows(
       [...meter.path, "inputs"],
       "Append requires matching native Visit site fields, exactness and report window",
     );
-  const columns = canvasAppendColumns(left, right, meter);
+  const columns = canvasAppendColumns(left, right, meter, node);
   // Reserve the entire materialized result before allocating any row copies.
-  meter.reserve(left.rows.length + right.rows.length, left.columns.length);
+  meter.reserve(left.rows.length + right.rows.length, columns.length);
   verifyNativeVisitRows(
     left,
     first,
@@ -431,11 +469,14 @@ function materializeCanvasAppend(
   right: DatasetTable,
   columns: readonly DatasetColumn[],
 ): DatasetTable {
+  const { source } = node.params;
   const rows = [left, right].flatMap((input, side) => {
     const ordinal = datasetValue(side);
     return input.rows.map(({ key, values }) => ({
       key: [ordinal, ...key],
-      values,
+      values: source
+        ? { ...values, [source.as]: datasetValue(source.labels[side]!) }
+        : values,
     }));
   });
   const output = deriveCanvasTable(node.id, left, columns, rows, {
@@ -969,7 +1010,7 @@ function groupColumns(
     measure.fieldId ?? "";
   const ambiguous = (measure: (typeof p.measures)[number]) =>
     measure.where !== undefined ||
-    measure.weightFieldId !== undefined ||
+    groupCompanionFields(measure.operator).length > 0 ||
     p.measures.filter((other) => inherited(other) === inherited(measure))
       .length > 1;
   const measures = p.measures.map((measure) => {
@@ -987,16 +1028,28 @@ function groupColumns(
         "Only explicitly additive results may be summed",
       );
     }
-    if (measure.weightFieldId !== undefined) {
-      const weight = getCanvasColumn(input, measure.weightFieldId, meter);
-      assertCanvasNumericColumn(weight, meter);
-      if (weight.additivity !== "additive")
+    for (const name of ["weightFieldId", "denominatorFieldId"] as const) {
+      const id = measure[name];
+      if (id === undefined) continue;
+      const column = getCanvasColumn(input, id, meter);
+      assertCanvasNumericColumn(column, meter);
+      if (column.additivity !== "additive")
         failCanvasTransform(
           "unsupported_shape",
           meter.path,
-          "Weights must be explicitly additive results",
+          name === "weightFieldId"
+            ? "Weights must be explicitly additive results"
+            : "Both sides of a combined ratio must be explicitly additive",
         );
     }
+    if (measure.operator === "ratioOfSums" && source?.additivity !== "additive")
+      failCanvasTransform(
+        "unsupported_shape",
+        meter.path,
+        "Both sides of a combined ratio must be explicitly additive",
+      );
+    if (measure.operator === "pooledVariance")
+      assertPooledVarianceParts(measure, source!, input, meter);
     for (const predicate of measure.where?.predicates ?? [])
       filterColumn(predicate, input, meter);
     const column: DatasetColumn = {
@@ -1005,10 +1058,17 @@ function groupColumns(
       role: "measure",
       type: counted
         ? "integer"
-        : source?.type === "integer"
+        : source?.type === "integer" || measure.operator === "pooledVariance"
           ? "number"
           : (source?.type ?? "number"),
-      unit: counted ? "count" : (source?.unit ?? null),
+      unit: counted
+        ? "count"
+        : measure.operator === "ratioOfSums"
+          ? ratioUnit(
+              source!,
+              getCanvasColumn(input, measure.denominatorFieldId!, meter),
+            )
+          : (source?.unit ?? null),
       nullable: !counted,
       aggregation: "result:" + measure.operator,
       additivity: ["sum", "countRows", "countPresent"].includes(
@@ -1020,12 +1080,134 @@ function groupColumns(
     };
     return { measure, column };
   });
+  const time = coarserTimeColumn(node, input, meter);
   const columns = [
-    ...p.keys.map((key) => getCanvasColumn(input, key, meter)),
+    ...p.keys.map((key) =>
+      time?.id === key ? time : getCanvasColumn(input, key, meter),
+    ),
     ...measures.map((m) => m.column),
   ];
   uniqueCanvasColumns(columns, meter);
   return { columns, measures };
+}
+
+type GroupMeasure = Operation<"group">["params"]["measures"][number];
+
+/** A total time over a count of times is a time; two alike units cancel. */
+function ratioUnit(numerator: DatasetColumn, denominator: DatasetColumn) {
+  if (numerator.unit === denominator.unit) return "ratio";
+  return denominator.unit === null || denominator.unit === "count"
+    ? numerator.unit
+    : null;
+}
+
+const POOLED_STATISTICS: readonly (string | null)[] = [
+  "variance_population",
+  "variance_sample",
+  "stddev_population",
+  "stddev_sample",
+];
+
+/** Spread, mean and count must describe the same values. */
+function assertPooledVarianceParts(
+  measure: GroupMeasure,
+  spread: DatasetColumn,
+  input: CanvasColumns,
+  meter: CanvasColumnPath,
+) {
+  const mean = getCanvasColumn(input, measure.meanFieldId!, meter);
+  const count = getCanvasColumn(input, measure.weightFieldId!, meter);
+  if (
+    !POOLED_STATISTICS.includes(spread.aggregation) ||
+    mean.aggregation !== "avg" ||
+    count.aggregation !== "count_present" ||
+    spread.measuredField === undefined ||
+    mean.measuredField !== spread.measuredField ||
+    count.measuredField !== spread.measuredField
+  )
+    failCanvasTransform(
+      "unsupported_shape",
+      meter.path,
+      "A pooled spread needs the variance or standard deviation, the average and the count of known values of one field",
+    );
+}
+
+/** Combine group spreads from (count, mean, spread), in binary64 as the
+ * database computes them. */
+function pooledSpread(
+  rows: readonly DatasetRow[],
+  measure: GroupMeasure,
+  statistic: string,
+  meter: CanvasTransformMeter,
+): DatasetValue {
+  const read = (row: DatasetRow, id: string) => {
+    const value = numericCanvasValue(canvasValue(row, id), meter);
+    return value && Number(canvasNumericValue(value));
+  };
+  const deviation = statistic.startsWith("stddev");
+  const correction = statistic.endsWith("_sample") ? 1 : 0;
+  let count = 0;
+  let mean = 0;
+  let squares = 0;
+  for (const row of rows) {
+    meter.charge(1);
+    const n = read(row, measure.weightFieldId!);
+    if (!n) continue;
+    const average = read(row, measure.meanFieldId!);
+    const spread = read(row, measure.fieldId!);
+    // One value has no sample spread, yet it contributes to the pooled one.
+    if (average === null || (spread === null && n > 1))
+      return NULL_DATASET_VALUE;
+    const variance = deviation ? (spread ?? 0) ** 2 : (spread ?? 0);
+    const total = count + n;
+    const shift = average - mean;
+    squares += variance * (n - correction) + shift ** 2 * ((count * n) / total);
+    mean += (shift * n) / total;
+    count = total;
+  }
+  if (count <= correction) return NULL_DATASET_VALUE;
+  const variance = squares / (count - correction);
+  const result = deviation ? Math.sqrt(variance) : variance;
+  return Number.isFinite(result)
+    ? cell(result)
+    : failCanvasTransform(
+        "precision",
+        meter.path,
+        "The pooled spread is outside the numeric range",
+      );
+}
+
+/** sum(numerator) / sum(denominator) over rows that carry both cells. */
+function ratioOfSums(
+  rows: readonly DatasetRow[],
+  numeratorId: string,
+  denominatorId: string,
+  meter: CanvasTransformMeter,
+): DatasetValue {
+  let above: CanvasNumeric | undefined;
+  let below: CanvasNumeric | undefined;
+  for (const row of rows) {
+    meter.charge(1);
+    const n = numericCanvasValue(canvasValue(row, numeratorId), meter);
+    const d = numericCanvasValue(canvasValue(row, denominatorId), meter);
+    if (!d) return NULL_DATASET_VALUE;
+    if (!n) {
+      // A sum over no known values is null and its count is zero. Any other
+      // absent part would silently change the ratio.
+      const zero = compareCanvasNumeric(d, number(0));
+      if (zero.ok && zero.value === 0) continue;
+      return NULL_DATASET_VALUE;
+    }
+    above = above ? applyCanvasNumeric("+", above, n, meter)! : n;
+    below = below ? applyCanvasNumeric("+", below, d, meter)! : d;
+  }
+  if (!above || !below) return NULL_DATASET_VALUE;
+  const zero = compareCanvasNumeric(below, number(0));
+  if (zero.ok && zero.value === 0) return NULL_DATASET_VALUE;
+  // Exact sums rarely have a finite decimal quotient; round only the quotient.
+  const quotient =
+    Number(canvasNumericValue(above)) / Number(canvasNumericValue(below));
+  return Number.isFinite(quotient) ? cell(quotient) : NULL_DATASET_VALUE;
 }
 
 /** sum(value * weight) / sum(weight) over rows that carry both cells. */
@@ -1069,10 +1251,19 @@ export function groupCanvasRows(
 ): DatasetTable {
   requireCompleteCanvasTable(input, meter);
   const p = node.params;
-  const groups = partition(input, p.keys, meter);
+  const groups = partition(
+    coarsenCanvasTime(node, input, meter),
+    p.keys,
+    meter,
+  );
   if (!p.keys.length && !groups.size)
     groups.set(createDatasetKey([]), { key: [], rows: [] });
   const { columns, measures } = groupColumns(node, input, meter);
+  const spreads = p.measures.map((measure) =>
+    measure.operator === "pooledVariance"
+      ? getCanvasColumn(input, measure.fieldId!, meter).aggregation!
+      : "",
+  );
   const matchers = measures.map(({ measure }) =>
     measure.where ? rowMatcher(measure.where, input, meter) : undefined,
   );
@@ -1092,6 +1283,15 @@ export function groupCanvasRows(
           measure.weightFieldId!,
           meter,
         );
+      if (measure.operator === "ratioOfSums")
+        return ratioOfSums(
+          members,
+          measure.fieldId!,
+          measure.denominatorFieldId!,
+          meter,
+        );
+      if (measure.operator === "pooledVariance")
+        return pooledSpread(members, measure, spreads[index]!, meter);
       const values = members
         .map((row) => canvasValue(row, measure.fieldId!))
         .filter((value) => value.kind === "value");
@@ -1141,7 +1341,13 @@ export function groupCanvasRows(
       ]),
     });
   }
-  return deriveCanvasTable(node.id, input, columns, rows);
+  return deriveCanvasTable(
+    node.id,
+    input,
+    columns,
+    rows,
+    p.time && { metadataGrain: p.time.interval },
+  );
 }
 
 function hashKey(key: string): string {

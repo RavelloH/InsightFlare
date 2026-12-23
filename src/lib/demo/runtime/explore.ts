@@ -391,11 +391,13 @@ function runDemoExplore(
                     const k = value(v, m.field.field);
                     return k === undefined ? undefined : JSON.stringify(k);
                   })
-                : m.operation === "sum"
-                  ? sumNumbers(durations, "null")
-                  : m.operation === "avg"
-                    ? averageNumbers(durations)
-                    : scalarExtremum(durations, m.operation, (a, b) => a - b);
+                : m.operation === "count_present"
+                  ? durations.length
+                  : m.operation === "sum"
+                    ? sumNumbers(durations, "null")
+                    : m.operation === "avg"
+                      ? averageNumbers(durations)
+                      : scalarExtremum(durations, m.operation, (a, b) => a - b);
           return [m.id, n];
         }),
       );

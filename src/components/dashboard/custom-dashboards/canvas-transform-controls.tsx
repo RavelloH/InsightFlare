@@ -199,6 +199,15 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
     const origin = a && appendSources?.get(a);
     return Boolean(origin && b && a !== b && origin === appendSources?.get(b));
   };
+  // Named inputs stay distinguishable, so they can come from separate queries.
+  const appendable = (
+    step: Step,
+    left: string | undefined,
+    right: string | undefined,
+  ) =>
+    step.kind === "union" && step.params.source
+      ? Boolean(left && right && left !== right)
+      : sameOrigin(left, right);
   const begin = (index?: number, step?: Step) => {
     setIssues([]);
     setEditing(index);
@@ -213,7 +222,7 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
     if (!draft) return;
     if (
       draft.kind === "union" &&
-      !sameOrigin(draft.inputs[0], draft.inputs[1])
+      !appendable(draft, draft.inputs[0], draft.inputs[1])
     ) {
       setIssues([{ where: copy("input"), what: copy("appendInputs") }]);
       return;
@@ -301,7 +310,26 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
       const first = [draft.inputs[0], ...available].find((left) =>
         available.some((right) => sameOrigin(left, right)),
       );
-      set(initial(kind, draft.id, first ? [first] : []));
+      set(
+        first
+          ? initial(kind, draft.id, [first])
+          : {
+              id: draft.id,
+              kind,
+              inputs: draft.inputs.slice(0, 1),
+              params: {
+                mode: "append",
+                source: { as: "source", labels: ["", ""] },
+              },
+            },
+      );
+      return;
+    }
+    if (kind === "gapFill") {
+      const query = [draft.inputs[0], ...queryIds].find(
+        (id) => id !== undefined && queryIds.includes(id),
+      );
+      set(initial(kind, draft.id, query ? [query] : []));
       return;
     }
     set(initial(kind, draft.id, draft.inputs));
@@ -310,7 +338,11 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
     if (!draft) return;
     const inputs = [...draft.inputs];
     inputs[index] = id;
-    if (draft.kind === "union" && index === 0 && !sameOrigin(id, inputs[1])) {
+    if (
+      draft.kind === "union" &&
+      index === 0 &&
+      !appendable(draft, id, inputs[1])
+    ) {
       set({ ...draft, inputs: [id] });
       return;
     }
@@ -441,9 +473,11 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
                 options={
                   draft.kind === "union"
                     ? inputOptions.filter((o) =>
-                        available.some((id) => sameOrigin(o.value, id)),
+                        available.some((id) => appendable(draft, o.value, id)),
                       )
-                    : inputOptions
+                    : draft.kind === "gapFill"
+                      ? inputOptions.filter((o) => queryIds.includes(o.value))
+                      : inputOptions
                 }
                 onChange={(id) => setInput(0, id)}
               />
@@ -454,7 +488,7 @@ function EditableCanvasTransforms(props: TransformControlsProps) {
                   options={
                     draft.kind === "union"
                       ? inputOptions.filter((o) =>
-                          sameOrigin(draft.inputs[0], o.value),
+                          appendable(draft, draft.inputs[0], o.value),
                         )
                       : inputOptions
                   }

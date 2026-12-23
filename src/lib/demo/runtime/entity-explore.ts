@@ -199,6 +199,8 @@ export function demoEntityRows(
           const value = entity.values[measure.field.field];
           return value === null ? [] : [value];
         });
+        if (measure.operation === "count_present")
+          return [measure.id, values.length];
         return [
           measure.id,
           measure.operation === "sum"

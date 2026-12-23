@@ -19,7 +19,7 @@ type ValueType = "string" | "number" | "boolean";
 type VisitField = Extract<EventFieldRef, { kind: "visit" }>["field"];
 
 const COUNT_OPS = ["event", "visit", "session", "visitor"] as const;
-const NUMERIC_OPS = ["sum", "avg", "min", "max"] as const;
+const NUMERIC_OPS = ["sum", "avg", "min", "max", "count_present"] as const;
 const MEASURE_OPS = [...COUNT_OPS, ...NUMERIC_OPS, "distinct"] as const;
 type MeasureOp = (typeof MEASURE_OPS)[number];
 const VISIT_FIELDS: readonly VisitField[] = [

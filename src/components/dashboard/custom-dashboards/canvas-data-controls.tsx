@@ -83,7 +83,7 @@ export const dataKind = (query: DashboardQueryV2): DataKind =>
       ? "fixed"
       : "realtime";
 
-const AGGREGATES = ["sum", "avg", "min", "max"] as const;
+const AGGREGATES = ["sum", "avg", "min", "max", "count_present"] as const;
 const DISTRIBUTIONS = [
   "none",
   "histogram",

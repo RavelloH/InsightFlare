@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   type CanvasTransform,
   canvasTransformSchema,
+  executeCanvasCardTransforms,
   executeCanvasComparisonTransforms,
   executeCanvasTransforms,
   executeInternalDemandedTransforms,
@@ -1576,6 +1577,14 @@ describe("bounded Canvas transform DAG", () => {
       for (const bad of [
         { as: "n", fieldId: "value", operator: "weightedAvg" },
         { as: "n", fieldId: "value", operator: "avg", weightFieldId: "value" },
+        { as: "n", fieldId: "value", operator: "ratioOfSums" },
+        { as: "n", fieldId: "value", operator: "sum", meanFieldId: "value" },
+        {
+          as: "n",
+          fieldId: "value",
+          operator: "pooledVariance",
+          weightFieldId: "value",
+        },
         { as: "n", operator: "countRows", where: where() },
         { as: "n", operator: "countRows", where: { mode: "all" } },
       ])
@@ -1587,6 +1596,340 @@ describe("bounded Canvas transform DAG", () => {
             params: { keys: [], measures: [bad] },
           }).success,
         ).toBe(false);
+    });
+  });
+
+  describe("combined statistics", () => {
+    const parts = [
+      dim("k"),
+      { ...measure("sum"), unit: "ms" },
+      measure("n"),
+      { ...measure("mean", false), aggregation: "avg", measuredField: "f" },
+      { ...measure("known"), aggregation: "count_present", measuredField: "f" },
+      {
+        ...measure("spread", false),
+        type: "decimal" as const,
+        aggregation: "variance_sample",
+        measuredField: "f",
+      },
+    ];
+    const group = (...measures: object[]) =>
+      step({
+        id: "g",
+        kind: "group",
+        inputs: ["q"],
+        params: { keys: ["k"], measures },
+      });
+    const ratio = {
+      as: "ratio",
+      fieldId: "sum",
+      denominatorFieldId: "n",
+      operator: "ratioOfSums",
+    };
+    const pooled = {
+      as: "pooled",
+      fieldId: "spread",
+      meanFieldId: "mean",
+      weightFieldId: "known",
+      operator: "pooledVariance",
+    };
+
+    it("divides sums, skips empty groups and stays unknown when a part is", () => {
+      const cells = (k: string, sum: DatasetValue, n: DatasetValue) => ({
+        k: v(k),
+        sum,
+        n,
+      });
+      const out = read(
+        executeCanvasTransforms(
+          [
+            table("q", parts, [
+              row([v(0)], cells("a", v(100), v(1))),
+              row([v(1)], cells("a", v(20), v(5))),
+              // No known values: the sum is null and the count is zero.
+              row([v(2)], cells("a", nul, v(0))),
+              row([v(3)], cells("exact", v("0.1"), v(3))),
+              row([v(4)], cells("none", nul, v(0))),
+              row([v(5)], cells("zero", v(0), v(0))),
+              row([v(6)], cells("gap", v(8), v(2))),
+              row([v(7)], cells("gap", nul, v(2))),
+              row([v(8)], cells("lost", v(8), missing)),
+            ]),
+          ],
+          [group(ratio)],
+        ),
+        "g",
+      );
+      expect(out.rows.map(({ values }) => values.ratio)).toEqual([
+        v(20),
+        v(0.1 / 3),
+        nul,
+        nul,
+        nul,
+        nul,
+      ]);
+      // A time per count is a time, and it cannot be summed again.
+      expect(out.columns[1]).toMatchObject({
+        unit: "ms",
+        additivity: "non-additive",
+        label: "ratio",
+      });
+      const alike = read(
+        executeCanvasTransforms(
+          [table("q", parts, [])],
+          [group({ ...ratio, fieldId: "n", denominatorFieldId: "known" })],
+        ),
+        "g",
+      );
+      expect(alike.columns[1]).toMatchObject({ unit: "ratio" });
+      expect(
+        executeCanvasTransforms(
+          [table("q", parts, [])],
+          [group({ ...ratio, denominatorFieldId: "mean" })],
+        ),
+      ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+    });
+
+    it("pools a spread from counts, averages and group spreads", () => {
+      const cells = (
+        k: string,
+        known: DatasetValue,
+        mean: DatasetValue,
+        spread: DatasetValue,
+      ) => ({ k: v(k), known, mean, spread });
+      const out = read(
+        executeCanvasTransforms(
+          [
+            table("q", parts, [
+              // 1, 3, 5 and the single value 11: their sample variance is 56/3.
+              row([v(0)], cells("a", v(3), v(3), v("4"))),
+              row([v(1)], cells("a", v(1), v(11), nul)),
+              row([v(2)], cells("a", v(0), nul, nul)),
+              row([v(3)], cells("one", v(1), v(11), nul)),
+              row([v(4)], cells("lost", v(2), v(3), missing)),
+              row([v(5)], cells("lost", v(2), v(3), v("1"))),
+            ]),
+          ],
+          [group(pooled)],
+        ),
+        "g",
+      );
+      const [first, ...rest] = out.rows.map(({ values }) => values.pooled);
+      expect(first?.kind === "value" && first.value).toBeCloseTo(56 / 3, 12);
+      expect(rest).toEqual([nul, nul]);
+      for (const wrong of [
+        { fieldId: "mean" },
+        { meanFieldId: "sum" },
+        { weightFieldId: "n" },
+      ])
+        expect(
+          executeCanvasTransforms(
+            [table("q", parts, [])],
+            [group({ ...pooled, ...wrong })],
+          ),
+        ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+      const other = parts.map((column) =>
+        column.id === "mean" ? { ...column, measuredField: "g" } : column,
+      );
+      expect(
+        executeCanvasTransforms([table("q", other, [])], [group(pooled)]),
+      ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+    });
+  });
+
+  describe("appending separate queries", () => {
+    const append = (source?: unknown) =>
+      step({
+        id: "u",
+        kind: "union",
+        inputs: ["q", "r"],
+        params: { mode: "append", ...(source ? { source } : {}) },
+      });
+    const named = append({ as: "from", labels: ["Alpha", "Beta"] });
+    const second = { ...items, id: "r" };
+
+    it("names the input of every row and claims no total", () => {
+      const out = read(
+        executeCanvasTransforms(
+          [{ ...items, totals: { value: v(10) } }, second],
+          [named],
+        ),
+        "u",
+      );
+      expect(out.rows).toHaveLength(8);
+      expect(out.rows[0]).toEqual({
+        key: [v(0), v("a"), v("x")],
+        values: {
+          from: v("Alpha"),
+          k: v("a"),
+          category: v("x"),
+          value: v(4),
+        },
+      });
+      expect(out.rows[4]?.values).toMatchObject({
+        from: v("Beta"),
+        k: v("a"),
+      });
+      expect(out.columns[0]).toMatchObject({
+        id: "from",
+        role: "dimension",
+        type: "string",
+      });
+      expect(out.columns.at(-1)).toMatchObject({ additivity: "non-additive" });
+      expect(out.totals).toBeUndefined();
+      // Different kinds of facts can stand side by side once they are named.
+      const visits = { ...second, metadata: { ...metadata, grain: "visit" } };
+      expect(executeCanvasTransforms([items, visits], [named]).ok).toBe(true);
+    });
+
+    it("refuses unnamed queries, other periods, fields and duplicate names", () => {
+      expect(
+        executeCanvasTransforms([items, second], [append()]),
+      ).toMatchObject({ ok: false, issue: { code: "unsupported_shape" } });
+      for (const right of [
+        {
+          ...second,
+          metadata: {
+            ...metadata,
+            window: { ...metadata.window!, toMs: hour },
+          },
+        },
+        {
+          ...second,
+          columns: second.columns.map((column) =>
+            column.id === "value" ? { ...column, unit: "ms" } : column,
+          ),
+        },
+      ])
+        expect(executeCanvasTransforms([items, right], [named])).toMatchObject({
+          ok: false,
+          issue: { code: "incompatible_keys" },
+        });
+      expect(
+        executeCanvasTransforms(
+          [items, { ...second, metadata: { ...metadata, truncated: true } }],
+          [named],
+        ),
+      ).toMatchObject({ ok: false, issue: { code: "incomplete_data" } });
+      expect(
+        executeCanvasTransforms(
+          [items, second],
+          [append({ as: "k", labels: ["Alpha", "Beta"] })],
+        ),
+      ).toMatchObject({ ok: false, issue: { code: "duplicate_field" } });
+      expect(
+        canvasTransformSchema.safeParse({
+          ...named,
+          params: {
+            mode: "append",
+            source: { as: "from", labels: ["Same", "Same"] },
+          },
+        }).success,
+      ).toBe(false);
+    });
+  });
+
+  describe("shared and unused steps", () => {
+    const sort = (id: string, input = "q") =>
+      step({
+        id,
+        kind: "sort",
+        inputs: [input],
+        params: { order: ordering("value") },
+      });
+
+    it("evaluates identical steps once, with the result of separate ones", () => {
+      const extra = Array.from({ length: 24 }, (_, i) => `extra${i}`);
+      const wide = {
+        ...items,
+        columns: [...items.columns, ...extra.map((id) => measure(id))],
+        rows: Array.from({ length: 900 }, (_, i) =>
+          row([v(i)], {
+            k: v("k" + i),
+            category: v("x"),
+            value: v(i),
+            ...Object.fromEntries(extra.map((id) => [id, v(i)])),
+          }),
+        ),
+      };
+      const copies = Array.from({ length: 14 }, (_, i) => sort(`s${i}`));
+      const result = executeCanvasTransforms([wide], copies);
+      const first = read(result, "s0");
+      for (const { id } of copies)
+        expect(read(result, id)).toEqual({ ...first, id });
+      // Fourteen different sorts of this table exceed the same work limit.
+      expect(
+        executeCanvasTransforms(
+          [wide],
+          copies.map(({ id }, i) =>
+            step({
+              id,
+              kind: "sort",
+              inputs: ["q"],
+              params: { order: ordering("value"), limit: i + 1 },
+            }),
+          ),
+        ),
+      ).toMatchObject({ ok: false, issue: { code: "budget" } });
+      // Each formula reads its own earlier output, so neither replaces the other.
+      const formula = (id: string) =>
+        step({
+          id,
+          kind: "formula",
+          inputs: ["q"],
+          params: {
+            dialect: "expr-v1",
+            outputs: [
+              {
+                fieldId: "twice",
+                expression: "x * 2",
+                variables: [
+                  { name: "x", ref: { datasetId: "q", fieldId: "value" } },
+                ],
+              },
+              {
+                fieldId: "more",
+                expression: "y * 3",
+                variables: [
+                  { name: "y", ref: { datasetId: id, fieldId: "twice" } },
+                ],
+              },
+            ],
+          },
+        });
+      const formulas = executeCanvasTransforms(
+        [items],
+        [formula("f1"), formula("f2")],
+      );
+      expect(read(formulas, "f1").rows).toEqual(read(formulas, "f2").rows);
+      expect(read(formulas, "f2").rows[0]?.values.more).toEqual(v(24));
+    });
+
+    it("skips steps outside the live set without calling the card incomplete", () => {
+      const broken = step({
+        id: "broken",
+        kind: "sort",
+        inputs: ["q"],
+        params: { order: ordering("absent") },
+      });
+      const steps = [broken, sort("wanted"), sort("child", "broken")];
+      const all = executeCanvasCardTransforms([items], [], steps);
+      expect(all.current).toMatchObject({ complete: false });
+      expect(all.current.issues).toHaveLength(2);
+      const visible = executeCanvasCardTransforms(
+        [items],
+        [items],
+        steps,
+        undefined,
+        new Set(["q", "wanted"]),
+      );
+      for (const side of [visible.current, visible.reference!]) {
+        expect(side).toMatchObject({ complete: true, issues: [] });
+        expect(side.datasets.map(({ id }) => id)).toEqual(["q", "wanted"]);
+      }
+      expect(visible.current.datasets[1]).toEqual(
+        all.current.datasets.find(({ id }) => id === "wanted"),
+      );
     });
   });
 

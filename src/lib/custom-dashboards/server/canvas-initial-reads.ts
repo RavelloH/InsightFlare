@@ -136,6 +136,7 @@ export async function startCanvasDashboardReads(
         ...input,
         config: effectiveConfig,
         card,
+        visibleOnly: true,
         timeRange: selection.timeRange,
         interval: selection.interval,
         nowMs,

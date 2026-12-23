@@ -94,7 +94,7 @@ function planWindowColumns(
             unit: "ratio",
             semanticType: "ratio",
           } as const)
-        : p.operation === "rollingAvg"
+        : p.operation === "rollingAvg" || p.operation === "cumulativeAvg"
           ? ({ type: field.type === "decimal" ? "decimal" : "number" } as const)
           : {}),
   };
@@ -135,6 +135,7 @@ export function windowCanvasRows(
     let run = 0;
     let previousEnd: number | undefined;
     let running: CanvasNumeric | null = null;
+    let runningCount = 0;
     let cumulativeAbsence: DatasetValue | undefined;
     let denseRank = 0;
     let rank = 0;
@@ -252,11 +253,12 @@ export function windowCanvasRows(
         );
         continue;
       }
-      if (p.operation === "cumulativeSum") {
+      if (p.operation === "cumulativeSum" || p.operation === "cumulativeAvg") {
         // Contiguous-mode cumulative sums restart only at a declared bucket gap.
         // An explicit absent observation does not silently start a new total.
         if (!sameRun(index - 1)) {
           running = null;
+          runningCount = 0;
           cumulativeAbsence = undefined;
         }
         const original = canvasValue(row, field.id);
@@ -272,11 +274,16 @@ export function windowCanvasRows(
         running = running
           ? applyCanvasNumeric("+", running, current, meter)
           : current;
+        runningCount++;
+        const total =
+          running && p.operation === "cumulativeAvg"
+            ? applyCanvasNumeric("/", running, number(runningCount), meter)
+            : running;
         append(
           rows,
           row,
           p.as,
-          running ? numericCanvasResult(running) : NULL_DATASET_VALUE,
+          total ? numericCanvasResult(total) : NULL_DATASET_VALUE,
         );
         continue;
       }

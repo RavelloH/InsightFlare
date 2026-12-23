@@ -16,6 +16,10 @@ import {
   scalarExploreStatisticSchema,
 } from "./operations/explore-statistics";
 
+const COUNTS: readonly string[] = ["count", "count_distinct", "count_present"];
+/** A count is a whole number even when no row qualifies. */
+const countsRows = (operation: string) => COUNTS.includes(operation);
+
 function statisticColumn<F>(
   stat: ExploreStatistic<F>,
   field: F,
@@ -63,14 +67,12 @@ export function eventExploreColumns(
       role: "measure",
       operation: m.operation,
       ...(m.operation !== "count" ? { field: m.field } : {}),
-      valueType:
-        m.operation === "count" || m.operation === "count_distinct"
-          ? "integer"
-          : "decimal",
-      nullable: m.operation !== "count" && m.operation !== "count_distinct",
+      valueType: countsRows(m.operation) ? "integer" : "decimal",
+      nullable: !countsRows(m.operation),
       unit:
         m.operation !== "count" &&
         m.operation !== "count_distinct" &&
+        m.operation !== "count_present" &&
         m.field.path === "/amountMinor" &&
         input.eventTargets?.every(
           (t) =>
@@ -217,9 +219,9 @@ export function entityExploreColumns(
         role: "measure",
         operation: m.operation,
         field: m.field,
-        valueType: "decimal",
-        nullable: true,
-        unit: unitOf(m.field.field),
+        valueType: countsRows(m.operation) ? "integer" : "decimal",
+        nullable: !countsRows(m.operation),
+        unit: countsRows(m.operation) ? null : unitOf(m.field.field),
       };
     }),
     ...(input.statistics ?? []).flatMap((stat): ExploreColumn[] => {
@@ -252,9 +254,9 @@ export function visitExploreColumns(
           role: "measure",
           operation: m.operation,
           field: m.field,
-          valueType: m.operation === "count_distinct" ? "integer" : "decimal",
-          nullable: m.operation !== "count_distinct",
-          unit: m.operation === "count_distinct" ? null : "ms",
+          valueType: countsRows(m.operation) ? "integer" : "decimal",
+          nullable: !countsRows(m.operation),
+          unit: countsRows(m.operation) ? null : "ms",
         };
       const ratio = m.metric === "bounceRate" || m.metric === "viewsPerSession";
       return {

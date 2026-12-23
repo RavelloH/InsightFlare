@@ -12,6 +12,7 @@ import {
   type DatasetMetadata,
   type DatasetRow,
   type DatasetTable,
+  type DatasetTimeInterval,
   type DatasetValue,
   describeFinalizedPrivateVisitViews,
   MISSING_DATASET_VALUE,
@@ -209,7 +210,10 @@ export function deriveCanvasTable(
     readonly additionalInputs?: readonly DatasetTable[];
     readonly totalProof?: CanvasTotalProof;
     readonly metadataGrain?:
-      "scalar" | "fixed-session-band" | "fixed-visitor-band";
+      | "scalar"
+      | "fixed-session-band"
+      | "fixed-visitor-band"
+      | DatasetTimeInterval;
     readonly finalizePrivateVisitViewsAnalysis?: true;
   },
 ): DatasetTable {
@@ -231,6 +235,7 @@ export function deriveCanvasTable(
   // coverage, or lineage proof merely because their input supplied metadata.
   const sourceMetadata = { ...source.metadata };
   delete sourceMetadata.analysis;
+  delete sourceMetadata.observedPeriods;
   delete sourceMetadata.topSelection;
   delete sourceMetadata.appendSelection;
   delete sourceMetadata.conditionalSummary;

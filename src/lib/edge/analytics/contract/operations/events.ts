@@ -113,7 +113,7 @@ const eventStatisticField = z.strictObject({
 const eventNumericMeasureSchema = z
   .object({
     id: eventColumnIdSchema,
-    operation: z.enum(["sum", "avg", "min", "max"]),
+    operation: z.enum(["sum", "avg", "min", "max", "count_present"]),
     field: z
       .object({
         kind: z.literal("property"),

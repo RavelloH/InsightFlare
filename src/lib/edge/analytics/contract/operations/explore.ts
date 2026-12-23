@@ -108,6 +108,10 @@ const visitNumericField = z
   })
   .strict();
 
+/** count_present counts the rows that have a value. With sum it is the exact
+ * state of an average, and over all rows it is the coverage of that average. */
+const exploreReducer = z.enum(["sum", "avg", "min", "max", "count_present"]);
+
 const visitMeasure = z.discriminatedUnion("operation", [
   z
     .object({
@@ -130,7 +134,7 @@ const visitMeasure = z.discriminatedUnion("operation", [
   z
     .object({
       id: columnId,
-      operation: z.enum(["sum", "avg", "min", "max"]),
+      operation: exploreReducer,
       field: visitNumericField,
     })
     .strict(),
@@ -230,7 +234,6 @@ const visitorNumericField = z
     field: z.enum(VISITOR_EXPLORE_NUMERIC_FIELDS),
   })
   .strict();
-const entityReducer = z.enum(["sum", "avg", "min", "max"]);
 const sessionMeasure = z.discriminatedUnion("operation", [
   z
     .object({
@@ -242,7 +245,7 @@ const sessionMeasure = z.discriminatedUnion("operation", [
   z
     .object({
       id: columnId,
-      operation: entityReducer,
+      operation: exploreReducer,
       field: sessionNumericField,
     })
     .strict(),
@@ -262,7 +265,7 @@ const visitorMeasure = z.discriminatedUnion("operation", [
   z
     .object({
       id: columnId,
-      operation: entityReducer,
+      operation: exploreReducer,
       field: visitorNumericField,
     })
     .strict(),
@@ -588,7 +591,16 @@ export const ExploreColumnSchema = z
     role: z.enum(["dimension", "measure"]),
     field: exploreField.optional(),
     operation: z
-      .enum(["count", "count_distinct", "sum", "avg", "min", "max", "metric"])
+      .enum([
+        "count",
+        "count_distinct",
+        "count_present",
+        "sum",
+        "avg",
+        "min",
+        "max",
+        "metric",
+      ])
       .optional(),
     statistic: scalarExploreStatisticSchema.optional(),
     valueType: z.enum(["string", "number", "boolean", "integer", "decimal"]),

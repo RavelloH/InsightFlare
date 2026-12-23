@@ -326,6 +326,8 @@ type PrivateCanvasCardHostInput = {
   readonly shareScopedBudget?: boolean;
   /** Private owner preview host only; never derived from a draft field. */
   readonly ownerDraftNativeReads?: boolean;
+  /** Views of a stored card; an editor preview needs every result. */
+  readonly visibleOnly?: boolean;
   readonly timeRange?: unknown;
   readonly interval?: CanvasCardReadOptions["interval"];
   readonly reference?: CanvasCardReadOptions["reference"];
@@ -1902,6 +1904,7 @@ function privateCanvasCardHost(
     nowMs,
     privateDashboard: true,
     ownerDraftNativeReads: input.ownerDraftNativeReads,
+    visibleOnly: input.visibleOnly,
     scheduler: input.scheduler,
     timeRange,
     interval: input.interval,

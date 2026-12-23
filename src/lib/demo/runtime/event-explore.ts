@@ -394,6 +394,7 @@ function rowsFor(
           if (m.operation === "count_distinct")
             return [m.id, new Set(values).size];
           const nums = values.filter((v): v is number => typeof v === "number");
+          if (m.operation === "count_present") return [m.id, nums.length];
           if (!nums.length) return [m.id, null];
           if (
             m.operation === "sum" &&

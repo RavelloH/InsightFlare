@@ -497,3 +497,193 @@ describe("Canvas signed Explore continuation", () => {
     expect(state.authorized()).toBe(2);
   });
 });
+
+describe("Independent Canvas queries", () => {
+  type Execute = NonNullable<CanvasCardReadOptions["executeExplore"]>;
+  /** A page of `size` rows of query `name`, whose rows run to `count`. */
+  const pageOf = (
+    name: string,
+    count: number,
+    cursor: string | null | undefined,
+  ): Page => {
+    const start = cursor ? Number(cursor.slice("signed:".length)) : 0;
+    const size = Math.min(100, count - start);
+    const next = start + size;
+    return {
+      ok: true,
+      data: {
+        source: "visit",
+        rows: Array.from({ length: size }, (_, i) => ({
+          key: String(start + i),
+          dimensions: {
+            path: { kind: "value" as const, value: `/${name}/${start + i}` },
+          },
+          measures: { views: 1 },
+        })),
+        columns: [
+          {
+            id: "path",
+            role: "dimension",
+            field: { kind: "visit", field: "pathname" },
+            valueType: "string",
+            nullable: false,
+            unit: null,
+          },
+          {
+            id: "views",
+            role: "measure",
+            operation: "metric",
+            valueType: "integer",
+            nullable: false,
+            unit: null,
+          },
+        ],
+        pagination: {
+          limit: 100,
+          returned: size,
+          hasMore: next < count,
+          nextCursor: next < count ? "signed:" + next : null,
+        },
+      },
+      meta: { source: "raw", time, approximateVisitors: false },
+    };
+  };
+  const card = (names: readonly string[], shown = names) => {
+    const base = config();
+    const [original] = base.cards;
+    const [query] = original!.queries;
+    return dashboardConfigV2Schema.parse({
+      ...base,
+      cards: [
+        {
+          ...original,
+          queries: names.map((name) => ({
+            ...query,
+            id: name,
+            context: {
+              filterMode: "inherit",
+              filterDsl: `page.path eq "/${name}"`,
+            },
+          })),
+          transforms: names.map((name) => ({
+            id: `sorted-${name}`,
+            kind: "sort",
+            inputs: [name],
+            params: {
+              order: [{ fieldId: "views", direction: "asc", absent: "last" }],
+            },
+          })),
+          visualization: {
+            mode: "preset",
+            presetId: "table",
+            presetVersion: 1,
+            bindings: {
+              dimensions: [
+                { datasetId: `sorted-${shown[0]}`, fieldId: "path" },
+              ],
+              measures: [{ datasetId: `sorted-${shown[0]}`, fieldId: "views" }],
+            },
+          },
+        },
+      ],
+    });
+  };
+  const nameOf = (filters: Parameters<Execute>[2]) =>
+    /\/(\w+)/.exec(JSON.stringify(filters.root))![1]!;
+  const readCard = (
+    fixture: DashboardConfigV2,
+    executeExplore: Execute,
+    extra: Partial<CanvasCardReadOptions> = {},
+  ) =>
+    readCanvasCardData(fixture, fixture.cards[0]!, {
+      nowMs: end,
+      timeRange,
+      authorize: async () => ["verified-viewer", siteId],
+      executeExplore,
+      executeFixed: async () => {
+        throw new Error("unexpected fixed execution");
+      },
+      ...extra,
+    });
+
+  it("reads them together and returns them in stored order", async () => {
+    let active = 0;
+    let peak = 0;
+    const waiting: (() => void)[] = [];
+    const result = await readCard(
+      card(["a", "b", "c"]),
+      async (_id, _input, filters) => {
+        const name = nameOf(filters);
+        peak = Math.max(peak, ++active);
+        // None can finish before all three have been dispatched.
+        await new Promise<void>((resolve) => {
+          waiting.push(resolve);
+          if (waiting.length === 3) for (const go of waiting) go();
+        });
+        active--;
+        return name === "b"
+          ? { ok: false, error: { kind: "query-cost-exceeded", cost: 1 } }
+          : pageOf(name, 2, undefined);
+      },
+    );
+    expect(peak).toBe(3);
+    expect(
+      result.queries.map(({ queryId, status }) => [queryId, status]),
+    ).toEqual([
+      ["a", "ok"],
+      ["b", "error"],
+      ["c", "ok"],
+    ]);
+    // The failed query blocks only the step that reads it.
+    expect(result.status).toBe("partial");
+    expect(result.datasets.map(({ id }) => id)).toEqual([
+      "a",
+      "c",
+      "sorted-a",
+      "sorted-c",
+    ]);
+  });
+
+  it("gives later pages to earlier queries, whichever answers first", async () => {
+    const rowsWith = async (slow: string) => {
+      const result = await readCard(
+        card(["a", "b"]),
+        async (_id, input, filters) => {
+          const name = nameOf(filters);
+          if (name === slow)
+            for (let turn = 0; turn < 50; turn++) await Promise.resolve();
+          return pageOf(name, 900, input.page?.cursor);
+        },
+      );
+      expect(result.queriesExecuted).toBe(8);
+      return result.queries.map((query) =>
+        query.status === "error" ? null : query.current.rows.length,
+      );
+    };
+    expect(await rowsWith("a")).toEqual([700, 100]);
+    expect(await rowsWith("b")).toEqual([700, 100]);
+  });
+
+  it("does not read or compute what a view leaves out", async () => {
+    const reads: string[] = [];
+    const execute: Execute = async (_id, _input, filters) => {
+      const name = nameOf(filters);
+      reads.push(name);
+      return name === "b"
+        ? { ok: false, error: { kind: "query-cost-exceeded", cost: 1 } }
+        : pageOf(name, 2, undefined);
+    };
+    const fixture = card(["a", "b"], ["a"]);
+    const visible = await readCard(fixture, execute, { visibleOnly: true });
+    expect(reads).toEqual(["a"]);
+    expect(visible).toMatchObject({ status: "ok", queriesExecuted: 1 });
+    expect(visible.datasets.map(({ id }) => id)).toEqual(["a", "sorted-a"]);
+    // An editor still sees the unused query and why it fails.
+    const complete = await readCard(fixture, execute);
+    expect(reads.slice(1).sort()).toEqual(["a", "b"]);
+    expect(complete.status).toBe("partial");
+    expect(
+      complete.datasets.filter(({ id }) => ["a", "sorted-a"].includes(id)),
+    ).toEqual(visible.datasets);
+  });
+});

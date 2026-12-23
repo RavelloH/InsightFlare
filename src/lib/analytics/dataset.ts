@@ -66,6 +66,8 @@ export type DatasetFieldType =
   | "instant"
   | "interval";
 
+export type DatasetTimeInterval = "minute" | "hour" | "day" | "week" | "month";
+
 export interface DatasetColumn {
   readonly id: string;
   readonly label: string;
@@ -77,6 +79,11 @@ export interface DatasetColumn {
   readonly additivity: "additive" | "non-additive" | "unknown";
   readonly semanticType: string | null;
   readonly dimensionIdentity?: string;
+  /** The fact field a measure was calculated from. Two statistics can only be
+   * combined when both describe the same one. */
+  readonly measuredField?: string;
+  /** Each value starts one calendar period of this length. */
+  readonly timeInterval?: DatasetTimeInterval;
 }
 
 export interface DatasetRow {
@@ -206,6 +213,9 @@ export function describeFinalizedPrivateVisitViews(
 }
 
 export interface DatasetMetadata {
+  /** The rows are every period with facts up to this time, as one query read
+   * them. Any derived table loses this, because it may have dropped some. */
+  readonly observedPeriods?: { readonly untilMs: number };
   /** Internal result selection, not a complete population or a merge proof. */
   readonly topSelection?: {
     readonly kind: "top-n";

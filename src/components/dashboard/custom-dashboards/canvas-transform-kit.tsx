@@ -36,6 +36,14 @@ export function parameterKit({
             : column.id,
       }));
   const known = fieldsOf(draft.inputs[0]);
+  /** Time fields of the input, with the period each value starts. */
+  const times = fields.flatMap(({ datasetId, column }) =>
+    datasetId === draft.inputs[0] &&
+    column.type === "instant" &&
+    column.timeInterval
+      ? [{ id: column.id, interval: column.timeInterval }]
+      : [],
+  );
   // Before the input has been read, a field is typed by its ID.
   const field = (
     label: string,
@@ -137,6 +145,7 @@ export function parameterKit({
     fieldList,
     order,
     known,
+    times,
     fieldsOf,
   };
 }

@@ -321,6 +321,8 @@ async function readRows(
     : "0";
   const measures = input.measures.flatMap((m, i) => {
     if (m.operation === "metric") return [];
+    if (m.operation === "count_present")
+      return "count(explore_duration) AS m" + i;
     if (m.operation === "count_distinct")
       return [`COUNT(DISTINCT f.${COLUMNS[m.field.field]}) AS m${i}`];
     const expr =
@@ -425,7 +427,11 @@ qualified AS MATERIALIZED (
       output[m.id] =
         m.operation === "metric"
           ? numeric(comparisonMetricRegistry[m.metric].project(metrics))
-          : numeric(r["m" + i], m.operation === "count_distinct");
+          : numeric(
+              r["m" + i],
+              m.operation === "count_distinct" ||
+                m.operation === "count_present",
+            );
     });
     return attachExploreStatistics(
       {
@@ -1474,9 +1480,11 @@ async function readTeamVisitAggregates(
             sql:
               m.operation === "count_distinct"
                 ? `COUNT(DISTINCT f.x${i})`
-                : m.operation === "sum"
-                  ? "CASE WHEN COUNT(f.explore_duration)>0 THEN TOTAL(f.explore_duration) END"
-                  : `${AGGREGATE_OPERATORS[m.operation]}(f.explore_duration)`,
+                : m.operation === "count_present"
+                  ? "count(f.explore_duration)"
+                  : m.operation === "sum"
+                    ? "CASE WHEN COUNT(f.explore_duration)>0 THEN TOTAL(f.explore_duration) END"
+                    : `${AGGREGATE_OPERATORS[m.operation]}(f.explore_duration)`,
           },
         ],
   );
@@ -1777,7 +1785,10 @@ async function readTeamVisitAggregates(
         group.atoms[atom] = merged;
       }
       for (const { alias, operation } of direct) {
-        const next = numeric(row[alias], operation === "count_distinct");
+        const next = numeric(
+          row[alias],
+          operation === "count_distinct" || operation === "count_present",
+        );
         const prior = group.direct[alias] ?? null;
         // Sites never straddle shards, so a sum adds and an extremum compares.
         group.direct[alias] =

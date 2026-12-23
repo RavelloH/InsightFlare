@@ -10,6 +10,7 @@ import { CANVAS_POOL_PROOF_DASHBOARD_ID } from "@/lib/custom-dashboards/demo/can
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
 import { readCanvasCardData } from "@/lib/custom-dashboards/server/card-data";
 import { DEMO_SITE_PROFILES } from "@/lib/demo/data/site-profiles";
+import { DEMO_CANVAS_EVENT_SITE_ID } from "@/lib/demo/realtime/canvas-events";
 
 import { executeDemoBrowserQuery } from "./browser-query";
 import { readDemoCanvasCardData } from "./canvas-card-data";
@@ -190,6 +191,51 @@ describe("Demo Canvas across sites", () => {
       Number(session!.n) - Number(session!.bounces),
     ]);
   });
+
+  it.each([
+    ["visit", { kind: "visit", field: "durationMs" }, {}],
+    ["session", { kind: "session", field: "durationMs" }, {}],
+    [
+      "event",
+      { kind: "property", path: "/scoreDelta", valueType: "number" },
+      { eventTargets: ["analytics-model-run"] },
+    ],
+  ])(
+    "counts the known values behind a %s average",
+    async (source, field, extra) => {
+      const result = await read(
+        source === "event"
+          ? { type: "site", siteId: DEMO_CANVAS_EVENT_SITE_ID }
+          : { type: "sites", siteIds: pair },
+        {
+          source,
+          ...(source === "visit" ? {} : { grain: source }),
+          ...extra,
+          dimensions: [],
+          measures: [
+            { id: "n", operation: "count_present", field },
+            { id: "sum", operation: "sum", field },
+            { id: "mean", operation: "avg", field },
+          ],
+        },
+      );
+      expect(result.queries).toMatchObject([{ status: "ok" }]);
+      const table = result.datasets[0]!;
+      const { n, sum, mean } = Object.fromEntries(
+        Object.entries(table.rows[0]!.values).map(([id, cell]) => [
+          id,
+          cell.kind === "value" ? Number(cell.value) : null,
+        ]),
+      );
+      expect(n).toBeGreaterThan(0);
+      expect(mean! / (sum! / n!)).toBeCloseTo(1, 10);
+      expect(table.columns[0]).toMatchObject({
+        type: "integer",
+        nullable: false,
+        additivity: "additive",
+      });
+    },
+  );
 
   it("refuses a set with a site outside the fixture", async () => {
     const result = await read(

@@ -180,7 +180,11 @@ export function relabelCanvasDatasets(
   return changed ? next : datasets;
 }
 
-const SITE_DIMENSION = JSON.stringify(["visit", "site"]);
+const SITE_DIMENSIONS: readonly (string | undefined)[] = [
+  "visit",
+  "session",
+  "visitor",
+].map((kind) => JSON.stringify([kind, "site"]));
 
 /** Write site IDs as names wherever a card shows them. Row keys keep the ID,
  * and the names are one-to-one, so no two sites fall into one mark. */
@@ -193,7 +197,7 @@ export function nameCanvasSites(
   const next = datasets.map((dataset): TypedDataset => {
     if (dataset.kind !== "table") return dataset;
     const sites = dataset.columns.flatMap(({ id, dimensionIdentity }) =>
-      dimensionIdentity === SITE_DIMENSION ? [id] : [],
+      SITE_DIMENSIONS.includes(dimensionIdentity) ? [id] : [],
     );
     // A pivoted site becomes a column named by its value.
     const pivoted = dataset.columns.some(({ label }) => names.has(label));
