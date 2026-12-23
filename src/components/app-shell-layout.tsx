@@ -21,6 +21,14 @@ interface AppShellLayoutProps {
   contentDataAttributes?: Record<string, string>;
 }
 
+/**
+ * The router finds a scroll container by its position in the document, which
+ * shifts while a menu or drawer is open. The name keeps the page's own.
+ */
+const nameScrollContainer = (element: HTMLDivElement | null) => {
+  element?.setAttribute("data-scroll-restoration-id", "page");
+};
+
 /** Shared application frame for production pages and internal UI tools. */
 export function AppShellLayout({
   sidebar,
@@ -43,6 +51,7 @@ export function AppShellLayout({
             contentClassName="flex min-h-full flex-col"
             options={PERSISTENT_VERTICAL_SCROLLBAR_OPTIONS}
             data-page-scroll-container=""
+            scrollElementRef={nameScrollContainer}
           >
             <header className="sticky top-0 z-20">
               <div className="relative z-10 border-b bg-background/90 backdrop-blur">

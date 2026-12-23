@@ -27,6 +27,10 @@ import {
   RelativeTimeValue,
   VisitorAvatar,
 } from "@/components/dashboard/journeys/journey-display";
+import {
+  pushUrlWithoutNavigation,
+  replaceUrlWithoutNavigation,
+} from "@/lib/dashboard/client/history";
 import { numberFormat } from "@/lib/dashboard/format";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { Locale } from "@/lib/i18n/config";
@@ -154,8 +158,8 @@ export const BlockedRequestsTable = memo(function BlockedRequestsTable({
         setDetailParam(detailId);
         return;
       }
-      if (mode === "push") window.history.pushState(null, "", nextUrl);
-      else window.history.replaceState(null, "", nextUrl);
+      if (mode === "push") pushUrlWithoutNavigation(nextUrl);
+      else replaceUrlWithoutNavigation(nextUrl);
       setDetailParam(detailId);
     },
     [pathname],
