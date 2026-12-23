@@ -702,6 +702,9 @@ export const api: InsightFlareClient = {
   clearGlobalProperties() {
     S.props_ = {};
   },
+  // A pending visit is not reported yet, so its ID must not leave the page.
+  getVisitId: () =>
+    input(() => (S.mode_ == "active" && S.visit_?.id_) || null) ?? null,
   setMode,
   getMode: () => (syncMode(), S.mode_),
   flush() {},

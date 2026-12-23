@@ -163,6 +163,18 @@ describe("SPA navigation", () => {
     expect(event.context.pathname).toBe("/checkout");
   });
 
+  it("getVisitId settles a pending route first", async () => {
+    const t = load(["pageview", "spa"]);
+    const first = t.api().getVisitId();
+    t.win.history.pushState({}, "", "/checkout");
+    const second = t.api().getVisitId();
+    expect(second).not.toBe(first);
+    expect((await t.records()).map((record) => record.visitId)).toEqual([
+      first,
+      second,
+    ]);
+  });
+
   it("tracks hash routes only when hashes are tracked", async () => {
     const tracked = load(["pageview", "spa"]);
     tracked.win.location.hash = "#b";

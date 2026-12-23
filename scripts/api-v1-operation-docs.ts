@@ -112,7 +112,7 @@ export const apiV1TagDocs = [
   {
     name: "Ingestion",
     description:
-      "The public endpoints used by the tracking script. They are not meant for API clients.",
+      "Send events. `events.ingest` is for your own servers and needs an API key. The other endpoints are used by the tracking script and are not meant for API clients.",
   },
 ] as const;
 
@@ -646,6 +646,54 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
     description:
       "Returns totals for custom events in the range (events, event types, sessions, visitors, and events per session) and the top event and page.",
     requestExample: { timeRange: last7Days },
+  },
+  "events.ingest": {
+    summary: "Send events from a server",
+    description:
+      "Stores up to 50 events from your server, including confirmed purchases and refunds. For a purchase, read `insightflare.getVisitId()` in the browser when the order is created, save it with the order, and send it as visitId once the payment is confirmed; without an identity the purchase counts as revenue but cannot be attributed. Purchases and refunds need the `events:system:write` scope and all other events `events:write`; a key may have only one of them. Each event is checked on its own, so read `results` even after a 202. If no event is accepted, the response is 400 with the same results in `error.details.results`. After a 503 or a network error, retry with the same event IDs; nothing is counted twice. If an orderId or refundId is sent again with a different amount or currency, the later event is accepted here but left out of revenue.",
+    requestExample: {
+      siteId: "site_8f2c41a9",
+      events: [
+        {
+          eventId: "purchase:1001",
+          name: "@purchase",
+          occurredAt: "2026-11-21T08:00:00Z",
+          visitId: "0b9f6c1e-4a57-4a52-9d0e-7c1d2f3a4b5c",
+          properties: {
+            orderId: "1001",
+            amountMinor: 1999,
+            currency: "USD",
+            kind: "one_time",
+          },
+        },
+        {
+          eventId: "refund:2001",
+          name: "@refund",
+          occurredAt: "2026-11-21T09:30:00Z",
+          properties: {
+            refundId: "2001",
+            orderId: "1001",
+            amountMinor: 500,
+            currency: "USD",
+          },
+        },
+      ],
+    },
+    responseExample: {
+      data: {
+        durability: "accepted",
+        accepted: 2,
+        rejected: 0,
+        results: [
+          { index: 0, eventId: "purchase:1001", status: "accepted" },
+          { index: 1, eventId: "refund:2001", status: "accepted" },
+        ],
+      },
+      meta: {
+        requestId: "req_01J7EXAMPLE",
+        generatedAt: "2026-11-22T08:30:12Z",
+      },
+    },
   },
   "site.analytics.revenueSummary": {
     summary: "Get revenue summary",

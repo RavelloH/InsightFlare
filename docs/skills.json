@@ -765,11 +765,13 @@
       ],
       "operations": [
         "tracker.script",
-        "collect.ingest"
+        "collect.ingest",
+        "events.ingest"
       ],
       "decisionBranches": [
         "Use tracker.script for installation guidance.",
-        "Treat collect.ingest as a website integration protocol only; never use it to create synthetic analytics data or simulate user activity."
+        "Treat collect.ingest as a website integration protocol only; never use it to create synthetic analytics data or simulate user activity.",
+        "Use events.ingest to explain how the user's own server reports events, confirmed purchases, and refunds. Do not send events yourself."
       ],
       "result": "Provide OpenAPI-grounded integration instructions and identify any required site configuration."
     }

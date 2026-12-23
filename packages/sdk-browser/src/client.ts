@@ -155,6 +155,11 @@ export interface InsightFlareClient {
   flush(): void;
   /** Turns on console logs; does nothing without the debug plugin. */
   debug(): void;
+  /** ID of the page visit that track() would attach to now, for example to
+   * save with an order so that your server can report the purchase with it.
+   * Null without a visit and unless the mode is active. Every SPA route starts
+   * a new visit, so read it when you need it instead of keeping it. */
+  getVisitId(): string | null;
   setMode(mode: TrackerMode): void;
   getMode(): TrackerMode;
 }

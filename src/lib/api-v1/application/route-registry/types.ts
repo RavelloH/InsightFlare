@@ -52,6 +52,10 @@ import type {
   TeamTimeseriesQueryDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
 import type { TypedBatchRequestSchema } from "@/lib/api-v1/contract/dto/batch";
+import type {
+  ServerEventsRequestSchema,
+  ServerEventsResponseSchema,
+} from "@/lib/api-v1/contract/dto/events";
 import type { ApiV1ErrorCode } from "@/lib/api-v1/contract/errors";
 import type {
   AnalyticsBreakdownResponseSchema,
@@ -493,5 +497,20 @@ export interface ApiV1BatchRouteDescriptor {
     "deadline_exceeded",
     "internal_error",
   ];
+}
+/** Server event ingestion. The handler authorizes each event by its name. */
+export interface ApiV1EventIngestRouteDescriptor {
+  readonly id: "events.ingest";
+  readonly lifecycle: ApiV1RouteLifecycle;
+  readonly method: "POST";
+  readonly path: "/api/v1/events";
+  readonly scopes: readonly ["events:write"];
+  readonly conditionalScopes: readonly {
+    readonly when: "event.name=@purchase|@refund";
+    readonly scopes: readonly ["events:system:write"];
+  }[];
+  readonly requestSchema: typeof ServerEventsRequestSchema;
+  readonly responseSchema: typeof ServerEventsResponseSchema;
+  readonly declaredErrors: readonly ApiV1ErrorCode[];
 }
 export type ApiV1RouteVariantId = "default" | "previous-period" | "explicit";

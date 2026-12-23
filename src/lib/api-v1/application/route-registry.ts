@@ -54,6 +54,10 @@ import {
 } from "@/lib/api-v1/contract/dto/analytics";
 import { TypedBatchRequestSchema } from "@/lib/api-v1/contract/dto/batch";
 import {
+  ServerEventsRequestSchema,
+  ServerEventsResponseSchema,
+} from "@/lib/api-v1/contract/dto/events";
+import {
   AnnotationResourcePageSchema,
   AnnotationResourceSchema,
   CreateAnnotationInputSchema,
@@ -173,6 +177,7 @@ import type {
   ApiV1AnalyticsTeamSitesRouteDescriptor,
   ApiV1AnalyticsTimeseriesRouteDescriptor,
   ApiV1BatchRouteDescriptor,
+  ApiV1EventIngestRouteDescriptor,
 } from "./route-registry/types";
 export type * from "./route-registry/types";
 import { analyticsRoute, applicationRoute } from "./route-registry/builders";
@@ -1920,6 +1925,31 @@ export const apiV1BatchRouteRegistry = [
     ],
   },
 ] as const satisfies readonly ApiV1BatchRouteDescriptor[];
+export const apiV1EventIngestRouteRegistry = [
+  {
+    id: "events.ingest",
+    lifecycle: "exposed",
+    method: "POST",
+    path: "/api/v1/events",
+    scopes: ["events:write"],
+    conditionalScopes: [
+      {
+        when: "event.name=@purchase|@refund",
+        scopes: ["events:system:write"],
+      },
+    ],
+    requestSchema: ServerEventsRequestSchema,
+    responseSchema: ServerEventsResponseSchema,
+    declaredErrors: [
+      "validation_failed",
+      "missing_scope",
+      "resource_not_found",
+      "payload_too_large",
+      "unsupported_media_type",
+      "temporarily_unavailable",
+    ],
+  },
+] as const satisfies readonly ApiV1EventIngestRouteDescriptor[];
 /**
  * Explicit allow-list for typed batch children. Keep this list independent of
  * route naming conventions so the runtime and generated OpenAPI contract
@@ -1997,6 +2027,7 @@ export const apiV1RouteRegistry = [
   ...apiV1AnalyticsJourneyTrajectoryRouteRegistry,
   ...apiV1AnalyticsRealtimeRouteRegistry,
   ...apiV1ApplicationRouteRegistry,
+  ...apiV1EventIngestRouteRegistry,
   ...apiV1BatchRouteRegistry,
 ] as const;
 /** Stable rollout keys are derived from semantic route variants, never paths. */

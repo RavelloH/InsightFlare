@@ -100,6 +100,9 @@ function businessId(value: unknown): boolean {
   );
 }
 
+/** Values of the optional `kind` of a purchase; unclassified without it. */
+export const PURCHASE_KINDS = ["one_time", "initial", "renewal"] as const;
+
 /** Integer minor amount, validated on the original JSON token. */
 function minorAmount(
   properties: Record<string, unknown>,
@@ -270,7 +273,9 @@ export const SYSTEM_EVENTS = [
     validate: (properties, numberToken) =>
       minorAmount(properties, numberToken, false) &&
       isRevenueCurrency(properties.currency) &&
-      businessId(properties.orderId),
+      businessId(properties.orderId) &&
+      (properties.kind === undefined ||
+        (PURCHASE_KINDS as readonly unknown[]).includes(properties.kind)),
   },
   {
     name: "@refund",

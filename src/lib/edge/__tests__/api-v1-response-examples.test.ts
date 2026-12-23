@@ -35,7 +35,10 @@ function successExample(
 ): { operationId: string; example: unknown } | undefined {
   const operation = spec.paths[route.path]?.[route.method.toLowerCase()];
   if (!operation) return undefined;
-  const response = operation.responses?.["200"] ?? operation.responses?.["201"];
+  const response =
+    operation.responses?.["200"] ??
+    operation.responses?.["201"] ??
+    operation.responses?.["202"];
   if (!response) return undefined;
   return {
     operationId: operation.operationId ?? route.id,
