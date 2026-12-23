@@ -1,0 +1,14 @@
+{
+  "name": "@insightflare/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Server SDK that sends trusted events to InsightFlare.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@insightflare/sdk-core": "workspace:*"
+  }
+}

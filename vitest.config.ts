@@ -121,6 +121,7 @@ const config = defineConfig({
         "src/lib/**/*.ts",
         "packages/sdk-core/src/**/*.ts",
         "packages/sdk-config/src/**/*.ts",
+        "packages/sdk-server/src/**/*.ts",
         "src/schemas/**/*.ts",
         "src/middleware.ts",
       ],
