@@ -48,7 +48,8 @@ navigation:
   performance: Performance
   settings: Settings
   traffic: Traffic
-  audience: Users
+  audience: Visitors
+  visitorList: All visitors
   conversions: Conversions
 common:
   deviceLabels:

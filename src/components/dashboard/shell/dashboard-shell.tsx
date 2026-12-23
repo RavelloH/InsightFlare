@@ -551,7 +551,11 @@ export function DashboardShell({
         }))
       : siteNavigation.pages.map((page) => ({
           ...page,
-          label: messages.navigation[page.key],
+          // The group already carries the name of this page.
+          label:
+            messages.navigation[
+              page.key === "visitors" ? "visitorList" : page.key
+            ],
         }));
   const isAdminObservabilityRoute =
     isRequestObservationRoute || isSystemPerformanceRoute;

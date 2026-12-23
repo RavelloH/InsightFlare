@@ -48,7 +48,8 @@ navigation:
   performance: 性能
   settings: 设置
   traffic: 流量
-  audience: 用户
+  audience: 访客
+  visitorList: 访客列表
   conversions: 转化
 common:
   deviceLabels:
