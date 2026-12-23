@@ -1300,6 +1300,7 @@ export function DashboardShell({
             </div>
 
             <HeaderReveal
+              fade
               open={topbarSections.length > 0}
               className="shrink-0 px-3"
             >
