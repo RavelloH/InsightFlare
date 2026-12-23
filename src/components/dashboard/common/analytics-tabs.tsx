@@ -190,7 +190,10 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
     const activeItem = items.find((item) =>
       isTabActive(item, normalizedPathname, searchParams),
     );
-    return activeItem?.key ?? lastActiveKeyRef.current ?? items[0]?.key ?? null;
+    if (activeItem) return activeItem.key;
+    const last = lastActiveKeyRef.current;
+    if (last && items.some((item) => item.key === last)) return last;
+    return items[0]?.key ?? null;
   }, [items, normalizedPathname, searchParams]);
 
   const resolvedActiveKey = pathActiveKey;
