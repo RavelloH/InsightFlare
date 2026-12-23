@@ -356,8 +356,18 @@ it("shows a realtime card's channel count in place of the read, sharing one subs
       const result = await base.read(...args);
       return {
         ...result,
+        // The second query shares the site, and reads with no previous period.
         queries: [
-          { ...result.queries[0]!, queryId: "visits", datasetId: "visits" },
+          {
+            status: "partial",
+            queryId: "visits",
+            current: result.datasets[0]!,
+          },
+          {
+            status: "partial",
+            queryId: "again",
+            current: { ...result.datasets[0]!, id: "again" },
+          },
         ],
       };
     }),

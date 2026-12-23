@@ -19,6 +19,7 @@ import type {
   DashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
+import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
 import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import { formatFilterDsl } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
@@ -102,24 +103,16 @@ function liveRealtime(siteId: string) {
  */
 function useLiveRealtimeDatasets(
   card: DashboardCardV2,
-  data:
-    | {
-        readonly queries: readonly {
-          readonly queryId: string;
-          readonly status: string;
-          readonly datasetId?: string;
-        }[];
-        readonly datasets: readonly TypedDataset[];
-      }
-    | undefined,
+  data: CanvasCardRead | undefined,
 ): readonly TypedDataset[] | undefined {
   const targets = useMemo(() => {
     const sites = new Map<string, string>();
     for (const query of card.queries) {
       if (query.kind !== "realtime" || query.source.type !== "site") continue;
       const read = data?.queries.find(({ queryId }) => queryId === query.id);
-      if (read?.status === "ok" && read.datasetId)
-        sites.set(read.datasetId, query.source.siteId);
+      // A realtime query with a previous period reads as "partial".
+      if (read && read.status !== "error")
+        sites.set(read.current.id, query.source.siteId);
     }
     return sites;
   }, [card.queries, data?.queries]);
