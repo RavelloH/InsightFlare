@@ -289,7 +289,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       );
 
       const card = page.locator('[data-card-id="' + cardId + '"]');
-      const metric = card.locator("span.font-mono.font-semibold");
+      const metric = card.locator("[data-canvas-scalar-display]");
       await expect(metric).toHaveText("33.3%", { timeout: 20_000 });
       await page.getByRole("button", { name: "Edit", exact: true }).click();
       // In edit mode the card body is pointer-inert. The section receives
@@ -305,8 +305,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       const formulaInput = cardEditor.getByLabel("Formula", { exact: true });
       await expect(formulaInput).toHaveValue("A / B");
       await formulaInput.fill(formula);
+      // The formula step applies itself before the card does.
+      await cardEditor
+        .getByRole("region", { name: "Calculation", exact: true })
+        .getByRole("button", { name: "Done", exact: true })
+        .click();
       await cardEditor
         .getByRole("button", { name: "Done", exact: true })
+        .last()
         .click();
       await expect(cardEditor).toBeHidden();
 
@@ -324,7 +330,14 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           cards: [
             {
               id: cardId,
-              slots: { value: { type: { semanticParams: { formula } } } },
+              transforms: expect.arrayContaining([
+                expect.objectContaining({
+                  kind: "formula",
+                  params: expect.objectContaining({
+                    outputs: [expect.objectContaining({ expression: formula })],
+                  }),
+                }),
+              ]),
             },
           ],
         },
