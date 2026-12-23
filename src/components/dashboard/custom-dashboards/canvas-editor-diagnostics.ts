@@ -5,12 +5,10 @@ import type {
   CanvasPreset,
   PresetId,
 } from "@/lib/custom-dashboards/contract/visualization-v2";
-import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
 import { type BindableField, missingRoles } from "./canvas-editor-model";
-
-export type HintCopy = AppMessages["customDashboards"]["canvas"]["hints"];
+import { type HintCopy, queryFailureReason } from "./canvas-read-failure";
 
 export type HintAction =
   | { readonly kind: "example"; readonly label: string }
@@ -105,16 +103,6 @@ function nonAdditiveReason(column: {
     : "distinct";
 }
 
-/** Plain words for the codes a failed query reports. */
-export function queryFailureReason(code: string, copy: HintCopy): string {
-  if (/range|time_zone/.test(code)) return copy.reasonRange;
-  if (code === "invalid_filter") return copy.reasonFilter;
-  if (code === "scope_narrower_than_rows") return copy.reasonScope;
-  if (/explore/.test(code)) return copy.reasonExplore;
-  if (/budget/.test(code)) return copy.reasonBudget;
-  return formatI18nTemplate(copy.reasonOther, { code });
-}
-
 /**
  * Why the preview is not showing the chart the form describes, in order of
  * how much it matters: failures first, then things that make the chart
@@ -179,7 +167,11 @@ export function diagnoseEditor(input: DiagnosticInput): Hint[] {
   // Wait for a read of the data the form holds before judging it.
   if (!read || input.pending) return sorted(hints);
 
-  if (read.status === "unavailable")
+  // A query that says why it failed explains itself below.
+  if (
+    read.status === "unavailable" &&
+    !read.queries.some(({ status }) => status === "error")
+  )
     add({
       id: "unavailable",
       tone: "error",

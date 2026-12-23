@@ -121,8 +121,8 @@ async function describeP3FailedVisual(page: Page, fixture: P3Fixture) {
         '[data-card-id="' + CSS.escape(cardId) + '"]',
       );
       const root =
-        document.querySelector('[role="dialog"] [data-canvas-density]') ??
-        card?.querySelector("[data-canvas-density]");
+        document.querySelector('[role="dialog"] [data-canvas-plot]') ??
+        card?.querySelector("[data-canvas-plot]");
       const bounds = (el: Element | null | undefined) => {
         const r = el?.getBoundingClientRect();
         return r ? [Math.round(r.width), Math.round(r.height)] : null;
@@ -510,7 +510,7 @@ test("P3 Dashboard stress: c999 real viewport, progressive full catalog load and
       ),
     ).toEqual(cases.map(({ preset }) => preset).sort());
     await expect(
-      page.locator("[data-canvas-preset][data-canvas-density]").first(),
+      page.locator("[data-canvas-preset][data-canvas-plot]").first(),
     ).toBeVisible({ timeout: 15_000 });
     samples.firstReady = await sample();
     await checkpoint();

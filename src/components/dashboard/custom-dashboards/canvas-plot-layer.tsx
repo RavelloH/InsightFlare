@@ -49,7 +49,7 @@ import {
   canvasFieldValue,
   canvasNumber,
   formatCanvasFieldCell,
-  formatPrivateHourlyVisitInstant,
+  formatDerivedHourInstant,
   hasCanvasCompletePartition,
   sameCanvasDataset,
 } from "./canvas-view-model";
@@ -1352,7 +1352,7 @@ function AxisChart({
   // V1 dates: "12月14日", with the time for hourly and minute buckets.
   const formatX = (v: Scalar) =>
     plane.temporal && typeof v === "number"
-      ? (formatPrivateHourlyVisitInstant(plane.xField, props.locale, v) ??
+      ? (formatDerivedHourInstant(plane.xField, props.locale, v) ??
         ((grain === "hour" || grain === "minute" ? shortDateTime : shortDate)(
           props.locale,
           v,
@@ -1420,8 +1420,6 @@ function AxisChart({
         visual.mode === "preset" ? visual.options.legend !== "hide" : true
       }
       tooltip={visual.mode === "preset" || visual.interaction.hover}
-      compact={(props.density ?? "standard") === "compact"}
-      focus={props.focus ?? false}
       polarity={polarity}
       referenceLabels={chartReferenceLabels(props.messages)}
       unsupported={props.messages.customDashboards.card.unsupported}

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import {
   CanvasChartEmpty,
+  canvasLegend,
   CanvasPairsChart,
   type CanvasPairsRow,
   type CanvasPairsScene,
@@ -35,7 +36,6 @@ import {
 } from "./canvas-plot-fields";
 import {
   PlotEmpty,
-  plotLegend,
   plotSelect,
   type PlotTip,
   plotValueAxis,
@@ -300,10 +300,7 @@ export function CanvasPairsPlot(props: CanvasPlotProps) {
   // Seven names under a short slope would leave its lines no height; there it
   // is the bare chart, whose tooltip lists every line with its colour.
   const bare = scene.mode === "slope" && props.short && !props.focus;
-  const { legend, more } = plotLegend(
-    props,
-    bare ? [] : pairsLegend(props, scene),
-  );
+  const { legend, more } = canvasLegend(bare ? [] : pairsLegend(props, scene));
   return (
     <CanvasPairsChart
       scene={scene}

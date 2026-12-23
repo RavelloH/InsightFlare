@@ -36,7 +36,6 @@ import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import { cn } from "@/lib/utils";
 
 import { ChartLegend } from "./canvas-chart-chrome";
-import { CANVAS_PRIVATE_SITE_RANK_KEY } from "./canvas-column-labels";
 import {
   CanvasChangeBadge,
   canvasMetricDisplay,
@@ -139,7 +138,6 @@ function MetricPlot(props: CanvasPlotProps) {
   const { model, locale } = props;
   const roles = model.roles;
   const fields = roles.values ?? roles.value ?? roles.actual ?? [];
-  const compact = props.density === "compact";
   const plotOptions =
     model.visual.mode === "preset" ? model.visual.options : {};
   if (
@@ -195,7 +193,6 @@ function MetricPlot(props: CanvasPlotProps) {
       locale,
       lead,
       model.visual,
-      compact ? "compact" : "normal",
     );
     const targetText = target
       ? formatCanvasFieldCell(
@@ -273,7 +270,6 @@ function MetricPlot(props: CanvasPlotProps) {
         valueLabel={valueLabel}
         fieldDescription={fieldDescription}
         large={props.size === "bigCube"}
-        compact={compact}
         badge={priorBadge}
         actual={a.value}
         min={domain?.min ?? 0}
@@ -378,13 +374,7 @@ function MetricPlot(props: CanvasPlotProps) {
       key: `${field.ref.datasetId}/${field.ref.fieldId}`,
       field,
       label,
-      text: canvasMetricDisplay(
-        value,
-        locale,
-        field,
-        model.visual,
-        compact ? "compact" : "normal",
-      ),
+      text: canvasMetricDisplay(value, locale, field, model.visual),
       exact: canvasRawNumericLabel(value, field),
       base: base && base !== "—" && base !== "∅" ? base : null,
       baseLabel,
@@ -497,7 +487,6 @@ function MetricPlot(props: CanvasPlotProps) {
       <CanvasMetricTileChart
         layout="list"
         rows={sceneRows}
-        compact={compact}
         stacked={props.size !== "fat"}
         {...trendProps}
       />
@@ -537,7 +526,6 @@ function MetricPlot(props: CanvasPlotProps) {
         .map((scene) =>
           footnote && row.change === null ? { ...scene, delta: null } : scene,
         )}
-      compact={compact}
       bigCube={props.size === "bigCube"}
       hideLabel={row.label === props.title}
       rating={
@@ -1159,8 +1147,6 @@ export function CanvasDataTable({
   };
   // Each compared measure is followed by its change column.
   const [labelField, ...valueFields] = fields;
-  const providerRanked =
-    labelField.column.semanticType === CANVAS_PRIVATE_SITE_RANK_KEY;
   const labelChange = previous.has(labelField.ref.fieldId);
   const columns: TabbedDataTableColumn<CanvasTableRow>[] = [
     ...(labelChange ? [{ field: labelField, change: true }] : []),
@@ -1197,7 +1183,7 @@ export function CanvasDataTable({
       key: f.ref.fieldId,
       label: f.column.label,
       getValue: (row) => (measure ? (measureOf(f, row.row) ?? NaN) : NaN),
-      sortable: measure && !providerRanked,
+      sortable: measure,
       // Focus has the room to show every figure whole.
       widthClassName: TABLE_COLUMNS.find(
         ({ units }) =>

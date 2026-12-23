@@ -1,7 +1,6 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
-import { TooltipProvider } from "@insightflare/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
 
@@ -11,11 +10,7 @@ import type { CanvasReadHost } from "@/components/dashboard/custom-dashboards/ca
 import type { SourceCatalog } from "@/components/dashboard/custom-dashboards/source-catalog";
 import { type DatasetTable, datasetValue } from "@/lib/analytics/dataset";
 import type { CanvasCardSelection } from "@/lib/custom-dashboards/contract/canvas-http";
-import {
-  buildPrivateCanvasEventRankingCard,
-  dashboardConfigV2Schema,
-  privateCanvasPreviewCardSchema,
-} from "@/lib/custom-dashboards/contract/config-v2";
+import { dashboardConfigV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
 import { getMessages } from "@/lib/i18n/messages";
 
 // Leave editor, typed data query, chart compile and Metric plot real. Strip
@@ -165,144 +160,6 @@ function projectHost(resource: string, count: number) {
   } satisfies CanvasReadHost;
 }
 
-it("renders a genuine scoped card through the real Canvas display and clears stale values on denied reads", async () => {
-  await import("../canvas-plot-basic");
-  const node = document.createElement("div");
-  document.body.appendChild(node);
-  const root = createRoot(node);
-  const client = new QueryClient();
-  const base = projectHost("private-scope-team-a", 241);
-  const scopedHost = { ...base, privateScoped: true };
-  const scopedCard = privateCanvasPreviewCardSchema.parse({
-    ...card,
-    queries: [
-      {
-        kind: "explore",
-        id: "visits",
-        source: { type: "sites", siteIds: ["one", "two"] },
-        context: { filterMode: "inherit" },
-        definition: {
-          source: "visit",
-          measures: [{ id: "value", operation: "metric", metric: "views" }],
-        },
-      },
-    ],
-  });
-  try {
-    await act(async () =>
-      root.render(
-        <QueryClientProvider client={client}>
-          <LayerManagerProvider>
-            <CanvasCard
-              card={scopedCard}
-              host={scopedHost}
-              size="cube"
-              locale="en"
-              messages={messages}
-              selection={selection}
-            />
-          </LayerManagerProvider>
-        </QueryClientProvider>,
-      ),
-    );
-    await vi.waitFor(
-      async () => {
-        await act(async () => {
-          await vi.dynamicImportSettled();
-        });
-        expect(
-          node.querySelector("[data-canvas-scalar-display]")?.textContent,
-        ).toBe("241");
-      },
-      { timeout: 12000 },
-    );
-    expect(base.read).toHaveBeenCalledWith(
-      "card",
-      selection,
-      expect.objectContaining({ draft: undefined }),
-    );
-    base.read.mockRejectedValueOnce(new Error("dashboard_not_found"));
-    await act(async () =>
-      client.refetchQueries({ queryKey: ["custom-dashboard", "canvas-card"] }),
-    );
-    await vi.waitFor(() =>
-      expect(node.querySelector("[data-canvas-scalar-display]")).toBeNull(),
-    );
-  } finally {
-    await act(async () => root.unmount());
-    client.clear();
-    node.remove();
-  }
-});
-
-it("tells an hourly Event card's reader which range to choose instead of only reporting denied access", async () => {
-  const node = document.createElement("div");
-  document.body.appendChild(node);
-  const root = createRoot(node);
-  const client = new QueryClient();
-  const hourlyCard = buildPrivateCanvasEventRankingCard(
-    "card",
-    "Hourly signups",
-    { type: "sites", siteIds: ["one", "two"] },
-    "custom:signup",
-    "event.count_by_hour",
-  )!;
-  const base = projectHost("private-scope-team-a", 1);
-  base.read.mockResolvedValue({
-    cardId: "card",
-    status: "unavailable",
-    queries: [
-      {
-        queryId: "event-hours",
-        status: "error",
-        code: "private_hourly_window_not_supported",
-      },
-    ],
-    datasets: [],
-    referenceDatasets: [],
-    transformIssues: [],
-    queriesExecuted: 0,
-    queryLimit: 8,
-  });
-  try {
-    await act(async () =>
-      root.render(
-        <QueryClientProvider client={client}>
-          <LayerManagerProvider>
-            <TooltipProvider>
-              <CanvasCard
-                card={hourlyCard}
-                host={{ ...base, privateScoped: true }}
-                size="fat"
-                locale="en"
-                messages={messages}
-                selection={selection}
-              />
-            </TooltipProvider>
-          </LayerManagerProvider>
-        </QueryClientProvider>,
-      ),
-    );
-    await vi.waitFor(
-      async () => {
-        await act(async () => {
-          await vi.dynamicImportSettled();
-        });
-        expect(
-          node.querySelector(
-            'button[aria-label="Choose a range of at most 100 complete hourly buckets."]',
-          ),
-        ).not.toBeNull();
-      },
-      { timeout: 4000 },
-    );
-  } finally {
-    await act(async () => root.unmount());
-    client.clear();
-    node.remove();
-  }
-});
-
 it("passes the project host's exact draft to the shared real editor and renders only its isolated Card Data", async () => {
   // Warm the real lazy renderer before opening the editor in jsdom.
   await import("../canvas-plot-basic");
@@ -345,7 +202,7 @@ it("passes the project host's exact draft to the shared real editor and renders 
         });
         expect(
           rootNode.querySelector(
-            '[data-canvas-density] [data-canvas-scalar-display][aria-hidden="true"]',
+            '[data-canvas-plot] [data-canvas-scalar-display][aria-hidden="true"]',
           )?.textContent,
           JSON.stringify({
             reads: a.read.mock.calls.length,
@@ -409,7 +266,7 @@ it("passes the project host's exact draft to the shared real editor and renders 
         });
         expect(
           rootNode.querySelector(
-            '[data-canvas-density] [data-canvas-scalar-display][aria-hidden="true"]',
+            '[data-canvas-plot] [data-canvas-scalar-display][aria-hidden="true"]',
           )?.textContent,
         ).toBe("732");
       },
@@ -425,7 +282,7 @@ it("passes the project host's exact draft to the shared real editor and renders 
     );
     expect(
       rootNode.querySelector(
-        '[data-canvas-density] [data-canvas-scalar-display][aria-hidden="true"]',
+        '[data-canvas-plot] [data-canvas-scalar-display][aria-hidden="true"]',
       )?.textContent,
     ).not.toBe("241");
     await act(async () =>
@@ -452,7 +309,7 @@ it("passes the project host's exact draft to the shared real editor and renders 
         });
         expect(
           rootNode.querySelector(
-            '[data-canvas-density] [data-canvas-scalar-display][aria-hidden="true"]',
+            '[data-canvas-plot] [data-canvas-scalar-display][aria-hidden="true"]',
           )?.textContent,
           JSON.stringify({
             reads: a.read.mock.calls.length,

@@ -26,7 +26,7 @@ const dimensions = {
 const viewData = /^(Data|数据|資料|データ)$/;
 const expand = /expand|focus|展开|展開|放大|拡大/i;
 const selectors = {
-  canvas: "[data-canvas-preset][data-canvas-density]",
+  canvas: "[data-canvas-preset][data-canvas-plot]",
   grid: "[data-dashboard-columns]",
   dataNodes:
     "[data-canvas-mark],.recharts-line-curve,.recharts-area-area,.recharts-bar-rectangle,.recharts-scatter-symbol,.recharts-pie-sector,.recharts-radar-polygon,svg rect,svg circle,svg path,svg line,svg polygon,canvas",
@@ -730,7 +730,7 @@ export async function inspectP3Visual(
   const renderer = drawAs?.preset ?? row.preset;
   if (drawAs) {
     await expect(
-      card.locator("[data-canvas-preset]:not([data-canvas-density])"),
+      card.locator("[data-canvas-preset]:not([data-canvas-plot])"),
       "Persisted preset keeps the authored alias, not its renderer",
     ).toHaveAttribute("data-canvas-preset", row.preset);
   }

@@ -71,6 +71,7 @@ import { normalizeFilterDocument, parseFilterDsl } from "@/lib/filter-contract";
 import { evaluateFilterDocument } from "@/lib/filter-contract/filter-evaluator";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
 
+import { demoFactLimit } from "./explore-budget";
 import {
   demoNumericStatisticSample,
   demoStatisticCellBudget,
@@ -221,7 +222,7 @@ function siteEventFacts(
       ...createDemoSiteEventFacts(siteId, dataset.visits, from, to),
       ...model,
     ];
-    if (candidates.length > 20000) throw new BudgetError();
+    if (candidates.length > demoFactLimit()) throw new BudgetError();
     const scope =
       createScopedFilterPlan(
         "explore",
@@ -289,7 +290,7 @@ function siteEventFacts(
               event.visit ? [event.visit.visitId] : [],
             ),
           ).size;
-    if (beforeBrush > 20000) throw new BudgetError();
+    if (beforeBrush > demoFactLimit()) throw new BudgetError();
   }
   const eventObservations = scopedEventObservations.filter((event) =>
     withinExploreFactBrush(event.occurredAt, input.factBrush),
@@ -325,7 +326,7 @@ function rowsFor(
   const from = range.startMs,
     to = range.endExclusiveMs;
   const facts = siteIds.flatMap((siteId) => siteEventFacts(siteId, input));
-  if (facts.length > 20000) throw new BudgetError();
+  if (facts.length > demoFactLimit()) throw new BudgetError();
   const buckets = input.interval
     ? buildDemoTimeBuckets(from, to - 1, input.interval, reportingTimeZone)
     : undefined;

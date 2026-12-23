@@ -19,25 +19,6 @@ describe("dashboard route loader", () => {
     vi.clearAllMocks();
   });
 
-  it("does not prefetch or stream V2 data for an explicit scoped team route", async () => {
-    const scoped = {
-      ...input,
-      search: "?configVersion=3",
-      allowPrivateScoped: true,
-    };
-    await expect(loadDashboardRoute(scoped)).resolves.toEqual({
-      deferred: null,
-      reads: null,
-    });
-    expect(getBrowserQueryClient).not.toHaveBeenCalled();
-    vi.stubGlobal("window", undefined);
-    await expect(loadDashboardRoute(scoped)).resolves.toEqual({
-      deferred: null,
-      reads: null,
-    });
-    expect(loadCustomDashboardPage).not.toHaveBeenCalled();
-  });
-
   it("prefetches the config on client navigation", async () => {
     const prefetchQuery = vi.fn().mockResolvedValue(undefined);
     vi.mocked(getBrowserQueryClient).mockReturnValue({

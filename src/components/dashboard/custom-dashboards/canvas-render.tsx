@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Tabs, TabsList, TabsTrigger } from "@insightflare/ui/tabs";
 
@@ -40,7 +40,6 @@ export interface CanvasPlotProps {
   readonly locale: Locale;
   readonly messages: AppMessages;
   readonly focus?: boolean;
-  readonly density?: "compact" | "standard" | "detailed";
   /** Measured too short to hold both a plot and a wrapped legend. */
   readonly short?: boolean;
   readonly onSelect?: (selection: CanvasSelection) => void;
@@ -61,7 +60,6 @@ interface CanvasRenderProps {
   /** What the figures cover, such as the source and filter; shown in focus. */
   readonly context?: readonly string[];
   readonly note?: string;
-  readonly emptyNotice?: string;
   readonly onSelect?: CanvasPlotProps["onSelect"];
   readonly seriesLabels?: CanvasPlotProps["seriesLabels"];
   /** The reference is the same window under another filter, not a period before. */
@@ -204,7 +202,6 @@ export function CanvasRender({
   focus,
   context,
   note,
-  emptyNotice,
   onSelect,
   seriesLabels,
   sameWindow,
@@ -222,32 +219,23 @@ export function CanvasRender({
     [visual, datasets, reference, size, canvasMessages],
   );
   const [dataOpen, setDataOpen] = useState(false);
-  const [width, setWidth] = useState(0);
   const [short, setShort] = useState(false);
   // State, not a ref: the card's fade mounts the plot some time after it is
-  // ready, and measuring starts then.
+  // ready. Measured before paint, so its layout never changes on screen.
   const [element, setElement] = useState<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (!entry) return;
-      setWidth(entry.contentRect.width);
-      setShort(
-        entry.contentRect.height > 0 && entry.contentRect.height < SHORT_PLOT,
-      );
-    });
+  useLayoutEffect(() => {
+    if (!element) return;
+    const measure = () =>
+      setShort(element.clientHeight > 0 && element.clientHeight < SHORT_PLOT);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
   }, [element]);
 
   const copy = canvasMessages.render;
-  const density =
-    width > 0 && width < 300
-      ? "compact"
-      : focus || width >= 520
-        ? "detailed"
-        : "standard";
   // A category the reference lacks is new only when a period before was read
   // whole.
   const unknownReference =
@@ -321,7 +309,6 @@ export function CanvasRender({
       locale={locale}
       messages={plotMessages}
       focus={focus}
-      density={density}
       short={short}
       onSelect={selection}
       seriesLabels={seriesLabels}
@@ -334,7 +321,6 @@ export function CanvasRender({
       title={title}
       status={status === "ready" ? readyStatus : status}
       messages={messages}
-      emptyNotice={emptyNotice}
       note={status === "ready" ? caveats.join(" \u00b7 ") || undefined : note}
     >
       {status === "ready" && readyStatus === "ready" ? (
@@ -343,7 +329,7 @@ export function CanvasRender({
           /* CardShell mounts this inside its h-full block transition wrapper; flex-1 alone does not give Recharts a definite height. */
           className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden"
           data-canvas-preset={model.presetId ?? "spec"}
-          data-canvas-density={density}
+          data-canvas-plot
           data-canvas-completeness={model.partial ? "partial" : "complete"}
           data-canvas-precision={
             model.approximate
