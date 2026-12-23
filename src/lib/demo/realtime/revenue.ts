@@ -4,6 +4,7 @@ import {
 } from "@insightflare/sdk-core/currencies";
 
 import { classifyTrafficChannel } from "@/lib/analytics/traffic-channel-rules";
+import { getDemoSiteConfig } from "@/lib/demo/admin/users";
 import { demoBadRequest } from "@/lib/demo/realtime/envelope";
 import {
   createDemoSiteEventFacts,
@@ -44,6 +45,7 @@ import {
   type RevenueDimension,
   type RevenueIdentity,
   type RevenueOrder,
+  type RevenueReporting,
   withRevenueVisitors,
 } from "@/lib/revenue/report";
 
@@ -56,6 +58,8 @@ interface DemoRevenueFact {
   readonly orderId: string;
   readonly currency: string;
   readonly amount: number;
+  /** In the report currency; null without a conversion or a rate. */
+  readonly converted: number | null;
   readonly kind: string | null;
 }
 
@@ -133,6 +137,7 @@ function demoRevenueFacts(siteId: string, params: Params) {
         orderId,
         currency: String(event.properties?.currency),
         amount: Number(event.properties?.amountMinor),
+        converted: null,
         kind: kinds.get(orderId) ?? null,
       },
     ];
@@ -143,6 +148,105 @@ function demoRevenueFacts(siteId: string, params: Params) {
     facts,
     visits: demoVisitors(filtered.visits, filters),
     filtered: Boolean(filters.filterDocument?.root),
+  };
+}
+
+/** Fixed units per US dollar: the demo makes no requests. */
+const DEMO_RATES: Readonly<Record<string, number>> = {
+  USD: 1,
+  AUD: 1.52,
+  BRL: 5.4,
+  CAD: 1.38,
+  CHF: 0.8,
+  CNY: 7.1,
+  CZK: 21,
+  DKK: 6.4,
+  EUR: 0.86,
+  GBP: 0.75,
+  HKD: 7.8,
+  HUF: 335,
+  IDR: 16_600,
+  ILS: 3.3,
+  INR: 88.5,
+  JPY: 152,
+  KRW: 1430,
+  MXN: 18.4,
+  MYR: 4.2,
+  NOK: 10,
+  NZD: 1.75,
+  PHP: 58,
+  PLN: 3.65,
+  SEK: 9.4,
+  SGD: 1.3,
+  THB: 32.5,
+  TRY: 42,
+  TWD: 31,
+  VND: 26_300,
+  ZAR: 17.3,
+};
+
+/** Null if there is no rate to convert to this currency. */
+function convertDemoFacts(
+  facts: readonly DemoRevenueFact[],
+  target: string,
+): DemoRevenueFact[] | null {
+  const to = DEMO_RATES[target];
+  if (!to) return null;
+  const unit = (currency: string) => 10 ** (currencyExponent(currency) ?? 0);
+  return facts.map((item) => {
+    const from = DEMO_RATES[item.currency];
+    return {
+      ...item,
+      converted: from
+        ? Math.round(
+            (item.amount * to * unit(target)) / (from * unit(item.currency)),
+          )
+        : null,
+    };
+  });
+}
+
+/** The orders in `currency`, or all of them with their converted amounts. */
+function demoCurrencyFacts(
+  facts: readonly DemoRevenueFact[],
+  { currency, convert }: Params,
+) {
+  if (convert === undefined) {
+    if (!isRevenueCurrency(currency)) return null;
+    return {
+      currency,
+      converted: false,
+      facts: facts.filter((item) => item.currency === currency),
+    };
+  }
+  if (!isRevenueCurrency(convert)) return null;
+  const converted = convertDemoFacts(facts, convert);
+  return converted && { currency: convert, converted: true, facts: converted };
+}
+
+function demoReporting(
+  siteId: string,
+  facts: readonly DemoRevenueFact[],
+  { currency, convert }: Params,
+): { facts: readonly DemoRevenueFact[]; reporting: RevenueReporting } {
+  const saved = getDemoSiteConfig(siteId).revenueReportCurrency;
+  const siteCurrency = isRevenueCurrency(saved) ? saved : null;
+  const target =
+    convert ??
+    (currency === undefined ? (siteCurrency ?? undefined) : undefined);
+  const converted =
+    target === undefined ? null : convertDemoFacts(facts, String(target));
+  return {
+    facts: converted ?? facts,
+    reporting: {
+      siteCurrency,
+      currency: converted ? String(target) : null,
+      originals: converted
+        ? [...new Set(facts.map((item) => item.currency))].sort()
+        : [],
+      provisional: false,
+      unavailable: target !== undefined && !converted,
+    },
   };
 }
 
@@ -199,9 +303,12 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
   const source = demoRevenueFacts(siteId, params);
   if (!source) return demoBadRequest("Invalid time window");
   const { timestamps, bucketOf } = demoRevenueBuckets(source, params);
+  const { facts, reporting } = demoReporting(siteId, source.facts, params);
+  const currencyOf = (item: DemoRevenueFact) =>
+    item.converted === null ? item.currency : reporting.currency!;
   const seen = new Set<string>();
   const firstOrder = (item: DemoRevenueFact) => {
-    const key = `${item.currency}:${item.event.visit.visitorId}`;
+    const key = `${currencyOf(item)}:${item.event.visit.visitorId}`;
     if (item.fact !== "purchase" || item.identity !== "visit" || seen.has(key))
       return 0;
     seen.add(key);
@@ -210,11 +317,11 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
   return {
     ok: true,
     data: buildRevenueReport(
-      source.facts.map((item) => ({
+      facts.map((item) => ({
         fact: item.fact,
         facts: 1,
-        amount: BigInt(item.amount),
-        currency: item.currency,
+        amount: BigInt(item.converted ?? item.amount),
+        currency: currencyOf(item),
         bucket: bucketOf(item.event.occurredAt),
         identity: item.identity,
         buyers: firstOrder(item),
@@ -228,6 +335,7 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
             currencyMismatchedRefunds: 0,
             overRefundedOrders: 0,
           },
+      reporting,
     ),
   };
 }
@@ -235,19 +343,19 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
 export function generateDemoRevenueBreakdown(siteId: string, params: Params) {
   const source = demoRevenueFacts(siteId, params);
   if (!source) return demoBadRequest("Invalid time window");
-  if (!isRevenueCurrency(params.currency))
-    return demoBadRequest("Invalid currency");
+  const selected = demoCurrencyFacts(source.facts, params);
+  if (!selected) return demoBadRequest("Invalid currency");
   const dimension = REVENUE_DIMENSIONS.find(
     (item) => item === params.dimension,
   );
   if (!dimension) return demoBadRequest("Invalid dimension");
   const { timestamps, bucketOf } = demoRevenueBuckets(source, params);
-  const groups = source.facts
-    .filter((item) => item.currency === params.currency)
+  const groups = selected.facts
+    .filter((item) => !selected.converted || item.converted !== null)
     .map((item) => ({
       fact: item.fact,
       facts: 1,
-      amount: BigInt(item.amount),
+      amount: BigInt(item.converted ?? item.amount),
       value: demoDimension(item, dimension),
       bucket: bucketOf(item.event.occurredAt),
     }));
@@ -277,16 +385,21 @@ export function generateDemoRevenueBreakdown(siteId: string, params: Params) {
 export function generateDemoRevenueOrders(siteId: string, params: Params) {
   const source = demoRevenueFacts(siteId, params);
   if (!source) return demoBadRequest("Invalid time window");
-  const { currency } = params;
-  if (!isRevenueCurrency(currency)) return demoBadRequest("Invalid currency");
+  const selected = demoCurrencyFacts(source.facts, params);
+  if (!selected) return demoBadRequest("Invalid currency");
   const state = REVENUE_REFUND_STATES.find((item) => item === params.refund);
   if (params.refund !== undefined && !state)
     return demoBadRequest("Invalid refund state");
-  const facts = source.facts.filter((item) => item.currency === currency);
+  const { facts } = selected;
   const refunded = new Map<string, number>();
-  for (const { fact, orderId, amount } of facts)
-    if (fact === "refund")
-      refunded.set(orderId, (refunded.get(orderId) ?? 0) + amount);
+  const convertedRefunds = new Map<string, number>();
+  const add = (map: Map<string, number>, orderId: string, amount: number) =>
+    map.set(orderId, (map.get(orderId) ?? 0) + amount);
+  for (const { fact, orderId, amount, converted } of facts) {
+    if (fact !== "refund") continue;
+    add(refunded, orderId, amount);
+    add(convertedRefunds, orderId, converted ?? 0);
+  }
   const orders = facts
     .filter((item) => {
       if (item.fact !== "purchase") return false;
@@ -303,10 +416,21 @@ export function generateDemoRevenueOrders(siteId: string, params: Params) {
         eventId: item.event.eventId,
         orderId: item.orderId,
         occurredAt: item.event.occurredAt,
-        currency,
-        exponent: currencyExponent(currency),
+        currency: item.currency,
+        exponent: currencyExponent(item.currency),
         amountMinor: String(item.amount),
         refundedMinor: String(refunded.get(item.orderId) ?? 0),
+        ...(selected.converted && {
+          converted:
+            item.converted === null
+              ? null
+              : {
+                  amountMinor: String(item.converted),
+                  refundedMinor: String(
+                    convertedRefunds.get(item.orderId) ?? 0,
+                  ),
+                },
+        }),
         kind: item.kind,
         identity: item.identity,
         sessionId: visit?.sessionId ?? null,

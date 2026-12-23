@@ -226,11 +226,15 @@ export interface RevenueSummaryQuery extends BaseQuery {
 
 export interface RevenueReportQuery extends BaseQuery {
   readonly interval: Interval;
+  /** Currency to convert to, null for none; by default that of the site. */
+  readonly convert?: string | null;
 }
 
 export interface RevenueBreakdownQuery extends BaseQuery {
   readonly dimension: RevenueDimension;
   readonly currency: string;
+  /** Convert all orders to `currency` instead of selecting those in it. */
+  readonly convert: boolean;
   readonly limit: number;
   /** Also read each value over time. */
   readonly interval?: Interval;
@@ -238,6 +242,8 @@ export interface RevenueBreakdownQuery extends BaseQuery {
 
 export interface RevenueOrdersQuery extends BaseQuery {
   readonly currency: string;
+  /** Convert all orders to `currency` instead of selecting those in it. */
+  readonly convert: boolean;
   readonly search?: string;
   readonly refund?: RevenueRefundState;
   readonly page: PageRequest;

@@ -42,7 +42,7 @@ import {
   type SiteSettingsClientPageProps,
 } from "./settings-model";
 
-export type ConfigSectionId = "collection" | "plugins" | "rules";
+export type ConfigSectionId = "collection" | "plugins" | "rules" | "reports";
 
 export interface SiteInfo {
   name: string;
@@ -90,6 +90,8 @@ export interface ConfigDraft {
   pathAliases: string;
   ordinaryEvents: string;
   blocking: BlockingEditorValues;
+  /** Empty if reports are not converted. */
+  revenueReportCurrency: string;
 }
 
 const SECTION_KEYS = {
@@ -104,6 +106,7 @@ const SECTION_KEYS = {
   ],
   plugins: ["plugins"],
   rules: ["pathAliases", "ordinaryEvents", "blocking"],
+  reports: ["revenueReportCurrency"],
 } as const satisfies Record<ConfigSectionId, readonly (keyof ConfigDraft)[]>;
 
 export type PluginIssues = Partial<Record<TrackerFeature, PluginIssue>>;
@@ -161,6 +164,7 @@ export function readConfigState(
     pathAliases: formatPathAliases(raw?.ingestPathRules),
     ordinaryEvents: formatOrdinaryEventRules(raw?.ingestEventRules),
     blocking: blockingEditorValues(raw),
+    revenueReportCurrency: raw?.revenueReportCurrency ?? "",
   };
   return {
     draft: saved,
@@ -257,6 +261,16 @@ export function collectionChange(
     dirty: Object.keys(config).length > 0,
     valid: !conflict.collection || conflict.existing,
     config,
+  };
+}
+
+export function reportsChange({ draft, saved }: ConfigState): SectionChange {
+  const currency = draft.revenueReportCurrency;
+  const dirty = currency !== saved.revenueReportCurrency;
+  return {
+    dirty,
+    valid: true,
+    config: dirty ? { revenueReportCurrency: currency || null } : {},
   };
 }
 

@@ -27,6 +27,8 @@ export interface Env {
   CANIUSE_API_BASE_URL?: string;
   GEO_LOCALE_API_BASE_URL?: string;
   SITE_META_API_BASE_URL?: string;
+  /** Daily exchange rates; see src/lib/edge/events/exchange-rates.ts. */
+  EXCHANGE_RATE_API_BASE_URL?: string;
   BOOTSTRAP_ADMIN_PASSWORD?: string;
   SESSION_WINDOW_MINUTES?: string;
   SCRIPT_CACHE_TTL_SECONDS?: string;

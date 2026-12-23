@@ -1,4 +1,5 @@
 import { PluginSettingsError } from "@insightflare/sdk-config/plugin-settings";
+import { isRevenueCurrency } from "@insightflare/sdk-core/currencies";
 
 import { BlockingRulesValidationError } from "@/lib/blocking";
 import {
@@ -499,6 +500,15 @@ export async function handleSiteConfigAdmin(
       return jsonResponseFor(
         req,
         { ok: false, error: "Invalid page URL hook setting" },
+        422,
+      );
+    if (
+      cfg.revenueReportCurrency != null &&
+      !isRevenueCurrency(cfg.revenueReportCurrency)
+    )
+      return jsonResponseFor(
+        req,
+        { ok: false, error: "Invalid report currency" },
         422,
       );
     // A page opened before an upgrade still sends these. Say so instead of

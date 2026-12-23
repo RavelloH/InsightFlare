@@ -41,16 +41,26 @@ export async function handleRevenueContract(
     filters: parseFilterUrlForAudience(queryContext.policy.audience, url),
   };
   const runtime = createEdgeSiteAnalyticsRuntime({ env, siteId });
+  // Orders of one currency, or all of them converted to one.
+  const original = url.searchParams.get("currency");
+  const target = url.searchParams.get("convert");
+  const currency = target ?? original;
+  if (
+    (currency !== null && !isRevenueCurrency(currency)) ||
+    (original !== null && target !== null)
+  )
+    return badRequest("Invalid currency");
   if (operation === "revenue-report") {
     const result = await runtime.execute(operation, {
       ...base,
       interval: parseInterval(url),
+      convert: target ?? (original === null ? undefined : null),
     });
     if (!result.ok) return queryErrorResponse(result.error);
     return jsonResponseWith(ctx!, { ok: true, data: result.data });
   }
-  const currency = url.searchParams.get("currency");
-  if (!isRevenueCurrency(currency)) return badRequest("Invalid currency");
+  if (currency === null) return badRequest("Invalid currency");
+  const convert = target !== null;
   if (operation === "revenue-breakdown") {
     const dimension = REVENUE_DIMENSIONS.find(
       (item) => item === url.searchParams.get("dimension"),
@@ -59,6 +69,7 @@ export async function handleRevenueContract(
     const result = await runtime.execute(operation, {
       ...base,
       currency,
+      convert,
       dimension,
       limit: parseLimit(url, 50, 200),
       interval: url.searchParams.has("interval")
@@ -74,6 +85,7 @@ export async function handleRevenueContract(
   const result = await runtime.execute(operation, {
     ...base,
     currency,
+    convert,
     refund,
     search: parseListSearch(url),
     page: {

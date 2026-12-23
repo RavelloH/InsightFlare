@@ -17,6 +17,7 @@ import {
   RiDashboardLine,
   RiDatabase2Line,
   RiErrorWarningLine,
+  RiFileChartLine,
   RiFileList3Line,
   RiFilter2Line,
   RiFlashlightLine,
@@ -81,6 +82,7 @@ type AnalyticsTabKey =
   | "settings-collection"
   | "settings-plugins"
   | "settings-rules"
+  | "settings-reports"
   | "settings-danger";
 interface AnalyticsTabItem {
   key: AnalyticsTabKey;
@@ -132,6 +134,7 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "settings-collection") return RiShieldCheckLine;
   if (key === "settings-plugins") return RiPlugLine;
   if (key === "settings-rules") return RiFilter2Line;
+  if (key === "settings-reports") return RiFileChartLine;
   if (key === "settings-danger") return RiAlertLine;
   return RiGlobalLine;
 }

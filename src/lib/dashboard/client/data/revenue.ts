@@ -37,10 +37,24 @@ async function read<T>(
   return response.data;
 }
 
+/** The orders of one currency, or all orders converted to it. */
+export interface RevenueCurrencySource {
+  readonly currency: string;
+  readonly converted: boolean;
+}
+
+const currencyParams = ({
+  currency,
+  converted,
+}: RevenueCurrencySource): PrivateRequestParams =>
+  converted ? { convert: currency } : { currency };
+
+/** Without a source, the site decides whether to convert. */
 export function fetchRevenueReport(
   siteId: string,
   window: TimeWindow,
   filters: FilterDocument,
+  source: RevenueCurrencySource | null,
   signal?: AbortSignal,
 ): Promise<RevenueReport> {
   return read(
@@ -48,7 +62,7 @@ export function fetchRevenueReport(
     siteId,
     window,
     filters,
-    { interval: window.interval },
+    { interval: window.interval, ...(source && currencyParams(source)) },
     signal,
   );
 }
@@ -57,19 +71,18 @@ export function fetchRevenueBreakdown(
   siteId: string,
   window: TimeWindow,
   filters: FilterDocument,
-  options: {
-    readonly currency: string;
+  options: RevenueCurrencySource & {
     readonly dimension: RevenueDimension;
     readonly signal?: AbortSignal;
   },
 ): Promise<RevenueBreakdown> {
-  const { currency, dimension, signal } = options;
+  const { dimension, signal } = options;
   return read(
     "revenue-breakdown",
     siteId,
     window,
     filters,
-    { currency, dimension, limit: 200 },
+    { ...currencyParams(options), dimension, limit: 200 },
     signal,
   );
 }
@@ -79,19 +92,23 @@ export function fetchRevenueBreakdownTrend(
   siteId: string,
   window: TimeWindow,
   filters: FilterDocument,
-  options: {
-    readonly currency: string;
+  options: RevenueCurrencySource & {
     readonly dimension: RevenueDimension;
     readonly signal?: AbortSignal;
   },
 ): Promise<RevenueBreakdownTrend> {
-  const { currency, dimension, signal } = options;
+  const { dimension, signal } = options;
   return read(
     "revenue-breakdown",
     siteId,
     window,
     filters,
-    { currency, dimension, limit: 50, interval: window.interval },
+    {
+      ...currencyParams(options),
+      dimension,
+      limit: 50,
+      interval: window.interval,
+    },
     signal,
   );
 }
@@ -100,22 +117,21 @@ export function fetchRevenueOrders(
   siteId: string,
   window: TimeWindow,
   filters: FilterDocument,
-  options: {
-    readonly currency: string;
+  options: RevenueCurrencySource & {
     readonly search?: string;
     readonly refund?: RevenueRefundState;
     readonly cursor?: string | null;
     readonly signal?: AbortSignal;
   },
 ): Promise<RevenueOrdersPage> {
-  const { currency, search, refund, cursor, signal } = options;
+  const { search, refund, cursor, signal } = options;
   return read(
     "revenue-orders",
     siteId,
     window,
     filters,
     {
-      currency,
+      ...currencyParams(options),
       ...(search ? { search } : {}),
       ...(refund ? { refund } : {}),
       ...(cursor ? { cursor } : {}),

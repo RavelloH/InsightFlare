@@ -51,6 +51,7 @@ export interface RevenueBreakdownProps {
   readonly window: TimeWindow;
   readonly filters: FilterDocument;
   readonly currency: string;
+  readonly converted: boolean;
   readonly exponent: number | null;
   /** False if the filter does not leave comparable visitors. */
   readonly countsVisitors: boolean;
@@ -73,6 +74,7 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
   window,
   filters,
   currency,
+  converted,
   exponent,
   countsVisitors,
   enabled,
@@ -152,7 +154,7 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
         siteId,
         window,
         filters,
-        { currency, dimension: tab, signal },
+        { currency, converted, dimension: tab, signal },
       );
       const rows: BreakdownRow[] = items.map((row) => ({
         ...row,
@@ -170,7 +172,7 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
         pagination: { hasMore: false, nextCursor: null },
       };
     },
-    [currency, filters, present, siteId, window],
+    [converted, currency, filters, present, siteId, window],
   );
 
   return (
@@ -188,6 +190,7 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
         window.to,
         filterQueryKey(filters),
         currency,
+        converted,
       ])}
       defaultSort={{ key: "gross", direction: "desc" }}
       rowAdapter={{

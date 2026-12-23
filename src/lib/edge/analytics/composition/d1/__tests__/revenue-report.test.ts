@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import { handleEventRecordDetailContract } from "@/lib/edge/analytics/interfaces/dashboard/protocol/events";
 import { handleRevenueContract } from "@/lib/edge/analytics/interfaces/dashboard/protocol/revenue";
 import { operationForQueryRoute } from "@/lib/edge/analytics/interfaces/dashboard/protocol/router";
+import { clearExchangeRates } from "@/lib/edge/events/exchange-rates";
 import type { Env } from "@/lib/edge/types";
 import {
   analyticsFilterRegistry,
@@ -31,6 +32,7 @@ const TO = FROM + 3 * DAY;
 
 let db: DatabaseSync;
 let env: Env;
+let siteConfig: string | null = null;
 
 function visit(
   id: string,
@@ -116,6 +118,7 @@ beforeEach(() => {
   env = {
     DB: createSqliteD1Database(db),
     DAILY_SALT_SECRET: "test-secret",
+    SITE_SETTINGS_KV: { get: async () => siteConfig },
   } as unknown as Env;
 
   // Session a enters from a campaign and orders on a later page.
@@ -621,5 +624,162 @@ describe("order of an event", () => {
     expect(orderTotals(lost)).toBeNull();
     // A public share cannot open events at all.
     expect(await detailOf("lost", "public-share")).toBeUndefined();
+  });
+});
+
+describe("report currency", () => {
+  const date = (at: number) => new Date(at).toISOString().slice(0, 10);
+  /** Units per dollar; a purchase made before the window has its own rate. */
+  const RATES: Record<string, Record<string, number>> = {
+    EUR: { [date(FROM)]: 0.5, [date(FROM - 5 * DAY)]: 0.8 },
+    JPY: { [date(FROM - 2 * DAY)]: 150 },
+    ZWG: {},
+  };
+  const request = vi.fn(async (url: string) => {
+    const currency = /history\/(\w+)\.json$/.exec(url)![1]!;
+    return Response.json({
+      schema: 1,
+      base: "USD",
+      currency,
+      rates: RATES[currency],
+    });
+  });
+  const totals = (report: RevenueReport) =>
+    report.currencies.map((row) => [
+      row.currency,
+      row.grossMinor,
+      row.refundsMinor,
+      row.orders,
+      row.refunds,
+    ]);
+
+  beforeEach(() => {
+    clearExchangeRates();
+    request.mockClear();
+    vi.stubGlobal("fetch", request);
+    siteConfig = null;
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("converts each order at the rate of its purchase", async () => {
+    const report = await read<RevenueReport>("revenue-report", {
+      convert: "EUR",
+    });
+    // 1000, 400, 500, 600 and 2000 US cents at 0.5, and 300 yen at 0.5 / 150.
+    // The yen have no rate on their day and use that of two days before, but
+    // the euro has none there: no common day within a week.
+    expect(totals(report)).toEqual([
+      ["EUR", "2250", "1585", 5, 3],
+      ["JPY", "300", "0", 1, 0],
+    ]);
+    expect(report.currencies[0]!.buyers).toBe(2);
+    expect(report.reporting).toEqual({
+      siteCurrency: null,
+      currency: "EUR",
+      originals: ["JPY", "USD"],
+      provisional: true,
+      unavailable: false,
+    });
+    expect(request.mock.calls.map(([url]) => url).sort()).toEqual([
+      "https://rates.insightflare.net/v1/revenue/history/EUR.json",
+      "https://rates.insightflare.net/v1/revenue/history/JPY.json",
+    ]);
+    // The rates stay in memory.
+    await read("revenue-report", { convert: "EUR" });
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps rows, orders and filters in step with the total", async () => {
+    purchase("odd", FROM + 10_000, 333, { kind: "renewal" });
+    refund("r-odd", "odd", FROM + DAY, 333);
+    purchase("zwg", FROM + 11_000, 900, { currency: "ZWG" });
+    const convert = "JPY";
+    const report = await read<RevenueReport>("revenue-report", { convert });
+    const [total, rest] = report.currencies;
+    expect([total!.currency, rest!.currency]).toEqual(["JPY", "ZWG"]);
+    expect(rest).toMatchObject({ grossMinor: "900", orders: 1 });
+    for (const dimension of REVENUE_DIMENSIONS) {
+      const { items } = await read<RevenueBreakdown>("revenue-breakdown", {
+        convert,
+        dimension,
+      });
+      const sum = (key: "grossMinor" | "refundsMinor") =>
+        String(items.reduce((all, row) => all + Number(row[key]), 0));
+      expect([sum("grossMinor"), sum("refundsMinor")]).toEqual([
+        total!.grossMinor,
+        total!.refundsMinor,
+      ]);
+    }
+    const { items } = await read<RevenueOrdersPage>("revenue-orders", {
+      convert,
+    });
+    expect(
+      items.reduce(
+        (all, row) => all + Number(row.converted?.amountMinor ?? 0),
+        0,
+      ),
+    ).toBe(Number(total!.grossMinor));
+    const byId = Object.fromEntries(items.map((row) => [row.orderId, row]));
+    expect(byId.zwg).toMatchObject({ currency: "ZWG", converted: null });
+    expect(byId.odd).toMatchObject({
+      currency: "USD",
+      amountMinor: "333",
+      converted: { amountMinor: "500", refundedMinor: "500" },
+    });
+    const filtered = await read<RevenueReport>(
+      "revenue-report",
+      { convert },
+      'event.payload("/kind") eq "renewal"',
+    );
+    // 20.00 and 3.33 dollars, both refunded.
+    expect(totals(filtered)).toEqual([["JPY", "3500", "3500", 2, 2]]);
+  });
+
+  it("uses the currency of the site unless another one is chosen", async () => {
+    siteConfig = JSON.stringify({ revenueReportCurrency: "JPY" });
+    const byDefault = await read<RevenueReport>("revenue-report");
+    expect(byDefault.reporting).toMatchObject({
+      siteCurrency: "JPY",
+      currency: "JPY",
+    });
+    const original = await read<RevenueReport>("revenue-report", {
+      currency: "USD",
+    });
+    expect(original.reporting).toMatchObject({
+      siteCurrency: "JPY",
+      currency: null,
+    });
+    expect(original.currencies).toHaveLength(2);
+    await expect(
+      read("revenue-report", { currency: "USD", convert: "EUR" }),
+    ).rejects.toThrow("400");
+    await expect(read("revenue-orders")).rejects.toThrow("400");
+  });
+
+  it("falls back to the original currencies without rates", async () => {
+    vi.stubGlobal("fetch", async () => new Response("", { status: 503 }));
+    const report = await read<RevenueReport>("revenue-report", {
+      convert: "EUR",
+    });
+    expect(report.reporting).toMatchObject({
+      currency: null,
+      unavailable: true,
+    });
+    expect(report.currencies[0]).toMatchObject({
+      currency: "USD",
+      grossMinor: "4500",
+    });
+    await expect(read("revenue-orders", { convert: "EUR" })).rejects.toThrow();
+  });
+
+  it("reads no rates for orders that are already in the currency", async () => {
+    db.exec(
+      `DELETE FROM events WHERE json_extract(properties_json, '$.currency') = 'JPY'`,
+    );
+    const report = await read<RevenueReport>("revenue-report", {
+      convert: "USD",
+    });
+    expect(totals(report)).toEqual([["USD", "4500", "2750", 5, 3]]);
+    expect(request).not.toHaveBeenCalled();
   });
 });

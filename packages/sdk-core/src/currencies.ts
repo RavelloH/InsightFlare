@@ -173,6 +173,11 @@ const EXPONENTS = new Map<string, number>([
   ...EXPONENT_4.map((code) => [code, 4] as const),
 ]);
 
+/** All supported currency codes in alphabetical order. */
+export function revenueCurrencies(): string[] {
+  return [...EXPONENTS.keys()].sort();
+}
+
 export function isRevenueCurrency(code: unknown): code is string {
   return typeof code === "string" && EXPONENTS.has(code);
 }

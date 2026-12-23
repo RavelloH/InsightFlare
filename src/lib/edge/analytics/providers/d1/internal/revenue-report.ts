@@ -5,6 +5,7 @@ import { buildTrafficChannelSqlExpression } from "@/lib/analytics/traffic-channe
 import {
   attachScopedFilterMetadata,
   createTimeRange,
+  EMPTY_FILTER_DOCUMENT,
   scopedFilterMetadata,
 } from "@/lib/edge/analytics/contract";
 import { SITE_PK_FROM_SITE_ID_SQL } from "@/lib/edge/sites/identity-sql";
@@ -18,6 +19,7 @@ import {
   pageResult,
   paginationBinding,
 } from "@/lib/pagination";
+import type { CurrencyDay } from "@/lib/revenue/conversion";
 import {
   buildRevenueBreakdown,
   buildRevenueBreakdownTrend,
@@ -30,6 +32,7 @@ import {
   type RevenueOrdersPage,
   type RevenueRefundState,
   type RevenueReport,
+  type RevenueReporting,
   withRevenueVisitors,
 } from "@/lib/revenue/report";
 
@@ -150,9 +153,45 @@ function filtersForWindow(
   });
 }
 
+/** Convert every order to one currency. */
+export interface RevenueConversion {
+  readonly currency: string;
+  /** JSON of the `factors` that `conversionFactors` returns. */
+  readonly factors: string;
+}
+
+const DAY_MS = 86_400_000;
+
+const RATES_CTE = `revenue_rates AS MATERIALIZED (
+  SELECT json_extract(value, '$[0]') AS currency, json_extract(value, '$[1]') AS day,
+    json_extract(value, '$[2]') AS factor
+  FROM json_each(?)
+)`;
+
+/**
+ * The rate `x` of an amount. A result beyond the exact integers of a double
+ * counts as having no rate.
+ */
+const rateJoin = (currency: string, orderAt: string, amount: string) =>
+  `LEFT JOIN revenue_rates x ON x.currency = ${currency}
+    AND x.day = ${orderAt} / ${DAY_MS} AND ${amount} * x.factor < ${Number.MAX_SAFE_INTEGER}`;
+const convertedSql = (amount: string) =>
+  `CAST(round(${amount} * x.factor) AS INTEGER)`;
+
+/** Orders without a rate keep their own currency. */
+const CONVERTED_FACTS_CTE = `${RATES_CTE},
+revenue_facts AS (
+  SELECT s.fact, CASE WHEN x.factor IS NULL THEN s.currency ELSE ? END AS currency,
+    CASE WHEN x.factor IS NULL THEN s.amount ELSE ${convertedSql("s.amount")} END AS amount,
+    s.occurred_at, s.order_at, s.order_pk
+  FROM revenue_source s ${rateJoin("s.currency", "s.order_at", "s.amount")}
+)`;
+
+/** `order_at` is the time of the purchase, which decides the rate. */
 function factSelect(kind: "purchase" | "refund", alias: string): string {
   return `SELECT '${kind}' AS fact, ${property(alias, "currency")} AS currency,
-    ${property(alias, "amountMinor")} AS amount, ${alias}.occurred_at, p.event_pk AS order_pk`;
+    ${property(alias, "amountMinor")} AS amount, ${alias}.occurred_at,
+    COALESCE(p.occurred_at, ${alias}.occurred_at) AS order_at, p.event_pk AS order_pk`;
 }
 
 const MATCHED_REFUNDS_SQL = `${factSelect("refund", "r")}
@@ -171,14 +210,20 @@ async function queryRevenueFacts<Row extends object>(
   siteId: string,
   window: QueryWindow,
   filters: FilterDocument,
+  conversion: RevenueConversion | null,
   select: string,
   bindings: readonly Binding[],
 ): Promise<Row[]> {
   const range = [window.startMs, window.endExclusiveMs];
+  const facts = conversion ? "revenue_source" : "revenue_facts";
+  const query = conversion ? `, ${CONVERTED_FACTS_CTE}\n${select}` : select;
+  const rest = conversion
+    ? [conversion.factors, conversion.currency, ...bindings]
+    : bindings;
   if (!isFiltered(filters)) {
     return queryD1All<Row>(
       env,
-      `WITH revenue_facts AS (
+      `WITH ${facts} AS (
   ${factSelect("purchase", "p")} FROM events p
   WHERE p.site_pk = ${SITE_PK_FROM_SITE_ID_SQL} AND p.event_name_id = ${PURCHASE}
     AND p.occurred_at >= ? AND p.occurred_at < ?
@@ -188,8 +233,8 @@ async function queryRevenueFacts<Row extends object>(
   WHERE r.site_pk = ${SITE_PK_FROM_SITE_ID_SQL} AND r.event_name_id = ${REFUND}
     AND r.occurred_at >= ? AND r.occurred_at < ?
 )
-${select}`,
-      [siteId, ...range, siteId, ...range, ...bindings],
+${query}`,
+      [siteId, ...range, siteId, ...range, ...rest],
     );
   }
   const inside = matchingOrders(siteId, window, filters);
@@ -205,27 +250,45 @@ ${select}`,
     queryD1All<Row>(
       env,
       `${inside.cte},
-revenue_facts AS (
+${facts} AS (
   ${factSelect("purchase", "p")} FROM ${MATCHED_ORDERS_SQL}
   UNION ALL
   ${MATCHED_REFUNDS_SQL}
 )
-${select}`,
-      [...inside.bindings, ...range, ...bindings],
+${query}`,
+      [...inside.bindings, ...range, ...rest],
     ),
     outside
       ? queryD1All<Row>(
           env,
           `${outside.cte},
-revenue_facts AS (
+${facts} AS (
   ${MATCHED_REFUNDS_SQL} AND (p.occurred_at < ? OR p.occurred_at >= ?)
 )
-${select}`,
-          [...outside.bindings, ...range, ...range, ...bindings],
+${query}`,
+          [...outside.bindings, ...range, ...range, ...rest],
         )
       : [],
   ]);
   return passes.flat();
+}
+
+/** What a conversion of the window needs rates for, whatever the filter. */
+export function queryRevenueCurrencyDaysFromD1(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+): Promise<CurrencyDay[]> {
+  return queryRevenueFacts<CurrencyDay>(
+    env,
+    siteId,
+    window,
+    EMPTY_FILTER_DOCUMENT,
+    null,
+    `SELECT DISTINCT f.currency, f.order_at / ${DAY_MS} AS day
+FROM revenue_facts f ORDER BY 1, 2`,
+    [],
+  );
 }
 
 /** Identity of the order `ce` with its visit `v`. */
@@ -345,6 +408,8 @@ export async function queryRevenueReportFromD1(
   interval: Interval,
   filters: FilterDocument,
   diagnostics: () => Promise<RevenueDiagnosticCounts>,
+  conversion: RevenueConversion | null,
+  reporting: RevenueReporting,
 ): Promise<RevenueReport> {
   const buckets = buildTimeBuckets(window, interval);
   const bucket = timeBucketCase(buckets, "f.occurred_at", {
@@ -364,6 +429,7 @@ export async function queryRevenueReportFromD1(
       siteId,
       window,
       filters,
+      conversion,
       // Counting each visitor at one order lets the groups be added up.
       `SELECT f.fact, f.currency, ${bucket.sql} AS bucket, f.identity,
   count(*) AS facts, CAST(sum(f.amount) AS TEXT) AS amount,
@@ -394,6 +460,7 @@ GROUP BY 1, 2, 3, 4`,
     buckets.map((item) => item.timestampMs),
     visitors,
     checks,
+    reporting,
   );
 }
 
@@ -404,6 +471,7 @@ export async function queryRevenueBreakdownFromD1(
   filters: FilterDocument,
   dimension: RevenueDimension,
   currency: string,
+  conversion: RevenueConversion | null,
   limit: number,
   interval?: Interval,
 ): Promise<RevenueBreakdown | RevenueBreakdownTrend> {
@@ -422,6 +490,7 @@ export async function queryRevenueBreakdownFromD1(
     siteId,
     window,
     filters,
+    conversion,
     `SELECT o.fact, ${dimensionSql(dimension)} AS value,
   ${bucket.sql} AS bucket, count(*) AS facts, CAST(sum(o.amount) AS TEXT) AS amount
 FROM (
@@ -479,6 +548,13 @@ const REFUND_STATE_SQL: Readonly<Record<RevenueRefundState, string>> = {
   full: "refunded > 0 AND refunded >= amount",
 };
 
+/** Sum over the refunds `r` of the order `ce` in its own currency. */
+const orderRefundsSql = (amount: string) =>
+  `COALESCE((SELECT sum(${amount}) FROM events r
+      WHERE r.site_pk = ce.site_pk AND r.event_name_id = ${REFUND}
+        AND ${property("r", "orderId")} = ${property("ce", "orderId")}
+        AND ${property("r", "currency")} = ${property("ce", "currency")}), 0)`;
+
 export async function queryRevenueOrdersFromD1(
   env: Env,
   siteId: string,
@@ -486,12 +562,14 @@ export async function queryRevenueOrdersFromD1(
   filters: FilterDocument,
   options: {
     readonly currency: string;
+    /** List the orders of every currency, with their converted amounts. */
+    readonly conversion: RevenueConversion | null;
     readonly search?: string;
     readonly refund?: RevenueRefundState;
     readonly page: PageRequest;
   },
 ): Promise<RevenueOrdersPage> {
-  const { currency, search, refund, page } = options;
+  const { currency, conversion, search, refund, page } = options;
   const binding = await paginationBinding([
     "revenue-orders",
     siteId,
@@ -500,6 +578,7 @@ export async function queryRevenueOrdersFromD1(
     filters,
     scopedFilterMetadata(filters)?.plan.scope,
     currency,
+    conversion !== null,
     search,
     refund,
   ]);
@@ -513,13 +592,18 @@ export async function queryRevenueOrdersFromD1(
   const matches = isFiltered(filters)
     ? matchingOrders(siteId, window, filters)
     : null;
+  const ifRated = (sql: string) =>
+    conversion ? `CASE WHEN x.factor IS NOT NULL THEN ${sql} END` : "NULL";
   const rows = await queryD1All<{
     pk: number;
     eventId: string;
     orderId: string;
     occurredAt: number;
+    currency: string;
     amount: string;
     refunded: string;
+    convertedAmount: string | null;
+    convertedRefunded: string | null;
     kind: string | null;
     identity: RevenueIdentity;
     sessionId: string | null;
@@ -537,16 +621,15 @@ export async function queryRevenueOrdersFromD1(
   }>(
     env,
     `${matches ? `${matches.cte},` : "WITH"}
+${conversion ? `${RATES_CTE},` : ""}
 revenue_orders AS (
-  SELECT ce.*, ${property("ce", "amountMinor")} AS amount,
-    COALESCE((SELECT sum(${property("r", "amountMinor")}) FROM events r
-      WHERE r.site_pk = ce.site_pk AND r.event_name_id = ${REFUND}
-        AND ${property("r", "orderId")} = ${property("ce", "orderId")}
-        AND ${property("r", "currency")} = ${property("ce", "currency")}), 0) AS refunded
+  SELECT ce.*, ${property("ce", "currency")} AS currency,
+    ${property("ce", "amountMinor")} AS amount,
+    ${orderRefundsSql(property("r", "amountMinor"))} AS refunded
   FROM events ce
   WHERE ce.site_pk = ${SITE_PK_FROM_SITE_ID_SQL} AND ce.event_name_id = ${PURCHASE}
     AND ce.occurred_at >= ? AND ce.occurred_at < ?
-    AND ${property("ce", "currency")} = ?
+    ${conversion ? "" : `AND ${property("ce", "currency")} = ?`}
     ${matches ? "AND ce.event_id IN (SELECT event_id FROM revenue_matches)" : ""}
     ${search ? `AND instr(lower(${property("ce", "orderId")}), lower(?)) > 0` : ""}
     ${cursor ? "AND (ce.occurred_at, ce.event_pk) < (?, ?)" : ""}
@@ -556,7 +639,9 @@ revenue_orders AS (
   ORDER BY occurred_at DESC, event_pk DESC LIMIT ?
 )
 SELECT o.event_pk AS pk, o.event_id AS eventId, o.orderId, o.occurred_at AS occurredAt,
-  CAST(o.amount AS TEXT) AS amount, CAST(o.refunded AS TEXT) AS refunded, o.kind, o.identity,
+  o.currency, CAST(o.amount AS TEXT) AS amount, CAST(o.refunded AS TEXT) AS refunded,
+  CAST(o.converted_amount AS TEXT) AS convertedAmount,
+  CAST(o.converted_refunded AS TEXT) AS convertedRefunded, o.kind, o.identity,
   NULLIF(o.session_id, '') AS sessionId, NULLIF(o.visitor_id, '') AS visitorId,
   NULLIF(o.user_id, '') AS userId, ${dimensionSql("channel")} AS channel,
   ${dimensionSql("referrer")} AS referrer, ${dimensionSql("campaign")} AS campaign,
@@ -564,36 +649,56 @@ SELECT o.event_pk AS pk, o.event_id AS eventId, o.orderId, o.occurred_at AS occu
   ${visitColumn("region")} AS region, ${dimensionSql("device")} AS device,
   ${visitColumn("browser")} AS browser, ${visitColumn("os")} AS os
 FROM (
-  SELECT ce.event_pk, ce.event_id, ce.site_pk, ce.occurred_at, ce.amount, ce.refunded,
+  SELECT ce.event_pk, ce.event_id, ce.site_pk, ce.occurred_at, ce.currency, ce.amount, ce.refunded,
+    ${ifRated(convertedSql("ce.amount"))} AS converted_amount,
+    ${ifRated(orderRefundsSql(convertedSql(property("r", "amountMinor"))))} AS converted_refunded,
     ${property("ce", "orderId")} AS orderId, ${property("ce", "kind")} AS kind,
     ${IDENTITY_SQL} AS identity, ${EVENT_SESSION_ID_SQL} AS session_id,
     ${EVENT_VISITOR_ID_SQL} AS visitor_id, ${EVENT_USER_ID_SQL} AS user_id,
     v.visit_id IS NOT NULL AS has_visit, v.pathname, v.country, v.region,
     v.device_type, v.browser, v.os
   FROM revenue_page ce ${ORDER_VISIT_SQL}
+  ${conversion ? rateJoin("ce.currency", "ce.occurred_at", "ce.amount") : ""}
 ) o
 ORDER BY o.occurred_at DESC, o.event_pk DESC`,
     [
       ...(matches?.bindings ?? []),
+      ...(conversion ? [conversion.factors] : []),
       siteId,
       window.startMs,
       window.endExclusiveMs,
-      currency,
+      ...(conversion ? [] : [currency]),
       ...(search ? [search] : []),
       ...(cursor ? [cursor.occurredAt, cursor.pk] : []),
       page.limit + 1,
     ],
   );
   const result = pageResult(rows, page.limit);
-  const exponent = currencyExponent(currency);
   return pageResponse(
-    result.rows.map(({ pk: _pk, amount, refunded, ...row }) => ({
-      ...row,
-      currency,
-      exponent,
-      amountMinor: amount,
-      refundedMinor: refunded,
-    })),
+    result.rows.map(
+      ({
+        pk: _pk,
+        amount,
+        refunded,
+        convertedAmount,
+        convertedRefunded,
+        ...row
+      }) => ({
+        ...row,
+        exponent: currencyExponent(row.currency),
+        amountMinor: amount,
+        refundedMinor: refunded,
+        ...(conversion && {
+          converted:
+            convertedAmount === null || convertedRefunded === null
+              ? null
+              : {
+                  amountMinor: convertedAmount,
+                  refundedMinor: convertedRefunded,
+                },
+        }),
+      }),
+    ),
     page.limit,
     result.hasMore && result.last
       ? await encodePageCursor<OrderCursorKey>(env, binding, {

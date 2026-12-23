@@ -68,6 +68,7 @@ export interface RevenueTrendCardProps extends Pick<
   readonly comparison: Period | null;
   readonly comparisonLabel: string;
   readonly currency: string;
+  readonly converted: boolean;
   readonly exponent: number;
   readonly report: RevenueReport | undefined;
   readonly previousReport: RevenueReport | null;
@@ -92,6 +93,7 @@ export const RevenueTrendCard = memo(function RevenueTrendCard({
   comparison,
   comparisonLabel,
   currency,
+  converted,
   exponent,
   report,
   previousReport,
@@ -127,6 +129,7 @@ export const RevenueTrendCard = memo(function RevenueTrendCard({
       "revenue-composition",
       siteId,
       currency,
+      converted,
       dimension,
       ...periodKey({ window, filters }),
       ...(comparison ? periodKey(comparison) : []),
@@ -135,6 +138,7 @@ export const RevenueTrendCard = memo(function RevenueTrendCard({
       const read = (period: Period) =>
         fetchRevenueBreakdownTrend(siteId, period.window, period.filters, {
           currency,
+          converted,
           dimension,
           signal,
         });
@@ -259,7 +263,7 @@ export const RevenueTrendCard = memo(function RevenueTrendCard({
               refunds: labels.refunds,
               net: labels.net,
               cumulative: labels.cumulative,
-              empty: labels.empty,
+              empty: messages.common.noData,
               currentPeriod: messages.dashboardHeader.compareCurrentPeriod,
               comparison: comparisonLabel,
             }}
@@ -273,7 +277,7 @@ export const RevenueTrendCard = memo(function RevenueTrendCard({
             comparisonData={orders.comparisonData}
             comparisonSeries={orders.comparisonData && orders.series}
             loading={loading}
-            emptyLabel={labels.empty}
+            emptyLabel={messages.common.noData}
             cumulativeLabel={labels.cumulativeOrders}
             totalLabel={labels.orders}
           />
@@ -285,7 +289,9 @@ export const RevenueTrendCard = memo(function RevenueTrendCard({
             comparisonData={composed.comparisonData}
             comparisonSeries={composed.comparisonData && composed.series}
             loading={composition.isPending || composition.isFetching}
-            emptyLabel={composition.isError ? labels.loadFailed : labels.empty}
+            emptyLabel={
+              composition.isError ? labels.loadFailed : messages.common.noData
+            }
             cumulativeLabel={labels.cumulativeGross}
             totalLabel={labels.gross}
             formatValue={formatValue}

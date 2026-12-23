@@ -3,9 +3,10 @@ import { currencyExponent } from "@insightflare/sdk-core/currencies";
 import type { PaginationMeta } from "@/lib/pagination";
 
 /**
- * Revenue page data. Amounts are exact decimal strings of integer minor units
- * and currencies are never added together. A filter selects orders; a refund
- * follows its order and counts at the time of the refund.
+ * Revenue page data. Amounts are exact decimal strings of integer minor units.
+ * Currencies are only added together after converting each order, see
+ * `conversion.ts`. A filter selects orders; a refund follows its order and
+ * counts at the time of the refund.
  */
 
 export const REVENUE_DIMENSIONS = [
@@ -61,7 +62,22 @@ export interface RevenueDiagnosticCounts {
   readonly overRefundedOrders: number;
 }
 
+/** The currency that the orders were converted to, if any. */
+export interface RevenueReporting {
+  /** Currency the site reports in unless another one is chosen. */
+  readonly siteCurrency: string | null;
+  /** Null if the orders were not converted. */
+  readonly currency: string | null;
+  /** Currencies of the orders before the conversion. */
+  readonly originals: readonly string[];
+  /** Recent days still use the rate of an earlier day. */
+  readonly provisional: boolean;
+  /** A conversion was wanted, but the rates could not be read. */
+  readonly unavailable: boolean;
+}
+
 export interface RevenueReport {
+  readonly reporting: RevenueReporting;
   /** Start of each trend bucket; `points` refer to them by index. */
   readonly timestamps: readonly number[];
   /**
@@ -69,7 +85,10 @@ export interface RevenueReport {
    * events, because then only visitors with such an event are left.
    */
   readonly visitors: number | null;
-  /** Most orders first. */
+  /**
+   * Most orders first. After a conversion, any other currency holds the orders
+   * without a rate, in their own currency.
+   */
   readonly currencies: readonly RevenueCurrencyReport[];
   /** Null with a filter, which leaves out refunds without a purchase. */
   readonly diagnostics: RevenueDiagnosticCounts | null;
@@ -102,6 +121,11 @@ export interface RevenueOrder {
   readonly amountMinor: string;
   /** All refunds of the order in its currency, also outside the time range. */
   readonly refundedMinor: string;
+  /** Only after a conversion: the same amounts; null without a rate. */
+  readonly converted?: {
+    readonly amountMinor: string;
+    readonly refundedMinor: string;
+  } | null;
   readonly kind: string | null;
   readonly identity: RevenueIdentity;
   readonly sessionId: string | null;
@@ -206,6 +230,7 @@ export function buildRevenueReport(
   timestamps: readonly number[],
   visitors: number | null,
   diagnostics: RevenueDiagnosticCounts | null,
+  reporting: RevenueReporting,
 ): RevenueReport {
   const currencies = new Map<
     string,
@@ -234,6 +259,7 @@ export function buildRevenueReport(
       entry.identity[group.identity] += group.facts;
   }
   return {
+    reporting,
     timestamps,
     visitors,
     currencies: [...currencies]

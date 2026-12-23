@@ -4,15 +4,24 @@ import { typedQueryProviderFor } from "@/lib/edge/analytics/application/provider
 import { EMPTY_FILTER_DOCUMENT } from "@/lib/edge/analytics/contract";
 import {
   queryRevenueBreakdownFromD1,
+  queryRevenueCurrencyDaysFromD1,
   queryRevenueOrdersFromD1,
   queryRevenueReportFromD1,
+  type RevenueConversion,
 } from "@/lib/edge/analytics/providers/d1/internal/revenue-report";
+import {
+  ExchangeRatesUnavailableError,
+  readRateHistories,
+} from "@/lib/edge/events/exchange-rates";
 import {
   guardOverflow,
   queryRevenueDiagnostics,
   queryRevenueSummary,
   RevenueAmountOverflowError,
 } from "@/lib/edge/events/revenue";
+import { readSiteTrackingConfigDirect } from "@/lib/edge/sites/settings-store";
+import { conversionFactors, ratedCurrencies } from "@/lib/revenue/conversion";
+import type { RevenueReporting } from "@/lib/revenue/report";
 
 import { type D1SiteRuntimeBindings, measured, timeWindow } from "./shared";
 
@@ -25,6 +34,80 @@ async function resolveSite(options: D1SiteRuntimeBindings) {
   });
   if (!site) throw new Error("resource-not-found");
   return { db, sitePk: site.site_pk };
+}
+
+/** How to convert the orders of the window, and what they were paid in. */
+async function readConversion(
+  { env, siteId }: D1SiteRuntimeBindings,
+  window: ReturnType<typeof timeWindow>,
+  currency: string,
+) {
+  const days = await queryRevenueCurrencyDaysFromD1(env, siteId, window);
+  const histories = await readRateHistories(
+    env,
+    ratedCurrencies(days, currency),
+  );
+  const { factors, provisional } = conversionFactors(days, currency, histories);
+  return {
+    conversion: {
+      currency,
+      factors: JSON.stringify(factors),
+    } satisfies RevenueConversion,
+    originals: [...new Set(days.map((item) => item.currency))],
+    provisional,
+  };
+}
+
+async function requireConversion(
+  options: D1SiteRuntimeBindings,
+  window: ReturnType<typeof timeWindow>,
+  { convert, currency }: { convert: boolean; currency: string },
+): Promise<RevenueConversion | null> {
+  if (!convert) return null;
+  try {
+    return (await readConversion(options, window, currency)).conversion;
+  } catch (error) {
+    if (error instanceof ExchangeRatesUnavailableError)
+      throw new Error("data-unavailable", { cause: error });
+    throw error;
+  }
+}
+
+/** Without rates, the report still shows the currencies of the orders. */
+async function readReporting(
+  options: D1SiteRuntimeBindings,
+  window: ReturnType<typeof timeWindow>,
+  convert: string | null | undefined,
+): Promise<{
+  conversion: RevenueConversion | null;
+  reporting: RevenueReporting;
+}> {
+  const siteCurrency =
+    (await readSiteTrackingConfigDirect(options.env, options.siteId))
+      ?.revenueReportCurrency ?? null;
+  const currency = convert === undefined ? siteCurrency : convert;
+  const none = {
+    siteCurrency,
+    currency: null,
+    originals: [],
+    provisional: false,
+    unavailable: false,
+  };
+  if (!currency) return { conversion: null, reporting: none };
+  try {
+    const { conversion, ...rest } = await readConversion(
+      options,
+      window,
+      currency,
+    );
+    return {
+      conversion,
+      reporting: { ...none, ...rest, currency },
+    };
+  } catch (error) {
+    if (!(error instanceof ExchangeRatesUnavailableError)) throw error;
+    return { conversion: null, reporting: { ...none, unavailable: true } };
+  }
 }
 
 /** An exact sum beyond 64-bit integers is never rounded silently. */
@@ -67,8 +150,11 @@ export function registerRevenueProviders(
     "revenue-report",
     typedQueryProviderFor("revenue-report", (input) =>
       measured("revenue-report", async () => {
-        const { db, sitePk } = await resolveSite(options);
         const window = timeWindow(input.time);
+        const [{ db, sitePk }, { conversion, reporting }] = await Promise.all([
+          resolveSite(options),
+          readReporting(options, window, input.convert),
+        ]);
         return exact(() =>
           queryRevenueReportFromD1(
             options.env,
@@ -82,6 +168,8 @@ export function registerRevenueProviders(
                 fromMs: window.startMs,
                 toMs: window.endExclusiveMs,
               }),
+            conversion,
+            reporting,
           ),
         );
       }),
@@ -90,41 +178,47 @@ export function registerRevenueProviders(
   registry.register(
     "revenue-breakdown",
     typedQueryProviderFor("revenue-breakdown", (input) =>
-      measured("revenue-breakdown", () =>
-        exact(() =>
+      measured("revenue-breakdown", async () => {
+        const window = timeWindow(input.time);
+        const conversion = await requireConversion(options, window, input);
+        return exact(() =>
           queryRevenueBreakdownFromD1(
             options.env,
             options.siteId,
-            timeWindow(input.time),
+            window,
             input.filters ?? EMPTY_FILTER_DOCUMENT,
             input.dimension,
             input.currency,
+            conversion,
             input.limit,
             input.interval,
           ),
-        ),
-      ),
+        );
+      }),
     ),
   );
   registry.register(
     "revenue-orders",
     typedQueryProviderFor("revenue-orders", (input) =>
-      measured("revenue-orders", () =>
-        exact(() =>
+      measured("revenue-orders", async () => {
+        const window = timeWindow(input.time);
+        const conversion = await requireConversion(options, window, input);
+        return exact(() =>
           queryRevenueOrdersFromD1(
             options.env,
             options.siteId,
-            timeWindow(input.time),
+            window,
             input.filters ?? EMPTY_FILTER_DOCUMENT,
             {
               currency: input.currency,
+              conversion,
               search: input.search,
               refund: input.refund,
               page: input.page,
             },
           ),
-        ),
-      ),
+        );
+      }),
     ),
   );
 }
