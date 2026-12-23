@@ -4,13 +4,46 @@ import type {
   EventExploreQuery,
   EventExploreRow,
 } from "@/lib/edge/analytics/contract/operations/events";
-import type {
-  ExploreColumn,
-  VisitExploreQuery,
+import {
+  type EntityExploreQuery,
+  type ExploreColumn,
+  isEntityTimeField,
+  type VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
 
+import {
+  type ExploreStatistic,
+  scalarExploreStatisticSchema,
+} from "./operations/explore-statistics";
+
+const COUNTS: readonly string[] = ["count", "count_distinct", "count_present"];
+/** A count is a whole number even when no row qualifies. */
+const countsRows = (operation: string) => COUNTS.includes(operation);
+
+function statisticColumn<F>(
+  stat: ExploreStatistic<F>,
+  field: F,
+  unit: string | null,
+) {
+  const scalar = scalarExploreStatisticSchema.safeParse(stat.operation);
+  return scalar.success
+    ? {
+        id: stat.id,
+        role: "measure" as const,
+        statistic: scalar.data,
+        field,
+        valueType: "decimal" as const,
+        nullable: true,
+        unit: unit && scalar.data.startsWith("variance_") ? `${unit}^2` : unit,
+      }
+    : null;
+}
+
 export function eventExploreColumns(
-  input: EventExploreQuery,
+  input: Pick<
+    EventExploreQuery,
+    "dimensions" | "measures" | "statistics" | "eventTargets"
+  >,
 ): EventExploreColumn[] {
   return [
     ...(input.dimensions ?? []).map((d): EventExploreColumn => ({
@@ -34,14 +67,12 @@ export function eventExploreColumns(
       role: "measure",
       operation: m.operation,
       ...(m.operation !== "count" ? { field: m.field } : {}),
-      valueType:
-        m.operation === "count" || m.operation === "count_distinct"
-          ? "integer"
-          : "decimal",
-      nullable: m.operation !== "count" && m.operation !== "count_distinct",
+      valueType: countsRows(m.operation) ? "integer" : "decimal",
+      nullable: !countsRows(m.operation),
       unit:
         m.operation !== "count" &&
         m.operation !== "count_distinct" &&
+        m.operation !== "count_present" &&
         m.field.path === "/amountMinor" &&
         input.eventTargets?.every(
           (t) =>
@@ -51,6 +82,19 @@ export function eventExploreColumns(
           ? "minor-unit"
           : null,
     })),
+    ...(input.statistics ?? []).flatMap((stat): EventExploreColumn[] => {
+      const unit =
+        stat.field.path === "/amountMinor" &&
+        input.eventTargets?.every(
+          (t) =>
+            typeof t === "object" &&
+            (t.name === "@purchase" || t.name === "@refund"),
+        )
+          ? "minor-unit"
+          : null;
+      const column = statisticColumn(stat, stat.field, unit);
+      return column ? [column] : [];
+    }),
   ];
 }
 
@@ -106,8 +150,93 @@ export function orderExploreRows(
   });
 }
 
+/** Normalize a complete, already-merged one-metric site presentation.
+ * Absence is not a zero; any malformed or unauthorized key rejects all rows. */
+export function presentScopedSiteRank(
+  rows: readonly EventExploreRow[],
+  authorizedSiteIds: readonly string[],
+  dimensionId: string,
+  measureId: string,
+) {
+  const allowed = new Set(authorizedSiteIds);
+  const seen = new Set<string>();
+  const result: { siteId: string; value: number }[] = [];
+  for (const row of rows) {
+    const key = row.dimensions[dimensionId];
+    const value = row.measures[measureId];
+    if (
+      key?.kind !== "value" ||
+      typeof key.value !== "string" ||
+      !allowed.has(key.value) ||
+      seen.has(key.value) ||
+      typeof value !== "number" ||
+      !Number.isSafeInteger(value) ||
+      value < 1
+    )
+      return null;
+    seen.add(key.value);
+    result.push({ siteId: key.value, value });
+  }
+  return result.sort(
+    (a, b) =>
+      b.value - a.value ||
+      (a.siteId < b.siteId ? -1 : a.siteId > b.siteId ? 1 : 0),
+  );
+}
+
+/** Session and Visitor columns. Every value belongs to a whole entity. */
+export function entityExploreColumns(
+  input: Pick<EntityExploreQuery, "dimensions" | "measures" | "statistics">,
+): ExploreColumn[] {
+  const unitOf = (field: string) => (field.endsWith("Ms") ? "ms" : null);
+  return [
+    ...(input.dimensions ?? []).map(({ id, field }): ExploreColumn => {
+      const time = isEntityTimeField(field.field);
+      return {
+        id,
+        role: "dimension",
+        field,
+        valueType: time ? "integer" : "string",
+        nullable: !time && field.field !== "site",
+        unit: time ? "epoch-ms" : null,
+      };
+    }),
+    ...input.measures.map((m): ExploreColumn => {
+      if (m.operation === "metric") {
+        const ratio =
+          m.metric === "bounceRate" || m.metric === "viewsPerSession";
+        return {
+          id: m.id,
+          role: "measure",
+          operation: m.operation,
+          valueType: ratio ? "decimal" : "integer",
+          nullable: ratio,
+          unit: ratio ? "ratio" : null,
+        };
+      }
+      return {
+        id: m.id,
+        role: "measure",
+        operation: m.operation,
+        field: m.field,
+        valueType: countsRows(m.operation) ? "integer" : "decimal",
+        nullable: !countsRows(m.operation),
+        unit: countsRows(m.operation) ? null : unitOf(m.field.field),
+      };
+    }),
+    ...(input.statistics ?? []).flatMap((stat): ExploreColumn[] => {
+      const column = statisticColumn<NonNullable<ExploreColumn["field"]>>(
+        stat,
+        stat.field,
+        unitOf(stat.field.field),
+      );
+      return column ? [column] : [];
+    }),
+  ];
+}
+
 export function visitExploreColumns(
-  input: Pick<VisitExploreQuery, "dimensions" | "measures">,
+  input: Pick<VisitExploreQuery, "dimensions" | "measures" | "statistics">,
 ): ExploreColumn[] {
   return [
     ...(input.dimensions ?? []).map(({ id, field }): ExploreColumn => ({
@@ -115,7 +244,7 @@ export function visitExploreColumns(
       role: "dimension",
       field,
       valueType: field.field === "visitedAt" ? "integer" : "string",
-      nullable: field.field !== "visitedAt",
+      nullable: field.field !== "visitedAt" && field.field !== "site",
       unit: field.field === "visitedAt" ? "epoch-ms" : null,
     })),
     ...input.measures.map((m): ExploreColumn => {
@@ -125,9 +254,9 @@ export function visitExploreColumns(
           role: "measure",
           operation: m.operation,
           field: m.field,
-          valueType: m.operation === "count_distinct" ? "integer" : "decimal",
-          nullable: m.operation !== "count_distinct",
-          unit: m.operation === "count_distinct" ? null : "ms",
+          valueType: countsRows(m.operation) ? "integer" : "decimal",
+          nullable: !countsRows(m.operation),
+          unit: countsRows(m.operation) ? null : "ms",
         };
       const ratio = m.metric === "bounceRate" || m.metric === "viewsPerSession";
       return {
@@ -142,6 +271,10 @@ export function visitExploreColumns(
             ? "ms"
             : null,
       };
+    }),
+    ...(input.statistics ?? []).flatMap((stat): ExploreColumn[] => {
+      const column = statisticColumn(stat, stat.field, "ms");
+      return column ? [column] : [];
     }),
   ];
 }

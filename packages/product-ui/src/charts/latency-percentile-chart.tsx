@@ -12,6 +12,13 @@ import {
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 
 import { cn } from "../utils/cn";
+import {
+  CHART_GRID,
+  CHART_LEGEND_CONTENT_CLASS,
+  CHART_MIN_TICK_GAP,
+  CHART_TICK,
+  chartPlotMargin,
+} from "./chart-chrome";
 import { intlLocale } from "./chart-format";
 import type { ChartLocale as Locale } from "./types";
 
@@ -64,8 +71,7 @@ const LATENCY_KEYS: readonly LatencyPercentileKey[] = [
   "p99",
 ];
 const MULTI_DAY_SPAN_MS = 36 * 60 * 60 * 1000;
-const LATENCY_LEGEND_CLASS =
-  "pt-6 flex-wrap justify-center gap-x-4 gap-y-2 [&>div>div]:h-2.5 [&>div>div]:w-2.5 [&>div>div]:shrink-0 [&>div>div]:rounded-none";
+const LATENCY_LEGEND_CLASS = `pt-6 ${CHART_LEGEND_CONTENT_CLASS}`;
 
 export const LatencyPercentileChart = memo(function LatencyPercentileChart({
   data,
@@ -140,9 +146,9 @@ export const LatencyPercentileChart = memo(function LatencyPercentileChart({
             <LineChart
               accessibilityLayer
               data={chartData}
-              margin={{ left: 12, right: 12, top: 12, bottom: 4 }}
+              margin={chartPlotMargin(true, 12)}
             >
-              <CartesianGrid vertical={false} strokeDasharray="3 3" />
+              <CartesianGrid {...CHART_GRID} />
               <XAxis
                 dataKey="timestampMs"
                 tickFormatter={(value) =>
@@ -150,13 +156,15 @@ export const LatencyPercentileChart = memo(function LatencyPercentileChart({
                 }
                 tickLine={false}
                 axisLine={false}
+                tick={CHART_TICK}
                 tickMargin={8}
-                minTickGap={12}
+                minTickGap={CHART_MIN_TICK_GAP}
               />
               <YAxis
                 tickFormatter={(value) => formatValue(Number(value ?? 0))}
                 tickLine={false}
                 axisLine={false}
+                tick={CHART_TICK}
                 width={74}
               />
               <ChartTooltip

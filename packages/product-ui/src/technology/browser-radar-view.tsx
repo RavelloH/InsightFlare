@@ -22,7 +22,7 @@ const CHART_COLORS = [
   "var(--color-chart-3)",
   "var(--color-chart-4)",
 ] as const;
-const COMPARISON_CHART_COLOR = "var(--color-chart-secondary)";
+const COMPARISON_CHART_COLOR = "var(--color-chart-secondary-3)";
 
 export interface BrowserRadarItem {
   readonly browser: string;

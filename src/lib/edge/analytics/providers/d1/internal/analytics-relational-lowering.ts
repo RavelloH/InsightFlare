@@ -3,8 +3,10 @@ import {
   and,
   antiJoin,
   callFunction,
+  caseWhen,
   coalesce,
   count,
+  countDistinct,
   distinct,
   eq,
   filter,
@@ -14,6 +16,7 @@ import {
   isNotNull,
   isNull,
   join,
+  limit,
   lt,
   lte,
   neq,
@@ -61,6 +64,9 @@ import {
   type AnalyticsDbRelation,
   AnalyticsRelationalStorage,
   type AnalyticsRelationalStorageContext,
+  OBSERVED_PAGE_ENTITY_MAX_CANDIDATES,
+  OBSERVED_PAGE_ENTITY_MAX_WINDOW_MS,
+  type ObservedPageEntityGrain,
 } from "./analytics-relational-storage";
 
 type SlotLayout =
@@ -142,6 +148,18 @@ function asPredicate(expression: AnyExpression, path: string): Predicate {
   if (expression.resultType.affinity !== "integer")
     reject(path, "A relational predicate must lower to an integer expression.");
   return expression as Predicate;
+}
+
+function isNonNullableIntegerExpression(
+  expression: AnyExpression,
+): expression is SqlExpression<
+  unknown,
+  ExpressionResultType<"integer", false>
+> {
+  return (
+    expression.resultType.affinity === "integer" &&
+    !expression.resultType.nullable
+  );
 }
 
 function logicalSlot(
@@ -391,6 +409,19 @@ function lowerExpression(
         right.kind === "scalar"
           ? right.type
           : reject(path, "Entity comparison requires matching entity keys.");
+      const leftNativeTime =
+        leftType.kind === "scalar" &&
+        leftType.scalar === "datetime" &&
+        leftExpression.resultType.affinity === "integer";
+      const rightNativeTime =
+        rightType.kind === "scalar" &&
+        rightType.scalar === "datetime" &&
+        rightExpression.resultType.affinity === "integer";
+      if (leftNativeTime !== rightNativeTime)
+        reject(
+          path,
+          "Native Page datetime comparison requires two integer-millisecond operands.",
+        );
       if (expression.stringNormalization === "trim") {
         leftExpression =
           expression.left.kind === "literal" &&
@@ -512,6 +543,15 @@ function lowerExpression(
         input.kind === "scalar"
           ? input.type
           : reject(`${path}.input`, "Membership requires a scalar value.");
+      if (
+        inputType.kind === "scalar" &&
+        inputType.scalar === "datetime" &&
+        inputExpression.resultType.affinity === "integer"
+      )
+        reject(
+          path,
+          "Native Page datetime set membership is outside the current D1 capability set.",
+        );
       let membershipValue = inputExpression;
       if (expression.stringNormalization === "trim")
         membershipValue = applyTrim(
@@ -654,6 +694,99 @@ export interface AnalyticsDbOutputColumn {
   readonly component?: number;
 }
 
+type ReportEvidenceBoundaries = {
+  readonly start: { readonly epochMs: number; readonly iso: string };
+  readonly end: { readonly epochMs: number; readonly iso: string };
+};
+
+function resolveExpandedSessionBoundaries(
+  plan: ValidatedLogicalPlan,
+  storage: AnalyticsRelationalStorageContext,
+): ReportEvidenceBoundaries | undefined {
+  if (
+    !("observedPageEntityShard" in storage) ||
+    storage.observedPageEntityShard.evidence !== "expanded-session"
+  )
+    return undefined;
+  const { subject, time, scope } = plan.context;
+  const { candidate, read, filter } = storage.time;
+  const shard = storage.observedPageEntityShard;
+  const authorized = new Set<string>(subject.siteIds);
+  if (
+    shard.grain !== "session" ||
+    scope.logicalScope !== "session" ||
+    (subject.origin !== "sites" && subject.origin !== "team") ||
+    subject.teamId !== shard.teamId ||
+    shard.siteIds.length === 0 ||
+    new Set(shard.siteIds).size !== shard.siteIds.length ||
+    shard.siteIds.some((siteId) => !authorized.has(siteId)) ||
+    filter !== undefined ||
+    time.filter !== undefined ||
+    read.kind !== "bounded" ||
+    time.read.kind !== "bounded" ||
+    time.reportingTimeZone !== storage.time.reportingTimeZone ||
+    time.capturedAtMs !== storage.time.capturedAtMs ||
+    time.candidate.startMs !== candidate.startMs ||
+    time.candidate.endExclusiveMs !== candidate.endExclusiveMs ||
+    time.read.range.startMs !== read.range.startMs ||
+    time.read.range.endExclusiveMs !== read.range.endExclusiveMs ||
+    !Number.isSafeInteger(read.range.startMs) ||
+    !Number.isSafeInteger(read.range.endExclusiveMs) ||
+    read.range.startMs > candidate.startMs ||
+    read.range.endExclusiveMs < candidate.endExclusiveMs ||
+    read.range.endExclusiveMs - read.range.startMs >
+      OBSERVED_PAGE_ENTITY_MAX_WINDOW_MS ||
+    candidate.startMs >= candidate.endExclusiveMs ||
+    (read.range.startMs === candidate.startMs &&
+      read.range.endExclusiveMs === candidate.endExclusiveMs)
+  )
+    reject(
+      "context",
+      "Expanded Session evidence requires the same authorized bounded Page domain.",
+    );
+  // This private mode admits exactly one read carrier and reduction.
+  // General joins, filters, or an additional independent candidate scan
+  // cannot participate, even in a syntactically valid Logical Plan.
+  const [source, bounded, grouped] = plan.nodes;
+  if (
+    plan.nodes.length !== 3 ||
+    source?.kind !== "source" ||
+    source.entity !== "page" ||
+    source.temporalDomain !== "read" ||
+    source.values.length !== 3 ||
+    !source.values.some((value) => value.kind === "self") ||
+    !source.values.some(
+      (value) =>
+        value.kind === "related-entity" &&
+        value.relationship === "page.session",
+    ) ||
+    !source.values.some((value) => value.kind === "occurrence-time") ||
+    bounded?.kind !== "limit" ||
+    bounded.input !== source.id ||
+    grouped?.kind !== "aggregate" ||
+    grouped.input !== bounded.id ||
+    plan.outputs.length !== 1 ||
+    plan.outputs[0]?.relation !== grouped.id
+  )
+    reject(
+      "nodes",
+      "Expanded Session evidence requires one bounded native Page carrier.",
+    );
+  const boundary = (epochMs: number) => {
+    const instant = new Date(epochMs);
+    if (!Number.isSafeInteger(epochMs) || instant.getTime() !== epochMs)
+      reject(
+        "context",
+        "Expanded Session report boundaries require canonical integer milliseconds.",
+      );
+    return { epochMs, iso: instant.toISOString() };
+  };
+  return {
+    start: boundary(candidate.startMs),
+    end: boundary(candidate.endExclusiveMs),
+  };
+}
+
 /** Memoized per-node lowering from validated Analytics IR into Generic DB Relations. */
 export class AnalyticsLogicalToDbLowerer {
   readonly #plan: ValidatedLogicalPlan;
@@ -669,6 +802,8 @@ export class AnalyticsLogicalToDbLowerer {
   >();
   readonly #requiredSlots = new Map<RelationId, Set<SlotId>>();
   readonly #storage: AnalyticsRelationalStorage;
+  readonly #observedPageEntity?: ObservedPageEntityGrain;
+  readonly #expandedSession?: ReportEvidenceBoundaries;
 
   constructor(
     plan: ValidatedLogicalPlan,
@@ -680,6 +815,14 @@ export class AnalyticsLogicalToDbLowerer {
       plan.slots.map((slot) => [slot.id, slot] as const),
     );
     this.#storage = new AnalyticsRelationalStorage(storageContext);
+    this.#observedPageEntity =
+      "observedPageEntityShard" in storageContext
+        ? storageContext.observedPageEntityShard.grain
+        : undefined;
+    this.#expandedSession = resolveExpandedSessionBoundaries(
+      plan,
+      storageContext,
+    );
   }
 
   lower(output: LogicalOutput): LoweredAnalyticsLogicalOutput {
@@ -858,11 +1001,31 @@ export class AnalyticsLogicalToDbLowerer {
         result = this.#lowerJoin(node, path);
         break;
       case "sort":
-      case "limit":
-        reject(
+        return reject(
           path,
-          `Logical ${node.kind} is outside the current D1 capability set.`,
+          "Logical sort is outside the current D1 capability set.",
         );
+      case "limit": {
+        const source = this.#nodes.get(node.input);
+        if (
+          !this.#observedPageEntity ||
+          source?.kind !== "source" ||
+          source.entity !== "page" ||
+          source.temporalDomain !==
+            (this.#expandedSession ? "read" : "candidate") ||
+          (this.#expandedSession &&
+            (!Number.isSafeInteger(node.count) ||
+              node.count < 1 ||
+              node.count > OBSERVED_PAGE_ENTITY_MAX_CANDIDATES + 1))
+        )
+          reject(
+            path,
+            "Logical limit is outside the current D1 capability set.",
+          );
+        const input = this.#lowerNode(node.input);
+        result = { ...input, relation: limit(input.relation, node.count) };
+        break;
+      }
     }
     this.#memo.set(id, result);
     return result;
@@ -908,7 +1071,15 @@ export class AnalyticsLogicalToDbLowerer {
             logical.lineage.relationship === binding.relationship) ||
           (binding.kind === "attribute" &&
             logical.lineage.kind === "attribute" &&
-            logical.lineage.attribute === binding.attribute);
+            logical.lineage.attribute === binding.attribute) ||
+          (binding.kind === "occurrence-time" &&
+            node.entity === "page" &&
+            logical.lineage.kind === "derived" &&
+            logical.lineage.operation === "occurrence-time" &&
+            logical.lineage.inputs.length === 0 &&
+            logical.type.kind === "scalar" &&
+            logical.type.scalar === "datetime" &&
+            !logical.nullable);
         const bindingName =
           binding.kind === "attribute"
             ? binding.attribute
@@ -1643,6 +1814,12 @@ export class AnalyticsLogicalToDbLowerer {
   }
 
   #lowerAggregate(node: AggregateNode, path: string): LoweredRelation {
+    if (this.#observedPageEntity && node.groups.length)
+      return this.#lowerObservedPageEntityAggregate(
+        node,
+        path,
+        this.#observedPageEntity,
+      );
     if (
       node.groups.length !== 0 ||
       node.measures.length !== 1 ||
@@ -1678,6 +1855,240 @@ export class AnalyticsLogicalToDbLowerer {
         },
       ],
     ]);
+    return { relation, slots, candidateActivitySessionRestricted: false };
+  }
+
+  #lowerObservedPageEntityAggregate(
+    node: AggregateNode,
+    path: string,
+    grain: ObservedPageEntityGrain,
+  ): LoweredRelation {
+    const [group, qualification, after] = node.groups;
+    const evidence = this.#expandedSession;
+    const [views, sessions] = node.measures;
+    const groupSlot =
+      group?.expression.kind === "slot" ? group.expression.slot : undefined;
+    const bounded = this.#nodes.get(node.input);
+    const source =
+      bounded?.kind === "limit" ? this.#nodes.get(bounded.input) : undefined;
+    const samePageBinding = (
+      slot: SlotId,
+      relationship: "page.session" | "page.visitor",
+    ) =>
+      source?.kind === "source" &&
+      source.values.some(
+        (value) =>
+          value.kind === "related-entity" &&
+          value.relationship === relationship &&
+          value.slot === slot,
+      );
+    if (
+      (evidence
+        ? grain !== "session" || node.groups.length !== 3
+        : node.groups.length !== 1 && node.groups.length !== 2) ||
+      !group ||
+      groupSlot === undefined ||
+      views?.kind !== "count-rows" ||
+      node.measures.length !== (grain === "session" ? 1 : 2) ||
+      source?.kind !== "source" ||
+      source.entity !== "page" ||
+      source.temporalDomain !== (evidence ? "read" : "candidate") ||
+      !samePageBinding(groupSlot, `page.${grain}`)
+    )
+      reject(
+        path,
+        "Expected grouped COUNT_ROWS over bounded Page entity evidence.",
+      );
+    const input = this.#lowerNode(node.input);
+    const keys = input.slots.get(groupSlot);
+    if (
+      keys?.kind !== "entity" ||
+      keys.type.entity !== grain ||
+      keys.keyColumns.length !== 2 ||
+      keys.candidateBounded === Boolean(evidence)
+    )
+      reject(
+        path,
+        evidence
+          ? "Expected a compound Session key on the bounded read Page domain."
+          : "Expected a candidate-bounded compound entity key.",
+      );
+    // Keep missing-member groups so the executor charges all scanned Pages.
+    const groupBy = Object.fromEntries(
+      [
+        ...keys.keyColumns,
+        ...(keys.presentColumn ? [keys.presentColumn] : []),
+      ].map((name) => [name, relationColumn(input.relation, name, path)]),
+    );
+    const aggregates: Record<string, AnyExpression> = {
+      observed_views: count(),
+    };
+    const countSlot = (column: string): SlotLayout => ({
+      kind: "scalar",
+      type: { kind: "scalar", scalar: "number" },
+      nullable: false,
+      valueColumn: column,
+      candidateBounded: false,
+    });
+    const slots = new Map<SlotId, SlotLayout>([
+      [group.slot, keys],
+      [views.output, countSlot("observed_views")],
+    ]);
+    if (evidence) {
+      const addEvidencePhase = (
+        binding: NonNullable<typeof qualification>,
+        operator: "lt" | "gte",
+        boundary: ReportEvidenceBoundaries["start"],
+        name: string,
+      ) => {
+        const predicate = binding.expression;
+        if (
+          predicate.kind !== "comparison" ||
+          predicate.operator !== operator ||
+          predicate.stringNormalization !== undefined ||
+          predicate.left.kind !== "slot" ||
+          predicate.right.kind !== "literal" ||
+          predicate.right.valueType.scalar !== "datetime" ||
+          predicate.right.value !== boundary.iso
+        )
+          reject(
+            path,
+            "Expected the canonical Session report boundary predicate.",
+          );
+        const { slot } = predicate.left;
+        if (
+          !source.values.some(
+            (value) => value.kind === "occurrence-time" && value.slot === slot,
+          )
+        )
+          reject(
+            path,
+            "Expanded Session boundaries require the same Page occurrence slot.",
+          );
+        const clock = readValue(input.relation, input.slots, slot, path);
+        if (
+          clock.kind !== "scalar" ||
+          clock.type.kind !== "scalar" ||
+          clock.type.scalar !== "datetime" ||
+          clock.nullable ||
+          !isNonNullableIntegerExpression(clock.expression)
+        )
+          reject(
+            path,
+            "Expanded Session boundaries require the native integer Page clock.",
+          );
+        // The logical ISO literal is a proof of the frozen report boundary,
+        // not an arbitrary datetime input to coerce or implicitly compare.
+        const epoch = param(boundary.epochMs);
+        groupBy[name] =
+          operator === "lt"
+            ? lt(clock.expression, epoch)
+            : gte(clock.expression, epoch);
+        slots.set(binding.slot, {
+          kind: "scalar",
+          type: { kind: "scalar", scalar: "boolean" },
+          nullable: false,
+          valueColumn: name,
+          candidateBounded: false,
+        });
+      };
+      if (!qualification || !after)
+        reject(
+          path,
+          "Expanded Session evidence requires both report boundaries.",
+        );
+      addEvidencePhase(
+        qualification,
+        "lt",
+        evidence.start,
+        "before_report_phase",
+      );
+      addEvidencePhase(after, "gte", evidence.end, "after_report_phase");
+    } else if (qualification) {
+      const predicate = qualification.expression;
+      if (
+        predicate.kind !== "comparison" ||
+        predicate.operator !== "eq" ||
+        predicate.stringNormalization !== "trim" ||
+        predicate.left.kind !== "slot" ||
+        predicate.right.kind !== "literal" ||
+        typeof predicate.right.value !== "string"
+      )
+        reject(path, "Expected a registered native Page path equality.");
+      const { slot } = predicate.left;
+      if (
+        !source.values.some(
+          (binding) =>
+            binding.kind === "attribute" &&
+            binding.attribute === "page.path" &&
+            binding.slot === slot,
+        )
+      )
+        reject(
+          path,
+          "Page qualification must use a field on the same bounded Page.",
+        );
+      const match = lowerExpression(
+        predicate,
+        input.relation,
+        this.#logicalSlots,
+        input.slots,
+        `${path}.pageQualification`,
+      );
+      if (match.kind !== "scalar")
+        reject(path, "Expected a scalar Page qualification.");
+      const valueColumn = "eligible_page_partition";
+      groupBy[valueColumn] = match.expression;
+      slots.set(qualification.slot, {
+        kind: "scalar",
+        type: match.type,
+        nullable: match.nullable,
+        valueColumn,
+        candidateBounded: false,
+      });
+    }
+    if (grain === "visitor") {
+      if (
+        sessions?.kind !== "count-distinct" ||
+        sessions.input.kind !== "slot" ||
+        !samePageBinding(sessions.input.slot, "page.session")
+      )
+        reject(
+          path,
+          "Visitor sessions must be distinct memberships on the same bounded Pages.",
+        );
+      const value = readValue(
+        input.relation,
+        input.slots,
+        sessions.input.slot,
+        path,
+      );
+      if (
+        value.kind !== "entity" ||
+        value.entity !== "session" ||
+        value.keys.length !== 2 ||
+        value.keys[1]?.resultType.affinity !== "text" ||
+        !value.candidateBounded
+      )
+        reject(path, "Expected a candidate-bounded site-local Session key.");
+      const id = value.keys[1] as SqlExpression<
+        string | null,
+        ExpressionResultType<"text", boolean>
+      >;
+      // Both memberships come from the same Page. The group includes its
+      // site_pk, so the local session ID exactly represents the compound
+      // Session key here. Trim is only an eligibility test, not an ID rewrite.
+      aggregates.observed_sessions = countDistinct(
+        caseWhen([
+          { when: neq(callFunction("trim", id), param("")), then: id },
+        ]),
+      );
+      slots.set(sessions.output, countSlot("observed_sessions"));
+    }
+    const relation: AnalyticsDbRelation = aggregate(input.relation, {
+      groupBy,
+      aggregates,
+    });
     return { relation, slots, candidateActivitySessionRestricted: false };
   }
 
@@ -1842,7 +2253,21 @@ export class AnalyticsLogicalToDbLowerer {
           }
           case "aggregate": {
             const source = this.#nodes.get(node.input);
-            if (source) add(node.input, source.output);
+            const group = node.groups[0];
+            if (this.#observedPageEntity && group?.expression.kind === "slot") {
+              const measure = node.measures[1];
+              add(node.input, [
+                ...node.groups.flatMap(({ expression }) =>
+                  this.#expressionSlots(expression),
+                ),
+                ...(measure?.kind === "count-distinct" &&
+                measure.input.kind === "slot"
+                  ? [measure.input.slot]
+                  : []),
+              ]);
+            } else if (source) {
+              add(node.input, source.output);
+            }
             break;
           }
           case "join": {
@@ -1867,7 +2292,10 @@ export class AnalyticsLogicalToDbLowerer {
             ]);
             break;
           case "limit":
-            add(node.input, node.output);
+            add(
+              node.input,
+              this.#observedPageEntity ? [...needed] : node.output,
+            );
             break;
         }
       }

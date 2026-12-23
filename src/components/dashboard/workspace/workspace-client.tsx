@@ -246,6 +246,15 @@ export function WorkspaceClient({
     () => teams.filter((_, index) => failed[index]),
     [teams, failed],
   );
+  // The demo computes everything in the browser with Web Crypto, which only
+  // exists in a secure context (HTTPS or localhost). On a plain-HTTP LAN
+  // address every demo request fails, so say why instead of naming teams.
+  const demoInsecure =
+    hydrated &&
+    import.meta.env.VITE_DEMO_MODE === "1" &&
+    globalThis.isSecureContext === false;
+  const showWarning =
+    demoInsecure || failedTeams.length > 0 || allTeams.length > TEAM_LIMIT;
   // useQueries combines with structural sharing, preserving the data array
   // across status-only changes. Input and sorting never rebuild time buckets.
   const { rows, siteCount, totals, bucketStarts, rowsById, changePoints } =
@@ -463,25 +472,21 @@ export function WorkspaceClient({
           <AutoTransition
             initial={false}
             duration={0.2}
-            className={
-              failedTeams.length || allTeams.length > TEAM_LIMIT
-                ? "pt-4"
-                : undefined
-            }
-            transitionKey={
-              failedTeams.length || allTeams.length > TEAM_LIMIT
-                ? "warning"
-                : "empty"
-            }
+            className={showWarning ? "pt-4" : undefined}
+            transitionKey={showWarning ? "warning" : "empty"}
           >
-            {failedTeams.length || allTeams.length > TEAM_LIMIT ? (
+            {showWarning ? (
               <p className="border border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning-text">
                 {[
-                  failedTeams.length
-                    ? formatI18nTemplate(copy.partial, {
-                        teams: failedTeams.map((team) => team.name).join(", "),
-                      })
-                    : "",
+                  demoInsecure
+                    ? copy.demoInsecure
+                    : failedTeams.length
+                      ? formatI18nTemplate(copy.partial, {
+                          teams: failedTeams
+                            .map((team) => team.name)
+                            .join(", "),
+                        })
+                      : "",
                   allTeams.length > TEAM_LIMIT
                     ? formatI18nTemplate(copy.limited, { count: TEAM_LIMIT })
                     : "",

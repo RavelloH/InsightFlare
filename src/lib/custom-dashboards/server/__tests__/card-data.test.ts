@@ -494,6 +494,228 @@ describe("authorized dashboard card reads", () => {
       ],
     });
   });
+  it("keeps same-name ordinary and system event types distinct in a public category card", async () => {
+    const config = fixture("event.count", "category-series");
+    config.cards[0].slots.series.type!.semanticParams = {
+      dimension: "event.name",
+    };
+    const execute = vi.fn(async (_input: unknown) => ({
+      data: {
+        items: [
+          {
+            eventKey: "custom:@purchase",
+            label: "@purchase",
+            kind: "custom",
+            views: 2,
+            visitors: 1,
+            sessions: 1,
+          },
+          {
+            eventKey: "system:@purchase",
+            label: "@purchase",
+            kind: "business",
+            views: 7,
+            visitors: 0,
+            sessions: 0,
+          },
+        ],
+        pagination: { hasMore: true },
+      },
+    }));
+    const read = await readDashboardCardData(
+      config,
+      config.cards[0],
+      execute,
+      undefined,
+      now,
+    );
+    expect(execute.mock.calls[0]?.[0]).toMatchObject({
+      type: "event_types",
+      subject: { type: "site", id: "s" },
+      filter: { expression: expect.stringContaining("geo.country") },
+    });
+    expect(read).toMatchObject({
+      status: "ok",
+      queriesExecuted: 1,
+      bindings: [
+        {
+          shareBasis: "returned-counts",
+          series: {
+            dimension: "event.name",
+            truncated: true,
+            items: [
+              { key: "custom:@purchase", label: "@purchase", value: 2 },
+              {
+                key: "system:@purchase",
+                label: "@purchase (business)",
+                value: 7,
+              },
+            ],
+          },
+        },
+      ],
+    });
+  });
+
+  it("keeps per-row counts and does not advertise a site-wide denominator for a truncated public visitor breakdown", async () => {
+    const config = fixture("traffic.visitors", "category-series");
+    config.cards[0].slots.series.type!.semanticParams = {
+      dimension: "client.browser",
+    };
+    const execute = vi.fn(async (_input: unknown) => ({
+      data: {
+        items: [
+          { key: "A", label: "Browser A", views: 40, visitors: 5, sessions: 7 },
+          { key: "B", label: "Browser B", views: 3, visitors: 1, sessions: 2 },
+        ],
+        pagination: { hasMore: true },
+      },
+    }));
+    const read = await readDashboardCardData(
+      config,
+      config.cards[0],
+      execute,
+      undefined,
+      now,
+    );
+    expect(execute.mock.calls[0]?.[0]).toMatchObject({
+      type: "breakdown",
+      params: { dimension: "client.browser" },
+    });
+    expect(read).toMatchObject({
+      status: "ok",
+      queriesExecuted: 1,
+      bindings: [
+        {
+          shareBasis: "returned-counts",
+          series: {
+            truncated: true,
+            items: [
+              {
+                key: "A",
+                value: 5,
+                counts: { views: 40, visitors: 5, sessions: 7 },
+              },
+              {
+                key: "B",
+                value: 1,
+                counts: { views: 3, visitors: 1, sessions: 2 },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(read.bindings[0]?.series).not.toHaveProperty("totalViews");
+  });
+
+  it("does not issue a daily performance trend for a public card with a six-hour reporting window", async () => {
+    const config = fixture("performance.lcp", "time-series");
+    const execute = vi.fn();
+    const read = await readDashboardCardData(
+      config,
+      config.cards[0],
+      execute,
+      {
+        kind: "absolute",
+        from: new Date(now - 6 * 3_600_000).toISOString(),
+        to: new Date(now).toISOString(),
+        timeZone: "UTC",
+      },
+      now,
+    );
+    expect(read).toMatchObject({
+      status: "unavailable",
+      queriesExecuted: 0,
+      bindings: [
+        { status: "unsupported", reason: "performance_interval_not_supported" },
+      ],
+    });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("applies inherited and card filters to both operands without leaking one operand's condition to its sibling", async () => {
+    const config = fixture("calculated");
+    const slot = config.cards[0].slots.value;
+    slot.bindings[0].context.filterDsl = 'client.browser eq "Firefox"';
+    slot.type!.semanticParams = {
+      formula: "A - B",
+      operands: {
+        A: { definitionId: "traffic.views", filterDsl: 'page.path eq "/cart"' },
+        B: { definitionId: "traffic.views", filterDsl: 'page.path eq "/home"' },
+      },
+    };
+    const execute = vi.fn<Parameters<typeof readDashboardCardData>[2]>(
+      async ({ filter }) => {
+        const expression = filter?.expression ?? "";
+        const views = expression.includes("/cart") ? 4 : 11;
+        return { data: { current: { ...metrics, views } } };
+      },
+    );
+    const read = await readDashboardCardData(
+      config,
+      config.cards[0],
+      execute,
+      undefined,
+      now,
+    );
+    expect(read).toMatchObject({
+      status: "ok",
+      queriesExecuted: 2,
+      bindings: [{ status: "ok", value: -7 }],
+    });
+    const expressions = execute.mock.calls.map(
+      ([input]) => input.filter?.expression ?? "",
+    );
+    expect(expressions).toHaveLength(2);
+    for (const expression of expressions) {
+      expect(expression).toContain('geo.country eq "us"');
+      expect(expression).toContain("Firefox");
+    }
+    expect(expressions[0]).toContain("/cart");
+    expect(expressions[0]).not.toContain("/home");
+    expect(expressions[1]).toContain("/home");
+    expect(expressions[1]).not.toContain("/cart");
+  });
+
+  it("does not substitute zero or issue a realtime read for an unsupported formula operand", async () => {
+    const config = fixture("calculated");
+    config.cards[0].slots.value.type!.semanticParams = {
+      formula: "A - B",
+      operands: {
+        A: { definitionId: "traffic.views" },
+        B: { definitionId: "realtime.active-visitors" },
+      },
+    };
+    const execute = vi.fn(async (_input: unknown) => ({
+      data: { current: metrics },
+    }));
+    const read = await readDashboardCardData(
+      config,
+      config.cards[0],
+      execute,
+      undefined,
+      now,
+    );
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls[0]?.[0]).toMatchObject({ type: "overview" });
+    expect(read).toMatchObject({
+      status: "unavailable",
+      queriesExecuted: 1,
+      bindings: [
+        {
+          status: "error",
+          reason: "operand_unavailable",
+          operands: {
+            A: { status: "ok" },
+            B: { status: "unsupported", reason: "operand_not_supported" },
+          },
+        },
+      ],
+    });
+    expect(read.bindings[0]).not.toHaveProperty("value");
+  });
+
   it("rejects unsupported category dimensions and comparisons without querying", async () => {
     const config = fixture("traffic.views", "category-series");
     const execute = vi.fn(async () => ({ data: { items: [] } }));

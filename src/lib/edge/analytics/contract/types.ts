@@ -20,6 +20,30 @@ export type EpochMs = Brand<number, "EpochMs">;
 export type ReportingTimeZone = Brand<string, "ReportingTimeZone">;
 export type SiteId = Brand<string, "SiteId">;
 export type TeamId = Brand<string, "TeamId">;
+export interface SemanticSubjectDomain {
+  readonly origin: "site" | "sites" | "team";
+  readonly siteIds: readonly SiteId[];
+  readonly teamId?: TeamId;
+}
+
+/** Internal, request-local admission; only the application policy issues it. */
+declare const observedFactAdmission: unique symbol;
+export type ObservedFactReadPurpose =
+  | "private-facts"
+  | "private-histogram"
+  | "api-histogram"
+  | "private-page-event-cohort"
+  | "api-page-event-cohort";
+export type ObservedFactReadScope<Purpose extends ObservedFactReadPurpose> = {
+  readonly [observedFactAdmission]: Purpose;
+  readonly subject: {
+    readonly origin: "site" | "sites" | "team";
+    readonly teamId: TeamId;
+    readonly siteIds: readonly SiteId[];
+  };
+  readonly maxRangeMs: number;
+};
+
 export type CalendarGranularity = ZonedInterval;
 export interface TimeRange {
   readonly startMs: EpochMs;

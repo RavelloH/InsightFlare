@@ -1,7 +1,20 @@
 import { z } from "zod";
 
-import { dashboardExample } from "@/lib/agent/help/dashboard-example";
+import {
+  dashboardCanvasV2Example,
+  dashboardExample,
+} from "@/lib/agent/help/dashboard-example";
 import { resourceDetails } from "@/lib/agent/help/resource-details";
+import {
+  CANVAS_FORMULA_BINARY_OPERATORS,
+  CANVAS_FORMULA_FUNCTIONS,
+  CANVAS_FORMULA_LIMITS,
+} from "@/lib/analytics/canvas-formula";
+import {
+  CANVAS_TRANSFORM_LIMITS,
+  canvasTransformSchema,
+} from "@/lib/analytics/canvas-transforms-schema";
+import { resolveCanvasUnit } from "@/lib/analytics/canvas-units";
 import {
   CALCULATED_DEFINITION_ID,
   CALCULATED_FORMATS,
@@ -19,12 +32,22 @@ import {
   dashboardLayoutSchema,
   slotSchema,
 } from "@/lib/custom-dashboards/contract/config";
+import {
+  CANVAS_CONFIG_LIMITS,
+  DASHBOARD_CONFIG_VERSION_V2,
+  dashboardQueryV2Schema,
+} from "@/lib/custom-dashboards/contract/config-v2";
 import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import {
   BASE_LAYOUT_COLUMNS,
   CARD_SIZE_SPANS,
   LAYOUT_COLUMN_COUNTS,
 } from "@/lib/custom-dashboards/contract/sizes";
+import {
+  CANVAS_RENDER_LIMITS,
+  P3_PRESETS,
+  presetVisualizationSchema,
+} from "@/lib/custom-dashboards/contract/visualization-v2";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
 import {
   DEFAULT_BACKFILL_ROWS,
@@ -95,6 +118,7 @@ export const helpTopics: Topic[] = [
       "bindings",
       "calculations",
       "editing",
+      "canvas_v2",
       "examples",
       "data",
       "geo-map",
@@ -297,7 +321,119 @@ export function domainHelp(
   }
   if (topic === "tracking" && item) notes = trackingNotes[item];
   if (topic === "dashboard") {
-    if (item === "layout") {
+    if (item === "canvas_v2") {
+      notes = [
+        "Inspect the saved layout and resource version first. get_resource(type=dashboard,configVersion=2,includeConfig=true) reads the normalized Canvas config; it does not write a V1 resource or advance its revision. A V2 resource uses Canvas by default.",
+        "V2 config contains version, defaults, layout and cards. Each card contains queries, ordered transforms and a visualization. Use a query or transform ID as datasetId and a returned stable column as fieldId. References stay within the card. Author preset bindings to declared roles. For authored spec marks, schema channel names are vocabulary, not promises that every channel works on every mark. The compiler checks allowed/required channels, axes, sizes and the supported native forms before save or dry-run. Data availability and rendering still require separate checks.",
+        "Cartesian data layers require X and Y; band/rect also require Y2. Only bar/rect/point/symbol take per-row paint or opacity, and only point/symbol take per-row shape or size. Use an unbound rule/text for scalar references, anchor to an active axis, and use a common typed X and dataset-local fields. For other coordinates use a supported native form or choose the corresponding preset.",
+        "Choose fixed with a compatible definitionId/source/shape, explore over one site, selected sites of one team or a whole team with the shared Visit, Event, Session or Visitor definition, or site realtime.active-visitors. The query source identifies the authorized resource; Explore definition.source identifies the facts. Use context and dashboard defaults for scope, filters, time ranges and previous-period comparison instead of duplicating them in the Explore definition.",
+        "Authorize each query source and projected field independently. A dataset/field reference does not grant permission. Use only typed visualization options and existing theme roles, not renderer-specific options, arbitrary CSS, SQL or JavaScript.",
+        "Do not combine a distribution and scalar in one Canvas Explore dataset: they have different row grains. Use separate queries when both are needed. Inspect completeness, precision, units, null/missing and cursor before reporting a result; do not treat truncated distributions as totals.",
+        "Dry-run validates configuration without saving or executing analytics. Save with the current expectedVersion for an update, either config or 1–20 cardEdits, not both. Saves with config or cardEdits atomically update config/version/revision. V1 input can still be created or upgraded into V2; a V1 config or V1 card replacement cannot overwrite a saved V2 resource. Do not substitute configVersion for expectedVersion.",
+        "Verify one card with get_resource(view=data,cardId,configVersion=2). Use data states for what ran; browser review is separate. The metric example illustrates data bindings and the fixed four-size layout, not validation of every available visualization.",
+        "The preset catalog is the structural authoring registry. It is paginated by preset ID; search by ID, category, family or role. Use detail=schema for accepted persisted options; not every option/preset combination is meaningful or verified. Dataset, query, permissions and actual rendering require separate checks.",
+      ];
+      facts = {
+        configVersion: DASHBOARD_CONFIG_VERSION_V2,
+        queryKinds: dashboardQueryV2Schema.options.map(
+          (query) => query.shape.kind.value,
+        ),
+        limits: {
+          ...CANVAS_CONFIG_LIMITS,
+          cards: DASHBOARD_LIMITS.cards,
+          uniqueQueries: CARD_DATA_LIMITS.uniqueQueries,
+        },
+        sizes: CARD_SIZE_SPANS,
+        ...(depth === "full"
+          ? {
+              example: dashboardCanvasV2Example,
+              presetCatalogMeaning:
+                "Structural preset, role and size registry; no browser acceptance claim.",
+              presets: P3_PRESETS,
+              renderLimits: CANVAS_RENDER_LIMITS,
+              computation: {
+                limits: CANVAS_TRANSFORM_LIMITS,
+                transformKinds: canvasTransformSchema.options.map(
+                  (option) => option.shape.kind.value,
+                ),
+                privateStoredTime: {
+                  intents: [
+                    "fillTimeGaps",
+                    "resampleTime",
+                    "runningHourlyMean",
+                  ],
+                  compareStoredPeriods:
+                    "Private unfiltered authorized sites or team only: the saved table compares two actual scoped scalar reads using the existing equal-elapsed previous-window rule, not the last calendar day. Current and prior stored counts, change, relative change and baseline index; a zero baseline has no defined ratio/index.",
+                  runningHourlyMean:
+                    "Prefix sum of stored Views divided by the number of actual covered hour buckets, including confirmed absent buckets. Not an average of precomputed means. Non-binary fractions are rounded.",
+                  availability:
+                    "Private owner V3 dashboard only; not an API/MCP caller-supplied input or proof.",
+                  input:
+                    "One unfiltered, current, covered raw Visit Views series by visitedAt/hour.",
+                  boundary:
+                    "At most 100 completed local hours, no comparison. Local-day sums require complete reporting-calendar days; 23/25-hour days retain their real UTC boundaries.",
+                  absence:
+                    "Zero means absent in the covered retained store, not missing telemetry. Empty access, unknown coverage and incompatible filters never become zero.",
+                },
+                formula: {
+                  functions: CANVAS_FORMULA_FUNCTIONS,
+                  binaryOperators: Object.keys(CANVAS_FORMULA_BINARY_OPERATORS),
+                  limits: CANVAS_FORMULA_LIMITS,
+                },
+                unitExamples: [
+                  "ratio",
+                  "percent",
+                  "ms",
+                  "s",
+                  "min",
+                  "B",
+                  "kB",
+                  "KiB",
+                  "MiB/s",
+                  "Mbps",
+                  "epoch-ms",
+                  "currency-minor:USD",
+                  "tokens",
+                ].flatMap((id) => {
+                  const unit = resolveCanvasUnit(id);
+                  return unit
+                    ? [
+                        {
+                          id,
+                          dimension: unit.dimension,
+                          numerator: unit.numerator.toString(),
+                          denominator: unit.denominator.toString(),
+                        },
+                      ]
+                    : [];
+                }),
+                appendRows:
+                  "Union in append mode takes two inputs. Without source they must be distinct branches of one authorized query, with only project, filter or sort before append. To append separate queries or results, set source with as (a new text field) and labels (two different names, left then right); each row then carries the name of its input. Both inputs must be complete with the same report window and matching ordered field IDs, types, units and semantics. Rows from the left branch come first; overlaps appear twice. There is no distinct union, population total or additive measure proof.",
+                timePeriods:
+                  "gapFill takes one Explore query that has an interval, directly and not after another step. It adds a row for every period of the report window without one, for each series in the result. With missing set to empty, counts and sums are 0 there and averages are null: the query read its whole window, so nothing was recorded. previous, next and linear copy or interpolate neighbouring values; those are estimates and the result is marked approximate. Periods that had not begun are left out. To combine hours into days, weeks or months, group with time {fieldId, interval} on a time key; use sum for additive fields, and ratioOfSums or pooledVariance for averages and spreads. Weeks do not fit into months. Visitors of several periods cannot be added; query the longer interval instead. The window operations cumulativeSum and cumulativeAvg run from the first row; both stay empty after an unknown value.",
+                groupSummaries:
+                  "Each group summary may carry where (the same mode and predicates as filter). It narrows that summary only: countRows with where counts matching rows, sum with where adds matching values. A group with no match keeps its row, counts 0 and has a null sum or average. weightedAvg needs weightFieldId and returns sum(value * weight) / sum(weight) over rows that have both values; weights must be additive and not negative, and a zero total weight gives null. Weight an average by the count it was calculated from, such as average duration by its number of sessions. ratioOfSums needs denominatorFieldId and returns sum(fieldId) / sum(denominatorFieldId); both must be additive. It is the exact way to combine averages and rates of groups: query sum and count_present of a field for an average, or bounces and sessions of Session rows for a bounce rate. Do not average averages. pooledVariance combines the variance or standard deviation of groups. Its fieldId is that statistic; meanFieldId and weightFieldId are the avg and count_present of the same field from the same query. Distinct counts, medians and percentiles cannot be combined; query them again at the coarser grouping. Counts of a histogram can be summed by bin. Conditions compare result rows, not raw events.",
+                sortLimit:
+                  "For a sort on one complete result, set params.limit to return its first N rows after all order fields and absent-value policies are applied. Equal sort values use the ascending canonical typed row key (lexical, not natural numeric order); duplicate keys are rejected. Omitted rows mean partial/truncated with no overall totals. Without a limit, sort does not require complete input or unique row keys.",
+                notes:
+                  "These are the bounded computation grammar and representative unit conversions. Check actual column types, units, precision and completeness; the same unit dimension is required for conversion. Cross-currency conversion is not supported.",
+              },
+            }
+          : {}),
+        ...(depth === "schema"
+          ? {
+              preset: z.toJSONSchema(presetVisualizationSchema, {
+                io: "input",
+              }),
+            }
+          : {}),
+      };
+      related.push(
+        { topic: "save_resource", item: "dashboard", detail: "schema" },
+        { topic: "dashboard", item: "data" },
+        { topic: "query", item: "explore", detail: "full" },
+      );
+    } else if (item === "layout") {
       notes = [
         "Every card must appear exactly once in layout.items. The base order and size determine deterministic first-fit placement; no manual coordinates or arbitrary sizes.",
         "Responsive overrides keyed by 2 or 4 may change order and sizes; missing overrides follow the base. New cards append in base order. Breakpoints use the container width.",
@@ -315,7 +451,7 @@ export function domainHelp(
       };
     } else if (item === "visualizations") {
       notes = [
-        "Choose a visualization whose slot shapes, binding counts and sizes match the intended definition. Repeated metric slots use metric-* keys. Same-slot time series require compatible time ranges.",
+        "This visualization catalog describes V1 compatibility. Choose slot shapes, binding counts and sizes that match the definition. Repeated metric slots use metric-* keys. Same-slot time series require compatible time ranges. For V2 typed roles and examples see dashboard/canvas_v2.",
       ];
       facts = {
         visualizations: Object.values(VISUALIZATIONS),
@@ -340,7 +476,7 @@ export function domainHelp(
       };
     } else if (item === "definitions") {
       notes = [
-        "Use actual definitionId values, not ordinary query metric names. Check shapes and permitted source kinds; teamShapes and sitesShapes narrow support. Team visitors sum per-site distinct counts.",
+        "Use actual fixed definitionId values, not ordinary query metric names. Check source-specific shapes. mcpDataRead describes V1 execution; canvasDataRead describes the V2 fixed execution subset. Team visitor counts sum site-level distinct counts.",
       ];
       facts = {
         definitions: Object.values(DATA_DEFINITIONS).map(
@@ -377,10 +513,13 @@ export function domainHelp(
       };
     } else if (item === "examples") {
       notes = [
-        "Replace <site id> with a discovered accessible site ID. The example contains two metric cards and one trend; it deliberately uses no fabricated goal or event. Preview first, then execute with a unique idempotencyKey.",
+        "Replace <site id> with a discovered accessible site ID. The V1 example contains two metric cards and one trend. The V2 dry-run example mixes one fixed metric and a real Visit statistic. Neither invents a goal or event. Execute creation only with a unique idempotencyKey.",
       ];
       facts = {
         example: dashboardExample,
+        ...(depth === "full"
+          ? { canvasExample: dashboardCanvasV2Example }
+          : {}),
         ...(depth === "schema"
           ? { schema: z.toJSONSchema(dashboardConfigSchema, { io: "input" }) }
           : {}),
@@ -417,7 +556,8 @@ export function domainHelp(
     } else if (item === "data") {
       notes = [
         "Use get_resource(type=dashboard,view=data,cardId=...) after saving. both also returns the selected definition. The default range comes from the dashboard in UTC; binding overrides take precedence.",
-        "At most eight distinct underlying queries; identical reads share results. Results are binding-level, not a rendered image. A card is ok only when all reported bindings succeeded, partial if some succeeded, unavailable otherwise; text cards are not_applicable.",
+        "At most eight distinct underlying queries per card; identical authorized requests share work. On a V1 read, interpret the binding-level statuses. In Canvas V2 MCP results, datasetEncoding=typed-dataset-refs-v1; look up each successful query's datasetId in datasets and referenceDatasetId in referenceDatasets. The arrays carry full typed rows and transform outputs; transformIssues reports errors by side. If the text content is a canvas_card_data_reference receipt, read structuredContent.data: the receipt alone has no analytics. Nothing here is a rendered image. Inspect ok, partial, unavailable and not_applicable rather than inventing a zero.",
+        "For Canvas V2 use configVersion=2 with view=data or both, cardId, and no includeConfig. Check each query's status and datasets' source/precision/completeness, including cursor on an incomplete Explore page. Do not infer an independent total from a visible page, or reuse a result under another viewer or scope.",
         "Check dashboard/definitions mcpDataRead and mcpDataReadDimensions for the current executable subset. Previous-period comparison is supported for scalar/time-series bindings: referenceValue or referencePoints use the immediately preceding equal-length range, with actual referenceRange and referenceStatus. A failed reference yields partial, not a zero. Calculated scalar/time-series supports A–F over executable non-realtime operands, with shared query budget and inherited/fixed source checks. Geo-series returns aggregate country rows for views, visitors or sessions, not precise coordinates or browser map rendering; at most 100 rows with truncated flag. Matrix is an activity heatmap (not clicks or scrolls): views or sessions only, 168 cells, day=0 Monday, hour=0–23 in the reporting time zone, summed from hourly buckets over at most 31 days. Missing hourly buckets are filled with zero by the shared matrix projection; the matrix is a sum, not an average or proof of collection completeness. Distinct visitors cannot be added over hours. Neither shape supports previous-period comparison. Explicit site sets support traffic scalar/time-series only. Counts are summed per site; ratios use combined numerators and denominators. Visitor counts are not deduplicated across sites. All sites must answer; otherwise the binding fails. Every distinct site query consumes the same eight-query card budget, including reference periods and formula operands. Performance trend requires day buckets; retention requires a range at most 90 days. Category reads return at most 20 rows and shares of returned counts, not the whole population. Unsupported shapes or comparison modes report unsupported rather than false zero values. Null can mean an empty denominator. Inspect the actual per-binding status, range and meta before reporting success.",
       ];
       facts = {
@@ -428,6 +568,14 @@ export function domainHelp(
           view: "data",
           cardId: "<card id>",
         },
+        canvasExample: {
+          subject: { type: "personal" },
+          type: "dashboard",
+          id: "<dashboard id>",
+          view: "data",
+          cardId: "<card id>",
+          configVersion: DASHBOARD_CONFIG_VERSION_V2,
+        },
         limits: CARD_DATA_LIMITS,
         relatedSkill: {
           topic: "skills",
@@ -437,8 +585,8 @@ export function domainHelp(
       };
     } else if (item === "editing")
       notes = [
-        "Read includeConfig=true for the full configuration or cardId for one card. For data verification use view=data with cardId. Supported bindings execute real queries; inspect each binding status. Update with expectedVersion equal to the returned revision.",
-        "cardEdits upsert replaces or adds a card; a new card requires size. Remove clears its layout and responsive overrides. Do not send cardEdits and config together.",
+        "Read includeConfig=true for the full configuration or cardId for one card. Use configVersion=2 to inspect Canvas config before updating. For data verification use view=data with cardId. Update with expectedVersion equal to the returned version; this is not configVersion.",
+        "Send 1–20 cardEdits: upsert replaces or adds a card, and a new card needs size. Remove clears its layout and responsive overrides. Do not send cardEdits and config together, or overwrite a saved V2 card with V1. Preview with dryRun and reread on conflict.",
       ];
   }
   if (topic === "filter" && item) {

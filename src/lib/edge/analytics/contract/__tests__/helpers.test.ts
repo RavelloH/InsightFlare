@@ -85,6 +85,111 @@ describe("query contract time helpers", () => {
     expect(plan.buckets[0].endExclusiveMs).toBe(plan.buckets[1].startMs);
   });
 
+  function boundaries(
+    zone: string,
+    granularity: "minute" | "hour" | "day" | "week" | "month",
+    from: string,
+    to: string,
+  ) {
+    const { buckets } = buildCalendarBucketPlan({
+      range: createTimeRange(Date.parse(from), Date.parse(to)),
+      reportingTimeZone: normalizeReportingTimeZone(zone),
+      granularity,
+    });
+    return buckets.map(({ index, startMs, endExclusiveMs }) => [
+      index,
+      new Date(startMs).toISOString(),
+      new Date(endExclusiveMs).toISOString(),
+    ]);
+  }
+
+  it("keys both New York folds by their real UTC hour and starts a clipped query in the second fold", () => {
+    const zone = "America/New_York";
+    const end = "2026-11-01T07:00:00.000Z";
+    const first = "2026-11-01T05:00:00.000Z";
+    const second = "2026-11-01T06:00:00.000Z";
+    expect(boundaries(zone, "hour", first, end)).toEqual([
+      [0, first, second],
+      [1, second, end],
+    ]);
+    expect(boundaries(zone, "hour", "2026-11-01T06:15:00Z", end)).toEqual([
+      [0, second, end],
+    ]);
+    expect(
+      boundaries(
+        zone,
+        "minute",
+        "2026-11-01T05:59:30Z",
+        "2026-11-01T06:01:00Z",
+      ),
+    ).toEqual([
+      [0, "2026-11-01T05:59:00.000Z", second],
+      [1, second, "2026-11-01T06:01:00.000Z"],
+    ]);
+  });
+
+  it("skips the nonexistent New York spring hour without losing either real hour", () => {
+    const zone = "America/New_York";
+    const first = "2026-03-08T06:00:00.000Z";
+    const second = "2026-03-08T07:00:00.000Z";
+    const end = "2026-03-08T08:00:00.000Z";
+    expect(boundaries(zone, "hour", first, end)).toEqual([
+      [0, first, second], // local 01:00 UTC-05
+      [1, second, end], // local 03:00 UTC-04, never a phantom 02:00
+    ]);
+  });
+
+  it("splits Lord Howe's thirty-minute fold and gap at the real offset change", () => {
+    const zone = "Australia/Lord_Howe";
+    expect(
+      boundaries(zone, "hour", "2026-04-04T14:00:00Z", "2026-04-04T16:00:00Z"),
+    ).toEqual([
+      [0, "2026-04-04T14:00:00.000Z", "2026-04-04T15:00:00.000Z"],
+      [1, "2026-04-04T15:00:00.000Z", "2026-04-04T15:30:00.000Z"],
+      [2, "2026-04-04T15:30:00.000Z", "2026-04-04T16:30:00.000Z"],
+    ]);
+    expect(
+      boundaries(zone, "hour", "2026-04-04T15:15:00Z", "2026-04-04T15:30:00Z"),
+    ).toEqual([[0, "2026-04-04T15:00:00.000Z", "2026-04-04T15:30:00.000Z"]]);
+    expect(
+      boundaries(zone, "hour", "2026-10-03T15:00:00Z", "2026-10-03T16:00:00Z"),
+    ).toEqual([
+      [0, "2026-10-03T14:30:00.000Z", "2026-10-03T15:30:00.000Z"],
+      [1, "2026-10-03T15:30:00.000Z", "2026-10-03T16:00:00.000Z"],
+    ]);
+    expect(
+      boundaries(zone, "hour", "2026-10-03T15:45:00Z", "2026-10-03T16:00:00Z"),
+    ).toEqual([[0, "2026-10-03T15:30:00.000Z", "2026-10-03T16:00:00.000Z"]]);
+  });
+
+  it("keeps Nepal's quarter-hour offset and local day, week and month alignment", () => {
+    expect(
+      boundaries(
+        "Asia/Kathmandu",
+        "hour",
+        "2026-11-01T00:00:00Z",
+        "2026-11-01T01:00:00Z",
+      ),
+    ).toEqual([
+      [0, "2026-10-31T23:15:00.000Z", "2026-11-01T00:15:00.000Z"],
+      [1, "2026-11-01T00:15:00.000Z", "2026-11-01T01:15:00.000Z"],
+    ]);
+    for (const [interval, start, end] of [
+      ["day", "2026-11-01T04:00:00.000Z", "2026-11-02T05:00:00.000Z"],
+      ["week", "2026-10-26T04:00:00.000Z", "2026-11-02T05:00:00.000Z"],
+      ["month", "2026-11-01T04:00:00.000Z", "2026-12-01T05:00:00.000Z"],
+    ] as const) {
+      expect(
+        boundaries(
+          "America/New_York",
+          interval,
+          "2026-11-01T06:00:00Z",
+          "2026-11-01T07:00:00Z",
+        ),
+      ).toEqual([[0, start, end]]);
+    }
+  });
+
   it("reports bucket truncation and rejects invalid bucket limits", () => {
     const plan = buildCalendarBucketPlan({
       range: createTimeRange(0, 4 * 3_600_000),

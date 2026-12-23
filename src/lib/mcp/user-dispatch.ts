@@ -1,3 +1,4 @@
+import { principalCanvasExploreExecutor } from "@/lib/custom-dashboards/server/canvas-principal";
 import { scanVisibleDashboardReferences } from "@/lib/custom-dashboards/server/references";
 import { readEventProducerSelection } from "@/lib/edge/sites/event-producer-selection";
 import type { Env } from "@/lib/edge/types";
@@ -10,9 +11,11 @@ import {
 } from "@/lib/pagination";
 
 import {
+  canvasAnalyticsActor,
   describeMcpDiscovery,
   describeMcpTool,
   executeMcpQueryBatch,
+  executeScopedMcpExplore,
   mcpAuthorizationHints,
   queryScopes,
   schemas,
@@ -20,6 +23,7 @@ import {
   toolsFor,
   visible,
 } from "./analytics";
+import { readScopedMcpExplore } from "./contract";
 import {
   type DashboardAccess,
   runDashboardResource,
@@ -169,9 +173,48 @@ export function toolsForUser(
     executeQuery: (input) =>
       executeTarget("query", input, input.subject, signal),
     resolveTeam: (id) => resolver.resolveTeam(id, ["analysis:read"]),
+    executeCanvasExplore: principalCanvasExploreExecutor(
+      env,
+      async (siteId) => {
+        const allowed = await resolver.resolveSite(siteId, [
+          "analytics:read",
+          "analysis:read",
+        ]);
+        return allowed ? canvasAnalyticsActor(allowed) : null;
+      },
+      now,
+    ),
+    signal,
   };
   return async function execute(name: Tool, args: unknown) {
     if (!visible(name, ceiling)) throw Error("denied");
+    const scoped = readScopedMcpExplore(name, args);
+    if (scoped) {
+      const { subject } = scoped.request;
+      // Resolve a real grant before selecting a tenant. Explicit sets use
+      // one known site only to locate the tenant; the shared operation must
+      // still authorize all requested sites, with no cross-tenant combining.
+      const scopes = requiredScopes(baseScope);
+      const principal =
+        subject.type === "team"
+          ? scoped.teamId
+            ? await resolver.resolveTeam(scoped.teamId, scopes)
+            : null
+          : await resolver.resolveSite(
+              subject.type === "site" ? subject.siteId : subject.siteIds[0]!,
+              scopes,
+            );
+      if (signal.aborted) throw Error("request_cancelled");
+      if (!principal || (scoped.teamId && scoped.teamId !== principal.teamId))
+        throw Error("denied");
+      return executeScopedMcpExplore(
+        env,
+        principal,
+        scoped.request,
+        signal,
+        now,
+      );
+    }
     if (name === "get_context") {
       schemas.get_context.parse(args);
       return {

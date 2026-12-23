@@ -19,14 +19,14 @@ export const DASHBOARD_CONFIG_VERSION = 1;
 
 /** Conservative bounds; tune with measured D1/Worker budgets, never raise blindly. */
 export const DASHBOARD_LIMITS = {
-  cards: 48,
+  cards: 256,
   slotsPerCard: 12,
   bindingsPerSlot: 8,
   sitesPerSource: 50,
   titleLength: 120,
   descriptionLength: 500,
   labelLength: 80,
-  configBytes: 256 * 1024,
+  configBytes: 1024 * 1024,
 } as const;
 
 export const VISUALIZATION_TYPES = [

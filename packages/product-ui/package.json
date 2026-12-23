@@ -97,6 +97,11 @@
       "development": "./src/charts/index.ts",
       "import": "./dist/charts/index.js"
     },
+    "./canvas-charts": {
+      "types": "./dist/canvas-charts/index.d.ts",
+      "development": "./src/canvas-charts/index.ts",
+      "import": "./dist/canvas-charts/index.js"
+    },
     "./chart-colors": {
       "types": "./dist/charts/chart-colors.d.ts",
       "development": "./src/charts/chart-colors.ts",

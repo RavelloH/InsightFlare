@@ -22,6 +22,10 @@ import {
 } from "@/lib/edge/analytics/contract/operations/explore";
 import { VISIT_SOURCE_COLUMNS } from "@/lib/edge/analytics/providers/d1/internal/core-sources";
 import { queryEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
+import {
+  attachExploreStatistics,
+  readExploreStatistics,
+} from "@/lib/edge/analytics/providers/d1/internal/explore-statistics";
 import { visitReportCanOmitEvents } from "@/lib/edge/analytics/providers/d1/internal/scoped-dataset";
 import { queryVisitExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
@@ -239,6 +243,30 @@ describe("A2 Event Explore SQLite raw oracle", () => {
         source: "raw",
         value: { rows: [{ measures: { events: 1 } }] },
       });
+      for (const [start, reference, count, referenceCount] of [
+        [0, 2 * H, 8, 1],
+        [2 * H, 0, 1, 8],
+      ] as const) {
+        const compared = await queryEventExploreFromD1(env, "site-a", {
+          ...q(start, start + H),
+          time: createQueryTime(start, start + H, "UTC", 3 * H),
+          comparison: {
+            referenceTime: createQueryTime(
+              reference,
+              reference + H,
+              "UTC",
+              3 * H,
+            ),
+          },
+        });
+        expect(compared).toMatchObject({
+          source: "mixed",
+          value: {
+            rows: [{ measures: { events: count } }],
+            comparison: { rows: [{ measures: { events: referenceCount } }] },
+          },
+        });
+      }
       db.exec(
         "UPDATE event_hourly_rollups SET event_count=999,count_complete=0 WHERE site_pk=1 AND event_name_id=2",
       );
@@ -868,6 +896,134 @@ describe("P2 Visit Explore SQLite oracle", () => {
       ...overrides,
     };
   }
+  it("never returns a truncated current or reference population as a complete grouped comparison", async () => {
+    const { db, env } = fixture();
+    try {
+      const populated = createQueryTime(100, 300, "UTC", 600);
+      const empty = createQueryTime(400, 600, "UTC", 600);
+      for (const [current, reference, currentCount, referenceCount] of [
+        [populated, empty, 1, 0],
+        [empty, populated, 0, 1],
+      ] as const) {
+        const runEvent = (limit: number) =>
+          queryEventExploreFromD1(
+            env,
+            "site-a",
+            query({
+              time: current,
+              comparison: { referenceTime: reference },
+              dimensions: [
+                {
+                  id: "category",
+                  field: {
+                    kind: "property",
+                    path: "/category",
+                    valueType: "string",
+                  },
+                },
+              ],
+              page: { limit },
+            }),
+          );
+        const runVisit = (limit: number) =>
+          queryVisitExploreFromD1(
+            env,
+            "site-a",
+            visit({
+              time: current,
+              comparison: { referenceTime: reference },
+              dimensions: [
+                { id: "path", field: { kind: "visit", field: "pathname" } },
+              ],
+              page: { limit },
+            }),
+            {},
+          );
+        const exceeded = { domainError: { kind: "query-cost-exceeded" } };
+        await expect(runEvent(2)).rejects.toMatchObject(exceeded);
+        await expect(runVisit(1)).rejects.toMatchObject(exceeded);
+
+        const event = (await runEvent(3)).value;
+        expect(event.rows).toHaveLength(3 * currentCount);
+        expect(event.comparison?.rows).toHaveLength(3 * referenceCount);
+        const eventCounts = [...event.rows, ...(event.comparison?.rows ?? [])]
+          .map((row) => row.measures.events)
+          .sort();
+        expect(eventCounts).toEqual([1, 1, 2]);
+        expect(event.pagination.nextCursor).toBeNull();
+
+        const visits = (await runVisit(2)).value;
+        expect(visits.rows).toHaveLength(2 * currentCount);
+        expect(visits.comparison?.rows).toHaveLength(2 * referenceCount);
+        const paths = [...visits.rows, ...(visits.comparison?.rows ?? [])].map(
+          (row) => [row.dimensions.path, row.measures.n],
+        );
+        expect(paths).toEqual(
+          expect.arrayContaining([
+            [{ kind: "value", value: "/home" }, 1],
+            [{ kind: "value", value: "/other" }, 1],
+          ]),
+        );
+        expect(visits.pagination.nextCursor).toBeNull();
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects an authentic continuation whose anchor no longer exists instead of replaying the first page", async () => {
+    const { db, env } = fixture();
+    try {
+      const readEvents = (cursor?: string | null) =>
+        queryEventExploreFromD1(
+          env,
+          "site-a",
+          query({
+            dimensions: [
+              {
+                id: "category",
+                field: {
+                  kind: "property",
+                  path: "/category",
+                  valueType: "string",
+                },
+              },
+            ],
+            page: { limit: 1, cursor },
+          }),
+        );
+      const readVisits = (cursor?: string | null) =>
+        queryVisitExploreFromD1(
+          env,
+          "site-a",
+          visit({
+            dimensions: [
+              { id: "path", field: { kind: "visit", field: "pathname" } },
+            ],
+            page: { limit: 1, cursor },
+          }),
+          {},
+        );
+      const eventCursor = (await readEvents()).value.pagination.nextCursor;
+      const visitCursor = (await readVisits()).value.pagination.nextCursor;
+      expect(eventCursor).toEqual(expect.any(String));
+      expect(visitCursor).toEqual(expect.any(String));
+
+      db.exec(`UPDATE events SET occurred_at=301 WHERE site_pk=1 AND occurred_at>=100 AND occurred_at<300;
+        UPDATE visits SET started_at=301 WHERE site_pk=1 AND started_at>=100 AND started_at<300`);
+      expect((await readEvents()).value.rows).toEqual([]);
+      expect((await readVisits()).value.rows).toEqual([]);
+      await expect(readEvents(eventCursor)).rejects.toMatchObject({
+        cursorKind: "event-explore",
+      });
+      await expect(readVisits(visitCursor)).rejects.toMatchObject({
+        cursorKind: "visit-explore",
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it("aggregates true Visit rows by multiple dimensions, without manufacturing a bounce", async () => {
     const { db, env } = fixture();
     try {
@@ -953,6 +1109,104 @@ describe("P2 Visit Explore SQLite oracle", () => {
           page: { limit: 1, cursor },
         }),
       ).toMatchObject({ ok: false, error: { kind: "invalid-cursor" } });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("agrees with raw SQL for Session versus Visitor behavioral conversion without borrowing standalone or other-site facts", async () => {
+    const { db, env } = fixture();
+    try {
+      db.exec(`UPDATE visits SET session_id='s2' WHERE site_pk=1 AND visit_id='v2';
+        INSERT INTO visits(site_pk,site_id,visit_id,session_id,visitor_id,pathname,started_at) VALUES
+        (1,'site-a','cart','s2','u1','/cart',170),
+        (1,'site-a','orphan-home','s3','u3','/home',175),
+        (2,'site-b','foreign-v1','s1','u1','/home',100);
+        UPDATE events SET visit_id='foreign-v1' WHERE site_pk=2 AND event_id='foreign'`);
+      const rt = createD1SiteQueryRuntime({ env, siteId: "site-a" });
+      const expression =
+        'time gte @range.start AND time lt @range.end AND PAGE { $.path eq "/home" } exists AND EVENT { $.key eq "custom:score" } exists';
+      const shared = {
+        time: createQueryTime(100, 300, "UTC", 600),
+        comparison: { referenceTime: createQueryTime(400, 600, "UTC", 600) },
+      };
+      for (const [scope, group, expected] of [
+        ["session", "session_id", [1, 1, 2]],
+        ["visitor", "visitor_id", [3, 2, 3]],
+      ] as const) {
+        // No provider CTE, filter compiler or fixture-derived expectation:
+        // raw tables and independently selected site-local evidence.
+        const actual = db
+          .prepare(
+            `
+          WITH p AS (
+            SELECT * FROM visits WHERE site_pk=1 AND started_at>=100 AND started_at<300
+          ), e AS (
+            SELECT p.${group} AS identity, e.event_id
+            FROM events e JOIN p ON p.site_pk=e.site_pk AND p.visit_id=e.visit_id
+            JOIN event_names n ON n.site_pk=e.site_pk AND n.id=e.event_name_id
+            WHERE n.name='score' AND e.occurred_at>=100 AND e.occurred_at<300
+          ), qualified AS (
+            SELECT ${group} FROM p WHERE pathname='/home'
+            INTERSECT SELECT identity FROM e
+          )
+          SELECT count(*) views, count(DISTINCT session_id) sessions,
+            (SELECT count(*) FROM e WHERE identity IN qualified) events
+          FROM p WHERE ${group} IN qualified`,
+          )
+          .get()!;
+        expect([actual.views, actual.sessions, actual.events]).toEqual(
+          expected,
+        );
+        const options = {
+          ...shared,
+          filters: parseFilterDsl(expression, analyticsFilterRegistry),
+          scopePreference: scope,
+        };
+        const visits = await rt.execute(
+          "explore",
+          visit({
+            ...options,
+            measures: [
+              { id: "views", operation: "metric", metric: "views" },
+              { id: "sessions", operation: "metric", metric: "sessions" },
+              {
+                id: "perSession",
+                operation: "metric",
+                metric: "viewsPerSession",
+              },
+            ],
+          }),
+        );
+        expect(visits).toMatchObject({
+          ok: true,
+          data: {
+            rows: [
+              {
+                measures: {
+                  views: actual.views,
+                  sessions: actual.sessions,
+                  perSession: expected[0] / expected[1],
+                },
+              },
+            ],
+            comparison: {
+              rows: [{ measures: { views: 0, sessions: 0, perSession: null } }],
+            },
+          },
+        });
+        const events = await rt.execute("explore", {
+          ...query(options),
+          source: "event",
+        });
+        expect(events).toMatchObject({
+          ok: true,
+          data: {
+            rows: [{ measures: { events: actual.events } }],
+            comparison: { rows: [{ measures: { events: 0 } }] },
+          },
+        });
+      }
     } finally {
       db.close();
     }
@@ -1326,5 +1580,479 @@ describe("P2 source-discriminated Explore params", () => {
       dto.safeParse({ ...request, eventTargets: ["system:@unknown"] }).success,
     ).toBe(false);
     expect(dto.safeParse({ ...request, hidden: "x" }).success).toBe(false);
+  });
+});
+
+describe("P3 Explore statistics in the real SQLite providers", () => {
+  const field = (path: string) =>
+    ({ kind: "property", path, valueType: "number" }) as const;
+  const duration = { kind: "visit", field: "durationMs" } as const;
+
+  it("computes Type-7 quantiles, stable time ties, weighted average, and independently compares periods", async () => {
+    const { db, env } = fixture();
+    try {
+      db.exec(
+        "INSERT INTO event_names(id,site_pk,name) VALUES (4,1,'quantile')",
+      );
+      for (const [id, at, score, weight] of [
+        ["z", 120, 4, 1],
+        ["a", 120, -2, 1],
+        ["m", 130, 0, 0],
+        ["b", 140, 2, 3],
+        ["c", 150, 4, 2],
+        ["reference", 90, 30, 1],
+      ] as const) {
+        insertFixtureEvent(db, {
+          sitePk: 1,
+          eventId: "quantile-" + id,
+          eventNameId: 4,
+          occurredAt: at,
+          properties: { score, weight },
+        });
+      }
+      const values = await queryEventExploreFromD1(
+        env,
+        "site-a",
+        query({
+          eventTargets: ["quantile"],
+          measures: [],
+          statistics: [
+            { id: "first", operation: "first", field: field("/score") },
+            { id: "last", operation: "last", field: field("/score") },
+            { id: "median", operation: "median", field: field("/score") },
+            {
+              id: "weighted",
+              operation: "weighted_avg",
+              field: field("/score"),
+              weight: field("/weight"),
+            },
+            {
+              id: "variance",
+              operation: "variance_sample",
+              field: field("/score"),
+            },
+          ],
+          comparison: { referenceTime: createQueryTime(80, 100, "UTC", 400) },
+        }),
+      );
+      expect(values.source).toBe("raw");
+      expect(values.value.rows[0]?.measures).toMatchObject({
+        first: "-2",
+        last: "4",
+        median: "2",
+      });
+      expect(Number(values.value.rows[0]?.measures.weighted)).toBeCloseTo(
+        16 / 7,
+      );
+      expect(Number(values.value.rows[0]?.measures.variance)).toBeCloseTo(6.8);
+      expect(values.value.columns.map((c) => c.statistic)).toEqual([
+        "first",
+        "last",
+        "median",
+        "weighted_avg",
+        "variance_sample",
+      ]);
+      expect(values.value.comparison?.rows[0]?.measures).toEqual({
+        first: "30",
+        last: "30",
+        median: "30",
+        weighted: "30",
+        variance: null,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rolls facts up per visitor before the statistic and keeps visitorless facts as one missing observation", async () => {
+    const { db, env } = fixture();
+    try {
+      db.exec("INSERT INTO event_names(id,site_pk,name) VALUES (4,1,'rollup')");
+      for (const [id, at, visitorId, properties] of [
+        ["a", 100, "v1", { amount: 10 }],
+        ["b", 105, "v2", { amount: 7 }],
+        ["c", 110, "v1", { amount: 5 }],
+        ["d", 120, "v3", { amount: null }],
+        ["e", 130, undefined, { amount: 100 }],
+        ["f", 140, undefined, { amount: 200 }],
+      ] as const)
+        insertFixtureEvent(db, {
+          sitePk: 1,
+          eventId: "rollup-" + id,
+          eventNameId: 4,
+          occurredAt: at,
+          visitorId,
+          properties,
+        });
+      const run = (operation: "sum" | "count") =>
+        queryEventExploreFromD1(
+          env,
+          "site-a",
+          query({
+            eventTargets: ["rollup"],
+            measures: [],
+            statistics: [
+              { id: "median", operation: "median", field: field("/amount") },
+              { id: "first", operation: "first", field: field("/amount") },
+            ],
+            statisticRollup: { by: "visitor", operation },
+          }),
+        );
+      const summed = (await run("sum")).value.rows[0];
+      expect(summed?.measures).toMatchObject({ median: "11", first: "15" });
+      expect(summed?.statistics?.median?.sample).toEqual({
+        total: 4,
+        valid: 2,
+        null: 1,
+        missing: 1,
+      });
+      const counted = (await run("count")).value.rows[0];
+      expect(counted?.measures).toMatchObject({ median: "1", first: "2" });
+      expect(counted?.statistics?.median?.sample).toEqual({
+        total: 4,
+        valid: 3,
+        null: 0,
+        missing: 1,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("buckets actual Event X/Y pairs, preserves explicit null and missing, and excludes other sites", async () => {
+    const { db, env } = fixture();
+    try {
+      db.exec(
+        "INSERT INTO event_names(id,site_pk,name) VALUES (4,1,'paired'),(5,2,'paired')",
+      );
+      for (const [i, props] of [
+        { x: -2, y: 9 },
+        { x: 0, y: 2 },
+        { x: 2, y: 7 },
+        { x: 4, y: 9 },
+        { x: 4, y: null },
+        { y: 9 },
+        { x: null, y: 3 },
+        { x: 8, y: -1 },
+        { x: 2 },
+      ].entries())
+        insertFixtureEvent(db, {
+          sitePk: 1,
+          eventId: "p" + i,
+          eventNameId: 4,
+          occurredAt: 200 + i,
+          properties: props,
+        });
+      insertFixtureEvent(db, {
+        sitePk: 2,
+        eventId: "foreign-paired",
+        eventNameId: 5,
+        occurredAt: 210,
+        properties: { x: 0, y: 2 },
+      });
+      const result = await queryEventExploreFromD1(
+        env,
+        "site-a",
+        query({
+          eventTargets: ["paired"],
+          statistics: [
+            {
+              id: "joint",
+              operation: "histogram_2d",
+              field: field("/x"),
+              y: field("/y"),
+              edges: [-2, 2, 4],
+              yEdges: [0, 5, 9],
+            },
+          ],
+        }),
+      );
+      const stat = result.value.rows[0]?.statistics?.joint;
+      expect(stat).toMatchObject({
+        precision: "exact",
+        densityPrecision: "histogram-derived",
+        pairedValid: 5,
+        inRange: 4,
+        xOverflow: 1,
+        yUnderflow: 1,
+        sample: { total: 9, valid: 7, missing: 1, null: 1 },
+        pairedSample: { total: 9, valid: 7, missing: 1, null: 1 },
+        bins: [
+          { count: 1, density: 1 / 5 / 4 / 5 },
+          { count: 0, density: 0 },
+          { count: 1, density: 1 / 5 / 4 / 4 },
+          { count: 2, density: 2 / 5 / 2 / 4 },
+        ],
+      });
+      expect(result.value.rows[0]?.measures.events).toBe(9);
+      expect(result.value.columns).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("keeps Visit-only guards and handles grouped empty/constant samples and distribution coverage", async () => {
+    const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+    const { db, env } = fixture(trace);
+    try {
+      db.exec(
+        "UPDATE visits SET duration_ms=100 WHERE visit_id='v1'; UPDATE visits SET duration_ms=NULL WHERE visit_id='v2'",
+      );
+      const base: VisitExploreQuery = {
+        source: "visit",
+        grain: "visit",
+        measures: [],
+        context: siteQueryContext("site-a", "private-dashboard"),
+        time: createQueryTime(100, 300, "UTC", 400),
+        dimensions: [
+          { id: "path", field: { kind: "visit", field: "pathname" } },
+        ],
+      };
+      const result = await queryVisitExploreFromD1(
+        env,
+        "site-a",
+        {
+          ...base,
+          statistics: [
+            {
+              id: "c",
+              operation: "cdf",
+              field: duration,
+              edges: [0, 100, 200],
+            },
+          ],
+        },
+        {},
+      );
+      expect(result.value.rows.map((r) => r.statistics?.c)).toMatchObject([
+        {
+          precision: "histogram-derived",
+          sample: { valid: 1 },
+          bins: [
+            { count: 0, value: 0 },
+            { count: 1, value: 1 },
+          ],
+        },
+        {
+          precision: "histogram-derived",
+          sample: { valid: 0, null: 1 },
+          bins: [
+            { count: 0, value: null },
+            { count: 0, value: null },
+          ],
+        },
+      ]);
+      expect(
+        trace.preparedSql.some((sql) => /\bFROM events\b/i.test(sql)),
+      ).toBe(false);
+      const empty = await queryVisitExploreFromD1(
+        env,
+        "site-a",
+        {
+          ...base,
+          dimensions: [],
+          time: createQueryTime(2, 3, "UTC", 400),
+          statistics: [
+            { id: "box", operation: "box_summary", field: duration },
+          ],
+        },
+        {},
+      );
+      expect(empty.value.rows[0]?.statistics?.box).toMatchObject({
+        whiskers: "min_max",
+        median: null,
+        sample: { total: 0 },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("uses exact minor-unit text for ordered statistics and fails closed on mixed currencies and oversized joint cells", async () => {
+    const { db, env } = fixture();
+    try {
+      db.exec(`UPDATE events SET properties_json='{"amountMinor":9007199254740993,"currency":"CNY"}'
+        WHERE event_id='trusted-cny'`);
+      const money = field("/amountMinor");
+      const moneyQuery = query({
+        eventTargets: [{ system: true, name: "@purchase" }],
+        measures: [],
+        dimensions: [
+          {
+            id: "currency",
+            field: { kind: "property", path: "/currency", valueType: "string" },
+          },
+        ],
+        statistics: [{ id: "first", operation: "first", field: money }],
+      });
+      const exact = await queryEventExploreFromD1(env, "site-a", moneyQuery);
+      expect(exact.value.rows[0]?.measures.first).toBe("9007199254740993");
+      await expect(
+        queryEventExploreFromD1(env, "site-a", {
+          ...moneyQuery,
+          dimensions: [],
+        }),
+      ).rejects.toMatchObject({ domainError: { kind: "invalid-input" } });
+      const edges = Array.from({ length: 21 }, (_, i) => i);
+      await expect(
+        queryEventExploreFromD1(
+          env,
+          "site-a",
+          query({
+            dimensions: [
+              {
+                id: "category",
+                field: {
+                  kind: "property",
+                  path: "/category",
+                  valueType: "string",
+                },
+              },
+            ],
+            statistics: [
+              {
+                id: "cells",
+                operation: "histogram_2d",
+                field: field("/score"),
+                y: field("/score"),
+                edges,
+                yEdges: edges,
+              },
+            ],
+          }),
+        ),
+      ).rejects.toMatchObject({ domainError: { kind: "query-cost-exceeded" } });
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("statistic projection integrity", () => {
+  const statistics = [
+    {
+      id: "median",
+      operation: "median",
+      field: { kind: "property", path: "/x", valueType: "number" },
+    },
+  ] as never[];
+  const planned = {
+    ctes: "WITH facts AS (SELECT 1)",
+    aggregateSql: "SELECT 1 AS n",
+    aggregateColumns: ["n"],
+    from: "facts",
+    groupBy: [],
+    dimensions: [],
+    chronological: "1",
+    values: [["x"]] as const,
+    onGroup: () => "[]",
+  };
+  const read = (
+    results: { kind: string; payload: string | null }[],
+    overrides: Partial<typeof planned> = {},
+  ) => {
+    const statement = {
+      bind: () => statement,
+      all: async () => ({ success: true, results, meta: {} }),
+    };
+    return readExploreStatistics(
+      { DB: { prepare: () => statement } } as never,
+      { ...planned, ...overrides },
+      [],
+      statistics,
+      () => {},
+    );
+  };
+  const fact = (value: unknown) => ({
+    kind: "fact",
+    payload: JSON.stringify(value),
+  });
+
+  it("evaluates a well-formed projection, and an empty one", async () => {
+    const result = await read([
+      { kind: "aggregate", payload: "[2]" },
+      fact([1, 2, null, [[["integer", "5"]]]]),
+      fact([1, 1, [], [[["integer", "1"]]]]),
+    ]);
+    expect(result.aggregates).toEqual([{ n: 2 }]);
+    expect(result.byKey.get("[]")?.median).toMatchObject({ value: "3" });
+    const empty = await read([]);
+    expect(empty.byKey.get("[]")?.median).toMatchObject({ value: null });
+  });
+
+  it.each([
+    ["no payload", [{ kind: "fact", payload: null }]],
+    ["a non-array payload", [fact({})]],
+    ["a short fact", [fact([1, 1, []])]],
+    ["an unknown row kind", [{ kind: "other", payload: "[1,1,[],[[]]]" }]],
+    ["a non-array value", [fact([1, 1, [], [7]])]],
+    ["a group without its first fact", [fact([1, 2, null, [[["missing"]]]])]],
+    ["a container field", [fact([1, 1, [], [[["invalid"]]]])]],
+  ])("refuses %s", async (_label, results) => {
+    await expect(read(results)).rejects.toMatchObject({
+      name: expect.stringContaining("Error"),
+    });
+  });
+
+  it("refuses a projection over its budget", async () => {
+    await expect(
+      read([{ kind: "budget", payload: null }]),
+    ).rejects.toMatchObject({
+      domainError: { kind: "query-cost-exceeded" },
+    });
+  });
+
+  it("passes on failures that are not about the input", async () => {
+    await expect(
+      read([fact([1, 1, [], [[["missing"]]]])], {
+        onGroup: () => {
+          throw new TypeError("boom");
+        },
+      }),
+    ).rejects.toThrow("boom");
+  });
+
+  it("requires statistics for every returned row", () => {
+    const row = { key: "a", measures: {} } as never;
+    expect(attachExploreStatistics(row, undefined)).toBe(row);
+    expect(() => attachExploreStatistics(row, new Map())).toThrow();
+  });
+});
+
+describe("binned statistic projection", () => {
+  it("resolves the edges of every group before counting", async () => {
+    const results = [
+      { kind: "fact", payload: '[1,1,[],[[["integer","0"]]]]' },
+      { kind: "fact", payload: '[1,2,null,[[["integer","4"]]]]' },
+    ];
+    const statement = {
+      bind: () => statement,
+      all: async () => ({ success: true, results, meta: {} }),
+    };
+    const result = await readExploreStatistics(
+      { DB: { prepare: () => statement } } as never,
+      {
+        ctes: "WITH facts AS (SELECT 1)",
+        aggregateSql: "SELECT 1 AS n",
+        aggregateColumns: ["n"],
+        from: "facts",
+        groupBy: [],
+        dimensions: [],
+        chronological: "1",
+        values: [["x"]],
+        onGroup: () => "[]",
+      },
+      [],
+      [
+        {
+          id: "h",
+          operation: "histogram",
+          field: { kind: "property", path: "/x", valueType: "number" },
+          bins: 2,
+        },
+      ] as never[],
+      () => {},
+    );
+    expect(result.byKey.get("[]")?.h).toMatchObject({ inRange: 2 });
   });
 });

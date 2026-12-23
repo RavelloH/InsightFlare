@@ -2,7 +2,6 @@ import type {
   DashboardConfig,
   DataSource,
 } from "@/lib/custom-dashboards/contract/config";
-import { addCard } from "@/lib/custom-dashboards/editor/draft";
 import {
   type DashboardTemplate,
   findTemplate,
@@ -11,10 +10,11 @@ import {
 } from "@/lib/custom-dashboards/templates";
 
 /**
- * The public demo seeds one dashboard per built-in template, plus a
- * conversion dashboard for the features templates cannot preset (goals,
- * funnels, fixed binding filters, text). Content stays in English like the
- * rest of the demo data.
+ * The public demo seeds one dashboard per built-in template, used as is,
+ * plus a conversion dashboard for the features templates cannot preset
+ * (goals, funnels, fixed binding filters, text). Each fills four full rows
+ * of the six-column grid, like the templates. Content stays in English like
+ * the rest of the demo data.
  */
 export const DEMO_TEAM_ID = "demo-team-001";
 const CORPORATE = "demo-site-001";
@@ -29,7 +29,9 @@ const TITLES: Readonly<Record<string, string>> = {
   eventParticipation: "Event participation",
   signupToPurchase: "Signup to purchase",
   mobileSignups: "Mobile signups",
-  allSites: "All three sites",
+  mobileLcp: "Mobile LCP (p75)",
+  mobileInp: "Mobile INP (p75)",
+  mobileCls: "Mobile CLS (p75)",
   note: "How to read this",
 };
 
@@ -56,6 +58,7 @@ const goal = (
 
 const funnel = (funnelId: string): TemplateCard => ({
   visualization: "funnel",
+  // Four steps need the large size to stay readable.
   size: "bigCube",
   slots: {
     steps: {
@@ -63,6 +66,26 @@ const funnel = (funnelId: string): TemplateCard => ({
       shape: "ordered-steps",
       sources: ["primary"],
       sourceParams: { funnelId },
+    },
+  },
+});
+
+const goalSeries = (
+  definitionId: string,
+  goalId: string,
+  style: "area" | "line" | "bar",
+  size: "fat" | "bigCube",
+): TemplateCard => ({
+  visualization: "time-series",
+  size,
+  options: { style },
+  slots: {
+    series: {
+      definitionId,
+      shape: "time-series",
+      semanticParams: { basis: "sessions" },
+      sources: ["primary"],
+      sourceParams: { goalId },
     },
   },
 });
@@ -124,19 +147,20 @@ const CONVERSIONS: DashboardTemplate = {
         },
       },
     }),
-    funnel("demo-funnel-signup"),
+    // The checkout funnel leads; the goal trends sit beside it.
     funnel("demo-funnel-checkout"),
+    goalSeries("goal.conversion-rate", "demo-goal-signup", "area", "fat"),
+    goalSeries("goal.conversion-rate", "demo-goal-purchase", "line", "fat"),
+    goalSeries("goal.converted", "demo-goal-purchase", "bar", "fat"),
     {
       visualization: "time-series",
-      size: "bigCube",
-      options: { style: "area" },
+      size: "fat",
+      options: { style: "bar" },
       slots: {
         series: {
-          definitionId: "goal.conversion-rate",
+          definitionId: "event.count",
           shape: "time-series",
-          semanticParams: { basis: "sessions" },
           sources: ["primary"],
-          sourceParams: { goalId: "demo-goal-signup" },
         },
       },
     },
@@ -153,13 +177,13 @@ const CONVERSIONS: DashboardTemplate = {
       },
     },
     {
-      visualization: "time-series",
+      visualization: "donut",
       size: "fat",
-      options: { style: "bar" },
       slots: {
-        series: {
-          definitionId: "event.count",
-          shape: "time-series",
+        distribution: {
+          definitionId: "traffic.sessions",
+          shape: "category-series",
+          semanticParams: { dimension: "source.channel" },
           sources: ["primary"],
         },
       },
@@ -185,38 +209,6 @@ function fromTemplate(
     ? instantiateTemplate(template, sources, TITLES)
     : null;
   if (!config) throw new Error(`demo template ${id} is incomplete`);
-  return config;
-}
-
-/** Site comparison plus a row summing every site through one "sites" source. */
-function comparisonConfig(): DashboardConfig {
-  let config = fromTemplate("site-comparison", {
-    primary: site(STORE),
-    secondary: site(CORPORATE),
-  });
-  const all: DataSource = { type: "sites", siteIds: [CORPORATE, STORE, NEWS] };
-  const extra = fromTemplate(
-    "demo-sites",
-    { primary: all },
-    {
-      id: "demo-sites",
-      version: 1,
-      sourceSlots: ["primary"],
-      cards: (
-        ["traffic.visitors", "traffic.views", "traffic.sessions"] as const
-      ).map((definitionId, index) => ({
-        visualization: "metric",
-        size: "fat",
-        titleKey: index === 0 ? "allSites" : undefined,
-        options: { trend: "area" },
-        slots: {
-          value: { definitionId, shape: "scalar", sources: ["primary"] },
-        },
-      })),
-    },
-  );
-  for (const [index, card] of extra.cards.entries())
-    config = addCard(config, card, extra.layout.items[index]?.size);
   return config;
 }
 
@@ -265,8 +257,11 @@ export function demoShowcaseDashboards(): DemoShowcaseDashboard[] {
     personal(
       "00000000-0000-4000-8000-00000000d004",
       "Store vs. corporate site",
-      "Two sites side by side, plus all sites combined",
-      comparisonConfig(),
+      "Two sites side by side",
+      fromTemplate("site-comparison", {
+        primary: site(STORE),
+        secondary: site(CORPORATE),
+      }),
     ),
     personal(
       "00000000-0000-4000-8000-00000000d005",
@@ -285,6 +280,18 @@ export function demoShowcaseDashboards(): DemoShowcaseDashboard[] {
       "Newsroom content",
       "What News Portal readers open and leave from",
       fromTemplate("content", { primary: site(NEWS) }),
+    ),
+    personal(
+      "00000000-0000-4000-8000-00000000d010",
+      "Newsroom readers by place",
+      "Where News Portal readers live and which languages they read in",
+      fromTemplate("geography", { primary: site(NEWS) }),
+    ),
+    personal(
+      "00000000-0000-4000-8000-00000000d011",
+      "Store today",
+      "E-Commerce Store visitors right now and what brought them today",
+      fromTemplate("today", { primary: site(STORE) }),
     ),
     {
       id: "00000000-0000-4000-8000-00000000d002",

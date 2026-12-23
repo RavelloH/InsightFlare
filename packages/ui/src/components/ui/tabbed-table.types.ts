@@ -35,6 +35,8 @@ export interface TabbedDataTableColumn<
   className?: string;
   headerClassName?: string;
   widthClassName?: string;
+  /** Text columns read from the start; numbers keep the default end. */
+  align?: "start" | "end";
 }
 
 export interface TabbedDataTableRowContext<

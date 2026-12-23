@@ -6,6 +6,8 @@ import {
   type AnalyticsProviderRegistry,
   typedQueryProviderFor,
 } from "@/lib/edge/analytics/application/provider-registry";
+import { isEntityExplore } from "@/lib/edge/analytics/contract/operations/explore";
+import { queryEntityExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/entity-explore";
 import { queryEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
 import { queryVisitExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/visit-explore";
 
@@ -32,6 +34,8 @@ export function registerExploreProviders(
           input,
           bounded,
         );
+      if (isEntityExplore(input))
+        return queryEntityExploreFromD1(options.env, input, bounded);
       const result = await queryEventExploreFromD1(
         options.env,
         options.siteId,

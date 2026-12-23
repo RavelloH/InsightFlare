@@ -4,6 +4,7 @@ import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
 import { describeCardDefinition } from "@/lib/custom-dashboards/server/card-data-capabilities";
 import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
+import type { ExploreSource } from "@/lib/edge/analytics/contract/operations/explore";
 import type { BrowserProducerState } from "@/lib/edge/sites/event-producer-selection";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
 
@@ -39,7 +40,7 @@ type DiscoveryPaging = {
   queryType?: QueryType;
   resourceType?: string;
   includeConfiguration?: boolean;
-  source?: "visit" | "event";
+  source?: ExploreSource;
 };
 function discoveryPage<T extends { id: string }>(
   entries: readonly T[],
@@ -113,17 +114,21 @@ export function describeMcpDiscovery(
             help: { topic: "query", item: "explore" },
           }
         : {}),
-      ...(explore && input.source === "visit" && type === "metric"
+      ...(explore &&
+      input.source &&
+      input.source !== "event" &&
+      type === "metric"
         ? {
             measureOperations: [
               "metric",
-              "count_distinct",
+              ...(input.source === "visit" ? ["count_distinct"] : []),
               "sum",
               "avg",
               "min",
               "max",
+              "count_present",
             ],
-            numericFields: explore.visit.numericFields,
+            numericFields: explore[input.source].numericFields,
             help: { topic: "query", item: "explore" },
           }
         : {}),
@@ -198,7 +203,8 @@ export function describeMcpDiscovery(
           ...describeCardDefinition(entry),
           help: { topic: "dashboard", item: "definitions" },
           availability:
-            "static definition; check actual binding source and permissions",
+            "static fixed definition; check V1 mcpDataRead or V2 canvasDataRead for the execution subset and authorize every query",
+          canvasHelp: { topic: "dashboard", item: "canvas_v2" },
         })),
         input,
       );
@@ -206,7 +212,9 @@ export function describeMcpDiscovery(
       Object.values(VISUALIZATIONS).map((entry) => ({
         ...entry,
         id: entry.type,
+        configVersion: 1,
         help: { topic: "dashboard", item: "visualizations" },
+        canvasHelp: { topic: "dashboard", item: "canvas_v2" },
       })),
       input,
     );

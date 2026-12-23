@@ -58,6 +58,10 @@ import {
   ServerEventsResponseSchema,
 } from "@/lib/api-v1/contract/dto/events";
 import {
+  ScopedExploreRequestSchema,
+  SiteExploreQueryDtoSchema,
+} from "@/lib/api-v1/contract/dto/explore";
+import {
   AnnotationResourcePageSchema,
   AnnotationResourceSchema,
   CreateAnnotationInputSchema,
@@ -143,6 +147,7 @@ import {
   AnalyticsTimeseriesResponseSchema,
   AnalyticsVisitorDetailResponseSchema,
   AnalyticsVisitorsSearchResponseSchema,
+  ScopedExploreResponseSchema,
   TeamAnalyticsSitesResponseSchema,
   TypedBatchResponseSchema,
 } from "@/lib/api-v1/contract/wire";
@@ -854,7 +859,6 @@ export const apiV1AnalyticsRevenueRouteRegistry = [
     ],
   },
 ] as const satisfies readonly ApiV1AnalyticsEventsRouteDescriptor<string>[];
-import { SiteExploreQueryDtoSchema } from "@/lib/api-v1/contract/dto/explore";
 export const apiV1AnalyticsEventsRouteRegistry = [
   {
     id: "site.analytics.explore",
@@ -2002,7 +2006,33 @@ export const apiV1BatchEligibleRouteIds = [
   "site.saved-filters.list",
   "site.saved-filters.get",
 ] as const;
+const teamExploreRoute = {
+  id: "team.analytics.explore",
+  lifecycle: "exposed",
+  method: "POST",
+  path: "/api/v1/team/analytics/explore",
+  operationId: "team.analytics.explore",
+  scopes: ["analytics:read"],
+  requestSchema: ScopedExploreRequestSchema,
+  responseSchema: ScopedExploreResponseSchema,
+  declaredErrors: [
+    "validation_failed",
+    "missing_scope",
+    "resource_not_found",
+    "method_not_allowed",
+    "not_acceptable",
+    "unsupported_media_type",
+    "payload_too_large",
+    "query_too_expensive",
+    "data_unavailable",
+    "request_cancelled",
+    "deadline_exceeded",
+    "internal_error",
+  ],
+} as const;
+
 export const apiV1RouteRegistry = [
+  teamExploreRoute,
   ...apiV1AnalyticsRouteRegistry,
   ...apiV1CoreRouteRegistry,
   ...apiV1AnalyticsComparisonRouteRegistry,

@@ -81,6 +81,7 @@ export interface TabbedDataTableViewProps<
   tabsListClassName?: string;
   tabTriggerClassName?: string;
   viewportClassName?: string;
+  scrollAxis?: "vertical" | "both";
   syncKey?: string | number | boolean | null;
   contentKey?: string | number;
   rowKeyPrefix?: string;
@@ -103,6 +104,16 @@ export interface TabbedDataTableViewProps<
   ) => void;
   formatNumber?: (value: number, row: TRow, tab: TTab) => ReactNode;
   animate?: boolean;
+  /** The rows keep their own order until a header is pressed, so no
+   * column shows as sorted. */
+  sortIdle?: boolean;
+  /** Share bars measure against the column total (default) or its largest
+   * value, for measures that do not add up. */
+  progressBasis?: "total" | "max";
+  /** A previous value drawn as a thin line along the row's foot, on the
+   * same scale as the share bar. */
+  progressReference?: (row: TRow, tab: TTab) => number | null | undefined;
+  progressReferenceColor?: string;
 }
 
 interface TabbedDataTableHeaderProps<
@@ -117,6 +128,7 @@ interface TabbedDataTableHeaderProps<
   labelColumnLabel?: string | ((tab: TabbedDataTableTab<TTab>) => string);
   sortActionLabel?: (columnLabel: string) => string;
   onSortChange: (tab: TTab, sort: TabbedDataTableSortState<TKey>) => void;
+  sortIdle?: boolean;
 }
 
 export function TabbedDataTableHeader<
@@ -131,6 +143,7 @@ export function TabbedDataTableHeader<
   labelColumnLabel,
   sortActionLabel,
   onSortChange,
+  sortIdle = false,
 }: TabbedDataTableHeaderProps<TTab, TRow, TKey>) {
   const tabMeta = tabs.find((candidate) => candidate.value === tab) ?? tabs[0];
   const firstColumnLabel =
@@ -145,7 +158,7 @@ export function TabbedDataTableHeader<
       </TableHead>
       {columns.map((column) => {
         const sortable = column.sortable !== false;
-        const active = sort.key === column.key;
+        const active = !sortIdle && sort.key === column.key;
 
         return (
           <TableHead
@@ -159,14 +172,19 @@ export function TabbedDataTableHeader<
             }
             className={cn("h-8 w-20 p-0", column.widthClassName)}
           >
-            <div className="flex justify-end px-2">
+            <div
+              className={cn(
+                "flex px-2",
+                column.align === "start" ? "justify-start" : "justify-end",
+              )}
+            >
               <button
                 type="button"
                 aria-label={
                   sortable ? sortActionLabel?.(column.label) : undefined
                 }
                 className={cn(
-                  "inline-flex items-center gap-1 whitespace-nowrap transition-colors",
+                  "inline-flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap transition-colors",
                   active ? "text-foreground" : "text-muted-foreground",
                   !sortable && "cursor-default",
                   column.headerClassName,
@@ -180,7 +198,9 @@ export function TabbedDataTableHeader<
                   });
                 }}
               >
-                {column.label}
+                <span className="truncate" title={column.label}>
+                  {column.label}
+                </span>
                 {sortable ? (
                   active ? (
                     sort.direction === "desc" ? (
@@ -233,6 +253,9 @@ interface TabbedDataTableRowsProps<
     context: TabbedDataTableRowContext<TRow, TTab, TKey>,
   ) => void;
   formatNumber?: (value: number, row: TRow, tab: TTab) => ReactNode;
+  progressBasis?: "total" | "max";
+  progressReference?: (row: TRow, tab: TTab) => number | null | undefined;
+  progressReferenceColor?: string;
 }
 
 export function TabbedDataTableRows<
@@ -255,6 +278,9 @@ export function TabbedDataTableRows<
   getRowClassName,
   onRowClick,
   formatNumber,
+  progressBasis = "total",
+  progressReference,
+  progressReferenceColor = "var(--muted-foreground)",
 }: TabbedDataTableRowsProps<TTab, TRow, TKey>) {
   const reduceMotion = useReducedMotion() ?? false;
   const progressColumn =
@@ -265,20 +291,27 @@ export function TabbedDataTableRows<
             ? column.key === sort.key
             : column.key === progress,
         ) ?? columns[0]);
-  const progressTotal = progressColumn
-    ? rows.reduce(
-        (sum, row) =>
-          sum +
-          Math.max(
-            0,
-            Number(
-              progressColumn.sortValue?.(row, tab) ??
-                progressColumn.getValue(row, tab),
-            ),
-          ),
-        0,
-      )
-    : 0;
+  const progressOf = (row: TRow) => {
+    if (!progressColumn) return 0;
+    const value = Number(
+      progressColumn.sortValue?.(row, tab) ?? progressColumn.getValue(row, tab),
+    );
+    return Number.isFinite(value) ? Math.max(0, value) : 0;
+  };
+  const referenceOf = (row: TRow) => {
+    const value = Number(progressReference?.(row, tab) ?? 0);
+    return Number.isFinite(value) ? Math.max(0, value) : 0;
+  };
+  const progressTotal = !progressColumn
+    ? 0
+    : progressBasis === "max"
+      ? Math.max(
+          0,
+          ...rows.flatMap((row) => [progressOf(row), referenceOf(row)]),
+        )
+      : rows.reduce((sum, row) => sum + progressOf(row), 0);
+  const share = (value: number) =>
+    progressTotal > 0 ? Math.min(100, (value / progressTotal) * 100) : 0;
 
   return (
     <AnimatePresence initial={false} mode="popLayout">
@@ -288,19 +321,8 @@ export function TabbedDataTableRows<
           getRowKey?.(row, tab) ??
           row.key ??
           String(index);
-        const rowValue = progressColumn
-          ? Math.max(
-              0,
-              Number(
-                progressColumn.sortValue?.(row, tab) ??
-                  progressColumn.getValue(row, tab),
-              ),
-            )
-          : 0;
-        const progressPercent =
-          progressColumn && progressTotal > 0
-            ? Math.min(100, (rowValue / progressTotal) * 100)
-            : 0;
+        const progressPercent = share(progressOf(row));
+        const referencePercent = share(referenceOf(row));
         const context = { row, tab, sort, source };
         const active =
           rowAdapter?.getActive?.(row, tab) ??
@@ -325,14 +347,20 @@ export function TabbedDataTableRows<
               getRowClassName?.(row, context),
             )}
             style={
-              progressColumn
-                ? {
-                    backgroundImage:
-                      "linear-gradient(90deg, var(--muted) 0%, var(--muted) 100%)",
-                    backgroundSize: `${progressPercent.toFixed(2)}% 100%`,
-                    backgroundPosition: "left top",
-                  }
-                : undefined
+              !progressColumn
+                ? undefined
+                : referencePercent > 0
+                  ? {
+                      backgroundImage: `linear-gradient(90deg, ${progressReferenceColor} 0%, ${progressReferenceColor} 100%), linear-gradient(90deg, var(--muted) 0%, var(--muted) 100%)`,
+                      backgroundSize: `${referencePercent.toFixed(2)}% 2px, ${progressPercent.toFixed(2)}% 100%`,
+                      backgroundPosition: "left bottom, left top",
+                    }
+                  : {
+                      backgroundImage:
+                        "linear-gradient(90deg, var(--muted) 0%, var(--muted) 100%)",
+                      backgroundSize: `${progressPercent.toFixed(2)}% 100%`,
+                      backgroundPosition: "left top",
+                    }
             }
             onClick={() => (rowAdapter?.onClick ?? onRowClick)?.(row, context)}
           >
@@ -352,8 +380,9 @@ export function TabbedDataTableRows<
                   <div
                     className={cn(
                       columnIndex === columns.length - 1
-                        ? "px-4 py-2 text-right"
-                        : "px-2 py-2 text-right",
+                        ? "px-4 py-2"
+                        : "px-2 py-2",
+                      column.align === "start" ? "text-left" : "text-right",
                       column.className,
                     )}
                   >
@@ -403,6 +432,7 @@ export function TabbedDataTableView<
   tabsListClassName,
   tabTriggerClassName,
   viewportClassName,
+  scrollAxis,
   syncKey,
   contentKey,
   rowKeyPrefix,
@@ -416,6 +446,10 @@ export function TabbedDataTableView<
   onRowClick,
   formatNumber,
   animate = true,
+  sortIdle = false,
+  progressBasis,
+  progressReference,
+  progressReferenceColor,
 }: TabbedDataTableViewProps<TTab, TRow, TKey>) {
   const controlled = value !== undefined;
   const [internalTab, setInternalTab] = useState<TTab>(
@@ -541,6 +575,9 @@ export function TabbedDataTableView<
         getRowClassName={getRowClassName}
         onRowClick={onRowClick}
         formatNumber={formatNumber}
+        progressBasis={progressBasis}
+        progressReference={progressReference}
+        progressReferenceColor={progressReferenceColor}
       />
     );
   const loadMoreSkeletonRows =
@@ -577,6 +614,7 @@ export function TabbedDataTableView<
       tabsListClassName={tabsListClassName}
       tabTriggerClassName={tabTriggerClassName}
       viewportClassName={viewportClassName}
+      scrollAxis={scrollAxis}
       syncKey={syncKey ?? `${activeTab}:${activeRows.length}`}
     >
       <DataTableSwitch
@@ -596,6 +634,7 @@ export function TabbedDataTableView<
             labelColumnLabel={labelColumnLabel}
             sortActionLabel={sortActionLabel}
             onSortChange={handleSortChange}
+            sortIdle={sortIdle}
           />
         }
         rows={contentRows}

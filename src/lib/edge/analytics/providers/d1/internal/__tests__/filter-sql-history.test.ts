@@ -229,6 +229,38 @@ describe("P5 SQL-only site coverage time resolution", () => {
     });
   });
 
+  it("allows authorized empty team Visit Explore without using another site's history", async () => {
+    const time = { ...clock, fullHistory: true };
+    const filters = prepared('first(EVENT).name eq "purchase"', time);
+    const input = {
+      context: { subject: { kind: "team", authorizedSiteIds: [] } },
+      source: "visit",
+      time,
+      filters: attachScopedFilterMetadata(filters, {
+        ...scopedFilterMetadata(filters)!,
+        siteIds: [],
+      }),
+    };
+    const next = vi.fn(async (query) => query);
+    const middleware = d1FilterSqlHistoryMiddleware({} as Env);
+    expect(await middleware("explore", input, next)).toBe(input);
+    await expect(
+      middleware(
+        "explore",
+        {
+          ...input,
+          filters: parseFilterDsl(
+            'first(EVENT).name eq "purchase"',
+            analyticsFilterRegistry,
+          ),
+        },
+        next,
+      ),
+    ).rejects.toBeInstanceOf(AnalyticsProviderDomainError);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(queryD1All).not.toHaveBeenCalled();
+  });
+
   it("shares coverage for both Comparison sides instead of reading each twice", async () => {
     const middleware = d1FilterSqlHistoryMiddleware({} as Env);
     const fullHistory = { ...clock, fullHistory: true };

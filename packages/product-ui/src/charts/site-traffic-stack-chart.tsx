@@ -21,6 +21,12 @@ import { Spinner } from "@insightflare/ui/spinner";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { cn } from "../utils/cn";
+import {
+  CHART_GRID,
+  CHART_MIN_TICK_GAP,
+  CHART_TICK,
+  chartPlotMargin,
+} from "./chart-chrome";
 import { displayCategoryColor } from "./chart-colors";
 import { intlLocale, numberFormat } from "./chart-format";
 import { formatI18nTemplate } from "./chart-format";
@@ -613,7 +619,7 @@ const SiteTrafficStackPlot = memo(function SiteTrafficStackPlot({
       >
         <BarChart
           data={chartData}
-          margin={{ left: 0, right: 8 }}
+          margin={chartPlotMargin(true, 8)}
           barCategoryGap="12%"
           barGap={2}
           onMouseMove={(state) => {
@@ -633,7 +639,7 @@ const SiteTrafficStackPlot = memo(function SiteTrafficStackPlot({
             onHoverPoint(null);
           }}
         >
-          <CartesianGrid vertical={false} />
+          <CartesianGrid {...CHART_GRID} />
           <XAxis
             dataKey="timestampMs"
             tickFormatter={(value) =>
@@ -641,8 +647,9 @@ const SiteTrafficStackPlot = memo(function SiteTrafficStackPlot({
             }
             tickLine={false}
             axisLine={false}
+            tick={CHART_TICK}
             tickMargin={8}
-            minTickGap={14}
+            minTickGap={CHART_MIN_TICK_GAP}
           />
           <YAxis
             width={yAxisWidth}
@@ -652,6 +659,7 @@ const SiteTrafficStackPlot = memo(function SiteTrafficStackPlot({
             allowDecimals={false}
             tickLine={false}
             axisLine={false}
+            tick={CHART_TICK}
             tickMargin={4}
           />
           <ChartTooltip

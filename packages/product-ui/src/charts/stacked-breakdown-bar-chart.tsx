@@ -9,6 +9,12 @@ import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
 
 import { cn } from "../utils/cn";
 import {
+  CHART_GRID,
+  CHART_MIN_TICK_GAP,
+  CHART_TICK,
+  chartPlotMargin,
+} from "./chart-chrome";
+import {
   numberFormat,
   percentFormat,
   percentFormatWithOneDecimal,
@@ -326,7 +332,7 @@ export const StackedBreakdownBarChart = memo(function StackedBreakdownBarChart({
           accessibilityLayer
           data={chartData}
           layout="vertical"
-          margin={{ top: 8, right: 12, bottom: 8, left: 12 }}
+          margin={chartPlotMargin(true, 8)}
           barCategoryGap={hasComparison ? 4 : 12}
           barGap={hasComparison ? 2 : 0}
           onMouseMove={(state) => {
@@ -336,14 +342,15 @@ export const StackedBreakdownBarChart = memo(function StackedBreakdownBarChart({
           }}
           onMouseLeave={() => setHoveredRowKey(null)}
         >
-          <CartesianGrid horizontal={false} />
+          <CartesianGrid {...CHART_GRID} vertical horizontal={false} />
           <XAxis
             type="number"
             domain={[0, 1]}
             tickLine={false}
             axisLine={false}
+            tick={CHART_TICK}
             tickMargin={8}
-            minTickGap={24}
+            minTickGap={CHART_MIN_TICK_GAP}
             tickFormatter={(value) => percentFormat(locale, Number(value ?? 0))}
           />
           <YAxis
@@ -351,6 +358,7 @@ export const StackedBreakdownBarChart = memo(function StackedBreakdownBarChart({
             dataKey="category"
             tickLine={false}
             axisLine={false}
+            tick={CHART_TICK}
             width={categoryAxisWidth}
           />
           <ChartTooltip

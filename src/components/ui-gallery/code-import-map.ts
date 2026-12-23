@@ -1,5 +1,6 @@
 import type { ElementType } from "react";
 import * as productAnalyticsTooltip from "@insightflare/product-ui/analytics-tooltip";
+import * as productCanvasCharts from "@insightflare/product-ui/canvas-charts";
 import * as productCharts from "@insightflare/product-ui/charts";
 import * as productDetailDrawer from "@insightflare/product-ui/detail-drawer";
 import * as productEvents from "@insightflare/product-ui/events";
@@ -149,6 +150,10 @@ const sourceModules: readonly {
   {
     source: "@insightflare/product-ui/technology",
     exports: productTechnology,
+  },
+  {
+    source: "@insightflare/product-ui/canvas-charts",
+    exports: productCanvasCharts,
   },
   { source: "@insightflare/product-ui/retention", exports: productRetention },
   { source: "@insightflare/product-ui/sharing", exports: productSharing },

@@ -144,12 +144,12 @@ const additional: SharedSkill[] = [
       "Return the saved dashboard ID and verified configuration; distinguish configuration verification from data execution.",
     mcp: {
       tools: ["discover", "get_help", "get_resource", "save_resource", "query"],
-      queries: ["event_types"],
+      queries: ["event_types", "explore"],
       steps: [
         "Discover accessible data sources, existing goals/funnels and observed event names; select metrics that answer the requested question.",
-        "Read dashboard/layout, visualizations, definitions, bindings, calculations and examples. Use real definition IDs and allowed shapes/sizes.",
+        "Read dashboard/canvas_v2, layout, definitions and examples. Use allowed fixed definitions or a validated Explore query. Address a real output field by datasetId and fieldId; respect the four allowed sizes.",
         "Arrange the base layout and consider 2/4-column overrides. Validate the complete config with dryRun.",
-        "Execute with a unique idempotencyKey, read includeConfig=true and compare the stored config. Read each relevant card with get_resource(view=data,cardId). Inspect all binding statuses; report unsupported or partial results and distinguish actual data from browser rendering. Independently query relevant source metrics when needed.",
+        "Execute with a unique idempotencyKey, read includeConfig=true with configVersion=2 and compare the config. Read each selected card with get_resource(view=data,cardId,configVersion=2). Inspect actual query/transform status and dataset completeness; report unavailable/partial separately from verified data and browser rendering.",
       ],
     },
   },
@@ -163,8 +163,8 @@ const additional: SharedSkill[] = [
     mcp: {
       tools: ["get_resource", "save_resource", "get_help"],
       steps: [
-        "Read the full dashboard and identify the specific cards to change.",
-        "Consult dashboard/editing and layout; use cardEdits for targeted updates, size for new cards, and current expectedVersion.",
+        "Read includeConfig=true with configVersion=2 and identify the cards to change. Compare storedConfigVersion when supplied; read-only normalization does not persist migration.",
+        "Consult dashboard/editing and layout; use cardEdits for targeted updates, size for new cards, and expectedVersion from the latest read. Do not overwrite stored V2 with a V1 card or use configVersion as the revision.",
         "Preview, execute, then read back. On conflict, reread and reconcile rather than blindly overwrite.",
       ],
     },

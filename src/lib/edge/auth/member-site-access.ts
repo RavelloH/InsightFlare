@@ -81,6 +81,34 @@ export function memberSiteIdsFromInvitePayload(
   return [];
 }
 
+/** The one team every listed site belongs to, or null. Membership only: the
+ * caller still has to authorize the viewer for that team. */
+export async function readSiteSetTeam(
+  env: Env,
+  siteIds: readonly string[],
+): Promise<string | null> {
+  const teams = new Set<string | null>();
+  const client = database(env);
+  for (
+    let index = 0;
+    index < siteIds.length;
+    index += MAX_SITE_IDS_WITH_TEAM_BINDING
+  ) {
+    const chunk = siteIds.slice(index, index + MAX_SITE_IDS_WITH_TEAM_BINDING);
+    const sites = scan(schema.sites);
+    const matching = filter(sites, inList(sites.columns.id, chunk));
+    const rows = await client.all(
+      compileD1Query(project(matching, { teamId: matching.columns.team_id }), {
+        tag: "auth.sites.all",
+      }),
+    );
+    if (rows.results.length !== chunk.length) return null;
+    for (const { teamId } of rows.results) teams.add(teamId);
+  }
+  const [team] = teams;
+  return teams.size === 1 ? (team ?? null) : null;
+}
+
 export async function assertSitesBelongToTeam(
   env: Env,
   teamId: string,

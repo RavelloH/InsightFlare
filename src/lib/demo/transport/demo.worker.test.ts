@@ -93,6 +93,36 @@ describe("shared Demo worker message boundary", () => {
     expect(mocks.snapshot).toHaveBeenCalledOnce();
   });
 
+  it("publishes successful draft analytics without a checkpoint, while durable dashboard POST still checkpoints", async () => {
+    const preview =
+      "/api/private/dashboards/example?configVersion=2&view=data&cardId=card";
+    const create = "/api/private/dashboards?configVersion=2";
+    mocks.query.mockResolvedValueOnce({
+      status: 200,
+      payload: { data: "preview" },
+    });
+    mocks.query.mockResolvedValueOnce({
+      status: 201,
+      payload: { dashboard: "created" },
+    });
+    dispatch({ id: 1, url: preview, method: "POST", body: { config: {} } });
+    dispatch({ id: 2, url: create, method: "POST", body: { config: {} } });
+    await fence();
+    expect(mocks.snapshot).toHaveBeenCalledOnce();
+    expect(mocks.query).toHaveBeenNthCalledWith(1, preview, "POST", {
+      config: {},
+    });
+    expect(post).toHaveBeenNthCalledWith(1, {
+      id: 1,
+      result: { status: 200, payload: { data: "preview" } },
+    });
+    expect(post).toHaveBeenNthCalledWith(2, {
+      id: 2,
+      result: { status: 201, payload: { dashboard: "created" } },
+      state: checkpoint,
+    });
+  });
+
   it("reports query failures without poisoning later work", async () => {
     mocks.query
       .mockRejectedValueOnce(new Error("query failed"))

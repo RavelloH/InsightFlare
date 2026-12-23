@@ -80,6 +80,8 @@ export type PagesDashboardListRequestOptions = Omit<
 };
 export type FetchPrivateJsonOptions = {
   transport?: PrivateReadTransport;
+  /** Once-only handoff miss; the caller may route this read through its own batch. */
+  deferredFallback?: PrivateReadTransport;
   batchOverview?: boolean;
   signal?: AbortSignal;
   dedupe?: boolean;

@@ -1,9 +1,12 @@
 import { sessionBounceRatio } from "@/lib/analytics/calculation";
+import { AnalyticsProviderDomainError } from "@/lib/edge/analytics/application/errors";
 import {
   buildCalendarBucketPlan,
   createTimeRange,
   normalizeReportingTimeZone,
 } from "@/lib/edge/analytics/contract";
+import { SCOPED_VISIT_HOURLY_MAX_BUCKETS } from "@/lib/edge/analytics/contract/operations/explore";
+import type { QueryTime } from "@/lib/edge/analytics/contract/types";
 import { ONE_DAY_MS, ONE_HOUR_MS } from "@/lib/edge/utils";
 
 import { type Interval, type QueryWindow } from "./core-types";
@@ -48,6 +51,52 @@ export interface TimeBucket {
   startMs: number;
   endExclusiveMs: number;
 }
+export function completeScopedHourlyGrid({
+  range,
+  reportingTimeZone,
+}: Pick<QueryTime, "range" | "reportingTimeZone">): TimeBucket[] {
+  const rejectWindow = () => {
+    throw new AnalyticsProviderDomainError({
+      kind: "invalid-input",
+      issues: [
+        {
+          path: "query.timeRange",
+          code: "unsupported_hourly_window",
+          message:
+            "Use a half-open window aligned to complete local-hour boundaries in the reporting time zone.",
+        },
+      ],
+    });
+  };
+  if (/^[+-]/.test(reportingTimeZone)) rejectWindow();
+  let calendar: ReturnType<typeof buildCalendarBucketPlan>;
+  try {
+    calendar = buildCalendarBucketPlan({
+      range,
+      granularity: "hour",
+      reportingTimeZone,
+      maxBuckets: SCOPED_VISIT_HOURLY_MAX_BUCKETS,
+    });
+  } catch (error) {
+    if (error instanceof RangeError) return rejectWindow();
+    throw error;
+  }
+  if (calendar.truncated)
+    throw new AnalyticsProviderDomainError({
+      kind: "query-cost-exceeded",
+      cost: 10_000,
+    });
+  if (
+    calendar.buckets[0]?.startMs !== range.startMs ||
+    calendar.buckets.at(-1)?.endExclusiveMs !== range.endExclusiveMs
+  )
+    rejectWindow();
+  return calendar.buckets.map((bucket) => ({
+    ...bucket,
+    timestampMs: bucket.startMs,
+  }));
+}
+
 export interface TimeBucketCase {
   sql: string;
   bindings: number[];

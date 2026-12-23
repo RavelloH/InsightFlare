@@ -5,10 +5,13 @@ export type {
 } from "./change-quadrant-chart";
 export { ChangeQuadrantChart } from "./change-quadrant-chart";
 export { changeQuadrantChartContract } from "./change-quadrant-chart.contract";
+export * from "./chart-chrome";
 export {
   buildComplementaryOklchPalette,
   buildDisplayCategoryPalette,
 } from "./chart-colors";
+export * from "./chart-palette";
+export * from "./chart-svg-kit";
 export type { ChartAxisDateFormat } from "./chart-time";
 export type { DonutChartDataPoint, DonutChartProps } from "./donut-chart";
 export { DonutChart } from "./donut-chart";
@@ -28,6 +31,7 @@ export {
   EventTrendLegend,
 } from "./event-trend-bar-chart";
 export { eventTrendBarChartContract } from "./event-trend-bar-chart.contract";
+export { HoverHint } from "./hover-hint";
 export type {
   LatencyPercentileChartLabels,
   LatencyPercentileChartPoint,

@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { analyticsTooltipContract } from "@insightflare/product-ui/analytics-tooltip";
+import { canvasPairsChartContract } from "@insightflare/product-ui/canvas-charts";
 import {
   changeQuadrantChartContract,
   donutChartContract,
@@ -1982,6 +1983,19 @@ const galleryContracts = {
       ),
     ]),
   ]),
+  canvasPairs: registerPropCards(canvasPairsChartContract, [
+    propCard("scene", [
+      ...canvasPairsChartContract.fixtures.map((fixture) =>
+        propValue(
+          fixture.props.scene.mode,
+          fixture.title,
+          { scene: fixture.props.scene, legend: fixture.props.legend },
+          false,
+        ),
+      ),
+    ]),
+    propCard("showAxes", [propValue(true), propValue(false)]),
+  ]),
   retention: registerPropCards(retentionMatrixContract, [
     propCard("loading", [propValue(false), propValue(true)]),
     propCard("comparisonLabel", [
@@ -2744,6 +2758,13 @@ export const uiGalleryRegistry: readonly UiGalleryEntry[] = [
     apiEntry: "@insightflare/product-ui/goals",
     previewAlignment: "start",
     contract: galleryContracts.goalTimeseries,
+  },
+  {
+    slug: "canvas-pairs",
+    packageType: "product-ui",
+    apiEntry: "@insightflare/product-ui/canvas-charts",
+    previewAlignment: "start",
+    contract: galleryContracts.canvasPairs,
   },
   {
     slug: "retention",

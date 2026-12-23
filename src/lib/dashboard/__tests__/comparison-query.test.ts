@@ -67,6 +67,24 @@ describe("resolveDashboardComparisonQuery", () => {
     });
   });
 
+  it("preserves explicit reference provenance even when the active filter is identical", () => {
+    const samePredicate = resolveDashboardComparisonQuery(
+      new URLSearchParams(
+        "compare=previous&compareFilter%5Bpage.path%5D=%2Fdocs",
+      ),
+      currentWindow,
+      currentFilters,
+    );
+    expect(samePredicate?.explicitFilter?.root).toEqual(currentFilters.root);
+    const inherited = resolveDashboardComparisonQuery(
+      new URLSearchParams("compare=previous"),
+      currentWindow,
+      currentFilters,
+    );
+    expect(inherited?.explicitFilter).toBeUndefined();
+    expect(inherited?.filters).toEqual(currentFilters);
+  });
+
   it("defaults a custom comparison filter to auto scope", () => {
     const result = resolveDashboardComparisonQuery(
       new URLSearchParams(

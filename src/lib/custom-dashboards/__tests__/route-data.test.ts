@@ -5,9 +5,10 @@ import {
   dashboardDetailQueryOptions,
   dashboardKeys,
 } from "@/lib/custom-dashboards/client/api";
+import { migrateDashboardConfigV1 } from "@/lib/custom-dashboards/contract/config-v2";
 import { demoOverviewConfig } from "@/lib/custom-dashboards/demo/store";
+import { startCanvasDashboardReads } from "@/lib/custom-dashboards/server/canvas-initial-reads";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
-import { startDashboardReads } from "@/lib/custom-dashboards/server/initial-reads";
 import { getDashboardRuntime } from "@/lib/dashboard/server";
 import { resolveDashboardSession } from "@/lib/edge/analytics/providers/d1/operations/team-dashboard";
 
@@ -33,8 +34,8 @@ vi.mock("@/lib/edge/analytics/providers/d1/operations/team-dashboard", () => ({
 vi.mock("@/lib/custom-dashboards/server/dashboards", () => ({
   handleDashboards: vi.fn(),
 }));
-vi.mock("@/lib/custom-dashboards/server/initial-reads", () => ({
-  startDashboardReads: vi.fn(),
+vi.mock("@/lib/custom-dashboards/server/canvas-initial-reads", () => ({
+  startCanvasDashboardReads: vi.fn(),
 }));
 
 const { loadCustomDashboardPage } =
@@ -46,9 +47,9 @@ const load = loadCustomDashboardPage as unknown as (input: {
 const id = "00000000-0000-4000-8000-00000000d001";
 const session = { userId: "u1" };
 const body = JSON.stringify({
-  dashboard: { id, config: demoOverviewConfig() },
+  dashboard: { id, config: migrateDashboardConfigV1(demoOverviewConfig()) },
 });
-const reads = { "/api/private/overview?x": Promise.resolve(null) };
+const reads = { "/api/private/dashboards/d1?view=data": Promise.resolve(null) };
 
 describe("SSR dashboard page", () => {
   beforeEach(() => {
@@ -62,7 +63,7 @@ describe("SSR dashboard page", () => {
     vi.mocked(handleDashboards).mockImplementation(
       async () => new Response(body),
     );
-    vi.mocked(startDashboardReads).mockResolvedValue(reads as never);
+    vi.mocked(startCanvasDashboardReads).mockResolvedValue(reads as never);
   });
 
   it("reads the config through the private handler and starts card reads", async () => {
@@ -70,12 +71,16 @@ describe("SSR dashboard page", () => {
       load({ data: { dashboardId: id, search: "" } }),
     ).resolves.toEqual({ detail: body, reads });
     const [request, , input] = vi.mocked(handleDashboards).mock.calls[0]!;
-    expect(request.url).toBe(`https://app.test/api/private/dashboards/${id}`);
+    expect(request.url).toBe(
+      `https://app.test/api/private/dashboards/${id}?configVersion=2`,
+    );
     expect(request.method).toBe("GET");
     expect(input).toEqual({ session, dashboardId: id });
-    expect(vi.mocked(startDashboardReads).mock.calls[0]![0].cards).toHaveLength(
-      6,
-    );
+    const [config, , actor] = vi.mocked(startCanvasDashboardReads).mock
+      .calls[0]!;
+    expect(config.cards).toHaveLength(6);
+    expect(config.version).toBe(2);
+    expect(actor).toEqual({ dashboardId: id, dashboardTeamId: null, session });
   });
 
   it("streams no card reads when the URL changes the first requests", async () => {
@@ -94,7 +99,7 @@ describe("SSR dashboard page", () => {
     await expect(
       load({ data: { dashboardId: id, search: "" } }),
     ).resolves.toMatchObject({ reads: {} });
-    expect(startDashboardReads).toHaveBeenCalledTimes(1);
+    expect(startCanvasDashboardReads).toHaveBeenCalledTimes(1);
   });
 
   it("falls back to the browser when unauthorized or failing", async () => {

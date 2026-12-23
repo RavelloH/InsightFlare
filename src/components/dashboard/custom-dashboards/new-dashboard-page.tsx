@@ -19,10 +19,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import {
-  createDashboard,
+  createCanvasDashboard,
   dashboardKeys,
 } from "@/lib/custom-dashboards/client/api";
 import { dashboardConfigSchema } from "@/lib/custom-dashboards/contract/config";
+import { migrateDashboardConfigV1 } from "@/lib/custom-dashboards/contract/config-v2";
 import { BASE_LAYOUT_COLUMNS } from "@/lib/custom-dashboards/contract/sizes";
 import {
   DASHBOARD_TEMPLATES,
@@ -119,7 +120,7 @@ export function NewDashboardPage({
   const create = useMutation({
     mutationFn: () => {
       if (!config) throw new Error("template sources are incomplete");
-      return createDashboard({
+      return createCanvasDashboard({
         teamId,
         name:
           settings.name.trim() ||
@@ -128,13 +129,16 @@ export function NewDashboardPage({
             : copy.create.defaultName),
         description: settings.description,
         visibility: teamId ? settings.visibility : "private",
-        config,
+        config: migrateDashboardConfigV1(config),
       });
     },
     onSuccess: ({ dashboard }) => {
-      queryClient.setQueryData(dashboardKeys.detail(userId, dashboard.id), {
-        dashboard,
-      });
+      queryClient.setQueryData(
+        dashboardKeys.canvasDetail(userId, dashboard.id),
+        {
+          dashboard,
+        },
+      );
       void queryClient.invalidateQueries({
         queryKey: [...dashboardKeys.all(userId), "list"],
       });

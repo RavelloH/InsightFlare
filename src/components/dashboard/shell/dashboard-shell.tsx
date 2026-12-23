@@ -1281,7 +1281,7 @@ export function DashboardShell({
                     </BreadcrumbList>
                   </Breadcrumb>
                 </div>
-                <div className="ml-auto flex min-w-0 items-center gap-1">
+                <div className="ml-auto flex min-w-0 items-center gap-2">
                   {isCustomDashboardRoute && !isNewDashboardRoute ? (
                     <div
                       id={

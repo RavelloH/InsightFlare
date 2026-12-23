@@ -189,7 +189,7 @@ describe("P3–P5 full legal advanced AST SQL compile coverage", () => {
 });
 
 describe("P5 actual production provider wiring for every declared scoped operation", () => {
-  it("registers every implemented scoped consumer, including only site-level Explore", () => {
+  it("registers every implemented scoped consumer, including site and team Explore", () => {
     const env = { DB: {} } as never;
     const site = createD1SiteProviderRegistry({ env, siteId: "site-a" });
     registerComparisonQueryProviders(
@@ -203,7 +203,7 @@ describe("P5 actual production provider wiring for every declared scoped operati
       .map(([operation]) => operation);
     expect(scoped).toHaveLength(38);
     expect(site.resolve("explore")).toBeDefined();
-    expect(team.resolve("explore")).toBeUndefined();
+    expect(team.resolve("explore")).toBeDefined();
     for (const operation of scoped.filter(
       (name) => name !== "team-dashboard",
     )) {
@@ -214,5 +214,7 @@ describe("P5 actual production provider wiring for every declared scoped operati
     }
     // Team dashboard is composed through the private SSR query runtime,
     // not through a synthetic D1 site/team API v1 provider.
+    expect(site.resolve("team-dashboard")).toBeUndefined();
+    expect(team.resolve("team-dashboard")).toBeUndefined();
   });
 });

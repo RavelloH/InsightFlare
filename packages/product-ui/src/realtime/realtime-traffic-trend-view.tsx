@@ -24,6 +24,13 @@ import {
   YAxis,
 } from "recharts";
 
+import {
+  CHART_GRID,
+  CHART_LEGEND_CONTENT_CLASS,
+  CHART_MIN_TICK_GAP,
+  CHART_TICK,
+  chartPlotMargin,
+} from "../charts/chart-chrome";
 import { cn } from "../utils/cn";
 
 export interface RealtimeTrafficTrendDataPoint {
@@ -197,7 +204,7 @@ export function RealtimeTrafficTrendView({
             )}
             onChartResize={handleChartResize}
           >
-            <AreaChart data={chartData} margin={{ left: 0, right: 8, top: 8 }}>
+            <AreaChart data={chartData} margin={chartPlotMargin(true, 8)}>
               <defs>
                 <linearGradient
                   id={`${gradientId}-visitors`}
@@ -236,13 +243,14 @@ export function RealtimeTrafficTrendView({
                   />
                 </linearGradient>
               </defs>
-              <CartesianGrid vertical={false} />
+              <CartesianGrid {...CHART_GRID} />
               <XAxis
                 dataKey="label"
                 tickLine={false}
                 axisLine={false}
+                tick={CHART_TICK}
                 tickMargin={8}
-                minTickGap={24}
+                minTickGap={CHART_MIN_TICK_GAP}
               />
               <YAxis
                 width={yAxisWidth}
@@ -250,6 +258,7 @@ export function RealtimeTrafficTrendView({
                 allowDecimals={false}
                 tickLine={false}
                 axisLine={false}
+                tick={CHART_TICK}
                 tickMargin={4}
               />
               <ChartTooltip
@@ -296,7 +305,11 @@ export function RealtimeTrafficTrendView({
                 isAnimationActive={!loading}
                 animationDuration={280}
               />
-              <ChartLegend content={<ChartLegendContent />} />
+              <ChartLegend
+                content={
+                  <ChartLegendContent className={CHART_LEGEND_CONTENT_CLASS} />
+                }
+              />
             </AreaChart>
           </ChartContainer>
           <div

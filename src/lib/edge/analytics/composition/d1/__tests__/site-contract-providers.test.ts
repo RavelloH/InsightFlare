@@ -52,6 +52,7 @@ vi.mock(
 import { AnalyticsProviderRegistry } from "@/lib/edge/analytics/application/provider-registry";
 import {
   dimensionExpression,
+  overviewTabData,
   registerSiteContractProviders,
 } from "@/lib/edge/analytics/composition/d1/site";
 import {
@@ -93,6 +94,7 @@ import {
   readSitePerformanceTimeseries,
 } from "@/lib/edge/analytics/providers/d1/operations/site-performance";
 import type { Env } from "@/lib/edge/types";
+import { InvalidCursorError } from "@/lib/pagination";
 const env = {} as Env;
 const siteId = "site-provider";
 const time = createQueryTime(0, 100, "UTC", 100);
@@ -388,5 +390,84 @@ describe("D1 site contract provider pagination routing", () => {
     expect(() => dimensionExpression("custom.dimension")).toThrow(
       "unsupported-dimension",
     );
+  });
+});
+
+describe("D1 site providers with a cursor they did not issue", () => {
+  const env = {
+    DAILY_SALT_SECRET: "test-secret",
+    MAIN_SECRET: "test-secret",
+  } as unknown as Env;
+  const options = { env, siteId };
+  const read = (tab: string, fields: Record<string, unknown> = {}) =>
+    overviewTabData(
+      options,
+      input({
+        mode: "overview-tab",
+        tab,
+        limit: 1,
+        cursor: "forged",
+        ...fields,
+      }),
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(decodeDimensionCursor).mockResolvedValue(null);
+    vi.mocked(decodeSessionPathDimensionCursor).mockResolvedValue(null);
+    vi.mocked(decodePagesCursor).mockResolvedValue(null);
+    vi.mocked(decodeReferrersCursor).mockResolvedValue(null);
+  });
+
+  it.each([
+    "page.path",
+    "page.title",
+    "page.entry",
+    "page.exit",
+    "source.domain",
+    "source.link",
+    "source.channel",
+    "client.browser",
+    "client.deviceType",
+    "utm.source",
+    "geo.country",
+    "geo.city",
+  ])("rejects it for the %s overview tab", async (tab) => {
+    await expect(read(tab)).rejects.toThrow(InvalidCursorError);
+    expect(queryDimensionPageFromD1).not.toHaveBeenCalled();
+    expect(querySessionPathDimensionPageFromD1).not.toHaveBeenCalled();
+    expect(queryReferrersPageFromD1).not.toHaveBeenCalled();
+  });
+
+  it.each(["page.entry", "page.exit", "client.browser"])(
+    "rejects it for the compared %s tab",
+    async (tab) => {
+      const side = { time, filters: EMPTY_FILTER_DOCUMENT };
+      await expect(
+        read(tab, {
+          comparison: { metric: "views", sortBy: "current", direction: "desc" },
+          current: side,
+          reference: side,
+        }),
+      ).rejects.toThrow(InvalidCursorError);
+    },
+  );
+
+  it.each([
+    ["session.entryPath", "session-dimension"],
+    ["client.browser", "dimension"],
+  ])("rejects it when paging the %s dimension", async (dimension) => {
+    await expect(
+      providers()
+        .resolve("dimension")!
+        .execute(
+          input({
+            dimension,
+            page: { limit: 1, cursor: "forged" },
+            limit: 1,
+            cursor: "forged",
+          }),
+        ),
+    ).rejects.toThrow(InvalidCursorError);
   });
 });

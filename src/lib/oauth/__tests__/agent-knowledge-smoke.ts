@@ -141,6 +141,7 @@ export async function runAgentKnowledgeWorkflow(call: Call) {
       ...dashboard,
       includeConfig: true,
     });
+    expect(stored.data.configVersion).toBe(2);
     expect(stored.data.config.cards).toHaveLength(4);
     for (const savedCard of stored.data.config.cards) {
       const result = await read("get_resource", {
@@ -149,10 +150,21 @@ export async function runAgentKnowledgeWorkflow(call: Call) {
         cardId: savedCard.id,
       });
       expect(result.data.status, savedCard.id).toBe("ok");
-      if (savedCard.id === card.id)
-        expect(result.data.bindings[0].value).toBe(
-          conversions.data.summary.sessions.converted,
+      expect(result.data.datasetEncoding).toBe("typed-dataset-refs-v1");
+      if (savedCard.id === card.id) {
+        const [{ datasetId }] = result.data.queries;
+        expect(result.data.datasets).toContainEqual(
+          expect.objectContaining({
+            id: datasetId,
+            totals: {
+              value: {
+                kind: "value",
+                value: conversions.data.summary.sessions.converted,
+              },
+            },
+          }),
         );
+      }
     }
     const impact = await read("delete_resource", goalTarget);
     expect(impact.references).toMatchObject({

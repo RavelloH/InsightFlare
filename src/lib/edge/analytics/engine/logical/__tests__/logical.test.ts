@@ -1221,6 +1221,122 @@ describe("logical relational IR", () => {
     );
   });
 
+  it("validates serialized joins before they can change grain or turn an absent right entity into a known value", () => {
+    const b = createBuilder();
+    const pages = b.source("page", { relationships: ["page.session"] });
+    const sessions = b.source("session");
+    const joined = b.join(
+      pages,
+      sessions,
+      [{ left: "relationship:page.session", right: "entity" }],
+      "left",
+    );
+    b.output("observations", joined, [
+      { name: "page", slot: "entity" },
+      { name: "optionalSession", slot: "right.entity" },
+    ]);
+    const plan = b.finish();
+    const parsed: LogicalPlan = JSON.parse(JSON.stringify(plan));
+    expect(validateLogicalPlan(parsed)).toEqual(plan);
+    const alias = joined.slots["right.entity"]!;
+    expect(parsed.slots.find((slot) => slot.id === alias)?.nullable).toBe(true);
+
+    const corrupt = (
+      change:
+        | "duplicate-key"
+        | "foreign-grain"
+        | "missing-alias"
+        | "foreign-alias"
+        | "non-null-alias",
+    ): LogicalPlan => ({
+      ...parsed,
+      slots: parsed.slots.map((slot) =>
+        change === "non-null-alias" && slot.id === alias
+          ? { ...slot, nullable: false }
+          : slot,
+      ),
+      nodes: parsed.nodes.map((node) => {
+        if (node.kind !== "join") return node;
+        const [key] = node.keys;
+        switch (change) {
+          case "duplicate-key":
+            return { ...node, keys: [key!, key!] };
+          case "foreign-grain":
+            return {
+              ...node,
+              keys: [{ left: pages.entityKey!, right: sessions.entityKey! }],
+            };
+          case "missing-alias":
+            return { ...node, rightAliases: [] };
+          case "foreign-alias":
+            return {
+              ...node,
+              rightAliases: node.rightAliases.map((binding) => ({
+                ...binding,
+                source: pages.entityKey!,
+              })),
+            };
+          default:
+            return node;
+        }
+      }),
+    });
+    for (const [change, message] of [
+      ["duplicate-key", "Join key slots must not repeat"],
+      ["foreign-grain", "Join key types must match exactly"],
+      ["missing-alias", "Left joins must alias every right output slot"],
+      ["foreign-alias", "Left join aliases must preserve right output order"],
+      ["non-null-alias", "Left join right outputs must be nullable aliases"],
+    ] as const) {
+      expect(() => validateLogicalPlan(corrupt(change))).toThrow(message);
+    }
+  });
+
+  it("keeps duration arithmetic and identity counts distinct in serialized aggregates", () => {
+    const b = createBuilder();
+    const pages = b.source("page", {
+      attributes: ["page.path", "page.durationMs"],
+    });
+    const counts = b.aggregate(pages, {}, [
+      { name: "observations", kind: "count-rows" },
+    ]);
+    b.output("observations", counts, [{ name: "count", slot: "observations" }]);
+    const plan = b.finish();
+    for (const [kind, target, reason] of [
+      [
+        "sum",
+        pages.slots["attribute:page.path"]!,
+        "SUM and AVG require numeric values",
+      ],
+      [
+        "avg",
+        pages.slots["attribute:page.path"]!,
+        "SUM and AVG require numeric values",
+      ],
+      ["min", pages.entityKey!, "MIN and MAX require scalar values"],
+      ["max", pages.entityKey!, "MIN and MAX require scalar values"],
+    ] as const) {
+      const edited: LogicalPlan = {
+        ...plan,
+        nodes: plan.nodes.map((node) =>
+          node.kind === "aggregate"
+            ? {
+                ...node,
+                measures: [
+                  {
+                    kind,
+                    input: { kind: "slot", slot: target },
+                    output: node.measures[0]!.output,
+                  },
+                ],
+              }
+            : node,
+        ),
+      };
+      expect(() => validateLogicalPlan(edited)).toThrow(reason);
+    }
+  });
+
   it("rejects forged IDs, source bindings, grains, joins, set schemas, and foreign aggregate slots", () => {
     const duplicateBuilder = createBuilder();
     const duplicateSource = duplicateBuilder.source("page", {

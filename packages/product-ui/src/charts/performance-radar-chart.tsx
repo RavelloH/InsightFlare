@@ -178,7 +178,7 @@ export const PerformanceRadarChart = memo(function PerformanceRadarChart({
   locale,
   className,
   comparisonMetrics,
-  comparisonColor = "var(--color-chart-secondary)",
+  comparisonColor = "var(--color-chart-secondary-3)",
   comparisonLabel = "Comparison",
 }: PerformanceRadarChartProps) {
   const points = useMemo(

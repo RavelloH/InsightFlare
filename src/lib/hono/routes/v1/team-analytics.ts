@@ -10,6 +10,7 @@ import {
   handleTeamComparison,
   handleTeamComparisonBreakdown,
 } from "@/lib/api-v1";
+import { handleScopedExplore } from "@/lib/api-v1/analytics/explore";
 import { createEdgeTeamAnalyticsRuntime } from "@/lib/edge/analytics/composition";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import { apiQueryCapturedAtMs } from "@/lib/hono/routes/v1/shared";
@@ -136,6 +137,14 @@ export function registerV1TeamAnalyticsRoutes(
       c.env,
     );
   });
+  routes.all("/team/analytics/explore", (c) =>
+    handleScopedExplore(
+      c.req.raw,
+      c.env,
+      deps.resolvePrincipal(c),
+      apiQueryCapturedAtMs(c),
+    ),
+  );
   routes.post("/team/analytics/overview", (c) => typedTeamOverview(c, deps));
   routes.post("/team/analytics/timeseries", (c) =>
     typedTeamTimeseries(c, deps),

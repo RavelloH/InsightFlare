@@ -1,14 +1,18 @@
 import type {
+  QueryPolicy,
   QuerySubject,
+  SemanticSubjectDomain,
   SiteId,
   TeamId,
 } from "@/lib/edge/analytics/contract/types";
 
-export interface SemanticSubjectDomain {
-  readonly origin: "site" | "team";
-  readonly siteIds: readonly SiteId[];
-  readonly teamId?: TeamId;
-}
+export {
+  isCanonicalSemanticSubjectDomain,
+  matchesPrivateObservedHistogramSubject,
+  matchesPrivateScopedExploreSubject,
+  matchesScopedApiExploreSubject,
+} from "@/lib/edge/analytics/contract/policy";
+export type { SemanticSubjectDomain } from "@/lib/edge/analytics/contract/types";
 
 export class SemanticSubjectError extends Error {
   constructor(message: string) {
@@ -18,7 +22,7 @@ export class SemanticSubjectError extends Error {
 }
 
 export function createSemanticSubjectDomain(input: {
-  readonly origin: "site" | "team";
+  readonly origin: "site" | "sites" | "team";
   readonly siteIds: readonly SiteId[];
   readonly teamId?: TeamId;
 }): SemanticSubjectDomain {
@@ -30,15 +34,15 @@ export function createSemanticSubjectDomain(input: {
   if (input.origin === "team" && !input.teamId) {
     throw new SemanticSubjectError("A team subject requires a team ID.");
   }
-  if (input.origin === "site" && input.teamId === undefined) {
-    return Object.freeze({
-      origin: "site",
-      siteIds: Object.freeze([...new Set(input.siteIds)].sort()),
-    });
+  const siteIds = Object.freeze([...new Set(input.siteIds)].sort());
+  if (input.origin === "sites" && siteIds.length < 2) {
+    throw new SemanticSubjectError(
+      "An explicit site set must contain at least two authorized sites.",
+    );
   }
   return Object.freeze({
     origin: input.origin,
-    siteIds: Object.freeze([...new Set(input.siteIds)].sort()),
+    siteIds,
     ...(input.teamId ? { teamId: input.teamId } : {}),
   });
 }
@@ -60,14 +64,25 @@ export function semanticSubjectFromQuerySubject(
   });
 }
 
-export function isCanonicalSemanticSubjectDomain(
+/** Internal scheduler authority for an already-verified subject. Include the
+ * effective projection, not merely the policy revision, because grants can
+ * narrow a surface's defaults. Time and query parameters are operation keys. */
+export function semanticSubjectAuthorizationKey(
   subject: SemanticSubjectDomain,
-): boolean {
-  if (subject.origin === "site" && subject.siteIds.length !== 1) return false;
-  if (subject.origin === "team" && !subject.teamId) return false;
-  const canonical = [...new Set(subject.siteIds)].sort();
-  return (
-    canonical.length === subject.siteIds.length &&
-    canonical.every((siteId, index) => siteId === subject.siteIds[index])
-  );
+  policy: QueryPolicy,
+  grantIdentity: readonly unknown[],
+): readonly unknown[] {
+  return [
+    "analytics-subject-v1",
+    subject,
+    grantIdentity,
+    policy.audience,
+    policy.revision,
+    [...policy.allowedOperations].sort(),
+    [...policy.allowedDimensions].sort(),
+    [...policy.allowedFilters].sort(),
+    [...policy.allowedDetails].sort(),
+    policy.limits,
+    policy.cursorPagination,
+  ];
 }
