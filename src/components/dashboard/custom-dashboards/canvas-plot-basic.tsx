@@ -525,7 +525,8 @@ function MetricPlot(props: CanvasPlotProps) {
             messages={props.messages}
             className="ml-auto self-center"
           />
-        ) : realtime && !plotOptions.threshold?.length ? (
+        ) : lead?.dataset.metadata.realtimeLive &&
+          !plotOptions.threshold?.length ? (
           <span
             role="img"
             aria-label={props.messages.realtime.activeNow}

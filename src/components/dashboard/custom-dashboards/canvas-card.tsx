@@ -1,9 +1,16 @@
-import { lazy, Suspense, useMemo } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useMemo,
+  useSyncExternalStore,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { useDashboardComparisonQuery } from "@/components/dashboard/comparison/use-dashboard-comparison-query";
+import { readRealtimeOnlineTrend } from "@/components/dashboard/realtime/realtime-trend-data";
 import { useDashboardQuery } from "@/components/dashboard/shell/dashboard-query-provider";
-import type { TypedDataset } from "@/lib/analytics/dataset";
+import { datasetValue, type TypedDataset } from "@/lib/analytics/dataset";
 import type { CanvasCardSelection } from "@/lib/custom-dashboards/client/api";
 import { canvasCardReadIdentity } from "@/lib/custom-dashboards/contract/canvas-http";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
@@ -16,6 +23,12 @@ import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import { formatFilterDsl } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
+import {
+  acquireRealtimeChannel,
+  getRealtimeChannelSnapshot,
+  subscribeRealtimeChannel,
+} from "@/lib/realtime/client";
+import { selectRealtimeCoverage } from "@/lib/realtime/coverage";
 
 import { canvasDefaultTitle, canvasSeriesLabels } from "./canvas-card-heading";
 import { relabelCanvasDatasets } from "./canvas-column-labels";
@@ -73,6 +86,119 @@ export function canvasCardReads(card: DashboardCardV2): boolean {
 /** How often a card with a realtime figure reads again while it is shown. */
 export const CANVAS_REALTIME_REFRESH_MS = 30_000;
 
+/** A site's live count, once its channel covers the whole presence window. */
+function liveRealtime(siteId: string) {
+  const state = getRealtimeChannelSnapshot(siteId);
+  if (state.status !== "connected" || state.snapshotActiveNow === null)
+    return null;
+  const { presenceReady, snapshotReady } = selectRealtimeCoverage(state);
+  return presenceReady ? { state, trendReady: snapshotReady } : null;
+}
+
+/**
+ * Realtime figures follow their site's channel instead of the last read; cards
+ * on one site share its socket. Until the channel is complete, and whenever it
+ * drops, the read stands.
+ */
+function useLiveRealtimeDatasets(
+  card: DashboardCardV2,
+  data:
+    | {
+        readonly queries: readonly {
+          readonly queryId: string;
+          readonly status: string;
+          readonly datasetId?: string;
+        }[];
+        readonly datasets: readonly TypedDataset[];
+      }
+    | undefined,
+): readonly TypedDataset[] | undefined {
+  const targets = useMemo(() => {
+    const sites = new Map<string, string>();
+    for (const query of card.queries) {
+      if (query.kind !== "realtime" || query.source.type !== "site") continue;
+      const read = data?.queries.find(({ queryId }) => queryId === query.id);
+      if (read?.status === "ok" && read.datasetId)
+        sites.set(read.datasetId, query.source.siteId);
+    }
+    return sites;
+  }, [card.queries, data?.queries]);
+  const siteKey = [...new Set(targets.values())].sort().join(" ");
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!siteKey) return () => {};
+      const releases = siteKey
+        .split(" ")
+        .flatMap((siteId) => [
+          subscribeRealtimeChannel(siteId, listener),
+          acquireRealtimeChannel(siteId),
+        ]);
+      // The trend's last bucket follows the clock with no event to move it.
+      const timer = setInterval(listener, 5_000);
+      return () => {
+        clearInterval(timer);
+        for (const release of releases) release();
+      };
+    },
+    [siteKey],
+  );
+  // Only what a card shows: a new value here redraws it.
+  const signature = useSyncExternalStore(
+    subscribe,
+    () =>
+      siteKey &&
+      siteKey
+        .split(" ")
+        .map((siteId) => {
+          const live = liveRealtime(siteId);
+          return live
+            ? `${live.state.activeNow}:${live.trendReady}:${Math.floor(Date.now() / 60_000)}`
+            : "";
+        })
+        .join(),
+    () => "",
+  );
+  return useMemo(() => {
+    if (!data || !signature) return data?.datasets;
+    return data.datasets.map((dataset) => {
+      const siteId = targets.get(dataset.id);
+      const live = siteId ? liveRealtime(siteId) : null;
+      if (!live || dataset.kind !== "table") return dataset;
+      const { state, trendReady } = live;
+      const value = datasetValue(state.activeNow!);
+      const trend = dataset.metadata.realtimeOnlineTrend;
+      return {
+        ...dataset,
+        rows: dataset.rows.map((row) => ({
+          ...row,
+          values: { ...row.values, value },
+        })),
+        ...(dataset.totals ? { totals: { ...dataset.totals, value } } : {}),
+        metadata: {
+          ...dataset.metadata,
+          realtimeLive: true,
+          ...(trend && trendReady
+            ? {
+                realtimeOnlineTrend: {
+                  timeZone: trend.timeZone,
+                  // The last 25 minutes: earlier ones miss the visitors
+                  // who arrived before the retained events.
+                  points: [
+                    ...readRealtimeOnlineTrend(
+                      state.eventCollection ?? state.events,
+                      Date.now(),
+                      state.activeNow!,
+                    ),
+                  ],
+                },
+              }
+            : {}),
+        },
+      };
+    });
+  }, [data, signature, targets]);
+}
+
 export function useCanvasCardData(input: {
   host: CanvasReadHost;
   card: DashboardCardV2;
@@ -97,6 +223,14 @@ export function useCanvasCardData(input: {
   const realtime = input.card.queries.some(
     (query) => query.kind === "realtime",
   );
+  // A card whose every figure is live has nothing left to poll for.
+  const followed = () =>
+    input.card.queries.every(
+      (query) =>
+        query.kind === "realtime" &&
+        query.source.type === "site" &&
+        liveRealtime(query.source.siteId),
+    );
   return useQuery({
     queryKey: [
       "custom-dashboard",
@@ -121,7 +255,8 @@ export function useCanvasCardData(input: {
     staleTime: realtime ? CANVAS_REALTIME_REFRESH_MS : 60_000,
     // A realtime figure keeps itself current; the rest of the card reads
     // with it, so a card is always one consistent read.
-    refetchInterval: realtime ? CANVAS_REALTIME_REFRESH_MS : false,
+    refetchInterval: () =>
+      realtime && !followed() ? CANVAS_REALTIME_REFRESH_MS : false,
     retry: false,
   });
 }
@@ -164,14 +299,15 @@ export function CanvasCard({
     enabled: ready,
     transport,
   });
+  const liveDatasets = useLiveRealtimeDatasets(card, read.data);
   const title = canvasDefaultTitle(card, messages, read.data?.datasets);
   const seriesLabels = useMemo(
     () => canvasSeriesLabels(card, sourceLabel, messages, read.data?.datasets),
     [card, sourceLabel, messages, read.data?.datasets],
   );
   const datasets = useMemo(
-    () => relabelCanvasDatasets(card, read.data?.datasets ?? [], locale),
-    [card, read.data?.datasets, locale],
+    () => relabelCanvasDatasets(card, liveDatasets ?? [], locale),
+    [card, liveDatasets, locale],
   );
   const reference = useMemo(
     () =>

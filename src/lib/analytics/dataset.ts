@@ -87,6 +87,8 @@ export interface DatasetMetadata {
   readonly window?: DatasetWindow;
   readonly grain?: string;
   readonly realtimeOnlineTrend?: z.output<typeof realtimeOnlineTrendSchema>;
+  /** Set on the client while the figure follows its realtime channel. */
+  readonly realtimeLive?: boolean;
   readonly truncated?: boolean;
   readonly cursor?: string | null;
   readonly provider?: unknown;

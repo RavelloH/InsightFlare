@@ -49,6 +49,24 @@ vi.mock("@insightflare/ui/auto-transition", () => ({
   AutoTransition: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
+const live = vi.hoisted(() => ({
+  state: { status: "connecting" } as Record<string, unknown>,
+  listeners: new Set<() => void>(),
+  release: vi.fn(),
+  acquire: vi.fn(),
+}));
+vi.mock("@/lib/realtime/client", () => ({
+  getRealtimeChannelSnapshot: () => live.state,
+  subscribeRealtimeChannel: (_siteId: string, listener: () => void) => {
+    live.listeners.add(listener);
+    return () => live.listeners.delete(listener);
+  },
+  acquireRealtimeChannel: (siteId: string) => {
+    live.acquire(siteId);
+    return live.release;
+  },
+}));
+
 const config = dashboardConfigV2Schema.parse({
   version: 2,
   defaults: {},
@@ -311,4 +329,89 @@ it("passes the project host's exact draft to the shared real editor and renders 
     client.clear();
     rootNode.remove();
   }
+}, 45_000);
+
+it("shows a realtime card's channel count in place of the read, sharing one subscription per site", async () => {
+  await import("../canvas-plot-basic");
+  const realtimeCard = dashboardConfigV2Schema.parse({
+    ...config,
+    cards: [
+      {
+        ...card,
+        queries: ["visits", "again"].map((id) => ({
+          id,
+          kind: "realtime",
+          shape: "scalar",
+          definitionId: "realtime.active-visitors",
+          source: { type: "site", siteId: "authorized-project" },
+          context: { filterMode: "inherit" },
+        })),
+      },
+    ],
+  }).cards[0]!;
+  const base = projectHost("live", 7);
+  const host = {
+    ...base,
+    read: vi.fn<CanvasReadHost["read"]>(async (...args) => {
+      const result = await base.read(...args);
+      return {
+        ...result,
+        queries: [
+          { ...result.queries[0]!, queryId: "visits", datasetId: "visits" },
+        ],
+      };
+    }),
+  } satisfies CanvasReadHost;
+  const rootNode = document.createElement("div");
+  document.body.appendChild(rootNode);
+  const root = createRoot(rootNode);
+  const client = new QueryClient();
+  const shows = (text: string) =>
+    vi.waitFor(
+      async () => {
+        await act(async () => {
+          await vi.dynamicImportSettled();
+        });
+        expect(
+          rootNode.querySelector("[data-canvas-scalar] .sr-only")?.textContent,
+        ).toBe(text);
+      },
+      { timeout: 12_000 },
+    );
+  const push = (state: Record<string, unknown>) =>
+    act(async () => {
+      live.state = state;
+      for (const listener of live.listeners) listener();
+    });
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <LayerManagerProvider>
+            <CanvasCard
+              card={realtimeCard}
+              host={host}
+              selection={selection}
+              size="cube"
+              locale="en"
+              messages={messages}
+              focus
+            />
+          </LayerManagerProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    await shows("7 count");
+    expect(live.acquire.mock.calls).toEqual([["authorized-project"]]);
+    await push({ status: "connected", snapshotActiveNow: 3, activeNow: 3 });
+    await shows("3 count");
+    // A dropped channel hands the card back to its last read.
+    await push({ status: "failed", snapshotActiveNow: 3, activeNow: 3 });
+    await shows("7 count");
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+    rootNode.remove();
+  }
+  expect(live.release).toHaveBeenCalledOnce();
 }, 45_000);
