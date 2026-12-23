@@ -30,12 +30,9 @@ export function showcaseCardCases(): ShowcaseCardCase[] {
     prefix: "v1:" + showcase.name + ":",
     config: migrateDashboardConfigV1(showcase.config),
   }));
-  // TEMPORARY: the dev pages break cards on purpose and repeat every preset.
+  // The UI test pages break cards on purpose and repeat every preset.
   const canvas = demoCanvasShowcases()
-    .filter(
-      ({ name }) =>
-        !name.startsWith("TEMP · ") && !isCanvasUiTestDashboard(name),
-    )
+    .filter(({ name }) => !isCanvasUiTestDashboard(name))
     .map((showcase) => ({ prefix: "", config: showcase.config }));
   for (const showcase of [...canvas, ...migrated]) {
     for (const card of showcase.config.cards) {

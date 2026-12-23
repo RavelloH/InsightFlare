@@ -26,6 +26,9 @@ import {
   unsupportedSizeCardIds,
 } from "@/lib/custom-dashboards/contract/visualizations";
 import {
+  CANVAS_GALLERY_DASHBOARD_ID,
+  canvasGalleryDashboard,
+  type CanvasGalleryLocale,
   demoCanvasShowcases,
   isHiddenCanvasShowcase,
 } from "@/lib/custom-dashboards/demo/canvas-showcases";
@@ -108,6 +111,20 @@ export function demoOverviewConfig(): DashboardConfig {
   });
 }
 
+/**
+ * The gallery reads in the visitor's language, the rest of the demo in
+ * English. An edited gallery keeps what its visitor saved.
+ */
+function localizeGallery(locale: CanvasGalleryLocale): void {
+  const stored = store.get(CANVAS_GALLERY_DASHBOARD_ID);
+  if (!stored || stored.detail.revision !== 1) return;
+  const gallery = canvasGalleryDashboard(locale);
+  if (stored.detail.name !== gallery.name)
+    store.set(gallery.id, {
+      detail: { ...stored.detail, ...gallery } as DashboardTransportDetail,
+    });
+}
+
 function seed(): void {
   if (seeded) return;
   const createdAt = now() - 3_600;
@@ -145,6 +162,10 @@ function seed(): void {
   for (const dashboard of demoCanvasShowcases()) {
     const detail: DashboardTransportDetail = {
       ...base,
+      // The newest, so the gallery leads the list.
+      ...(dashboard.id === CANVAS_GALLERY_DASHBOARD_ID
+        ? { updatedAt: createdAt + 60 }
+        : {}),
       ...dashboard,
       teamId: null,
       visibility: "private",
@@ -221,8 +242,11 @@ export function handleDemoDashboards(input: {
   readonly teamId: string | null;
   readonly configVersion?: 2;
   readonly body: unknown;
+  readonly locale?: string | null;
 }): DemoResult {
   seed();
+  if (input.method === "GET")
+    localizeGallery(input.locale?.startsWith("zh") ? "zh" : "en");
   const { method, dashboardId } = input;
   if (!dashboardId) {
     if (method === "GET") {

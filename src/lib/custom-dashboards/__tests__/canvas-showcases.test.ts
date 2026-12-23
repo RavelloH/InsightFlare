@@ -114,14 +114,16 @@ describe("registry-backed Canvas showcase", () => {
     const showcase = demoCanvasShowcases();
     const visible = showcase.filter(({ id }) => !isHiddenCanvasShowcase(id));
     const normal = visible.filter(
-      // TEMPORARY: skip the dev pages from canvas-dev-fixtures.ts.
+      // The UI test pages repeat every preset.
       ({ id, name }) =>
-        !isCanvasOptionsDashboard(id) &&
-        !name.startsWith("TEMP · ") &&
-        !isCanvasUiTestDashboard(name),
+        !isCanvasOptionsDashboard(id) && !isCanvasUiTestDashboard(name),
     );
-    const options = visible.filter(({ id }) => isCanvasOptionsDashboard(id));
+    const options = showcase.filter(({ id }) => isCanvasOptionsDashboard(id));
     const matrix = showcase.filter(({ id }) => isCanvasSizeProofDashboard(id));
+    expect(visible.filter(({ name }) => isCanvasUiTestDashboard(name))).toEqual(
+      [],
+    );
+    expect(visible.filter(({ name }) => name === "Showcase")).toHaveLength(1);
     const stress = showcase.find(
       ({ id }) => id === CANVAS_STRESS_DASHBOARD_ID,
     )!;
@@ -130,7 +132,15 @@ describe("registry-backed Canvas showcase", () => {
       new TextEncoder().encode(JSON.stringify(stress.config)).byteLength,
     ).toBeLessThanOrEqual(256 * 1024);
     expect(
-      normal.flatMap(({ config }) => config.cards.map(({ id }) => id)).sort(),
+      [
+        ...new Set(
+          normal.flatMap(({ config }) =>
+            config.cards.map(({ visualization }) =>
+              visualization.mode === "preset" ? visualization.presetId : "",
+            ),
+          ),
+        ),
+      ].sort(),
     ).toEqual(P3_PRESETS.map(({ id }) => id).sort());
     expect(
       matrix.flatMap(({ config }) => config.cards.map(({ id }) => id)).sort(),
@@ -152,8 +162,8 @@ describe("registry-backed Canvas showcase", () => {
       expect(getCanvasPreset(id.split("_")[0]!)).toBeDefined();
     for (const { config, name } of visible) {
       expect(config.cards.length).toBeLessThanOrEqual(DASHBOARD_LIMITS.cards);
-      // TEMPORARY: the dev pages are not laid out to fill their rows.
-      if (!name.startsWith("TEMP · ") && !isCanvasUiTestDashboard(name))
+      // The UI test pages are not laid out to fill their rows.
+      if (!isCanvasUiTestDashboard(name))
         expect(emptyCells(config.layout.items)).toBe(0);
     }
     for (const { config } of showcase)
@@ -190,12 +200,8 @@ describe("registry-backed Canvas showcase", () => {
     const nowMs = Date.UTC(2026, 11, 16, 19, 0);
     const problems: string[] = [];
     for (const { config, id, name } of demoCanvasShowcases())
-      // TEMPORARY: the dev pages from canvas-dev-fixtures.ts break cards on purpose.
-      if (
-        !isHiddenCanvasShowcase(id) &&
-        !name.startsWith("TEMP · ") &&
-        !isCanvasUiTestDashboard(name)
-      )
+      // The UI test pages break cards on purpose.
+      if (!isHiddenCanvasShowcase(id) && !isCanvasUiTestDashboard(name))
         for (const card of config.cards) {
           const result = await readDemoCanvasCardData({ config, card, nowMs });
           const presetId =

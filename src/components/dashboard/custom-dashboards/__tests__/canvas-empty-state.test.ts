@@ -29,8 +29,9 @@ function withoutEvents(card: DashboardCardV2): DashboardCardV2 {
 }
 
 async function status(presetId: string, empty: boolean) {
-  for (const { config, name } of demoCanvasShowcases()) {
-    if (name.startsWith("TEMP · ") || isCanvasUiTestDashboard(name)) continue;
+  // The gallery reads visits, which withoutEvents cannot empty.
+  for (const { config, name } of demoCanvasShowcases().slice(1)) {
+    if (isCanvasUiTestDashboard(name)) continue;
     const found = config.cards.find(
       ({ visualization }) =>
         visualization.mode === "preset" && visualization.presetId === presetId,

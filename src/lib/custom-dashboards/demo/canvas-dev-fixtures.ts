@@ -1,12 +1,8 @@
 /**
- * Canvas UI test dashboards and temporary development pages.
- * The temporary pages show states and options that the
- * "All card types" pages leave out: empty, error and unavailable cards,
- * comparison on every kind of card, the remaining option values, colour and
- * number-format overrides, and optional fields (a second value, targets read
- * from a field, several series, a colour field and three-level hierarchies).
- *
- * The UI test dashboards each showcase the appearance of one component.
+ * Canvas UI test dashboards, each showing the appearance of one component,
+ * and the sample cards their option matrices draw from: comparisons, the
+ * remaining option values, colour and number-format overrides and optional
+ * fields. The demo lists them only with VITE_CANVAS_UI_TESTS=1.
  */
 import { DASHBOARD_LIMITS } from "@/lib/custom-dashboards/contract/config";
 import {
@@ -50,8 +46,7 @@ interface DevFixture {
 }
 
 const prefix = "00000000-0000-4000-8000-00000000c";
-const DESCRIPTION =
-  "Temporary development page. Remove canvas-dev-fixtures.ts to drop it.";
+const DESCRIPTION = "Canvas UI test page.";
 const UI_TEST_PREFIX = "UI 测试 · ";
 
 export function isCanvasUiTestDashboard(name: string): boolean {
@@ -1373,25 +1368,14 @@ function groupedWaterfalls(): DashboardCardV2[] {
 export function canvasUiTestFixtures(
   cards: readonly DashboardCardV2[],
   variants: readonly DashboardCardV2[],
-  development: readonly DevFixture[],
+  samples: readonly DashboardCardV2[],
 ): DevFixture[] {
   const completed = [
     metricFixture(pick(cards, "metric")),
     metricListFixture(),
     gaugeFixture(pick(cards, "gauge")),
   ];
-  const examples = [
-    ...variants,
-    ...development
-      .slice(1)
-      .flatMap(({ config }) =>
-        config.cards.map((card) =>
-          config.defaults.comparison?.mode === "previous"
-            ? withComparison(card, "previous")
-            : card,
-        ),
-      ),
-  ];
+  const examples = [...variants, ...samples];
   const byChart = P3_PRESETS.flatMap((chart, chartIndex) => {
     const hasHandwrittenPage = ["metric", "metric-list", "gauge"].includes(
       chart.id,
@@ -1569,9 +1553,9 @@ export function canvasUiTestFixtures(
   ];
 }
 
-export function canvasDevFixtures(
+export function canvasSampleCards(
   cards: readonly DashboardCardV2[],
-): DevFixture[] {
+): DashboardCardV2[] {
   const card = (id: string) => pick(cards, id);
   const metricList = card("metric-list");
   const listOverrides = preset(metricList).overrides;
@@ -1592,42 +1576,12 @@ export function canvasDevFixtures(
       : [{ ref: durationRef, style: { polarity: "negative-up" } }]),
   ] as Preset["overrides"];
 
-  const states = page("301", "TEMP · Card states", [
-    [empty(card("line"), "line_empty"), "bigCube"],
-    [empty(card("category-bar"), "category-bar_empty"), "bigCube"],
-    [empty(card("pie"), "pie_empty"), "bigCube"],
-    [empty(card("time-bar"), "time-bar_empty"), "fat"],
-    [empty(card("table"), "table_empty"), "fat"],
-    [broken(card("line"), "line_error"), "bigCube"],
-    [broken(card("category-bar"), "category-bar_error"), "bigCube"],
-    [broken(card("pie"), "pie_error"), "bigCube"],
-    [broken(card("metric"), "metric_error"), "fat"],
-    [broken(card("table"), "table_error"), "fat"],
-    [unavailable(card("line"), "line_unavailable"), "bigCube"],
-    [unavailable(card("geo-map"), "geo-map_unavailable"), "bigCube"],
-    [unavailable(card("funnel"), "funnel_unavailable"), "bigCube"],
-    [unavailable(card("metric"), "metric_unavailable"), "fat"],
-    [unavailable(card("table"), "table_unavailable"), "fat"],
-    [broken(card("geo-map"), "geo-map_error"), "bigCube"],
-    [broken(card("heatmap"), "heatmap_error"), "bigCube"],
-    [broken(card("funnel"), "funnel_error"), "bigCube"],
-    [broken(card("retention"), "retention_error"), "bigCube"],
-    [broken(card("treemap"), "treemap_error"), "bigCube"],
-    [broken(card("scatter"), "scatter_error"), "bigCube"],
-    [empty(card("heatmap"), "heatmap_empty"), "bigCube"],
-    [empty(card("treemap"), "treemap_empty"), "bigCube"],
-    [empty(card("scatter"), "scatter_empty"), "bigCube"],
-    [empty(card("gauge"), "gauge_empty"), "cube"],
-    [empty(card("bullet"), "bullet_empty"), "fat"],
-    [empty(card("progress"), "progress_empty"), "fat"],
-  ]);
-
   const compared = (id: string) =>
     variant(card(id), id + "_compare", card(id).title);
 
   const comparisons = page(
     "302",
-    "TEMP · Comparisons",
+    "Comparisons",
     [
       [
         variant(card("line"), "line_compare", "Daily runs / previous period"),
@@ -1719,7 +1673,7 @@ export function canvasDevFixtures(
     "previous",
   );
 
-  const options = page("303", "TEMP · Remaining options", [
+  const options = page("303", "Remaining options", [
     [
       variant(card("step"), "step_large", "Daily runs / step line", {}),
       "bigCube",
@@ -1812,7 +1766,7 @@ export function canvasDevFixtures(
     measures: [count, averageDuration, tokens],
   });
   const funnel = card("funnel");
-  const colours = page("304", "TEMP · Colours and formats", [
+  const colours = page("304", "Colours and formats", [
     [
       measures(
         "line",
@@ -2004,7 +1958,7 @@ export function canvasDevFixtures(
     }),
     id: presetId + "_three-levels",
   });
-  const fields = page("305", "TEMP · Optional fields", [
+  const fields = page("305", "Optional fields", [
     [
       {
         ...canvasCard(
@@ -2138,5 +2092,11 @@ export function canvasDevFixtures(
     ],
   ]);
 
-  return [states, comparisons, options, colours, fields];
+  return [comparisons, options, colours, fields].flatMap(({ config }) =>
+    config.cards.map((entry) =>
+      config.defaults.comparison?.mode === "previous"
+        ? withComparison(entry, "previous")
+        : entry,
+    ),
+  );
 }
