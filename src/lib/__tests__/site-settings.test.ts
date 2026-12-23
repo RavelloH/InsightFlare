@@ -1,3 +1,4 @@
+import { activePlugins } from "@insightflare/sdk-config/plugin-settings";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -89,13 +90,10 @@ describe("site settings helpers", () => {
         trackingMode: "weak",
         trackQueryParams: "off",
         trackHash: 0,
-        autoTrackOutboundLinks: "yes",
         ignoreDnt: "false",
-        performanceSamplingRate: "12.345",
         tracking: {
           trackingStrength: "strong",
           trackHash: "on",
-          performanceTrackingEnabled: false,
           domainWhitelist: "Example.com,docs.example.com",
           pathBlacklist: "admin\n/settings",
         },
@@ -104,56 +102,56 @@ describe("site settings helpers", () => {
       trackingStrength: "strong",
       trackQueryParams: false,
       trackHash: true,
-      autoTrackOutboundLinks: true,
       domainWhitelist: ["example.com", "docs.example.com"],
       pathBlacklist: ["/admin", "/settings"],
       respectPrivacySignals: true,
-      performanceSampleRate: 0,
       botProtectionEnabled: true,
       hostingProxyBlockingEnabled: false,
     });
 
     expect(
       normalizeSiteScriptSettings({
-        trackingStrength: "unknown",
-        trackPerformance: false,
-      }).performanceSampleRate,
-    ).toBe(0);
-    expect(
-      normalizeSiteScriptSettings({
-        trackingStrength: "strong",
-        trackQueryParams: 1,
-        autoTrackOutboundLinks: 0,
-      }),
-    ).toMatchObject({
-      trackingStrength: "strong",
-      trackQueryParams: true,
-      autoTrackOutboundLinks: false,
-    });
-    expect(
-      normalizeSiteScriptSettings({ performanceSampleRate: 101 })
-        .performanceSampleRate,
-    ).toBe(100);
-    expect(
-      normalizeSiteScriptSettings({ performanceSampleRate: -1 })
-        .performanceSampleRate,
-    ).toBe(0);
-    expect(
-      normalizeSiteScriptSettings({ performanceSampleRate: "bad" })
-        .performanceSampleRate,
-    ).toBe(DEFAULT_SITE_SCRIPT_SETTINGS.performanceSampleRate);
-    expect(
-      normalizeSiteScriptSettings({
         respectPrivacySignals: " no ",
         trackHash: "maybe",
-        performanceSampleRate: "12.345",
+        trackQueryParams: 1,
       }),
     ).toMatchObject({
       respectPrivacySignals: false,
       trackHash: DEFAULT_SITE_SCRIPT_SETTINGS.trackHash,
-      performanceSampleRate: 12.35,
+      trackQueryParams: true,
     });
   });
+
+  it.each([
+    [{}, false, 100],
+    [
+      { autoTrackOutboundLinks: "yes", performanceSamplingRate: "12.345" },
+      true,
+      12.35,
+    ],
+    [{ autoTrackOutboundLinks: 0, performanceSampleRate: 101 }, false, 100],
+    [{ performanceSampleRate: "bad" }, false, 100],
+    [{ performanceSampleRate: -1 }, false, 0],
+    [{ performanceSampleRate: 40, trackPerformance: false }, false, 0],
+    [
+      {
+        tracking: {
+          performanceTrackingEnabled: false,
+          autoTrackOutboundLinks: true,
+        },
+      },
+      true,
+      0,
+    ],
+  ])(
+    "moves outbound links and web vitals from %j to their plugins",
+    (stored, outbound, sampleRate) => {
+      const { plugins } = normalizeSiteTrackingConfig(stored);
+      expect(plugins.outbound.enabled).toBe(outbound);
+      const { vitals } = activePlugins(plugins);
+      expect(vitals ? vitals.sampleRate : 0).toBe(sampleRate);
+    },
+  );
 
   it.each([
     [{}, false],

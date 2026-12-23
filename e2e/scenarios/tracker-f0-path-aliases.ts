@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
+import { pluginPatch } from "../../src/test/plugins";
 import { apiRequest, siteQueryPathForWindow } from "../support/api";
 import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
@@ -151,13 +152,13 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
           config: {
             trackingStrength: "strong",
             domainWhitelist: [hostname],
-            autoTrackOutboundLinks: false,
             botProtectionEnabled: false,
-            performanceSampleRate: 0,
             trackQueryParams: false,
             trackHash: false,
             pathBlacklist: siteId === siteA ? [rawBlocked, blockedTarget] : [],
-            trackerFeatures: {
+            plugins: pluginPatch({
+              outbound: false,
+              vitals: false,
               visitor: true,
               hints: false,
               pageview: false,
@@ -168,7 +169,7 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
               debug: false,
               deferred: false,
               queue: false,
-            },
+            }),
           },
         });
         expect(setup.status).toBe(200);

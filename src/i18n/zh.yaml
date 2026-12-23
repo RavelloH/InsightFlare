@@ -2123,6 +2123,7 @@ siteSettings:
       pendingDisable: "保存后关闭"
       modified: "有未保存的修改"
       invalid: "设置需要调整"
+      unsupported: "需要更新 InsightFlare 才能使用"
       privacyBlocked: "隐私模式下不启用"
       rulesBlocked: 因屏蔽规则暂停
     metadata:

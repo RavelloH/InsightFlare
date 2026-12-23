@@ -1,3 +1,4 @@
+import { activePlugins } from "@insightflare/sdk-config/plugin-settings";
 import {
   Card,
   CardDescription,
@@ -68,7 +69,7 @@ export function RulesSection({
               advancedCopy={copy.advanced}
               value={draft.ordinaryEvents}
               saved={saved.ordinaryEvents}
-              features={saved.trackerFeatures}
+              features={activePlugins(saved.plugins)}
               disabled={disabled}
               onChange={(ordinaryEvents) => onChange({ ordinaryEvents })}
             />

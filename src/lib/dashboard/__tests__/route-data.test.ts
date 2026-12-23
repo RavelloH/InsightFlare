@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { managementQueryOptions } from "@/lib/dashboard/management-data";
 import type * as DashboardServerModule from "@/lib/dashboard/server";
+import { pluginSettings } from "@/test/plugins";
 const { teamDashboardExecute } = vi.hoisted(() => ({
   teamDashboardExecute: vi.fn(),
 }));
@@ -735,11 +736,10 @@ describe("Dashboard route data loaders", () => {
           trackingStrength: "strong",
           trackQueryParams: "true",
           trackHash: false,
-          autoTrackOutboundLinks: false,
           domainWhitelist: "edge.example",
           pathBlacklist: "/private",
           respectPrivacySignals: false,
-          performanceSampleRate: "80",
+          plugins: pluginSettings({ vitals: { sampleRate: 80 } }),
         },
         "script-snippet": { snippet: "<script data-test />" },
       });
@@ -752,7 +752,7 @@ describe("Dashboard route data loaders", () => {
         config: {
           trackingStrength: "strong",
           trackQueryParams: true,
-          performanceSampleRate: 80,
+          plugins: { vitals: { enabled: true, config: { sampleRate: 80 } } },
         },
         scriptSnippet: "<script data-test />",
         origin: "https://edge.example",

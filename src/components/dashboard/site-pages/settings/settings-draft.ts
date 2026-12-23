@@ -1,8 +1,15 @@
-import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import type {
+  PluginIssue,
+  PluginSetting,
+  PluginSettings,
+} from "@insightflare/sdk-config/plugin-settings";
 import {
-  isTrackerFeatureSettings,
-  normalizeTrackerFeatureSettings,
-} from "@insightflare/sdk-config/settings";
+  activePlugins,
+  pluginIssue,
+} from "@insightflare/sdk-config/plugin-settings";
+import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
+import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
+import { hasConflictingBridgeMappings } from "@insightflare/sdk-config/settings";
 
 import {
   BLOCKING_FIELD_IDS,
@@ -11,6 +18,7 @@ import {
   validateBlockingRules,
 } from "@/lib/blocking";
 import {
+  DEFAULT_SITE_SETTINGS,
   normalizeSiteScriptSettings,
   type SiteSettingsConfig,
   type TrackingStrength,
@@ -78,9 +86,7 @@ export interface ConfigDraft {
   pageUrlHookEnabled: boolean;
   botProtectionEnabled: boolean;
   hostingProxyBlockingEnabled: boolean;
-  trackerFeatures: TrackerFeatureSettings;
-  autoTrackOutboundLinks: boolean;
-  performanceSampleRate: number;
+  plugins: PluginSettings;
   pathAliases: string;
   ordinaryEvents: string;
   blocking: BlockingEditorValues;
@@ -96,13 +102,25 @@ const SECTION_KEYS = {
     "botProtectionEnabled",
     "hostingProxyBlockingEnabled",
   ],
-  plugins: [
-    "trackerFeatures",
-    "autoTrackOutboundLinks",
-    "performanceSampleRate",
-  ],
+  plugins: ["plugins"],
   rules: ["pathAliases", "ordinaryEvents", "blocking"],
 } as const satisfies Record<ConfigSectionId, readonly (keyof ConfigDraft)[]>;
+
+export type PluginIssues = Partial<Record<TrackerFeature, PluginIssue>>;
+
+function readPluginDraft(stored = DEFAULT_SITE_SETTINGS.plugins) {
+  const issues: PluginIssues = {};
+  const entries = TRACKER_FEATURES.map((feature) => {
+    issues[feature] = pluginIssue(feature, stored[feature]);
+    return [
+      feature,
+      issues[feature]
+        ? { ...DEFAULT_SITE_SETTINGS.plugins[feature], enabled: false }
+        : stored[feature],
+    ];
+  });
+  return { plugins: Object.fromEntries(entries) as PluginSettings, issues };
+}
 
 export interface ConfigState {
   draft: ConfigDraft;
@@ -110,6 +128,8 @@ export interface ConfigState {
   /** What the saved rules mean for other settings. */
   hasQueryRules: boolean;
   pageUrlHookAllowed: boolean;
+  /** Plugins whose stored value cannot be used. They are shown as off. */
+  pluginIssues: PluginIssues;
   raw: SiteSettingsConfig | null;
 }
 
@@ -128,6 +148,7 @@ export function readConfigState(
 ): ConfigState {
   const settings = normalizeSiteScriptSettings(raw);
   const { pageUrlHookEnabled, ...flags } = readPageUrlHookSettings(raw);
+  const { plugins, issues } = readPluginDraft(raw?.plugins);
   const saved: ConfigDraft = {
     trackingStrength: settings.trackingStrength,
     respectPrivacySignals: settings.respectPrivacySignals,
@@ -136,14 +157,18 @@ export function readConfigState(
     pageUrlHookEnabled,
     botProtectionEnabled: settings.botProtectionEnabled,
     hostingProxyBlockingEnabled: settings.hostingProxyBlockingEnabled,
-    trackerFeatures: normalizeTrackerFeatureSettings(raw?.trackerFeatures),
-    autoTrackOutboundLinks: settings.autoTrackOutboundLinks,
-    performanceSampleRate: settings.performanceSampleRate,
+    plugins,
     pathAliases: formatPathAliases(raw?.ingestPathRules),
     ordinaryEvents: formatOrdinaryEventRules(raw?.ingestEventRules),
     blocking: blockingEditorValues(raw),
   };
-  return { draft: saved, saved, ...flags, raw: raw ?? null };
+  return {
+    draft: saved,
+    saved,
+    ...flags,
+    pluginIssues: issues,
+    raw: raw ?? null,
+  };
 }
 
 /** Take in a server response without losing edits made in other sections. */
@@ -153,16 +178,27 @@ export function mergeConfigState(
   written?: ConfigSectionId,
 ): ConfigState {
   const next = readConfigState(raw);
-  const kept = Object.fromEntries(
-    Object.entries(current.draft).filter(
-      ([key, value]) => !same(value, current.saved[key as keyof ConfigDraft]),
-    ),
-  ) as Partial<ConfigDraft>;
+  const edits = <T extends object>(draft: T, saved: T) =>
+    Object.fromEntries(
+      Object.entries(draft).filter(
+        ([key, value]) => !same(value, saved[key as keyof T]),
+      ),
+    ) as Partial<T>;
+  const { draft, saved } = current;
   return {
     ...next,
     draft: {
       ...next.saved,
-      ...kept,
+      ...edits(draft, saved),
+      // One edited entry must not bring back old values of the others.
+      plugins: {
+        ...next.saved.plugins,
+        ...edits(draft.plugins, saved.plugins),
+      },
+      blocking: {
+        ...next.saved.blocking,
+        ...edits(draft.blocking, saved.blocking),
+      },
       ...(written ? pick(next.saved, written) : {}),
     },
   };
@@ -224,14 +260,56 @@ export function collectionChange(
   };
 }
 
-export function pluginsChange({ draft, saved }: ConfigState): SectionChange {
-  const config: Record<string, unknown> = {};
-  for (const key of SECTION_KEYS.plugins)
-    if (!same(draft[key], saved[key])) config[key] = draft[key];
+/** What saving would store. Off and unfinished falls back to what was saved. */
+export function pluginToSave(
+  feature: TrackerFeature,
+  draft: PluginSettings,
+  saved: PluginSettings,
+): PluginSetting {
+  const setting: PluginSetting = draft[feature];
+  return !setting.enabled && pluginIssue(feature, setting)
+    ? { ...saved[feature], enabled: false }
+    : setting;
+}
+
+export function pluginChanged(
+  feature: TrackerFeature,
+  draft: PluginSettings,
+  saved: PluginSettings,
+) {
+  return !same(pluginToSave(feature, draft, saved), saved[feature]);
+}
+
+export function pluginsChange({
+  draft,
+  saved,
+  pluginIssues,
+}: ConfigState): SectionChange {
+  const changed = TRACKER_FEATURES.filter((feature) =>
+    pluginChanged(feature, draft.plugins, saved.plugins),
+  );
+  const plugins = Object.fromEntries(
+    changed.map((feature) => {
+      const setting = pluginToSave(feature, draft.plugins, saved.plugins);
+      const { version, enabled, config } = setting;
+      return [
+        feature,
+        // Leave a configuration nobody touched alone, unless it is damaged.
+        !pluginIssues[feature] && same(config, saved.plugins[feature].config)
+          ? { enabled }
+          : { version, enabled, config },
+      ];
+    }),
+  );
   return {
-    dirty: Object.keys(config).length > 0,
-    valid: isTrackerFeatureSettings(draft.trackerFeatures),
-    config,
+    dirty: changed.length > 0,
+    valid:
+      changed.every(
+        (feature) =>
+          !draft.plugins[feature].enabled ||
+          !pluginIssue(feature, draft.plugins[feature]),
+      ) && !hasConflictingBridgeMappings(activePlugins(draft.plugins)),
+    config: changed.length ? { plugins } : {},
   };
 }
 
@@ -262,7 +340,7 @@ export function rulesChange(
   const events = readOrdinaryEventDraft(
     draft.ordinaryEvents,
     saved.ordinaryEvents,
-    saved.trackerFeatures,
+    activePlugins(saved.plugins),
   );
   const fields = BLOCKING_FIELD_IDS.filter(
     (field) => draft.blocking[field] !== saved.blocking[field],

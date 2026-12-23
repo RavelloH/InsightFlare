@@ -1,3 +1,9 @@
+import type { PluginSettings } from "@insightflare/sdk-config/plugin-settings";
+import {
+  readPlugins,
+  updatePlugins,
+} from "@insightflare/sdk-config/plugin-settings";
+
 import { applyBlockingRulesPatch } from "@/lib/blocking";
 import type {
   ApiKeyData,
@@ -201,7 +207,7 @@ export function generateDemoTeamInvites(teamId: string) {
     },
   ];
 }
-const demoSiteConfigs = new Map<string, Record<string, unknown>>();
+const demoSiteConfigs = new Map<string, ReturnType<typeof getDemoSiteConfig>>();
 
 /** Kept in memory like other demo edits, for known sites only. */
 export function updateDemoSiteConfig(
@@ -209,7 +215,12 @@ export function updateDemoSiteConfig(
   config: Record<string, unknown>,
   blockingPatch?: unknown,
 ) {
-  const current = { ...getDemoSiteConfig(siteId), ...config };
+  const before = getDemoSiteConfig(siteId);
+  const current = {
+    ...before,
+    ...config,
+    plugins: updatePlugins(before.plugins, config.plugins ?? {}),
+  };
   const next =
     blockingPatch === undefined
       ? current
@@ -218,7 +229,9 @@ export function updateDemoSiteConfig(
     demoSiteConfigs.set(siteId, next);
   return next;
 }
-export function getDemoSiteConfig(siteId = "") {
+export function getDemoSiteConfig(siteId = ""): Record<string, unknown> & {
+  plugins: PluginSettings;
+} {
   return {
     trackingStrength: "smart" as const,
     trackQueryParams: true,
@@ -226,7 +239,7 @@ export function getDemoSiteConfig(siteId = "") {
     domainWhitelist: [] as string[],
     pathBlacklist: [] as string[],
     respectPrivacySignals: false,
-    performanceSampleRate: 100,
+    plugins: readPlugins({}),
     ...demoSiteConfigs.get(siteId),
   };
 }

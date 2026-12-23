@@ -1,5 +1,4 @@
-import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
-import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/settings";
+import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/plugin-settings";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -8,37 +7,40 @@ import {
 } from "@/lib/edge/auth/collect-token";
 import { handleTrackerScriptRequest } from "@/lib/edge/collector/script-endpoint";
 import type * as SiteSettingsStoreModule from "@/lib/edge/sites/settings-store";
-import {
-  readSiteTrackingConfig,
-  readSiteTrackingConfigDirect,
-} from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
-import type {
-  SiteSettingsJsonValue,
-  SiteTrackingConfig,
-} from "@/lib/site-settings";
+import type * as SiteSettingsModule from "@/lib/site-settings";
+import type { SiteSettingsJsonValue } from "@/lib/site-settings";
 
+// These hold what KV may contain; the real reader brings it up to date.
+const { readDirect, readSiteTrackingConfigMock } = vi.hoisted(() => ({
+  readDirect: vi.fn(),
+  readSiteTrackingConfigMock: vi.fn(),
+}));
 vi.mock("@/lib/edge/sites/settings-store", async () => {
   const actual = await vi.importActual<typeof SiteSettingsStoreModule>(
     "@/lib/edge/sites/settings-store",
   );
+  const { normalizeSiteTrackingConfig } = await vi.importActual<
+    typeof SiteSettingsModule
+  >("@/lib/site-settings");
   return {
     ...actual,
-    readSiteTrackingConfig: vi.fn(),
-    readSiteTrackingConfigDirect: vi.fn(),
+    readSiteTrackingConfig: async (...args: unknown[]) => {
+      const stored: unknown = await readSiteTrackingConfigMock(...args);
+      return stored && normalizeSiteTrackingConfig(stored);
+    },
+    readSiteTrackingConfigDirect: async (...args: unknown[]) => {
+      const stored: unknown = await readDirect(...args);
+      return stored && normalizeSiteTrackingConfig(stored);
+    },
   };
 });
-
-const readSiteTrackingConfigMock = vi.mocked(readSiteTrackingConfig);
-const readDirect = vi.mocked(readSiteTrackingConfigDirect);
 
 function makeEnv(overrides: Partial<Env> & Record<string, unknown> = {}): Env {
   return overrides as Env;
 }
 
-function makeSettings(
-  overrides: Partial<SiteTrackingConfig> = {},
-): SiteTrackingConfig {
+function makeSettings(overrides: Record<string, unknown> = {}) {
   return {
     siteId: "site-1",
     siteDomain: "example.com",
@@ -46,7 +48,6 @@ function makeSettings(
     trackingStrength: "smart",
     trackQueryParams: true,
     trackHash: true,
-    autoTrackOutboundLinks: false,
     domainWhitelist: [],
     pathBlacklist: [],
     respectPrivacySignals: false,
@@ -329,7 +330,7 @@ describe("edge script endpoint", () => {
 
   describe("v7 modular SDK", () => {
     async function serve(
-      overrides: Partial<SiteTrackingConfig> = {},
+      overrides: Record<string, unknown> = {},
       request: Parameters<typeof makeRequest>[0] = {},
     ) {
       readSiteTrackingConfigMock.mockResolvedValueOnce(makeSettings(overrides));
@@ -470,7 +471,7 @@ describe("edge script endpoint", () => {
     });
 
     it("applies the same site privacy decision to every opt-in pathless fragment independently of 404", async () => {
-      const trackerFeatures: TrackerFeatureSettings = {
+      const trackerFeatures = {
         ...DEFAULT_TRACKER_FEATURE_SETTINGS,
         fileDownloads: true,
         webMcp: {

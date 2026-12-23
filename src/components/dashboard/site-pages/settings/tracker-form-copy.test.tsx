@@ -1,16 +1,17 @@
 import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { DEFAULT_FILE_DOWNLOADS } from "@insightflare/sdk-config/file-download";
-import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
-import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import type { PluginSettings } from "@insightflare/sdk-config/plugin-settings";
 import {
-  DEFAULT_TRACKER_FEATURE_SETTINGS,
-  isTrackerFeatureSettings,
-} from "@insightflare/sdk-config/settings";
+  activePlugins,
+  pluginIssue,
+} from "@insightflare/sdk-config/plugin-settings";
+import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
 import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getMessages } from "@/lib/i18n/messages";
+import { pluginSettings } from "@/test/plugins";
 
 import { TrackerPlugins } from "./tracker-plugins";
 
@@ -43,15 +44,9 @@ describe("per-plugin layout", () => {
         await act(async () =>
           root.render(
             <TrackerPlugins
-              value={DEFAULT_TRACKER_FEATURE_SETTINGS}
-              saved={DEFAULT_TRACKER_FEATURE_SETTINGS}
+              value={pluginSettings()}
+              saved={pluginSettings()}
               onChange={() => {}}
-              outbound={false}
-              savedOutbound={false}
-              onOutboundChange={() => {}}
-              sampleRate={0}
-              savedSampleRate={0}
-              onSampleRateChange={() => {}}
               trackingStrength="strong"
               unavailable={false}
               locked={false}
@@ -103,20 +98,12 @@ describe("finding plugins and their sizes", () => {
     document.body.appendChild(container);
     root = createRoot(container);
     function Settings() {
-      const [value, onChange] = useState<TrackerFeatureSettings>(
-        DEFAULT_TRACKER_FEATURE_SETTINGS,
-      );
+      const [value, onChange] = useState(() => pluginSettings());
       return (
         <TrackerPlugins
           value={value}
-          saved={DEFAULT_TRACKER_FEATURE_SETTINGS}
+          saved={pluginSettings()}
           onChange={onChange}
-          outbound={false}
-          savedOutbound={false}
-          onOutboundChange={() => {}}
-          sampleRate={0}
-          savedSampleRate={0}
-          onSampleRateChange={() => {}}
           trackingStrength="strong"
           unavailable={false}
           locked={false}
@@ -227,8 +214,7 @@ describe("per-plugin form and copy settings", () => {
   it("editing File Downloads updates only downloads, not File Selection", async () => {
     const copy = getMessages("en").siteSettings.plugins;
     const edited = vi.fn();
-    const initial: TrackerFeatureSettings = {
-      ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+    const initial = pluginSettings({
       fileDownloads: {
         ...DEFAULT_FILE_DOWNLOADS,
         allowedPaths: ["/docs/old.pdf"],
@@ -236,7 +222,7 @@ describe("per-plugin form and copy settings", () => {
       fileSelection: {
         rules: [{ key: "attachment", formKey: "intake", sizeBucket: true }],
       },
-    };
+    });
     function Settings() {
       const [value, onChange] = useState(initial);
       return (
@@ -247,12 +233,6 @@ describe("per-plugin form and copy settings", () => {
             edited(next);
             onChange(next);
           }}
-          outbound={false}
-          savedOutbound={false}
-          onOutboundChange={() => {}}
-          sampleRate={0}
-          savedSampleRate={0}
-          onSampleRateChange={() => {}}
           trackingStrength="strong"
           unavailable={false}
           locked={false}
@@ -293,8 +273,12 @@ describe("per-plugin form and copy settings", () => {
       expect(edited).toHaveBeenLastCalledWith({
         ...initial,
         fileDownloads: {
-          ...DEFAULT_FILE_DOWNLOADS,
-          allowedPaths: ["/docs/new.pdf"],
+          version: 1,
+          enabled: true,
+          config: {
+            ...DEFAULT_FILE_DOWNLOADS,
+            allowedPaths: ["/docs/new.pdf"],
+          },
         },
       });
     } finally {
@@ -305,11 +289,10 @@ describe("per-plugin form and copy settings", () => {
 
   it("marks enabled plugins that saved blocking rules keep out of the script", async () => {
     const copy = getMessages("en").siteSettings.plugins;
-    const value: TrackerFeatureSettings = {
-      ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+    const value = pluginSettings({
       pwa: true,
       notFound: { configuredPaths: ["/404"] },
-    };
+    });
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -320,13 +303,7 @@ describe("per-plugin form and copy settings", () => {
             value={value}
             saved={value}
             onChange={() => {}}
-            outbound={false}
-            savedOutbound={false}
-            onOutboundChange={() => {}}
             withheldUrlsAllowed={allowed}
-            sampleRate={0}
-            savedSampleRate={0}
-            onSampleRateChange={() => {}}
             trackingStrength="strong"
             unavailable={false}
             locked={false}
@@ -352,8 +329,7 @@ describe("per-plugin form and copy settings", () => {
   it("brings every plugin's configuration back when it is switched off and on", async () => {
     const copy = getMessages("en").siteSettings.plugins;
     const markers = [{ key: "pricing", selector: ".pro" }];
-    const initial: TrackerFeatureSettings = {
-      ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+    const initial = pluginSettings({
       elementClick: { markers },
       elementImpression: {
         markers,
@@ -378,7 +354,7 @@ describe("per-plugin form and copy settings", () => {
         targets: { begin_checkout: "checkout" },
       },
       cmp: { provider: "explicit", category: "stats", timeoutMs: 5000 },
-    };
+    });
     let current = initial;
     function Settings() {
       const [value, onChange] = useState(initial);
@@ -386,14 +362,8 @@ describe("per-plugin form and copy settings", () => {
       return (
         <TrackerPlugins
           value={value}
-          saved={DEFAULT_TRACKER_FEATURE_SETTINGS}
+          saved={pluginSettings()}
           onChange={onChange}
-          outbound={false}
-          savedOutbound={false}
-          onOutboundChange={() => {}}
-          sampleRate={0}
-          savedSampleRate={0}
-          onSampleRateChange={() => {}}
           trackingStrength="strong"
           unavailable={false}
           locked={false}
@@ -432,7 +402,10 @@ describe("per-plugin form and copy settings", () => {
               .click(),
           );
         await toggle();
-        expect(current[feature], feature).toBe(false);
+        expect(activePlugins(current)[feature], feature).toBe(false);
+        expect(current[feature].config, feature).toEqual(
+          initial[feature].config,
+        );
         await toggle();
         expect(current[feature], feature).toEqual(initial[feature]);
       }
@@ -445,10 +418,9 @@ describe("per-plugin form and copy settings", () => {
   it("reveals localized configuration under its own card, keeps other plugin off, and rejects unsafe edits", async () => {
     const copy = getMessages("en").siteSettings.plugins,
       edited = vi.fn();
-    const initial: TrackerFeatureSettings = {
-      ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+    const initial = pluginSettings({
       clipboard: { rules: [{ key: "snippet", type: "code" }] },
-    };
+    });
     function Settings() {
       const [value, onChange] = useState(initial);
       return (
@@ -459,12 +431,6 @@ describe("per-plugin form and copy settings", () => {
             edited(next);
             onChange(next);
           }}
-          outbound={false}
-          savedOutbound={false}
-          onOutboundChange={() => {}}
-          sampleRate={0}
-          savedSampleRate={0}
-          onSampleRateChange={() => {}}
           trackingStrength="strong"
           unavailable={false}
           locked={false}
@@ -527,13 +493,18 @@ describe("per-plugin form and copy settings", () => {
       await edit(name!, "signup");
       await edit(selector!, "body *");
       expect(selector!.getAttribute("aria-invalid")).toBe("true");
-      expect(isTrackerFeatureSettings(edited.mock.lastCall![0])).toBe(false);
+      const last = edited.mock.lastCall![0] as PluginSettings;
+      expect(pluginIssue("formInteraction", last.formInteraction)).toBe(
+        "invalid",
+      );
       await edit(selector!, "#signup");
       expect(selector!.getAttribute("aria-invalid")).toBe("false");
       expect(edited).toHaveBeenLastCalledWith({
         ...initial,
         formInteraction: {
-          rules: [{ key: "signup", selector: "#signup" }],
+          version: 1,
+          enabled: true,
+          config: { rules: [{ key: "signup", selector: "#signup" }] },
         },
       });
       expect(copyName()).toBe("snippet");

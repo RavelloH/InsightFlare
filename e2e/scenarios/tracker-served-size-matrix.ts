@@ -14,6 +14,7 @@ import type {
 } from "@insightflare/sdk-config/plugins";
 import { expect, test } from "@playwright/test";
 
+import { pluginPatch } from "../../src/test/plugins";
 import { apiRequest } from "../support/api";
 import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
@@ -177,10 +178,8 @@ export function registerServedSizeMatrix(x: E2eContext) {
           trackingStrength: "strong",
           domainWhitelist: [hostname],
           botProtectionEnabled: false,
-          autoTrackOutboundLinks: false,
           trackQueryParams: false,
           trackHash: false,
-          performanceSampleRate: 0,
           respectPrivacySignals: minimumDirect,
           pageUrlHookEnabled: false,
           ingestPathRules: {
@@ -188,12 +187,14 @@ export function registerServedSizeMatrix(x: E2eContext) {
               ? [{ from: privateRule, to: "/matrix-target" }]
               : [],
           },
-          trackerFeatures: {
+          plugins: pluginPatch({
+            outbound: false,
+            vitals: false,
             ...(minimumDirect ? directCommon : common),
             ...Object.fromEntries(
               extras.map((k) => [k, active.includes(k) ? all[k] : false]),
             ),
-          },
+          }),
         };
         const save = await apiRequest<{
           ingestPathRules?: typeof config.ingestPathRules;

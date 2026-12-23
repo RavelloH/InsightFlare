@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import type { CreateDashboardInput } from "../../src/lib/custom-dashboards/contract/resource";
 import type { OverviewTabData } from "../../src/lib/dashboard-api/contract/types";
+import { pluginPatch } from "../../src/test/plugins";
 import { apiRequest } from "../support/api";
 import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
@@ -103,9 +104,9 @@ export function registerTrackerCanvasObservation(x: E2eContext) {
             trackingStrength: "strong",
             domainWhitelist: [hostname],
             botProtectionEnabled: false,
-            autoTrackOutboundLinks: false,
-            performanceSampleRate: 0,
-            trackerFeatures: {
+            plugins: pluginPatch({
+              outbound: false,
+              vitals: false,
               notFound: true,
               visitor: false,
               hints: false,
@@ -117,7 +118,7 @@ export function registerTrackerCanvasObservation(x: E2eContext) {
               debug: false,
               deferred: false,
               queue: false,
-            },
+            }),
           },
         },
       );

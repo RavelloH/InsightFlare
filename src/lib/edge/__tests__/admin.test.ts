@@ -1,3 +1,4 @@
+import { PluginSettingsError } from "@insightflare/sdk-config/plugin-settings";
 import {
   afterEach,
   beforeAll,
@@ -35,7 +36,10 @@ import { privateAdminRoutes } from "@/lib/hono/routes/private/admin";
 import { privateSessionRoutes } from "@/lib/hono/routes/private/session";
 import { publicSessionRoutes } from "@/lib/hono/routes/public/session";
 import { deriveSecret, SECRET_PURPOSES } from "@/lib/secrets";
-import { DEFAULT_SITE_SCRIPT_SETTINGS } from "@/lib/site-settings";
+import {
+  DEFAULT_SITE_SCRIPT_SETTINGS,
+  DEFAULT_SITE_SETTINGS,
+} from "@/lib/site-settings";
 const deriveMockBytes = vi.hoisted(
   () =>
     (password: Uint8Array, nonce: Uint8Array, length: number): Uint8Array => {
@@ -3354,43 +3358,40 @@ describe("private admin edge handler", () => {
           statement({ first: { team_id: "team-1" } }),
           statement({ first: { domain } }),
         ]).env;
-      const post = (env: Env, trackerFeatures: unknown) =>
+      const post = (env: Env, config: unknown) =>
         dispatch(
           "/api/private/admin/site-config",
           env,
-          jsonInit({
-            siteId: "site-1",
-            config: { trackerFeatures },
-          }),
+          jsonInit({ siteId: "site-1", config }),
         );
-      const trackerFeatures = {
-        visitor: true,
-        hints: true,
-        pageview: true,
-        spa: false,
-        lifecycle: true,
-        click: false,
-        form: false,
-        debug: false,
-        queue: false,
-        deferred: false,
-      };
-      expect(
-        (
-          await post(makeEnv("site.example.test"), {
-            ...trackerFeatures,
-            schema: true,
-          })
-        ).status,
-      ).toBe(422);
-      expect((await post(makeEnv(""), trackerFeatures)).status).toBe(422);
+      const plugins = { spa: { enabled: false } };
+      // Sent by a settings page that was open before an upgrade.
+      for (const outdated of [
+        { trackerFeatures: { spa: false } },
+        { autoTrackOutboundLinks: true },
+        { performanceSampleRate: 10 },
+        { ignoreDoNotTrack: false },
+      ]) {
+        const response = await post(makeEnv("site.example.test"), outdated);
+        expect(response.status).toBe(422);
+        expect(await response.json()).toMatchObject({
+          error: expect.stringContaining("Reload this page"),
+        });
+      }
+      expect((await post(makeEnv(""), { plugins })).status).toBe(422);
       expect(upsertSiteTrackingConfigMock).not.toHaveBeenCalled();
       const env = makeEnv("site.example.test");
-      expect((await post(env, trackerFeatures)).status).toBe(200);
+      expect((await post(env, { plugins })).status).toBe(200);
       expect(upsertSiteTrackingConfigMock).toHaveBeenCalledWith(env, "site-1", {
         siteDomain: "site.example.test",
-        settings: { trackerFeatures },
+        settings: { plugins },
       });
+      upsertSiteTrackingConfigMock.mockRejectedValueOnce(
+        new PluginSettingsError("spa", "invalid settings"),
+      );
+      expect(
+        (await post(makeEnv("site.example.test"), { plugins })).status,
+      ).toBe(422);
     });
 
     it("loads default script settings for readable sites", async () => {
@@ -3538,7 +3539,7 @@ describe("private admin edge handler", () => {
 
     it("saves site config after confirming site ownership and domain", async () => {
       setSession(userSession);
-      const saved = { ...DEFAULT_SITE_SCRIPT_SETTINGS, trackHash: false };
+      const saved = { ...DEFAULT_SITE_SETTINGS, trackHash: false };
       upsertSiteTrackingConfigMock.mockResolvedValue({
         siteId: "site-1",
         siteDomain: "site.example.test",

@@ -2,6 +2,7 @@ import type { InsightFlareClient } from "@insightflare/sdk-browser/client";
 import { expect, test } from "@playwright/test";
 
 import type { EventRecordDetailData } from "../../src/lib/dashboard-api/contract/types/events";
+import { pluginPatch } from "../../src/test/plugins";
 import { apiRequest } from "../support/api";
 import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
@@ -119,9 +120,9 @@ export function registerTrackerPageUrlHook(x: E2eContext) {
               trackHash: false,
               pageUrlHookEnabled: profile.enabled,
               pathBlacklist: profile.blocker ? [profile.blocker] : [],
-              autoTrackOutboundLinks: false,
-              performanceSampleRate: 0,
-              trackerFeatures: {
+              plugins: pluginPatch({
+                outbound: false,
+                vitals: false,
                 visitor: false,
                 hints: false,
                 pageview: false,
@@ -132,7 +133,7 @@ export function registerTrackerPageUrlHook(x: E2eContext) {
                 debug: false,
                 deferred: false,
                 queue: false,
-              },
+              }),
             },
           },
         );

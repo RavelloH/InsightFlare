@@ -1,33 +1,25 @@
 import type { ReactNode } from "react";
-import { useRef, useState } from "react";
-import { validAnchor, validUi } from "@insightflare/sdk-config/anchor-ui";
-import type { CommerceConfig } from "@insightflare/sdk-config/commerce-bridge";
-import type { ElementMarker } from "@insightflare/sdk-config/element-observations";
-import { DEFAULT_ENGAGEMENT } from "@insightflare/sdk-config/engagement";
+import { useState } from "react";
 import type { FileDownloadConfig } from "@insightflare/sdk-config/file-download";
-import {
-  DEFAULT_FILE_DOWNLOADS,
-  isFileDownloadConfig,
-} from "@insightflare/sdk-config/file-download";
-import { isFileSelectionSetting } from "@insightflare/sdk-config/file-selection";
-import { validOutboundUrlTargets } from "@insightflare/sdk-config/outbound-url-hook";
+import { DEFAULT_FILE_DOWNLOADS } from "@insightflare/sdk-config/file-download";
+import type {
+  PluginConfig,
+  PluginIssue,
+  PluginSettings,
+} from "@insightflare/sdk-config/plugin-settings";
+import { pluginIssue } from "@insightflare/sdk-config/plugin-settings";
 import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import { TRACKER_RUNTIME_DISABLEABLE } from "@insightflare/sdk-config/plugins";
-import {
-  DEFAULT_NETWORK,
-  DEFAULT_PRINT,
-} from "@insightflare/sdk-config/print-network";
-import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
-import {
-  DEFAULT_CMP,
+import type {
   DEFAULT_DEFERRED,
   DEFAULT_QUEUE,
+  TrackerFeatureSettings,
+} from "@insightflare/sdk-config/settings";
+import {
   hasConflictingBridgeMappings,
-  isTrackerFeatureSettings,
   pausedByBlockingRules,
   planTrackerBuild,
 } from "@insightflare/sdk-config/settings";
-import { isSiteSearchConfig } from "@insightflare/sdk-config/site-search";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Badge } from "@insightflare/ui/badge";
@@ -78,6 +70,7 @@ import type { TrackingStrength } from "@/lib/site-settings";
 
 import { AnimatedMessage } from "./animated-message";
 import { formatScriptSize, useScriptSizes } from "./script-size";
+import { pluginChanged, type PluginIssues } from "./settings-draft";
 import { SettingsTextarea } from "./settings-textarea";
 import {
   BindingEditor,
@@ -97,10 +90,6 @@ import {
 
 type PluginCardFeature = TrackerFeature;
 
-import {
-  defaultLinkSettings,
-  validLinkSettings,
-} from "@insightflare/sdk-config/link-observations";
 const pluginIcons = {
   internalLinks: RiRouteLine,
   contactLinks: RiCursorLine,
@@ -475,7 +464,7 @@ window.insightflare?.setMode("disabled");`,
 type DeliveryField = keyof typeof DEFAULT_DEFERRED | keyof typeof DEFAULT_QUEUE;
 /** Enabled, but the current site policy keeps it out of the script. */
 type Suspension = "privacyBlocked" | "rulesBlocked";
-type Status = "pendingEnable" | "pendingDisable" | "modified" | "invalid";
+type Status = "pendingEnable" | "pendingDisable" | "modified" | PluginIssue;
 type PluginsCopy = {
   labels: Record<PluginCardFeature, string>;
   descriptions: Record<PluginCardFeature, string>;
@@ -560,10 +549,6 @@ type PluginsCopy = {
   notFoundPathsHint: string;
 };
 
-function isChanged(value: unknown, saved: unknown) {
-  return JSON.stringify(value) !== JSON.stringify(saved);
-}
-
 function TrackerPluginCard({
   feature,
   copy,
@@ -572,6 +557,7 @@ function TrackerPluginCard({
   previousEnabled,
   changed,
   valid,
+  issue,
   privacy,
   locked,
   onToggle,
@@ -587,6 +573,8 @@ function TrackerPluginCard({
   previousEnabled: boolean;
   changed: boolean;
   valid: boolean;
+  /** The stored value could not be used. */
+  issue?: PluginIssue;
   privacy?: Suspension;
   locked: boolean;
   onToggle: (enabled: boolean) => void;
@@ -607,7 +595,7 @@ function TrackerPluginCard({
         : "pendingDisable"
       : changed
         ? "modified"
-        : undefined;
+        : issue;
   const hasPrivacy = Boolean(privacy && enabled);
   const open = enabled && Boolean(children);
   return (
@@ -849,120 +837,78 @@ function PluginDocumentation({
 export function TrackerPlugins({
   value,
   saved,
-  onChange: commit,
-  outbound,
-  savedOutbound,
-  onOutboundChange,
+  issues = {},
+  onChange,
   outboundUrlHookAvailable,
   withheldUrlsAllowed = true,
-  sampleRate,
-  savedSampleRate,
-  onSampleRateChange,
   trackingStrength,
   respectPrivacySignals = false,
   unavailable,
   locked,
   copy,
 }: {
-  value: TrackerFeatureSettings;
-  saved: TrackerFeatureSettings;
-  onChange: (settings: TrackerFeatureSettings) => void;
-  outbound: boolean;
-  savedOutbound: boolean;
-  onOutboundChange: (value: boolean) => void;
+  value: PluginSettings;
+  saved: PluginSettings;
+  issues?: PluginIssues;
+  onChange: (settings: PluginSettings) => void;
   outboundUrlHookAvailable?: boolean;
   /** False while path, query or referrer blocking rules are saved. */
   withheldUrlsAllowed?: boolean;
-  sampleRate: number;
-  savedSampleRate: number;
-  onSampleRateChange: (value: number) => void;
   trackingStrength: TrackingStrength;
   respectPrivacySignals?: boolean;
   unavailable: boolean;
   locked: boolean;
   copy: PluginsCopy;
 }) {
-  // Switching a plugin off and on again must bring its configuration back.
-  const lastConfig = useRef<Partial<TrackerFeatureSettings>>({});
-  function onChange(next: TrackerFeatureSettings) {
-    for (const key of Object.keys(value) as (keyof TrackerFeatureSettings)[])
-      if (value[key] && typeof value[key] === "object" && !next[key])
-        Object.assign(lastConfig.current, { [key]: value[key] });
-    commit(next);
-  }
-  function remembered<K extends keyof TrackerFeatureSettings>(key: K) {
-    type Config = Extract<TrackerFeatureSettings[K], object>;
-    const sources: Partial<TrackerFeatureSettings>[] = [
-      value,
-      lastConfig.current,
-      saved,
-    ];
-    for (const source of sources) {
-      const config: unknown = source[key];
-      if (config && typeof config === "object") return config as Config;
-    }
-    return undefined;
-  }
-  const deferredDraft = useRef<typeof value.deferred>(false);
-  const queueDraft = useRef<typeof value.queue>(false);
-  type MediaCard = "htmlMedia" | "youtube" | "vimeo";
-  const mediaDraft = useRef<Partial<Record<MediaCard, typeof value.htmlMedia>>>(
-    {},
-  );
   const [mediaKeysDraft, setMediaKeysDraft] = useState<
-    Partial<Record<MediaCard, string>>
+    Partial<Record<TrackerFeature, string>>
   >({});
-  const webMcpDraft = useRef<typeof value.webMcp>(false);
   const [webMcpKeysDraft, setWebMcpKeysDraft] = useState<string>();
-  const positiveSampleRate = useRef(100);
   const [outboundTargetsDraft, setOutboundTargetsDraft] = useState<string>();
   const [downloadDraft, setDownloadDraft] = useState<
     Partial<Record<keyof FileDownloadConfig, string>>
   >({});
-  const downloads =
-    (value.fileDownloads !== true && remembered("fileDownloads")) ||
-    DEFAULT_FILE_DOWNLOADS;
   const downloadFields = Object.keys(
     DEFAULT_FILE_DOWNLOADS,
   ) as (keyof FileDownloadConfig)[];
-  const draftDownloads = () =>
-    Object.fromEntries(
-      downloadFields.map((field) => [
-        field,
-        downloadDraft[field] === undefined
-          ? downloads[field]
-          : configured404Paths(downloadDraft[field]!),
-      ]),
-    ) as unknown as FileDownloadConfig;
   const [notFoundPathsDraft, setNotFoundPaths] = useState<string>();
-  const notFoundPaths =
-    notFoundPathsDraft ??
-    (
-      (value.notFound !== true && remembered("notFound")) ||
-      undefined
-    )?.configuredPaths.join("\n") ??
-    "";
-  function configured404Paths(text: string) {
-    return text
+  const lines = (text: string) =>
+    text
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean);
-  }
+  /** Keeps blank lines while typing, but not once the value changed elsewhere,
+   * for example by discarding. */
+  const listText = (items: readonly string[], typed?: string) =>
+    typed !== undefined && lines(typed).join("\n") === items.join("\n")
+      ? typed
+      : items.join("\n");
   const [linkDraft, setLinkDraft] = useState<Record<string, string>>({});
   const [expandedFeature, setExpandedFeature] =
     useState<PluginCardFeature | null>(null);
 
-  function pluginValue(feature: PluginCardFeature, persisted: boolean) {
-    if (feature === "outbound") return persisted ? savedOutbound : outbound;
-    if (feature === "vitals") return persisted ? savedSampleRate : sampleRate;
-    return (persisted ? saved : value)[feature];
+  function setConfig<K extends PluginCardFeature>(
+    feature: K,
+    config: PluginConfig<K>,
+  ) {
+    onChange({ ...value, [feature]: { ...value[feature], config } });
   }
+  // Includes plugins that still need settings, unlike activePlugins().
+  const selection = Object.fromEntries(
+    Object.values(pluginGroups)
+      .flat()
+      .map((feature) => {
+        const { enabled, config } = value[feature];
+        return [
+          feature,
+          enabled && Object.keys(config).length ? config : enabled,
+        ];
+      }),
+  ) as unknown as TrackerFeatureSettings;
   const features = Object.values(pluginGroups).flat();
-  const selected = features.filter((feature) =>
-    Boolean(pluginValue(feature, false)),
-  );
+  const selected = features.filter((feature) => value[feature].enabled);
   const paused = (feature: PluginCardFeature) =>
-    !withheldUrlsAllowed && pausedByBlockingRules(feature, value);
+    !withheldUrlsAllowed && pausedByBlockingRules(feature, selection);
   // Plan the script the way the Worker does, so the sizes are the real ones.
   const plan = planTrackerBuild({
     siteId: "",
@@ -971,51 +917,23 @@ export function TrackerPlugins({
       trackQueryParams: true,
       trackHash: true,
       respectPrivacySignals,
-      autoTrackOutboundLinks: outbound,
-      performanceSampleRate: sampleRate,
     },
-    features: value,
+    features: selection,
     euMode: trackingStrength === "weak",
     sessionWindowMs: 1,
-    ...(typeof value.notFound === "object"
-      ? { allowed404Paths: value.notFound.configuredPaths }
-      : {}),
+    allowed404Paths: value.notFound.config.configuredPaths,
     pathless404: withheldUrlsAllowed,
     allowPageUrlHook: outboundUrlHookAvailable,
     allowPathlessDownloads: withheldUrlsAllowed,
   });
   const sizes = useScriptSizes(plan);
-  const outboundTargetsChanged = isChanged(
-    value.outboundUrlHookTargets,
-    saved.outboundUrlHookTargets,
-  );
-  /** Its own settings are complete and no other plugin claims the same event. */
-  function bridgeValid<K extends "commerce" | "dataLayer" | "customDom">(
-    key: K,
-    config: Exclude<TrackerFeatureSettings[K], undefined>,
-  ) {
-    const { commerce, dataLayer, customDom } = value;
-    return (
-      isTrackerFeatureSettings({
-        ...saved,
-        commerce: false,
-        dataLayer: false,
-        customDom: false,
-        [key]: config,
-      }) && !hasConflictingBridgeMappings({ commerce, dataLayer, customDom })
-    );
-  }
-
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<PluginFilter>("all");
   const matchesFilter = {
     all: () => true,
     // Switching a plugin off must not take its card away.
-    enabled: (feature) =>
-      Boolean(pluginValue(feature, false) || pluginValue(feature, true)),
-    changed: (feature) =>
-      isChanged(pluginValue(feature, false), pluginValue(feature, true)) ||
-      (feature === "outbound" && outboundTargetsChanged),
+    enabled: (feature) => value[feature].enabled || saved[feature].enabled,
+    changed: (feature) => pluginChanged(feature, value, saved),
   } satisfies Record<PluginFilter, (feature: PluginCardFeature) => boolean>;
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const visible = new Set(
@@ -1030,9 +948,18 @@ export function TrackerPlugins({
   );
 
   function renderPlugin(feature: PluginCardFeature) {
-    const current = pluginValue(feature, false);
-    const previous = pluginValue(feature, true);
-    const enabled = Boolean(current);
+    const { enabled } = value[feature];
+    const issue = issues[feature];
+    const valid =
+      !enabled ||
+      (!pluginIssue(feature, value[feature]) &&
+        // No two of these may claim the same event.
+        !(
+          (feature === "commerce" ||
+            feature === "dataLayer" ||
+            feature === "customDom") &&
+          hasConflictingBridgeMappings(selection)
+        ));
     const privacy: Suspension | undefined =
       feature === "visitor" && trackingStrength === "weak"
         ? "privacyBlocked"
@@ -1047,11 +974,14 @@ export function TrackerPlugins({
           ? 0
           : sizes?.plugins[feature],
       enabled,
-      previousEnabled: Boolean(previous),
-      changed: isChanged(current, previous),
+      previousEnabled: saved[feature].enabled,
+      changed: pluginChanged(feature, value, saved),
+      issue,
       privacy,
-      valid: true,
-      locked: locked,
+      valid,
+      locked: locked || issue === "unsupported",
+      onToggle: (next: boolean) =>
+        onChange({ ...value, [feature]: { ...value[feature], enabled: next } }),
       expanded: expandedFeature === feature,
       onExpand: (open: boolean) =>
         setExpandedFeature((previous) =>
@@ -1061,16 +991,7 @@ export function TrackerPlugins({
 
     if (feature === "outbound") {
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          onToggle={onOutboundChange}
-          changed={cardProps.changed || outboundTargetsChanged}
-          valid={
-            value.outboundUrlHookTargets === undefined ||
-            validOutboundUrlTargets(value.outboundUrlHookTargets)
-          }
-        >
+        <TrackerPluginCard key={feature} {...cardProps}>
           <div className="space-y-2">
             <Label htmlFor="outbound-url-hook-targets">
               {copy.outboundUrlHook.label}
@@ -1080,17 +1001,15 @@ export function TrackerPlugins({
               rows={3}
               aria-describedby="outbound-url-hook-hint"
               disabled={locked}
-              value={
-                outboundTargetsDraft ??
-                value.outboundUrlHookTargets?.join("\n") ??
-                ""
-              }
+              value={listText(
+                value.outbound.config.urlHookTargets,
+                outboundTargetsDraft,
+              )}
               onChange={(event) => {
                 const text = event.currentTarget.value;
                 setOutboundTargetsDraft(text);
-                onChange({
-                  ...value,
-                  outboundUrlHookTargets: configured404Paths(text),
+                setConfig("outbound", {
+                  urlHookTargets: lines(text),
                 });
               }}
             />
@@ -1102,7 +1021,7 @@ export function TrackerPlugins({
                 {copy.outboundUrlHook.hint}
               </p>
               <AnimatedMessage>
-                {!!value.outboundUrlHookTargets?.length &&
+                {!!value.outbound.config.urlHookTargets.length &&
                   !outboundUrlHookAvailable &&
                   copy.outboundUrlHook.blocked}
               </AnimatedMessage>
@@ -1112,16 +1031,9 @@ export function TrackerPlugins({
       );
     }
     if (feature === "vitals") {
+      const { sampleRate } = value.vitals.config;
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          onToggle={(checked) => {
-            if (!checked && sampleRate > 0)
-              positiveSampleRate.current = sampleRate;
-            onSampleRateChange(checked ? positiveSampleRate.current : 0);
-          }}
-        >
+        <TrackerPluginCard key={feature} {...cardProps}>
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-3">
               <Label htmlFor="site-settings-performance-sample-rate">
@@ -1139,7 +1051,9 @@ export function TrackerPlugins({
               step={1}
               value={[Math.max(1, sampleRate)]}
               aria-label={copy.sampleRate}
-              onValueChange={(next) => onSampleRateChange(next[0] ?? 1)}
+              onValueChange={(next) =>
+                setConfig("vitals", { sampleRate: next[0] ?? 1 })
+              }
             />
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>1%</span>
@@ -1151,24 +1065,14 @@ export function TrackerPlugins({
       );
     }
     if (feature === "fileSelection") {
-      const config = remembered("fileSelection") ?? { rules: [] };
-      const valid = !enabled || isFileSelectionSetting(config);
+      const { config } = value.fileSelection;
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={valid}
-          onToggle={(checked) =>
-            onChange({ ...value, fileSelection: checked ? config : false })
-          }
-        >
+        <TrackerPluginCard key={feature} {...cardProps}>
           <FileSelectionEditor
             rules={config.rules}
             valid={valid}
             copy={copy.ruleFields}
-            onChange={(rules) =>
-              onChange({ ...value, fileSelection: { rules } })
-            }
+            onChange={(rules) => setConfig("fileSelection", { rules })}
           />
         </TrackerPluginCard>
       );
@@ -1178,17 +1082,10 @@ export function TrackerPlugins({
       feature === "contactLinks" ||
       feature === "shareTracking"
     ) {
-      const config = remembered(feature) ?? defaultLinkSettings(feature);
+      const { config } = value[feature];
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={!enabled || validLinkSettings(feature, config)}
-          onToggle={(checked) =>
-            onChange({ ...value, [feature]: checked ? config : false })
-          }
-        >
-          {Object.entries(config).map(([field, items]) => {
+        <TrackerPluginCard key={feature} {...cardProps}>
+          {Object.entries(config).map(([field, items]: [string, string[]]) => {
             const id = feature + "-" + field;
             return (
               <div key={id} className="mt-4 space-y-2 first:mt-0">
@@ -1199,16 +1096,13 @@ export function TrackerPlugins({
                   id={id}
                   rows={3}
                   disabled={locked}
-                  value={linkDraft[id] ?? items.join("\n")}
+                  value={listText(items, linkDraft[id])}
                   onChange={(event) => {
                     const text = event.currentTarget.value;
                     setLinkDraft((d) => ({ ...d, [id]: text }));
-                    onChange({
-                      ...value,
-                      [feature]: {
-                        ...config,
-                        [field]: configured404Paths(text),
-                      },
+                    setConfig(feature, {
+                      ...config,
+                      [field]: lines(text),
                     });
                   }}
                 />
@@ -1219,18 +1113,9 @@ export function TrackerPlugins({
       );
     }
     if (feature === "fileDownloads") {
+      const { config: downloads } = value.fileDownloads;
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={!enabled || isFileDownloadConfig(downloads)}
-          onToggle={(checked) =>
-            onChange({
-              ...value,
-              fileDownloads: checked ? draftDownloads() : false,
-            })
-          }
-        >
+        <TrackerPluginCard key={feature} {...cardProps}>
           {downloadFields.map((field) => {
             const id = "site-settings-downloads-" + field;
             return (
@@ -1240,19 +1125,16 @@ export function TrackerPlugins({
                   id={id}
                   rows={3}
                   disabled={locked}
-                  value={downloadDraft[field] ?? downloads[field].join("\n")}
+                  value={listText(downloads[field], downloadDraft[field])}
                   onChange={(event) => {
                     const text = event.currentTarget.value;
                     setDownloadDraft((previous) => ({
                       ...previous,
                       [field]: text,
                     }));
-                    onChange({
-                      ...value,
-                      fileDownloads: {
-                        ...downloads,
-                        [field]: configured404Paths(text),
-                      },
+                    setConfig("fileDownloads", {
+                      ...downloads,
+                      [field]: lines(text),
                     });
                   }}
                 />
@@ -1267,564 +1149,304 @@ export function TrackerPlugins({
       feature === "youtube" ||
       feature === "vimeo"
     ) {
-      const config = value[feature];
+      const { config } = value[feature];
       const textId = "site-settings-media-keys-" + feature;
       const fields = copy.htmlMediaFields;
-      const valid =
-        !config || isTrackerFeatureSettings({ ...saved, [feature]: config });
-      const update = (
-        changes: Partial<NonNullable<Exclude<typeof config, false>>>,
-      ) => {
-        if (config)
-          onChange({ ...value, [feature]: { ...config, ...changes } });
-      };
+      const update = (changes: Partial<typeof config>) =>
+        setConfig(feature, { ...config, ...changes });
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={valid}
-          onToggle={(checked) => {
-            if (checked)
-              onChange({
-                ...value,
-                [feature]: mediaDraft.current[feature] || {
-                  mediaKeys: [],
-                  mediaTypes:
-                    feature === "htmlMedia" ? ["audio", "video"] : ["video"],
-                  milestones: [25, 50, 75, 100],
-                  reportPause: true,
-                },
-              });
-            else {
-              if (config) mediaDraft.current[feature] = config;
-              const { [feature]: _, ...next } = value;
-              onChange(
-                saved[feature] === undefined
-                  ? next
-                  : { ...next, [feature]: false },
-              );
-            }
-          }}
-        >
-          {config && (
-            <div className="grid gap-3">
-              <Label htmlFor={textId}>{fields.mediaKeys}</Label>
-              <SettingsTextarea
-                id={textId}
-                rows={3}
-                placeholder="intro_video"
-                aria-describedby={textId + "-hint"}
-                value={mediaKeysDraft[feature] ?? config.mediaKeys.join("\n")}
-                onChange={(e) => {
-                  const text = e.currentTarget.value;
-                  setMediaKeysDraft((prev) => ({ ...prev, [feature]: text }));
-                  update({
-                    mediaKeys: text
-                      .split(/\r?\n/)
-                      .map((k) => k.trim())
-                      .filter(Boolean),
-                  });
-                }}
-              />
-              <p
-                id={textId + "-hint"}
-                className="text-xs text-muted-foreground"
-              >
-                {fields.hint}
-              </p>
-              {feature === "htmlMedia" && (
-                <div className="grid grid-cols-2 gap-3">
-                  {(["audio", "video"] as const).map((type) => (
-                    <Label className="flex items-center gap-2" key={type}>
-                      <Switch
-                        checked={config.mediaTypes.includes(type)}
-                        onCheckedChange={(on) =>
-                          update({
-                            mediaTypes: on
-                              ? [...config.mediaTypes, type]
-                              : config.mediaTypes.filter((t) => t !== type),
-                          })
-                        }
-                      />
-                      {fields[type]}
-                    </Label>
-                  ))}
-                </div>
-              )}
-              <div className="grid gap-2">
-                <p className="text-xs text-muted-foreground">
-                  {fields.milestones}
-                </p>
-                <div className="flex flex-wrap gap-3">
-                  {([25, 50, 75, 100] as const).map((step) => (
-                    <Label className="flex items-center gap-2" key={step}>
-                      <Switch
-                        checked={config.milestones.includes(step)}
-                        onCheckedChange={(on) =>
-                          update({
-                            milestones: on
-                              ? [...config.milestones, step].sort(
-                                  (a, b) => a - b,
-                                )
-                              : config.milestones.filter((v) => v !== step),
-                          })
-                        }
-                      />
-                      {step}%
-                    </Label>
-                  ))}
-                </div>
+        <TrackerPluginCard key={feature} {...cardProps}>
+          <div className="grid gap-3">
+            <Label htmlFor={textId}>{fields.mediaKeys}</Label>
+            <SettingsTextarea
+              id={textId}
+              rows={3}
+              placeholder="intro_video"
+              aria-describedby={textId + "-hint"}
+              value={listText(config.mediaKeys, mediaKeysDraft[feature])}
+              onChange={(e) => {
+                const text = e.currentTarget.value;
+                setMediaKeysDraft((prev) => ({ ...prev, [feature]: text }));
+                update({
+                  mediaKeys: lines(text),
+                });
+              }}
+            />
+            <p id={textId + "-hint"} className="text-xs text-muted-foreground">
+              {fields.hint}
+            </p>
+            {feature === "htmlMedia" && (
+              <div className="grid grid-cols-2 gap-3">
+                {(["audio", "video"] as const).map((type) => (
+                  <Label className="flex items-center gap-2" key={type}>
+                    <Switch
+                      checked={config.mediaTypes.includes(type)}
+                      onCheckedChange={(on) =>
+                        update({
+                          mediaTypes: on
+                            ? [...config.mediaTypes, type]
+                            : config.mediaTypes.filter((t) => t !== type),
+                        })
+                      }
+                    />
+                    {fields[type]}
+                  </Label>
+                ))}
               </div>
-              <Label className="flex items-center gap-2">
-                <Switch
-                  checked={config.reportPause}
-                  onCheckedChange={(reportPause) => update({ reportPause })}
-                />
-                {fields.pause}
-              </Label>
+            )}
+            <div className="grid gap-2">
+              <p className="text-xs text-muted-foreground">
+                {fields.milestones}
+              </p>
+              <div className="flex flex-wrap gap-3">
+                {([25, 50, 75, 100] as const).map((step) => (
+                  <Label className="flex items-center gap-2" key={step}>
+                    <Switch
+                      checked={config.milestones.includes(step)}
+                      onCheckedChange={(on) =>
+                        update({
+                          milestones: on
+                            ? [...config.milestones, step].sort((a, b) => a - b)
+                            : config.milestones.filter((v) => v !== step),
+                        })
+                      }
+                    />
+                    {step}%
+                  </Label>
+                ))}
+              </div>
             </div>
-          )}
+            <Label className="flex items-center gap-2">
+              <Switch
+                checked={config.reportPause}
+                onCheckedChange={(reportPause) => update({ reportPause })}
+              />
+              {fields.pause}
+            </Label>
+          </div>
         </TrackerPluginCard>
       );
     }
     if (feature === "siteSearch") {
-      const cfg = value.siteSearch;
-      const valid = !cfg || isSiteSearchConfig(cfg);
+      const cfg = value.siteSearch.config;
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={valid}
-          onToggle={(checked) =>
-            onChange({
-              ...value,
-              siteSearch: checked
-                ? (remembered("siteSearch") ?? {
-                    searchKeys: [],
-                    routes: [],
-                    terms: [],
-                  })
-                : false,
-            })
-          }
-        >
-          {cfg && (
-            <SiteSearchEditor
-              value={cfg}
-              valid={valid}
-              labels={copy.siteSearchFields}
-              copy={copy.ruleFields}
-              onChange={(siteSearch) => onChange({ ...value, siteSearch })}
-            />
-          )}
+        <TrackerPluginCard key={feature} {...cardProps}>
+          <SiteSearchEditor
+            value={cfg}
+            valid={valid}
+            labels={copy.siteSearchFields}
+            copy={copy.ruleFields}
+            onChange={(siteSearch) => setConfig("siteSearch", siteSearch)}
+          />
         </TrackerPluginCard>
       );
     }
     if (feature === "cmp") {
-      const c = value.cmp;
+      const c = value.cmp.config;
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={!c || isTrackerFeatureSettings({ ...saved, cmp: c })}
-          onToggle={(on) =>
-            onChange({
-              ...value,
-              cmp: on ? (remembered("cmp") ?? DEFAULT_CMP) : false,
-            })
-          }
-        >
-          {c && (
-            <div className="grid gap-3">
-              <Label htmlFor="cmp-category">{copy.cmpFields.category}</Label>
-              <Input
-                id="cmp-category"
-                value={c.category}
-                onChange={(e) =>
-                  onChange({
-                    ...value,
-                    cmp: { ...c, category: e.currentTarget.value },
-                  })
-                }
-              />
-              <Label htmlFor="cmp-timeout">{copy.cmpFields.timeout}</Label>
-              <Input
-                id="cmp-timeout"
-                type="number"
-                min={0}
-                max={300000}
-                value={c.timeoutMs}
-                onChange={(e) =>
-                  onChange({
-                    ...value,
-                    cmp: { ...c, timeoutMs: Number(e.currentTarget.value) },
-                  })
-                }
-              />
-            </div>
-          )}
+        <TrackerPluginCard key={feature} {...cardProps}>
+          <div className="grid gap-3">
+            <Label htmlFor="cmp-category">{copy.cmpFields.category}</Label>
+            <Input
+              id="cmp-category"
+              value={c.category}
+              onChange={(e) =>
+                setConfig("cmp", { ...c, category: e.currentTarget.value })
+              }
+            />
+            <Label htmlFor="cmp-timeout">{copy.cmpFields.timeout}</Label>
+            <Input
+              id="cmp-timeout"
+              type="number"
+              min={0}
+              max={300000}
+              value={c.timeoutMs}
+              onChange={(e) =>
+                setConfig("cmp", {
+                  ...c,
+                  timeoutMs: Number(e.currentTarget.value),
+                })
+              }
+            />
+          </div>
         </TrackerPluginCard>
       );
     }
     if (feature === "dataLayer") {
-      const cfg = value.dataLayer;
-      const example = {
-        maxPerMinute: 20,
-        rules: [
-          {
-            source: "sign_up",
-            target: "signup_intent",
-            fields: [
-              {
-                from: "method",
-                to: "method",
-                type: "enum" as const,
-                values: ["email", "social"],
-              },
-            ],
-          },
-        ],
-      };
+      const cfg = value.dataLayer.config;
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={!cfg || bridgeValid("dataLayer", cfg)}
-          onToggle={(checked) => {
-            onChange({
-              ...value,
-              dataLayer: checked ? (remembered("dataLayer") ?? example) : false,
-            });
-          }}
-        >
-          {cfg && (
-            <MappingEditor
-              value={cfg}
-              valid={bridgeValid("dataLayer", cfg)}
-              copy={copy.ruleFields}
-              onChange={(dataLayer) => onChange({ ...value, dataLayer })}
-            />
-          )}
+        <TrackerPluginCard key={feature} {...cardProps}>
+          <MappingEditor
+            value={cfg}
+            valid={valid}
+            copy={copy.ruleFields}
+            onChange={(dataLayer) => setConfig("dataLayer", dataLayer)}
+          />
         </TrackerPluginCard>
       );
     }
     if (feature === "customDom") {
-      const cfg = value.customDom;
-      const example = {
-        maxPerMinute: 20,
-        rules: [
-          {
-            source: "if:analytics:article_bookmark",
-            target: "article_bookmark",
-            fields: [
-              {
-                from: "state",
-                to: "state",
-                type: "enum" as const,
-                values: ["added", "removed"],
-              },
-            ],
-          },
-        ],
-      };
+      const cfg = value.customDom.config;
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={!cfg || bridgeValid("customDom", cfg)}
-          onToggle={(checked) => {
-            onChange({
-              ...value,
-              customDom: checked ? (remembered("customDom") ?? example) : false,
-            });
-          }}
-        >
-          {cfg && (
-            <MappingEditor
-              dom
-              value={cfg}
-              valid={bridgeValid("customDom", cfg)}
-              copy={copy.ruleFields}
-              onChange={(customDom) => onChange({ ...value, customDom })}
-            />
-          )}
+        <TrackerPluginCard key={feature} {...cardProps}>
+          <MappingEditor
+            dom
+            value={cfg}
+            valid={valid}
+            copy={copy.ruleFields}
+            onChange={(customDom) => setConfig("customDom", customDom)}
+          />
         </TrackerPluginCard>
       );
     }
     if (feature === "commerce") {
-      const cfg = value.commerce;
-      const example: CommerceConfig = {
-        maxPerMinute: 20,
-        quoteCurrency: false,
-        itemKeys: [],
-        categories: [],
-        targets: {
-          begin_checkout: "begin_checkout",
-          purchase_intent: "purchase_intent",
-        },
-      };
+      const cfg = value.commerce.config;
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={!cfg || bridgeValid("commerce", cfg)}
-          onToggle={(checked) => {
-            onChange({
-              ...value,
-              commerce: checked ? (remembered("commerce") ?? example) : false,
-            });
-          }}
-        >
-          {cfg && (
-            <CommerceEditor
-              value={cfg}
-              valid={bridgeValid("commerce", cfg)}
-              copy={copy.ruleFields}
-              onChange={(commerce) => onChange({ ...value, commerce })}
-            />
-          )}
+        <TrackerPluginCard key={feature} {...cardProps}>
+          <CommerceEditor
+            value={cfg}
+            valid={valid}
+            copy={copy.ruleFields}
+            onChange={(commerce) => setConfig("commerce", commerce)}
+          />
         </TrackerPluginCard>
       );
     }
     if (feature === "webMcp") {
-      const cfg = value.webMcp;
+      const cfg = value.webMcp.config;
       const fields = copy.webMcpFields;
       const keyId = "site-settings-webmcp-keys";
-      const valid = !cfg || isTrackerFeatureSettings({ ...saved, webMcp: cfg });
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={valid}
-          onToggle={(checked) => {
-            if (checked) {
-              onChange({
-                ...value,
-                webMcp: webMcpDraft.current || {
-                  toolKeys: [],
-                  recordErrors: false,
-                  maxConcurrent: 4,
-                  maxPerMinute: 20,
-                },
-              });
-            } else {
-              if (cfg) webMcpDraft.current = cfg;
-              const next = { ...value };
-              if (saved.webMcp === undefined) delete next.webMcp;
-              else next.webMcp = false;
-              onChange(next);
-            }
-          }}
-        >
-          {cfg && (
-            <div className="grid gap-3">
-              <Label htmlFor={keyId}>{fields.toolKeys}</Label>
-              <SettingsTextarea
-                id={keyId}
-                rows={3}
-                value={webMcpKeysDraft ?? cfg.toolKeys.join("\n")}
-                aria-describedby={keyId + "-hint"}
-                placeholder="search_docs"
-                onChange={(e) => {
-                  const text = e.currentTarget.value;
-                  setWebMcpKeysDraft(text);
-                  onChange({
-                    ...value,
-                    webMcp: {
-                      ...cfg,
-                      toolKeys: text
-                        .split(/\r?\n/)
-                        .map((k) => k.trim())
-                        .filter(Boolean),
-                    },
-                  });
-                }}
+        <TrackerPluginCard key={feature} {...cardProps}>
+          <div className="grid gap-3">
+            <Label htmlFor={keyId}>{fields.toolKeys}</Label>
+            <SettingsTextarea
+              id={keyId}
+              rows={3}
+              value={listText(cfg.toolKeys, webMcpKeysDraft)}
+              aria-describedby={keyId + "-hint"}
+              placeholder="search_docs"
+              onChange={(e) => {
+                const text = e.currentTarget.value;
+                setWebMcpKeysDraft(text);
+                setConfig("webMcp", {
+                  ...cfg,
+                  toolKeys: lines(text),
+                });
+              }}
+            />
+            <p id={keyId + "-hint"} className="text-xs text-muted-foreground">
+              {fields.hint}
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {(["maxConcurrent", "maxPerMinute"] as const).map((key) => (
+                <Label key={key} className="grid gap-2">
+                  {fields[key]}
+                  <Input
+                    type="number"
+                    min={1}
+                    max={key === "maxConcurrent" ? 32 : 120}
+                    step={1}
+                    value={Number.isNaN(cfg[key]) ? "" : cfg[key]}
+                    onChange={(e) =>
+                      setConfig("webMcp", {
+                        ...cfg,
+                        [key]: e.currentTarget.valueAsNumber,
+                      })
+                    }
+                  />
+                </Label>
+              ))}
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor={keyId + "-errors"}>{fields.recordErrors}</Label>
+              <Switch
+                id={keyId + "-errors"}
+                checked={cfg.recordErrors}
+                onCheckedChange={(recordErrors) =>
+                  setConfig("webMcp", { ...cfg, recordErrors })
+                }
               />
-              <p id={keyId + "-hint"} className="text-xs text-muted-foreground">
-                {fields.hint}
-              </p>
+            </div>
+          </div>
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "anchorNavigation") {
+      const cfg = value.anchorNavigation.config;
+      return (
+        <TrackerPluginCard key={feature} {...cardProps}>
+          <AnchorEditor
+            value={cfg}
+            valid={valid}
+            copy={copy.ruleFields}
+            onChange={(anchorNavigation) =>
+              setConfig("anchorNavigation", anchorNavigation)
+            }
+          />
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "uiInteraction") {
+      const cfg = value.uiInteraction.config;
+      return (
+        <TrackerPluginCard key={feature} {...cardProps}>
+          <UiEditor
+            value={cfg}
+            valid={valid}
+            copy={copy.ruleFields}
+            onChange={(uiInteraction) =>
+              setConfig("uiInteraction", uiInteraction)
+            }
+          />
+        </TrackerPluginCard>
+      );
+    }
+    if (feature === "elementClick" || feature === "elementImpression") {
+      const { markers } = value[feature].config;
+      const detail = value.elementImpression.config;
+      return (
+        <TrackerPluginCard key={feature} {...cardProps}>
+          <div className="grid gap-4">
+            <ElementEditor
+              markers={markers}
+              valid={valid}
+              copy={copy.ruleFields}
+              onChange={(next) =>
+                feature === "elementClick"
+                  ? setConfig(feature, { markers: next })
+                  : setConfig(feature, { ...detail, markers: next })
+              }
+            />
+            {feature === "elementImpression" && (
               <div className="grid gap-3 sm:grid-cols-2">
-                {(["maxConcurrent", "maxPerMinute"] as const).map((key) => (
-                  <Label key={key} className="grid gap-2">
-                    {fields[key]}
+                {(
+                  [
+                    ["threshold", copy.elementThreshold, 1, 100],
+                    ["minVisibleMs", copy.elementVisibleMs, 100, 10000],
+                    ["maxObserved", copy.elementMaxObserved, 1, 100],
+                  ] as const
+                ).map(([field, label, min, max]) => (
+                  <Label key={field} className="grid gap-2">
+                    {label}
                     <Input
                       type="number"
-                      min={1}
-                      max={key === "maxConcurrent" ? 32 : 120}
+                      min={min}
+                      max={max}
                       step={1}
-                      value={Number.isNaN(cfg[key]) ? "" : cfg[key]}
+                      value={Number.isNaN(detail[field]) ? "" : detail[field]}
                       onChange={(e) =>
-                        onChange({
-                          ...value,
-                          webMcp: {
-                            ...cfg,
-                            [key]: e.currentTarget.valueAsNumber,
-                          },
+                        setConfig("elementImpression", {
+                          ...detail,
+                          [field]: e.currentTarget.valueAsNumber,
                         })
                       }
                     />
                   </Label>
                 ))}
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <Label htmlFor={keyId + "-errors"}>{fields.recordErrors}</Label>
-                <Switch
-                  id={keyId + "-errors"}
-                  checked={cfg.recordErrors}
-                  onCheckedChange={(recordErrors) =>
-                    onChange({ ...value, webMcp: { ...cfg, recordErrors } })
-                  }
-                />
-              </div>
-            </div>
-          )}
-        </TrackerPluginCard>
-      );
-    }
-    if (feature === "anchorNavigation") {
-      const cfg = value.anchorNavigation;
-      const valid = !cfg || validAnchor(cfg);
-      return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={valid}
-          onToggle={(checked) =>
-            onChange({
-              ...value,
-              anchorNavigation: checked
-                ? (remembered("anchorNavigation") ?? {
-                    markers: [{ key: "configuration" }],
-                    allowApp: false,
-                    maxPerMinute: 20,
-                  })
-                : false,
-            })
-          }
-        >
-          {cfg && (
-            <AnchorEditor
-              value={cfg}
-              valid={valid}
-              copy={copy.ruleFields}
-              onChange={(anchorNavigation) =>
-                onChange({ ...value, anchorNavigation })
-              }
-            />
-          )}
-        </TrackerPluginCard>
-      );
-    }
-    if (feature === "uiInteraction") {
-      const cfg = value.uiInteraction;
-      const valid = !cfg || validUi(cfg);
-      return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={valid}
-          onToggle={(checked) =>
-            onChange({
-              ...value,
-              uiInteraction: checked
-                ? (remembered("uiInteraction") ?? {
-                    components: [
-                      {
-                        key: "faq",
-                        type: "accordion",
-                        actions: ["expand", "collapse"],
-                        options: [],
-                        maxPerMinute: 20,
-                      },
-                    ],
-                  })
-                : false,
-            })
-          }
-        >
-          {cfg && (
-            <UiEditor
-              value={cfg}
-              valid={valid}
-              copy={copy.ruleFields}
-              onChange={(uiInteraction) =>
-                onChange({ ...value, uiInteraction })
-              }
-            />
-          )}
-        </TrackerPluginCard>
-      );
-    }
-    if (feature === "elementClick" || feature === "elementImpression") {
-      const current = value[feature];
-      const detail = remembered("elementImpression") ?? {
-        markers: [],
-        threshold: 50,
-        minVisibleMs: 1000,
-        maxObserved: 100,
-      };
-      const apply = (markers: ElementMarker[]) =>
-        onChange({
-          ...value,
-          [feature]:
-            feature === "elementClick" ? { markers } : { ...detail, markers },
-        });
-      const valid = isTrackerFeatureSettings({
-        ...saved,
-        [feature]: current ?? false,
-      });
-      return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={valid}
-          onToggle={(on) =>
-            on
-              ? apply(remembered(feature)?.markers ?? [])
-              : onChange({ ...value, [feature]: false })
-          }
-        >
-          {current && (
-            <div className="grid gap-4">
-              <ElementEditor
-                markers={current.markers}
-                valid={valid}
-                copy={copy.ruleFields}
-                onChange={apply}
-              />
-              {feature === "elementImpression" && (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {(
-                    [
-                      ["threshold", copy.elementThreshold, 1, 100],
-                      ["minVisibleMs", copy.elementVisibleMs, 100, 10000],
-                      ["maxObserved", copy.elementMaxObserved, 1, 100],
-                    ] as const
-                  ).map(([field, label, min, max]) => (
-                    <Label key={field} className="grid gap-2">
-                      {label}
-                      <Input
-                        type="number"
-                        min={min}
-                        max={max}
-                        step={1}
-                        value={Number.isNaN(detail[field]) ? "" : detail[field]}
-                        onChange={(e) =>
-                          onChange({
-                            ...value,
-                            elementImpression: {
-                              ...detail,
-                              [field]: e.currentTarget.valueAsNumber,
-                            },
-                          })
-                        }
-                      />
-                    </Label>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+            )}
+          </div>
         </TrackerPluginCard>
       );
     }
@@ -1833,26 +1455,12 @@ export function TrackerPlugins({
       feature === "clipboard" ||
       feature === "formField"
     ) {
-      const cfg = remembered(feature) ?? { rules: [] };
+      const { config: cfg } = value[feature];
       const triggersMissing = cfg.startOn?.length === 0;
       const update = (rules: typeof cfg.rules) =>
-        onChange({ ...value, [feature]: { ...cfg, rules } });
-      const valid = isTrackerFeatureSettings({
-        ...saved,
-        [feature]: value[feature] ?? false,
-      });
+        setConfig(feature, { ...cfg, rules });
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={valid}
-          onToggle={(checked) =>
-            onChange({
-              ...value,
-              [feature]: checked ? cfg : false,
-            })
-          }
-        >
+        <TrackerPluginCard key={feature} {...cardProps}>
           <div className="space-y-4">
             {feature === "formField" ? (
               <FormFieldEditor
@@ -1881,14 +1489,11 @@ export function TrackerPlugins({
                       label={copy.bindingTriggerOptions[trigger]}
                       checked={current.includes(trigger)}
                       onCheckedChange={(checked) =>
-                        onChange({
-                          ...value,
-                          formInteraction: {
-                            ...cfg,
-                            startOn: checked
-                              ? [...current, trigger]
-                              : current.filter((item) => item !== trigger),
-                          },
+                        setConfig("formInteraction", {
+                          ...cfg,
+                          startOn: checked
+                            ? [...current, trigger]
+                            : current.filter((item) => item !== trigger),
                         })
                       }
                     />
@@ -1905,51 +1510,28 @@ export function TrackerPlugins({
     }
     if (feature === "printTracking" || feature === "networkConnectivity") {
       const copyFields = copy.privacyObservationFields;
-      const print = value.printTracking,
-        network = value.networkConnectivity;
+      const print = value.printTracking.config,
+        network = value.networkConnectivity.config;
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={isTrackerFeatureSettings({
-            ...saved,
-            [feature]: value[feature] ?? false,
-          })}
-          onToggle={(checked) =>
-            onChange({
-              ...value,
-              [feature]: checked
-                ? feature === "printTracking"
-                  ? (remembered("printTracking") ?? DEFAULT_PRINT)
-                  : (remembered("networkConnectivity") ?? DEFAULT_NETWORK)
-                : false,
-            })
-          }
-        >
-          {feature === "printTracking" && print && (
+        <TrackerPluginCard key={feature} {...cardProps}>
+          {feature === "printTracking" && (
             <div className="space-y-3">
               <Label className="grid gap-2">
                 {copyFields.contentKeys}
                 <Input
                   value={print.contentKeys.join(",")}
                   onChange={(e) =>
-                    onChange({
-                      ...value,
-                      printTracking: {
-                        ...print,
-                        contentKeys: e.currentTarget.value
-                          .split(",")
-                          .map((k) => k.trim()),
-                      },
+                    setConfig("printTracking", {
+                      ...print,
+                      contentKeys: e.currentTarget.value
+                        .split(",")
+                        .map((k) => k.trim()),
                     })
                   }
                   onBlur={() =>
-                    onChange({
-                      ...value,
-                      printTracking: {
-                        ...print,
-                        contentKeys: print.contentKeys.filter(Boolean),
-                      },
+                    setConfig("printTracking", {
+                      ...print,
+                      contentKeys: print.contentKeys.filter(Boolean),
                     })
                   }
                 />
@@ -1958,18 +1540,15 @@ export function TrackerPlugins({
                 label={copyFields.recordClose}
                 checked={print.recordClose}
                 onCheckedChange={(checked) =>
-                  onChange({
-                    ...value,
-                    printTracking: {
-                      ...print,
-                      recordClose: checked,
-                    },
+                  setConfig("printTracking", {
+                    ...print,
+                    recordClose: checked,
                   })
                 }
               />
             </div>
           )}
-          {feature === "networkConnectivity" && network && (
+          {feature === "networkConnectivity" && (
             <div className="space-y-3">
               <Label className="grid gap-2">
                 {copyFields.debounceMs}
@@ -1981,12 +1560,9 @@ export function TrackerPlugins({
                     Number.isNaN(network.debounceMs) ? "" : network.debounceMs
                   }
                   onChange={(e) =>
-                    onChange({
-                      ...value,
-                      networkConnectivity: {
-                        ...network,
-                        debounceMs: e.currentTarget.valueAsNumber,
-                      },
+                    setConfig("networkConnectivity", {
+                      ...network,
+                      debounceMs: e.currentTarget.valueAsNumber,
                     })
                   }
                 />
@@ -1995,12 +1571,9 @@ export function TrackerPlugins({
                 label={copyFields.coarseHints}
                 checked={network.coarseHints}
                 onCheckedChange={(checked) =>
-                  onChange({
-                    ...value,
-                    networkConnectivity: {
-                      ...network,
-                      coarseHints: checked,
-                    },
+                  setConfig("networkConnectivity", {
+                    ...network,
+                    coarseHints: checked,
                   })
                 }
               />
@@ -2010,119 +1583,79 @@ export function TrackerPlugins({
       );
     }
     if (feature === "engagement") {
-      const cfg = value.engagement,
+      const cfg = value.engagement.config,
         fields = copy.engagementFields;
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={isTrackerFeatureSettings({
-            ...saved,
-            engagement: cfg ?? false,
-          })}
-          onToggle={(checked) =>
-            onChange({
-              ...value,
-              engagement: checked
-                ? (remembered("engagement") ?? DEFAULT_ENGAGEMENT)
-                : false,
-            })
-          }
-        >
-          {cfg && (
-            <div className="space-y-3">
-              {(
-                ["idleTimeoutMs", "minSegmentMs", "maxSegmentsPerView"] as const
-              ).map((field) => (
-                <Label key={field} className="grid gap-2">
-                  {fields[field]}
-                  <Input
-                    type="number"
-                    step={1}
-                    value={Number.isNaN(cfg[field]) ? "" : cfg[field]}
-                    onChange={(e) =>
-                      onChange({
-                        ...value,
-                        engagement: {
-                          ...cfg,
-                          [field]: e.currentTarget.valueAsNumber,
-                        },
-                      })
-                    }
-                  />
-                </Label>
-              ))}
-              <SwitchField
-                label={fields.grace}
-                checked={cfg.initialActivity === "grace"}
-                onCheckedChange={(checked) =>
-                  onChange({
-                    ...value,
-                    engagement: {
+        <TrackerPluginCard key={feature} {...cardProps}>
+          <div className="space-y-3">
+            {(
+              ["idleTimeoutMs", "minSegmentMs", "maxSegmentsPerView"] as const
+            ).map((field) => (
+              <Label key={field} className="grid gap-2">
+                {fields[field]}
+                <Input
+                  type="number"
+                  step={1}
+                  value={Number.isNaN(cfg[field]) ? "" : cfg[field]}
+                  onChange={(e) =>
+                    setConfig("engagement", {
                       ...cfg,
-                      initialActivity: checked ? "grace" : "require_activity",
-                    },
-                  })
-                }
-              />
-              {(["pointer", "keyboard"] as const).map((signal) => (
-                <SwitchField
-                  key={signal}
-                  label={fields[signal]}
-                  checked={cfg.signals.includes(signal)}
-                  onCheckedChange={(checked) =>
-                    onChange({
-                      ...value,
-                      engagement: {
-                        ...cfg,
-                        signals: checked
-                          ? [...cfg.signals, signal]
-                          : cfg.signals.filter((v) => v !== signal),
-                      },
+                      [field]: e.currentTarget.valueAsNumber,
                     })
                   }
                 />
-              ))}
-            </div>
-          )}
+              </Label>
+            ))}
+            <SwitchField
+              label={fields.grace}
+              checked={cfg.initialActivity === "grace"}
+              onCheckedChange={(checked) =>
+                setConfig("engagement", {
+                  ...cfg,
+                  initialActivity: checked ? "grace" : "require_activity",
+                })
+              }
+            />
+            {(["pointer", "keyboard"] as const).map((signal) => (
+              <SwitchField
+                key={signal}
+                label={fields[signal]}
+                checked={cfg.signals.includes(signal)}
+                onCheckedChange={(checked) =>
+                  setConfig("engagement", {
+                    ...cfg,
+                    signals: checked
+                      ? [...cfg.signals, signal]
+                      : cfg.signals.filter((v) => v !== signal),
+                  })
+                }
+              />
+            ))}
+          </div>
         </TrackerPluginCard>
       );
     }
     if (feature === "notFound") {
       const fieldId = "site-settings-not-found-paths";
-      const pathsValid = isTrackerFeatureSettings({
-        ...saved,
-        notFound: value.notFound ?? false,
-      });
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={pathsValid}
-          onToggle={(checked) =>
-            onChange({
-              ...value,
-              notFound: checked
-                ? { configuredPaths: configured404Paths(notFoundPaths) }
-                : false,
-            })
-          }
-        >
+        <TrackerPluginCard key={feature} {...cardProps}>
           <div className="space-y-2">
             <Label htmlFor={fieldId}>{copy.notFoundPaths}</Label>
             <SettingsTextarea
               id={fieldId}
               rows={3}
-              value={notFoundPaths}
+              value={listText(
+                value.notFound.config.configuredPaths,
+                notFoundPathsDraft,
+              )}
               placeholder="/404"
-              aria-invalid={!pathsValid}
+              aria-invalid={!valid}
               aria-describedby={fieldId + "-hint"}
               onChange={(event) => {
                 const text = event.currentTarget.value;
                 setNotFoundPaths(text);
-                onChange({
-                  ...value,
-                  notFound: { configuredPaths: configured404Paths(text) },
+                setConfig("notFound", {
+                  configuredPaths: lines(text),
                 });
               }}
             />
@@ -2134,65 +1667,31 @@ export function TrackerPlugins({
       );
     }
     if (feature === "deferred" || feature === "queue") {
-      const config = value[feature];
-      const valid = isTrackerFeatureSettings({ ...saved, [feature]: config });
+      const { config } = value[feature];
       return (
-        <TrackerPluginCard
-          key={feature}
-          {...cardProps}
-          valid={valid}
-          onToggle={(checked) => {
-            if (feature === "deferred") {
-              if (!checked && value.deferred)
-                deferredDraft.current = value.deferred;
-              onChange({
-                ...value,
-                deferred: checked
-                  ? deferredDraft.current || DEFAULT_DEFERRED
-                  : false,
-              });
-            } else {
-              if (!checked && value.queue) queueDraft.current = value.queue;
-              onChange({
-                ...value,
-                queue: checked ? queueDraft.current || DEFAULT_QUEUE : false,
-              });
-            }
-          }}
-        >
-          {config && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {Object.entries(config).map(([key, current]) => (
-                <Label className="grid gap-2" key={key}>
-                  {copy.fields[key as DeliveryField]}
-                  <Input
-                    type="number"
-                    step={1}
-                    value={Number.isNaN(current) ? "" : current}
-                    onChange={(event) =>
-                      onChange({
-                        ...value,
-                        [feature]: {
-                          ...config,
-                          [key]: event.currentTarget.valueAsNumber,
-                        },
-                      })
-                    }
-                  />
-                </Label>
-              ))}
-            </div>
-          )}
+        <TrackerPluginCard key={feature} {...cardProps}>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {Object.entries(config).map(([key, current]) => (
+              <Label className="grid gap-2" key={key}>
+                {copy.fields[key as DeliveryField]}
+                <Input
+                  type="number"
+                  step={1}
+                  value={Number.isNaN(current) ? "" : current}
+                  onChange={(event) =>
+                    setConfig(feature, {
+                      ...config,
+                      [key]: event.currentTarget.valueAsNumber,
+                    })
+                  }
+                />
+              </Label>
+            ))}
+          </div>
         </TrackerPluginCard>
       );
     }
-    return (
-      <TrackerPluginCard
-        key={feature}
-        {...cardProps}
-        onToggle={(checked) => onChange({ ...value, [feature]: checked })}
-      />
-    );
+    return <TrackerPluginCard key={feature} {...cardProps} />;
   }
 
   if (unavailable)
