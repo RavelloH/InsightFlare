@@ -65,6 +65,9 @@ importers:
       '@insightflare/sdk-core':
         specifier: workspace:*
         version: link:packages/sdk-core
+      '@insightflare/server':
+        specifier: workspace:*
+        version: link:packages/sdk-server
       '@insightflare/ui':
         specifier: 0.8.0
         version: link:packages/ui
@@ -343,6 +346,12 @@ importers:
         version: link:../sdk-core
 
   packages/sdk-core: {}
+
+  packages/sdk-server:
+    dependencies:
+      '@insightflare/sdk-core':
+        specifier: workspace:*
+        version: link:../sdk-core
 
   packages/ui:
     dependencies:
