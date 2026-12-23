@@ -1,9 +1,12 @@
 import {
+  EVENT_IDENTIFIER_LIMITS,
   SERVER_EVENT_LIMITS,
   type ServerEventInput,
   validateServerEvent,
 } from "@insightflare/sdk-core/protocol";
 import { parseStrictJsonObject } from "@insightflare/sdk-core/strict-json";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
 export interface InsightFlareServerOptions {
   /** Origin of the InsightFlare deployment. */
@@ -62,9 +65,48 @@ export type TrackOptions = EventIdentity & {
   occurredAt?: Date | number | string;
 };
 
+export type PurchaseKind = "one_time" | "initial" | "renewal";
+
+export type PurchaseOptions = EventIdentity & {
+  /** Your order ID, at most 128 characters. A site counts it once. */
+  orderId: string;
+  /** Total paid, as an integer in the currency's minor unit; 0 or more. */
+  amountMinor: number;
+  /** Uppercase ISO 4217 code of a currency in use. */
+  currency: string;
+  kind?: PurchaseKind;
+  /** Extra properties. The fields above replace keys of the same name. */
+  properties?: Record<string, unknown>;
+  /** Derived from orderId by default, so that retries count once. */
+  eventId?: string;
+  /** Defaults to the time of the call. Pass the payment time if you have it. */
+  occurredAt?: TrackOptions["occurredAt"];
+};
+
+export interface RefundOptions {
+  /** Your refund ID, at most 128 characters. New for each partial refund. */
+  refundId: string;
+  /** orderId of the refunded purchase. */
+  orderId: string;
+  /** Refunded amount, as a positive integer in the currency's minor unit. */
+  amountMinor: number;
+  /** Currency of the refunded purchase. */
+  currency: string;
+  /** Extra properties. The fields above replace keys of the same name. */
+  properties?: Record<string, unknown>;
+  /** Derived from refundId by default, so that retries count once. */
+  eventId?: string;
+  /** Defaults to the time of the call. Pass the refund time if you have it. */
+  occurredAt?: TrackOptions["occurredAt"];
+}
+
 export interface InsightFlareServer {
   /** True means queued, not accepted by the server. Never throws. */
   track(name: string, options?: TrackOptions): boolean;
+  /** track() for a confirmed payment, "@purchase". */
+  purchase(purchase: PurchaseOptions): boolean;
+  /** track() for a confirmed full or partial refund, "@refund". */
+  refund(refund: RefundOptions): boolean;
   /**
    * Sends what is queued at the time of the call. False if an event was not
    * confirmed as accepted,
@@ -140,6 +182,16 @@ function confirmation(
     else if (outcome !== "accepted" || status !== 202) return null;
   }
   return rejected;
+}
+
+/** The same business ID always gives the same event ID, within its limit. */
+function businessEventId(type: "purchase" | "refund", id: unknown) {
+  // Not an ID: validation refuses the event, so any event ID will do.
+  if (typeof id !== "string") return undefined;
+  const eventId = `${type}:${id}`;
+  return eventId.length <= EVENT_IDENTIFIER_LIMITS.eventId
+    ? eventId
+    : `${type}-sha256:${bytesToHex(sha256(utf8ToBytes(id)))}`;
 }
 
 function requireInteger(name: string, value: number, min: number, max: number) {
@@ -373,22 +425,63 @@ export function createInsightFlare(
     });
   }
 
+  function track(name: string, trackOptions: TrackOptions = {}): boolean {
+    const prepared = prepare(name, trackOptions);
+    const refuse = (code: string) => {
+      report({ code, eventIds: [prepared.eventId] });
+      return false;
+    };
+    if (closed) return refuse("closed");
+    if ("error" in prepared) return refuse(prepared.error);
+    if (queue.length >= maxQueueSize) return refuse("queue_full");
+    queue.push(prepared);
+    enqueued++;
+    if (queue.length >= flushAt) void sendQueued();
+    // A referenced timer lets a short script send before the process exits.
+    else timer ??= setTimeout(() => void sendQueued(), flushIntervalMs);
+    return true;
+  }
+
   return {
-    track(name, trackOptions = {}) {
-      const prepared = prepare(name, trackOptions);
-      const refuse = (code: string) => {
-        report({ code, eventIds: [prepared.eventId] });
-        return false;
-      };
-      if (closed) return refuse("closed");
-      if ("error" in prepared) return refuse(prepared.error);
-      if (queue.length >= maxQueueSize) return refuse("queue_full");
-      queue.push(prepared);
-      enqueued++;
-      if (queue.length >= flushAt) void sendQueued();
-      // A referenced timer lets a short script send before the process exits.
-      else timer ??= setTimeout(() => void sendQueued(), flushIntervalMs);
-      return true;
+    track,
+    purchase(purchase) {
+      // Plain JavaScript can pass nothing, which must not throw either.
+      const {
+        orderId,
+        amountMinor,
+        currency,
+        kind,
+        properties,
+        eventId,
+        ...rest
+      } = purchase ?? ({} as PurchaseOptions);
+      return track("@purchase", {
+        ...rest,
+        eventId: eventId ?? businessEventId("purchase", orderId),
+        properties: { ...properties, orderId, amountMinor, currency, kind },
+      } as TrackOptions);
+    },
+    refund(refund) {
+      const {
+        refundId,
+        orderId,
+        amountMinor,
+        currency,
+        properties,
+        eventId,
+        occurredAt,
+      } = refund ?? ({} as RefundOptions);
+      return track("@refund", {
+        eventId: eventId ?? businessEventId("refund", refundId),
+        occurredAt,
+        properties: {
+          ...properties,
+          refundId,
+          orderId,
+          amountMinor,
+          currency,
+        },
+      });
     },
     flush,
     async shutdown() {

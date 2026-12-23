@@ -1,14 +1,39 @@
 {
   "name": "@insightflare/server",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.9.0-beta.1",
   "type": "module",
   "license": "MIT",
   "description": "Server SDK that sends trusted events to InsightFlare.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RavelloH/InsightFlare.git",
+    "directory": "packages/sdk-server"
+  },
+  "homepage": "https://github.com/RavelloH/InsightFlare/tree/main/packages/sdk-server",
+  "bugs": "https://github.com/RavelloH/InsightFlare/issues",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "node ../../scripts/build-server-sdk.mjs",
+    "prepack": "node ../../scripts/build-server-sdk.mjs"
   },
   "dependencies": {
-    "@insightflare/sdk-core": "workspace:*"
+    "@noble/hashes": "^2.5.0"
   }
 }

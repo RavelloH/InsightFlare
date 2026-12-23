@@ -1,10 +1,12 @@
 // @vitest-environment node
+import { PURCHASE_KINDS } from "@insightflare/sdk-core/registry";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createInsightFlare,
   type DeliveryError,
   type InsightFlareServerOptions,
+  type PurchaseKind,
 } from "../src";
 
 interface SentBody {
@@ -419,5 +421,122 @@ describe("createInsightFlare", () => {
       { shutdownTimeoutMs: 0 },
     ])
       expect(() => setup(accepted, options)).toThrow(TypeError);
+  });
+});
+
+describe("purchase() and refund()", () => {
+  const order = { orderId: "o1", amountMinor: 1999, currency: "USD" };
+
+  it("sends system events with ids derived from the business ids", async () => {
+    const { client, bodies } = setup();
+    expect(client.purchase({ ...order, visitId: "v1" })).toBe(true);
+    expect(client.refund({ ...order, refundId: "r1" })).toBe(true);
+    expect(await client.flush()).toBe(true);
+    expect(bodies[0].events).toEqual([
+      {
+        eventId: "purchase:o1",
+        name: "@purchase",
+        occurredAt: expect.any(String),
+        properties: order,
+        visitId: "v1",
+      },
+      {
+        eventId: "refund:r1",
+        name: "@refund",
+        occurredAt: expect.any(String),
+        properties: { ...order, refundId: "r1" },
+      },
+    ]);
+  });
+
+  it("keeps the given event id, time, identity and kind", async () => {
+    const { client, bodies } = setup();
+    const occurredAt = new Date(Date.now() - 60_000);
+    const kinds: readonly PurchaseKind[] = PURCHASE_KINDS;
+    for (const kind of kinds)
+      client.purchase({
+        ...order,
+        kind,
+        userId: "u1",
+        eventId: kind,
+        occurredAt,
+      });
+    client.refund({ ...order, refundId: "r1", eventId: "mine", occurredAt });
+    await client.flush();
+    expect(bodies[0].events.map((event) => event.eventId)).toEqual([
+      ...kinds,
+      "mine",
+    ]);
+    expect(bodies[0].events[0]).toMatchObject({
+      userId: "u1",
+      occurredAt: occurredAt.toISOString(),
+      properties: { kind: "one_time" },
+    });
+    expect(bodies[0].events[3].occurredAt).toBe(occurredAt.toISOString());
+  });
+
+  it("lets the reserved fields win over extra properties", async () => {
+    const { client, bodies } = setup();
+    const properties = {
+      orderId: "x",
+      refundId: "x",
+      amountMinor: 1,
+      currency: "EUR",
+      kind: "renewal",
+      plan: "pro",
+    };
+    client.purchase({ ...order, properties });
+    client.refund({ ...order, refundId: "r1", properties });
+    await client.flush();
+    // Without a kind of its own, a purchase has none.
+    expect(bodies[0].events[0].properties).toEqual({
+      ...order,
+      refundId: "x",
+      plan: "pro",
+    });
+    expect(bodies[0].events[1].properties).toEqual({
+      ...order,
+      refundId: "r1",
+      kind: "renewal",
+      plan: "pro",
+    });
+  });
+
+  it("derives stable event ids within the limit for long ids", async () => {
+    const { client, bodies } = setup();
+    const fits = "a".repeat(128 - "purchase:".length);
+    const first = "b".repeat(128);
+    const second = `${"b".repeat(127)}c`;
+    for (const orderId of [fits, first, first, second])
+      expect(client.purchase({ ...order, orderId })).toBe(true);
+    client.refund({ ...order, refundId: first });
+    await client.flush();
+    const ids = bodies[0].events.map((event) => String(event.eventId));
+    expect(ids[0]).toBe(`purchase:${fits}`);
+    expect(ids[1]).toMatch(/^purchase-sha256:[0-9a-f]{64}$/);
+    expect(ids[2]).toBe(ids[1]);
+    expect(ids[3]).not.toBe(ids[1]);
+    expect(ids[4]).toMatch(/^refund-sha256:[0-9a-f]{64}$/);
+  });
+
+  it("refuses invalid input without throwing", async () => {
+    const { client, errors } = setup();
+    expect(client.purchase({ ...order, amountMinor: 19.99 })).toBe(false);
+    expect(client.purchase({ ...order, currency: "usd" })).toBe(false);
+    expect(client.purchase({ ...order, orderId: 1 as never })).toBe(false);
+    expect(client.refund({ ...order, refundId: "r1", amountMinor: 0 })).toBe(
+      false,
+    );
+    expect(client.purchase(undefined as never)).toBe(false);
+    expect(client.refund(undefined as never)).toBe(false);
+    expect(errors.map((error) => error.code)).toEqual(
+      Array(6).fill("invalid_system_properties"),
+    );
+    await client.shutdown();
+    expect(client.purchase(order)).toBe(false);
+    expect(errors.at(-1)).toEqual({
+      code: "closed",
+      eventIds: ["purchase:o1"],
+    });
   });
 });

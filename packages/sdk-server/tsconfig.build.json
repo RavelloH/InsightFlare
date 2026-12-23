@@ -9,6 +9,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noEmit": true,
+    "paths": { "@insightflare/sdk-core/*": ["../sdk-core/src/*"] },
     "lib": ["ES2022", "DOM"],
     "types": []
   },

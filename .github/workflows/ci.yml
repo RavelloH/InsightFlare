@@ -151,6 +151,11 @@ jobs:
       - name: Audit package archives
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: node scripts/publish-ui-packages.mjs --audit
+      - name: Build and audit the server SDK archive
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: |
+          pnpm run build:package:server
+          node scripts/publish-ui-packages.mjs --audit server
 
   translations:
     name: Translations
