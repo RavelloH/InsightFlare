@@ -2292,7 +2292,7 @@ siteSettings:
       debug:
         behavior: "SDK が送信した記録の種類とサーバーの応答を、コンソールに出力します。ログは手動で開始します。"
         impact: "訪問者にログは表示されません。動作を確認できたら無効にしてかまいません。"
-        usage: "ブラウザーのコンソールで insightflare.debug() を実行するか、スクリプトの読み込み前に insightflareOptions.debug を true にします。"
+        usage: "ブラウザーのコンソールで insightflare.debug() を実行します。"
       deferred:
         behavior: "同意を待つ間、記録はページのメモリーにだけ保持されます。許可されると送信し、拒否されると削除します。"
         impact: "ページを閉じると、保持中の記録は失われます。同意前の一時保持が、自社のプライバシーポリシーで認められているか確認してください。"
@@ -2389,6 +2389,7 @@ siteSettings:
   hostingProxyBlockingEnabledHint: 有効にするとホスティングまたはプロキシネットワークからの疑わしいボットリクエストをブロックします。デフォルトはオフです。
   queryHashGroupTitle: "ページ URL"
   queryHashGroupDescription: "ページ URL を記録するときに、クエリパラメータとハッシュを残すかどうかを選びます。"
+  queryRulesInert: "クエリパラメータを記録しない場合、クエリパラメータのブロックルールは機能しません。記録を有効にするか、ルールを削除してください。"
   queryHashPreviewOriginal: "アクセスしたパス"
   queryHashPreviewResult: "記録される内容"
   pageUrlHookLabel: "コードでページ URL を書き換える"
@@ -2644,7 +2645,8 @@ siteSettings:
       testLabel: 地域コード
       testPlaceholder: US-CA
       testHint: メタデータの COUNTRY-REGION_CODE 値を入力します。
-  ignoreDoNotTrackLabel: ブラウザーの Do Not Track を無視
+  respectPrivacySignalsLabel: "ブラウザーのプライバシー設定を尊重"
+  respectPrivacySignalsDescription: "オンにすると、ブラウザーが Do Not Track または Global Privacy Control を送信している訪問者のデータは一切記録しません。初期設定はオフです。"
   autoTrackGroupTitle: 自動トラッキング
   autoTrackGroupDescription: 自動イベント取得の挙動を制御します。
   autoTrackOutboundLinksLabel: 外部リンククリックを自動追跡

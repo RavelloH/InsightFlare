@@ -6,12 +6,7 @@ declare const cfg: RuntimeConfig;
 
 const pendingCalls = new Set<number>();
 let starts: number[] = [];
-const permitted = () =>
-  S.mode_ === "active" &&
-  !off("webMcp") &&
-  !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-  (navigator as Navigator & { globalPrivacyControl?: boolean })
-    .globalPrivacyControl !== true;
+const permitted = () => live(S.epoch_) && !off("webMcp");
 
 // The application calls this at its own execute boundary. No discovery,
 // interception, callbacks receiving arbitrary input, or access to modelContext.

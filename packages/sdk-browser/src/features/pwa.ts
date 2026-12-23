@@ -1,12 +1,7 @@
 import "./observation";
 import { listen } from "./listen";
 import { api, capture, live, off, S, settle } from "../kernel";
-const permit = () =>
-  S.mode_ === "active" &&
-  !off("pwa") &&
-  !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-  (navigator as Navigator & { globalPrivacyControl?: boolean })
-    .globalPrivacyControl !== true;
+const permit = () => live(S.epoch_) && !off("pwa");
 function send(name: string, properties: Record<string, string>) {
   const epoch = S.epoch_;
   return (

@@ -19,12 +19,7 @@ let visit: Visit | null | undefined;
 let segment: Segment | undefined;
 let emitted = 0,
   suspended = false;
-const permit = () =>
-  S.mode_ === "active" &&
-  !off(feature) &&
-  !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-  (navigator as Navigator & { globalPrivacyControl?: boolean })
-    .globalPrivacyControl !== true;
+const permit = () => live(S.epoch_) && !off(feature);
 function account(part: Segment, now: number) {
   const t = Math.min(now, part.start + maxMs);
   part.active += Math.max(0, Math.min(t, part.until) - part.last);

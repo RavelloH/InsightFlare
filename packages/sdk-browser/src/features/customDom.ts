@@ -5,12 +5,7 @@ import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 declare const cfg: RuntimeConfig;
 const plugin = cfg.customDom;
 if (plugin) {
-  const permitted = () =>
-    S.mode_ === "active" &&
-    !off("customDom") &&
-    !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-    !(navigator as Navigator & { globalPrivacyControl?: boolean })
-      .globalPrivacyControl;
+  const permitted = () => live(S.epoch_) && !off("customDom");
   let starts: number[] = [],
     seen = new WeakSet<Event>();
   const listeners = plugin.rules.map((rule) => {

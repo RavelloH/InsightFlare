@@ -2319,7 +2319,7 @@ siteSettings:
       debug:
         behavior: "Logs what the SDK sends and how the server responds. Logging stays off until you start it."
         impact: "Visitors don't see any logs. You can turn this off once your setup works."
-        usage: "Run insightflare.debug() in the browser console, or set insightflareOptions.debug to true before the script loads."
+        usage: "Run insightflare.debug() in the browser console."
       deferred:
         behavior: "While consent is pending, records stay in memory on the page. They're sent if the visitor accepts and deleted if they decline."
         impact: "Held records are lost if the visitor closes the page. Check that your privacy policy allows holding activity before consent."
@@ -2424,6 +2424,7 @@ siteSettings:
     proxy networks. This is disabled by default.
   queryHashGroupTitle: "Page URLs"
   queryHashGroupDescription: "Choose whether query parameters and hashes are kept when page URLs are recorded."
+  queryRulesInert: "Query parameter blocking rules have no effect while query parameters aren't recorded. Record query parameters, or remove those rules."
   queryHashPreviewOriginal: "Visited"
   queryHashPreviewResult: "Recorded as"
   pageUrlHookLabel: "Rewrite page URLs in code"
@@ -2697,7 +2698,8 @@ siteSettings:
       testLabel: Region code
       testPlaceholder: US-CA
       testHint: Enter the COUNTRY-REGION_CODE value from metadata.
-  ignoreDoNotTrackLabel: Ignore Browser Do Not Track
+  respectPrivacySignalsLabel: "Respect browser privacy preferences"
+  respectPrivacySignalsDescription: "When this is on, visitors whose browser sends Do Not Track or Global Privacy Control are not recorded. Off by default."
   autoTrackGroupTitle: Auto Tracking
   autoTrackGroupDescription: Control automatic event capture behavior.
   autoTrackOutboundLinksLabel: Auto-track outbound link clicks

@@ -10,7 +10,8 @@ export interface SiteScriptSettings {
   autoTrackOutboundLinks: boolean;
   domainWhitelist: string[];
   pathBlacklist: string[];
-  ignoreDoNotTrack: boolean;
+  /** Do Not Track and Global Privacy Control, as one opt-out. */
+  respectPrivacySignals: boolean;
   performanceSampleRate: number;
   botProtectionEnabled: boolean;
   hostingProxyBlockingEnabled: boolean;
@@ -57,7 +58,7 @@ export const DEFAULT_SITE_SCRIPT_SETTINGS: SiteScriptSettings = {
   autoTrackOutboundLinks: false,
   domainWhitelist: [],
   pathBlacklist: [],
-  ignoreDoNotTrack: true,
+  respectPrivacySignals: false,
   performanceSampleRate: 100,
   botProtectionEnabled: true,
   hostingProxyBlockingEnabled: false,
@@ -233,9 +234,14 @@ export function normalizeSiteScriptSettings(
     ),
     domainWhitelist: parseDomainWhitelist(record.domainWhitelist),
     pathBlacklist: parsePathBlacklist(record.pathBlacklist),
-    ignoreDoNotTrack: normalizeBoolean(
-      record.ignoreDoNotTrack ?? record.ignoreDnt,
-      DEFAULT_SITE_SCRIPT_SETTINGS.ignoreDoNotTrack,
+    // Ignoring was also the former default, so a stored ignoreDoNotTrack of
+    // false is a site's own choice to respect the signals. Keep it.
+    respectPrivacySignals: normalizeBoolean(
+      record.respectPrivacySignals,
+      !normalizeBoolean(
+        record.ignoreDoNotTrack ?? record.ignoreDnt,
+        !DEFAULT_SITE_SCRIPT_SETTINGS.respectPrivacySignals,
+      ),
     ),
     performanceSampleRate: legacyPerformanceTrackingDisabled
       ? 0

@@ -49,7 +49,7 @@ function makeSettings(
     autoTrackOutboundLinks: false,
     domainWhitelist: [],
     pathBlacklist: [],
-    ignoreDoNotTrack: true,
+    respectPrivacySignals: false,
     performanceSampleRate: 50,
     ...overrides,
   };
@@ -163,7 +163,7 @@ describe("edge script endpoint", () => {
         trackingStrength: "smart",
         trackQueryParams: false,
         trackHash: true,
-        ignoreDoNotTrack: false,
+        respectPrivacySignals: true,
         autoTrackOutboundLinks: true,
         performanceSampleRate: 125,
       }),
@@ -358,7 +358,7 @@ describe("edge script endpoint", () => {
         window: 1800000,
       });
       expect(configOf(script).token).toMatch(/^eyJ/);
-      expect(configOf(script)).not.toHaveProperty("ignoreDnt");
+      expect(configOf(script)).not.toHaveProperty("respectPrivacySignals");
       expect(script).not.toContain("doNotTrack");
     });
 
@@ -398,20 +398,22 @@ describe("edge script endpoint", () => {
       expect(allowed.script).toContain("5500");
     });
 
-    it("includes the browser DNT probe only for sites that respect it", async () => {
+    it("includes the browser privacy probe only for sites that respect it", async () => {
       const request = { ip: "203.0.113.10" };
       const ignored = await serve({}, request);
-      const respected = await serve({ ignoreDoNotTrack: false }, request);
+      const respected = await serve({ respectPrivacySignals: true }, request);
       const ignoredConfig = configOf(ignored.script);
       const respectedConfig = configOf(respected.script);
-      expect(ignored.script).not.toContain("doNotTrack");
-      expect(respected.script).toContain("doNotTrack");
+      for (const signal of ["doNotTrack", "globalPrivacyControl"]) {
+        expect(ignored.script).not.toContain(signal);
+        expect(respected.script).toContain(signal);
+      }
       expect(respected.response.status).toBe(200);
       expect(respected.response.headers.get("x-insightflare-sdk")).toBe(
         ignored.response.headers.get("x-insightflare-sdk"),
       );
       for (const config of [ignoredConfig, respectedConfig]) {
-        expect(config).not.toHaveProperty("ignoreDnt");
+        expect(config).not.toHaveProperty("respectPrivacySignals");
         const verification = await verifyCollectToken({
           env: { MAIN_SECRET: "main-secret" },
           token: config.token,

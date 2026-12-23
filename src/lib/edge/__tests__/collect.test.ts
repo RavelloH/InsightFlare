@@ -39,7 +39,7 @@ const baseSettings: SiteTrackingConfig = {
   autoTrackOutboundLinks: false,
   domainWhitelist: [],
   pathBlacklist: [],
-  ignoreDoNotTrack: true,
+  respectPrivacySignals: false,
   performanceSampleRate: 100,
 };
 const env = {

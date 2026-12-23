@@ -238,7 +238,10 @@ describe("privacy mode", () => {
   });
 
   it("Do Not Track locks the SDK to disabled", async () => {
-    const t = load([], { doNotTrack: "1", config: { ignoreDnt: false } });
+    const t = load([], {
+      doNotTrack: "1",
+      config: { respectPrivacySignals: true },
+    });
     t.api().setMode("active");
     t.api().track("e");
     expect(t.api().getMode()).toBe("disabled");
@@ -246,7 +249,10 @@ describe("privacy mode", () => {
   });
 
   it("ignores Do Not Track when the site is configured to", async () => {
-    const t = load([], { doNotTrack: "1" });
+    const t = load([], {
+      doNotTrack: "1",
+      config: { respectPrivacySignals: false },
+    });
     t.api().track("e");
     expect(await t.records()).toHaveLength(1);
   });
@@ -283,26 +289,87 @@ describe("privacy mode", () => {
 });
 
 describe("developer hooks", () => {
-  it("beforeSend runs once and may only edit context and properties", async () => {
-    const beforeSend = vi.fn((record: Record<string, any>) => {
-      record.properties.extra = true;
-      record.context.title = "Edited";
-      record.recordId = "forged";
-      record.kind = "pageview";
-      record.identity = { kind: "visit", visitId: "forged" };
-      return record;
-    });
+  it("beforeSend runs once and may edit the title, name and properties", async () => {
+    const beforeSend = vi.fn((record: Record<string, any>) => ({
+      // A rebuilt record is fine: key order does not matter.
+      context: { ...record.context, title: "Edited" },
+      properties: { extra: true },
+      name: "renamed",
+      identity: record.identity,
+      kind: record.kind,
+      occurredAt: record.occurredAt,
+      recordId: record.recordId,
+    }));
     const t = load([], { options: { beforeSend } });
-    t.api().track("e");
+    expect(t.api().track("e", { secret: 1 })).toBe(true);
     const [record] = await t.records();
     expect(beforeSend).toHaveBeenCalledTimes(1);
     expect(record).toMatchObject({
       kind: "event",
-      properties: { extra: true },
+      name: "renamed",
       context: { title: "Edited" },
       identity: { kind: "standalone" },
     });
-    expect(record.recordId).not.toBe("forged");
+    expect(record.properties).toEqual({ extra: true });
+  });
+
+  it.each([
+    ["recordId", "forged"],
+    ["kind", "pageview"],
+    ["occurredAt", 1],
+    ["identity", { kind: "visit", visitId: "forged" }],
+    ["bridge", "commerce"],
+    ["name", "#404"],
+    ["name", "@purchase"],
+    ["name", ""],
+    ["name", " padded"],
+    ["name", "x".repeat(121)],
+    ["name", 1],
+    ["name", undefined],
+  ])("drops the record when beforeSend sets %s to %j", async (key, value) => {
+    const t = load([], {
+      options: {
+        beforeSend: (record: Record<string, any>) => ({
+          ...record,
+          [key]: value,
+        }),
+      },
+    });
+    expect(t.api().track("e")).toBe(false);
+    expect(await t.records()).toEqual([]);
+  });
+
+  it("lets transformUrl remove query parameters, but never add or change them", async () => {
+    const edits: Record<string, (url: URL) => void> = {
+      remove: (url) => url.searchParams.delete("token"),
+      hash: (url) => void (url.hash = ""),
+      add: (url) => url.searchParams.append("token", "2"),
+      change: (url) => url.searchParams.set("token", "2"),
+      repeat: (url) => url.searchParams.append("q", "a b"),
+    };
+    const run = async (edit: string, config = {}) => {
+      const t = load([], {
+        url: "https://example.com/s?q=a%20b&token=1&q=c#part",
+        config: { allowPageUrlHook: true, ...config },
+        options: {
+          transformUrl: (url: URL) => {
+            edits[edit](url);
+            return url;
+          },
+        },
+      });
+      t.api().page();
+      return (await t.records()).map(({ context }) => [
+        context.query,
+        context.hash,
+      ]);
+    };
+    expect(await run("remove")).toEqual([["?q=a+b&q=c", "#part"]]);
+    expect(await run("hash")).toEqual([["?q=a%20b&token=1&q=c", ""]]);
+    for (const edit of ["add", "change", "repeat"])
+      expect(await run(edit), edit).toEqual([]);
+    // The site setting is the upper limit: removed parts cannot come back.
+    expect(await run("add", { query: false })).toEqual([["", "#part"]]);
   });
 
   it("beforeSend can drop records and fails closed on errors", async () => {
@@ -335,8 +402,7 @@ describe("developer hooks", () => {
     expect(records[0].identity.kind).toBe("standalone");
   });
 
-  it("passes a cleaned page URL copy and prioritizes transformUrl once per accepted Visit", async () => {
-    const legacy = vi.fn(() => "/legacy");
+  it("passes a cleaned page URL copy to transformUrl once per accepted Visit", async () => {
     const hook = vi.fn((url: URL, ctx: Readonly<{ type: string }>) => {
       expect(Object.isFrozen(ctx)).toBe(true);
       expect(ctx).toEqual({ type: "page" });
@@ -349,13 +415,12 @@ describe("developer hooks", () => {
     const t = load([], {
       url: "https://credentials:secret@example.com/account?secret=42#secret",
       config: { query: false, hash: false, allowPageUrlHook: true },
-      options: { transformUrl: hook, transformPathname: legacy },
+      options: { transformUrl: hook },
     });
     expect(t.api().page()).toBeUndefined();
     t.api().track("cta");
     const [page, event] = await t.records();
     expect(hook).toHaveBeenCalledTimes(1);
-    expect(legacy).not.toHaveBeenCalled();
     expect(page.context).toMatchObject({
       pathname: "/account/:id",
       query: "",
@@ -392,12 +457,10 @@ describe("developer hooks", () => {
     async (value) => {
       const hook = vi.fn(() => value);
       const before = vi.fn((r) => r);
-      const legacy = vi.fn(() => "/fallback");
       const t = load([], {
         config: { allowPageUrlHook: true },
         options: {
           transformUrl: hook,
-          transformPathname: legacy,
           beforeSend: before,
         },
       });
@@ -405,7 +468,6 @@ describe("developer hooks", () => {
       t.api().track("cta");
       expect(await t.records()).toEqual([]);
       expect(before).not.toHaveBeenCalled();
-      expect(legacy).not.toHaveBeenCalled();
     },
   );
 
@@ -482,13 +544,9 @@ describe("developer hooks", () => {
     expect(next.context.referrerUrl).toBe("https://example.com/b/alias");
   });
 
-  it("without issued permission never calls the URL hook or sends the raw URL while legacy remains usable", async () => {
+  it("without issued permission never calls the URL hook or sends the raw URL", async () => {
     const hook = vi.fn(() => "/allowed");
-    const legacy = vi.fn(() => "/legacy");
-    const options: {
-      transformUrl?: typeof hook;
-      transformPathname: typeof legacy;
-    } = { transformUrl: hook, transformPathname: legacy };
+    const options: { transformUrl?: typeof hook } = { transformUrl: hook };
     const t = load([], {
       url: "https://example.com/protected?private=42",
       options,
@@ -497,27 +555,9 @@ describe("developer hooks", () => {
     t.api().track("drop");
     expect(await t.records()).toEqual([]);
     expect(hook).not.toHaveBeenCalled();
-    expect(legacy).not.toHaveBeenCalled();
     delete options.transformUrl;
     t.api().page();
-    expect((await t.records())[0].context.pathname).toBe("/legacy");
-  });
-
-  it("transformPathname rewrites paths and fails closed on bad output", async () => {
-    const options: Record<string, unknown> = {
-      transformPathname: (path: string) => path.replace(/\/\d+/g, "/:id"),
-    };
-    const t = load([], { url: "https://example.com/users/42", options });
-    t.api().track("a");
-    options.transformPathname = () => "no-slash";
-    t.api().track("b");
-    options.transformPathname = () => {
-      throw new Error("x");
-    };
-    t.api().track("c");
-    const records = await t.records();
-    expect(records).toHaveLength(1);
-    expect(records[0].context.pathname).toBe("/users/:id");
+    expect((await t.records())[0].context.pathname).toBe("/protected");
   });
 
   it("hooks are read live from insightflareOptions", async () => {
@@ -592,23 +632,33 @@ describe("capture-time privacy", () => {
     expect(record.identity.userId).toBeUndefined();
   });
 
-  it("does not turn protected context or URL exclusions into hook inputs", async () => {
+  it.each([
+    ["hostname", "fake.invalid"],
+    ["pathname", "/rewritten"],
+    ["query", "?secret=1"],
+    ["hash", "#auth"],
+    ["referrerUrl", "https://fake.invalid/"],
+  ])("drops the record when beforeSend changes %s", async (key, value) => {
     const t = load([], {
       config: { query: false, hash: false },
       options: {
         beforeSend: (record: Record<string, any>) => {
-          record.context.hostname = "fake.invalid";
-          record.context.query = "?secret=1";
-          record.context.hash = "#auth";
+          if (record.name === "edited") record.context[key] = value;
+          else record.context.title = "Edited title";
           return record;
         },
       },
     });
-    t.api().track("e");
-    expect((await t.records())[0].context).toMatchObject({
+    expect(t.api().track("edited")).toBe(false);
+    expect(t.api().track("kept")).toBe(true);
+    const records = await t.records();
+    expect(records.map(({ name }) => name)).toEqual(["kept"]);
+    expect(records[0].context).toMatchObject({
       hostname: "example.com",
+      pathname: "/start",
       query: "",
       hash: "",
+      title: "Edited title",
     });
   });
 

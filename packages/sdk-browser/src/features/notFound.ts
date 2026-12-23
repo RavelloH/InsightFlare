@@ -33,12 +33,7 @@ function documentReturned404() {
   );
 }
 
-const permitted = () =>
-  S.mode_ === "active" &&
-  !off("notFound") &&
-  !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-  (navigator as Navigator & { globalPrivacyControl?: boolean })
-    .globalPrivacyControl !== true;
+const permitted = () => live(S.epoch_) && !off("notFound");
 
 function emit(detection?: "router", viewKey?: string): boolean {
   settle();

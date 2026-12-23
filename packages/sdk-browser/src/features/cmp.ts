@@ -8,21 +8,15 @@ let generation = 0;
 let reading = false;
 // Install before boot runs the first mode hook. Unknown is never Deferred pending.
 S.mode_ = "disabled";
-// Checks Do Not Track itself, so it can replace the dnt fragment's policy.
+// Consent only narrows the privacy signal policy installed before it.
+const signals = S.modePolicy_;
 S.modePolicy_ = (mode) => {
   if (state !== "granted" || mode === "disabled" || reading) return "disabled";
   const signal = generation;
   reading = true;
   try {
-    if (
-      !(navigator as Navigator & { globalPrivacyControl?: boolean })
-        .globalPrivacyControl &&
-      !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-      signal === generation
-    )
-      return mode;
-  } catch {
-    /* Unreadable privacy signal: stay disabled. */
+    const permitted = signals(mode);
+    if (signal === generation) return permitted;
   } finally {
     reading = false;
   }

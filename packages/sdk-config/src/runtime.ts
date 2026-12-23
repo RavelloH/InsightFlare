@@ -55,7 +55,8 @@ export interface RuntimeConfig {
   allowPageUrlHook?: true;
   /** visit resume window after the page was hidden (ms) */
   window: number;
-  ignoreDnt: boolean;
+  /** Worker-only selector: ship the privacy signal gate. */
+  respectPrivacySignals: boolean;
   /** web vitals sample rate, 0..100 */
   vitals?: number;
   queue?: QueueConfig;

@@ -377,7 +377,6 @@ type CollectionPolicy = {
   readonly pathAliases?: CompiledIngestPathRules;
   readonly ordinaryEventRules?: PreparedOrdinaryRules | false;
   readonly blockingRules: ReturnType<typeof parseBlockingRules>;
-  readonly cmpEnabled: boolean;
   readonly scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
 };
 
@@ -427,7 +426,6 @@ async function readCollectionPolicy(
     pathAliases,
     ordinaryEventRules,
     blockingRules,
-    cmpEnabled: Boolean(settings.trackerFeatures?.cmp),
     scriptSettings: normalizeSiteScriptSettings(settings),
     pageUrlHookEnabled: settings.pageUrlHookEnabled === true,
     outboundUrlHookTargets: settings.trackerFeatures?.outboundUrlHookTargets,
@@ -553,15 +551,12 @@ async function decideCollectionPolicy(
   }
 
   const candidate = normalizedPayloadResult.payload;
-  const dnt = request.headers.get("dnt") === "1";
-  const strictPrivacySignal = dnt || request.headers.get("sec-gpc") === "1";
-  // Browser v7 respects the current site policy. The legacy collector keeps its
-  // existing contract; stricter optional observations retain their own checks.
-  // A header can deny collection, not attest to a local CMP grant.
+  // Browser records only. A header can deny collection; its absence is not
+  // consent. Checked here too, so an older cached script cannot bypass it.
   if (
-    source === "submit" &&
-    ((dnt && !policy.scriptSettings.ignoreDoNotTrack) ||
-      (policy.cmpEnabled && strictPrivacySignal))
+    policy.scriptSettings.respectPrivacySignals &&
+    (request.headers.get("dnt") === "1" ||
+      request.headers.get("sec-gpc") === "1")
   )
     return {
       shouldForward: false,
@@ -579,7 +574,6 @@ async function decideCollectionPolicy(
   if (
     isFormCopy &&
     (source !== "submit" ||
-      strictPrivacySignal ||
       !allowsPathless404(policy.blockingRules) ||
       !allowsFormCopyEvent(
         policy.formCopyFeatures,
@@ -597,10 +591,7 @@ async function decideCollectionPolicy(
   }
   const isNotFound =
     kind === "custom_event" && candidate.eventName === NOT_FOUND_EVENT_NAME;
-  if (
-    isNotFound &&
-    (source !== "submit" || !policy.notFoundEnabled || strictPrivacySignal)
-  ) {
+  if (isNotFound && (source !== "submit" || !policy.notFoundEnabled)) {
     return {
       shouldForward: false,
       allowOrigin: origin,
@@ -628,7 +619,6 @@ async function decideCollectionPolicy(
         "screenWidth",
         "screenHeight",
       ].some((k) => Object.prototype.hasOwnProperty.call(payload, k)) ||
-      strictPrivacySignal ||
       !allowsPathless404(policy.blockingRules) ||
       !permitsElementObservation(
         elementName,
@@ -649,7 +639,6 @@ async function decideCollectionPolicy(
     (elementName === ANCHOR_NAVIGATION || elementName === UI_INTERACTION) &&
     (source !== "submit" ||
       payload.pathname !== TRACKER_404_WITHHELD_PATH ||
-      strictPrivacySignal ||
       !allowsPathless404(policy.blockingRules) ||
       !permitsAnchorUi(
         elementName,
@@ -702,7 +691,6 @@ async function decideCollectionPolicy(
           !policy.pageUrlHookEnabled ||
           !allowsPathless404(parsedBlockingRules) ||
           requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
-          strictPrivacySignal ||
           !acceptsOutboundUrlTarget(
             outbound,
             eventData,
@@ -723,7 +711,6 @@ async function decideCollectionPolicy(
     (source !== "submit" ||
       !allowsPathless404(parsedBlockingRules) ||
       requestContext.pathname !== MEDIA_WITHHELD_PATH ||
-      strictPrivacySignal ||
       !(
         acceptsHtmlMedia(policy.htmlMedia, candidate.eventName, eventData) ||
         acceptsRemoteMedia(policy.remoteMedia, candidate.eventName, eventData)
@@ -741,7 +728,6 @@ async function decideCollectionPolicy(
     ((bridge &&
       (source !== "submit" ||
         !allowsPathless404(parsedBlockingRules) ||
-        strictPrivacySignal ||
         !(bridge === "customDom"
           ? acceptsCustomDom(policy.customDom, candidate.eventName, eventData)
           : bridge === "commerce"
@@ -753,7 +739,6 @@ async function decideCollectionPolicy(
               )))) ||
       (link &&
         (source !== "submit" ||
-          strictPrivacySignal ||
           requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
           !allowsPathless404(parsedBlockingRules) ||
           !permitsLinkEvent(
@@ -763,13 +748,11 @@ async function decideCollectionPolicy(
           ))) ||
       (candidate.eventName === FILE_SELECTION_NAME &&
         (source !== "submit" ||
-          strictPrivacySignal ||
           requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
           !allowsPathless404(parsedBlockingRules) ||
           !acceptsFileSelection(policy.fileSelection, eventData))) ||
       (candidate.eventName === FILE_DOWNLOAD_NAME &&
         (source !== "submit" ||
-          strictPrivacySignal ||
           requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
           !allowsPathless404(parsedBlockingRules) ||
           !acceptsFileDownload(
@@ -781,14 +764,12 @@ async function decideCollectionPolicy(
         (source !== "submit" ||
           !allowsPathless404(parsedBlockingRules) ||
           requestContext.pathname !== SITE_SEARCH_WITHHELD_PATH ||
-          strictPrivacySignal ||
           !acceptsSiteSearch(policy.siteSearch, eventData))) ||
       (isPwaEvent(candidate.eventName) &&
         (source !== "submit" ||
           !policy.pwa ||
           !allowsPathless404(parsedBlockingRules) ||
-          requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
-          strictPrivacySignal)) ||
+          requestContext.pathname !== TRACKER_404_WITHHELD_PATH)) ||
       (printNetworkEvent(candidate.eventName) &&
         (source !== "submit" ||
           !acceptsPrintNetwork(
@@ -798,20 +779,17 @@ async function decideCollectionPolicy(
             policy.networkConnectivity,
           ) ||
           !allowsPathless404(parsedBlockingRules) ||
-          requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
-          strictPrivacySignal)) ||
+          requestContext.pathname !== TRACKER_404_WITHHELD_PATH)) ||
       (candidate.eventName === ENGAGEMENT_EVENT_NAME &&
         (source !== "submit" ||
           !acceptsEngagement(policy.engagement, eventData) ||
           !allowsPathless404(parsedBlockingRules) ||
-          requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
-          strictPrivacySignal)) ||
+          requestContext.pathname !== TRACKER_404_WITHHELD_PATH)) ||
       (candidate.eventName === WEBMCP_EVENT_NAME &&
         (source !== "submit" ||
           !policy.webMcp ||
           !allowsPathless404(parsedBlockingRules) ||
           requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
-          strictPrivacySignal ||
           !eventData ||
           typeof eventData !== "object" ||
           !("toolKey" in eventData) ||
@@ -929,6 +907,9 @@ async function decideCollectionPolicy(
     };
   }
 
+  // Rules above see what the browser sent. An older page may still send URL
+  // parts the site has since stopped recording, so remove them before storage.
+  withholdUrlParts(candidate, policy.scriptSettings);
   return {
     shouldForward: true,
     allowOrigin: origin,
@@ -939,6 +920,26 @@ async function decideCollectionPolicy(
       : {}),
     scriptSettings: policy.scriptSettings,
   };
+}
+function withholdUrlParts(
+  payload: TrackerClientPayload,
+  {
+    trackQueryParams,
+    trackHash,
+  }: { trackQueryParams: boolean; trackHash: boolean },
+) {
+  if (trackQueryParams && trackHash) return;
+  if (!trackQueryParams) delete payload.query;
+  if (!trackHash) delete payload.hash;
+  if (!payload.referrerUrl) return;
+  try {
+    const referrer = new URL(String(payload.referrerUrl));
+    if (!trackQueryParams) referrer.search = "";
+    if (!trackHash) referrer.hash = "";
+    payload.referrerUrl = referrer.href;
+  } catch {
+    delete payload.referrerUrl;
+  }
 }
 function normalizeForwardPayload(
   payload: TrackerClientPayload,

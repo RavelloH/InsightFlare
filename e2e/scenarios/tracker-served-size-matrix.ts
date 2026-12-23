@@ -181,7 +181,7 @@ export function registerServedSizeMatrix(x: E2eContext) {
           trackQueryParams: false,
           trackHash: false,
           performanceSampleRate: 0,
-          ignoreDoNotTrack: !minimumDirect,
+          respectPrivacySignals: minimumDirect,
           pageUrlHookEnabled: false,
           ingestPathRules: {
             pathAliases: alias
@@ -307,7 +307,7 @@ export function registerServedSizeMatrix(x: E2eContext) {
       expect(repeat.bytes.raw).toBe(base.bytes.raw);
       const minDirect = await measure("minimum-manual-direct", [], false, true);
       expect(minDirect.features).toEqual([]);
-      expect(minDirect.modules).toEqual(["kernel", "dnt", "boot"]);
+      expect(minDirect.modules).toEqual(["kernel", "privacySignals", "boot"]);
       expect(samples).toBe(59);
       const artifact = {
         version: 1,

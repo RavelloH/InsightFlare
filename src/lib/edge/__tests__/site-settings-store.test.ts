@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ConflictingBridgeMappingsError,
   deleteSiteScriptSettings,
+  InertQueryRulesError,
   normalizeSiteSettingsKey,
+  previewSiteTrackingConfig,
   readSiteScriptSettings,
   readSiteTrackingConfig,
   readSiteTrackingConfigVersioned,
@@ -346,12 +348,46 @@ describe("edge site settings store", () => {
       siteId: "site-1",
       siteDomain: "",
       trackingStrength: "smart",
-      ignoreDoNotTrack: true,
+      respectPrivacySignals: false,
     });
     expect(cache.put).toHaveBeenCalledTimes(1);
     expect((cache.put.mock.calls[0]![0] as Request).url).toBe(
       "https://insightflare.internal/__site-settings/site-1",
     );
+  });
+
+  it("refuses settings that would make query rules ineffective", () => {
+    const site = (settings: Record<string, unknown>, blockingPatch?: unknown) =>
+      previewSiteTrackingConfig("site-1", null, {
+        siteDomain: "example.com",
+        settings,
+        blockingPatch,
+      });
+    const rules = { queryParameters: ["token"] };
+    const active = site({ trackQueryParams: true }, rules);
+    expect(() =>
+      previewSiteTrackingConfig("site-1", active, {
+        settings: { trackQueryParams: false },
+      }),
+    ).toThrow(InertQueryRulesError);
+    expect(() =>
+      previewSiteTrackingConfig("site-1", site({ trackQueryParams: false }), {
+        blockingPatch: rules,
+      }),
+    ).toThrow(InertQueryRulesError);
+
+    // A site that already has the conflict can save anything else, or fix it.
+    const conflicting = { ...active, trackQueryParams: false };
+    expect(
+      previewSiteTrackingConfig("site-1", conflicting, {
+        settings: { trackHash: false },
+      }),
+    ).toMatchObject({ trackQueryParams: false, trackHash: false });
+    expect(
+      previewSiteTrackingConfig("site-1", conflicting, {
+        settings: { trackQueryParams: true },
+      }).trackQueryParams,
+    ).toBe(true);
   });
 
   it("upserts tracking and script settings into KV and cache", async () => {

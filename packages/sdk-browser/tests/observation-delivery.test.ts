@@ -53,26 +53,59 @@ describe("projected observation delivery permission", () => {
     }
   });
 
-  it.each(["disable", "DNT", "GPC"])(
-    "drops only queued observations after live %s changes",
-    async (control) => {
-      const options = { disable: [] as string[] };
-      const t = load(["notFound", "queue"], { url, options });
+  const signal = (t: ReturnType<typeof load>, name: string) =>
+    Object.defineProperty(
+      t.win.navigator,
+      name === "DNT" ? "doNotTrack" : "globalPrivacyControl",
+      { configurable: true, value: name === "DNT" ? "1" : true },
+    );
+
+  it("drops only queued observations after their plugin is disabled", async () => {
+    const options = { disable: [] as string[] };
+    const t = load(["notFound", "queue"], { url, options });
+    try {
+      expect(t.api().reportNotFound()).toBe(true);
+      t.api().track("ordinary");
+      options.disable = ["notFound"];
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(t.sent).toHaveLength(1);
+      expect(t.sent[0].init?.referrerPolicy).toBe("no-referrer");
+      expect((await t.records()).map(({ name }) => name)).toEqual(["ordinary"]);
+    } finally {
+      t.win.close();
+    }
+  });
+
+  it.each(["DNT", "GPC"])(
+    "drops the whole queue after a live %s change",
+    async (name) => {
+      const t = load(["notFound", "queue"], { url });
       try {
         expect(t.api().reportNotFound()).toBe(true);
         t.api().track("ordinary");
-        if (control === "disable") options.disable = ["notFound"];
-        else
-          Object.defineProperty(
-            t.win.navigator,
-            control === "DNT" ? "doNotTrack" : "globalPrivacyControl",
-            { configurable: true, value: control === "DNT" ? "1" : true },
-          );
-
+        signal(t, name);
         await vi.advanceTimersByTimeAsync(1000);
-        expect(t.sent).toHaveLength(1);
-        expect(t.sent[0].init?.referrerPolicy).toBe("no-referrer");
+        expect(t.sent).toHaveLength(0);
+      } finally {
+        t.win.close();
+      }
+    },
+  );
+
+  it.each(["DNT", "GPC"])(
+    "keeps observations despite %s when the site turned the signals off",
+    async (name) => {
+      const t = load(["notFound", "queue"], {
+        url,
+        config: { respectPrivacySignals: false },
+      });
+      try {
+        signal(t, name);
+        expect(t.api().reportNotFound()).toBe(true);
+        t.api().track("ordinary");
+        await vi.advanceTimersByTimeAsync(1000);
         expect((await t.records()).map(({ name }) => name)).toEqual([
+          "#404",
           "ordinary",
         ]);
       } finally {
@@ -80,6 +113,29 @@ describe("projected observation delivery permission", () => {
       }
     },
   );
+
+  it.each([
+    ["path", (r: any) => void (r.context.pathname = "/rewritten")],
+    ["title", (r: any) => void (r.context.title = "Injected")],
+    ["properties", (r: any) => void (r.properties.secret = "injected")],
+    ["name", (r: any) => void (r.name = "renamed")],
+  ])("drops an observation whose %s beforeSend changed", async (_, edit) => {
+    const t = load(["notFound"], {
+      url,
+      options: {
+        beforeSend(record: unknown) {
+          edit(record);
+          return record;
+        },
+      },
+    });
+    try {
+      expect(t.api().reportNotFound()).toBe(false);
+      expect(await t.records()).toEqual([]);
+    } finally {
+      t.win.close();
+    }
+  });
 
   it("does not renew an all-revoked direct 401", async () => {
     let finish!: (status: number) => void;
@@ -149,7 +205,7 @@ describe("projected observation delivery permission", () => {
     },
   );
 
-  it("rechecks GPC after an in-progress renewal and retries only the surviving records", async () => {
+  it("rechecks GPC after an in-progress renewal and retries nothing", async () => {
     let finish!: (response: Response) => void;
     const refresh = vi.fn(
       () => new Promise<Response>((resolve) => (finish = resolve)),
@@ -179,10 +235,7 @@ describe("projected observation delivery permission", () => {
       });
       finish(refreshed());
       await t.settle();
-      expect(t.sent).toHaveLength(2);
-      expect(t.sent[1].body.collectToken).toBe("replacement");
-      expect(t.sent[1].init?.referrerPolicy).toBe("no-referrer");
-      expect(t.sent[1].body.records).toEqual([t.sent[0].body.records[1]]);
+      expect(t.sent).toHaveLength(1);
     } finally {
       t.win.close();
     }

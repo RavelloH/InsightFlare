@@ -46,6 +46,7 @@ import { IngestPathRulesValidationError } from "@/lib/edge/ingest/processing/pat
 import {
   ConflictingBridgeMappingsError,
   deleteSiteScriptSettings,
+  InertQueryRulesError,
   readSiteTrackingConfigDirect,
   upsertSiteScriptSettings,
   upsertSiteTrackingConfig,
@@ -539,6 +540,7 @@ export async function handleSiteConfigAdmin(
         error instanceof BlockingRulesValidationError ||
           error instanceof ConflictingBridgeMappingsError ||
           error instanceof IngestPathRulesValidationError ||
+          error instanceof InertQueryRulesError ||
           error instanceof UrlParameterPolicyUnavailableError ||
           error instanceof OrdinaryEventRulesValidationError
           ? 422

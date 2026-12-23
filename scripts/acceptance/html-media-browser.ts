@@ -12,7 +12,7 @@ const neutral = {
   query: false,
   hash: false,
   window: 1000,
-  ignoreDnt: true,
+  respectPrivacySignals: false,
 };
 const off = assembleTracker(TRACKER_FRAGMENTS, [], neutral);
 const on = assembleTracker(TRACKER_FRAGMENTS, ["htmlMedia"], {

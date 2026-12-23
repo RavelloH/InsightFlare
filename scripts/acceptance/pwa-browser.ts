@@ -12,7 +12,7 @@ const config = {
   query: false,
   hash: false,
   window: 1000,
-  ignoreDnt: true,
+  respectPrivacySignals: false,
 };
 const off = assembleTracker(TRACKER_FRAGMENTS, [], config),
   on = assembleTracker(TRACKER_FRAGMENTS, ["pwa"], config);

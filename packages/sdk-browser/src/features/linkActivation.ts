@@ -23,12 +23,7 @@ export function hasUrlHook() {
   }
 }
 
-export const linkAllowed = (f: Feature) =>
-  S.mode_ === "active" &&
-  !off(f) &&
-  !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-  (navigator as Navigator & { globalPrivacyControl?: boolean })
-    .globalPrivacyControl !== true;
+export const linkAllowed = (f: Feature) => live(S.epoch_) && !off(f);
 export function onActivation(
   install: typeof listen,
   priority: 0 | 1 | 2 | 3 | 4,

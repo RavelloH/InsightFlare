@@ -11,7 +11,7 @@ const cfg = {
   query: true,
   hash: true,
   window: 30000,
-  ignoreDnt: true,
+  respectPrivacySignals: false,
   formField: {
     rules: [
       { formKey: "preferences", key: "topic", type: "text", valid: true },

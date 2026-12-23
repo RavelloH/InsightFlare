@@ -51,7 +51,7 @@ export const BASE_CONFIG: RuntimeConfig = {
   query: true,
   hash: true,
   window: 30 * 60 * 1000,
-  ignoreDnt: true,
+  respectPrivacySignals: true,
 };
 
 export function defaultConfig(features: readonly TrackerFeature[]) {

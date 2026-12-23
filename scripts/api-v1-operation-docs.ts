@@ -394,12 +394,12 @@ export const apiV1OperationDocs: Record<string, ApiV1OperationDoc> = {
   "settings.privacy.get": {
     summary: "Get privacy settings",
     description:
-      "Returns the site's privacy settings, including Do Not Track handling and EU mode. IP anonymization, daily visitor tokens, and the retention period are fixed and returned for reference.",
+      "Returns the site's privacy settings, including whether browser privacy signals are respected and EU mode. When `respectDoNotTrack` is true, visitors whose browser sends Do Not Track or Global Privacy Control are not recorded. IP anonymization, daily visitor tokens, and the retention period are fixed and returned for reference.",
   },
   "settings.privacy.update": {
     summary: "Update privacy settings",
     description:
-      "Updates whether Do Not Track is respected and whether EU mode is on. Send only the fields to change.",
+      "Updates whether browser privacy signals are respected and whether EU mode is on. `respectDoNotTrack` covers both Do Not Track and Global Privacy Control. Send only the fields to change.",
     requestExample: { respectDoNotTrack: true },
   },
   "settings.sharing.get": {

@@ -14,8 +14,18 @@ import type {
   CollectRecordV1,
   CollectUaClientHints,
 } from "@insightflare/sdk-core/collect-batch-v1";
+import {
+  applyHookEdits,
+  type HookRecord,
+} from "@insightflare/sdk-core/hook-record";
 import { compileUrlParameterProjection } from "@insightflare/sdk-config/url-parameter-projection";
-import type { InsightFlareV7Client, TrackerMode } from "./client";
+import type {
+  InsightFlareClient,
+  InsightFlareOptions,
+  TrackerMode,
+  TransformUrlHook,
+  UrlContextType,
+} from "./client";
 import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 
 declare const cfg: RuntimeConfig;
@@ -51,27 +61,6 @@ declare const IF_URL_PARAMETER_POLICY: boolean;
 // observation gate or a plugin that depends on it.
 declare const IF_OBSERVATION: boolean;
 
-type UrlHookType = "page" | "internal" | "download" | "outbound";
-
-export type TransformUrlHook = (
-  url: URL,
-  context: Readonly<{ type: UrlHookType }>,
-) => URL | string | null;
-
-export interface RuntimeOptions {
-  /** Opt-in page URL rewrite. If the issued site policy cannot permit a
-   * rewritten context, or the hook returns null/invalid data, drop the
-   * URL-dependent record instead of falling back to the raw URL. */
-  transformUrl?: TransformUrlHook;
-  /** Legacy fallback, used only when transformUrl is absent. */
-  mode?: Mode;
-  /** installed ordinary collection features to keep off on this page */
-  disable?: string[];
-  transformPathname?: (pathname: string) => string | null;
-  beforeSend?: (record: CaptureRecord) => CaptureRecord | null | false | void;
-  debug?: boolean;
-}
-
 const W = window as unknown as Record<string, unknown>;
 const script = document.currentScript as HTMLScriptElement;
 // v6 and v7 must never both collect on one page; v7 also claims the v6 key.
@@ -79,7 +68,8 @@ if (W["__insightflare_tracker_v6__"])
   throw Error("InsightFlare: already installed");
 
 /** Live options object; read at call time so later edits apply. */
-export const options = () => (W.insightflareOptions || {}) as RuntimeOptions;
+export const options = () =>
+  (W.insightflareOptions || {}) as InsightFlareOptions;
 export const endpoint = new URL("/submit", script.src).href;
 
 /** Shared mutable state. Optional features install only what they use. */
@@ -98,7 +88,7 @@ export const S: {
   /** mode hooks, run in assembly order on every change and at boot */
   modes_: Array<(mode: Mode) => void>;
   locked_?: boolean;
-  /** may tighten the requested mode (DNT, explicit consent) */
+  /** may tighten the requested mode (privacy signals, explicit consent) */
   modePolicy_: (requested: Mode) => Mode;
   /** set while page-hide hooks run: requests must outlive the page */
   hiding_?: boolean;
@@ -126,13 +116,13 @@ export const S: {
       input: URL,
       hook: TransformUrlHook,
       epoch: number,
-      type: UrlHookType,
+      type: UrlContextType,
     ) => URL;
   };
   approvedTargetPath_?: (
     origin: string,
     pathname: string,
-    type: Exclude<UrlHookType, "page">,
+    type: Exclude<UrlContextType, "page">,
   ) => string | undefined;
   urlProject?: ReturnType<typeof compileUrlParameterProjection>;
   pre_?: () => void;
@@ -161,7 +151,9 @@ export const visitDuration = (visit: Visit) =>
 /** A runtime-disabled ordinary feature; unreadable options fail closed. */
 export function off(feature: string) {
   try {
-    return options().disable?.includes(feature);
+    return (options().disable as readonly string[] | undefined)?.includes(
+      feature,
+    );
   } catch {
     return true;
   }
@@ -278,14 +270,9 @@ export function cleanUrl(url: URL) {
   return url.href;
 }
 
-/** Developer path output: an absolute path or the record is dropped. */
-function cleanPath(value: unknown) {
-  if (typeof value != "string" || value[0] != "/") throw 0;
-  return value.slice(0, 2048).split(/[?#]/, 1)[0];
-}
-
 /** Validate again after a page-owned hook. Only page paths within the
- * original origin can change; query and hash may only be removed. */
+ * original origin can change; query parameters and the hash may only be
+ * removed. */
 if (IF_PAGE_URL_HOOK)
   S.pageUrlHook_ = (() => {
     const rewritten_ = new WeakSet<CaptureRecord>();
@@ -293,7 +280,7 @@ if (IF_PAGE_URL_HOOK)
       input: URL,
       hook: TransformUrlHook,
       epoch: number,
-      type: UrlHookType,
+      type: UrlContextType,
     ) {
       const { origin, search, hash } = input;
       if (
@@ -325,8 +312,17 @@ if (IF_PAGE_URL_HOOK)
       )
         throw 0;
       cleanUrl(parsed);
+      // Compare decoded pairs: URLSearchParams edits can change the encoding.
+      const pairs = (value: string) =>
+        [...new URLSearchParams(value)].map((pair) => JSON.stringify(pair));
+      const left = pairs(search);
       if (
-        (parsed.search && parsed.search !== search) ||
+        parsed.search.length > 2048 ||
+        pairs(parsed.search).some((pair) => {
+          const at = left.indexOf(pair);
+          left.splice(at, 1);
+          return at < 0;
+        }) ||
         (parsed.hash && parsed.hash !== hash)
       )
         throw 0;
@@ -367,13 +363,12 @@ function context(visit?: Visit | null, display?: URL): CollectContextV1 {
   const url =
     (IF_PAGE_URL_HOOK && display) || new URL(visit?.href_ ?? location.href);
   const referrer = visit?.ref_;
-  const runtime = options();
   // A site that requested a rewrite but has not enabled the capability
   // must not silently transmit the raw URL. The validator is not shipped.
   // An unreadable option throws here too, and capture drops the record.
-  if (!IF_PAGE_URL_HOOK && runtime.transformUrl !== undefined) throw 0;
-  const transform =
-    IF_PAGE_URL_HOOK && display ? undefined : runtime.transformPathname;
+  if (!IF_PAGE_URL_HOOK && options().transformUrl !== undefined) throw 0;
+  // about:, data: and other pages without a real path are not collected.
+  if (url.pathname[0] != "/") throw 0;
   cleanUrl(url);
   if (IF_URL_PARAMETER_POLICY) {
     const fields = S.urlProject!({ query: url.search, hash: url.hash });
@@ -382,7 +377,7 @@ function context(visit?: Visit | null, display?: URL): CollectContextV1 {
   }
   return {
     hostname: url.hostname,
-    pathname: cleanPath(transform ? transform(url.pathname) : url.pathname),
+    pathname: url.pathname.slice(0, 2048),
     query: url.search.slice(0, 2048),
     hash: url.hash.slice(0, 1024),
     title: document.title.slice(0, 1024),
@@ -473,7 +468,7 @@ export function capture(
       IF_PAGE_URL_HOOK && !projection
         ? S.pageUrlHook_!.prepare_(visit, epoch, fields.kind === "pageview")
         : undefined;
-    const record = clone({
+    let record = clone({
       ...fields,
       recordId: uuid(),
       occurredAt: at,
@@ -484,17 +479,13 @@ export function capture(
     if (IF_PAGE_URL_HOOK && display && !admits(epoch)) return;
     const hook = options().beforeSend;
     if (hook) {
-      // The hook edits a copy; only page-owned content is taken back.
-      const result = hook(clone(record));
-      if (!result) return void syncMode();
-      // Strict browser observations grant veto only, not mutation of their
-      // privacy projection or the server-owned system event schema.
-      if (!projection) {
-        record.context.pathname = cleanPath(result.context.pathname);
-        record.context.title = result.context.title?.slice(0, 1024);
-        if (record.kind == "event")
-          record.properties = clone((result as typeof record).properties);
-      }
+      // The hook edits a copy; only permitted edits are taken back.
+      const result = hook(clone(record) as HookRecord);
+      const edited =
+        result &&
+        applyHookEdits(record, clone(result) as CaptureRecord, !!projection);
+      if (!edited) return void syncMode();
+      record = edited;
     }
     if (!admits(epoch) || (projection && !projection.permitted())) return;
     if (projection)
@@ -503,10 +494,6 @@ export function capture(
         projection.deliveryPermitted_ ?? projection.permitted,
       );
     if (IF_PAGE_URL_HOOK && display) {
-      display.pathname = record.context.pathname;
-      if (display.pathname.startsWith("//") || display.pathname.length > 2048)
-        return;
-      record.context.pathname = display.pathname;
       if (visit && record.kind === "pageview")
         visit.displayHref_ = display.href;
       S.pageUrlHook_!.rewritten_.add(record);
@@ -662,7 +649,7 @@ const track = (event: unknown, data?: unknown, single?: boolean) =>
     }
   });
 
-export const api: InsightFlareV7Client = {
+export const api: InsightFlareClient = {
   version: "7",
   siteId: cfg.site,
   track,

@@ -17,7 +17,7 @@ import {
 const settings = {
   trackQueryParams: true,
   trackHash: false,
-  ignoreDoNotTrack: false,
+  respectPrivacySignals: true,
   autoTrackOutboundLinks: false,
   performanceSampleRate: 100,
 };
@@ -767,7 +767,7 @@ describe("tracker feature settings", () => {
       query: true,
       hash: false,
       window: 1000,
-      ignoreDnt: false,
+      respectPrivacySignals: true,
       vitals: 100,
     });
     const eu = planTrackerBuild({

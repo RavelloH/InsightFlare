@@ -29,13 +29,6 @@ describe("explicit WebMCP application observation", () => {
           },
         });
       },
-      options: {
-        beforeSend(r: any) {
-          r.properties.secret = "hidden";
-          r.context.pathname = "/secret";
-          return r;
-        },
-      },
     });
     try {
       expect(await t.records()).toEqual([]);

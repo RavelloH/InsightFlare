@@ -6,11 +6,7 @@ export const excluded = (el: Element) =>
     "[data-insightflare-ignore],[data-insightflare-private],[data-insightflare-mask],input,textarea,select,[contenteditable]:not([contenteditable=false])",
   );
 export const elementAllowed = (feature: string) =>
-  S.mode_ === "active" &&
-  !off(feature) &&
-  !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-  !(navigator as Navigator & { globalPrivacyControl?: boolean })
-    .globalPrivacyControl;
+  live(S.epoch_) && !off(feature);
 export function marker(
   el: Element,
   attr: string,

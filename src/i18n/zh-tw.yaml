@@ -2290,7 +2290,7 @@ siteSettings:
       debug:
         behavior: "在主控台輸出 SDK 的傳送內容類型與伺服器回應，需要手動開啟。"
         impact: "訪客不會看到記錄。偵錯完成後可以關閉。"
-        usage: "在瀏覽器主控台執行 insightflare.debug()，或在指令碼載入前將 insightflareOptions.debug 設為 true。"
+        usage: "在瀏覽器主控台執行 insightflare.debug()。"
       deferred:
         behavior: "等待同意期間，記錄只保存在頁面記憶體中。訪客同意後傳送，拒絕則刪除。"
         impact: "訪客關閉頁面後，暫存的記錄會遺失。請確認你的隱私權政策允許在同意前暫存資料。"
@@ -2387,6 +2387,7 @@ siteSettings:
   hostingProxyBlockingEnabledHint: 開啟後攔截來自託管或代理網路的疑似機器人請求，預設關閉。
   queryHashGroupTitle: "頁面網址"
   queryHashGroupDescription: "選擇記錄頁面網址時，是否保留查詢參數與 Hash。"
+  queryRulesInert: "不記錄查詢參數時，查詢參數封鎖規則不會生效。請開啟記錄，或刪除這些規則。"
   queryHashPreviewOriginal: "造訪的路徑"
   queryHashPreviewResult: "將記錄為"
   pageUrlHookLabel: "用程式碼改寫頁面網址"
@@ -2638,7 +2639,8 @@ siteSettings:
       testLabel: 地區程式碼
       testPlaceholder: US-CA
       testHint: 輸入 metadata 中的 COUNTRY-REGION_CODE 值。
-  ignoreDoNotTrackLabel: 忽略瀏覽器 Do Not Track
+  respectPrivacySignalsLabel: "尊重瀏覽器隱私偏好"
+  respectPrivacySignalsDescription: "開啟後，如果訪客的瀏覽器發出「請勿追蹤」（DNT）或全球隱私控制（GPC）訊號，就不記錄該訪客的任何資料。預設關閉。"
   autoTrackGroupTitle: 自動追蹤
   autoTrackGroupDescription: 控制自動事件捕獲行為。
   autoTrackOutboundLinksLabel: 自動追蹤外鏈點選

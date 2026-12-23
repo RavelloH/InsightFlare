@@ -51,7 +51,7 @@ it("does not enable missing or malformed rules, gate by gate", () => {
       trackQueryParams: true,
       trackHash: true,
       autoTrackOutboundLinks: false,
-      ignoreDoNotTrack: true,
+      respectPrivacySignals: false,
       performanceSampleRate: 0,
     },
     euMode: false,

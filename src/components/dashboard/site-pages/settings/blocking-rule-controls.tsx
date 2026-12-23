@@ -44,6 +44,7 @@ import type { Locale } from "@/lib/i18n/config";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 import { cn } from "@/lib/utils";
 
+import { AnimatedMessage } from "./animated-message";
 import {
   blockingEditorLines,
   type BlockingRuleDialogCopy,
@@ -377,6 +378,8 @@ export function BlockingRuleEditorCard({
   dialogCopy,
   value,
   errors,
+  conflict,
+  conflictBlocksSave = false,
   disabled,
   saving,
   changed,
@@ -396,6 +399,9 @@ export function BlockingRuleEditorCard({
   dialogCopy: BlockingRuleDialogCopy;
   value: string;
   errors: readonly BlockingRuleSyntaxError[];
+  /** Why valid rules would still have no effect. */
+  conflict?: string;
+  conflictBlocksSave?: boolean;
   disabled: boolean;
   saving: boolean;
   changed: boolean;
@@ -533,11 +539,17 @@ export function BlockingRuleEditorCard({
                     </AutoTransition>
                   </AutoResizer>
                 </div>
+                <AnimatedMessage error>{conflict}</AnimatedMessage>
                 <div className="mt-auto flex flex-wrap items-center justify-between gap-2">
                   <Button
                     type="button"
                     onClick={onSave}
-                    disabled={disabled || !changed || errors.length > 0}
+                    disabled={
+                      disabled ||
+                      !changed ||
+                      errors.length > 0 ||
+                      (!!conflict && conflictBlocksSave)
+                    }
                   >
                     <AutoTransition
                       initial={false}

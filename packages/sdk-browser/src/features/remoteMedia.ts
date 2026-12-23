@@ -13,13 +13,7 @@ let listening = false;
 const delivery = (epoch: number, provider: RemoteMediaProvider) => () =>
   live(epoch) && privacy(provider);
 function privacy(provider: RemoteMediaProvider) {
-  return (
-    S.mode_ === "active" &&
-    !off(provider) &&
-    !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-    (navigator as Navigator & { globalPrivacyControl?: boolean })
-      .globalPrivacyControl !== true
-  );
+  return live(S.epoch_) && !off(provider);
 }
 function milliseconds(value?: number) {
   if (typeof value !== "number") return;

@@ -533,7 +533,9 @@ function TrackerPluginCard({
 }) {
   const id = `tracker-plugin-${feature}`;
   const Icon = pluginIcons[feature];
-  const supportsRuntimeDisable = TRACKER_RUNTIME_DISABLEABLE.includes(feature);
+  const supportsRuntimeDisable = (
+    TRACKER_RUNTIME_DISABLEABLE as readonly string[]
+  ).includes(feature);
   const status: Status | undefined = !valid
     ? "invalid"
     : enabled !== previousEnabled
@@ -737,7 +739,9 @@ function PluginDocumentation({
 }) {
   const details = copy.details[feature];
   const example = pluginExamples[feature];
-  const supportsRuntimeDisable = TRACKER_RUNTIME_DISABLEABLE.includes(feature);
+  const supportsRuntimeDisable = (
+    TRACKER_RUNTIME_DISABLEABLE as readonly string[]
+  ).includes(feature);
   return (
     <div
       id={`tracker-plugin-${feature}-documentation`}

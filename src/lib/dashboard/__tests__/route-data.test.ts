@@ -738,7 +738,7 @@ describe("Dashboard route data loaders", () => {
           autoTrackOutboundLinks: false,
           domainWhitelist: "edge.example",
           pathBlacklist: "/private",
-          ignoreDoNotTrack: true,
+          respectPrivacySignals: false,
           performanceSampleRate: "80",
         },
         "script-snippet": { snippet: "<script data-test />" },

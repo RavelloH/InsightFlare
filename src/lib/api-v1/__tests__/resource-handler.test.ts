@@ -10,6 +10,7 @@ import {
 import { createResourceApplicationService } from "@/lib/api-v1/resources/application-service";
 import { handlePlannedResourceRoute } from "@/lib/api-v1/resources/handler";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
+import { InertQueryRulesError } from "@/lib/edge/sites/settings-store";
 const resourceDependencies = vi.hoisted(() => ({
   createSiteWithDefaultSettings: vi.fn(),
   deleteSiteData: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock("@/lib/edge/admin/sites/handler", () => ({
   ensurePublicSlugAvailable: resourceDependencies.ensurePublicSlugAvailable,
 }));
 vi.mock("@/lib/edge/sites/settings-store", () => ({
+  InertQueryRulesError: class InertQueryRulesError extends Error {},
   readSiteScriptSettings: resourceDependencies.readSiteScriptSettings,
   upsertSiteScriptSettings: resourceDependencies.upsertSiteScriptSettings,
 }));
@@ -65,7 +67,7 @@ const scriptSettings = {
   autoTrackOutboundLinks: false,
   domainWhitelist: [],
   pathBlacklist: [],
-  ignoreDoNotTrack: true,
+  respectPrivacySignals: false,
   performanceSampleRate: 100,
 };
 const funnelRow = {
@@ -857,7 +859,7 @@ describe("typed API v1 resource boundary", () => {
     resourceDependencies.upsertSiteScriptSettings.mockResolvedValueOnce({
       ...scriptSettings,
       trackingStrength: "weak",
-      ignoreDoNotTrack: false,
+      respectPrivacySignals: true,
       performanceSampleRate: 0,
     });
     const service = createResourceApplicationService(db.env);
@@ -887,11 +889,36 @@ describe("typed API v1 resource boundary", () => {
       "site-1",
       expect.objectContaining({
         settings: {
-          ignoreDoNotTrack: true,
+          respectPrivacySignals: false,
           trackingStrength: "strong",
         },
       }),
     );
+  });
+
+  it("reports ineffective query rules as invalid input, not a server error", async () => {
+    const service = createResourceApplicationService(resourceEnv().env);
+    const update = () =>
+      service.execute(
+        { teamId: "team-1", siteIds: ["site-1"] },
+        "settings.tracking.update",
+        { siteId: "site-1", trackQuery: false },
+        {},
+      );
+    resourceDependencies.upsertSiteScriptSettings.mockRejectedValueOnce(
+      new InertQueryRulesError(),
+    );
+    await expect(update()).resolves.toMatchObject({
+      ok: false,
+      error: { code: "invalid_input" },
+    });
+    resourceDependencies.upsertSiteScriptSettings.mockRejectedValueOnce(
+      new Error("KV unavailable"),
+    );
+    await expect(update()).resolves.toMatchObject({
+      ok: false,
+      error: { code: "internal_error" },
+    });
   });
 
   it("covers optional resource mutation fields without widening their contract", async () => {

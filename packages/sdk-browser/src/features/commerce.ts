@@ -4,12 +4,7 @@ import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 declare const cfg: RuntimeConfig;
 let seen = new WeakMap<object, Set<string>>(),
   starts: number[] = [];
-const permit = () =>
-  S.mode_ === "active" &&
-  !off("commerce") &&
-  !/^(1|yes)$/i.test(String(navigator.doNotTrack).trim()) &&
-  !(navigator as Navigator & { globalPrivacyControl?: boolean })
-    .globalPrivacyControl;
+const permit = () => live(S.epoch_) && !off("commerce");
 api.reportCommerce = (action, input) => {
   settle();
   const c = cfg.commerce;

@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 
 import { assembleTracker } from "@insightflare/sdk-browser/assemble";
-import type { InsightFlareV7Client } from "@insightflare/sdk-browser/client";
+import type { InsightFlareClient } from "@insightflare/sdk-browser/client";
 import { TRACKER_FRAGMENTS } from "@insightflare/sdk-browser/fragments.generated";
 import { chromium } from "@playwright/test";
 const config = {
   site: "test-site",
   token: "test-token",
   window: 1000,
-  ignoreDnt: true,
+  respectPrivacySignals: false,
   query: false,
   hash: false,
   cmp: { provider: "explicit" as const, category: "analytics", timeoutMs: 1 },
@@ -49,7 +49,7 @@ try {
   });
   await p.goto("http://localhost:19734/");
   const results = await p.evaluate(() => {
-    const a = Reflect.get(window, "insightflare") as InsightFlareV7Client;
+    const a = Reflect.get(window, "insightflare") as InsightFlareClient;
     const unknown = a.track("unknown");
     a.setAnalyticsConsent!("analytics", "granted");
     const queued = a.track("discard");

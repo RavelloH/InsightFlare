@@ -69,7 +69,7 @@ export const urlTargetConsumer = (
  * feature depends on them, and never selected directly.
  */
 export const TRACKER_SHARED = [
-  "dnt",
+  "privacySignals",
   "hide",
   "delegate",
   "listen",
@@ -143,7 +143,7 @@ export const TRACKER_FEATURE_DEPENDENCIES: Readonly<
  * Delivery and privacy features are deliberately excluded: the page cannot
  * remove a consent buffer or change how eligible data is delivered.
  */
-export const TRACKER_RUNTIME_DISABLEABLE: readonly TrackerFeature[] = [
+export const TRACKER_RUNTIME_DISABLEABLE = [
   "visitor",
   "hints",
   "pageview",
@@ -178,4 +178,6 @@ export const TRACKER_RUNTIME_DISABLEABLE: readonly TrackerFeature[] = [
   "formField",
   "youtube",
   "vimeo",
-];
+] as const satisfies readonly TrackerFeature[];
+
+export type CapturePluginId = (typeof TRACKER_RUNTIME_DISABLEABLE)[number];

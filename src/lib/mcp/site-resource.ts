@@ -10,11 +10,7 @@ import {
   siteVersion,
   trackingSettings,
 } from "@/lib/api-v1/resources/application-service";
-import {
-  applyBlockingRulesPatch,
-  BLOCKING_FIELD_IDS,
-  parseBlockingRules,
-} from "@/lib/blocking";
+import { BLOCKING_FIELD_IDS, parseBlockingRules } from "@/lib/blocking";
 import { createDatabaseRuntime } from "@/lib/db";
 import { ensurePublicSlugAvailable } from "@/lib/edge/admin/sites/handler";
 import {
@@ -384,7 +380,9 @@ export async function updateTrackingSettings(
     // Use exactly the Web settings rule parser. Do not silently truncate,
     // flatten or reinterpret rule layers.
     try {
-      applyBlockingRulesPatch(current.data, input.data);
+      previewSiteTrackingConfig(siteId, current.data, {
+        blockingPatch: input.data,
+      });
     } catch {
       throw Error("validation_failed");
     }
@@ -428,6 +426,11 @@ export async function updateTrackingSettings(
       settings.pathBlacklist = data.excludedPaths;
     if (data.trackWebVitals !== undefined)
       settings.performanceSampleRate = data.trackWebVitals ? 100 : 0;
+    try {
+      previewSiteTrackingConfig(siteId, current.data, { settings });
+    } catch {
+      throw Error("validation_failed");
+    }
     if (input.dryRun)
       return previewSettings({ siteDomain: current.data.siteDomain, settings });
     const next = await upsertSiteTrackingConfigVersioned(
@@ -449,7 +452,7 @@ export async function updateTrackingSettings(
   if (signal?.aborted) throw Error("cancelled");
   const settings: Record<string, unknown> = {};
   if (data.respectDoNotTrack !== undefined)
-    settings.ignoreDoNotTrack = !data.respectDoNotTrack;
+    settings.respectPrivacySignals = data.respectDoNotTrack;
   if (data.euMode !== undefined)
     settings.trackingStrength = data.euMode ? "weak" : "strong";
   if (input.dryRun)

@@ -1,13 +1,17 @@
-import type {
-  InsightFlareClient,
-  InsightFlareV7Client,
-} from "@insightflare/sdk-browser/client";
+import type { InsightFlareClient } from "@insightflare/sdk-browser/client";
 
 export type {
+  BeforeSendHook,
+  HookContext,
+  HookEventRecord,
+  HookPageviewRecord,
+  HookRecord,
+  HookVisitRecord,
   InsightFlareClient,
-  InsightFlareV6Client,
-  InsightFlareV7Client,
+  InsightFlareOptions,
   TrackerMode,
+  TransformUrlHook,
+  UrlContextType,
 } from "@insightflare/sdk-browser/client";
 
 export interface LoadInsightFlareOptions {
@@ -18,11 +22,11 @@ export interface LoadInsightFlareOptions {
 
 export type InsightFlareLoadResult =
   | { status: "ready"; client: InsightFlareClient }
-  | { status: "disabled"; reason: "server" | "dnt" }
+  | { status: "disabled"; reason: "server" }
   | {
       status: "disabled";
       reason: "disabled" | "pending";
-      client: InsightFlareV7Client;
+      client: InsightFlareClient;
     }
   | {
       status: "failed";
@@ -45,11 +49,10 @@ type TrackerWindow = Window & {
 };
 
 function installed(client: InsightFlareClient): InsightFlareLoadResult {
-  if (client.version === "7") {
-    const mode = client.getMode();
-    if (mode !== "active") return { status: "disabled", reason: mode, client };
-  }
-  return { status: "ready", client };
+  const mode = client.getMode();
+  return mode === "active"
+    ? { status: "ready", client }
+    : { status: "disabled", reason: mode, client };
 }
 
 function scriptUrl(host: string, siteId: string) {
@@ -126,19 +129,9 @@ export function loadInsightFlare(
   });
   const loading = { url, result };
   target.__insightflare_web_loader__ = loading;
-  let dnt = false;
-  const onRuntimeError = (error: ErrorEvent) => {
-    if (
-      error.filename === script.src &&
-      error.error instanceof Error &&
-      error.error.message === "InsightFlare: Do Not Track enabled"
-    )
-      dnt = true;
-  };
   const onLoad = () => {
     const client = target.insightflare;
     if (client?.siteId === siteId) done(installed(client));
-    else if (dnt) done({ status: "disabled", reason: "dnt" });
     else done({ status: "failed", reason: "not_installed" });
   };
   const onError = () => {
@@ -156,10 +149,8 @@ export function loadInsightFlare(
     clearTimeout(timeout);
     script.removeEventListener("load", onLoad);
     script.removeEventListener("error", onError);
-    target.removeEventListener("error", onRuntimeError);
     finish(value);
   }
-  target.addEventListener("error", onRuntimeError);
   script.addEventListener("load", onLoad);
   script.addEventListener("error", onError);
   if (created) document.head.append(script);

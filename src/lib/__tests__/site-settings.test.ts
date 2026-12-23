@@ -107,7 +107,7 @@ describe("site settings helpers", () => {
       autoTrackOutboundLinks: true,
       domainWhitelist: ["example.com", "docs.example.com"],
       pathBlacklist: ["/admin", "/settings"],
-      ignoreDoNotTrack: false,
+      respectPrivacySignals: true,
       performanceSampleRate: 0,
       botProtectionEnabled: true,
       hostingProxyBlockingEnabled: false,
@@ -144,15 +144,29 @@ describe("site settings helpers", () => {
     ).toBe(DEFAULT_SITE_SCRIPT_SETTINGS.performanceSampleRate);
     expect(
       normalizeSiteScriptSettings({
-        ignoreDoNotTrack: " yes ",
+        respectPrivacySignals: " no ",
         trackHash: "maybe",
         performanceSampleRate: "12.345",
       }),
     ).toMatchObject({
-      ignoreDoNotTrack: true,
+      respectPrivacySignals: false,
       trackHash: DEFAULT_SITE_SCRIPT_SETTINGS.trackHash,
       performanceSampleRate: 12.35,
     });
+  });
+
+  it.each([
+    [{}, false],
+    [{ ignoreDoNotTrack: true }, false],
+    [{ ignoreDoNotTrack: false }, true],
+    [{ ignoreDnt: false }, true],
+    [{ ignoreDoNotTrack: "bad" }, false],
+    [{ respectPrivacySignals: false, ignoreDoNotTrack: false }, false],
+    [{ respectPrivacySignals: true, ignoreDoNotTrack: true }, true],
+  ])("reads privacy signal settings %j as %s", (stored, expected) => {
+    expect(normalizeSiteScriptSettings(stored).respectPrivacySignals).toBe(
+      expected,
+    );
   });
 
   it("normalizes tracking configs and allowed hostnames", () => {

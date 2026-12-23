@@ -85,6 +85,7 @@ import {
 } from "@/lib/site-settings";
 import { cn } from "@/lib/utils";
 
+import { AnimatedMessage } from "./animated-message";
 import { BlockingRuleEditorCard } from "./blocking-rule-controls";
 import {
   formatOrdinaryEventRules,
@@ -259,8 +260,8 @@ export function SettingsClientPage({
   const [pageUrlHookEnabled, setPageUrlHookEnabled] = useState(
     initialTrackerSettings.pageUrlHookEnabled,
   );
-  const [ignoreDoNotTrack, setIgnoreDoNotTrack] = useState(
-    initialTrackerSettings.ignoreDoNotTrack,
+  const [respectPrivacySignals, setRespectPrivacySignals] = useState(
+    initialTrackerSettings.respectPrivacySignals,
   );
   const [autoTrackOutboundLinks, setAutoTrackOutboundLinks] = useState(
     initialTrackerSettings.autoTrackOutboundLinks,
@@ -320,7 +321,7 @@ export function SettingsClientPage({
 
   const hasTrackingStrengthChanges =
     trackingStrength !== persistedSettings.trackingStrength ||
-    ignoreDoNotTrack !== persistedSettings.ignoreDoNotTrack;
+    respectPrivacySignals !== persistedSettings.respectPrivacySignals;
 
   const hasBotProtectionChanges =
     botProtectionEnabled !== persistedSettings.botProtectionEnabled;
@@ -337,6 +338,11 @@ export function SettingsClientPage({
     trackQueryParams !== persistedSettings.trackQueryParams ||
     trackHash !== persistedSettings.trackHash ||
     urlHookPatch.pageUrlHookEnabled !== undefined;
+  // Query rules need recorded parameters. Saving a new conflict is refused;
+  // an existing one stays editable but is always pointed out.
+  const queryRulesInert = !trackQueryParams && persistedSettings.hasQueryRules;
+  const queryConflictExists =
+    !persistedSettings.trackQueryParams && persistedSettings.hasQueryRules;
 
   const normalizedPerformanceSampleRate = normalizeSiteScriptSettings({
     performanceSampleRate,
@@ -451,10 +457,10 @@ export function SettingsClientPage({
           ? normalized.pageUrlHookEnabled
           : draft,
       );
-      setIgnoreDoNotTrack((draft) =>
-        written.ignoreDoNotTrack !== undefined ||
-        draft === previousSettings.ignoreDoNotTrack
-          ? normalized.ignoreDoNotTrack
+      setRespectPrivacySignals((draft) =>
+        written.respectPrivacySignals !== undefined ||
+        draft === previousSettings.respectPrivacySignals
+          ? normalized.respectPrivacySignals
           : draft,
       );
       setAutoTrackOutboundLinks((draft) =>
@@ -706,7 +712,7 @@ export function SettingsClientPage({
     try {
       await persistTrackingSettings({
         trackingStrength,
-        ignoreDoNotTrack,
+        respectPrivacySignals,
       });
     } catch (error) {
       const message =
@@ -1397,13 +1403,13 @@ export function SettingsClientPage({
                       })}
                     </RadioGroup>
                     <div className="space-y-2">
-                      <Label htmlFor="site-settings-ignore-dnt">
-                        {copy.ignoreDoNotTrackLabel}
+                      <Label htmlFor="site-settings-privacy-signals">
+                        {copy.respectPrivacySignalsLabel}
                       </Label>
                       <Select
-                        value={ignoreDoNotTrack ? "true" : "false"}
+                        value={respectPrivacySignals ? "true" : "false"}
                         onValueChange={(value) => {
-                          setIgnoreDoNotTrack(value === "true");
+                          setRespectPrivacySignals(value === "true");
                         }}
                         disabled={
                           saving ||
@@ -1414,7 +1420,7 @@ export function SettingsClientPage({
                         }
                       >
                         <SelectTrigger
-                          id="site-settings-ignore-dnt"
+                          id="site-settings-privacy-signals"
                           className="w-full"
                         >
                           <SelectValue />
@@ -1426,6 +1432,9 @@ export function SettingsClientPage({
                           </SelectItem>
                         </SelectContent>
                       </Select>
+                      <p className="text-sm text-muted-foreground">
+                        {copy.respectPrivacySignalsDescription}
+                      </p>
                     </div>
                     <Button
                       type="button"
@@ -1536,6 +1545,9 @@ export function SettingsClientPage({
                           </SelectItem>
                         </SelectContent>
                       </Select>
+                      <AnimatedMessage error>
+                        {queryRulesInert && copy.queryRulesInert}
+                      </AnimatedMessage>
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="site-settings-track-hash">
@@ -1613,7 +1625,8 @@ export function SettingsClientPage({
                         transferring ||
                         deleting ||
                         settingsLocked ||
-                        !hasQueryHashChanges
+                        !hasQueryHashChanges ||
+                        (queryRulesInert && !queryConflictExists)
                       }
                     >
                       <AutoTransition
@@ -1754,6 +1767,14 @@ export function SettingsClientPage({
             unavailableLabel={copy.toasts.settingsLoadFailed}
             value={blockingInputs[field]}
             errors={blockingValidation[field]}
+            conflict={
+              field === "queryParameters" &&
+              !persistedSettings.trackQueryParams &&
+              blockingInputs[field].trim()
+                ? copy.queryRulesInert
+                : undefined
+            }
+            conflictBlocksSave={!queryConflictExists}
             disabled={
               saving ||
               trackingSaving ||

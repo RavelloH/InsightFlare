@@ -11,7 +11,7 @@ async function main() {
     query: true,
     hash: true,
     window: 30000,
-    ignoreDnt: true,
+    respectPrivacySignals: false,
     internalLinks: { paths: ["/docs"], hosts: [], keys: [] },
     contactLinks: { channels: ["email"], keys: [] },
     shareTracking: { channels: ["native"], keys: [] },

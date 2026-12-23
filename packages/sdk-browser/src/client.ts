@@ -1,3 +1,5 @@
+import type { CapturePluginId } from "@insightflare/sdk-config/plugins";
+import type { HookRecord } from "@insightflare/sdk-core/hook-record";
 import type { MediaErrorCode } from "@insightflare/sdk-core/media";
 
 /** Bind only an iframe already owned and instrumented by the application. Times are in seconds. */
@@ -24,18 +26,41 @@ import type {
   UiAction,
   UiState,
 } from "@insightflare/sdk-core/anchor-ui";
+export type {
+  HookContext,
+  HookEventRecord,
+  HookPageviewRecord,
+  HookRecord,
+  HookVisitRecord,
+} from "@insightflare/sdk-core/hook-record";
 export type TrackerMode = "active" | "pending" | "disabled";
 
-export interface InsightFlareV6Client {
-  readonly version: "6";
-  readonly siteId: string;
-  track(eventName: string, eventData?: unknown): void;
-  trackOnce(eventName: string, eventData?: unknown): void;
-  identify(userId: string, options?: { name?: string }): void;
-  reset(): void;
-  setGlobalProperties(properties: Record<string, unknown>): void;
-  clearGlobalProperties(): void;
-  debug(): void;
+export type UrlContextType = "page" | "internal" | "outbound" | "download";
+
+/** Rewrites a URL before it is recorded, never the real navigation. The path
+ * can change; query parameters and the hash can only be removed, and are already
+ * missing if the site does not record them. The site must enable client URL
+ * rewriting first. Null, invalid output or an exception drops the affected
+ * record instead of sending the original URL. */
+export type TransformUrlHook = (
+  url: URL,
+  context: Readonly<{ type: UrlContextType }>,
+) => URL | string | null;
+
+/** Edits or vetoes one record. The page title can change, and so can the name
+ * and properties of your own events. Changing anything else drops the record,
+ * as do an exception and a missing, null or false result. */
+export type BeforeSendHook = (
+  record: HookRecord,
+) => HookRecord | null | false | void;
+
+/** The page's `window.insightflareOptions`; later edits apply. */
+export interface InsightFlareOptions {
+  mode?: TrackerMode;
+  /** Installed plugins to keep off on this page. */
+  disable?: readonly CapturePluginId[];
+  transformUrl?: TransformUrlHook;
+  beforeSend?: BeforeSendHook;
 }
 
 export type FormAttemptResult = (
@@ -44,14 +69,16 @@ export type FormAttemptResult = (
 ) => boolean;
 
 /** A true track/trackOnce result means local admission, not server acceptance. */
-export interface InsightFlareV7Client extends Omit<
-  InsightFlareV6Client,
-  "version" | "track" | "trackOnce"
-> {
+export interface InsightFlareClient {
   readonly version: "7";
+  readonly siteId: string;
   track(eventName: string, eventData?: unknown): boolean;
   trackOnce(eventName: string, eventData?: unknown): boolean;
   page(): void;
+  identify(userId: string, options?: { name?: string }): void;
+  reset(): void;
+  setGlobalProperties(properties: Record<string, unknown>): void;
+  clearGlobalProperties(): void;
   /** Reports a not-found view. A local-only key can distinguish views at the same URL. */
   reportNotFound?(viewKey?: string): boolean;
   /** Records intent for a configured stable file key, never a completed transfer. */
@@ -124,9 +151,10 @@ export interface InsightFlareV7Client extends Omit<
   }): boolean;
   observeYouTubePlayer?: ObservePlayer;
   observeVimeoPlayer?: ObservePlayer;
+  /** Sends queued records now; does nothing without the queue plugin. */
   flush(): void;
+  /** Turns on console logs; does nothing without the debug plugin. */
+  debug(): void;
   setMode(mode: TrackerMode): void;
   getMode(): TrackerMode;
 }
-
-export type InsightFlareClient = InsightFlareV6Client | InsightFlareV7Client;

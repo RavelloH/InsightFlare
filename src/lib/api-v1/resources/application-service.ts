@@ -66,6 +66,7 @@ import {
   goalSemanticFingerprint,
 } from "@/lib/edge/analytics/contract/goal-config";
 import {
+  InertQueryRulesError,
   readSiteScriptSettings,
   upsertSiteScriptSettings,
 } from "@/lib/edge/sites/settings-store";
@@ -339,7 +340,7 @@ export function privacySettings(
   settings: typeof DEFAULT_SITE_SCRIPT_SETTINGS,
 ): PrivacySettings {
   return {
-    respectDoNotTrack: !settings.ignoreDoNotTrack,
+    respectDoNotTrack: settings.respectPrivacySignals,
     anonymizeIp: true,
     euMode: settings.trackingStrength === "weak",
     visitorTokenMode: "daily",
@@ -957,7 +958,7 @@ export function createResourceApplicationService(
             settings: {
               ...(value.respectDoNotTrack === undefined
                 ? {}
-                : { ignoreDoNotTrack: !value.respectDoNotTrack }),
+                : { respectPrivacySignals: value.respectDoNotTrack }),
               ...(value.euMode === undefined
                 ? {}
                 : { trackingStrength: value.euMode ? "weak" : "strong" }),
@@ -1520,8 +1521,12 @@ export function createResourceApplicationService(
           updated_at: now,
         }),
       ) as never;
-    } catch {
-      return failed("internal_error") as never;
+    } catch (error) {
+      return failed(
+        error instanceof InertQueryRulesError
+          ? "invalid_input"
+          : "internal_error",
+      ) as never;
     }
   }
 

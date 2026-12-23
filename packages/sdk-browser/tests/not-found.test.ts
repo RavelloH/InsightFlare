@@ -4,19 +4,9 @@ import { describe, expect, it } from "vitest";
 import { load } from "./harness";
 
 describe("opt-in 404 browser observations", () => {
-  it("emits one minimal observation per accepted view and grants beforeSend veto only", async () => {
+  it("emits one minimal observation per accepted view", async () => {
     const t = load(["pageview", "notFound"], {
       url: "https://example.com/missing?email=user#private",
-      options: {
-        beforeSend(record: any) {
-          if (record.name === "#404") {
-            record.context.query = "private";
-            record.context.pathname = "/invalid";
-            record.properties.secret = "not permitted";
-          }
-          return record;
-        },
-      },
       before(win) {
         win.document.body.setAttribute("data-insightflare-not-found", "");
       },
