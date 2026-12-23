@@ -13,6 +13,7 @@ import {
   type ExploreColumn,
   type ExploreResult,
   type ExploreRow,
+  isEntityExplore,
   scopedVisitDistinctSemanticType,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import type { ExploreStatisticValue } from "@/lib/edge/analytics/contract/operations/explore-statistics";
@@ -37,9 +38,20 @@ export class CanvasDatasetError extends Error {
   }
 }
 
+/** Counts that add up over any grouping of each kind of row. A Session or
+ * Visitor belongs to exactly one group, so its own count does too. */
+const ADDITIVE_METRICS: Readonly<
+  Record<SiteExploreQueryDto["source"], readonly string[]>
+> = {
+  event: [],
+  visit: ["views", "totalDurationMs", "durationViews"],
+  session: ["sessions", "views", "bounces"],
+  visitor: ["visitors", "sessions", "views"],
+};
+
 function adaptColumn(
   column: ExploreColumn,
-  input: Pick<SiteExploreQueryDto, "measures">,
+  input: Pick<SiteExploreQueryDto, "measures" | "source">,
   siteLocalDistinct: boolean,
 ): DatasetColumn {
   const declared = input.measures.find((measure) => measure.id === column.id);
@@ -48,14 +60,16 @@ function adaptColumn(
     metric ??
     (declared?.operation === "count" ? `${declared.entity}s` : undefined);
   const scopedIdentity =
-    siteLocalDistinct && identity
+    siteLocalDistinct && identity && !isEntityExplore(input)
       ? scopedVisitDistinctSemanticType(identity)
       : null;
   const field = column.field;
   const time = column.unit === "epoch-ms";
   const geographic =
     column.role === "dimension" &&
-    field?.kind === "visit" &&
+    field &&
+    field.kind !== "event" &&
+    field.kind !== "property" &&
     (field.field === "country" ||
       field.field === "region" ||
       field.field === "city")
@@ -63,9 +77,7 @@ function adaptColumn(
       : null;
   const additive =
     !column.statistic &&
-    (metric === "views" ||
-      metric === "totalDurationMs" ||
-      metric === "durationViews" ||
+    ((metric !== null && ADDITIVE_METRICS[input.source].includes(metric)) ||
       (declared?.operation === "count" && declared.entity === "event") ||
       (column.operation === "sum" && column.unit !== "minor-unit"));
   return {
@@ -300,7 +312,7 @@ function provenAdditiveTotals(
 }
 /** Semantic fields from the declared Explore query, independent of returned rows. */
 export function canvasExploreColumns(
-  input: Pick<SiteExploreQueryDto, "measures" | "statistics">,
+  input: Pick<SiteExploreQueryDto, "measures" | "statistics" | "source">,
   declared: readonly ExploreColumn[],
   siteLocalDistinct = false,
 ): { readonly base: DatasetColumn[]; readonly all: DatasetColumn[] } {

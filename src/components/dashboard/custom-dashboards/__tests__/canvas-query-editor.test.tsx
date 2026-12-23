@@ -382,6 +382,99 @@ describe("Canvas query editor", () => {
     );
   });
 
+  it("builds a session query: depth by entry page, over time, and its distribution", async () => {
+    await harness(
+      makeCanvasQuery("site", "explore", "q"),
+      async ({ click, choose, contents, query }) => {
+        const definition = () => {
+          const current = query();
+          if (
+            current.kind !== "explore" ||
+            current.definition.source !== "session"
+          )
+            throw new Error("not a session query");
+          return current.definition;
+        };
+        await choose("Data type", "session");
+        expect(definition()).toMatchObject({
+          grain: "session",
+          measures: [{ operation: "metric", metric: "sessions" }],
+        });
+        expect(contents()).toContain(
+          messages.customDashboards.canvas.editor.sessionRows,
+        );
+        await click("Add metric");
+        await choose("Metric 2", "avg:views");
+        expect(definition().measures[1]).toEqual({
+          id: "views",
+          operation: "avg",
+          field: { kind: "session", field: "views" },
+        });
+        await click("Add grouping");
+        expect(definition().dimensions).toEqual([
+          { id: "entryPage", field: { kind: "session", field: "entryPage" } },
+        ]);
+        await choose("Group by 1", "startedAt");
+        expect(definition().interval).toBe("day");
+        await choose("Group by 1", "exitPage");
+        expect(definition().interval).toBeUndefined();
+        await click("Remove · Group by 1");
+        await choose("Statistic", "histogram");
+        expect(definition()).toMatchObject({
+          measures: [],
+          statistics: [
+            {
+              operation: "histogram",
+              field: { kind: "session", field: "views" },
+              bins: 12,
+            },
+          ],
+        });
+        await choose("Distribution of", "durationMs");
+        expect(definition().statistics).toMatchObject([
+          { field: { kind: "session", field: "durationMs" } },
+        ]);
+        await choose("Statistic", "none");
+        expect(definition()).toMatchObject({
+          measures: [{ operation: "metric", metric: "sessions" }],
+        });
+      },
+    );
+  });
+
+  it("builds a visitor query and leaves its fields behind on a change of data", async () => {
+    await harness(
+      makeCanvasQuery("site", "explore", "q", "visitor"),
+      async ({ click, choose, query }) => {
+        await choose("Metric 1", "max:activeSpanMs");
+        await click("Add grouping");
+        await choose("Group by 1", "firstSeenAt");
+        await choose("Time bucket", "week");
+        expect(query()).toMatchObject({
+          definition: {
+            source: "visitor",
+            interval: "week",
+            measures: [
+              {
+                operation: "max",
+                field: { kind: "visitor", field: "activeSpanMs" },
+              },
+            ],
+            dimensions: [{ field: { field: "firstSeenAt" } }],
+          },
+        });
+        await choose("Data type", "visit");
+        expect(query()).toMatchObject({
+          definition: {
+            source: "visit",
+            dimensions: [],
+            measures: [{ operation: "metric", metric: "views" }],
+          },
+        });
+      },
+    );
+  });
+
   it("switches the kind of data and the source, keeping the query's place", async () => {
     await harness(
       makeCanvasQuery("site", "explore", "q"),

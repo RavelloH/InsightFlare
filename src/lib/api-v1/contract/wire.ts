@@ -19,6 +19,7 @@ import {
   SavedFilterPageSchema,
 } from "@/lib/api-v1/contract/resources";
 import {
+  EXPLORE_SOURCES,
   ExploreColumnSchema,
   ExploreRowSchema,
   SCOPED_SITE_RANKING_MAX_SITES,
@@ -327,7 +328,7 @@ export const AnalyticsPaginationSchema = z
   .strict();
 export type AnalyticsPagination = z.infer<typeof AnalyticsPaginationSchema>;
 const ExploreResultSchema = z.strictObject({
-  source: z.enum(["visit", "event"]),
+  source: z.enum(EXPLORE_SOURCES),
   columns: z.array(ExploreColumnSchema),
   rows: z.array(ExploreRowSchema),
   pagination: AnalyticsPaginationSchema,

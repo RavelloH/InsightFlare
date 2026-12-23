@@ -148,6 +148,9 @@ describe("editor diagnostics", () => {
       copy.reasonRange,
     );
     expect(queryFailureReason("invalid_filter", copy)).toBe(copy.reasonFilter);
+    expect(queryFailureReason("scope_narrower_than_rows", copy)).toBe(
+      copy.reasonScope,
+    );
     expect(queryFailureReason("explore_not_available", copy)).toBe(
       copy.reasonExplore,
     );

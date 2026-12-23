@@ -1,6 +1,7 @@
 import { DATA_DEFINITIONS } from "@/lib/custom-dashboards/contract/definitions";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
 import { describeCardDefinition } from "@/lib/custom-dashboards/server/card-data-capabilities";
+import type { ExploreSource } from "@/lib/edge/analytics/contract/operations/explore";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
 
 import { analyticCatalog } from "./analytic-catalog";
@@ -32,7 +33,7 @@ type DiscoveryPaging = {
   cursor?: string;
   subject?: { type: string; id?: string };
   queryType?: QueryType;
-  source?: "visit" | "event";
+  source?: ExploreSource;
 };
 function discoveryPage<T extends { id: string }>(
   entries: readonly T[],
@@ -98,17 +99,20 @@ export function describeMcpDiscovery(
             help: { topic: "query", item: "explore" },
           }
         : {}),
-      ...(explore && input.source === "visit" && type === "metric"
+      ...(explore &&
+      input.source &&
+      input.source !== "event" &&
+      type === "metric"
         ? {
             measureOperations: [
               "metric",
-              "count_distinct",
+              ...(input.source === "visit" ? ["count_distinct"] : []),
               "sum",
               "avg",
               "min",
               "max",
             ],
-            numericFields: explore.visit.numericFields,
+            numericFields: explore[input.source].numericFields,
             help: { topic: "query", item: "explore" },
           }
         : {}),

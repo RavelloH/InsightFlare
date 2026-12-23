@@ -1,5 +1,6 @@
 import {
   executeAuthorizedExplore,
+  executePrivateEntitySubjectExplore,
   executePrivateEventSubjectExplore,
   executePrivateVisitSubjectExplore,
   matchesPrivateVisitExploreSubject,
@@ -20,6 +21,7 @@ import {
 } from "@/lib/edge/analytics/contract/event-identity";
 import {
   type ExploreResult,
+  isEntityExplore,
   normalizeExploreEventTarget,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import type { ExploreFactBrush } from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
@@ -165,6 +167,8 @@ export function canvasScopedExploreResolver(
         secrets,
         deadlineMs,
       };
+      if (isEntityExplore(page.input))
+        return executePrivateEntitySubjectExplore(options);
       return page.input.source === "visit"
         ? executePrivateVisitSubjectExplore(options)
         : executePrivateEventSubjectExplore({ ...options, rank });
@@ -280,6 +284,8 @@ export function restrictCanvasProjectQueries(
     if (intent.kind !== "explore" || intent.siteId !== policy.siteId)
       return null;
     const { input, filters } = intent;
+    // Whole Sessions and Visitors span facts outside a project's own events.
+    if (isEntityExplore(input)) return null;
     if (!projectFilterAllowed(filters.root, input.source)) return null;
     if (input.source === "visit") {
       if (

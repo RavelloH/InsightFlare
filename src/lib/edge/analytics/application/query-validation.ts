@@ -164,7 +164,7 @@ export const requireTeamExploreDispatch: TypedQueryProviderMiddleware = async (
     const query = input as ExploreQuery;
     if (
       query.context.subject.kind !== "team" ||
-      (query.source === "event" &&
+      (query.source !== "visit" &&
         query.context.policy.audience !== "private-dashboard")
     )
       throw new AnalyticsProviderDomainError({

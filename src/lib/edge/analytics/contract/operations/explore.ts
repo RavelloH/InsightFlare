@@ -5,6 +5,7 @@ import {
   type EventTargetInput,
 } from "@/lib/edge/analytics/contract/event-identity";
 import type { BaseQuery } from "@/lib/edge/analytics/contract/types";
+import type { FilterScopePreference } from "@/lib/filter-contract/scope-preference";
 
 import {
   EventExploreBaseParamsSchema,
@@ -135,6 +136,138 @@ const visitMeasure = z.discriminatedUnion("operation", [
     .strict(),
 ]);
 
+/** What a Session or Visitor inherits from its first Visit in the window. */
+const ENTRY_CONTEXT_DIMENSIONS = [
+  "site",
+  "hostname",
+  "referrerHost",
+  "utmSource",
+  "utmMedium",
+  "utmCampaign",
+  "country",
+  "region",
+  "city",
+  "browser",
+  "os",
+  "deviceType",
+] as const;
+export const SESSION_EXPLORE_DIMENSIONS = [
+  "startedAt",
+  "entryPage",
+  "exitPage",
+  ...ENTRY_CONTEXT_DIMENSIONS,
+] as const;
+export const VISITOR_EXPLORE_DIMENSIONS = [
+  "firstSeenAt",
+  "lastSeenAt",
+  ...ENTRY_CONTEXT_DIMENSIONS,
+] as const;
+export const SESSION_EXPLORE_NUMERIC_FIELDS = [
+  "views",
+  "events",
+  "durationMs",
+] as const;
+export const VISITOR_EXPLORE_NUMERIC_FIELDS = [
+  "sessions",
+  "views",
+  "events",
+  "durationMs",
+  "activeSpanMs",
+] as const;
+export const SESSION_EXPLORE_METRICS = [
+  "sessions",
+  "views",
+  "bounces",
+  "bounceRate",
+  "viewsPerSession",
+] as const;
+export const VISITOR_EXPLORE_METRICS = [
+  "visitors",
+  "sessions",
+  "views",
+] as const;
+/** Every kind of row Explore reads. */
+export const EXPLORE_SOURCES = [
+  "visit",
+  "event",
+  "session",
+  "visitor",
+] as const;
+export type ExploreSource = (typeof EXPLORE_SOURCES)[number];
+const ENTITY_TIME_FIELDS: ReadonlySet<string> = new Set([
+  "startedAt",
+  "firstSeenAt",
+  "lastSeenAt",
+]);
+/** Session and Visitor times that an interval buckets. */
+export function isEntityTimeField(field: string): boolean {
+  return ENTITY_TIME_FIELDS.has(field);
+}
+
+const ENTITY_WINDOW =
+  "Read from the Visits and Events inside the report window. Activity outside it is not known, so a first or last value is never a lifetime one.";
+const sessionDimensionField = z
+  .object({
+    kind: z.literal("session"),
+    field: z.enum(SESSION_EXPLORE_DIMENSIONS).describe(ENTITY_WINDOW),
+  })
+  .strict();
+const sessionNumericField = z
+  .object({
+    kind: z.literal("session"),
+    field: z.enum(SESSION_EXPLORE_NUMERIC_FIELDS),
+  })
+  .strict();
+const visitorDimensionField = z
+  .object({
+    kind: z.literal("visitor"),
+    field: z.enum(VISITOR_EXPLORE_DIMENSIONS).describe(ENTITY_WINDOW),
+  })
+  .strict();
+const visitorNumericField = z
+  .object({
+    kind: z.literal("visitor"),
+    field: z.enum(VISITOR_EXPLORE_NUMERIC_FIELDS),
+  })
+  .strict();
+const entityReducer = z.enum(["sum", "avg", "min", "max"]);
+const sessionMeasure = z.discriminatedUnion("operation", [
+  z
+    .object({
+      id: columnId,
+      operation: z.literal("metric"),
+      metric: z.enum(SESSION_EXPLORE_METRICS),
+    })
+    .strict(),
+  z
+    .object({
+      id: columnId,
+      operation: entityReducer,
+      field: sessionNumericField,
+    })
+    .strict(),
+]);
+const visitorMeasure = z.discriminatedUnion("operation", [
+  z
+    .object({
+      id: columnId,
+      operation: z.literal("metric"),
+      metric: z
+        .enum(VISITOR_EXPLORE_METRICS)
+        .describe(
+          "Visitors are counted per site. One person seen on two sites is two visitors.",
+        ),
+    })
+    .strict(),
+  z
+    .object({
+      id: columnId,
+      operation: entityReducer,
+      field: visitorNumericField,
+    })
+    .strict(),
+]);
+
 /** Tagged inputs are only normalized at the new Explore boundary. */
 export function normalizeExploreEventTarget(
   target: EventTargetInput,
@@ -167,6 +300,103 @@ export const ExploreEventParamsSchema = EventExploreBaseParamsSchema.extend({
       });
   }
 });
+/** Rules shared by every Explore whose rows are Visits or built from them. */
+function checkVisitExplore(
+  query: {
+    readonly measures: readonly { readonly id: string }[];
+    readonly dimensions: readonly {
+      readonly id: string;
+      readonly field: { readonly field: string };
+    }[];
+    readonly statistics?: readonly { readonly id: string }[];
+    readonly sort?: { readonly id: string };
+    readonly interval?: string;
+    readonly comparison?: unknown;
+    readonly page?: { readonly cursor?: string | null };
+  },
+  ctx: z.RefinementCtx,
+  isTime: (field: string) => boolean,
+) {
+  const ids = [
+    ...query.measures,
+    ...query.dimensions,
+    ...(query.statistics ?? []),
+  ].map((field) => field.id);
+  if (new Set(ids).size !== ids.length)
+    ctx.addIssue({
+      code: "custom",
+      path: ["measures"],
+      message: "Measure and dimension IDs must be unique.",
+    });
+  if (query.sort && !ids.includes(query.sort.id))
+    ctx.addIssue({
+      code: "custom",
+      path: ["sort", "id"],
+      message: "Sort must address a declared column.",
+    });
+  const times = query.dimensions.filter(({ field }) => isTime(field.field));
+  if (times.length > 0 !== Boolean(query.interval))
+    ctx.addIssue({
+      code: "custom",
+      path: ["interval"],
+      message:
+        "Interval is required exactly when a time dimension is requested.",
+    });
+  if (query.comparison && query.page?.cursor)
+    ctx.addIssue({
+      code: "custom",
+      path: ["page", "cursor"],
+      message: "Comparison is a bounded first-page query.",
+    });
+}
+const visitExploreBase = EventExploreBaseParamsSchema.pick({
+  interval: true,
+  page: true,
+  sort: true,
+  comparison: true,
+}).shape;
+/** One row per Session, assembled before anything is grouped. */
+export const ExploreSessionParamsSchema = z
+  .object({
+    source: z.literal("session"),
+    grain: z.literal("session").default("session"),
+    measures: z.array(sessionMeasure).max(5),
+    statistics: z
+      .array(exploreStatisticSchema(sessionNumericField))
+      .max(5)
+      .optional(),
+    dimensions: z
+      .array(z.object({ id: columnId, field: sessionDimensionField }).strict())
+      .max(3)
+      .default([]),
+    ...visitExploreBase,
+  })
+  .strict()
+  .superRefine((query, ctx) => {
+    validateExploreStatistics(query, ctx);
+    checkVisitExplore(query, ctx, isEntityTimeField);
+  });
+/** One row per site-local Visitor, assembled before anything is grouped. */
+export const ExploreVisitorParamsSchema = z
+  .object({
+    source: z.literal("visitor"),
+    grain: z.literal("visitor").default("visitor"),
+    measures: z.array(visitorMeasure).max(5),
+    statistics: z
+      .array(exploreStatisticSchema(visitorNumericField))
+      .max(5)
+      .optional(),
+    dimensions: z
+      .array(z.object({ id: columnId, field: visitorDimensionField }).strict())
+      .max(3)
+      .default([]),
+    ...visitExploreBase,
+  })
+  .strict()
+  .superRefine((query, ctx) => {
+    validateExploreStatistics(query, ctx);
+    checkVisitExplore(query, ctx, isEntityTimeField);
+  });
 export const ExploreVisitParamsSchema = z
   .object({
     source: z.literal("visit"),
@@ -180,54 +410,19 @@ export const ExploreVisitParamsSchema = z
       .array(z.object({ id: columnId, field: visitDimensionField }).strict())
       .max(3)
       .default([]),
-    ...EventExploreBaseParamsSchema.pick({
-      interval: true,
-      page: true,
-      sort: true,
-      comparison: true,
-    }).shape,
+    ...visitExploreBase,
   })
   .strict()
   .superRefine((query, ctx) => {
     validateExploreStatistics(query, ctx);
-    const ids = [
-      ...query.measures,
-      ...query.dimensions,
-      ...(query.statistics ?? []),
-    ].map((field) => field.id);
-    if (new Set(ids).size !== ids.length)
-      ctx.addIssue({
-        code: "custom",
-        path: ["measures"],
-        message: "Measure and dimension IDs must be unique.",
-      });
-    if (query.sort && !ids.includes(query.sort.id))
-      ctx.addIssue({
-        code: "custom",
-        path: ["sort", "id"],
-        message: "Sort must address a declared column.",
-      });
-    const hasTime = query.dimensions.some(
-      ({ field }) => field.field === "visitedAt",
-    );
-    if (hasTime !== Boolean(query.interval))
-      ctx.addIssue({
-        code: "custom",
-        path: ["interval"],
-        message:
-          "Interval is required exactly when a visitedAt dimension is requested.",
-      });
-    if (query.comparison && query.page?.cursor)
-      ctx.addIssue({
-        code: "custom",
-        path: ["page", "cursor"],
-        message: "Comparison is a bounded first-page query.",
-      });
+    checkVisitExplore(query, ctx, (field) => field === "visitedAt");
   });
 
 export const ExploreParamsSchema = z.discriminatedUnion("source", [
   ExploreEventParamsSchema,
   ExploreVisitParamsSchema,
+  ExploreSessionParamsSchema,
+  ExploreVisitorParamsSchema,
 ]);
 export type ExploreParams = z.infer<typeof ExploreParamsSchema>;
 /** This private scalar shape reuses the selected-event V2 raw path. The
@@ -315,9 +510,56 @@ export type VisitExploreQuery = BaseQuery &
     >[];
     readonly dimensions?: readonly VisitExploreParams["dimensions"][number][];
   };
-export type ExploreQuery = ExploreEventQuery | VisitExploreQuery;
+type SessionExploreParams = z.infer<typeof ExploreSessionParamsSchema>;
+type VisitorExploreParams = z.infer<typeof ExploreVisitorParamsSchema>;
+type EntityExploreQueryOf<
+  P extends SessionExploreParams | VisitorExploreParams,
+  F,
+> = Omit<
+  VisitExploreQuery,
+  "source" | "grain" | "measures" | "statistics" | "dimensions" | "factBrush"
+> & {
+  readonly source: P["source"];
+  readonly grain: P["grain"];
+  readonly measures: readonly P["measures"][number][];
+  readonly statistics?: readonly ExploreStatistic<F>[];
+  readonly dimensions?: readonly P["dimensions"][number][];
+};
+export type SessionExploreQuery = EntityExploreQueryOf<
+  SessionExploreParams,
+  z.infer<typeof sessionNumericField>
+>;
+export type VisitorExploreQuery = EntityExploreQueryOf<
+  VisitorExploreParams,
+  z.infer<typeof visitorNumericField>
+>;
+/** Rows are whole Sessions or Visitors rather than single observations. */
+export type EntityExploreQuery = SessionExploreQuery | VisitorExploreQuery;
+export type ExploreQuery =
+  ExploreEventQuery | VisitExploreQuery | EntityExploreQuery;
+export function isEntityExplore<T extends { readonly source: string }>(
+  query: T,
+): query is Extract<T, { readonly source: "session" | "visitor" }> {
+  return query.source === "session" || query.source === "visitor";
+}
+/** A filter on single observations would leave partial Sessions or Visitors.
+ * It must select whole entities at least as wide as one row. */
+export function entityExploreScope(
+  source: EntityExploreQuery["source"],
+  preference: FilterScopePreference,
+): FilterScopePreference | null {
+  if (preference === "auto") return source;
+  if (preference === "visitor" || preference === source) return preference;
+  return null;
+}
 
-export type ExploreField = EventFieldRef | VisitExploreField;
+export type ExploreField =
+  | EventFieldRef
+  | VisitExploreField
+  | z.infer<typeof sessionDimensionField>
+  | z.infer<typeof sessionNumericField>
+  | z.infer<typeof visitorDimensionField>
+  | z.infer<typeof visitorNumericField>;
 export interface ExploreColumn extends Omit<
   EventExploreColumn,
   "field" | "operation"
@@ -335,6 +577,10 @@ const exploreField = z.union([
   EventFieldRefSchema,
   visitDimensionField,
   visitNumericField,
+  sessionDimensionField,
+  sessionNumericField,
+  visitorDimensionField,
+  visitorNumericField,
 ]);
 export const ExploreColumnSchema = z
   .object({

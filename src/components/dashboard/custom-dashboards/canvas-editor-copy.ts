@@ -53,6 +53,25 @@ export function canvasValueLabel(value: string, locale: Locale) {
   if (key === "site") return messages.workspace.columns.site;
   return values[key] ?? value;
 }
+/** A field of an Explore row. A whole session's or visitor's time is a sum
+ * over its pages, so it is not named like one page's. */
+export function exploreFieldLabel(
+  field: {
+    readonly kind: string;
+    readonly field?: string;
+    readonly path?: string;
+  },
+  locale: Locale,
+) {
+  if (field.kind === "property") return field.path ?? "";
+  const name = field.field ?? "";
+  return canvasValueLabel(
+    name === "durationMs" && field.kind !== "visit"
+      ? `${field.kind}DurationMs`
+      : name,
+    locale,
+  );
+}
 /**
  * A dataset field as the editor names it. Explore columns carry their ID as
  * their label (such as `visitedAt`), so those read through the value labels.

@@ -608,6 +608,69 @@ describe("static card schema", () => {
     ]);
   });
 
+  it("declares Session and Visitor counts as additive and their averages as not", () => {
+    const columns = (source: "session" | "visitor") => {
+      const card = dashboardCardV2Schema.parse({
+        id: "c",
+        title: "",
+        queries: [
+          {
+            id: "q",
+            kind: "explore",
+            source: { type: "team", teamId: "t" },
+            context: { filterMode: "inherit" },
+            definition: {
+              source,
+              grain: source,
+              dimensions: [
+                { id: "country", field: { kind: source, field: "country" } },
+              ],
+              measures: [
+                { id: "sessions", operation: "metric", metric: "sessions" },
+                { id: "views", operation: "metric", metric: "views" },
+                {
+                  id: "time",
+                  operation: "avg",
+                  field: { kind: source, field: "durationMs" },
+                },
+              ],
+            },
+          },
+        ],
+        transforms: [],
+        visualization: {
+          mode: "preset",
+          presetId: "category-bar",
+          presetVersion: 1,
+          bindings: {
+            category: [{ datasetId: "q", fieldId: "country" }],
+            value: [{ datasetId: "q", fieldId: "sessions" }],
+          },
+        },
+      });
+      const schema = inferCanvasCardSchema(card).get("q");
+      if (schema?.status !== "known") throw new Error("schema not known");
+      expect(schema.grain).toBe(source);
+      return schema.columns;
+    };
+    for (const source of ["session", "visitor"] as const)
+      expect(columns(source)).toMatchObject([
+        {
+          id: "country",
+          semanticType: "country",
+          dimensionIdentity: JSON.stringify([source, "country"]),
+        },
+        { id: "sessions", additivity: "additive", semanticType: null },
+        { id: "views", additivity: "additive" },
+        {
+          id: "time",
+          additivity: "non-additive",
+          nullable: true,
+          semanticType: "duration",
+        },
+      ]);
+  });
+
   it("declares each exact Cast once from input metadata; cells still need runtime checks", () => {
     const context = { filterMode: "inherit", scopePreference: "auto" };
     const site = { type: "site", siteId: "s1" };

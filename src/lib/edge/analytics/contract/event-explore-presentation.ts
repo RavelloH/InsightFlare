@@ -4,9 +4,11 @@ import type {
   EventExploreQuery,
   EventExploreRow,
 } from "@/lib/edge/analytics/contract/operations/events";
-import type {
-  ExploreColumn,
-  VisitExploreQuery,
+import {
+  type EntityExploreQuery,
+  type ExploreColumn,
+  isEntityTimeField,
+  type VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
 
 import {
@@ -178,6 +180,57 @@ export function presentScopedSiteRank(
       b.value - a.value ||
       (a.siteId < b.siteId ? -1 : a.siteId > b.siteId ? 1 : 0),
   );
+}
+
+/** Session and Visitor columns. Every value belongs to a whole entity. */
+export function entityExploreColumns(
+  input: Pick<EntityExploreQuery, "dimensions" | "measures" | "statistics">,
+): ExploreColumn[] {
+  const unitOf = (field: string) => (field.endsWith("Ms") ? "ms" : null);
+  return [
+    ...(input.dimensions ?? []).map(({ id, field }): ExploreColumn => {
+      const time = isEntityTimeField(field.field);
+      return {
+        id,
+        role: "dimension",
+        field,
+        valueType: time ? "integer" : "string",
+        nullable: !time && field.field !== "site",
+        unit: time ? "epoch-ms" : null,
+      };
+    }),
+    ...input.measures.map((m): ExploreColumn => {
+      if (m.operation === "metric") {
+        const ratio =
+          m.metric === "bounceRate" || m.metric === "viewsPerSession";
+        return {
+          id: m.id,
+          role: "measure",
+          operation: m.operation,
+          valueType: ratio ? "decimal" : "integer",
+          nullable: ratio,
+          unit: ratio ? "ratio" : null,
+        };
+      }
+      return {
+        id: m.id,
+        role: "measure",
+        operation: m.operation,
+        field: m.field,
+        valueType: "decimal",
+        nullable: true,
+        unit: unitOf(m.field.field),
+      };
+    }),
+    ...(input.statistics ?? []).flatMap((stat): ExploreColumn[] => {
+      const column = statisticColumn<NonNullable<ExploreColumn["field"]>>(
+        stat,
+        stat.field,
+        unitOf(stat.field.field),
+      );
+      return column ? [column] : [];
+    }),
+  ];
 }
 
 export function visitExploreColumns(

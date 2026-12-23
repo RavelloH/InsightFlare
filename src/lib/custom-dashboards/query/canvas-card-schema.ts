@@ -66,12 +66,14 @@ import {
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { ResolvedVisualField } from "@/lib/custom-dashboards/contract/visualization-v2";
 import {
+  entityExploreColumns,
   eventExploreColumns,
   visitExploreColumns,
 } from "@/lib/edge/analytics/contract/event-explore-presentation";
 import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
 import {
   EVENT_SITE_RANKING_COLUMN,
+  isEntityExplore,
   normalizeExploreEventTarget,
 } from "@/lib/edge/analytics/contract/operations/explore";
 
@@ -147,8 +149,9 @@ function queryColumns(query: PrivateCanvasQuery): {
   }
   if (query.kind === "explore") {
     const definition = query.definition;
-    const declared =
-      definition.source === "visit"
+    const declared = isEntityExplore(definition)
+      ? entityExploreColumns(definition)
+      : definition.source === "visit"
         ? visitExploreColumns(definition)
         : eventExploreColumns({
             ...definition,

@@ -12,7 +12,10 @@ import {
   ScopedExploreSubjectSchema,
 } from "@/lib/api-v1/contract/dto/explore";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
-import { ExploreParamsSchema } from "@/lib/edge/analytics/contract/operations/explore";
+import {
+  EXPLORE_SOURCES,
+  ExploreParamsSchema,
+} from "@/lib/edge/analytics/contract/operations/explore";
 import { aggregateFields } from "@/lib/edge/auth/principal";
 
 import { MCP_BATCH_POLICY } from "./batch-policy";
@@ -251,7 +254,7 @@ export const schemas = {
         "Scope metric, dimension or capability discovery to one query.",
       ),
     source: z
-      .enum(["visit", "event"])
+      .enum(EXPLORE_SOURCES)
       .optional()
       .describe("Explore metric/dimension discovery only."),
     resourceType: z

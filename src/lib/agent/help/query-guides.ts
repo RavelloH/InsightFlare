@@ -58,7 +58,7 @@ export const queryGuides = {
     "Use discovered values as candidates, not a complete enumeration unless pagination finishes.",
   ),
   explore: guide(
-    "Explore Visit or Event facts with explicit dimensions, measures and result grain.",
+    "Explore Visit, Event, Session or Visitor rows with explicit dimensions, measures and result grain.",
     {
       source: "visit",
       measures: [{ id: "views", operation: "metric", metric: "views" }],

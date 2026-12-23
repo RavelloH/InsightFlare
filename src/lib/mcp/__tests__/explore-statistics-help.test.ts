@@ -89,3 +89,48 @@ describe("P3 statistics via #258 Help and capability discovery", () => {
     }
   });
 });
+
+describe("Session and Visitor discovery", () => {
+  const principal = { kind: "oauth" as const, scopes: ["analytics:read"] };
+
+  it("lists their metrics and fields with a usable example", () => {
+    const { sources, examples } = describeExplore(principal);
+    expect(sources.session).toMatchObject({
+      grains: ["session"],
+      numericFields: ["views", "events", "durationMs"],
+      dimensions: expect.arrayContaining(["entryPage", "exitPage"]),
+    });
+    expect(sources.visitor.numericFields).toContain("activeSpanMs");
+    expect(
+      validateQueryHelpParams("explore", examples.sessionDepthByEntryPage),
+    ).toBe(true);
+    for (const source of ["session", "visitor"] as const) {
+      const discover = (type: "metric" | "dimension") =>
+        describeMcpDiscovery(type, principal, {
+          queryType: "explore",
+          source,
+          limit: 100,
+        }) as {
+          items: { id: string; valueType: string; uses: unknown[] }[];
+          measureOperations?: string[];
+        };
+      const metrics = discover("metric");
+      expect(metrics.items.map(({ id }) => id).sort()).toEqual(
+        [...sources[source].metrics].sort(),
+      );
+      expect(metrics.measureOperations).not.toContain("count_distinct");
+      const dimensions = discover("dimension");
+      expect(dimensions.items.map(({ id }) => id).sort()).toEqual(
+        [...sources[source].dimensions].sort(),
+      );
+      expect(
+        dimensions.items.find(({ id }) =>
+          ["startedAt", "firstSeenAt"].includes(id),
+        ),
+      ).toMatchObject({
+        valueType: "integer",
+        uses: [{ source, fieldKind: source, nullable: false }],
+      });
+    }
+  });
+});

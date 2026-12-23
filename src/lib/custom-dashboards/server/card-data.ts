@@ -113,6 +113,7 @@ import {
 } from "@/lib/edge/analytics/contract/helpers";
 import {
   type ExploreResult,
+  isEntityExplore,
   scopedVisitDistinctSemanticType,
   type VisitExploreMeasure,
 } from "@/lib/edge/analytics/contract/operations/explore";
@@ -1936,10 +1937,7 @@ async function exploreCanvasQuery(
   });
   // Histograms are available only through the authenticated V3 owner host.
   // A generic/projection-only/portable runtime cannot resolve their evidence.
-  if (
-    query.definition.source === "session" ||
-    query.definition.source === "visitor"
-  )
+  if ("capability" in query.definition)
     return pairUnavailable("capability-denied");
 
   if (
@@ -2218,7 +2216,8 @@ async function exploreCanvasQuery(
       queryId: query.id,
       status: "error",
       code:
-        scoped && result.error.kind === "invalid-input"
+        (scoped || isEntityExplore(input)) &&
+        result.error.kind === "invalid-input"
           ? (result.error.issues[0]?.code ?? result.error.kind)
           : result.error.kind,
       ...(result.error.kind === "invalid-input" && result.error.issues[0]

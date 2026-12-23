@@ -278,7 +278,8 @@ export interface DatasetMetadata {
   readonly fixedResourceLabel?: z.output<
     typeof fixedDatasetResourceLabelSchema
   >;
-  readonly factSource: "visit" | "event" | "fixed" | "realtime";
+  readonly factSource:
+    "visit" | "event" | "session" | "visitor" | "fixed" | "realtime";
   readonly precision: "exact" | "approximate" | "unknown";
   readonly completeness: "complete" | "partial" | "unknown";
   readonly provenance:

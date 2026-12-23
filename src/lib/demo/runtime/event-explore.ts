@@ -152,7 +152,18 @@ function project(
 class BudgetError extends Error {}
 class IncompatibleFieldError extends Error {}
 /** One site's facts, qualified before any grouping across sites. */
-function siteFacts(siteId: string, input: EventExploreQuery): Fact[] {
+function siteEventFacts(
+  siteId: string,
+  input: Pick<
+    EventExploreQuery,
+    | "time"
+    | "filters"
+    | "scopePreference"
+    | "eventTargets"
+    | "factBrush"
+    | "grain"
+  >,
+): Fact[] {
   const { range, reportingTimeZone } = input.time;
   const from = range.startMs,
     to = range.endExclusiveMs;
@@ -289,6 +300,20 @@ function siteFacts(siteId: string, input: EventExploreQuery): Fact[] {
     ? eventObservations.map((event) => ({ event, visit: event.visit, siteId }))
     : [...eventVisits.values()].map((visit) => ({ visit, siteId }));
 }
+/** The Visit behind each qualifying Event of one site; null when over budget. */
+export function demoSiteEventVisits(
+  siteId: string,
+  input: Pick<EventExploreQuery, "time" | "filters" | "scopePreference">,
+): (DemoVisitFact | undefined)[] | null {
+  try {
+    return siteEventFacts(siteId, { ...input, grain: "event" }).map(
+      ({ visit }) => visit,
+    );
+  } catch (error) {
+    if (error instanceof BudgetError) return null;
+    throw error;
+  }
+}
 function rowsFor(
   siteIds: readonly string[],
   input: EventExploreQuery,
@@ -296,7 +321,7 @@ function rowsFor(
   const { range, reportingTimeZone } = input.time;
   const from = range.startMs,
     to = range.endExclusiveMs;
-  const facts = siteIds.flatMap((siteId) => siteFacts(siteId, input));
+  const facts = siteIds.flatMap((siteId) => siteEventFacts(siteId, input));
   if (facts.length > 20000) throw new BudgetError();
   const buckets = input.interval
     ? buildDemoTimeBuckets(from, to - 1, input.interval, reportingTimeZone)

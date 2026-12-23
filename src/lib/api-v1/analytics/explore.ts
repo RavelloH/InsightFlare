@@ -66,9 +66,11 @@ import {
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
 import {
   canRankScopedSites,
+  entityExploreScope,
   type ExploreEventQuery,
   type ExploreQuery,
   type ExploreResult,
+  isEntityExplore,
   isTargetedEventCount,
   normalizeExploreEventTarget,
   SCOPED_EVENT_HOUR,
@@ -192,6 +194,18 @@ export function executePrivateVisitSubjectExplore(
   });
 }
 
+/** Session and Visitor rows over the exact verified membership. */
+export function executePrivateEntitySubjectExplore(
+  options: AuthorizedExploreRequest & {
+    readonly snapshot: SemanticSubjectDomain;
+  },
+): Promise<AnalyticsResult<ExploreResult>> {
+  return executeExplore(options, {
+    snapshot: options.snapshot,
+    source: options.input.source === "session" ? "session" : "visitor",
+  });
+}
+
 export type PrivateEventRankingExecutor = ReturnType<
   typeof createPrivateEventSiteRankingExecutor
 >;
@@ -215,7 +229,7 @@ async function executeExplore(
   options: AuthorizedExploreRequest,
   privateSubject?: {
     readonly snapshot: SemanticSubjectDomain;
-    readonly source: "visit" | "event";
+    readonly source: ExploreQuery["source"];
     readonly rank?: PrivateEventRankingExecutor;
   },
 ): Promise<AnalyticsResult<ExploreResult>> {
@@ -359,16 +373,25 @@ async function executeExplore(
       resolved.timeZone,
       snapshot.capturedAtMs,
     );
+    const requestedScope = reconcileFilterScopePreferences(
+      scope ?? "auto",
+      savedFilterScopePreferenceFromDocument(filters) ?? "auto",
+    );
+    // A row is a whole Session or Visitor, so conditions must select those.
+    const scopePreference = isEntityExplore(canonicalParams)
+      ? entityExploreScope(
+          canonicalParams.source,
+          filters.root ? requestedScope : "auto",
+        )
+      : requestedScope;
+    if (!scopePreference) return invalid("scope", "scope_narrower_than_rows");
     const query: ExploreQuery = {
       ...canonicalParams,
       context,
       authorizationFingerprint,
       filters,
       ...(factBrush ? { factBrush } : {}),
-      scopePreference: reconcileFilterScopePreferences(
-        scope ?? "auto",
-        savedFilterScopePreferenceFromDocument(filters) ?? "auto",
-      ),
+      scopePreference,
       time,
       page: { limit: page?.limit ?? 50, cursor: snapshot.cursor },
       ...(reference

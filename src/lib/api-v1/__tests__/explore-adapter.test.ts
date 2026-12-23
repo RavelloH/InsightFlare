@@ -26,6 +26,7 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { createSemanticSubjectDomain } from "@/lib/edge/analytics/engine/semantic/subject";
 import type { OAuthPrincipal } from "@/lib/edge/auth/principal";
+import { analyticsFilterRegistry, parseFilterDsl } from "@/lib/filter-contract";
 
 const current = {
   from: "2026-12-14T00:00:00Z",
@@ -643,5 +644,91 @@ describe("Explore DTO incompatibility detection", () => {
     expect(result.error.issues.map((issue) => issue.path.join("."))).toEqual(
       expect.arrayContaining(["dimensions", "measures"]),
     );
+  });
+});
+
+describe("Session and Visitor Explore boundary", () => {
+  const input = (source: "session" | "visitor") =>
+    ({
+      source,
+      grain: source,
+      dimensions: [],
+      measures: [
+        {
+          id: "n",
+          operation: "metric",
+          metric: source === "session" ? "sessions" : "visitors",
+        },
+      ],
+      timeRange: { kind: "absolute", ...current },
+    }) as SiteExploreQueryDto;
+  const filtered = parseFilterDsl('page.path eq "/a"', analyticsFilterRegistry);
+  const dispatched = async (
+    source: "session" | "visitor",
+    scope: SiteExploreQueryDto["scope"],
+    filters = filtered,
+  ) => {
+    const { options, execute } = request();
+    execute.mockResolvedValue({
+      ok: false,
+      error: { kind: "query-cost-exceeded", cost: 1 },
+    });
+    const result = await executeAuthorizedExplore({
+      ...options,
+      filters,
+      input: { ...input(source), scope },
+    });
+    const sent = execute.mock.calls[0]?.[1] as
+      { scopePreference?: string } | undefined;
+    return { result, scope: sent?.scopePreference };
+  };
+
+  it("widens an automatic filter scope to whole rows and refuses a narrower one", async () => {
+    expect((await dispatched("session", undefined)).scope).toBe("session");
+    expect((await dispatched("session", "visitor")).scope).toBe("visitor");
+    expect((await dispatched("visitor", "auto")).scope).toBe("visitor");
+    for (const [source, scope] of [
+      ["session", "event"],
+      ["visitor", "event"],
+      ["visitor", "session"],
+    ] as const) {
+      const { result, scope: sent } = await dispatched(source, scope);
+      expect(sent).toBeUndefined();
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          kind: "invalid-input",
+          issues: [{ path: "scope", code: "scope_narrower_than_rows" }],
+        },
+      });
+    }
+    // Without a condition the scope selects nothing.
+    expect(
+      (await dispatched("visitor", "event", EMPTY_FILTER_DOCUMENT)).scope,
+    ).toBe("visitor");
+  });
+
+  it("needs the detail permission for every page or device it names", async () => {
+    const { options, execute } = request();
+    const { context } = options;
+    await expect(
+      executeAuthorizedExplore({
+        ...options,
+        context: {
+          ...context,
+          policy: { ...context.policy, allowedFilters: new Set() },
+        },
+        input: {
+          ...input("session"),
+          dimensions: [
+            { id: "entry", field: { kind: "session", field: "entryPage" } },
+          ],
+        } as SiteExploreQueryDto,
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { kind: "capability-denied", capability: "visit.context" },
+    });
+    expect(execute).not.toHaveBeenCalled();
   });
 });

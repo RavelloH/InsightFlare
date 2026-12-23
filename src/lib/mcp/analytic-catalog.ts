@@ -1,3 +1,7 @@
+import {
+  type ExploreSource,
+  isEntityTimeField,
+} from "@/lib/edge/analytics/contract/operations/explore";
 import { analyticsFilterRegistry } from "@/lib/filter-contract/filter-registry";
 
 import {
@@ -14,11 +18,11 @@ import { describeExplore } from "./explore-help";
 type CatalogUse = {
   queryType: QueryType;
   role: "input" | "result";
-  source?: "visit" | "event";
-  fieldKind?: "visit" | "event";
+  source?: ExploreSource;
+  fieldKind?: ExploreSource;
   path?: string;
   meaning?: string;
-  grains?: readonly ("visit" | "event")[];
+  grains?: readonly ExploreSource[];
   nullable?: boolean;
 };
 type CatalogEntry = {
@@ -136,12 +140,12 @@ function dimensionMetadata(id: string) {
   return {
     category,
     valueType:
-      id === "visitedAt" || id === "occurredAt"
+      id === "visitedAt" || id === "occurredAt" || isEntityTimeField(id)
         ? "integer"
         : id === "value"
           ? "scalar"
           : (field?.valueKind ?? "string"),
-    ...(id === "visitedAt" || id === "occurredAt"
+    ...(id === "visitedAt" || id === "occurredAt" || isEntityTimeField(id)
       ? { unit: "epoch-ms", nullable: false }
       : field
         ? { nullable: field.nullable }
@@ -153,7 +157,7 @@ export function analyticCatalog(
   type: "metric" | "dimension",
   principal: ScopePrincipal,
   eligible: readonly QueryType[],
-  source?: "visit" | "event",
+  source?: ExploreSource,
 ): (CatalogEntry & { supportedSubjects: string[] })[] {
   const entries = new Map<string, CatalogEntry>();
   const add = (ids: readonly string[], use: CatalogUse) => {
@@ -165,7 +169,11 @@ export function analyticCatalog(
         type === "dimension" && use.queryType === "explore"
           ? {
               ...use,
-              nullable: use.fieldKind !== "event" && id !== "visitedAt",
+              nullable:
+                use.fieldKind !== "event" &&
+                id !== "visitedAt" &&
+                !isEntityTimeField(id) &&
+                (id !== "site" || use.fieldKind === "visit"),
             }
           : use;
       if (entry) entry.uses.push(contextualUse);
@@ -349,15 +357,33 @@ export function analyticCatalog(
     );
   }
   if (eligible.includes("explore")) {
-    const { visit, event } = describeExplore(principal).sources;
+    const { visit, event, session, visitor } =
+      describeExplore(principal).sources;
     if (type === "metric")
-      add(visit.metrics, {
-        queryType: "explore",
-        role: "input",
-        source: "visit",
-        path: "params.measures[].metric",
-      });
+      for (const [source, { metrics }] of [
+        ["visit", visit],
+        ["session", session],
+        ["visitor", visitor],
+      ] as const)
+        add(metrics, {
+          queryType: "explore",
+          role: "input",
+          source,
+          path: "params.measures[].metric",
+        });
     else {
+      for (const [source, { dimensions }] of [
+        ["session", session],
+        ["visitor", visitor],
+      ] as const)
+        add(dimensions, {
+          queryType: "explore",
+          role: "input",
+          source,
+          fieldKind: source,
+          grains: [source],
+          path: "params.dimensions[].field.field",
+        });
       add(visit.dimensions, {
         queryType: "explore",
         role: "input",

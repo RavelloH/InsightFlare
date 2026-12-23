@@ -1,8 +1,10 @@
 import type { QueryContext } from "@/lib/edge/analytics/contract";
 import type { EventExploreQuery } from "@/lib/edge/analytics/contract/operations/events";
-import type {
-  ExploreParams,
-  VisitExploreQuery,
+import {
+  type EntityExploreQuery,
+  type ExploreParams,
+  isEntityExplore,
+  type VisitExploreQuery,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import { exploreStatisticFields } from "@/lib/edge/analytics/contract/operations/explore-statistics";
 
@@ -113,12 +115,52 @@ export function visitExploreProjectionDenied(
     : null;
 }
 
+/** What each Session or Visitor value reveals about the Visits behind it.
+ * Counts and activity times are report facts and carry no Visit context. */
+const entityFilterIds = {
+  ...visitFilterIds,
+  entryPage: "page.path",
+  exitPage: "page.path",
+  startedAt: null,
+  firstSeenAt: null,
+  lastSeenAt: null,
+  views: null,
+  sessions: null,
+  events: null,
+  activeSpanMs: null,
+} as const;
+
+export function entityExploreProjectionDenied(
+  context: QueryContext,
+  input: Pick<EntityExploreQuery, "dimensions" | "measures" | "statistics">,
+): "visit.context" | null {
+  // A statistic's numbers are report facts, named in entityFilterIds as null.
+  const fields = [
+    ...(input.dimensions ?? []).map((d) => d.field.field),
+    ...input.measures.flatMap((m) =>
+      m.operation === "metric" ? [] : [m.field.field],
+    ),
+    ...exploreStatisticFields<{ readonly field: keyof typeof entityFilterIds }>(
+      input.statistics,
+    ).map((f) => f.field),
+  ];
+  return fields.some((field) => {
+    if (field === "site") return context.policy.audience === "public-share";
+    const filterId = entityFilterIds[field];
+    return filterId !== null && !context.policy.allowedFilters.has(filterId);
+  })
+    ? "visit.context"
+    : null;
+}
+
 /** Used equally by transport validation/dry runs and the bounded readers. */
 export function exploreProjectionDenied(
   context: QueryContext,
   input: ExploreParams,
 ) {
-  return input.source === "event"
-    ? eventExploreProjectionDenied(context, input)
+  if (input.source === "event")
+    return eventExploreProjectionDenied(context, input);
+  return isEntityExplore(input)
+    ? entityExploreProjectionDenied(context, input)
     : visitExploreProjectionDenied(context, input);
 }

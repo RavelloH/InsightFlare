@@ -6,6 +6,7 @@ import {
   type ExploreStatisticValue,
 } from "@/lib/analytics/explore-statistic-contract";
 import {
+  entityExploreProjectionDenied,
   EVENT_EXPLORE_DEADLINE_MS,
   eventExploreProjectionDenied,
   visitExploreProjectionDenied,
@@ -14,9 +15,15 @@ import { siteQueryContext } from "@/lib/edge/analytics/contract";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
 import { EventFieldRefSchema } from "@/lib/edge/analytics/contract/operations/events";
 import {
+  SESSION_EXPLORE_DIMENSIONS,
+  SESSION_EXPLORE_METRICS,
+  SESSION_EXPLORE_NUMERIC_FIELDS,
   VISIT_EXPLORE_DIMENSIONS,
   VISIT_EXPLORE_METRICS,
   VISIT_EXPLORE_NUMERIC_FIELDS,
+  VISITOR_EXPLORE_DIMENSIONS,
+  VISITOR_EXPLORE_METRICS,
+  VISITOR_EXPLORE_NUMERIC_FIELDS,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import { STORED_EVENT_SOURCES } from "@/lib/events/registry";
 
@@ -103,6 +110,52 @@ export function describeExplore(principal: ScopePrincipal) {
         numericFields: visitNumericFields,
         statisticGrains: visitNumericFields.length ? ["visit"] : [],
       },
+      session: {
+        grains: ["session"],
+        metrics: SESSION_EXPLORE_METRICS,
+        dimensions: SESSION_EXPLORE_DIMENSIONS.filter(
+          (field) =>
+            !entityExploreProjectionDenied(supported, {
+              measures: [],
+              dimensions: [{ id: "field", field: { kind: "session", field } }],
+            }),
+        ),
+        numericFields: SESSION_EXPLORE_NUMERIC_FIELDS.filter(
+          (field) =>
+            !entityExploreProjectionDenied(supported, {
+              measures: [
+                {
+                  id: "field",
+                  operation: "sum",
+                  field: { kind: "session", field },
+                },
+              ],
+            }),
+        ),
+      },
+      visitor: {
+        grains: ["visitor"],
+        metrics: VISITOR_EXPLORE_METRICS,
+        dimensions: VISITOR_EXPLORE_DIMENSIONS.filter(
+          (field) =>
+            !entityExploreProjectionDenied(supported, {
+              measures: [],
+              dimensions: [{ id: "field", field: { kind: "visitor", field } }],
+            }),
+        ),
+        numericFields: VISITOR_EXPLORE_NUMERIC_FIELDS.filter(
+          (field) =>
+            !entityExploreProjectionDenied(supported, {
+              measures: [
+                {
+                  id: "field",
+                  operation: "sum",
+                  field: { kind: "visitor", field },
+                },
+              ],
+            }),
+        ),
+      },
       event: {
         grains: ["event", "visit"],
         targetExamples: [
@@ -187,6 +240,20 @@ export function describeExplore(principal: ScopePrincipal) {
           { id: "country", field: { kind: "visit", field: "country" } },
         ],
       },
+      sessionDepthByEntryPage: {
+        source: "session",
+        measures: [
+          { id: "sessions", operation: "metric", metric: "sessions" },
+          {
+            id: "depth",
+            operation: "avg",
+            field: { kind: "session", field: "views" },
+          },
+        ],
+        dimensions: [
+          { id: "entry", field: { kind: "session", field: "entryPage" } },
+        ],
+      },
       eventBySource: {
         source: "event",
         eventTargets: ["custom:signup"],
@@ -255,6 +322,9 @@ export function describeExplore(principal: ScopePrincipal) {
       },
     },
     notes: [
+      "Session and Visitor sources give one row per whole Session or per Visitor of the site, assembled from its Visits and Events inside the report window. A first or last value is within that window, never a lifetime one. A row's durationMs is null when none of its Visits has a valid duration, not zero; its views, sessions and events are counts.",
+      "Each Session or Visitor belongs to exactly one group, so sessions, visitors, views and bounces of these sources add up across groups. Entry context (country, browser, UTM and so on) is that of its first Visit in the window.",
+      "Filters on a Session or Visitor source select whole rows: use scope auto, session (Session source only) or visitor. A narrower scope is rejected as scope_narrower_than_rows because it would leave partial rows.",
       "Visit includes visits without events; Event at visit grain counts linked visits only. Standalone events do not create visits or sessions.",
       "Scope chooses the filter's observation grain and is distinct from both source and result grain.",
       "Use only listed field shapes; aggregates are recomputed per group, so distinct counts and rates cannot be added across groups.",

@@ -103,6 +103,7 @@ function nonAdditiveReason(column: {
 export function queryFailureReason(code: string, copy: HintCopy): string {
   if (/range|time_zone/.test(code)) return copy.reasonRange;
   if (code === "invalid_filter") return copy.reasonFilter;
+  if (code === "scope_narrower_than_rows") return copy.reasonScope;
   if (/explore/.test(code)) return copy.reasonExplore;
   if (/budget/.test(code)) return copy.reasonBudget;
   return formatI18nTemplate(copy.reasonOther, { code });

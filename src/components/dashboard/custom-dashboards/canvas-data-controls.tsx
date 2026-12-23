@@ -28,8 +28,16 @@ import {
 } from "@/lib/custom-dashboards/query/domains";
 import { fetchFunnels } from "@/lib/dashboard/client/data";
 import {
+  isEntityTimeField,
+  SESSION_EXPLORE_DIMENSIONS,
+  SESSION_EXPLORE_METRICS,
+  SESSION_EXPLORE_NUMERIC_FIELDS,
   VISIT_EXPLORE_DIMENSIONS,
   VISIT_EXPLORE_METRICS,
+  VISIT_EXPLORE_NUMERIC_FIELDS,
+  VISITOR_EXPLORE_DIMENSIONS,
+  VISITOR_EXPLORE_METRICS,
+  VISITOR_EXPLORE_NUMERIC_FIELDS,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -38,6 +46,7 @@ import {
   canvasCopy,
   canvasShapeLabel,
   canvasValueLabel,
+  exploreFieldLabel,
 } from "./canvas-editor-copy";
 import { Growing, Reveal, Row } from "./canvas-editor-motion";
 import { EventControls, parseEdges } from "./canvas-event-controls";
@@ -46,10 +55,13 @@ import { CanvasRetentionEventControls } from "./canvas-retention-controls";
 import { siteGoalsQueryOptions } from "./card-data";
 
 export type Explore = Extract<DashboardQueryV2, { kind: "explore" }>;
-type VisitDefinition = Extract<Explore["definition"], { source: "visit" }>;
-export type DataKind = "visit" | "event" | "fixed" | "realtime";
+/** Data whose rows are visits, or are assembled from them. */
+type RowDefinition = Exclude<Explore["definition"], { source: "event" }>;
+export type DataKind = Explore["definition"]["source"] | "fixed" | "realtime";
 export const DATA_KINDS: readonly DataKind[] = [
   "visit",
+  "session",
+  "visitor",
   "event",
   "fixed",
   "realtime",
@@ -71,8 +83,8 @@ export const dataKind = (query: DashboardQueryV2): DataKind =>
       ? "fixed"
       : "realtime";
 
-const DURATION_AGGREGATES = ["sum", "avg", "min", "max"] as const;
-const DURATION_DISTRIBUTIONS = [
+const AGGREGATES = ["sum", "avg", "min", "max"] as const;
+const DISTRIBUTIONS = [
   "none",
   "histogram",
   "density",
@@ -80,28 +92,75 @@ const DURATION_DISTRIBUTIONS = [
   "box_summary",
 ] as const;
 const DISTRIBUTION_BINS = [6, 8, 10, 12, 16, 20, 24, 32];
-type VisitStatistic = NonNullable<VisitDefinition["statistics"]>[number];
+
+/** What one row of each kind of data offers to measure and group by. */
+const ROW_FIELDS = {
+  visit: {
+    metrics: VISIT_EXPLORE_METRICS,
+    numbers: VISIT_EXPLORE_NUMERIC_FIELDS,
+    dimensions: VISIT_EXPLORE_DIMENSIONS,
+    grouping: "pathname",
+    distribution: "durationDistribution",
+  },
+  session: {
+    metrics: SESSION_EXPLORE_METRICS,
+    numbers: SESSION_EXPLORE_NUMERIC_FIELDS,
+    dimensions: SESSION_EXPLORE_DIMENSIONS,
+    grouping: "entryPage",
+    distribution: "sessionDistribution",
+  },
+  visitor: {
+    metrics: VISITOR_EXPLORE_METRICS,
+    numbers: VISITOR_EXPLORE_NUMERIC_FIELDS,
+    dimensions: VISITOR_EXPLORE_DIMENSIONS,
+    grouping: "country",
+    distribution: "visitorDistribution",
+  },
+} as const satisfies Record<
+  RowDefinition["source"],
+  {
+    readonly metrics: readonly string[];
+    readonly numbers: readonly string[];
+    readonly dimensions: readonly string[];
+    readonly grouping: string;
+    readonly distribution: Parameters<typeof canvasCopy>[1];
+  }
+>;
+const isTimeField = (field: string) =>
+  field === "visitedAt" || isEntityTimeField(field);
+
+type RowStatistic = NonNullable<RowDefinition["statistics"]>[number];
+/** The parts of any row definition, before the contract checks how they
+ * fit its source. */
+interface RowDraft {
+  readonly measures: readonly unknown[];
+  readonly dimensions: readonly unknown[];
+  readonly statistics: readonly unknown[] | undefined;
+  readonly sort: RowDefinition["sort"];
+  readonly interval: string | undefined;
+}
 
 /**
- * How visit duration is distributed: a histogram, density, cumulative curve
- * or box summary over the grouped visits. A distribution is its query's
- * whole result, so choosing one replaces the metrics.
+ * How one number is distributed: a histogram, density, cumulative curve or
+ * box summary over the grouped rows. A distribution is its query's whole
+ * result, so choosing one replaces the metrics.
  */
-function DurationDistribution({
+function RowDistribution({
   definition,
   locale,
   onChange,
 }: {
-  readonly definition: VisitDefinition;
+  readonly definition: RowDefinition;
   readonly locale: Locale;
-  readonly onChange: (statistic: VisitStatistic | undefined) => void;
+  readonly onChange: (statistic: unknown) => void;
 }) {
   const copy = (key: Parameters<typeof canvasCopy>[1]) =>
     canvasCopy(locale, key);
-  const current = definition.statistics?.[0];
+  const { source } = definition;
+  const { numbers, distribution } = ROW_FIELDS[source];
+  const current: RowStatistic | undefined = definition.statistics?.[0];
   const operation =
-    current &&
-    (DURATION_DISTRIBUTIONS as readonly string[]).includes(current.operation)
+    current && (DISTRIBUTIONS as readonly string[]).includes(current.operation)
       ? current.operation
       : "none";
   const binned =
@@ -112,37 +171,54 @@ function DurationDistribution({
       ? current
       : undefined;
   const [edges, setEdges] = useState(binned?.edges?.join(", ") ?? "");
-  const make = (
-    next: string,
+  const make = ({
+    next = operation,
     bins = binned?.bins ?? 12,
     edgeText = edges,
-  ): VisitStatistic | undefined => {
+    field = current?.field.field ?? numbers[0],
+  }: {
+    readonly next?: string;
+    readonly bins?: number;
+    readonly edgeText?: string;
+    readonly field?: string;
+  }) => {
     if (next === "none") return undefined;
-    const field = { kind: "visit", field: "durationMs" } as const;
-    if (next === "box_summary")
-      return { id: current?.id ?? "duration", field, operation: "box_summary" };
-    const values = edgeText.trim() ? parseEdges(edgeText) : null;
-    return {
-      id: current?.id ?? "duration",
-      field,
-      operation: next as "histogram" | "density" | "cdf",
-      ...(values ? { edges: values } : { bins }),
+    const base = {
+      id: current?.id ?? (source === "visit" ? "duration" : "distribution"),
+      field: { kind: source, field },
+      operation: next,
     };
+    if (next === "box_summary") return base;
+    const values = edgeText.trim() ? parseEdges(edgeText) : null;
+    return { ...base, ...(values ? { edges: values } : { bins }) };
   };
   return (
     <fieldset className="grid min-w-0 gap-3 sm:grid-cols-2">
-      <legend className="mb-2 text-xs font-medium">
-        {copy("durationDistribution")}
-      </legend>
+      <legend className="mb-2 text-xs font-medium">{copy(distribution)}</legend>
       <Choice
         label={copy("statisticKind")}
         value={operation}
-        options={DURATION_DISTRIBUTIONS.map((id) => ({
+        options={DISTRIBUTIONS.map((id) => ({
           id,
           label: id === "none" ? copy("none") : canvasValueLabel(id, locale),
         }))}
-        onChange={(next) => onChange(make(next))}
+        onChange={(next) => onChange(make({ next }))}
       />
+      {current && operation !== "none" && numbers.length > 1 ? (
+        <Choice
+          label={copy("distributionField")}
+          value={current.field.field}
+          options={numbers.map((field) => ({
+            id: field,
+            label: exploreFieldLabel({ kind: source, field }, locale),
+          }))}
+          onChange={(field) => {
+            // Edges are in the old field's unit.
+            setEdges("");
+            onChange(make({ field, edgeText: "" }));
+          }}
+        />
+      ) : null}
       {binned && !edges.trim() ? (
         <Choice
           label={copy("bins")}
@@ -151,20 +227,22 @@ function DurationDistribution({
             id: String(bins),
             label: String(bins),
           }))}
-          onChange={(bins) => onChange(make(operation, Number(bins)))}
+          onChange={(bins) => onChange(make({ bins: Number(bins) }))}
         />
       ) : null}
       {binned ? (
         <TextField
           label={copy("binEdges")}
           value={edges}
-          placeholder="0, 10000, 60000, 300000"
+          placeholder={
+            binned.field.field.endsWith("Ms")
+              ? "0, 10000, 60000, 300000"
+              : "1, 2, 5, 10"
+          }
           onChange={(text) => {
             setEdges(text);
-            if (!text.trim() || parseEdges(text)) {
-              const next = make(operation, binned.bins ?? 12, text);
-              if (next) onChange(next);
-            }
+            if (!text.trim() || parseEdges(text))
+              onChange(make({ edgeText: text }));
           }}
         />
       ) : null}
@@ -173,33 +251,54 @@ function DurationDistribution({
 }
 
 /**
- * Site visits, explored: up to five metrics side by side, up to three
- * groupings (one of them may be time), and the row order.
+ * Visits, whole sessions or whole visitors, explored: up to five metrics side
+ * by side, up to three groupings (one of them may be time), and the row order.
  */
-function VisitControls({
+function RowControls({
   query,
   locale,
   onChange,
 }: {
-  readonly query: Explore & { definition: VisitDefinition };
+  readonly query: Explore & { definition: RowDefinition };
   readonly locale: Locale;
   readonly onChange: (query: Explore) => void;
 }) {
   const copy = (key: Parameters<typeof canvasCopy>[1]) =>
     canvasCopy(locale, key);
   const definition = query.definition;
+  const { source } = definition;
+  const vocabulary = ROW_FIELDS[source];
+  const metrics: readonly string[] = vocabulary.metrics;
+  const numbers: readonly string[] = vocabulary.numbers;
+  const fields: readonly string[] = vocabulary.dimensions;
+  const measures: readonly RowDefinition["measures"][number][] =
+    definition.measures;
+  const dimensions: readonly RowDefinition["dimensions"][number][] =
+    definition.dimensions;
   const [issue, setIssue] = useState<string>();
-  const apply = (update: Partial<VisitDefinition>) => {
-    const next = { ...definition, ...update };
+  const apply = (update: Partial<RowDraft>) => {
+    const next = {
+      measures,
+      dimensions,
+      statistics: definition.statistics,
+      sort: definition.sort,
+      interval: definition.interval,
+      ...update,
+    } as RowDraft & Pick<RowDefinition, "measures" | "dimensions">;
     const ids = [...next.measures, ...next.dimensions].map(({ id }) => id);
-    if (next.sort && !ids.includes(next.sort.id)) next.sort = undefined;
-    const hasTime = next.dimensions.some(
-      ({ field }) => field.field === "visitedAt",
+    const nextDimensions: readonly RowDefinition["dimensions"][number][] =
+      next.dimensions;
+    const hasTime = nextDimensions.some(({ field }) =>
+      isTimeField(field.field),
     );
-    next.interval = hasTime ? (next.interval ?? "day") : undefined;
     const parsed = dashboardQueryV2Schema.safeParse({
       ...query,
-      definition: next,
+      definition: {
+        ...definition,
+        ...next,
+        sort: next.sort && ids.includes(next.sort.id) ? next.sort : undefined,
+        interval: hasTime ? (next.interval ?? "day") : undefined,
+      },
     });
     if (parsed.success && parsed.data.kind === "explore") {
       setIssue(undefined);
@@ -207,87 +306,87 @@ function VisitControls({
     } else setIssue(copy("invalid"));
   };
   const freeId = (base: string) => {
-    const taken = new Set(
-      [...definition.measures, ...definition.dimensions].map(({ id }) => id),
-    );
+    const taken = new Set([...measures, ...dimensions].map(({ id }) => id));
     if (!taken.has(base)) return base;
     for (let n = 2; ; n += 1)
       if (!taken.has(`${base}_${n}`)) return `${base}_${n}`;
   };
-  const metricOptions = VISIT_EXPLORE_METRICS.map((id) => ({
-    id,
-    label: canvasValueLabel(id, locale),
-  }));
-  const usedDimensions = definition.dimensions.map(({ field }) => field.field);
+  const measureLabel = (measure: RowDefinition["measures"][number]) =>
+    measure.operation === "metric"
+      ? canvasValueLabel(measure.metric, locale)
+      : `${canvasValueLabel(measure.operation, locale)} · ${exploreFieldLabel(
+          measure.field,
+          locale,
+        )}`;
+  const metricOptions = [
+    ...metrics.map((id) => ({ id, label: canvasValueLabel(id, locale) })),
+    ...numbers.flatMap((field) =>
+      AGGREGATES.map((operation) => ({
+        id: `${operation}:${field}`,
+        label: `${canvasValueLabel(operation, locale)} · ${exploreFieldLabel(
+          { kind: source, field },
+          locale,
+        )}`,
+      })),
+    ),
+  ];
+  const usedDimensions = dimensions.map(({ field }): string => field.field);
   const columnLabel = (id: string) => {
-    const measure = definition.measures.find((item) => item.id === id);
-    if (measure?.operation === "metric")
-      return canvasValueLabel(measure.metric, locale);
-    const dimension = definition.dimensions.find((item) => item.id === id);
-    return dimension ? canvasValueLabel(dimension.field.field, locale) : id;
+    const measure = measures.find((item) => item.id === id);
+    if (measure) return measureLabel(measure);
+    const dimension = dimensions.find((item) => item.id === id);
+    return dimension ? exploreFieldLabel(dimension.field, locale) : id;
   };
   return (
     <div className="flex min-w-0 flex-col gap-4">
+      {source === "visit" ? null : (
+        <p className="text-xs text-muted-foreground">
+          {copy(source === "session" ? "sessionRows" : "visitorRows")}
+        </p>
+      )}
       <fieldset className="flex min-w-0 flex-col gap-2">
         <legend className="mb-2 text-xs font-medium">{copy("metrics")}</legend>
         <Growing className="grid gap-2">
-          {definition.measures.map((measure, index) => (
+          {measures.map((measure, index) => (
             <Row
               key={measure.id}
               id={measure.id}
               className="flex min-w-0 items-center gap-2"
             >
               <div className="min-w-0 flex-1">
-                {measure.operation === "metric" ? (
-                  <Choice
-                    hideLabel
-                    label={`${copy("metric")} ${index + 1}`}
-                    value={measure.metric}
-                    options={metricOptions}
-                    onChange={(value) => {
-                      const metric = VISIT_EXPLORE_METRICS.find(
-                        (item) => item === value,
-                      );
-                      if (metric)
-                        apply({
-                          measures: definition.measures.map((item) =>
-                            item.id === measure.id
-                              ? { ...measure, metric }
-                              : item,
-                          ),
-                        });
-                    }}
-                  />
-                ) : measure.operation === "count_distinct" ? (
+                {measure.operation === "count_distinct" ? (
                   <p className="truncate border border-border px-2.5 py-1.5 text-sm">
-                    {canvasValueLabel(measure.operation, locale)} ·{" "}
-                    {canvasValueLabel(measure.field.field, locale)}
+                    {measureLabel(measure)}
                   </p>
                 ) : (
-                  // Visit duration, aggregated: which aggregate is editable.
                   <Choice
                     hideLabel
                     label={`${copy("metric")} ${index + 1}`}
-                    value={measure.operation}
-                    options={DURATION_AGGREGATES.map((id) => ({
-                      id,
-                      label: `${canvasValueLabel(id, locale)} · ${canvasValueLabel(
-                        measure.field.field,
-                        locale,
-                      )}`,
-                    }))}
+                    value={
+                      measure.operation === "metric"
+                        ? measure.metric
+                        : `${measure.operation}:${measure.field.field}`
+                    }
+                    options={metricOptions}
                     onChange={(value) => {
-                      const operation = DURATION_AGGREGATES.find(
-                        (item) => item === value,
-                      );
-                      if (operation)
-                        apply({
-                          measures: definition.measures.map((item) =>
-                            item.id === measure.id
-                              ? { ...measure, operation }
-                              : item,
-                          ),
-                        });
+                      const [operation, field] = value.split(":");
+                      apply({
+                        measures: measures.map((item) =>
+                          item.id !== measure.id
+                            ? item
+                            : field
+                              ? {
+                                  id: item.id,
+                                  operation,
+                                  field: { kind: source, field },
+                                }
+                              : {
+                                  id: item.id,
+                                  operation: "metric",
+                                  metric: value,
+                                },
+                        ),
+                      });
                     }}
                   />
                 )}
@@ -298,14 +397,11 @@ function VisitControls({
                 variant="ghost"
                 aria-label={`${copy("remove")} · ${copy("metric")} ${index + 1}`}
                 disabled={
-                  definition.measures.length <= 1 &&
-                  !definition.statistics?.length
+                  measures.length <= 1 && !definition.statistics?.length
                 }
                 onClick={() =>
                   apply({
-                    measures: definition.measures.filter(
-                      (item) => item.id !== measure.id,
-                    ),
+                    measures: measures.filter((item) => item.id !== measure.id),
                   })
                 }
               >
@@ -314,24 +410,21 @@ function VisitControls({
             </Row>
           ))}
         </Growing>
-        {definition.measures.length < 5 ? (
+        {measures.length < 5 ? (
           <div>
             <Button
               type="button"
               size="sm"
               variant="outline"
               onClick={() => {
-                const used = new Set(
-                  definition.measures.flatMap((item) =>
-                    item.operation === "metric" ? [item.metric] : [],
-                  ),
+                const used: readonly string[] = measures.flatMap((item) =>
+                  item.operation === "metric" ? [item.metric] : [],
                 );
                 const metric =
-                  VISIT_EXPLORE_METRICS.find((item) => !used.has(item)) ??
-                  "views";
+                  metrics.find((item) => !used.includes(item)) ?? metrics[0]!;
                 apply({
                   measures: [
-                    ...definition.measures,
+                    ...measures,
                     { id: freeId(metric), operation: "metric", metric },
                   ],
                 });
@@ -348,22 +441,18 @@ function VisitControls({
           {copy("groupings")}
         </legend>
         <Reveal
-          id={definition.dimensions.length ? "grouped" : "ungrouped"}
-          empty={definition.dimensions.length > 0}
+          id={dimensions.length ? "grouped" : "ungrouped"}
+          empty={dimensions.length > 0}
           pull="-mt-2"
         >
-          {definition.dimensions.length === 0 ? (
+          {dimensions.length === 0 ? (
             <p className="text-xs text-muted-foreground">
               {copy("noGrouping")}
             </p>
           ) : null}
         </Reveal>
-        <Growing
-          className="grid gap-2"
-          empty={!definition.dimensions.length}
-          pull="-mt-2"
-        >
-          {definition.dimensions.map((dimension, index) => (
+        <Growing className="grid gap-2" empty={!dimensions.length} pull="-mt-2">
+          {dimensions.map((dimension, index) => (
             <Row
               key={dimension.id}
               id={dimension.id}
@@ -374,26 +463,27 @@ function VisitControls({
                   hideLabel
                   label={`${copy("dimensionField")} ${index + 1}`}
                   value={dimension.field.field}
-                  options={VISIT_EXPLORE_DIMENSIONS.filter(
-                    (field) =>
-                      field === dimension.field.field ||
-                      !usedDimensions.includes(field),
-                  ).map((id) => ({ id, label: canvasValueLabel(id, locale) }))}
-                  onChange={(value) => {
-                    const field = VISIT_EXPLORE_DIMENSIONS.find(
-                      (item) => item === value,
-                    );
-                    if (field)
-                      apply({
-                        dimensions: definition.dimensions.map((item) =>
-                          item.id === dimension.id
-                            ? { ...item, field: { kind: "visit", field } }
-                            : item,
-                        ),
-                      });
-                  }}
+                  options={fields
+                    .filter(
+                      (field) =>
+                        field === dimension.field.field ||
+                        !usedDimensions.includes(field),
+                    )
+                    .map((field) => ({
+                      id: field,
+                      label: exploreFieldLabel({ kind: source, field }, locale),
+                    }))}
+                  onChange={(field) =>
+                    apply({
+                      dimensions: dimensions.map((item) =>
+                        item.id === dimension.id
+                          ? { ...item, field: { kind: source, field } }
+                          : item,
+                      ),
+                    })
+                  }
                 />
-                {dimension.field.field === "visitedAt" ? (
+                {isTimeField(dimension.field.field) ? (
                   <Choice
                     hideLabel
                     label={copy("bucket")}
@@ -418,7 +508,7 @@ function VisitControls({
                 aria-label={`${copy("remove")} · ${copy("dimensionField")} ${index + 1}`}
                 onClick={() =>
                   apply({
-                    dimensions: definition.dimensions.filter(
+                    dimensions: dimensions.filter(
                       (item) => item.id !== dimension.id,
                     ),
                   })
@@ -429,21 +519,23 @@ function VisitControls({
             </Row>
           ))}
         </Growing>
-        {definition.dimensions.length < 3 ? (
+        {dimensions.length < 3 ? (
           <div>
             <Button
               type="button"
               size="sm"
               variant="outline"
               onClick={() => {
-                const field =
-                  VISIT_EXPLORE_DIMENSIONS.find(
-                    (item) => !usedDimensions.includes(item),
-                  ) ?? "pathname";
+                const unused = fields.filter(
+                  (item) => !usedDimensions.includes(item),
+                );
+                const field = unused.includes(vocabulary.grouping)
+                  ? vocabulary.grouping
+                  : unused[0]!;
                 apply({
                   dimensions: [
-                    ...definition.dimensions,
-                    { id: freeId(field), field: { kind: "visit", field } },
+                    ...dimensions,
+                    { id: freeId(field), field: { kind: source, field } },
                   ],
                 });
               }}
@@ -455,20 +547,21 @@ function VisitControls({
         ) : null}
       </fieldset>
       <Reveal
-        id={definition.dimensions.length ? "sortable" : "unsortable"}
-        empty={!definition.dimensions.length}
+        id={dimensions.length ? "sortable" : "unsortable"}
+        empty={!dimensions.length}
         pull="-mt-4"
       >
-        {definition.dimensions.length ? (
+        {dimensions.length ? (
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             <Choice
               label={copy("sortBy")}
               value={definition.sort?.id ?? "auto"}
               options={[
                 { id: "auto", label: copy("sortAuto") },
-                ...[...definition.measures, ...definition.dimensions].map(
-                  ({ id }) => ({ id, label: columnLabel(id) }),
-                ),
+                ...[...measures, ...dimensions].map(({ id }) => ({
+                  id,
+                  label: columnLabel(id),
+                })),
               ]}
               onChange={(id) =>
                 apply({
@@ -501,7 +594,7 @@ function VisitControls({
           </div>
         ) : null}
       </Reveal>
-      <DurationDistribution
+      <RowDistribution
         definition={definition}
         locale={locale}
         onChange={(statistic) =>
@@ -511,13 +604,13 @@ function VisitControls({
                 { measures: [], statistics: [statistic], sort: undefined }
               : {
                   statistics: undefined,
-                  measures: definition.measures.length
-                    ? definition.measures
+                  measures: measures.length
+                    ? measures
                     : [
                         {
-                          id: freeId("views"),
+                          id: freeId(metrics[0]!),
                           operation: "metric",
-                          metric: "views",
+                          metric: metrics[0],
                         },
                       ],
                 },
@@ -804,8 +897,8 @@ export function DataControls({
   const kind = dataKind(query);
   return (
     <Reveal id={kind}>
-      {query.kind === "explore" && query.definition.source === "visit" ? (
-        <VisitControls
+      {query.kind === "explore" && query.definition.source !== "event" ? (
+        <RowControls
           query={{ ...query, definition: query.definition }}
           locale={locale}
           onChange={onChange}

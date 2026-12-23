@@ -5,6 +5,8 @@ import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
 import { EventTargetInputSchema } from "@/lib/edge/analytics/contract/operations/events";
 import {
   ExploreEventParamsSchema,
+  ExploreSessionParamsSchema,
+  ExploreVisitorParamsSchema,
   ExploreVisitParamsSchema,
   OBSERVED_SESSION_VIEW_BANDS,
   OBSERVED_VISITOR_SESSION_BANDS,
@@ -23,6 +25,8 @@ import {
 export const SiteExploreQueryDtoSchema = z.discriminatedUnion("source", [
   ExploreEventParamsSchema.safeExtend(SiteAnalyticsQueryBaseDtoSchema.shape),
   ExploreVisitParamsSchema.safeExtend(SiteAnalyticsQueryBaseDtoSchema.shape),
+  ExploreSessionParamsSchema.safeExtend(SiteAnalyticsQueryBaseDtoSchema.shape),
+  ExploreVisitorParamsSchema.safeExtend(SiteAnalyticsQueryBaseDtoSchema.shape),
 ]);
 
 export type SiteExploreQueryDto = z.infer<typeof SiteExploreQueryDtoSchema>;

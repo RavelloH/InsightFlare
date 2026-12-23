@@ -96,6 +96,101 @@ describe("Demo Canvas across sites", () => {
     },
   );
 
+  it("assembles whole Sessions and Visitors that agree with their visits", async () => {
+    const source = { type: "sites", siteIds: pair };
+    const values = async (definition: unknown) => {
+      const result = await read(source, definition);
+      expect(result.queries).toMatchObject([{ status: "ok" }]);
+      return result.datasets[0]!.rows.map(({ values: cells }) =>
+        Object.fromEntries(
+          Object.entries(cells).map(([id, cell]) => [
+            id,
+            cell.kind === "value" ? cell.value : null,
+          ]),
+        ),
+      );
+    };
+    const metrics = (...names: string[]) =>
+      names.map((metric, index) => ({
+        id: index ? metric : "n",
+        operation: "metric",
+        metric,
+      }));
+    const [visits] = await values({
+      source: "visit",
+      dimensions: [],
+      measures: metrics("sessions", "visitors", "views"),
+    });
+    const [session] = await values({
+      source: "session",
+      grain: "session",
+      dimensions: [],
+      measures: metrics("sessions", "views", "bounces", "bounceRate"),
+    });
+    expect(session!.n).toBe(visits!.n);
+    expect(session!.views).toBe(visits!.views);
+    expect(session!.bounceRate).toBeCloseTo(
+      Number(session!.bounces) / Number(session!.n),
+      12,
+    );
+    const [visitor] = await values({
+      source: "visitor",
+      grain: "visitor",
+      dimensions: [],
+      measures: [
+        ...metrics("visitors", "sessions", "views"),
+        {
+          id: "span",
+          operation: "max",
+          field: { kind: "visitor", field: "activeSpanMs" },
+        },
+        {
+          id: "events",
+          operation: "sum",
+          field: { kind: "visitor", field: "events" },
+        },
+      ],
+    });
+    expect(visitor).toMatchObject({
+      n: visits!.visitors,
+      sessions: visits!.n,
+      views: visits!.views,
+    });
+    expect(Number(visitor!.span)).toBeLessThan(3 * 3_600_000);
+    expect(Number(visitor!.events)).toBeGreaterThan(0);
+
+    const byEntry = await values({
+      source: "session",
+      grain: "session",
+      dimensions: [
+        { id: "entry", field: { kind: "session", field: "entryPage" } },
+        { id: "at", field: { kind: "session", field: "startedAt" } },
+      ],
+      interval: "hour",
+      measures: metrics("sessions"),
+    });
+    expect(byEntry.length).toBeGreaterThan(1);
+    expect(byEntry.reduce((sum, { n }) => sum + Number(n), 0)).toBe(session!.n);
+    const distribution = await values({
+      source: "session",
+      grain: "session",
+      dimensions: [],
+      measures: [],
+      statistics: [
+        {
+          id: "n",
+          operation: "histogram",
+          field: { kind: "session", field: "views" },
+          edges: [1, 2, 1000],
+        },
+      ],
+    });
+    expect(distribution.map((row) => row.n_frequency)).toEqual([
+      session!.bounces,
+      Number(session!.n) - Number(session!.bounces),
+    ]);
+  });
+
   it("refuses a set with a site outside the fixture", async () => {
     const result = await read(
       { type: "sites", siteIds: [pair[0]!, "elsewhere"] },

@@ -23,11 +23,15 @@ import {
   type QueryContext,
   type QueryTime,
 } from "@/lib/edge/analytics/contract";
-import type { VisitExploreQuery } from "@/lib/edge/analytics/contract/operations/explore";
+import {
+  isEntityExplore,
+  type VisitExploreQuery,
+} from "@/lib/edge/analytics/contract/operations/explore";
 import {
   matchesPrivateScopedExploreSubject,
   type SemanticSubjectDomain,
 } from "@/lib/edge/analytics/engine/semantic/subject";
+import { queryEntityExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/entity-explore";
 import { queryAuthorizedEventExploreFromD1 } from "@/lib/edge/analytics/providers/d1/internal/events-explore";
 import { d1FilterSqlHistoryMiddleware } from "@/lib/edge/analytics/providers/d1/internal/filter-sql-history";
 import { allOverviewSitesUseRaw } from "@/lib/edge/analytics/providers/d1/internal/hourly-rollup-queries";
@@ -186,6 +190,14 @@ function buildD1TeamProviderRegistry(
             kind: "unsupported-operation",
             operation: "explore",
           });
+        if (isEntityExplore(request)) {
+          if (options.privateSharedEventRequest || privateEventProjection)
+            throw new AnalyticsProviderDomainError({
+              kind: "unsupported-operation",
+              operation: "explore",
+            });
+          return queryEntityExploreFromD1(options.env, request, bounded);
+        }
         const result = await queryAuthorizedEventExploreFromD1(
           options.env,
           request,

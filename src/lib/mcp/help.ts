@@ -338,7 +338,14 @@ function describeHelp(
         ]),
       ],
       ...(detail === "schema"
-        ? { params: z.toJSONSchema(options[key], { io: "input" }) }
+        ? {
+            params: z.toJSONSchema(options[key], {
+              io: "input",
+              // Its four kinds of rows share most statistics; writing each out
+              // would not fit in one response.
+              ...(key === "explore" ? { reused: "ref" as const } : {}),
+            }),
+          }
         : {}),
       scope: registry[key].scope,
       summary: guide.summary,

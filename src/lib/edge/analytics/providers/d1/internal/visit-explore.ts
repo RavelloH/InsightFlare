@@ -29,15 +29,18 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { comparisonMetricRegistry } from "@/lib/edge/analytics/contract/comparison-metrics";
 import {
+  entityExploreColumns,
   orderExploreRows,
   presentScopedSiteRank,
   visitExploreColumns,
 } from "@/lib/edge/analytics/contract/event-explore-presentation";
 import {
   canRankScopedSites,
+  type EntityExploreQuery,
   type ExploreResult,
   type ExploreRow,
   ExploreVisitParamsSchema,
+  isEntityExplore,
   type SCOPED_VISIT_DISTINCT_METRICS,
   scopedVisitDistinctSemanticType,
   type VisitExploreQuery,
@@ -96,13 +99,13 @@ import {
   type TeamExploreFactStatementBudget,
 } from "./team";
 
-const MAX_VISITS = 20_000,
+export const MAX_VISITS = 20_000,
   MAX_GROUPS = 1_000,
-  MAX_VALUE_BYTES = 512,
-  MAX_RANGE = 90 * 86_400_000;
-const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024,
+  MAX_VALUE_BYTES = 512;
+const MAX_RANGE = 90 * 86_400_000;
+export const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024,
   MAX_PAYLOAD_NODES = 200_000;
-const VALID_VISIT_DURATION =
+export const VALID_VISIT_DURATION =
   "CASE WHEN typeof(q.duration_ms) IN ('integer','real') AND q.duration_ms>=0 THEN q.duration_ms END";
 
 const COLUMNS = {
@@ -125,19 +128,19 @@ const COLUMNS = {
   visitedAt: "started_at",
 } as const;
 
-function invalid(path: string, code: string): never {
+export function invalid(path: string, code: string): never {
   throw new AnalyticsProviderDomainError({
     kind: "invalid-input",
     issues: [{ path, code }],
   });
 }
-function expensive(): never {
+export function expensive(): never {
   throw new AnalyticsProviderDomainError({
     kind: "query-cost-exceeded",
     cost: 10_000,
   });
 }
-function windowFor(t: VisitExploreQuery["time"]) {
+export function windowFor(t: VisitExploreQuery["time"]) {
   return {
     startMs: t.range.startMs,
     endExclusiveMs: t.range.endExclusiveMs,
@@ -145,7 +148,7 @@ function windowFor(t: VisitExploreQuery["time"]) {
     timeZone: t.reportingTimeZone,
   };
 }
-function wireRange(t: VisitExploreQuery["time"]) {
+export function wireRange(t: VisitExploreQuery["time"]) {
   return {
     from: new Date(t.range.startMs).toISOString(),
     to: new Date(t.range.endExclusiveMs).toISOString(),
@@ -153,7 +156,7 @@ function wireRange(t: VisitExploreQuery["time"]) {
   };
 }
 
-function boundedReadRange(input: VisitExploreQuery) {
+export function boundedReadRange(input: Pick<VisitExploreQuery, "time">) {
   const range = input.time.readRange ?? input.time.range;
   const width = range.endExclusiveMs - range.startMs,
     reportWidth = input.time.range.endExclusiveMs - input.time.range.startMs;
@@ -210,7 +213,7 @@ async function guardRange(
       expensive();
   }
 }
-function numeric(v: unknown, integer = false): number | null {
+export function numeric(v: unknown, integer = false): number | null {
   if (v == null) return null;
   if (
     typeof v !== "number" ||
@@ -1819,20 +1822,22 @@ async function readTeamVisitAggregates(
   });
 }
 
-async function referenceInput(
+async function referenceInput<Q extends VisitExploreQuery | EntityExploreQuery>(
   env: Env,
   siteIds: readonly string[],
-  input: VisitExploreQuery,
-  time: VisitExploreQuery["time"],
+  input: Q,
+  time: Q["time"],
   guard: () => void,
-): Promise<VisitExploreQuery> {
-  const side = prepareScopedQuery("explore", {
+): Promise<Q> {
+  const current = {
     ...input,
     time,
     factBrush: undefined,
     comparison: undefined,
     page: undefined,
-  });
+  } as VisitExploreQuery | EntityExploreQuery;
+  // The scope plan and read range are attached; the query stays of its kind.
+  const side = prepareScopedQuery("explore", current) as Q;
   if (
     !siteIds.length ||
     !side.filters?.root ||
@@ -1928,7 +1933,8 @@ function validateVisitExplore(input: VisitExploreQuery): void {
     });
 }
 
-type VisitExploreReader = (side: VisitExploreQuery) => Promise<ExploreRow[]>;
+type ExploreReader<Q> = (side: Q) => Promise<ExploreRow[]>;
+type VisitExploreReader = ExploreReader<VisitExploreQuery>;
 
 interface PreparePrivateVisitSide {
   readonly teamId: string;
@@ -2035,19 +2041,22 @@ function isPrivatePairedVisitScalar(input: VisitExploreQuery): boolean {
   );
 }
 
-async function presentVisitExplore(
+/** Paging, ordering and comparison shared by Visit, Session and Visitor. */
+export async function presentVisitExplore<
+  Q extends VisitExploreQuery | EntityExploreQuery,
+>(
   env: Env,
   identity: readonly string[],
   siteIds: readonly string[],
-  input: VisitExploreQuery,
+  input: Q,
   guard: () => void,
   reader:
-    | VisitExploreReader
+    | ExploreReader<Q>
     | {
         prepare: (
-          current: VisitExploreQuery,
-          reference?: VisitExploreQuery,
-        ) => VisitExploreReader | Promise<VisitExploreReader>;
+          current: Q,
+          reference?: Q,
+        ) => ExploreReader<Q> | Promise<ExploreReader<Q>>;
       },
 ): Promise<TypedQueryProviderResult<ExploreResult>> {
   const limit = input.page?.limit ?? 50;
@@ -2081,7 +2090,7 @@ async function presentVisitExplore(
     input.interval,
     input.sort,
     input.comparison,
-    ...(input.factBrush ? [input.factBrush] : []),
+    ...("factBrush" in input && input.factBrush ? [input.factBrush] : []),
   ]);
   const cursor = await decodePageCursor(
     env,
@@ -2116,7 +2125,9 @@ async function presentVisitExplore(
       ? reader
       : await reader.prepare(input, teamReference);
   guard();
-  const columns = visitExploreColumns(input);
+  const columns = isEntityExplore<VisitExploreQuery | EntityExploreQuery>(input)
+    ? entityExploreColumns(input)
+    : visitExploreColumns(input as VisitExploreQuery);
   const rows = orderExploreRows(await read(input), columns, input.sort);
   const start = cursor ? rows.findIndex((r) => r.key === cursor.key) + 1 : 0;
   if (cursor && !start) throw new InvalidCursorError("visit-explore");
@@ -2152,7 +2163,7 @@ async function presentVisitExplore(
   return {
     source: "raw",
     value: {
-      source: "visit",
+      source: input.source,
       columns,
       rows: page,
       pagination: { limit, returned: page.length, hasMore, nextCursor },

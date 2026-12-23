@@ -59,6 +59,9 @@ export function filterFromCanvasMark(
     return null;
   const [fact, field] = identity;
   const factSource = query.definition.source;
+  // A Session or Visitor property is derived from many facts, so clicking it
+  // has no equivalent dashboard condition.
+  if (factSource !== "visit" && factSource !== "event") return null;
   const policy = {
     factSource,
     inherited: true,

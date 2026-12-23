@@ -151,6 +151,8 @@ function dashboardWireSchema(schema: z.ZodType) {
   return z.toJSONSchema(schema, {
     io: "input",
     unrepresentable: "any",
+    // The kinds of rows a query can read share most of their parts.
+    reused: schema === dashboardQueryV2Schema ? "ref" : "inline",
     override({ zodSchema, jsonSchema }) {
       const module = references.get(zodSchema);
       if (!module) return;

@@ -21,6 +21,8 @@ import { eventTargetFromKey } from "@/lib/edge/analytics/contract/event-identity
 import { EventTargetInputSchema } from "@/lib/edge/analytics/contract/operations/events";
 import {
   ExploreEventParamsSchema,
+  ExploreSessionParamsSchema,
+  ExploreVisitorParamsSchema,
   ExploreVisitParamsSchema,
   isTargetedEventCount,
   isTargetedEventHourly,
@@ -119,21 +121,36 @@ const {
   comparison: _eventCompare,
   ...eventFields
 } = ExploreEventParamsSchema.shape;
+const {
+  page: _sessionPage,
+  comparison: _sessionCompare,
+  ...sessionFields
+} = ExploreSessionParamsSchema.shape;
+const {
+  page: _visitorPage,
+  comparison: _visitorCompare,
+  ...visitorFields
+} = ExploreVisitorParamsSchema.shape;
 const visitExploreDefinition = z.strictObject(visitFields);
 const eventExploreDefinition = z.strictObject(eventFields);
 const exploreDefinition = z.discriminatedUnion("source", [
   visitExploreDefinition,
   eventExploreDefinition,
+  z.strictObject(sessionFields),
+  z.strictObject(visitorFields),
 ]);
+const EXPLORE_PARAMS = {
+  visit: ExploreVisitParamsSchema,
+  event: ExploreEventParamsSchema,
+  session: ExploreSessionParamsSchema,
+  visitor: ExploreVisitorParamsSchema,
+} as const;
 
 function validateExploreDefinition(
   value: z.output<typeof exploreDefinition>,
   ctx: z.core.$RefinementCtx,
 ) {
-  const validated =
-    value.source === "visit"
-      ? ExploreVisitParamsSchema.safeParse(value)
-      : ExploreEventParamsSchema.safeParse(value);
+  const validated = EXPLORE_PARAMS[value.source].safeParse(value);
   if (!validated.success)
     for (const issue of validated.error.issues)
       ctx.addIssue({
@@ -424,9 +441,8 @@ export function isPrivateCanvasObservedQuery(
 ): query is PrivateCanvasObservedQuery {
   return (
     query.kind === "explore" &&
-    (query.definition.source === "session" ||
-      (query.definition.source === "visitor" &&
-        query.definition.capability === visitorBandCapability))
+    "capability" in query.definition &&
+    query.definition.capability !== "visitor.page_event_conversion"
   );
 }
 
@@ -435,7 +451,7 @@ export function isPrivateCanvasConversionQuery(
 ): query is PrivateCanvasConversionQuery {
   return (
     query.kind === "explore" &&
-    query.definition.source === "visitor" &&
+    "capability" in query.definition &&
     query.definition.capability === "visitor.page_event_conversion"
   );
 }

@@ -32,19 +32,23 @@ import {
 } from "@/lib/edge/analytics/contract";
 import { comparisonMetricRegistry } from "@/lib/edge/analytics/contract/comparison-metrics";
 import {
+  entityExploreColumns,
   orderExploreRows,
   visitExploreColumns,
 } from "@/lib/edge/analytics/contract/event-explore-presentation";
-import type {
-  ExploreResult,
-  ExploreRow,
-  VisitExploreParams,
+import {
+  entityExploreScope,
+  type ExploreResult,
+  type ExploreRow,
+  isEntityExplore,
+  type VisitExploreParams,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import {
   type ExploreFactBrush,
   validExploreFactBrush,
   withinExploreFactBrush,
 } from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
+import { exploreStatisticFields } from "@/lib/edge/analytics/contract/operations/explore-statistics";
 import type {
   AnalyticsDomainError,
   AnalyticsResult,
@@ -52,7 +56,8 @@ import type {
 import { normalizeFilterDocument, parseFilterDsl } from "@/lib/filter-contract";
 import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/filter-types";
 
-import { executeDemoEventExplore } from "./event-explore";
+import { demoEntityRows } from "./entity-explore";
+import { demoSiteEventVisits, executeDemoEventExplore } from "./event-explore";
 import {
   demoNumericStatisticSample,
   demoStatisticCellBudget,
@@ -190,11 +195,78 @@ function runDemoExplore(
   )
     return invalid("dimensions", "demo_utm_field_unavailable");
 
-  const columns = visitExploreColumns(query);
+  // A row is a whole Session or Visitor, so conditions must select those.
+  const rowScope = isEntityExplore(query)
+    ? entityExploreScope(
+        query.source,
+        filters.root ? (scope ?? "auto") : "auto",
+      )
+    : (scope ?? "auto");
+  if (!rowScope) return invalid("scope", "scope_narrower_than_rows");
+  const columns = isEntityExplore(query)
+    ? entityExploreColumns(query)
+    : visitExploreColumns(query);
+  const getEntityRows = (t: typeof time): ExploreRow[] | null => {
+    if (!isEntityExplore(query)) return null;
+    const { startMs, endExclusiveMs } = t.range;
+    if (endExclusiveMs - startMs > 90 * 86400000) return null;
+    const buckets = query.interval
+      ? buildDemoTimeBuckets(
+          startMs,
+          endExclusiveMs - 1,
+          query.interval,
+          t.reportingTimeZone,
+        )
+      : undefined;
+    if (buckets && buckets.length > 1000) return null;
+    const countsEvents = [
+      ...query.measures.flatMap((m) =>
+        m.operation === "metric" ? [] : [m.field.field],
+      ),
+      ...exploreStatisticFields<{ readonly field: string }>(
+        query.statistics,
+      ).map(({ field }) => field),
+    ].includes("events");
+    let scanned = 0;
+    let scannedEvents = 0;
+    const facts = [];
+    for (const siteId of siteIds) {
+      const dataset = buildDemoFactDataset(siteId, startMs, endExclusiveMs);
+      scanned += dataset.visits.length;
+      if (scanned > 20000) return null;
+      const eventVisits = countsEvents
+        ? demoSiteEventVisits(siteId, {
+            time: t,
+            filters,
+            scopePreference: rowScope,
+          })
+        : [];
+      if (!eventVisits) return null;
+      scannedEvents += eventVisits.length;
+      if (scannedEvents > 20000) return null;
+      facts.push({
+        siteId,
+        visits: applyDemoFilters(dataset, {
+          siteId,
+          filterDocument: filters,
+          scope: rowScope === "auto" ? undefined : rowScope,
+          candidateRange: t.range,
+          capturedAtMs: t.capturedAtMs,
+          reportingTimeZone: t.reportingTimeZone,
+        }).visits.filter(
+          ({ startedAt }) => startedAt >= startMs && startedAt < endExclusiveMs,
+        ),
+        eventVisits,
+      });
+    }
+    const rows = demoEntityRows(query, facts, buckets);
+    return rows && orderExploreRows(rows, columns, query.sort);
+  };
   const getRows = (
     t: typeof time,
     brush?: ExploreFactBrush,
   ): ExploreRow[] | null => {
+    if (isEntityExplore(query)) return getEntityRows(t);
     const { startMs, endExclusiveMs } = t.range;
     if (endExclusiveMs - startMs > 90 * 86400000) return null;
     // Local IDs are identities only inside their own site.
@@ -384,7 +456,7 @@ function runDemoExplore(
       payload: {
         ok: true,
         data: {
-          source: "visit",
+          source: query.source,
           columns,
           rows,
           pagination: {

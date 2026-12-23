@@ -358,3 +358,65 @@ describe("site names in ordinary cards", () => {
     expect(nameCanvasSites(same, names)).toBe(same);
   });
 });
+
+describe("Session and Visitor column names", () => {
+  it("names whole-row time apart from one page's time", () => {
+    const labels = (source: "session" | "visitor") => {
+      const query = dashboardCardV2Schema.parse({
+        ...card,
+        queries: [
+          {
+            ...card.queries[0]!,
+            definition: {
+              source,
+              grain: source,
+              dimensions: [
+                {
+                  id: "d",
+                  field: {
+                    kind: source,
+                    field: source === "session" ? "entryPage" : "firstSeenAt",
+                  },
+                },
+              ],
+              ...(source === "visitor" ? { interval: "day" } : {}),
+              measures: [
+                {
+                  id: "m",
+                  operation: "avg",
+                  field: { kind: source, field: "durationMs" },
+                },
+              ],
+              statistics: [
+                {
+                  id: "s",
+                  operation: "median",
+                  field: { kind: source, field: "views" },
+                },
+              ],
+            },
+          },
+        ],
+        transforms: [],
+        visualization: {
+          mode: "preset",
+          presetId: "metric",
+          presetVersion: 1,
+          bindings: { value: [{ datasetId: "q", fieldId: "m" }] },
+        },
+      }).queries[0]!;
+      if (query.kind !== "explore") throw new Error("not an explore query");
+      return exploreColumnLabels(query, "en");
+    };
+    expect(labels("session")).toEqual({
+      d: "Entry page",
+      m: "Average · Time in session",
+      s: "Median · Views",
+    });
+    expect(labels("visitor")).toEqual({
+      d: "First seen in range",
+      m: "Average · Time on site",
+      s: "Median · Views",
+    });
+  });
+});

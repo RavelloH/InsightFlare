@@ -19,22 +19,18 @@ import {
   canvasMeasureName,
   scopedVisitDistinctMetricLabel,
 } from "./canvas-card-heading";
-import { canvasValueLabel } from "./canvas-editor-copy";
+import { canvasValueLabel, exploreFieldLabel } from "./canvas-editor-copy";
 
 type Explore = Extract<PrivateCanvasQuery, { kind: "explore" }>;
 type Statistic = {
   readonly operation: string;
   readonly percentile?: number;
-  readonly field: { readonly path: string };
+  readonly field: {
+    readonly kind: string;
+    readonly field?: string;
+    readonly path?: string;
+  };
 };
-
-const fieldName = (
-  field: { kind: string; field?: string; path?: string },
-  locale: Locale,
-) =>
-  field.kind === "property"
-    ? (field.path ?? "")
-    : canvasValueLabel(field.field ?? "", locale);
 
 /**
  * The names of an explore query's columns in words. A column's own id is
@@ -81,11 +77,11 @@ export function exploreColumnLabels(
             ? "count_distinct"
             : measure.operation,
         ),
-        fieldName(measure.field, locale),
+        exploreFieldLabel(measure.field, locale),
       ].join(" · ");
   }
   for (const dimension of definition.dimensions)
-    labels[dimension.id] = fieldName(dimension.field, locale);
+    labels[dimension.id] = exploreFieldLabel(dimension.field, locale);
   for (const stat of (definition.statistics ?? []) as readonly (Statistic & {
     id: string;
   })[]) {
@@ -95,7 +91,8 @@ export function exploreColumnLabels(
         : stat.operation;
     // Distribution outputs get their names from the statistic labels.
     if (!["histogram", "density", "cdf", "box_summary"].includes(kind))
-      labels[stat.id] = `${value(kind)} · ${stat.field.path}`;
+      labels[stat.id] =
+        `${value(kind)} · ${exploreFieldLabel(stat.field, locale)}`;
   }
   return labels;
 }

@@ -164,11 +164,16 @@ export function blankCanvasCard(): DashboardCardV2 {
   };
 }
 
+const FIRST_METRIC = {
+  visit: "views",
+  session: "sessions",
+  visitor: "visitors",
+} as const;
 export function makeCanvasQuery(
   siteId: string,
   kind: DashboardQueryV2["kind"],
   id: string,
-  fact: "visit" | "event" = "visit",
+  fact: "visit" | "event" | "session" | "visitor" = "visit",
 ): DashboardQueryV2 {
   const base = {
     id,
@@ -189,13 +194,17 @@ export function makeCanvasQuery(
             ...base,
             kind,
             definition:
-              fact === "visit"
+              fact !== "event"
                 ? {
-                    source: "visit",
-                    grain: "visit",
+                    source: fact,
+                    grain: fact,
                     dimensions: [],
                     measures: [
-                      { id: "views", operation: "metric", metric: "views" },
+                      {
+                        id: FIRST_METRIC[fact],
+                        operation: "metric",
+                        metric: FIRST_METRIC[fact],
+                      },
                     ],
                   }
                 : {
@@ -384,7 +393,9 @@ export type RecipeFact = "visit" | "event";
 
 /** Which kind of data an explore query reads, for picking its example. */
 export function queryFact(query: DashboardQueryV2): RecipeFact | undefined {
-  return query.kind === "explore" ? query.definition.source : undefined;
+  if (query.kind !== "explore") return undefined;
+  const { source } = query.definition;
+  return source === "visit" || source === "event" ? source : undefined;
 }
 
 export interface DatasetRemoval {

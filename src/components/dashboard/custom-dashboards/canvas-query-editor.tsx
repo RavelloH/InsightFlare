@@ -21,12 +21,26 @@ import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
-import { DATA_KINDS, DataControls, dataKind } from "./canvas-data-controls";
+import {
+  DATA_KINDS,
+  DataControls,
+  type DataKind,
+  dataKind,
+} from "./canvas-data-controls";
 import { canvasCopy } from "./canvas-editor-copy";
 import { makeCanvasQuery } from "./canvas-editor-model";
 import { Reveal } from "./canvas-editor-motion";
 import { Choice } from "./canvas-form-parts";
 import type { SourceCatalog } from "./source-catalog";
+
+const KIND_LABELS = {
+  visit: "kindVisit",
+  session: "kindSession",
+  visitor: "kindVisitor",
+  event: "kindEvent",
+  fixed: "kindFixed",
+  realtime: "kindRealtime",
+} as const satisfies Record<DataKind, Parameters<typeof canvasCopy>[1]>;
 
 /** The sites of one team a query reads together; two at the least. */
 function SiteSet({
@@ -147,12 +161,10 @@ export function CanvasQueryEditor({
   const changeKind = (value: string) => {
     const next = DATA_KINDS.find((item) => item === value);
     if (!next || next === kind || !fallbackSite) return;
-    const made = makeCanvasQuery(
-      fallbackSite,
-      next === "visit" || next === "event" ? "explore" : next,
-      query.id,
-      next === "event" ? "event" : "visit",
-    );
+    const made =
+      next === "fixed" || next === "realtime"
+        ? makeCanvasQuery(fallbackSite, next, query.id)
+        : makeCanvasQuery(fallbackSite, "explore", query.id, next);
     // Keep the chosen sites; realtime data is read from one site.
     const kept =
       next === "realtime"
@@ -224,15 +236,7 @@ export function CanvasQueryEditor({
           value={kind}
           options={DATA_KINDS.map((id) => ({
             id,
-            label: copy(
-              id === "visit"
-                ? "kindVisit"
-                : id === "event"
-                  ? "kindEvent"
-                  : id === "fixed"
-                    ? "kindFixed"
-                    : "kindRealtime",
-            ),
+            label: copy(KIND_LABELS[id]),
           }))}
           onChange={changeKind}
         />
