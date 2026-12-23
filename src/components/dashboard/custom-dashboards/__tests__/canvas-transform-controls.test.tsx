@@ -2,9 +2,11 @@ import { act, type ReactNode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 
+import { CanvasLegacyFormulaControl } from "@/components/dashboard/custom-dashboards/canvas-legacy-formula-control";
 import { CanvasTransformControls } from "@/components/dashboard/custom-dashboards/canvas-transform-controls";
 import type { CanvasTransform } from "@/lib/analytics/canvas-transforms-schema";
 import { dashboardCardV2Schema } from "@/lib/custom-dashboards/contract/config-v2";
+import { getMessages } from "@/lib/i18n/messages";
 
 vi.mock("@insightflare/ui/auto-resizer", () => ({
   AutoResizer: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -448,5 +450,76 @@ describe("Canvas calculations", () => {
       [],
       false,
     );
+  });
+});
+
+describe("migrated formula step", () => {
+  const card = dashboardCardV2Schema.parse({
+    ...fixture,
+    transforms: [
+      {
+        id: "calc",
+        kind: "formula",
+        inputs: ["q"],
+        params: {
+          dialect: "legacy-af",
+          outputs: [
+            {
+              fieldId: "value",
+              expression: "A",
+              variables: [
+                { name: "A", ref: { datasetId: "q", fieldId: "value" } },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  it("applies valid text at once and keeps invalid text with its error", async () => {
+    const onChange = vi.fn();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const draw = (value: typeof card) =>
+      act(async () => {
+        root.render(
+          <CanvasLegacyFormulaControl
+            card={value}
+            transform={value.transforms[0] as never}
+            catalog={{ label: () => "Site" } as never}
+            messages={getMessages("en")}
+            onChange={onChange}
+          />,
+        );
+      });
+    const type = (text: string) =>
+      act(async () => {
+        const input = host.querySelector("input")!;
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, text);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    await draw(card);
+    expect(host.querySelector("button")).toBeNull();
+
+    await type("A * 2");
+    const next = onChange.mock.lastCall![0];
+    expect(next.transforms[0].params.outputs[0].expression).toBe("A * 2");
+
+    await type("A * B");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(host.querySelector("input")!.value).toBe("A * B");
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain("(B)");
+
+    await type("A + 1");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    // A change from outside, such as undo, shows in the input.
+    await draw(card);
+    expect(host.querySelector("input")!.value).toBe("A");
+    await act(async () => root.unmount());
+    host.remove();
   });
 });

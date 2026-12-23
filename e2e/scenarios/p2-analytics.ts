@@ -305,14 +305,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       const formulaInput = cardEditor.getByLabel("Formula", { exact: true });
       await expect(formulaInput).toHaveValue("A / B");
       await formulaInput.fill(formula);
-      // The formula step applies itself before the card does.
-      await cardEditor
-        .getByRole("region", { name: "Calculation", exact: true })
-        .getByRole("button", { name: "Done", exact: true })
-        .click();
       await cardEditor
         .getByRole("button", { name: "Done", exact: true })
-        .last()
         .click();
       await expect(cardEditor).toBeHidden();
 
