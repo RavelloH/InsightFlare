@@ -53,6 +53,8 @@ import {
 } from "./settings-sections";
 import { TrackerPlugins } from "./tracker-plugins";
 
+const BASIC_FORM_ID = "site-settings-basic";
+
 export function siteConfigQueryOptions(
   userId: string,
   siteId: string,
@@ -326,17 +328,29 @@ export function SettingsClientPage({
     serverOnly,
     copy,
   };
-  const saveBar = (target: ConfigSectionId) => (
-    <SettingsSaveBar
-      dirty={changes[target].dirty}
-      valid={changes[target].valid}
-      saving={busy === "save"}
-      disabled={disabled}
-      copy={copy}
-      onDiscard={() => setConfig((current) => discardSection(current, target))}
-      onSave={() => saveConfig(target)}
-    />
-  );
+  const shared = { saving: busy === "save", disabled, copy };
+  const saveBar =
+    section === "basic" ? (
+      <SettingsSaveBar
+        {...shared}
+        dirty={dirty.basic}
+        form={BASIC_FORM_ID}
+        onDiscard={() => {
+          setInfo(savedInfo);
+          setInvalidDomain(false);
+        }}
+      />
+    ) : section === "danger" ? null : (
+      <SettingsSaveBar
+        {...shared}
+        dirty={changes[section].dirty}
+        valid={changes[section].valid}
+        onDiscard={() =>
+          setConfig((current) => discardSection(current, section))
+        }
+        onSave={() => saveConfig(section)}
+      />
+    );
 
   return (
     <div ref={pageRef} className="scroll-mt-44 space-y-6">
@@ -364,6 +378,7 @@ export function SettingsClientPage({
       >
         {section === "basic" ? (
           <form
+            id={BASIC_FORM_ID}
             className="space-y-4"
             onSubmit={(event) => {
               event.preventDefault();
@@ -383,16 +398,6 @@ export function SettingsClientPage({
               script={serverOnly ? "" : (scriptSnippetQuery.data ?? "")}
               loadingScript={!serverOnly && scriptSnippetQuery.isPending}
               messages={messages}
-            />
-            <SettingsSaveBar
-              dirty={dirty.basic}
-              saving={busy === "save"}
-              disabled={disabled}
-              copy={copy}
-              onDiscard={() => {
-                setInfo(savedInfo);
-                setInvalidDomain(false);
-              }}
             />
           </form>
         ) : section === "danger" ? (
@@ -459,11 +464,11 @@ export function SettingsClientPage({
                   locale={locale}
                 />
               )}
-              {saveBar(section)}
             </div>
           </SettingsReady>
         )}
       </AutoTransition>
+      {saveBar}
       <LeaveDialog blocker={blocker} copy={copy.unsaved} />
     </div>
   );

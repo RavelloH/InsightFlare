@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
-import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Label } from "@insightflare/ui/label";
 import { PageHeading } from "@insightflare/ui/page-heading";
 import { Spinner } from "@insightflare/ui/spinner";
 import { Switch } from "@insightflare/ui/switch";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 
+import { PageFooter } from "@/components/page-footer";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { cn } from "@/lib/utils";
 
@@ -101,7 +102,7 @@ export function SettingsReady({
   );
 }
 
-/** One bar saves everything edited in the current section. */
+/** One bar at the bottom of the screen saves the current section. */
 export function SettingsSaveBar({
   dirty,
   valid = true,
@@ -109,6 +110,7 @@ export function SettingsSaveBar({
   disabled,
   copy,
   onDiscard,
+  form,
   onSave,
 }: {
   dirty: boolean;
@@ -117,50 +119,63 @@ export function SettingsSaveBar({
   disabled: boolean;
   copy: AppMessages["siteSettings"];
   onDiscard: () => void;
-  /** Without it, the button submits the surrounding form. */
+  /** Submits this form instead of calling onSave. */
+  form?: string;
   onSave?: () => void;
 }) {
+  const reducedMotion = useReducedMotion();
   return (
-    <div className="sticky bottom-0 z-10" data-settings-save-bar>
-      <AutoResizer initial={false} duration={0.2}>
-        <AutoTransition
-          initial={false}
-          transitionKey={dirty ? "dirty" : "clean"}
-          duration={0.14}
-        >
+    <>
+      {/* Lets the end of the page scroll clear of the bar. */}
+      <div aria-hidden className={dirty ? "h-14" : undefined} />
+      <PageFooter>
+        <AnimatePresence initial={false}>
           {dirty && (
-            <div className="flex flex-wrap items-center justify-between gap-3 border bg-background p-3">
-              <p
-                role="status"
-                className={cn("text-sm", !valid && "text-destructive")}
-              >
-                {valid ? copy.unsaved.message : copy.unsaved.invalid}
-              </p>
-              <div className="ml-auto flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={saving || disabled}
-                  onClick={onDiscard}
+            <motion.div
+              data-settings-save-bar
+              className="bg-linear-to-t from-background from-60% to-transparent pt-12"
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 24 }}
+              transition={{
+                duration: reducedMotion ? 0 : 0.2,
+                ease: "easeInOut",
+              }}
+            >
+              <div className="pointer-events-auto mx-auto flex w-full max-w-[1400px] flex-wrap items-center justify-between gap-3 px-4 pb-4 md:px-6">
+                <p
+                  role="status"
+                  className={cn("text-sm", !valid && "text-destructive")}
                 >
-                  {copy.unsaved.discard}
-                </Button>
-                <Button
-                  type={onSave ? "button" : "submit"}
-                  disabled={saving || disabled || !valid}
-                  onClick={onSave}
-                >
-                  <SaveButtonLabel
-                    saving={saving}
-                    save={copy.save}
-                    savingLabel={copy.saving}
-                  />
-                </Button>
+                  {valid ? copy.unsaved.message : copy.unsaved.invalid}
+                </p>
+                <div className="ml-auto flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={saving || disabled}
+                    onClick={onDiscard}
+                  >
+                    {copy.unsaved.discard}
+                  </Button>
+                  <Button
+                    type={form ? "submit" : "button"}
+                    form={form}
+                    disabled={saving || disabled || !valid}
+                    onClick={onSave}
+                  >
+                    <SaveButtonLabel
+                      saving={saving}
+                      save={copy.save}
+                      savingLabel={copy.saving}
+                    />
+                  </Button>
+                </div>
               </div>
-            </div>
+            </motion.div>
           )}
-        </AutoTransition>
-      </AutoResizer>
-    </div>
+        </AnimatePresence>
+      </PageFooter>
+    </>
   );
 }
