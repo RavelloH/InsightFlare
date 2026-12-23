@@ -287,6 +287,7 @@ export function BasicSection({
       {!serverOnly && (
         <SdkGuide
           copy={copy}
+          script={script}
           onCopy={(code) =>
             copyText(code, copy.sdkGuide.copied, copy.sdkGuide.copyFailed)
           }

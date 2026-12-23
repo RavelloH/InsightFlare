@@ -1857,7 +1857,7 @@ siteSettings:
     copied: "程式碼已複製。"
     copyFailed: "複製失敗，請手動選取程式碼複製。"
     ready: "指令碼載入完成後才能呼叫，例如寫在按鈕點擊的處理函式裡。"
-    options: "window.insightflareOptions 要寫在統計指令碼之前。用到多個選項時，請合併到同一個物件中。"
+    options: "window.insightflareOptions 必須寫在統計指令碼之前。如果頁面上已經有統計指令碼，請不要重複加入。用到多個選項時，合併到同一個物件中。"
     events:
       title: "記錄自訂事件"
       description: "統計註冊、下單等操作。"

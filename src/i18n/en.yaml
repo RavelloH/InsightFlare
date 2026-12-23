@@ -1886,7 +1886,7 @@ siteSettings:
     copied: "Code copied."
     copyFailed: "Couldn't copy. Select the code and copy it manually."
     ready: "Call these after the script has loaded, for example in a button's click handler."
-    options: "Set window.insightflareOptions before the tracking script. To use several options, combine them in one object."
+    options: "window.insightflareOptions must come before the tracking script. If the page already has the tracking script, don't add it again. To use several options, combine them in one object."
     events:
       title: "Track custom events"
       description: "Count actions such as sign-ups and orders."

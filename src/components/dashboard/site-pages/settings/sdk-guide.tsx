@@ -44,18 +44,20 @@ insightflare.setGlobalProperties({ theme: "dark" });`,
   debug: `insightflare.debug();`,
 } as const;
 
-/** Options must exist before the tracking script runs. */
-const beforeScript = (code: string) =>
-  `<script>\n${code.replace(/^/gm, "  ")}\n</script>`;
-
 export function SdkGuide({
   copy,
+  script,
   onCopy,
 }: {
   copy: AppMessages["siteSettings"];
+  /** The site's install script, empty until it is known. */
+  script: string;
   onCopy: (code: string) => void;
 }) {
   const guide = copy.sdkGuide;
+  // Shown with the install script, since options must come before it.
+  const beforeScript = (code: string) =>
+    `<script>\n${code.replace(/^/gm, "  ")}\n</script>${script && `\n${script}`}`;
   const topics: {
     title: string;
     description: string;

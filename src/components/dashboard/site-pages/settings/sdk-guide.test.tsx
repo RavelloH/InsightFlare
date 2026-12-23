@@ -17,6 +17,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 it("copies each example exactly, one step at a time", async () => {
   const onCopy = vi.fn();
+  const script = '<script defer src="https://a.test/script.js"></script>';
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -25,7 +26,11 @@ it("copies each example exactly, one step at a time", async () => {
   try {
     await act(async () =>
       root.render(
-        <SdkGuide copy={getMessages("en").siteSettings} onCopy={onCopy} />,
+        <SdkGuide
+          copy={getMessages("en").siteSettings}
+          script={script}
+          onCopy={onCopy}
+        />,
       ),
     );
     expect(container.querySelector("code")).toBeNull();
@@ -40,7 +45,7 @@ it("copies each example exactly, one step at a time", async () => {
     expect(copied).toContain(SDK_EXAMPLES.accept);
     expect(copied).toContain(SDK_EXAMPLES.decline);
     expect(copied).toContain(
-      '<script>\n  window.insightflareOptions = { mode: "pending" };\n</script>',
+      `<script>\n  window.insightflareOptions = { mode: "pending" };\n</script>\n${script}`,
     );
   } finally {
     await act(async () => root.unmount());

@@ -1854,7 +1854,7 @@ siteSettings:
     copied: "代码已复制。"
     copyFailed: "复制失败，请手动选择代码复制。"
     ready: "脚本加载完成后才能调用，例如写在按钮点击的处理函数里。"
-    options: "window.insightflareOptions 要写在统计脚本之前。用到多个选项时，请合并到同一个对象中。"
+    options: "window.insightflareOptions 必须写在统计脚本之前。如果页面上已经有统计脚本，请不要重复添加。用到多个选项时，合并到同一个对象中。"
     events:
       title: "记录自定义事件"
       description: "统计注册、下单等操作。"
