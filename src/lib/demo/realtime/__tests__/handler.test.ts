@@ -66,6 +66,10 @@ describe("mock — handleDemoRequest", () => {
         currency: "USD",
         dimension,
       }) as RevenueBreakdown;
+      // Whoever ordered also visited.
+      for (const row of items)
+        if (row.value !== null && dimension !== "kind")
+          expect(row.visitors, dimension).toBeGreaterThan(0);
       const trend = request("revenue-breakdown", {
         currency: "USD",
         dimension,

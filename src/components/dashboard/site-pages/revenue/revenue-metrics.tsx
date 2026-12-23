@@ -6,14 +6,17 @@ import {
   RiArrowGoBackLine,
   RiLinksLine,
   RiMoneyDollarCircleLine,
+  RiPercentLine,
   RiPriceTag3Line,
   RiShoppingCartLine,
+  RiUserLine,
   RiWalletLine,
 } from "@remixicon/react";
 
 import { numberFormat } from "@/lib/dashboard/format";
 import {
   formatMinorAmount,
+  formatMinorAverage,
   formatRatio,
 } from "@/lib/dashboard-api/client/revenue-format";
 import type { Locale } from "@/lib/i18n/config";
@@ -46,6 +49,8 @@ export function createRevenueMetricItems({
   labels,
   report,
   previous,
+  visitors,
+  previousVisitors,
   comparisonLabel,
 }: {
   readonly locale: Locale;
@@ -53,6 +58,9 @@ export function createRevenueMetricItems({
   readonly report: RevenueCurrencyReport | undefined;
   /** Null without a comparison; undefined if it has no such currency. */
   readonly previous: RevenueCurrencyReport | null | undefined;
+  /** Null if the filter does not leave comparable visitors. */
+  readonly visitors: number | null;
+  readonly previousVisitors: number | null;
   readonly comparisonLabel: string;
 }): MetricSummaryItem[] {
   const exponent = report?.exponent ?? previous?.exponent ?? 0;
@@ -84,6 +92,34 @@ export function createRevenueMetricItems({
         current === null || before === null
           ? undefined
           : change(Number(current), Number(before), options.lowerIsBetter),
+    };
+  };
+  /** Orders in relation to the traffic of the same period. */
+  const perVisitor = (
+    id: string,
+    label: string,
+    icon: MetricSummaryItem["icon"],
+    detail: string,
+    ratio: (from: RevenueCurrencyReport | undefined, count: number) => number,
+    show: (
+      from: RevenueCurrencyReport | undefined,
+      count: number | null,
+    ) => string,
+  ): MetricSummaryItem => {
+    const value = show(report, visitors);
+    if (visitors === null)
+      return { id, label, icon, value, detail: labels.visitorsUnavailable };
+    if (previous === null) return { id, label, icon, value, detail };
+    return {
+      id,
+      label,
+      icon,
+      value,
+      detail: `${comparisonLabel}: ${show(previous, previousVisitors)}`,
+      change:
+        visitors && previousVisitors
+          ? change(ratio(report, visitors), ratio(previous, previousVisitors))
+          : undefined,
     };
   };
   const identity = report?.identity;
@@ -136,6 +172,27 @@ export function createRevenueMetricItems({
       <RiPriceTag3Line />,
       (row) => row.averageOrderValueMinor,
       { detail: labels.averageDetail },
+    ),
+    perVisitor(
+      "conversionRate",
+      labels.conversionRate,
+      <RiPercentLine />,
+      formatI18nTemplate(labels.conversionDetail, {
+        buyers: numberFormat(locale, report?.buyers ?? 0),
+        visitors: numberFormat(locale, visitors ?? 0),
+      }),
+      (from, count) => (from?.buyers ?? 0) / count,
+      (from, count) =>
+        formatRatio(count ? (from?.buyers ?? 0) / count : null, locale),
+    ),
+    perVisitor(
+      "revenuePerVisitor",
+      labels.revenuePerVisitor,
+      <RiUserLine />,
+      labels.revenuePerVisitorDetail,
+      (from, count) => Number(from?.grossMinor ?? 0) / count,
+      (from, count) =>
+        formatMinorAverage(from?.grossMinor ?? "0", count, exponent, locale),
     ),
     {
       id: "linkedOrders",

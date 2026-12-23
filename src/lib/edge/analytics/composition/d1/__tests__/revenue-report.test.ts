@@ -178,7 +178,8 @@ async function read<T>(
   for (const [key, value] of Object.entries({
     from: String(FROM),
     to: String(TO),
-    interval: "day",
+    // A breakdown with an interval is a trend.
+    ...(operation === "revenue-report" ? { interval: "day" } : {}),
     timeZone: "UTC",
     ...params,
   }))
@@ -229,6 +230,8 @@ describe("revenue report", () => {
       orders: 5,
       refunds: 3,
       averageOrderValueMinor: "900",
+      // One visitor ordered twice, once with only the session ID.
+      buyers: 2,
       identity: { visit: 2, direct: 1, missing: 1, none: 1 },
       points: [
         { bucket: 0, grossMinor: "2500", refundsMinor: "50", orders: 4 },
@@ -362,6 +365,58 @@ describe("revenue report", () => {
     });
   });
 
+  it("relates orders to the visitors under the same filter", async () => {
+    // A visitor who orders twice, and one who does not order.
+    purchase("b2", FROM + DAY + 2000, 100, {}, { visitId: "b1" });
+    visit("c1", "c", FROM + DAY, { country: "DE" });
+    const traffic = async (filter?: string, params = {}) => {
+      const report = await read<RevenueReport>(
+        "revenue-report",
+        params,
+        filter,
+      );
+      return [report.currencies[0]?.buyers, report.visitors];
+    };
+    expect(await traffic()).toEqual([2, 3]);
+    expect(await traffic('geo.country eq "DE"')).toEqual([1, 2]);
+    expect(await traffic('utm.source eq "newsletter"')).toEqual([1, 1]);
+    // Only visitors with such an event would be left.
+    expect(await traffic('event.payload("/kind") eq "initial"')).toEqual([
+      1,
+      null,
+    ]);
+    const visitors = async (dimension: string, filter?: string) =>
+      Object.fromEntries(
+        (
+          await read<RevenueBreakdown>(
+            "revenue-breakdown",
+            { currency: "USD", dimension },
+            filter,
+          )
+        ).items.map((row) => [String(row.value), row.visitors]),
+      );
+    expect(await visitors("country")).toEqual({
+      DE: 2,
+      US: 1,
+      null: undefined,
+    });
+    // The checkout page has no campaign, but its session does.
+    expect(await visitors("channel")).toEqual({
+      direct: 2,
+      email: 1,
+      null: undefined,
+    });
+    expect(await visitors("channel", 'geo.country eq "DE"')).toEqual({
+      direct: 2,
+    });
+    expect(await visitors("campaign")).toMatchObject({ "": 2, august: 1 });
+    expect(await visitors("referrer")).toMatchObject({ "": 3 });
+    expect(await visitors("device")).toMatchObject({ desktop: 3 });
+    expect(Object.values(await visitors("kind"))).not.toContainEqual(
+      expect.any(Number),
+    );
+  });
+
   it("spreads each breakdown row over time", async () => {
     for (const filter of [undefined, 'event.payload("/currency") eq "USD"'])
       for (const dimension of REVENUE_DIMENSIONS) {
@@ -379,8 +434,8 @@ describe("revenue report", () => {
         expect(trend.timestamps).toEqual([FROM, FROM + DAY, FROM + 2 * DAY]);
         const rows = [...trend.items, ...(trend.other ? [trend.other] : [])];
         expect(rows).toEqual(
-          [...plain.items, ...(plain.other ? [plain.other] : [])].map((row) =>
-            expect.objectContaining(row),
+          [...plain.items, ...(plain.other ? [plain.other] : [])].map(
+            ({ visitors: _visitors, ...row }) => expect.objectContaining(row),
           ),
         );
         const buckets = [0, 0, 0];

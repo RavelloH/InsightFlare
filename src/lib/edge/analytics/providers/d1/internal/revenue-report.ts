@@ -30,19 +30,28 @@ import {
   type RevenueOrdersPage,
   type RevenueRefundState,
   type RevenueReport,
+  withRevenueVisitors,
 } from "@/lib/revenue/report";
 
 import type { FilterDocument, Interval, QueryWindow } from "./core";
 import {
   buildEventFilteredSourceCte,
   buildTimeBuckets,
+  buildVisitSourceCte,
   EVENT_SESSION_ID_SQL,
   EVENT_USER_ID_SQL,
   EVENT_VISITOR_ID_SQL,
   queryD1All,
   sessionEntryValueSql,
   timeBucketCase,
+  visitSourceBindings,
 } from "./core";
+import {
+  sessionEntryRollupSql,
+  usesSessionEntryAttribution,
+} from "./core-dimensions";
+import { queryOverviewAggregate } from "./overview";
+import { scopedDatasetFor } from "./scoped-dataset";
 
 const PURCHASE = SYSTEM_EVENT_IDS["@purchase"];
 const REFUND = SYSTEM_EVENT_IDS["@refund"];
@@ -229,6 +238,77 @@ const IDENTITY_SQL = `CASE
 const ORDER_VISIT_SQL =
   "LEFT JOIN visits v ON v.site_pk = ce.site_pk AND v.visit_id = ce.visit_id";
 
+/**
+ * Whether the visitors under the filter can be compared with the orders. A
+ * condition on events only leaves visitors who have such an event.
+ */
+function countsVisitors(filters: FilterDocument): boolean {
+  const plan = scopedFilterMetadata(filters)?.plan;
+  return (
+    plan === undefined ||
+    plan.scope !== "event" ||
+    !(plan.requiredSources.has("event") || plan.requiredSources.has("payload"))
+  );
+}
+
+const CHANNEL_SQL = (table: string) =>
+  buildTrafficChannelSqlExpression({
+    referrerHost: `${table}referrer_host`,
+    utmSource: `${table}utm_source`,
+    utmMedium: `${table}utm_medium`,
+    utmCampaign: `${table}utm_campaign`,
+  });
+
+/** The dimensions of `dimensionSql` on a visit instead of an order. */
+const VISIT_VALUE_SQL: Readonly<
+  Record<Exclude<RevenueDimension, "kind">, string>
+> = {
+  channel: CHANNEL_SQL(""),
+  referrer: "TRIM(COALESCE(referrer_host, ''))",
+  campaign: "TRIM(COALESCE(utm_campaign, ''))",
+  country: "TRIM(COALESCE(country, ''))",
+  device: "TRIM(COALESCE(device_type, ''))",
+};
+
+/** Distinct visitors of each value, with the attribution of the orders. */
+async function visitorsByValue(
+  env: Env,
+  siteId: string,
+  window: QueryWindow,
+  filters: FilterDocument,
+  dimension: Exclude<RevenueDimension, "kind">,
+  values: readonly string[],
+): Promise<ReadonlyMap<string, number>> {
+  const dataset = scopedDatasetFor(siteId, window, filters, undefined, {
+    visitReportOnly: true,
+  });
+  // Without a filter there is no plan, and every visit counts.
+  const relation = dataset?.visitRelation ?? "visit_source";
+  const expression = VISIT_VALUE_SQL[dimension];
+  const rows = await queryD1All<{ value: string; visitors: number }>(
+    env,
+    `WITH ${dataset?.ctes ?? buildVisitSourceCte()},
+value_visitors AS (
+  ${
+    usesSessionEntryAttribution(expression)
+      ? sessionEntryRollupSql(relation, expression)
+      : `SELECT ${expression} AS value,
+    count(DISTINCT CASE WHEN visitor_id != '' THEN visitor_id END) AS visitors
+  FROM ${relation} GROUP BY 1`
+  }
+)
+SELECT value, visitors FROM value_visitors
+WHERE value IN (SELECT value FROM json_each(?))`,
+    [
+      ...(dataset
+        ? dataset.bindings.map((binding) => binding.value)
+        : visitSourceBindings(siteId, window)),
+      JSON.stringify(values),
+    ],
+  );
+  return new Map(rows.map((row) => [row.value, Number(row.visitors)]));
+}
+
 /** Value on the first visit of the order's session; null without a session. */
 const entryValue = (expression: string) =>
   sessionEntryValueSql("o", expression, "NULL");
@@ -244,14 +324,7 @@ const visitColumn = (column: string) =>
 function dimensionSql(dimension: RevenueDimension): string {
   switch (dimension) {
     case "channel":
-      return entryValue(
-        buildTrafficChannelSqlExpression({
-          referrerHost: "attribution_entry.referrer_host",
-          utmSource: "attribution_entry.utm_source",
-          utmMedium: "attribution_entry.utm_medium",
-          utmCampaign: "attribution_entry.utm_campaign",
-        }),
-      );
+      return entryValue(CHANNEL_SQL("attribution_entry."));
     case "referrer":
       return entryColumn("referrer_host");
     case "campaign":
@@ -277,8 +350,9 @@ export async function queryRevenueReportFromD1(
   const bucket = timeBucketCase(buckets, "f.occurred_at", {
     compactUniform: true,
   });
-  const [rows, checks] = await Promise.all([
+  const [rows, visitors, checks] = await Promise.all([
     queryRevenueFacts<{
+      buyers: number;
       fact: "purchase" | "refund";
       currency: string;
       bucket: number;
@@ -290,20 +364,35 @@ export async function queryRevenueReportFromD1(
       siteId,
       window,
       filters,
-      `SELECT f.fact, f.currency, ${bucket.sql} AS bucket,
-  CASE WHEN f.fact = 'purchase' THEN ${IDENTITY_SQL} END AS identity,
-  count(*) AS facts, CAST(sum(f.amount) AS TEXT) AS amount
-FROM revenue_facts f
-LEFT JOIN events ce ON ce.event_pk = f.order_pk AND f.fact = 'purchase'
-${ORDER_VISIT_SQL}
+      // Counting each visitor at one order lets the groups be added up.
+      `SELECT f.fact, f.currency, ${bucket.sql} AS bucket, f.identity,
+  count(*) AS facts, CAST(sum(f.amount) AS TEXT) AS amount,
+  sum(f.visitor_id != '' AND f.visitor_order = 1) AS buyers
+FROM (
+  SELECT o.*, row_number() OVER (PARTITION BY o.currency, o.visitor_id) AS visitor_order
+  FROM (
+    SELECT f.fact, f.currency, f.amount, f.occurred_at,
+      CASE WHEN f.fact = 'purchase' THEN ${IDENTITY_SQL} END AS identity,
+      COALESCE(${EVENT_VISITOR_ID_SQL}, '') AS visitor_id
+    FROM revenue_facts f
+    LEFT JOIN events ce ON ce.event_pk = f.order_pk AND f.fact = 'purchase'
+    ${ORDER_VISIT_SQL}
+  ) o
+) f
 GROUP BY 1, 2, 3, 4`,
       bucket.bindings,
     ),
+    countsVisitors(filters)
+      ? queryOverviewAggregate(env, siteId, window, filters).then(
+          ({ value }) => value.visitors,
+        )
+      : null,
     isFiltered(filters) ? null : diagnostics(),
   ]);
   return buildRevenueReport(
     rows.map((row) => ({ ...row, amount: BigInt(row.amount) })),
     buckets.map((item) => item.timestampMs),
+    visitors,
     checks,
   );
 }
@@ -348,13 +437,25 @@ GROUP BY 1, 2, 3`,
     [...bucket.bindings, currency],
   );
   const groups = rows.map((row) => ({ ...row, amount: BigInt(row.amount) }));
-  return buckets
-    ? buildRevenueBreakdownTrend(
-        groups,
-        limit,
-        buckets.map((item) => item.timestampMs),
-      )
-    : buildRevenueBreakdown(groups, limit);
+  if (buckets)
+    return buildRevenueBreakdownTrend(
+      groups,
+      limit,
+      buckets.map((item) => item.timestampMs),
+    );
+  const breakdown = buildRevenueBreakdown(groups, limit);
+  const values = breakdown.items.flatMap(({ value }) => value ?? []);
+  if (dimension === "kind" || !values.length || !countsVisitors(filters))
+    return breakdown;
+  const visitors = await visitorsByValue(
+    env,
+    siteId,
+    window,
+    filters,
+    dimension,
+    values,
+  );
+  return withRevenueVisitors(breakdown, visitors);
 }
 
 interface OrderCursorKey {

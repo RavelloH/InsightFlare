@@ -11,7 +11,10 @@ import { fetchRevenueBreakdown } from "@/lib/dashboard/client/data/revenue";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { numberFormat } from "@/lib/dashboard/format";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
-import { formatMinorAmount } from "@/lib/dashboard-api/client/revenue-format";
+import {
+  formatMinorAmount,
+  formatMinorAverage,
+} from "@/lib/dashboard-api/client/revenue-format";
 import type { FilterDocument } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -28,7 +31,7 @@ import {
   useRevenueValuePresentation,
 } from "./revenue-labels";
 
-type SortKey = "gross" | "refunds" | "orders";
+type SortKey = "gross" | "refunds" | "orders" | "perVisitor";
 
 interface BreakdownRow extends RevenueBreakdownRow {
   readonly key: string;
@@ -49,6 +52,8 @@ export interface RevenueBreakdownProps {
   readonly filters: FilterDocument;
   readonly currency: string;
   readonly exponent: number | null;
+  /** False if the filter does not leave comparable visitors. */
+  readonly countsVisitors: boolean;
   readonly enabled: boolean;
   /** Filter by the value, or no longer with `null`. */
   readonly onSelect: (
@@ -69,11 +74,14 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
   filters,
   currency,
   exponent,
+  countsVisitors,
   enabled,
   onSelect,
 }: RevenueBreakdownProps & { readonly tabs: DimensionTabs }) {
   const labels = messages.revenue;
   const [dimension, setDimension] = useState(tabs[0].value);
+  // An order type is not a property of visitors.
+  const showsVisitors = countsVisitors && dimension !== "kind";
   const presentValue = useRevenueValuePresentation(dimension, locale, messages);
   const present = useCallback(
     (row: BreakdownRow) =>
@@ -108,8 +116,33 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
         getValue: (row: BreakdownRow) => row.orders,
         format: (value: number) => numberFormat(locale, value),
       },
+      ...(showsVisitors
+        ? [
+            {
+              key: "perVisitor" as const,
+              label: labels.revenuePerVisitorShort,
+              // Rows without a visitor count come last.
+              getValue: (row: BreakdownRow) =>
+                row.visitors ? Number(row.grossMinor) / row.visitors : -1,
+              format: (_value: number, row: BreakdownRow) =>
+                formatMinorAverage(
+                  row.grossMinor,
+                  row.visitors,
+                  exponent,
+                  locale,
+                ),
+              exportValue: (row: BreakdownRow) =>
+                formatMinorAverage(
+                  row.grossMinor,
+                  row.visitors,
+                  exponent,
+                  "en-US",
+                ),
+            },
+          ]
+        : []),
     ];
-  }, [exponent, labels, locale]);
+  }, [exponent, labels, locale, showsVisitors]);
 
   const loader = useCallback<
     TabbedDataTableLoader<RevenueDimension, BreakdownRow, SortKey>

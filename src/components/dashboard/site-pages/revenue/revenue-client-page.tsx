@@ -293,13 +293,15 @@ export function RevenueClientPage({
         diagnostics={report?.diagnostics}
       />
       <MetricSummaryGrid
-        columns={3}
+        columns={4}
         loading={loading}
         items={createRevenueMetricItems({
           locale,
           labels,
           report: current,
           previous,
+          visitors: report?.visitors ?? null,
+          previousVisitors: previousReport?.visitors ?? null,
           comparisonLabel,
         })}
       />
@@ -334,6 +336,7 @@ export function RevenueClientPage({
         filters={filters}
         currency={currency}
         exponent={exponent}
+        countsVisitors={typeof report?.visitors === "number"}
         enabled={queryReady && Boolean(currency)}
         onSelect={selectRow}
       />

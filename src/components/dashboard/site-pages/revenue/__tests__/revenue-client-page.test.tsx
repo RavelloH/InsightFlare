@@ -62,6 +62,7 @@ const usd: RevenueCurrencyReport = {
   orders: 4,
   refunds: 1,
   averageOrderValueMinor: "2251799813685248",
+  buyers: 2,
   identity: { visit: 1, direct: 1, missing: 1, none: 1 },
   points: [
     { bucket: 1, grossMinor: "300", refundsMinor: "250", orders: 1 },
@@ -82,6 +83,7 @@ const report = (
   unmatchedRefunds = 0,
 ): RevenueReport => ({
   timestamps: [0, 86_400_000, 172_800_000],
+  visitors: 80,
   currencies,
   diagnostics: {
     unmatchedRefunds,
@@ -97,6 +99,8 @@ describe("revenue numbers", () => {
       labels,
       report: usd,
       previous: { ...usd, orders: 2, refundsMinor: "125" },
+      visitors: 80,
+      previousVisitors: 40,
       comparisonLabel: "Before",
     });
     const byId = Object.fromEntries(items.map((item) => [item.id, item]));
@@ -124,6 +128,8 @@ describe("revenue numbers", () => {
       labels,
       report: usd,
       previous: undefined,
+      visitors: 80,
+      previousVisitors: 40,
       comparisonLabel: "Before",
     });
     expect(gross).toMatchObject({ detail: "Before: 0.00", change: undefined });
@@ -136,10 +142,45 @@ describe("revenue numbers", () => {
       labels,
       report: { ...usd, grossMinor: "1000" },
       previous: null,
+      visitors: 80,
+      previousVisitors: 40,
       comparisonLabel: "",
     });
     expect(items.every((item) => item.detail)).toBe(true);
     expect(items[1]?.detail).toBe("25% of gross");
+  });
+
+  it("relates orders to visitors", () => {
+    const items = (visitors: number | null, previous: typeof usd | null) =>
+      Object.fromEntries(
+        createRevenueMetricItems({
+          locale: "en",
+          labels,
+          report: { ...usd, grossMinor: "1000" },
+          previous,
+          visitors,
+          previousVisitors: 40,
+          comparisonLabel: "Before",
+        }).map((item) => [item.id, item]),
+      );
+    const alone = items(80, null);
+    expect(alone.conversionRate).toMatchObject({
+      value: "2.5%",
+      detail: "2 buyers of 80 visitors",
+    });
+    expect(alone.revenuePerVisitor!.value).toBe("0.125");
+    const compared = items(80, { ...usd, grossMinor: "1000", buyers: 2 });
+    expect(compared.conversionRate).toMatchObject({
+      detail: "Before: 5%",
+      change: expect.objectContaining({ value: "-50.0%" }),
+    });
+    expect(compared.revenuePerVisitor!.detail).toBe("Before: 0.25");
+    const unknown = items(null, null);
+    expect(unknown.conversionRate).toMatchObject({
+      value: "—",
+      detail: labels.visitorsUnavailable,
+    });
+    expect(unknown.revenuePerVisitor!.value).toBe("—");
   });
 
   it("fills buckets without orders", () => {

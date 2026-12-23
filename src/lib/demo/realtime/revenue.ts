@@ -29,7 +29,10 @@ import {
   findDemoTimeBucketIndex,
   parseDemoTimeZone,
 } from "@/lib/demo/realtime/shared";
-import type { DemoQueryFilters } from "@/lib/demo/realtime/types";
+import type {
+  DemoQueryFilters,
+  DemoVisitFact,
+} from "@/lib/demo/realtime/types";
 import { demoOperatingSystemLabel } from "@/lib/demo/realtime/visit-helpers";
 import type { FilterExpression } from "@/lib/filter-contract";
 import {
@@ -41,6 +44,7 @@ import {
   type RevenueDimension,
   type RevenueIdentity,
   type RevenueOrder,
+  withRevenueVisitors,
 } from "@/lib/revenue/report";
 
 type Params = Record<string, string | number>;
@@ -78,6 +82,25 @@ function keepsOrdersWithoutVisit(filters: DemoQueryFilters): boolean {
   const root = filters.filterDocument?.root;
   return !root || readsEventOnly(root);
 }
+
+/** Null if a condition on events leaves only visitors with such an event. */
+function demoVisitors(
+  visits: readonly DemoVisitFact[],
+  filters: DemoQueryFilters,
+): readonly DemoVisitFact[] | null {
+  const root = filters.filterDocument?.root;
+  const readsEvent = (expression: FilterExpression): boolean =>
+    expression.kind === "condition"
+      ? readsEventOnly(expression)
+      : expression.kind === "not"
+        ? readsEvent(expression.child)
+        : expression.children.some(readsEvent);
+  const entity = filters.scope === "session" || filters.scope === "visitor";
+  return root && !entity && readsEvent(root) ? null : visits;
+}
+
+const distinctVisitors = (visits: readonly DemoVisitFact[]) =>
+  new Set(visits.map((visit) => visit.visitorId)).size;
 
 function demoRevenueFacts(siteId: string, params: Params) {
   const now = Date.now();
@@ -120,7 +143,13 @@ function demoRevenueFacts(siteId: string, params: Params) {
       },
     ];
   });
-  return { from, to, facts, filtered: Boolean(filters.filterDocument?.root) };
+  return {
+    from,
+    to,
+    facts,
+    visits: demoVisitors(filtered.visits, filters),
+    filtered: Boolean(filters.filterDocument?.root),
+  };
 }
 
 function demoDimension(
@@ -128,7 +157,13 @@ function demoDimension(
   dimension: RevenueDimension,
 ): string | null {
   if (dimension === "kind") return kind ?? "";
-  if (identity !== "visit") return null;
+  return identity === "visit" ? demoVisitValue(visit, dimension) : null;
+}
+
+function demoVisitValue(
+  visit: DemoVisitFact,
+  dimension: Exclude<RevenueDimension, "kind">,
+): string {
   switch (dimension) {
     case "channel":
       return classifyTrafficChannel({
@@ -170,6 +205,14 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
   const source = demoRevenueFacts(siteId, params);
   if (!source) return demoBadRequest("Invalid time window");
   const { timestamps, bucketOf } = demoRevenueBuckets(source, params);
+  const seen = new Set<string>();
+  const firstOrder = (item: DemoRevenueFact) => {
+    const key = `${item.currency}:${item.event.visit.visitorId}`;
+    if (item.fact !== "purchase" || item.identity !== "visit" || seen.has(key))
+      return 0;
+    seen.add(key);
+    return 1;
+  };
   return {
     ok: true,
     data: buildRevenueReport(
@@ -180,8 +223,10 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
         currency: item.currency,
         bucket: bucketOf(item.event.occurredAt),
         identity: item.identity,
+        buyers: firstOrder(item),
       })),
       timestamps,
+      source.visits && distinctVisitors(source.visits),
       source.filtered
         ? null
         : {
@@ -213,13 +258,26 @@ export function generateDemoRevenueBreakdown(siteId: string, params: Params) {
       bucket: bucketOf(item.event.occurredAt),
     }));
   const limit = parseDemoLimit(params.limit, 50, 1, 200);
-  return {
-    ok: true,
-    data:
-      params.interval === undefined
-        ? buildRevenueBreakdown(groups, limit)
-        : buildRevenueBreakdownTrend(groups, limit, timestamps),
-  };
+  if (params.interval !== undefined)
+    return {
+      ok: true,
+      data: buildRevenueBreakdownTrend(groups, limit, timestamps),
+    };
+  const breakdown = buildRevenueBreakdown(groups, limit);
+  if (dimension === "kind" || !source.visits)
+    return { ok: true, data: breakdown };
+  const visitors = new Map<string, number>();
+  for (const { value } of breakdown.items)
+    if (value !== null)
+      visitors.set(
+        value,
+        distinctVisitors(
+          source.visits.filter(
+            (visit) => demoVisitValue(visit, dimension) === value,
+          ),
+        ),
+      );
+  return { ok: true, data: withRevenueVisitors(breakdown, visitors) };
 }
 
 export function generateDemoRevenueOrders(siteId: string, params: Params) {
