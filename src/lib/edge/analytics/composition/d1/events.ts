@@ -33,6 +33,7 @@ import {
   queryEventsTrendFromD1,
   queryEventTypeTrendFromD1,
 } from "@/lib/edge/analytics/providers/d1/internal/events-trend";
+import { withEventOrder } from "@/lib/edge/analytics/providers/d1/internal/revenue-order";
 import { readSiteEventRecords } from "@/lib/edge/analytics/providers/d1/operations/site-event-records";
 import { InvalidCursorError } from "@/lib/pagination";
 
@@ -358,13 +359,17 @@ export function registerEventProviders(
       "event-record-detail",
       typedQueryProviderFor("event-record-detail", async (input) => {
         const request = input;
+        const { env, siteId } = options;
+        const detail = await queryEventRecordDetailFromD1(
+          env,
+          siteId,
+          stringField(request, "eventId"),
+          timeWindow(request.time),
+        );
         return {
-          value: await queryEventRecordDetailFromD1(
-            options.env,
-            options.siteId,
-            stringField(request, "eventId"),
-            timeWindow(request.time),
-          ),
+          value: request.includeOrder
+            ? await withEventOrder(env, siteId, detail)
+            : detail,
         };
       }),
     );

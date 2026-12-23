@@ -8,8 +8,6 @@ import { AnalyticsRevenueSummaryResponseSchema } from "@/lib/api-v1/contract/wir
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
 import { createEdgeSiteAnalyticsRuntime } from "@/lib/edge/analytics/composition";
 import { siteQueryContext } from "@/lib/edge/analytics/contract";
-import { handleRevenueSummaryContract } from "@/lib/edge/analytics/interfaces/dashboard/protocol/revenue";
-import { operationForQueryRoute } from "@/lib/edge/analytics/interfaces/dashboard/protocol/router";
 import type { ApiKeyPrincipal } from "@/lib/edge/auth/api-key-auth";
 import type { Env } from "@/lib/edge/types";
 
@@ -216,53 +214,5 @@ describe("revenue-summary operation", () => {
     expect(await response.json()).toMatchObject({
       error: { code: "data_unavailable" },
     });
-  });
-
-  it("serves the private dashboard protocol and rejects filters", async () => {
-    expect(operationForQueryRoute("revenue-summary")).toBe("revenue-summary");
-    const env = environment();
-    const ctx = { request: new Request("https://app.test/") } as never;
-    const url = (query: string) =>
-      new URL(
-        `https://app.test/api/private/sites/site-1/revenue-summary?from=${FROM}&to=${TO}${query}`,
-      );
-    const ok = await handleRevenueSummaryContract(env, "site-1", url(""), ctx);
-    expect(ok.status).toBe(200);
-    expect(await ok.json()).toMatchObject({
-      ok: true,
-      data: { currencies: [{ currency: "JPY" }, usd] },
-    });
-    const one = await handleRevenueSummaryContract(
-      env,
-      "site-1",
-      url("&currency=JPY"),
-      ctx,
-    );
-    expect(
-      ((await one.json()) as { data: { currencies: unknown[] } }).data
-        .currencies,
-    ).toHaveLength(1);
-    for (const query of [
-      "&currency=usd",
-      "&filter[geo.country]=us",
-      "&filter[unknown.field]=x",
-    ]) {
-      const bad = await handleRevenueSummaryContract(
-        env,
-        "site-1",
-        url(query),
-        ctx,
-      );
-      expect(bad.status).toBe(400);
-    }
-    const badWindow = await handleRevenueSummaryContract(
-      env,
-      "site-1",
-      new URL(
-        "https://app.test/api/private/sites/site-1/revenue-summary?from=nope",
-      ),
-      ctx,
-    );
-    expect(badWindow.status).toBe(400);
   });
 });

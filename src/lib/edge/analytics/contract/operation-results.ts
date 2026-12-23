@@ -1,4 +1,5 @@
 import type { PageResult, PaginationMeta } from "@/lib/pagination";
+import type { EventOrder } from "@/lib/revenue/order";
 
 import type { GoalDefinition } from "./goal";
 import type {
@@ -441,6 +442,8 @@ export type CanonicalEventRecordDetailResult = {
   readonly event: CanonicalEventRecordDetail;
   readonly context: CanonicalEventRecordContext;
   readonly eventData: unknown;
+  /** Of a confirmed purchase or refund, with `includeOrder`. */
+  readonly order?: EventOrder;
 } | null;
 export type CanonicalJourneyEventDetailResult = {
   readonly event: {

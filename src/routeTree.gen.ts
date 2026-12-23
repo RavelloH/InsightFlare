@@ -65,6 +65,7 @@ import { Route as LocaleAppTeamSlugSiteSlugPerformanceRouteImport } from './rout
 import { Route as LocaleAppTeamSlugSiteSlugRealtimeRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.realtime'
 import { Route as LocaleAppTeamSlugSiteSlugReferrersRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.referrers'
 import { Route as LocaleAppTeamSlugSiteSlugRetentionRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.retention'
+import { Route as LocaleAppTeamSlugSiteSlugRevenueRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.revenue'
 import { Route as LocaleAppTeamSlugSiteSlugSessionsRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.sessions'
 import { Route as LocaleAppTeamSlugSiteSlugSettingsRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.settings'
 import { Route as LocaleAppTeamSlugSiteSlugVisitorsRouteImport } from './routes/$locale.app.$teamSlug.$siteSlug.visitors'
@@ -388,6 +389,12 @@ const LocaleAppTeamSlugSiteSlugRetentionRoute =
     path: '/retention',
     getParentRoute: () => LocaleAppTeamSlugSiteSlugRoute,
   } as any)
+const LocaleAppTeamSlugSiteSlugRevenueRoute =
+  LocaleAppTeamSlugSiteSlugRevenueRouteImport.update({
+    id: '/revenue',
+    path: '/revenue',
+    getParentRoute: () => LocaleAppTeamSlugSiteSlugRoute,
+  } as any)
 const LocaleAppTeamSlugSiteSlugSessionsRoute =
   LocaleAppTeamSlugSiteSlugSessionsRouteImport.update({
     id: '/sessions',
@@ -511,6 +518,7 @@ export interface FileRoutesByFullPath {
   '/$locale/app/$teamSlug/$siteSlug/realtime': typeof LocaleAppTeamSlugSiteSlugRealtimeRoute
   '/$locale/app/$teamSlug/$siteSlug/referrers': typeof LocaleAppTeamSlugSiteSlugReferrersRoute
   '/$locale/app/$teamSlug/$siteSlug/retention': typeof LocaleAppTeamSlugSiteSlugRetentionRoute
+  '/$locale/app/$teamSlug/$siteSlug/revenue': typeof LocaleAppTeamSlugSiteSlugRevenueRoute
   '/$locale/app/$teamSlug/$siteSlug/sessions': typeof LocaleAppTeamSlugSiteSlugSessionsRoute
   '/$locale/app/$teamSlug/$siteSlug/settings': typeof LocaleAppTeamSlugSiteSlugSettingsRoute
   '/$locale/app/$teamSlug/$siteSlug/visitors': typeof LocaleAppTeamSlugSiteSlugVisitorsRoute
@@ -575,6 +583,7 @@ export interface FileRoutesByTo {
   '/$locale/app/$teamSlug/$siteSlug/realtime': typeof LocaleAppTeamSlugSiteSlugRealtimeRoute
   '/$locale/app/$teamSlug/$siteSlug/referrers': typeof LocaleAppTeamSlugSiteSlugReferrersRoute
   '/$locale/app/$teamSlug/$siteSlug/retention': typeof LocaleAppTeamSlugSiteSlugRetentionRoute
+  '/$locale/app/$teamSlug/$siteSlug/revenue': typeof LocaleAppTeamSlugSiteSlugRevenueRoute
   '/$locale/app/$teamSlug/$siteSlug/sessions': typeof LocaleAppTeamSlugSiteSlugSessionsRoute
   '/$locale/app/$teamSlug/$siteSlug/settings': typeof LocaleAppTeamSlugSiteSlugSettingsRoute
   '/$locale/app/$teamSlug/$siteSlug/visitors': typeof LocaleAppTeamSlugSiteSlugVisitorsRoute
@@ -645,6 +654,7 @@ export interface FileRoutesById {
   '/$locale/app/$teamSlug/$siteSlug/realtime': typeof LocaleAppTeamSlugSiteSlugRealtimeRoute
   '/$locale/app/$teamSlug/$siteSlug/referrers': typeof LocaleAppTeamSlugSiteSlugReferrersRoute
   '/$locale/app/$teamSlug/$siteSlug/retention': typeof LocaleAppTeamSlugSiteSlugRetentionRoute
+  '/$locale/app/$teamSlug/$siteSlug/revenue': typeof LocaleAppTeamSlugSiteSlugRevenueRoute
   '/$locale/app/$teamSlug/$siteSlug/sessions': typeof LocaleAppTeamSlugSiteSlugSessionsRoute
   '/$locale/app/$teamSlug/$siteSlug/settings': typeof LocaleAppTeamSlugSiteSlugSettingsRoute
   '/$locale/app/$teamSlug/$siteSlug/visitors': typeof LocaleAppTeamSlugSiteSlugVisitorsRoute
@@ -716,6 +726,7 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/$siteSlug/realtime'
     | '/$locale/app/$teamSlug/$siteSlug/referrers'
     | '/$locale/app/$teamSlug/$siteSlug/retention'
+    | '/$locale/app/$teamSlug/$siteSlug/revenue'
     | '/$locale/app/$teamSlug/$siteSlug/sessions'
     | '/$locale/app/$teamSlug/$siteSlug/settings'
     | '/$locale/app/$teamSlug/$siteSlug/visitors'
@@ -780,6 +791,7 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/$siteSlug/realtime'
     | '/$locale/app/$teamSlug/$siteSlug/referrers'
     | '/$locale/app/$teamSlug/$siteSlug/retention'
+    | '/$locale/app/$teamSlug/$siteSlug/revenue'
     | '/$locale/app/$teamSlug/$siteSlug/sessions'
     | '/$locale/app/$teamSlug/$siteSlug/settings'
     | '/$locale/app/$teamSlug/$siteSlug/visitors'
@@ -849,6 +861,7 @@ export interface FileRouteTypes {
     | '/$locale/app/$teamSlug/$siteSlug/realtime'
     | '/$locale/app/$teamSlug/$siteSlug/referrers'
     | '/$locale/app/$teamSlug/$siteSlug/retention'
+    | '/$locale/app/$teamSlug/$siteSlug/revenue'
     | '/$locale/app/$teamSlug/$siteSlug/sessions'
     | '/$locale/app/$teamSlug/$siteSlug/settings'
     | '/$locale/app/$teamSlug/$siteSlug/visitors'
@@ -1262,6 +1275,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LocaleAppTeamSlugSiteSlugRetentionRouteImport
       parentRoute: typeof LocaleAppTeamSlugSiteSlugRoute
     }
+    '/$locale/app/$teamSlug/$siteSlug/revenue': {
+      id: '/$locale/app/$teamSlug/$siteSlug/revenue'
+      path: '/revenue'
+      fullPath: '/$locale/app/$teamSlug/$siteSlug/revenue'
+      preLoaderRoute: typeof LocaleAppTeamSlugSiteSlugRevenueRouteImport
+      parentRoute: typeof LocaleAppTeamSlugSiteSlugRoute
+    }
     '/$locale/app/$teamSlug/$siteSlug/sessions': {
       id: '/$locale/app/$teamSlug/$siteSlug/sessions'
       path: '/sessions'
@@ -1355,6 +1375,7 @@ interface LocaleAppTeamSlugSiteSlugRouteChildren {
   LocaleAppTeamSlugSiteSlugRealtimeRoute: typeof LocaleAppTeamSlugSiteSlugRealtimeRoute
   LocaleAppTeamSlugSiteSlugReferrersRoute: typeof LocaleAppTeamSlugSiteSlugReferrersRoute
   LocaleAppTeamSlugSiteSlugRetentionRoute: typeof LocaleAppTeamSlugSiteSlugRetentionRoute
+  LocaleAppTeamSlugSiteSlugRevenueRoute: typeof LocaleAppTeamSlugSiteSlugRevenueRoute
   LocaleAppTeamSlugSiteSlugSessionsRoute: typeof LocaleAppTeamSlugSiteSlugSessionsRoute
   LocaleAppTeamSlugSiteSlugSettingsRoute: typeof LocaleAppTeamSlugSiteSlugSettingsRoute
   LocaleAppTeamSlugSiteSlugVisitorsRoute: typeof LocaleAppTeamSlugSiteSlugVisitorsRoute
@@ -1386,6 +1407,8 @@ const LocaleAppTeamSlugSiteSlugRouteChildren: LocaleAppTeamSlugSiteSlugRouteChil
       LocaleAppTeamSlugSiteSlugReferrersRoute,
     LocaleAppTeamSlugSiteSlugRetentionRoute:
       LocaleAppTeamSlugSiteSlugRetentionRoute,
+    LocaleAppTeamSlugSiteSlugRevenueRoute:
+      LocaleAppTeamSlugSiteSlugRevenueRoute,
     LocaleAppTeamSlugSiteSlugSessionsRoute:
       LocaleAppTeamSlugSiteSlugSessionsRoute,
     LocaleAppTeamSlugSiteSlugSettingsRoute:

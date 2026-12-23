@@ -78,4 +78,31 @@ export const eventConversionPresets = [
     filterDsl:
       'EVENT { $.name eq "purchase" } exists AND EVENT { $.name eq "refund" } notExists',
   },
+  // Orders reported by the server. Names address ordinary events only.
+  {
+    id: "confirmedOrders",
+    category: "eventConversion",
+    scope: "event",
+    filterDsl: 'event.key eq "system:@purchase"',
+  },
+  {
+    id: "confirmedRenewals",
+    category: "eventConversion",
+    scope: "event",
+    filterDsl:
+      'event.key eq "system:@purchase" AND event.payload("/kind") eq "renewal"',
+  },
+  {
+    id: "confirmedRepeatBuyers",
+    category: "eventConversion",
+    scope: "visitor",
+    filterDsl: 'count(EVENT { $.key eq "system:@purchase" }) gte 2',
+  },
+  {
+    id: "confirmedSpend",
+    category: "eventConversion",
+    scope: "visitor",
+    filterDsl:
+      'sum(EVENT { $.key eq "system:@purchase" AND $.payload("/currency") eq "USD" } -> payload("/amountMinor")) gte 10000',
+  },
 ] as const;

@@ -1,15 +1,5 @@
-import { Button } from "@insightflare/ui/button";
-import {
-  Card,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@insightflare/ui/card";
-import { Disclosure } from "@insightflare/ui/disclosure";
-import { OverlayScrollbar } from "@insightflare/ui/overlay-scrollbar";
 import {
   RiBugLine,
-  RiFileCopyLine,
   RiFilter3Line,
   RiFlashlightLine,
   RiLinksLine,
@@ -20,9 +10,9 @@ import {
 } from "@remixicon/react";
 
 import {
-  HighlightedCode,
-  type HighlightedCodeLanguage,
-} from "@/components/code/highlighted-code";
+  CodeGuide,
+  type CodeGuideTopic,
+} from "@/components/dashboard/common/code-guide";
 import type { AppMessages } from "@/lib/i18n/messages";
 import { formatI18nTemplate } from "@/lib/i18n/template";
 
@@ -68,13 +58,7 @@ export function SdkGuide({
   // Shown with the install script, since options must come before it.
   const beforeScript = (code: string) =>
     `<script>\n${code.replace(/^/gm, "  ")}\n</script>${script && `\n${script}`}`;
-  const topics: {
-    icon: typeof RiBugLine;
-    title: string;
-    description: string;
-    notes: string[];
-    samples: { code: string; language: HighlightedCodeLanguage }[];
-  }[] = [
+  const topics: CodeGuideTopic[] = [
     {
       ...guide.events,
       icon: RiFlashlightLine,
@@ -153,66 +137,14 @@ export function SdkGuide({
   ];
 
   return (
-    <Card className="gap-4 pb-0 lg:col-span-2">
-      <CardHeader>
-        <CardTitle className="inline-flex items-center gap-2">
-          <RiTerminalBoxLine className="size-4" />
-          {guide.title}
-        </CardTitle>
-        <CardDescription>{guide.description}</CardDescription>
-      </CardHeader>
-      <div>
-        {topics.map(({ icon: Icon, title, description, notes, samples }) => (
-          <Disclosure
-            key={title}
-            triggerClassName="px-4"
-            contentClassName="px-4"
-            title={
-              <span className="block space-y-1">
-                <span className="flex items-center gap-2 text-sm">
-                  <Icon className="size-4 shrink-0" />
-                  {title}
-                </span>
-                <span className="block font-normal text-muted-foreground">
-                  {description}
-                </span>
-              </span>
-            }
-          >
-            {samples.map(({ code, language }) => (
-              <div
-                key={code}
-                className="flex items-start gap-2 border bg-muted/30 p-3"
-              >
-                <OverlayScrollbar
-                  axis="horizontal"
-                  className="min-w-0 flex-1 text-foreground"
-                  contentClassName="w-max min-w-full"
-                >
-                  <HighlightedCode
-                    source={code}
-                    language={language}
-                    className="font-mono whitespace-pre"
-                  />
-                </OverlayScrollbar>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="-my-1"
-                  aria-label={guide.copy}
-                  onClick={() => onCopy(code)}
-                >
-                  <RiFileCopyLine />
-                </Button>
-              </div>
-            ))}
-            {notes.map((note) => (
-              <p key={note}>{note}</p>
-            ))}
-          </Disclosure>
-        ))}
-      </div>
-    </Card>
+    <CodeGuide
+      className="lg:col-span-2"
+      icon={RiTerminalBoxLine}
+      title={guide.title}
+      description={guide.description}
+      copyLabel={guide.copy}
+      topics={topics}
+      onCopy={onCopy}
+    />
   );
 }

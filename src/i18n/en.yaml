@@ -39,6 +39,7 @@ navigation:
   events: Events
   funnels: Funnels
   goals: Goals
+  revenue: Revenue
   campaigns: Campaigns
   visitors: Visitors
   retention: Retention
@@ -960,6 +961,18 @@ filterBuilder:
     purchaseWithoutRefund:
       name: "Purchase without a refund record"
       description: "Select visitors matching: Purchase without a refund record. Example template: adapt paths, event names, payload properties, and thresholds to your site."
+    confirmedOrders:
+      name: "Confirmed orders"
+      description: "Select orders that your server reported as @purchase."
+    confirmedRenewals:
+      name: "Confirmed renewals"
+      description: "Select subscription renewals that your server reported as @purchase."
+    confirmedRepeatBuyers:
+      name: "Confirmed repeat buyers"
+      description: "Select visitors with at least two orders reported by your server."
+    confirmedSpend:
+      name: "Confirmed spend of at least 100 USD"
+      description: "Select visitors whose orders reported by your server add up to at least 100 USD. Adapt the currency and the amount in minor units to your site."
     pageAndEventSession:
       name: "Sessions with both pages and events"
       description: "Select sessions matching: Sessions with both pages and events."
@@ -1412,23 +1425,6 @@ sessionDetail:
   performanceTitle: Current session performance
   range: Range
 events:
-  revenue:
-    title: "Revenue"
-    subtitle: "Confirmed purchases and refunds reported by your server, per currency. Analytics totals, not an accounting ledger."
-    empty: "No purchase or refund events in this range. Send @purchase and @refund events from your server to see revenue."
-    filtersIgnored: "Revenue does not apply dashboard filters."
-    currency: "Currency"
-    gross: "Gross"
-    refunds: "Refunds"
-    net: "Net"
-    orders: "Orders"
-    averageOrderValue: "Avg. order value"
-    refundRate: "Refund rate (same range)"
-    diagnosticsTitle: "Data checks"
-    unmatchedRefunds: "Refunds without a matching purchase"
-    currencyMismatchedRefunds: "Refunds in a different currency than their purchase"
-    overRefundedOrders: "Orders refunded more than their purchase amount"
-    loadFailed: "Revenue could not be loaded."
   title: Custom Events
   subtitle: Review event volume, context, payload fields, and raw trigger records.
   detailTitle: Event Detail
@@ -1576,6 +1572,105 @@ funnels:
   stepConversion: Step conversion rate
   dropOff: Drop-off
   updated: Updated
+revenue:
+  title: "Revenue"
+  subtitle: "Confirmed purchases and refunds reported by your server. Analytics totals, not an accounting ledger."
+  empty: "No orders in this range"
+  emptyHint: "Report purchases from your server as described below to see revenue here."
+  emptyFiltered: "No orders match the filter"
+  emptyFilteredHint: "Change the filter or the time range to see other orders."
+  loadFailed: "Revenue could not be loaded."
+  currency: "Currency"
+  kind: "Order type"
+  allKinds: "All order types"
+  kindOneTime: "One-time"
+  kindInitial: "First subscription"
+  kindRenewal: "Renewal"
+  unclassified: "Unclassified"
+  gross: "Gross"
+  refunds: "Refunds"
+  net: "Net"
+  orders: "Orders"
+  averageOrderValue: "Avg. order value"
+  linkedOrders: "Linked to a visitor"
+  allLinked: "Every order is linked"
+  notLinked: "{none} without identity · {missing} with an unknown visit"
+  filterNotice: "The filter selects orders, and refunds follow their order. Refunds without a matching purchase are not counted."
+  scopeNotice: "With this filter scope, every order of a matching session or visitor is counted. Orders without that identity are left out."
+  unmatchedRefunds: "Refunds without a matching purchase"
+  currencyMismatchedRefunds: "Refunds in a different currency than their purchase"
+  overRefundedOrders: "Orders refunded more than their purchase amount"
+  trendTitle: "Revenue trend"
+  campaign: "Campaign"
+  country: "Country"
+  device: "Device"
+  unattributed: "No linked visit"
+  otherValues: "{count} more values"
+  noCampaign: "No campaign"
+  ordersTitle: "Orders"
+  searchOrders: "Search order ID"
+  ordersEmpty: "No matching orders"
+  time: "Time"
+  orderId: "Order ID"
+  amount: "Amount"
+  refundStatus: "Refund"
+  allRefundStates: "All refund states"
+  refundNone: "Not refunded"
+  refundPartial: "Partly refunded"
+  refundFull: "Refunded"
+  visitNotFound: "Visit not found"
+  noIdentity: "No identity"
+  orderDetails: "Order details"
+  paid: "Paid"
+  purchase: "Purchase"
+  refundId: "Refund ID"
+  transactions: "Transactions"
+  extraData: "Additional data"
+  noExtraData: "This event has no additional data"
+  technicalDetails: "Technical details"
+  orderUnlinked: "This order has no linked visit, so its source and visitor are unknown."
+  orderNoPurchase: "No purchase was found for this refund."
+  orderOtherCurrency: "A refund in another currency is not included in the refunded amount."
+  orderOverRefunded: "The refunds are higher than the purchase amount."
+  orderRefundsLimited: "Showing {shown} of {total} refunds. The amounts above include all of them."
+  cumulative: "Cumulative revenue"
+  viewRevenue: "Revenue"
+  viewComposition: "Composition"
+  compositionBy: "Compose by"
+  otherSeries: "Other"
+  cumulativeGross: "Total gross"
+  cumulativeOrders: "Total orders"
+  conversionRate: "Conversion rate"
+  conversionDetail: "{buyers} buyers of {visitors} visitors"
+  revenuePerVisitor: "Revenue per visitor"
+  revenuePerVisitorShort: "Per visitor"
+  revenuePerVisitorDetail: "Gross divided by all visitors"
+  visitorsUnavailable: "Not available with a filter on events or order types"
+  orderPage: "Order page"
+  grossDetail: "Paid by customers, with tax and shipping"
+  refundsDetail: "{share} of gross"
+  netDetail: "Gross minus refunds"
+  ordersDetail: "{count} refunds"
+  averageDetail: "Gross divided by orders"
+  guide:
+    title: "Set up revenue"
+    description: "Report confirmed purchases and refunds from your server."
+    apiKey: "Run this code on your server. The API key needs the events:system:write scope and must not be part of a web page."
+    visit:
+      title: "Link the visitor"
+      description: "Read the visit ID at checkout, so that the order has a source and a visitor."
+      usage: "Read it when the order is created and save it with the order. A payment callback has no browser to read it from."
+      missing: "It is null if the visitor has not agreed to analytics or the tracking script is not running. The order still counts as revenue, but has no source."
+    purchase:
+      title: "Report a purchase"
+      description: "Send @purchase once the payment is confirmed."
+      amount: "amountMinor is the total the customer paid, including tax and shipping, in the smallest unit of the currency: 1999 for 19.99 USD, 500 for 500 JPY."
+      kind: "kind is optional: one_time for a single purchase, initial for the first payment of a subscription, renewal for later ones."
+      repeat: "If a request fails, retry it with the same eventId; nothing is counted twice. Only the first report of an order ID is kept. Orders can be reported up to 30 days later."
+    refund:
+      title: "Report a refund"
+      description: "Send @refund once a full or partial refund is done."
+      usage: "orderId and currency must match the purchase, and each refund needs its own refundId. No visit ID is needed, because the source comes from the purchase."
 goals:
   title: Goals
   subtitle: Measure conversion from a single reusable event or page condition.

@@ -1,0 +1,482 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { LayerManagerProvider } from "@insightflare/ui/layer-manager";
+import { TooltipProvider } from "@insightflare/ui/tooltip";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { RevenueClientPage } from "@/components/dashboard/site-pages/revenue/revenue-client-page";
+import { createRevenueMetricItems } from "@/components/dashboard/site-pages/revenue/revenue-metrics";
+import {
+  COMPOSITION_SERIES,
+  createOrderTrend,
+  createRevenueComposition,
+  createRevenueTrend,
+} from "@/components/dashboard/site-pages/revenue/revenue-trend";
+import { TimeZoneProvider } from "@/components/time-zone-provider";
+import { fetchEventRecordDetail } from "@/lib/dashboard/client/data/index";
+import {
+  fetchRevenueBreakdown,
+  fetchRevenueBreakdownTrend,
+  fetchRevenueOrders,
+  fetchRevenueReport,
+} from "@/lib/dashboard/client/data/revenue";
+import { getMessages } from "@/lib/i18n/messages";
+import type {
+  RevenueBreakdownTrend,
+  RevenueCurrencyReport,
+  RevenueReport,
+} from "@/lib/revenue/report";
+
+vi.mock("@/lib/dashboard/client/data/revenue", () => ({
+  fetchRevenueReport: vi.fn(),
+  fetchRevenueBreakdown: vi.fn(),
+  fetchRevenueBreakdownTrend: vi.fn(),
+  fetchRevenueOrders: vi.fn(),
+}));
+vi.mock("@/lib/dashboard/client/data/index", async (original) => ({
+  ...(await original<object>()),
+  fetchEventRecordDetail: vi.fn(async () => ({ ok: true, data: null })),
+}));
+vi.mock("@/components/dashboard/site-pages/events/event-detail-drawer", () => ({
+  EventDetailDrawer: ({ open }: { open: boolean }) =>
+    open ? <div data-order-event /> : null,
+}));
+vi.mock(
+  "@/components/dashboard/site-pages/sessions/session-detail-client-page",
+  () => ({
+    SessionDetailClientPage: ({ sessionId }: { sessionId: string }) => (
+      <div data-session={sessionId} />
+    ),
+  }),
+);
+vi.mock(
+  "@/components/dashboard/site-pages/visitors/visitor-detail-client-page",
+  () => ({
+    VisitorDetailClientPage: ({ visitorId }: { visitorId: string }) => (
+      <div data-visitor={visitorId} />
+    ),
+  }),
+);
+
+const messages = getMessages("en");
+const labels = messages.revenue;
+
+const usd: RevenueCurrencyReport = {
+  currency: "USD",
+  exponent: 2,
+  grossMinor: "9007199254740993",
+  refundsMinor: "250",
+  netMinor: "9007199254740743",
+  orders: 4,
+  refunds: 1,
+  averageOrderValueMinor: "2251799813685248",
+  buyers: 2,
+  identity: { visit: 1, direct: 1, missing: 1, none: 1 },
+  points: [
+    { bucket: 1, grossMinor: "300", refundsMinor: "250", orders: 1 },
+    { bucket: 2, grossMinor: "0", refundsMinor: "50", orders: 0 },
+  ],
+};
+const jpy: RevenueCurrencyReport = {
+  ...usd,
+  currency: "JPY",
+  exponent: 0,
+  grossMinor: "500",
+  refundsMinor: "0",
+  netMinor: "500",
+  orders: 1,
+};
+const report = (
+  currencies: RevenueCurrencyReport[],
+  unmatchedRefunds = 0,
+): RevenueReport => ({
+  timestamps: [0, 86_400_000, 172_800_000],
+  visitors: 80,
+  currencies,
+  diagnostics: {
+    unmatchedRefunds,
+    currencyMismatchedRefunds: 0,
+    overRefundedOrders: 0,
+  },
+});
+
+describe("revenue numbers", () => {
+  it("shows exact amounts, changes and the share of linked orders", () => {
+    const items = createRevenueMetricItems({
+      locale: "en",
+      labels,
+      report: usd,
+      previous: { ...usd, orders: 2, refundsMinor: "125" },
+      visitors: 80,
+      previousVisitors: 40,
+      comparisonLabel: "Before",
+    });
+    const byId = Object.fromEntries(items.map((item) => [item.id, item]));
+    expect(byId.gross).toMatchObject({
+      value: "90,071,992,547,409.93",
+      change: { direction: "flat", tone: "neutral" },
+    });
+    expect(byId.orders?.change).toMatchObject({
+      value: "+100.0%",
+      tone: "positive",
+    });
+    expect(byId.refunds).toMatchObject({
+      detail: "Before: 1.25",
+      change: { direction: "up", tone: "negative" },
+    });
+    expect(byId.linkedOrders).toMatchObject({
+      value: "50%",
+      detail: "1 without identity · 1 with an unknown visit",
+    });
+  });
+
+  it("does not compare with a period that had no such currency", () => {
+    const [gross, , , , average] = createRevenueMetricItems({
+      locale: "en",
+      labels,
+      report: usd,
+      previous: undefined,
+      visitors: 80,
+      previousVisitors: 40,
+      comparisonLabel: "Before",
+    });
+    expect(gross).toMatchObject({ detail: "Before: 0.00", change: undefined });
+    expect(average).toMatchObject({ detail: "Before: —", change: undefined });
+  });
+
+  it("explains each number when nothing is compared", () => {
+    const items = createRevenueMetricItems({
+      locale: "en",
+      labels,
+      report: { ...usd, grossMinor: "1000" },
+      previous: null,
+      visitors: 80,
+      previousVisitors: 40,
+      comparisonLabel: "",
+    });
+    expect(items.every((item) => item.detail)).toBe(true);
+    expect(items[1]?.detail).toBe("25% of gross");
+  });
+
+  it("relates orders to visitors", () => {
+    const items = (visitors: number | null, previous: typeof usd | null) =>
+      Object.fromEntries(
+        createRevenueMetricItems({
+          locale: "en",
+          labels,
+          report: { ...usd, grossMinor: "1000" },
+          previous,
+          visitors,
+          previousVisitors: 40,
+          comparisonLabel: "Before",
+        }).map((item) => [item.id, item]),
+      );
+    const alone = items(80, null);
+    expect(alone.conversionRate).toMatchObject({
+      value: "2.5%",
+      detail: "2 buyers of 80 visitors",
+    });
+    expect(alone.revenuePerVisitor!.value).toBe("0.125");
+    const compared = items(80, { ...usd, grossMinor: "1000", buyers: 2 });
+    expect(compared.conversionRate).toMatchObject({
+      detail: "Before: 5%",
+      change: expect.objectContaining({ value: "-50.0%" }),
+    });
+    expect(compared.revenuePerVisitor!.detail).toBe("Before: 0.25");
+    const unknown = items(null, null);
+    expect(unknown.conversionRate).toMatchObject({
+      value: "—",
+      detail: labels.visitorsUnavailable,
+    });
+    expect(unknown.revenuePerVisitor!.value).toBe("—");
+  });
+
+  it("fills buckets without orders", () => {
+    expect(createRevenueTrend([0, 1, 2], usd)).toEqual([
+      { timestampMs: 0, grossMinor: "0", refundsMinor: "0" },
+      { timestampMs: 1, grossMinor: "300", refundsMinor: "250" },
+      { timestampMs: 2, grossMinor: "0", refundsMinor: "50" },
+    ]);
+    expect(createRevenueTrend([0], undefined)).toHaveLength(1);
+  });
+});
+
+describe("revenue composition", () => {
+  const trend = (
+    values: readonly (readonly [string | null, number, number])[],
+  ): RevenueBreakdownTrend => ({
+    timestamps: [0, 1],
+    items: values.map(([value, first, second]) => ({
+      value,
+      grossMinor: String(first + second),
+      refundsMinor: "0",
+      netMinor: String(first + second),
+      orders: 1,
+      points: [
+        { bucket: 0, grossMinor: String(first) },
+        { bucket: 1, grossMinor: String(second) },
+      ],
+    })),
+    other: null,
+  });
+  const text = {
+    value: (value: string | null) => value ?? "no visit",
+    other: "Other",
+  };
+
+  it("stacks the largest values and adds up the rest", () => {
+    const values = Array.from(
+      { length: COMPOSITION_SERIES + 2 },
+      (_, index) => [`site-${index}.com`, 10, 1] as const,
+    );
+    const { series, data } = createRevenueComposition(
+      trend([...values, [null, 5, 0]]),
+      undefined,
+      text,
+    );
+    expect(series.map((item) => item.displayLabel)).toEqual([
+      ...values.slice(0, COMPOSITION_SERIES).map(([value]) => value),
+      "Other",
+      "no visit",
+    ]);
+    // Neither can be used as a filter.
+    expect(series.filter((item) => item.isOther)).toHaveLength(2);
+    expect(data[0]).toMatchObject({ value0: 10, other: 20, unlinked: 5 });
+    expect(data.map((point) => point.totalEvents)).toEqual([95, 9]);
+  });
+
+  it("compares the same values in both periods", () => {
+    const { series, comparisonData } = createRevenueComposition(
+      trend([["a.com", 3, 0]]),
+      trend([
+        ["b.com", 9, 0],
+        ["a.com", 1, 0],
+      ]),
+      text,
+    );
+    expect(series.map((item) => item.eventName)).toEqual(["a.com", "b.com"]);
+    expect(comparisonData?.[0]).toMatchObject({ value0: 1, value1: 9 });
+  });
+
+  it("counts orders per bucket", () => {
+    expect(
+      createOrderTrend([0, 1, 2], usd).map((point) => point.orders),
+    ).toEqual([0, 1, 0]);
+  });
+});
+
+describe("RevenueClientPage", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let client: QueryClient;
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    globalThis.window.history.replaceState(null, "", "/en/app/t/s/revenue");
+    vi.mocked(fetchRevenueBreakdown).mockResolvedValue({
+      items: [
+        {
+          value: "direct",
+          grossMinor: "300",
+          refundsMinor: "250",
+          netMinor: "50",
+          orders: 1,
+        },
+        {
+          value: null,
+          grossMinor: "900",
+          refundsMinor: "0",
+          netMinor: "900",
+          orders: 2,
+        },
+      ],
+      other: null,
+    });
+    vi.mocked(fetchRevenueOrders).mockResolvedValue({
+      items: [
+        {
+          eventId: "e1",
+          orderId: "order-1",
+          occurredAt: 0,
+          currency: "USD",
+          exponent: 2,
+          amountMinor: "300",
+          refundedMinor: "250",
+          kind: "renewal",
+          identity: "visit",
+          sessionId: "session-1",
+          visitorId: "visitor-1",
+          userId: null,
+          channel: "direct",
+          referrer: "",
+          campaign: "",
+          pathname: "/checkout",
+          country: "DE",
+          region: "",
+          device: "desktop",
+          browser: "Chrome",
+          os: "Windows",
+        },
+      ],
+      pagination: { limit: 50, returned: 1, hasMore: false, nextCursor: null },
+    });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    client.clear();
+    container.remove();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  async function render() {
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <TimeZoneProvider>
+            <LayerManagerProvider>
+              <TooltipProvider>
+                <RevenueClientPage
+                  locale="en"
+                  messages={messages}
+                  siteId="site-1"
+                  pathname="/en/app/t/s/revenue"
+                />
+              </TooltipProvider>
+            </LayerManagerProvider>
+          </TimeZoneProvider>
+        </QueryClientProvider>,
+      );
+    });
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(client.isFetching()).toBe(0);
+      expect(fetchRevenueReport).toHaveBeenCalled();
+    });
+  }
+  /** Reads that depend on the report start after it has arrived. */
+  const shows = (text: string) =>
+    vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.textContent).toContain(text);
+    });
+  const row = (text: string) =>
+    Array.from(container.querySelectorAll<HTMLElement>("tr")).find((item) =>
+      item.textContent?.includes(text),
+    )!;
+
+  it("opens the currency with the most orders and the event of an order", async () => {
+    vi.mocked(fetchRevenueReport).mockResolvedValue(report([usd, jpy], 3));
+    await render();
+    expect(fetchRevenueBreakdown).toHaveBeenCalledWith(
+      "site-1",
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ currency: "USD", dimension: "channel" }),
+    );
+    expect(fetchRevenueBreakdown).toHaveBeenCalledWith(
+      "site-1",
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ currency: "USD", dimension: "country" }),
+    );
+    expect(container.textContent).toContain(`${labels.unmatchedRefunds}: 3`);
+    await shows(labels.unattributed);
+    await shows("order-1");
+    expect(row("order-1").textContent).toContain(labels.refundPartial);
+    await act(async () => row("order-1").click());
+    expect(document.querySelector("[data-order-event]")).not.toBeNull();
+    expect(fetchEventRecordDetail).toHaveBeenCalledWith(
+      "site-1",
+      "e1",
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(globalThis.window.location.search).toContain("detail=e1");
+  });
+
+  it("opens the visitor of an order without its event", async () => {
+    vi.mocked(fetchRevenueReport).mockResolvedValue(report([usd]));
+    await render();
+    await shows("visitor-1");
+    await act(async () =>
+      row("order-1").querySelector<HTMLButtonElement>("button")!.click(),
+    );
+    expect(document.querySelector('[data-visitor="visitor-1"]')).not.toBeNull();
+    expect(document.querySelector("[data-order-event]")).toBeNull();
+  });
+
+  it("reads the composition only when it is shown", async () => {
+    vi.mocked(fetchRevenueReport).mockResolvedValue(report([usd]));
+    vi.mocked(fetchRevenueBreakdownTrend).mockResolvedValue({
+      timestamps: [0, 86_400_000, 172_800_000],
+      items: [
+        {
+          value: "direct",
+          grossMinor: "300",
+          refundsMinor: "0",
+          netMinor: "300",
+          orders: 1,
+          points: [{ bucket: 1, grossMinor: "300" }],
+        },
+      ],
+      other: null,
+    });
+    await render();
+    expect(fetchRevenueBreakdownTrend).not.toHaveBeenCalled();
+    const tab = Array.from(
+      container.querySelectorAll<HTMLElement>('[role="tab"]'),
+    ).find((item) => item.textContent === labels.viewComposition)!;
+    await act(async () => {
+      tab.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+      );
+      tab.click();
+    });
+    await shows(labels.cumulativeGross);
+    expect(fetchRevenueBreakdownTrend).toHaveBeenCalledWith(
+      "site-1",
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ currency: "USD", dimension: "channel" }),
+    );
+    await shows("3.00");
+  });
+
+  it("reads the currency from the address", async () => {
+    globalThis.window.history.replaceState(null, "", "?currency=JPY");
+    vi.mocked(fetchRevenueReport).mockResolvedValue(report([usd, jpy]));
+    await render();
+    expect(fetchRevenueOrders).toHaveBeenCalledWith(
+      "site-1",
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ currency: "JPY" }),
+    );
+  });
+
+  it("explains how to send orders and reports a failed read", async () => {
+    vi.mocked(fetchRevenueReport).mockResolvedValue(report([]));
+    await render();
+    expect(container.textContent).toContain(labels.emptyHint);
+    expect(fetchRevenueOrders).not.toHaveBeenCalled();
+    vi.mocked(fetchRevenueReport).mockRejectedValue(new Error("nope"));
+    await act(async () => {
+      await client.resetQueries();
+    });
+    await shows(labels.loadFailed);
+  });
+});

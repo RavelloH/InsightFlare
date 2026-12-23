@@ -26,6 +26,7 @@ import {
   RiListCheck3,
   RiMapPin2Line,
   RiMegaphoneLine,
+  RiMoneyDollarCircleLine,
   RiPlugLine,
   RiPulseLine,
   RiRepeatLine,
@@ -58,6 +59,7 @@ type AnalyticsTabKey =
   | "events"
   | "funnels"
   | "goals"
+  | "revenue"
   | "visitors"
   | "retention"
   | "geo"
@@ -120,6 +122,7 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "events") return RiFlashlightLine;
   if (key === "funnels") return RiFilter2Line;
   if (key === "goals") return RiTargetLine;
+  if (key === "revenue") return RiMoneyDollarCircleLine;
   if (key === "visitors") return RiUser3Line;
   if (key === "retention") return RiRepeatLine;
   if (key === "geo") return RiMapPin2Line;

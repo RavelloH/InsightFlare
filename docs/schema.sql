@@ -340,6 +340,7 @@ CREATE INDEX idx_events_direct_visitor_time ON events(site_pk, visitor_id, occur
 CREATE INDEX idx_events_purchase_currency ON events(site_pk, json_extract(properties_json, '$.currency'), occurred_at, purchase_amount_minor_gen) WHERE event_name_id = -1;
 CREATE UNIQUE INDEX idx_events_purchase_order ON events(site_pk, json_extract(properties_json, '$.orderId')) WHERE event_name_id = -1;
 CREATE UNIQUE INDEX idx_events_refund_id ON events(site_pk, json_extract(properties_json, '$.refundId')) WHERE event_name_id = -2;
+CREATE INDEX idx_events_refund_order ON events(site_pk, json_extract(properties_json, '$.orderId')) WHERE event_name_id = -2;
 CREATE INDEX idx_events_site_name_time ON events(site_pk, event_name_id, occurred_at);
 CREATE INDEX idx_events_site_time ON events(site_pk, occurred_at);
 CREATE INDEX idx_events_site_visit_time ON events(site_pk, visit_id, occurred_at) WHERE visit_id IS NOT NULL;
@@ -920,4 +921,5 @@ INSERT INTO d1_migrations (name) VALUES
   ('0060_mcp_site_onboarding.sql'),
   ('0061_oauth_dynamic_authorization.sql'),
   ('0062_project_model.sql'),
-  ('0063_tracker_observation_events.sql');
+  ('0063_tracker_observation_events.sql'),
+  ('0064_refund_order_index.sql');

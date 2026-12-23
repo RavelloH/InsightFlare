@@ -8,9 +8,7 @@ import {
   ChartTooltipIndicator,
   createChartNumberFormatter,
 } from "@insightflare/ui/chart";
-import { Skeleton } from "@insightflare/ui/skeleton";
 import { Spinner } from "@insightflare/ui/spinner";
-import { RiSearchLine } from "@remixicon/react";
 import {
   Bar,
   BarChart,
@@ -39,6 +37,7 @@ import {
   createChartTooltipDateFormatter,
 } from "./chart-time";
 import { addZonedInterval, startOfZonedInterval } from "./time-zone";
+import { TrendLegend } from "./trend-legend";
 import type {
   ChartLocale as Locale,
   DashboardInterval,
@@ -75,6 +74,7 @@ export interface EventTrendLegendProps {
   locale: Locale;
   dateFormatter: Intl.DateTimeFormat;
   comparisonLabel?: string;
+  formatValue?: (value: number) => string;
   onSelectEvent?: (eventName: string) => void;
 }
 export interface EventTrendBarChartProps extends ChartAnnotationOptions {
@@ -95,6 +95,9 @@ export interface EventTrendBarChartProps extends ChartAnnotationOptions {
   comparisonFrom?: number;
   comparisonTo?: number;
   comparisonLabel?: string;
+  /** For values that are not counts, such as amounts in minor units. */
+  formatValue?: (value: number) => string;
+  formatAxisValue?: (value: number) => string;
   onSelectEvent?: (eventName: string) => void;
   className?: string;
 }
@@ -337,6 +340,7 @@ function EventTrendTooltip({
   currentPeriodLabel,
   comparisonSeries,
   comparisonLabel,
+  formatValue = (value) => numberFormat(locale, value),
 }: {
   active?: boolean;
   payload?: Array<{
@@ -353,6 +357,7 @@ function EventTrendTooltip({
   currentPeriodLabel?: string;
   comparisonSeries?: ReadonlyArray<EventTrendChartSeries>;
   comparisonLabel?: string;
+  formatValue?: (value: number) => string;
 }) {
   if (!active || !payload?.length) return null;
 
@@ -409,7 +414,7 @@ function EventTrendTooltip({
               <div className="flex flex-1 items-center justify-between gap-3 leading-none">
                 <span className="text-muted-foreground">{item.label}</span>
                 <span className="font-mono font-semibold tabular-nums text-foreground">
-                  {numberFormat(locale, item.value)}
+                  {formatValue(item.value)}
                 </span>
               </div>
             </div>
@@ -424,7 +429,7 @@ function EventTrendTooltip({
                   {currentLabel} · {activeSeries.displayLabel}
                 </span>
                 <span className="font-mono font-semibold tabular-nums text-foreground">
-                  {numberFormat(locale, activeValue)}
+                  {formatValue(activeValue)}
                 </span>
               </div>
             </div>
@@ -436,7 +441,7 @@ function EventTrendTooltip({
                     {resolvedComparisonLabel} · {comparisonItem.displayLabel}
                   </span>
                   <span className="font-mono font-semibold tabular-nums text-foreground">
-                    {numberFormat(locale, comparisonValue)}
+                    {formatValue(comparisonValue)}
                   </span>
                 </div>
               </div>
@@ -458,7 +463,7 @@ function EventTrendTooltip({
           <span className="text-muted-foreground">{totalLabel}</span>
         </div>
         <span className="font-mono font-semibold tabular-nums text-foreground">
-          {numberFormat(locale, Math.max(0, Number(row.totalEvents ?? 0)))}
+          {formatValue(Math.max(0, Number(row.totalEvents ?? 0)))}
         </span>
       </div>
       {activeSeries && activeValue !== null ? (
@@ -471,7 +476,7 @@ function EventTrendTooltip({
               </span>
             </div>
             <span className="font-mono font-semibold tabular-nums text-foreground">
-              {numberFormat(locale, activeValue)}
+              {formatValue(activeValue)}
             </span>
           </div>
         </div>
@@ -491,6 +496,7 @@ export const EventTrendLegend = memo(function EventTrendLegend({
   locale,
   dateFormatter,
   comparisonLabel,
+  formatValue = (value) => numberFormat(locale, value),
   onSelectEvent,
 }: EventTrendLegendProps) {
   const totals = useMemo(() => {
@@ -510,29 +516,25 @@ export const EventTrendLegend = memo(function EventTrendLegend({
   const hasComparison = Boolean(comparisonData && comparisonSeries?.length);
 
   return (
-    <div className="flex flex-col gap-4 border-t border-border/40 pt-4">
-      <div className="flex items-center justify-between text-xs">
-        <span className="font-medium text-muted-foreground">
-          <AutoTransition>
-            {hoveredPoint ? (
-              <span
-                key={`event-trend-hovered-${hoveredPoint.timestampMs}`}
-                className="inline-flex items-center gap-1.5 font-medium text-primary"
-              >
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-none bg-primary/60 opacity-75" />
-                  <span className="relative inline-flex h-2 w-2 rounded-none bg-primary" />
-                </span>
-                {dateFormatter.format(
-                  new Date(Number(hoveredPoint.timestampMs ?? 0)),
-                )}
-              </span>
-            ) : (
-              <span key="event-trend-cumulative">{cumulativeLabel}</span>
-            )}
-          </AutoTransition>
-        </span>
-        {hasComparison ? (
+    <TrendLegend
+      items={series.map((item) => ({
+        key: item.key,
+        label: item.displayLabel,
+        color: item.color,
+        value: formatValue(
+          Math.max(0, Number((hoveredPoint ?? totals)[item.key] ?? 0)),
+        ),
+        onSelect:
+          !item.isOther && onSelectEvent
+            ? () => onSelectEvent(item.eventName)
+            : undefined,
+      }))}
+      hoveredTimestampMs={hoveredPoint ? hoveredPoint.timestampMs : null}
+      cumulativeLabel={cumulativeLabel}
+      dateFormatter={dateFormatter}
+      loading={loading}
+      aside={
+        hasComparison ? (
           <span className="flex items-center gap-3 font-medium text-[11px] text-muted-foreground">
             <span>{totalLabel}</span>
             <span className="text-chart-secondary-3">
@@ -543,75 +545,9 @@ export const EventTrendLegend = memo(function EventTrendLegend({
           <span className="font-medium text-[11px] text-muted-foreground">
             {totalLabel}
           </span>
-        )}
-      </div>
-
-      <AutoTransition
-        initial={false}
-        className="grid grid-cols-1 gap-x-6 gap-y-0.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
-        aria-busy={loading}
-        transitionKey={loading && series.length === 0 ? "loading" : "ready"}
-        duration={0.2}
-        presenceMode="wait"
-      >
-        {loading && series.length === 0
-          ? Array.from({ length: 5 }, (_, index) => (
-              <div
-                key={`event-trend-legend-skeleton-${index}`}
-                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-2.5 py-1"
-                aria-hidden="true"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <Skeleton className="size-2.5 shrink-0" />
-                  <Skeleton className="h-4 w-20" />
-                </div>
-                <Skeleton className="h-4 w-12" />
-              </div>
-            ))
-          : series.map((item) => {
-              const currentValue = hoveredPoint
-                ? Math.max(0, Number(hoveredPoint[item.key] ?? 0))
-                : Math.max(0, Number(totals[item.key] ?? 0));
-              const clickable = !item.isOther && Boolean(onSelectEvent);
-
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  disabled={!clickable}
-                  onClick={() => onSelectEvent?.(item.eventName)}
-                  className={cn(
-                    "group/event-trend-item grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-none border-0 bg-transparent px-2.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60",
-                    clickable
-                      ? "cursor-pointer hover:bg-accent/40"
-                      : "cursor-default text-muted-foreground",
-                  )}
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span
-                      className="size-2.5 shrink-0 rounded-none"
-                      style={{ backgroundColor: item.color }}
-                    />
-                    <span className="truncate text-xs font-medium text-foreground">
-                      {item.displayLabel}
-                    </span>
-                    {clickable ? (
-                      <RiSearchLine className="size-[1.2em] shrink-0 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/event-trend-item:opacity-100 group-focus-visible/event-trend-item:opacity-100" />
-                    ) : null}
-                  </div>
-                  <AutoTransition>
-                    <span
-                      key={`${item.key}/${currentValue}`}
-                      className="font-mono text-xs font-semibold tabular-nums text-foreground"
-                    >
-                      {numberFormat(locale, currentValue)}
-                    </span>
-                  </AutoTransition>
-                </button>
-              );
-            })}
-      </AutoTransition>
-    </div>
+        )
+      }
+    />
   );
 });
 export const EventTrendBarChart = memo(function EventTrendBarChart({
@@ -632,6 +568,8 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
   comparisonFrom = from,
   comparisonTo = to,
   comparisonLabel,
+  formatValue,
+  formatAxisValue,
   onSelectEvent,
   className,
   annotations,
@@ -690,10 +628,11 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
     timeZone,
     interval,
   );
-  const yAxisNumberFormatter = useMemo(
-    () => createChartNumberFormatter(intlLocale(locale)),
-    [locale],
-  );
+  const formatAxis = useMemo(() => {
+    if (formatAxisValue) return formatAxisValue;
+    const formatter = createChartNumberFormatter(intlLocale(locale));
+    return (value: number) => formatter.format(value);
+  }, [formatAxisValue, locale]);
   const yAxisWidth = useMemo(() => {
     const labels = chartData.map((row) => {
       const currentTotal = Math.max(0, Number(row.totalEvents ?? 0));
@@ -706,12 +645,10 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
             ),
           )
         : 0;
-      return yAxisNumberFormatter.format(
-        Math.max(currentTotal, comparisonTotal),
-      );
+      return formatAxis(Math.max(currentTotal, comparisonTotal));
     });
     return calculateChartYAxisWidth(labels, 4);
-  }, [chartData, hasComparison, yAxisNumberFormatter]);
+  }, [chartData, formatAxis, hasComparison]);
   const chartConfig = useMemo(() => {
     const config = series.reduce((result, item) => {
       result[item.key] = {
@@ -832,9 +769,7 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
               />
               <YAxis
                 width={yAxisWidth}
-                tickFormatter={(value) =>
-                  yAxisNumberFormatter.format(Number(value ?? 0))
-                }
+                tickFormatter={(value) => formatAxis(Number(value ?? 0))}
                 allowDecimals={false}
                 tickLine={false}
                 axisLine={false}
@@ -880,6 +815,7 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
                     }
                     currentPeriodLabel={currentPeriodLabel}
                     dateFormatter={tooltipFormatter}
+                    formatValue={formatValue}
                     locale={locale}
                     series={series}
                     totalLabel={totalLabel}
@@ -972,6 +908,7 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
         locale={locale}
         dateFormatter={tooltipFormatter}
         comparisonLabel={comparisonLabel}
+        formatValue={formatValue}
         onSelectEvent={onSelectEvent}
       />
     </div>

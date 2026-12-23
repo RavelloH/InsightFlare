@@ -31,3 +31,22 @@ export function formatRatio(value: number | null, locale: string): string {
     maximumFractionDigits: 2,
   }).format(value);
 }
+
+/**
+ * An amount divided by a count, such as revenue per visitor. It is an average,
+ * so it is rounded; small ones keep two more digits than the currency.
+ */
+export function formatMinorAverage(
+  minor: string,
+  count: number | null | undefined,
+  exponent: number | null,
+  locale: string,
+): string {
+  if (!count) return "—";
+  const scale = exponent ?? 0;
+  const value = Number(minor) / count / 10 ** scale;
+  return new Intl.NumberFormat(locale, {
+    minimumFractionDigits: scale,
+    maximumFractionDigits: Math.abs(value) < 1 ? scale + 2 : scale,
+  }).format(value);
+}

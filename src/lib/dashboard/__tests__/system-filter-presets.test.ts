@@ -49,8 +49,8 @@ describe("system filter presets", () => {
       );
     }
 
-    expect(SYSTEM_FILTER_PRESETS).toHaveLength(110);
-    expect(SYSTEM_FILTER_PRESET_IDS).toHaveLength(110);
+    expect(SYSTEM_FILTER_PRESETS).toHaveLength(114);
+    expect(SYSTEM_FILTER_PRESET_IDS).toHaveLength(114);
     expect(SYSTEM_FILTER_PRESET_IDS).toEqual(
       SYSTEM_FILTER_PRESETS.map((item) => item.id),
     );
@@ -101,6 +101,10 @@ describe("system filter presets", () => {
       "errorEvents",
       "signupNoPurchase",
       "purchaseWithoutRefund",
+      "confirmedOrders",
+      "confirmedRenewals",
+      "confirmedRepeatBuyers",
+      "confirmedSpend",
       "pageAndEventSession",
       "eventHeavySession",
       "highEventRatio",

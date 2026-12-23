@@ -251,16 +251,21 @@ export function executePrivateQuery(
       ),
     );
   }
-  if (input.pathname === "revenue-summary") {
-    return import("./protocol/revenue").then(
-      ({ handleRevenueSummaryContract }) =>
-        handleRevenueSummaryContract(
-          input.env,
-          input.siteId,
-          input.url,
-          ctx,
-          queryContext,
-        ),
+  if (
+    input.pathname === "revenue-report" ||
+    input.pathname === "revenue-breakdown" ||
+    input.pathname === "revenue-orders"
+  ) {
+    const operation = input.pathname;
+    return import("./protocol/revenue").then(({ handleRevenueContract }) =>
+      handleRevenueContract(
+        input.env,
+        input.siteId,
+        operation,
+        input.url,
+        ctx,
+        queryContext,
+      ),
     );
   }
   if (input.pathname === "events-summary") {

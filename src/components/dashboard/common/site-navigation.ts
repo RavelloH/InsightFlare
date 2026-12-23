@@ -16,7 +16,7 @@ const SITE_NAVIGATION = [
     ],
   },
   { key: "events", sections: ["events"] },
-  { key: "conversions", sections: ["funnels", "goals"] },
+  { key: "conversions", sections: ["funnels", "goals", "revenue"] },
   { key: "performance", sections: ["performance"] },
   { key: "settings", sections: ["settings"] },
 ] as const;

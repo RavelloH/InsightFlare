@@ -18,6 +18,7 @@ const ALL = pages(
   "events",
   "funnels",
   "goals",
+  "revenue",
   "retention",
   "geo",
   "devices",

@@ -73,6 +73,14 @@ export type {
 } from "./request-observation-trend-chart";
 export { RequestObservationTrendChart } from "./request-observation-trend-chart";
 export type {
+  RevenueTrendAmounts,
+  RevenueTrendChartLabels,
+  RevenueTrendChartProps,
+  RevenueTrendPoint,
+} from "./revenue-trend-chart";
+export { RevenueTrendChart } from "./revenue-trend-chart";
+export { revenueTrendChartContract } from "./revenue-trend-chart.contract";
+export type {
   ShareTrendAreaChartProps,
   ShareTrendAreaPoint,
   ShareTrendAreaSeries,
