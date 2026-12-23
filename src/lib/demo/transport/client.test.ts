@@ -356,3 +356,79 @@ describe("Demo browser Worker transport", () => {
     expect(FakeWorker.instances[0]!.terminate).toHaveBeenCalledOnce();
   });
 });
+
+describe("Demo browser Worker transport failures", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    FakeWorker.instances = [];
+    vi.stubGlobal("Worker", FakeWorker);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("rejects a read the Worker cannot accept and sends the next one", async () => {
+    const { fetchDemoBrowserJson } = await import("../transport/client");
+    const post = vi
+      .spyOn(FakeWorker.prototype, "postMessage")
+      .mockImplementationOnce(() => {
+        throw "not cloneable";
+      });
+    await expect(fetchDemoBrowserJson("/bad")).rejects.toThrow("not cloneable");
+    post.mockRestore();
+    const good = fetchDemoBrowserJson("/good");
+    const instance = FakeWorker.instances[0]!;
+    instance.reply({ id: -1, result: { status: 200, payload: "stale" } });
+    instance.reply({ id: instance.messages[0]!.id, error: "calculation" });
+    await expect(good).rejects.toThrow("calculation");
+  });
+
+  it("closes sockets and reads when a message cannot be read", async () => {
+    const { fetchDemoBrowserJson, openDemoSocket } =
+      await import("../transport/client");
+    const events: unknown[] = [];
+    openDemoSocket({} as never, (event) => events.push(event));
+    const read = fetchDemoBrowserJson("/read");
+    const instance = FakeWorker.instances[0]!;
+    instance.onmessageerror!();
+    await expect(read).rejects.toThrow("could not be read");
+    expect(instance.terminate).toHaveBeenCalledOnce();
+    expect(events).toEqual([
+      expect.objectContaining({ event: "close", code: 1011 }),
+    ]);
+    // Late replies from the discarded Worker are ignored.
+    instance.reply({ id: 1, result: { status: 200, payload: "late" } });
+    instance.onerror!();
+    expect(events).toHaveLength(1);
+  });
+
+  it("forgets a socket the Worker closed or refused", async () => {
+    const { openDemoSocket } = await import("../transport/client");
+    const events: unknown[] = [];
+    openDemoSocket({} as never, (event) => events.push(event));
+    const instance = FakeWorker.instances[0]!;
+    const { socketId } = instance.sockets[0]!;
+    const close = { socketId, event: "close" } as never;
+    instance.reply(close);
+    instance.reply(close);
+    expect(events).toHaveLength(1);
+    vi.spyOn(FakeWorker.prototype, "postMessage").mockImplementationOnce(() => {
+      throw new Error("closed port");
+    });
+    expect(() => openDemoSocket({} as never, () => {})).toThrow("closed port");
+  });
+
+  it("requires Web Workers and an uncancelled signal", async () => {
+    const { fetchDemoBrowserJson } = await import("../transport/client");
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      fetchDemoBrowserJson("/cancelled", controller.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    vi.stubGlobal("Worker", undefined);
+    await expect(fetchDemoBrowserJson("/none")).rejects.toThrow(
+      "Web Worker support",
+    );
+  });
+});

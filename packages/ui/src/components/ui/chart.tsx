@@ -127,7 +127,7 @@ function ChartFloatingTooltip({
       <div
         ref={open ? place : concealPanel}
         data-chart={chartId}
-        className="pointer-events-none fixed top-0 left-0 z-50 w-max text-xs"
+        className="pointer-events-none fixed top-0 left-0 w-max text-xs"
         style={{ visibility: open ? "visible" : "hidden" }}
       >
         <HeldContent open={open}>{children}</HeldContent>

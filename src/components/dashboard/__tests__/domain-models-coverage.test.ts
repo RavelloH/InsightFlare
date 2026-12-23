@@ -1095,3 +1095,45 @@ describe("dashboard domain model helpers", () => {
     expect(normalized.included!.pagination!.limit).toBeGreaterThan(0);
   });
 });
+
+describe("retention windows with nothing to count", () => {
+  const window = (from: number, to: number): TimeWindow => ({
+    preset: "custom",
+    from,
+    to,
+    interval: "day",
+    timeZone: "UTC",
+  });
+  const day = 86_400_000;
+
+  it("places no cohort outside a bounded window", () => {
+    const open = window(Number.NEGATIVE_INFINITY, 0);
+    expect(retentionBucketCount(open, "day")).toBe(1);
+    expect(retentionCohortPosition(open, "day", 0)).toBeNull();
+    const week = window(10 * day, 16 * day);
+    expect(retentionCohortPosition(week, "day", Number.NaN)).toBeNull();
+    expect(retentionCohortPosition(week, "day", 12 * day)).toBe(2);
+    expect(retentionCohortPosition(week, "day", 12 * day + 1)).toBeNull();
+    expect(retentionCohortPosition(week, "day", 5000 * day)).toBeNull();
+  });
+
+  it("lines cohorts of both periods up by their place in the window", () => {
+    const cohort = (bucket: number) => ({ bucket }) as never;
+    const view = (...cohorts: never[]) =>
+      ({ cohorts, columns: [0, 1] }) as never;
+    const compared = buildRetentionComparisonViewModel(
+      view(cohort(11 * day)),
+      view(cohort(day), cohort(3 * day), cohort(day / 2)),
+      window(10 * day, 16 * day),
+      window(0, 6 * day),
+      "day",
+    );
+    expect(compared.rows.map(({ key }) => key)).toEqual([
+      "position:1",
+      "position:3",
+      "bucket:" + day / 2,
+    ]);
+    expect(compared.rows[0]!.comparison).not.toBeNull();
+    expect(compared.columns).toEqual([0, 1]);
+  });
+});

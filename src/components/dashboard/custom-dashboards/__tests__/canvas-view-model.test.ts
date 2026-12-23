@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  referenceTwin,
+  shareSlices,
+} from "@/components/dashboard/custom-dashboards/canvas-plot-fields";
+import {
+  axisName,
+  cappedRows,
+  padded,
+  range,
+  referenceByRow,
+  referenceRows,
+  tickText,
+  unit,
+} from "@/components/dashboard/custom-dashboards/canvas-plot-fields";
+import { canvasPreviousShareWhole } from "@/components/dashboard/custom-dashboards/canvas-view-model";
+import {
   boundCanvasField,
   buildCanvasViewModel,
   canvasInterval,
@@ -774,5 +789,357 @@ describe("Canvas authored coordinate projection and display invariants", () => {
     expect(complete([0.1, -0.1], -0.1)).toBe(false);
     expect(complete([null, 1], 1)).toBe(false);
     expect(complete([1], undefined)).toBe(false);
+  });
+});
+
+describe("Canvas field readers against a previous period", () => {
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+  const span = (fromMs: number, days: number, timeZone = "UTC") => ({
+    fromMs,
+    toMs: fromMs + days * DAY,
+    timeZone,
+  });
+  const time: DatasetColumn = {
+    ...category,
+    id: "time",
+    label: "Time",
+    type: "instant",
+    dimensionIdentity: "time",
+  };
+  const series = (
+    times: readonly (number | null)[],
+    metadata: Partial<DatasetTable["metadata"]> = {},
+  ): DatasetTable => ({
+    ...dataset,
+    columns: [time, weight],
+    rows: times.map((at, index) => ({
+      key: [cell(at)],
+      values: { time: cell(at), weight: cell(index + 1) },
+    })),
+    metadata: { ...dataset.metadata, ...metadata },
+  });
+  const compared = (current: DatasetTable, previous: DatasetTable) => {
+    const bind = (data: DatasetTable) =>
+      boundCanvasField([data], { datasetId: data.id, fieldId: "weight" })!;
+    const field = bind(current);
+    const props = {
+      locale: "en" as const,
+      messages: {} as never,
+      model: {
+        visual: config,
+        roles: { value: [field] },
+        referenceRoles: { value: [bind(previous)] },
+      } as never,
+    };
+    return { field, props };
+  };
+  const moved = (
+    current: DatasetTable,
+    previous: DatasetTable,
+    keep = false,
+  ) => {
+    const { field, props } = compared(current, previous);
+    return referenceRows(props, field, keep)?.map(({ values }) =>
+      values.time?.kind === "value" ? values.time.value : null,
+    );
+  };
+  const now = 100 * DAY;
+  const then = 93 * DAY;
+
+  it("moves previous buckets onto the current ones by whole buckets", () => {
+    const current = series([now, now + DAY, now + 3 * DAY], {
+      grain: "day",
+      window: span(now, 7),
+    });
+    const previous = series(
+      [then, then + DAY + HOUR, then + 2 * DAY, then + 3 * DAY, null],
+      { grain: "day", window: span(then, 7) },
+    );
+    expect(moved(current, previous)).toEqual([
+      now,
+      now + DAY,
+      now + 3 * DAY,
+      null,
+    ]);
+    // A bucket with no current twin stays at its moved time on request.
+    expect(moved(current, previous, true)).toContain(now + 2 * DAY);
+    const { field, props } = compared(current, previous);
+    expect(
+      referenceByRow(props, field)?.get(createDatasetKey([cell(now)])),
+    ).toEqual({ value: 1, text: "1" });
+    // Calendar months are never invented.
+    expect(
+      moved(
+        series([now], { grain: "month", window: span(now, 7) }),
+        series([then - 90 * DAY], { grain: "month", window: span(then, 7) }),
+        true,
+      ),
+    ).toEqual([]);
+  });
+
+  it("infers the bucket from the data when no grain is stated", () => {
+    const current = (times: readonly number[]) =>
+      series(times, { window: span(now, 7) });
+    const previous = (times: readonly number[]) =>
+      series(times, { window: span(then, 7) });
+    expect(moved(current([now, now + DAY]), previous([then + DAY]))).toEqual([
+      now + DAY,
+    ]);
+    // One bucket each side is its own twin.
+    expect(moved(current([now]), previous([then]))).toEqual([now]);
+    expect(moved(current([now]), previous([then, then + DAY]))).toEqual([]);
+  });
+
+  it("compares only windows of one length and time zone", () => {
+    const current = series([now], { window: span(now, 7) });
+    expect(
+      moved(current, series([then], { window: span(then, 6) })),
+    ).toBeUndefined();
+    expect(
+      moved(current, series([then], { window: span(then, 7, "Asia/Tokyo") })),
+    ).toBeUndefined();
+    // Without a window there is nothing to move by.
+    expect(moved(current, series([then]))).toEqual([then]);
+    const { props } = compared(current, current);
+    expect(referenceRows(props, undefined)).toBeNull();
+    expect(referenceByRow(props, undefined)).toBeNull();
+  });
+
+  it("keeps the latest time buckets and the first categories past a cap", () => {
+    const data = series([now + DAY, now, now + 2 * DAY]);
+    const field = boundCanvasField([data], {
+      datasetId: data.id,
+      fieldId: "time",
+    })!;
+    const rows = data.rows.map((row) => ({ row }));
+    expect(cappedRows(field, rows, 3)).toBe(rows);
+    expect(cappedRows(field, rows, 2)).toEqual([rows[0], rows[2]]);
+    const named = boundCanvasField([dataset], {
+      datasetId: dataset.id,
+      fieldId: "category",
+    })!;
+    expect(cappedRows(named, rows, 2)).toEqual([rows[0], rows[1]]);
+  });
+
+  it("derives axis ranges, ticks and titles", () => {
+    expect(range([])).toEqual([0, 1]);
+    expect(range([Number.NaN, 0], true)).toEqual([0, 1]);
+    expect(range([50])).toEqual([45, 55]);
+    expect(range([2, -3], true)).toEqual([-3, 2]);
+    expect(padded([0, 100])).toEqual([0, 104]);
+    expect(padded([-100, 0])).toEqual([-104, 0]);
+
+    const props = { locale: "en", model: { visual: config } } as never;
+    expect(tickText(props, undefined, 0.25, true)).toBe("25%");
+    expect(tickText(props, undefined, 12_000)).toBe("12K");
+    expect(tickText(props, undefined, 12.345)).toBe("12.35");
+    const field = boundCanvasField([dataset], ref)!;
+    expect(tickText(props, field, 1200)).toBe("1,200");
+
+    expect(unit(field)).toBe("Count");
+    expect(unit({ ...field, column: { ...weight, unit: "ms" } })).toBe("ms");
+    expect(unit(undefined)).toBeUndefined();
+
+    const locale = { locale: "en" as const };
+    expect(axisName(locale, undefined)).toBeUndefined();
+    expect(axisName(locale, field)).toBe("Count");
+    const statistic = (label: string, unitName: string | null) => ({
+      ...field,
+      column: {
+        ...weight,
+        id: "duration_median",
+        label,
+        unit: unitName,
+        aggregation: "box_summary",
+      },
+    });
+    expect(axisName(locale, statistic("Median", "ms"))).toBe("ms");
+    expect(
+      axisName(locale, statistic("duration_median", null)),
+    ).toBeUndefined();
+    expect(axisName(locale, statistic("Load time", "ms"))).toBe("Load time");
+  });
+});
+
+describe("Canvas categories the chart does not split by", () => {
+  const extra: DatasetColumn = {
+    ...category,
+    id: "device",
+    label: "Device",
+    dimensionIdentity: "device",
+  };
+  const rate: DatasetColumn = {
+    ...weight,
+    id: "rate",
+    type: "number",
+    additivity: "non-additive",
+  };
+  const grouped = (
+    weights: readonly (number | string | null)[],
+    patch: Partial<DatasetTable> = {},
+  ): DatasetTable => ({
+    ...dataset,
+    columns: [category, extra, weight, rate],
+    rows: weights.map((value, index) => ({
+      key: [cell(index < 2 ? "a" : "b"), cell("d" + index)],
+      values: {
+        category: cell(index < 2 ? "a" : "b"),
+        device: cell("d" + index),
+        weight: cell(value),
+        rate: cell(1),
+      },
+    })),
+    ...patch,
+  });
+  const summed = (data: DatasetTable) =>
+    buildCanvasViewModel(config, [data], [], "cube");
+  const weights = (data: DatasetTable) =>
+    summed(data).datasets[0]!.rows.map(({ values }) => values.weight);
+
+  it("adds up the repeated rows of each category", () => {
+    expect(weights(grouped([1, 2, 3]))).toEqual([cell(3), cell(3)]);
+    expect(
+      summed(grouped([1, 2, 3])).datasets[0]!.columns.map(({ id }) => id),
+    ).toEqual(["category", "weight", "rate"]);
+    expect(weights(grouped(["9007199254740993", "2", "3"]))[0]).toEqual(
+      cell("9007199254740995"),
+    );
+    expect(weights(grouped([1.5, 2, null]))).toEqual([cell(3.5), cell(null)]);
+  });
+
+  it("asks for grouping when the rows cannot be added up", () => {
+    const cut = grouped([1, 2, 3], {
+      metadata: { ...dataset.metadata, truncated: true },
+    });
+    expect(summed(cut).issues).toContainEqual(
+      expect.objectContaining({ code: "UNGROUPED_DIMENSION" }),
+    );
+  });
+
+  it("trims a longer previous ranking to its head and the current names", () => {
+    const share: DatasetTable = {
+      ...dataset,
+      metadata: {
+        ...dataset.metadata,
+        categoryShare: { basis: "returned-counts", denominator: 12 },
+      },
+    };
+    const long: DatasetTable = {
+      ...share,
+      rows: [...Array.from({ length: 25 }, (_, i) => "r" + i), "a"].map(
+        (name) => ({
+          key: [cell(name)],
+          values: { category: cell(name), weight: cell(1) },
+        }),
+      ),
+    };
+    const model = buildCanvasViewModel(config, [share], [long], "cube");
+    expect(model.reference[0]!.rows).toHaveLength(21);
+    expect(model.reference[0]!.rows.at(-1)!.key).toEqual([cell("a")]);
+  });
+
+  it("formats instants and intervals in the field's own terms", () => {
+    const at = Date.UTC(2026, 0, 2, 3, 4);
+    expect(
+      formatCanvasCell(cell(at), "en", { ...weight, type: "instant" }),
+    ).toContain("Jan 2");
+    const field = boundCanvasField([dataset], ref)!;
+    const bound = (patch: Partial<DatasetColumn>) => ({
+      ...field,
+      column: { ...weight, ...patch },
+    });
+    expect(
+      formatCanvasFieldCell(cell(at), "en", bound({ type: "instant" }), config),
+    ).toContain("Jan 2");
+    expect(
+      formatCanvasFieldCell(
+        cell({ lower: 0, upper: 1500, upperInclusive: false }),
+        "en",
+        bound({ type: "interval", unit: "ms" }),
+        config,
+      ),
+    ).toMatch(/^\[.+, .+\)$/);
+  });
+});
+
+describe("shares of a whole", () => {
+  const bind = (data: DatasetTable, fieldId: string) =>
+    boundCanvasField([data], { datasetId: data.id, fieldId })!;
+  const props = (data: DatasetTable) =>
+    ({
+      locale: "en",
+      messages: { customDashboards: { canvas: { render: {} } } },
+      model: {
+        visual: config,
+        roles: {
+          category: [bind(data, "category")],
+          weight: [bind(data, "weight")],
+        },
+        referenceRoles: {},
+      },
+    }) as never;
+
+  it("draws nothing for negative or empty wholes", () => {
+    const negative = {
+      ...dataset,
+      rows: [
+        { key: [cell("a")], values: { category: cell("a"), weight: cell(-1) } },
+      ],
+    };
+    expect(shareSlices(props(negative))).toEqual([]);
+    const empty = {
+      ...dataset,
+      rows: [],
+      totals: { weight: cell(0) },
+    };
+    expect(shareSlices(props(empty))).toEqual([]);
+    expect(
+      referenceTwin(props(dataset), bind(dataset, "weight")),
+    ).toBeUndefined();
+  });
+
+  it("reads a previous period's rows as its whole unless it was cut", () => {
+    const bare = (metadata: Partial<DatasetTable["metadata"]>) =>
+      bind(
+        {
+          ...dataset,
+          totals: undefined,
+          metadata: {
+            ...dataset.metadata,
+            totalBasis: "computed",
+            ...metadata,
+          },
+        },
+        "weight",
+      );
+    expect(canvasPreviousShareWhole(bare({}), 12)).toEqual({
+      whole: 12,
+      rest: 0,
+      unlisted: false,
+    });
+    expect(canvasPreviousShareWhole(bare({ truncated: true }), 12)).toBeNull();
+  });
+
+  it("leaves a short previous ranking and large numbers as read", () => {
+    const share: DatasetTable = {
+      ...dataset,
+      metadata: {
+        ...dataset.metadata,
+        categoryShare: { basis: "returned-counts", denominator: 12 },
+      },
+    };
+    expect(
+      buildCanvasViewModel(config, [share], [share], "cube").reference[0]!.rows,
+    ).toHaveLength(2);
+    expect(formatCanvasCell(cell(1234.5), "en")).toBe("1,234.5");
+    expect(
+      formatCanvasFieldCell(
+        cell("not a number"),
+        "en",
+        bind(dataset, "weight"),
+        config,
+      ),
+    ).toBe("not a number");
   });
 });

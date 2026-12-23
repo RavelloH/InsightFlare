@@ -146,8 +146,6 @@ function DistributionPlot({
     () => new Map(scene.groups.map((group) => [group.key, group.reference])),
     [scene],
   );
-  // Overlapping groups stay readable through each other.
-  const several = scene.groups.length > 1;
   const activeX = active == null ? undefined : data[active]?.x;
   const activeRow = activeX === undefined ? undefined : byX.get(activeX);
   return (
@@ -209,6 +207,7 @@ function DistributionPlot({
         />
         {scene.shape === "bins"
           ? scene.bins.map((bin) => {
+              const outlined = bin.group !== scene.groups[0]?.key;
               const lit = activeRow
                 ? bin.group in activeRow.values &&
                   activeRow.x === (bin.first + bin.last) / 2
@@ -222,17 +221,18 @@ function DistributionPlot({
                   y2={bin.height}
                   fill={colors.get(bin.group) ?? scene.primary}
                   // Solid bins; the hovered one stays solid while the rest dim.
+                  // Overlapping groups: only the first is filled, the others
+                  // are outlines, so close colours never blend into one.
                   fillOpacity={
-                    several ? (lit ? 0.6 : 0.25) : activeRow && !lit ? 0.6 : 1
+                    outlined ? (lit ? 0.3 : 0) : activeRow && !lit ? 0.6 : 1
                   }
-                  // Overlapping groups are told apart by their outlines; a
-                  // lone group keeps a thin card-coloured seam between bins.
+                  // A filled group keeps a thin card-coloured seam between bins.
                   stroke={
-                    several
+                    outlined
                       ? (colors.get(bin.group) ?? scene.primary)
                       : SVG_MARK_GAP
                   }
-                  strokeWidth={1}
+                  strokeWidth={outlined ? CHART_STROKE_WIDTH : 1}
                   ifOverflow="visible"
                 />
               );

@@ -322,3 +322,44 @@ describe("Canvas series labels", () => {
     },
   );
 });
+
+describe("default titles with nothing to name them by", () => {
+  const card = (visualization: unknown, extra: object = {}) =>
+    ({
+      title: "",
+      queries: [],
+      transforms: [],
+      visualization,
+      ...extra,
+    }) as never;
+  const bound = {
+    mode: "preset",
+    bindings: { value: [{ datasetId: "step", fieldId: "value" }] },
+  };
+
+  it("leaves spec, unbound and unreadable cards untitled", () => {
+    expect(canvasDefaultTitle(card({ mode: "spec" }), messages)).toBe("");
+    expect(
+      canvasDefaultTitle(card({ mode: "preset", bindings: {} }), messages),
+    ).toBe("");
+    expect(canvasDefaultTitle(card(bound), messages)).toBe("");
+    const loop = [{ id: "step", kind: "limit", inputs: ["step"] }];
+    expect(
+      canvasDefaultTitle(card(bound, { transforms: loop }), messages),
+    ).toBe("");
+  });
+
+  it("takes a computed figure's own name", () => {
+    const transforms = [
+      {
+        id: "step",
+        kind: "formula",
+        inputs: [],
+        params: { outputs: [{ label: "Ratio" }] },
+      },
+    ];
+    expect(canvasDefaultTitle(card(bound, { transforms }), messages)).toBe(
+      "Ratio",
+    );
+  });
+});

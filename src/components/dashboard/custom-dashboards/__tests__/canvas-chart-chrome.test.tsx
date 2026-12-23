@@ -154,7 +154,9 @@ describe("Canvas chart tooltip and legend", () => {
     );
     expect(html).toContain('role="list"');
     expect(html).toContain('data-test-legend="x"');
-    expect(html).toContain("px-2 pt-2 text-xs text-muted-foreground");
+    expect(html).toContain(
+      "px-2 text-xs text-muted-foreground w-full shrink-0 pt-2",
+    );
     // Before measuring, entries sit at their natural width in a centred wrap.
     expect(html).toContain("flex w-full flex-wrap justify-center gap-x-4");
     expect(html).toContain("flex justify-center flex-none");

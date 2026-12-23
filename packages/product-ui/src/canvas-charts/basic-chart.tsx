@@ -1035,7 +1035,8 @@ export function CanvasWaffleChart({
         <div
           role="img"
           aria-label={`${label}: ${slices
-            .map((slice) => `${slice.label} ${slice.shareText}`)
+            // The tip's first row is the value with its share.
+            .map((slice) => `${slice.label} ${slice.tip.rows[0]!.value}`)
             .join(", ")}`}
           className="grid gap-0.5"
           style={{

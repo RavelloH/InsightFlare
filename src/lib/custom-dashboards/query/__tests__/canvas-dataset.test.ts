@@ -459,3 +459,28 @@ describe("P3 Canvas execution adapters", () => {
     });
   });
 });
+
+describe("Canvas scheduler refusals", () => {
+  it("refuses identities that are not plain values", () => {
+    expect(canonicalCanvasQueryKey([undefined, null, -0, false])).toContain(
+      '"-0"',
+    );
+    for (const value of [new Date(), Number.NaN, () => {}, 1n])
+      expect(() => canonicalCanvasQueryKey(value)).toThrow(
+        "invalid_canvas_query_identity",
+      );
+  });
+
+  it("requires an authority and a live signal", async () => {
+    const scheduler = createCanvasRequestScheduler();
+    const execute = async () => 1;
+    await expect(scheduler.request([], ["q"], execute)).rejects.toThrow(
+      "invalid_canvas_query_authority",
+    );
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      scheduler.request(["a"], ["q"], execute, controller.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+});

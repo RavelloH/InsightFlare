@@ -14,6 +14,8 @@ vi.mock("@insightflare/ui/chart", async (importOriginal) => {
   const actual = await importOriginal<typeof ChartModule>();
   return {
     ...actual,
+    // Its context comes from the container this replaces.
+    ChartTooltipContent: () => null,
     ChartContainer: ({ children }: { children: ReactNode }) => (
       <div data-slot="chart">
         {isValidElement(children)

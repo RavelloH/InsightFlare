@@ -1,7 +1,34 @@
-import { act } from "react";
+import {
+  act,
+  cloneElement,
+  type ComponentProps,
+  isValidElement,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import type * as ChartModule from "@insightflare/ui/chart";
 import { describe, expect, it, vi } from "vitest";
+
+// Static rendering cannot measure a chart; a test that reads its marks sets this.
+const chartBox = vi.hoisted(() => ({ fixed: false }));
+vi.mock("@insightflare/ui/chart", async (importOriginal) => {
+  const actual = await importOriginal<typeof ChartModule>();
+  type ContainerProps = ComponentProps<typeof actual.ChartContainer>;
+  return {
+    ...actual,
+    ChartContainer: (props: { children: ReactNode }) =>
+      chartBox.fixed && isValidElement(props.children) ? (
+        cloneElement(
+          props.children as ReactElement<{ width: number; height: number }>,
+          { width: 320, height: 24 },
+        )
+      ) : (
+        <actual.ChartContainer {...(props as ContainerProps)} />
+      ),
+  };
+});
 
 import {
   CanvasBasicPlot,
@@ -381,13 +408,18 @@ describe("Canvas presets in the V1 anatomy", () => {
       );
     };
     expect(markup("gauge")).toContain("color:var(--color-warning-indicator)");
-    for (const presetId of ["bullet", "progress"]) {
-      const bar = markup(presetId);
-      expect(bar).not.toContain("data-canvas-threshold");
-      expect(bar).toContain(
-        "color-mix(in srgb, var(--color-warning-indicator) 24%, var(--muted))",
-      );
-    }
+    chartBox.fixed = true;
+    const tint =
+      "color-mix(in srgb, var(--color-warning-indicator) 24%, var(--muted))";
+    const bullet = markup("bullet");
+    expect(bullet).not.toContain("data-canvas-threshold");
+    expect(bullet).toContain(tint);
+    // Progress is one fill toward its target, with no graded track.
+    const progress = markup("progress");
+    expect(progress).not.toContain("data-canvas-threshold");
+    expect(progress).not.toContain(tint);
+    expect(progress).toContain("var(--color-warning-indicator)");
+    chartBox.fixed = false;
   });
 
   it("highlights a share slice while its legend row is hovered", () => {

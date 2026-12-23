@@ -575,7 +575,9 @@ describe("Canvas plot rendered coordinates", () => {
       value: ["views", "visits"],
     });
     const legend = line.slice(line.indexOf('role="list"'));
-    expect(legend).toContain("px-2 pt-2 text-xs text-muted-foreground");
+    expect(legend).toContain(
+      "px-2 text-xs text-muted-foreground w-full shrink-0 pt-2",
+    );
     expect(legend.match(/<button[^>]*aria-pressed="true"/g)).toHaveLength(2);
     expect(legend.match(/size-2/g)).toHaveLength(2);
     // V1 dashes only comparison series, never a second measure.

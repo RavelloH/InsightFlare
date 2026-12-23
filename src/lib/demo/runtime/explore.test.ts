@@ -112,3 +112,62 @@ describe("Unified Explore browser fixture", () => {
     ).toBe(404);
   });
 });
+
+describe("Demo Explore rejections", () => {
+  it("validates the fact brush against the queried source", () => {
+    const brush = { source: "event", fromMs: now - 3600_000, toMs: now };
+    expect(
+      executeDemoExplore("demo-site-001", visit, now, brush as never),
+    ).toMatchObject({
+      status: 400,
+      payload: { ok: false },
+    });
+    expect(
+      executeDemoExplore("demo-site-001", visit, now, {
+        ...brush,
+        source: "visit",
+        fromMs: now,
+      } as never),
+    ).toMatchObject({ status: 400 });
+    expect(
+      executeDemoExplore("demo-site-001", visit, now, {
+        source: "visit",
+        fromMs: Date.parse(range.from),
+        toMs: Date.parse(range.to),
+      }),
+    ).toMatchObject({ status: 200 });
+  });
+
+  it.each(["not-a-cursor", btoa(JSON.stringify({ v: 1 })), ""])(
+    "refuses the foreign cursor %j",
+    (cursor) => {
+      expect(
+        executeDemoExplore(
+          "demo-site-001",
+          { ...visit, page: { limit: 2, cursor } },
+          now,
+        ).status,
+      ).toBe(400);
+    },
+  );
+
+  it("names the statistic a field cannot answer", () => {
+    const result = executeDemoExplore(
+      "demo-site-001",
+      {
+        source: "visit",
+        timeRange: range,
+        measures: [],
+        statistics: [
+          {
+            id: "median",
+            operation: "median",
+            field: { kind: "visit", field: "pathname" },
+          },
+        ],
+      },
+      now,
+    );
+    expect(result).toMatchObject({ status: 400, payload: { ok: false } });
+  });
+});

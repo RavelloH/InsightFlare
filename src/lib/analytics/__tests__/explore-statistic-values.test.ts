@@ -5,6 +5,7 @@ import {
   decodeExploreStatisticSample,
   evaluateExploreStatistic,
   type ExploreStatisticSample,
+  pinExploreStatisticEdges,
   resolveExploreStatisticEdges,
 } from "@/lib/analytics/explore-statistic-values";
 import { exploreProjectionDenied } from "@/lib/edge/analytics/application/event-explore-policy";
@@ -268,5 +269,164 @@ describe("bounded Explore statistics", () => {
     expect(parse({})).toBe(false);
     expect(parse({ bins: 1 })).toBe(false);
     expect(parse({ bins: 33 })).toBe(false);
+  });
+});
+
+describe("Explore statistic edge cases", () => {
+  const stat = (operation: string, extra: object = {}) =>
+    ({ id: "s", operation, field, ...extra }) as never;
+  const run = (
+    operation: string,
+    first: ExploreStatisticSample[],
+    extra: object = {},
+    second: ExploreStatisticSample[] = [],
+  ) => evaluateExploreStatistic(stat(operation, extra), { first, second });
+
+  it("refuses input it cannot represent", () => {
+    expect(() => decodeExploreStatisticSample("real")).toThrow(
+      "invalid_statistic_projection",
+    );
+    expect(() => decodeExploreStatisticSample(["real", "1e999"])).toThrow(
+      "non_finite_statistic",
+    );
+    expect(() => run("unheard_of", [n(1)])).toThrow(
+      "invalid_statistic_operation",
+    );
+  });
+
+  it("has no value without observations or usable weight", () => {
+    for (const operation of ["range", "iqr", "median", "first", "last"])
+      expect(run(operation, [])).toMatchObject({ value: null });
+    expect(run("weighted_avg", [n(3)], {}, [n(0)])).toMatchObject({
+      value: null,
+    });
+    expect(run("weighted_avg", [n(0)], {}, [n(2)])).toMatchObject({
+      value: "0",
+    });
+    expect(run("variance_population", [n(0), n(0)])).toMatchObject({
+      value: "0",
+    });
+  });
+
+  it("subtracts mixed integer and real endpoints", () => {
+    expect(run("range", [n(1n), n(2.5)])).toMatchObject({
+      value: "1.5",
+      precision: "binary64",
+    });
+  });
+
+  it("keeps a density representable when the plain division is not", () => {
+    const result = run("histogram_2d", [n(1e-200)], {
+      edges: [0, 1e-199],
+      yEdges: [0, 1e-199],
+    });
+    expect(result).toMatchObject({ inRange: 0 });
+    const paired = run(
+      "histogram_2d",
+      [n(5), n(-1), n(99), n(5), n(5)],
+      { edges: [0, 10], yEdges: [0, 10] },
+      [n(5), n(5), n(5), n(-1), n(99)],
+    );
+    expect(paired).toMatchObject({
+      inRange: 1,
+      xUnderflow: 1,
+      xOverflow: 1,
+      yUnderflow: 1,
+      yOverflow: 1,
+    });
+  });
+
+  it("bins a lone group by itself and reports empty densities", () => {
+    expect(run("histogram", [n(1), n(2), n(3)], { bins: 2 })).toMatchObject({
+      inRange: 3,
+    });
+    const empty = run("density", [nil]);
+    if (!("bins" in empty)) throw Error("expected bins");
+    expect(empty.bins[0]).toMatchObject({ value: null });
+    expect(autoExploreEdges([Infinity, 4, 4], 3)).toEqual([4, 5]);
+  });
+
+  it("pins the compared window to the edges the current one resolved", () => {
+    const stats = [
+      { id: "h", operation: "histogram", field, bins: 2 },
+      { id: "m", operation: "median", field },
+    ] as never[];
+    const value = run("histogram", [n(0), n(4)], { bins: 2 });
+    const none = run("histogram", [nil], { bins: 2 });
+    const pinned = pinExploreStatisticEdges(stats as never, [
+      {},
+      { statistics: { h: none } },
+      { statistics: { h: value } },
+    ]);
+    expect(pinned?.[0]).toMatchObject({ edges: [0, 2, 4] });
+    expect(pinned?.[1]).toBe(stats[1]);
+    expect(pinExploreStatisticEdges(stats as never, [])?.[0]).toBe(stats[0]);
+    expect(pinExploreStatisticEdges(undefined, [])).toBeUndefined();
+  });
+});
+
+describe("Event Explore cross-field rules", () => {
+  const base = {
+    source: "event",
+    measures: [{ id: "n", operation: "count", entity: "event" }],
+  };
+  const paths = (extra: object) => {
+    const parsed = ExploreEventParamsSchema.safeParse({ ...base, ...extra });
+    return parsed.success
+      ? []
+      : parsed.error.issues.map((issue) => issue.path.join("."));
+  };
+  const amount = {
+    kind: "property",
+    path: "/amountMinor",
+    valueType: "number",
+  };
+
+  it.each([
+    [
+      "a rollup without statistics",
+      { statisticRollup: { by: "visitor", operation: "sum" } },
+      "statisticRollup",
+    ],
+    [
+      "duplicate column IDs",
+      { measures: [...base.measures, ...base.measures] },
+      "measures",
+    ],
+    [
+      "a sort on a missing column",
+      { sort: { id: "gone", direction: "asc" } },
+      "sort.id",
+    ],
+    ["an interval without a time dimension", { interval: "day" }, "interval"],
+    ["event rows at visit grain", { grain: "visit" }, "measures"],
+    [
+      "event dimensions at visit grain",
+      {
+        grain: "visit",
+        dimensions: [{ id: "k", field: { kind: "event", field: "key" } }],
+      },
+      "dimensions",
+    ],
+    [
+      "average money",
+      { measures: [{ id: "a", operation: "avg", field: amount }] },
+      "measures",
+    ],
+    [
+      "money statistics that need rounding",
+      { statistics: [{ id: "m", operation: "median", field: amount }] },
+      "statistics",
+    ],
+    [
+      "a money rollup average",
+      {
+        statistics: [{ id: "m", operation: "first", field: amount }],
+        statisticRollup: { by: "visitor", operation: "avg" },
+      },
+      "statisticRollup",
+    ],
+  ])("rejects %s", (_label, extra, path) => {
+    expect(paths(extra)).toContain(path);
   });
 });

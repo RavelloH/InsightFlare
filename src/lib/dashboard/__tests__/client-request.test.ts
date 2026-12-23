@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  createDeferredPrivateReadTransport,
   fetchPrivateJson,
   fetchPrivateJsonMutate,
+  privateReadIdentity,
   publicDashboardSiteId,
 } from "@/lib/dashboard/client/request";
 describe("dashboard client request helpers", () => {
@@ -281,5 +283,166 @@ describe("dashboard client request helpers", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: "Demo" }),
     });
+  });
+});
+
+describe("batched overview reads", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+  const params = (limit: number, extra: Record<string, string> = {}) => ({
+    siteId: "site-1",
+    from: 1,
+    to: 2,
+    limit,
+    scope: "session",
+    "filter[country]": "US",
+    ...extra,
+  });
+  const read = (
+    path: string,
+    limit: number,
+    signal?: AbortSignal,
+    extra?: Record<string, string>,
+  ) =>
+    fetchPrivateJson<unknown>("/api/private/" + path, params(limit, extra), {
+      batchOverview: true,
+      signal,
+    });
+  const respond = (body: unknown, status = 200) => {
+    const fetchMock = vi.fn(async (url: string) =>
+      url.startsWith("/api/private/query-batch")
+        ? new Response(JSON.stringify(body), { status })
+        : new Response(JSON.stringify({ single: true })),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  };
+  const pair = (limit: number) =>
+    Promise.allSettled([
+      read("page-query", limit),
+      read("overview-geo-country", limit),
+    ]);
+
+  it("sends full groups at once and maps each item to its caller", async () => {
+    const fetchMock = respond({
+      ok: true,
+      items: [
+        { status: 200, body: "a" },
+        { status: 500, body: null },
+        { status: 200, body: "c" },
+        { status: 200, body: "d" },
+      ],
+    });
+    const results = await Promise.allSettled(
+      [
+        "page-query",
+        "overview-geo-country",
+        "overview-geo-city",
+        "overview-page-path",
+      ].map((path) => read(path, 11)),
+    );
+    expect(results.map((result) => result.status)).toEqual([
+      "fulfilled",
+      "rejected",
+      "fulfilled",
+      "fulfilled",
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails every caller when the batch is not authorized", async () => {
+    const fetchMock = respond({}, 403);
+    const results = await pair(12);
+    expect(results.every((result) => result.status === "rejected")).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["is unavailable", {}, 404, 13],
+    ["answers with the wrong shape", { ok: true, items: [] }, 200, 14],
+  ])(
+    "reads one by one when the batch %s",
+    async (_label, body, status, limit) => {
+      const fetchMock = respond(body, status);
+      await expect(
+        Promise.all([
+          read("page-query", limit),
+          read("overview-geo-country", limit),
+        ]),
+      ).resolves.toEqual([{ single: true }, { single: true }]);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it("drops a read cancelled before the group is sent", async () => {
+    const fetchMock = respond({ ok: true, items: [] });
+    const controller = new AbortController();
+    const cancelled = read("page-query", 15, controller.signal);
+    const kept = read("overview-geo-country", 15);
+    controller.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    await expect(kept).resolves.toEqual({ single: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts the batch once every caller has cancelled", async () => {
+    let batchSignal: AbortSignal | undefined;
+    globalThis.fetch = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_, reject) => {
+          batchSignal = init.signal!;
+          batchSignal.addEventListener("abort", () =>
+            reject(new Error("aborted")),
+          );
+        }),
+    ) as unknown as typeof fetch;
+    const first = new AbortController();
+    const second = new AbortController();
+    const reads = Promise.allSettled([
+      read("page-query", 16, first.signal),
+      read("overview-geo-country", 16, second.signal),
+    ]);
+    await vi.waitFor(() => expect(batchSignal).toBeDefined());
+    first.abort();
+    expect(batchSignal!.aborted).toBe(false);
+    second.abort();
+    expect(batchSignal!.aborted).toBe(true);
+    expect((await reads).every((r) => r.status === "rejected")).toBe(true);
+  });
+
+  it.each([
+    ["an unknown scope", { scope: "other" }],
+    ["an oversized query", { "filter[city]": "x".repeat(9000) }],
+    ["an event scope with a malformed filter", { scope: "event" }],
+  ])("reads directly for %s", async (_label, extra) => {
+    const fetchMock = respond({});
+    await read("page-query", 17, undefined, extra);
+    expect(String(fetchMock.mock.calls[0]![0])).not.toContain("query-batch");
+  });
+});
+
+describe("deferred private reads", () => {
+  it("rejects a cancelled reader before and during the wait", async () => {
+    let finish = (_value: null) => {};
+    const pending = new Promise<null>((resolve) => {
+      finish = resolve;
+    });
+    const transport = createDeferredPrivateReadTransport({
+      [privateReadIdentity("/api/private/x")]: pending,
+    });
+    const before = new AbortController();
+    before.abort();
+    await expect(
+      transport("/api/private/x", undefined, { signal: before.signal }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    const during = new AbortController();
+    const reading = transport("/api/private/x", undefined, {
+      signal: during.signal,
+    });
+    during.abort();
+    await expect(reading).rejects.toMatchObject({ name: "AbortError" });
+    finish(null);
   });
 });
