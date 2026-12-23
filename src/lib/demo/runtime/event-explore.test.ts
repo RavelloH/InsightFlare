@@ -48,6 +48,17 @@ describe("isolated demo Event Explore", () => {
       },
     });
   });
+  it("refuses a malformed query before building any facts", () => {
+    expect(
+      executeDemoEventExplore(siteId, { ...base, measures: [] }, now),
+    ).toMatchObject({
+      status: 400,
+      payload: {
+        ok: false,
+        error: { issues: [{ path: "body", code: "invalid_event_query" }] },
+      },
+    });
+  });
   it("uses only event-linked visits and rejects incompatible typed properties", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);

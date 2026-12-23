@@ -1767,6 +1767,131 @@ describe("static card schema", () => {
       expect(field("totals", "at")).toBeUndefined();
     });
 
+    it("calculates with a field whose name comes from the data", () => {
+      const variable = (name: string, datasetId: string, fieldId: string) => ({
+        name,
+        ref: { datasetId, fieldId },
+      });
+      const formula = (
+        id: string,
+        dialect: string,
+        input: string,
+        outputs: readonly object[],
+      ) => ({
+        id,
+        kind: "formula",
+        inputs: [input],
+        params: { dialect, outputs },
+      });
+      const { schemas, field } = infer([
+        formula("simple", "legacy-af", "wide", [
+          {
+            fieldId: "double",
+            expression: "A + A",
+            variables: [variable("A", "wide", generated)],
+          },
+        ]),
+        formula("named", "expr-v1", "narrow", [
+          {
+            fieldId: "double",
+            expression: "x * 2",
+            variables: [variable("x", "narrow", "home")],
+          },
+          {
+            fieldId: "more",
+            expression: "y + 1",
+            variables: [variable("y", "named", "double")],
+          },
+        ]),
+        formula("broken", "expr-v1", "narrow", [
+          {
+            fieldId: "double",
+            expression: "x * z",
+            variables: [variable("x", "narrow", "home")],
+          },
+        ]),
+      ]);
+      expect(schemas.get("simple")).toMatchObject({ status: "dynamic" });
+      expect(field("simple", "double")).toEqual(unknown);
+      expect(field("simple", "at")).toMatchObject({ type: "instant" });
+      expect(schemas.get("named")).toMatchObject({ status: "dynamic" });
+      expect(field("named", "double")).toEqual(unknown);
+      expect(field("named", "more")).toEqual(unknown);
+      // A formula is checked even while its fields are unknown.
+      expect(schemas.get("broken")).toMatchObject({
+        status: "error",
+        code: "invalid_formula",
+        path: ["transforms", 4, "params", "outputs", 0, "expression"],
+      });
+    });
+
+    it("keeps the largest series before and after the read names them", () => {
+      const split = (
+        id: string,
+        inputs: readonly string[],
+        change: object = {},
+      ) => ({
+        id,
+        kind: "seriesSplit",
+        inputs,
+        params: {
+          seriesField: "country",
+          weightField: "views",
+          periodKeys: ["at"],
+          limit: 2,
+          other: "off",
+          ...change,
+        },
+      });
+      const { schemas, field } = infer([
+        split("top", ["q"]),
+        split("rest", ["q"], { other: "verified" }),
+        split("later", ["narrow"], {
+          seriesField: "home",
+          weightField: "home",
+        }),
+        split("laterRest", ["wide"], {
+          seriesField: generated,
+          weightField: "p-fedcba9876543210",
+          other: "verified",
+        }),
+        // The kept series and its weight cannot share one column.
+        split("same", ["narrow"], {
+          seriesField: "home",
+          weightField: "home",
+          other: "verified",
+        }),
+        split("ranked", ["narrow", "q"], {
+          seriesField: "home",
+          weightField: "home",
+          ranking: { seriesField: "country", weightField: "views" },
+        }),
+        split("typo", ["q"], { periodKeys: ["missing"] }),
+      ]);
+      const names = (id: string) => {
+        const schema = schemas.get(id)!;
+        return schema.status === "error"
+          ? schema.code
+          : schema.columns.map((column) => column.id);
+      };
+      expect(names("top")).toEqual(["at", "country", "views"]);
+      expect(names("rest")).toEqual(["at", "country", "views", "canvas-other"]);
+      expect(names("typo")).toBe("unknown_field");
+      expect(names("same")).toBe("duplicate_field");
+      for (const [id, series] of [
+        ["later", "home"],
+        ["laterRest", generated],
+        ["ranked", "home"],
+      ] as const) {
+        expect(schemas.get(id), id).toMatchObject({ status: "dynamic" });
+        expect(field(id, series), id).toEqual(unknown);
+        expect(field(id, "at"), id).toMatchObject({ type: "instant" });
+      }
+      // Only a split that keeps the rest adds its marker.
+      expect(field("laterRest", "canvas-other")).toEqual(unknown);
+      expect(field("later", "canvas-other")).toBeUndefined();
+    });
+
     it("locates a missing field, a repeated name and lost coverage", () => {
       const issue = (step: object) =>
         infer([{ id: "next", ...step }]).schemas.get("next");

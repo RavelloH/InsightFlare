@@ -25,9 +25,11 @@ import { createCanvasRequestScheduler } from "@/lib/custom-dashboards/query/canv
 import type { CanvasScopedExploreSource } from "@/lib/custom-dashboards/server/canvas-host";
 import {
   readPrivateCanvasCardData,
+  readPrivateCanvasFusedVisitMetricDemandProof,
   readPrivateCanvasMeteredScopedCard,
   readPrivateCanvasMeteredVisitViewsProof,
   readPrivateCanvasPairedDemandProof,
+  readPrivateCanvasVisitAlignmentProof,
 } from "@/lib/custom-dashboards/server/canvas-private";
 import { readCanvasCardData } from "@/lib/custom-dashboards/server/card-data";
 import { handleDashboards } from "@/lib/custom-dashboards/server/dashboards";
@@ -2024,6 +2026,66 @@ describe("Canvas private real Dashboard data authority", () => {
     }
   });
 
+  it("reads nothing for a dashboard without a team or a card it does not hold", async () => {
+    const { db, env, trace } = fixture();
+    try {
+      const base = config("a");
+      const stored = privateScopedDashboardConfigSchema.parse({
+        ...base,
+        version: 3,
+        cards: [
+          ...base.cards,
+          buildPrivateCanvasVisitCard("team", "", {
+            type: "team",
+            teamId: "t",
+          }),
+        ],
+        layout: {
+          ...base.layout,
+          items: [...base.layout.items, { cardId: "team", size: "cube" }],
+        },
+      });
+      const request = () =>
+        new Request("https://app.test/", { method: "POST" });
+      const input = (dashboardTeamId: string | null, cardId: string) => ({
+        session: session("owner"),
+        dashboardTeamId,
+        config: stored,
+        cardId,
+        nowMs: now,
+        timeRange,
+      });
+      for (const [team, id] of [
+        [null, "card"],
+        ["t", "other"],
+      ] as const) {
+        const target = input(team, id);
+        await expect(
+          readPrivateCanvasPairedDemandProof(request(), env, target),
+        ).resolves.toEqual({ ok: false, code: "demand_pair_unavailable" });
+        await expect(
+          readPrivateCanvasVisitAlignmentProof(request(), env, target),
+        ).resolves.toEqual({ ok: false, code: "scoped_alignment_unavailable" });
+        await expect(
+          readPrivateCanvasMeteredScopedCard(request(), env, target),
+        ).resolves.toBeNull();
+      }
+      // This card reads one site directly, not a set of sites.
+      await expect(
+        readPrivateCanvasMeteredScopedCard(request(), env, input("t", "card")),
+      ).resolves.toBeNull();
+      for (const cardIds of [["card"], ["card", "card", "other"]])
+        await expect(
+          readPrivateCanvasFusedVisitMetricDemandProof(request(), env, {
+            ...input("t", "card"),
+            cardIds,
+          }),
+        ).resolves.toEqual({ ok: false, code: "visit_fusion_incompatible" });
+      expect(trace.preparedSql).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
   it("runs a scoped Visit only for the explicitly enabled private preview and exact authorized site set", async () => {
     const { db, env, trace } = fixture();
     try {

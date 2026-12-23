@@ -152,6 +152,12 @@ describe("portable bounded sort", () => {
         ...(limit === undefined ? {} : { limit }),
       },
     });
+  it("refuses two inputs that share one name", () => {
+    expect(executeCanvasTransforms([items, items], [])).toMatchObject({
+      ok: false,
+      issue: { code: "invalid_transform", path: ["queries"] },
+    });
+  });
   it("resolves boundary ties by tagged canonical row key, independently of input order, without a population total", () => {
     const rows = [
       row([v(2)], { value: v(7) }),
