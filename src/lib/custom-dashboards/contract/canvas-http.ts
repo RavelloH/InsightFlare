@@ -1,40 +1,10 @@
 import type { AnalyticsTimeRangeInputDto } from "@/lib/api-v1/contract/dto/analytics";
 import type { DashboardInterval } from "@/lib/dashboard/query-state";
 
-import {
-  PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
-  type PrivateCanvasPreviewCard,
-} from "./config-v2";
-import type { DashboardErrorCode, DashboardSummary } from "./resource";
+import type { PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION } from "./config-v2";
+import { type PrivateCanvasPreviewCard } from "./config-v2";
+import type { DashboardErrorCode } from "./resource";
 import type { CanvasReferenceSelection } from "./resource-v2";
-
-const scopedVersion = String(PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION);
-
-/** Only the explicitly versioned team route may opt into the private reader. */
-export function requestsPrivateScopedCanvas(search: string | URLSearchParams) {
-  const params =
-    typeof search === "string" ? new URLSearchParams(search) : search;
-  return (
-    params.getAll("configVersion").length === 1 &&
-    params.get("configVersion") === scopedVersion
-  );
-}
-
-export function canvasDashboardNavigationHref(
-  href: string,
-  dashboard: Pick<DashboardSummary, "privateScopedConfigVersion">,
-): string {
-  if (
-    dashboard.privateScopedConfigVersion !==
-    PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION
-  )
-    return href;
-  const base = "https://dashboard.invalid";
-  const path = new URL(href, base);
-  if (path.origin !== base) return href;
-  path.searchParams.set("configVersion", scopedVersion);
-  return path.pathname + path.search + path.hash;
-}
 
 export const PRIVATE_CANVAS_SOURCE_SAVE_VIEW = "source";
 export const PRIVATE_CANVAS_ADD_VISIT_CARD_VIEW = "add-visit-card";

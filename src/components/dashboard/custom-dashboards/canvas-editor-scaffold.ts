@@ -35,6 +35,10 @@ export interface ScaffoldContext {
   readonly siteId: string;
   /** What the card already reads; event data keeps its examples on events. */
   readonly fact?: ScaffoldFact;
+  /** Read visits themselves, not the preset metric a chart may start from. */
+  readonly explore?: boolean;
+  /** Where to read, when that is more than the one site. */
+  readonly source?: DashboardQueryV2["source"];
   /** A funnel of the site, for the funnel chart. */
   readonly funnelId?: string;
 }
@@ -477,6 +481,8 @@ function planFor(presetId: PresetId, context: ScaffoldContext): Plan | null {
     const query = event(entry.event);
     if (query) return { queries: [query] };
   }
+  if (context.explore && context.fact === "visit" && entry.event)
+    return { queries: [visit(entry.event)] };
   return typeof entry.visit === "function" ? entry.visit(context) : entry.visit;
 }
 
@@ -503,7 +509,7 @@ export function scaffoldCanvasCard(
   for (const query of plan.queries) {
     const parsed = dashboardQueryV2Schema.safeParse({
       id: newEditorId("q"),
-      source: { type: "site", siteId: context.siteId },
+      source: context.source ?? { type: "site", siteId: context.siteId },
       context: queryContext,
       ...query,
     });

@@ -23,8 +23,7 @@ import { CanvasRender } from "@/components/dashboard/custom-dashboards/canvas-re
 import {
   buildCanvasViewModel,
   formatCanvasFieldCell,
-  formatPrivateHourlyVisitInstant,
-  PRIVATE_HOURLY_VISIT_INSTANT,
+  formatDerivedHourInstant,
 } from "@/components/dashboard/custom-dashboards/canvas-view-model";
 import {
   type DatasetColumn,
@@ -385,7 +384,7 @@ describe("Canvas plot rendered coordinates", () => {
     );
   });
 
-  it("uses actual time-bar coordinates, counts nothing in a quiet hour and distinguishes the private DST labels", () => {
+  it("uses actual time-bar coordinates, counts nothing in a quiet hour and distinguishes repeated DST hours", () => {
     const first = Date.parse("2026-11-01T05:00:00Z");
     const second = Date.parse("2026-11-01T06:00:00Z");
     const gap = Date.parse("2026-11-01T07:00:00Z");
@@ -393,7 +392,7 @@ describe("Canvas plot rendered coordinates", () => {
     const data = source(
       "private-hourly",
       [
-        { ...col("at", "instant"), semanticType: PRIVATE_HOURLY_VISIT_INSTANT },
+        { ...col("at", "instant"), semanticType: "time-bucket-start" },
         col("views", "integer", "measure"),
       ],
       [
@@ -408,6 +407,11 @@ describe("Canvas plot rendered coordinates", () => {
         ...data.metadata,
         factSource: "visit",
         grain: "hour",
+        zeroFill: {
+          kind: "stored-visit-absence",
+          observedBuckets: 3,
+          filledBuckets: 0,
+        },
         window: {
           fromMs: first,
           toMs: last + 3_600_000,
@@ -442,8 +446,8 @@ describe("Canvas plot rendered coordinates", () => {
       plot({ ...dataset, rows: [dataset.rows[0]!] })?.rows.map(({ x }) => x),
     ).toEqual(hours);
     const field = real!.xField!;
-    const firstLabel = formatPrivateHourlyVisitInstant(field, "en", first);
-    const secondLabel = formatPrivateHourlyVisitInstant(field, "en", second);
+    const firstLabel = formatDerivedHourInstant(field, "en", first);
+    const secondLabel = formatDerivedHourInstant(field, "en", second);
     expect(firstLabel).toMatch(/01:00.*GMT-4/);
     expect(secondLabel).toMatch(/01:00.*GMT-5/);
     expect(formatCanvasFieldCell(cell(first), "en", field, visual)).toBe(
@@ -456,9 +460,7 @@ describe("Canvas plot rendered coordinates", () => {
       ...field,
       column: { ...field.column, semanticType: "time" },
     };
-    expect(
-      formatPrivateHourlyVisitInstant(legacy, "en", first),
-    ).toBeUndefined();
+    expect(formatDerivedHourInstant(legacy, "en", first)).toBeUndefined();
     expect(
       formatCanvasFieldCell(cell(first), "en", legacy, visual),
     ).not.toContain("GMT");
@@ -622,16 +624,8 @@ describe("Canvas plot rendered coordinates", () => {
     vi.stubGlobal(
       "ResizeObserver",
       class {
-        constructor(private readonly report: ResizeObserverCallback) {}
         observe(target: Element) {
-          if (!target.hasAttribute("data-canvas-density")) return;
-          observed.push(target);
-          this.report(
-            [
-              { target, contentRect: { width: 200, height: 100 } },
-            ] as unknown as ResizeObserverEntry[],
-            this as unknown as ResizeObserver,
-          );
+          if (target.hasAttribute("data-canvas-plot")) observed.push(target);
         }
         unobserve() {}
         disconnect() {}
@@ -678,11 +672,7 @@ describe("Canvas plot rendered coordinates", () => {
       await render("ready");
       await vi.waitFor(
         () =>
-          expect(
-            host
-              .querySelector("[data-canvas-density]")
-              ?.getAttribute("data-canvas-density"),
-          ).toBe("compact"),
+          expect(observed).toEqual([host.querySelector("[data-canvas-plot]")]),
         { timeout: 3000 },
       );
     } finally {
@@ -882,8 +872,6 @@ describe("Canvas plot rendered coordinates", () => {
         preset
         legend
         tooltip={false}
-        compact={false}
-        focus={false}
         polarity="neutral"
         referenceLabels={{
           previous: "Previous",

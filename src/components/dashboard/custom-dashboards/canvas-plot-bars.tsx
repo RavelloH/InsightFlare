@@ -6,6 +6,7 @@ import {
   type CanvasBarsRow,
   type CanvasBarsScene,
   type CanvasBarsSegment,
+  canvasLegend,
 } from "@insightflare/product-ui/canvas-charts";
 
 import {
@@ -53,7 +54,6 @@ import {
 } from "./canvas-plot-fields";
 import {
   PlotEmpty,
-  plotLegend,
   plotSelect,
   type PlotTip,
   plotValueAxis,
@@ -1348,7 +1348,7 @@ function barsLegend(props: CanvasPlotProps, scene: CanvasBarsScene) {
       color: scene.parts[0]?.refColor ?? COMPARISON,
       line: true,
     });
-  const { legend, more } = plotLegend(props, items);
+  const { legend, more } = canvasLegend(items);
   // Bars left out side by side are counted in the legend's "+N".
   return { legend, more: more + (scene.omitted ?? 0) };
 }

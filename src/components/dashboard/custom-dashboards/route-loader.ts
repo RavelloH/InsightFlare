@@ -1,6 +1,5 @@
 import { getBrowserQueryClient } from "@/components/query-client-provider";
 import { canvasDashboardDetailQueryOptions } from "@/lib/custom-dashboards/client/api";
-import { requestsPrivateScopedCanvas } from "@/lib/custom-dashboards/contract/canvas-http";
 import type { DashboardTransportDetail } from "@/lib/custom-dashboards/contract/resource-v2";
 import { loadCustomDashboardPage } from "@/lib/custom-dashboards/route-data";
 import type { DeferredPrivateReads } from "@/lib/dashboard/client/request";
@@ -32,13 +31,8 @@ export async function loadDashboardRoute(input: {
   readonly userId: string | undefined;
   readonly dashboardId: string;
   readonly search: string;
-  readonly allowPrivateScoped?: boolean;
 }): Promise<DashboardRouteData> {
-  if (
-    !input.userId ||
-    (input.allowPrivateScoped && requestsPrivateScopedCanvas(input.search))
-  )
-    return { deferred: null, reads: null };
+  if (!input.userId) return { deferred: null, reads: null };
   if (typeof window === "undefined") {
     const page = await loadCustomDashboardPage({
       data: { dashboardId: input.dashboardId, search: input.search },

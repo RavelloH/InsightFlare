@@ -31,6 +31,8 @@ export type CardStatus =
   | "empty"
   | "error"
   | "unavailable"
+  /** The read needs more rows or queries than one card may use. */
+  | "over-limit"
   | "unsupported"
   /** The source cannot apply the active filter; never silently ignored. */
   | "filter-unsupported"
@@ -74,6 +76,8 @@ function noticeFor(status: CardStatus, messages: AppMessages) {
       };
     case "filter-unsupported":
       return { text: copy.filterUnsupported, Icon: RiFilterOffLine };
+    case "over-limit":
+      return { text: copy.overLimit, Icon: RiErrorWarningLine };
     case "unavailable":
       return { text: copy.unavailable, Icon: RiForbidLine };
     case "unsupported":
@@ -96,7 +100,6 @@ export function CardShell({
   messages,
   children,
   note,
-  emptyNotice,
   meta,
   loadingIndicator = true,
   bare = false,
@@ -107,8 +110,6 @@ export function CardShell({
   readonly children: ReactNode;
   /** Statistical caveat; shown on demand instead of a truncated line. */
   readonly note?: string;
-  /** Specific, verified absence reason; never replaces a failure or loading state. */
-  readonly emptyNotice?: string;
   /** Short secondary text aligned to the end of the header. */
   readonly meta?: ReactNode;
   /** Cards that draw their own loading state opt out of the block. */
@@ -215,12 +216,7 @@ export function CardShell({
               <Spinner className="size-5 text-muted-foreground" />
             </div>
           ) : notice ? (
-            <CanvasChartNotice
-              icon={notice.Icon}
-              text={
-                status === "empty" ? (emptyNotice ?? notice.text) : notice.text
-              }
-            />
+            <CanvasChartNotice icon={notice.Icon} text={notice.text} />
           ) : (
             <span />
           )}

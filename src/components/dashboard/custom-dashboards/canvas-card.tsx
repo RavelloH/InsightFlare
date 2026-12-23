@@ -16,12 +16,6 @@ import { canvasCardReadIdentity } from "@/lib/custom-dashboards/contract/canvas-
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import {
   type DashboardConfigV2,
-  PRIVATE_HOURLY_VISIT_MAX_POINTS,
-  privateCanvasHourlyEvent,
-  privateCanvasHourlyVisit,
-  privateCanvasIndependentVisitMetric,
-  privateCanvasObservedHistogram,
-  privateCanvasPageEventConversion,
   type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
@@ -30,7 +24,6 @@ import type { PrivateReadTransport } from "@/lib/dashboard/client/data/types";
 import { formatFilterDsl } from "@/lib/filter-contract";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { formatI18nTemplate } from "@/lib/i18n/template";
 import {
   acquireRealtimeChannel,
   getRealtimeChannelSnapshot,
@@ -39,17 +32,11 @@ import {
 import { selectRealtimeCoverage } from "@/lib/realtime/coverage";
 
 import { canvasDefaultTitle, canvasSeriesLabels } from "./canvas-card-heading";
-import {
-  nameCanvasSites,
-  observedCanvasNote,
-  pageEventCanvasState,
-  presentPrivateSiteRanking,
-  relabelCanvasDatasets,
-} from "./canvas-column-labels";
+import { nameCanvasSites, relabelCanvasDatasets } from "./canvas-column-labels";
 import { canvasCopy } from "./canvas-editor-copy";
+import { canvasReadStatus, queryFailureReason } from "./canvas-read-failure";
 import type { CanvasReadHost } from "./canvas-read-host";
 import type { CanvasSelection } from "./canvas-render";
-import { PRIVATE_HOURLY_VISIT_INSTANT } from "./canvas-view-model";
 import { scheduleCardRead } from "./card-data";
 import { CardShell } from "./card-shell";
 import { useCardReadState } from "./read-transport";
@@ -259,12 +246,7 @@ export function useCanvasCardData(input: {
         : scheduleCardRead(signal, read);
     },
     enabled: input.enabled && canvasCardReads(input.card),
-    staleTime: input.host.privateScoped
-      ? 0
-      : realtime
-        ? CANVAS_REALTIME_REFRESH_MS
-        : 60_000,
-    gcTime: input.host.privateScoped ? 0 : undefined,
+    staleTime: realtime ? CANVAS_REALTIME_REFRESH_MS : 60_000,
     // A realtime figure keeps itself current; the rest of the card reads
     // with it, so a card is always one consistent read.
     refetchInterval: () =>
@@ -286,7 +268,6 @@ export function CanvasCard({
   onSelect,
   sourceLabel,
   siteNames,
-  scopedSiteName,
 }: {
   readonly card: PrivateCanvasPreviewCard;
   readonly savedCard?: PrivateCanvasPreviewCard;
@@ -300,7 +281,6 @@ export function CanvasCard({
   readonly sourceLabel?: (source: DataSource) => string;
   /** Names for site IDs in an ordinary dashboard's data. */
   readonly siteNames?: ReadonlyMap<string, string>;
-  readonly scopedSiteName?: (id: string) => string | undefined;
   readonly onSelect?: (
     selection: CanvasSelection,
     datasets: readonly TypedDataset[],
@@ -325,64 +305,20 @@ export function CanvasCard({
     enabled: ready && !filterUnsupported,
     transport,
   });
-  // Do not keep showing a formerly authorized result during a scoped
-  // revalidation or after the server rejects it.
-  const data =
-    host.privateScoped && (read.fetchStatus !== "idle" || read.isError)
-      ? undefined
-      : read.data;
+  const { data } = read;
   const liveDatasets = useLiveRealtimeDatasets(
     card,
     filterUnsupported ? undefined : data,
   );
   const title = canvasDefaultTitle(card, messages, data?.datasets);
-  // Visit and typed Event hours share one window limit and one hour axis.
-  const hourly = useMemo(
-    () =>
-      host.privateScoped && card.queries[0]?.source.type !== "site"
-        ? (privateCanvasHourlyVisit(card) ?? privateCanvasHourlyEvent(card))
-        : null,
-    [card, host.privateScoped],
-  );
   const seriesLabels = useMemo(
     () => canvasSeriesLabels(card, sourceLabel, messages, data?.datasets),
     [card, sourceLabel, messages, data?.datasets],
   );
   const datasets = useMemo(() => {
     const labeled = relabelCanvasDatasets(card, liveDatasets ?? [], locale);
-    if (hourly)
-      return labeled.map((dataset) =>
-        dataset.id !== hourly.queryId
-          ? dataset
-          : {
-              ...dataset,
-              columns: dataset.columns.map((column) =>
-                column.id === hourly.timeFieldId && column.type === "instant"
-                  ? { ...column, semanticType: PRIVATE_HOURLY_VISIT_INSTANT }
-                  : column,
-              ),
-            },
-      );
-    return host.privateScoped && scopedSiteName
-      ? presentPrivateSiteRanking(
-          card,
-          labeled,
-          scopedSiteName,
-          messages.common.unknown,
-        )
-      : siteNames
-        ? nameCanvasSites(labeled, siteNames)
-        : labeled;
-  }, [
-    card,
-    liveDatasets,
-    host.privateScoped,
-    hourly,
-    locale,
-    messages.common.unknown,
-    scopedSiteName,
-    siteNames,
-  ]);
+    return siteNames ? nameCanvasSites(labeled, siteNames) : labeled;
+  }, [card, liveDatasets, locale, siteNames]);
   const reference = useMemo(() => {
     const labeled = relabelCanvasDatasets(
       card,
@@ -406,99 +342,12 @@ export function CanvasCard({
     : undefined;
   const noQuery = !canvasCardReads(card);
   const issue = data?.queries.find((query) => query.status === "error");
-  const hourlyUnavailable =
-    hourly &&
-    data &&
-    (data.status === "partial" ||
-      data.datasets.some(
-        ({ metadata }) =>
-          metadata.completeness !== "complete" ||
-          metadata.truncated ||
-          metadata.cursor,
-      ));
-  const hourlyNote = !hourly
-    ? undefined
-    : issue?.code === "private_hourly_unfiltered_only"
-      ? canvasCopy(locale, "hourlyVisitUnfiltered")
-      : hourlyUnavailable ||
-          issue?.code === "private_hourly_window_not_supported" ||
-          issue?.code === "private_hourly_incomplete" ||
-          issue?.code === "query-cost-exceeded"
-        ? formatI18nTemplate(canvasCopy(locale, "hourlyVisitRange"), {
-            limit: PRIVATE_HOURLY_VISIT_MAX_POINTS,
-          })
-        : undefined;
-  const independentVisitMetric = host.privateScoped
-    ? privateCanvasIndependentVisitMetric(card)
-    : null;
-  const observed = host.privateScoped
-    ? privateCanvasObservedHistogram(card)
-    : null;
-  const observedData =
-    observed && data?.datasets.find((d) => d.id === observed.id);
-  const observedNoteKey =
-    observed &&
-    observedCanvasNote(
-      observed.definition.source,
-      data?.status === "ok" ? observedData : undefined,
-    );
-  const conversion = host.privateScoped
-    ? privateCanvasPageEventConversion(card)
-    : null;
-  const conversionState =
-    conversion && data?.status === "ok"
-      ? pageEventCanvasState(
-          data.datasets.find((item) => item.id === conversion.id),
-        )
-      : null;
-  const scopedVisitNote = conversion
-    ? canvasCopy(
-        locale,
-        conversionState === "observed-rounded"
-          ? "pageEventRounded"
-          : "pageEventEvidence",
-      )
-    : observedNoteKey
-      ? canvasCopy(locale, observedNoteKey)
-      : independentVisitMetric
-        ? canvasCopy(
-            locale,
-            independentVisitMetric === "visitors"
-              ? "scopedVisitorsCardNote"
-              : "scopedVisitsCardNote",
-          )
-        : undefined;
   const transformIssue = data?.transformIssues[0];
   const referenceBudgetExceeded = data?.queries.some(
     (query) =>
       query.status === "partial" &&
       query.referenceReason === "query_budget_exceeded",
   );
-  if (
-    host.privateScoped &&
-    (hourlyUnavailable ||
-      read.fetchStatus !== "idle" ||
-      read.isError ||
-      data?.status === "unavailable")
-  ) {
-    // Unmount the previous graph rather than fading a revoked value out.
-    return (
-      <CardShell
-        title={title}
-        messages={messages}
-        note={hourlyNote ?? scopedVisitNote}
-        status={
-          read.isError
-            ? "error"
-            : read.fetchStatus !== "idle"
-              ? "loading"
-              : "unavailable"
-        }
-      >
-        {null}
-      </CardShell>
-    );
-  }
   return (
     <div
       className="h-full min-h-0 min-w-0"
@@ -533,27 +382,20 @@ export function CanvasCard({
                   ? "error"
                   : !data
                     ? "loading"
-                    : data.status === "unavailable"
-                      ? "unavailable"
-                      : "ready"
-          }
-          emptyNotice={
-            conversionState === "empty-subject"
-              ? canvasCopy(locale, "observedEmptyScope")
-              : observedNoteKey && observedNoteKey !== "observedEvidence"
-                ? scopedVisitNote
-                : undefined
+                    : canvasReadStatus(data)
           }
           note={
             [
-              scopedVisitNote,
               referenceBudgetExceeded
                 ? canvasCopy(locale, "referenceBudgetNote")
                 : undefined,
               transformIssue
                 ? `${transformIssue.side}: ${transformIssue.issue.code}`
                 : issue?.status === "error"
-                  ? issue.code
+                  ? queryFailureReason(
+                      issue.code,
+                      messages.customDashboards.canvas.hints,
+                    )
                   : undefined,
             ]
               .filter(Boolean)

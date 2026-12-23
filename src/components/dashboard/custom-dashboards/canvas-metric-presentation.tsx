@@ -69,11 +69,10 @@ export function canvasMetricDisplay(
   locale: Locale,
   field: CanvasBoundField,
   visual: VisualizationV2,
-  density: "normal" | "compact" = "normal",
 ): string {
   return (
     canvasMetricText(cell, locale, field, visual) ??
-    formatCanvasFieldCell(cell, locale, field, visual, density)
+    formatCanvasFieldCell(cell, locale, field, visual)
   );
 }
 

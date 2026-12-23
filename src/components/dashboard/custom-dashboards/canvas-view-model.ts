@@ -36,11 +36,9 @@ export interface CanvasBoundField {
   readonly dataset: TypedDataset;
 }
 
-export const PRIVATE_HOURLY_VISIT_INSTANT = "private-hourly-visit-instant";
-
-/** A presentation-only opt-in from the private scoped dashboard. Never
- * change another chart's formatting or substitute the browser's zone. */
-export function formatPrivateHourlyVisitInstant(
+/** Hours a transform filled or grouped show their offset, in the zone of the
+ * read rather than the browser's. */
+export function formatDerivedHourInstant(
   field: CanvasBoundField | undefined,
   locale: Locale,
   instant: number,
@@ -51,8 +49,7 @@ export function formatPrivateHourlyVisitInstant(
     (field.dataset.metadata.zeroFill?.kind === "stored-visit-absence" ||
       field.dataset.metadata.timeResample?.kind ===
         "stored-visit-hour-to-local-day");
-  return timeZone &&
-    (field?.column.semanticType === PRIVATE_HOURLY_VISIT_INSTANT || derivedTime)
+  return timeZone && derivedTime
     ? shortDateTime(locale, instant, timeZone, { timeZoneName: "shortOffset" })
     : undefined;
 }
@@ -819,7 +816,7 @@ export function formatCanvasFieldCell(
     !Number.isNaN(new Date(cell.value).getTime())
   )
     return (
-      formatPrivateHourlyVisitInstant(field, locale, cell.value) ??
+      formatDerivedHourInstant(field, locale, cell.value) ??
       new Intl.DateTimeFormat(intlLocale(locale), {
         month: "short",
         day: "numeric",

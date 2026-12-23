@@ -61,6 +61,7 @@ import { filterDocumentUsesAdvancedExpressions } from "@/lib/filter-contract/fil
 
 import { demoEntityRows } from "./entity-explore";
 import { demoSiteEventVisits, executeDemoEventExplore } from "./event-explore";
+import { demoFactLimit } from "./explore-budget";
 import {
   demoNumericStatisticSample,
   demoStatisticCellBudget,
@@ -239,7 +240,7 @@ function runDemoExplore(
     for (const siteId of siteIds) {
       const dataset = buildDemoFactDataset(siteId, startMs, endExclusiveMs);
       scanned += dataset.visits.length;
-      if (scanned > 20000) return null;
+      if (scanned > demoFactLimit()) return null;
       const eventVisits = countsEvents
         ? demoSiteEventVisits(siteId, {
             time: t,
@@ -249,7 +250,7 @@ function runDemoExplore(
         : [];
       if (!eventVisits) return null;
       scannedEvents += eventVisits.length;
-      if (scannedEvents > 20000) return null;
+      if (scannedEvents > demoFactLimit()) return null;
       facts.push({
         siteId,
         visits: applyDemoFilters(dataset, {
@@ -288,7 +289,7 @@ function runDemoExplore(
     for (const siteId of siteIds) {
       const dataset = buildDemoFactDataset(siteId, startMs, endExclusiveMs);
       scanned += dataset.visits.length;
-      if (scanned > 20000) return null;
+      if (scanned > demoFactLimit()) return null;
       for (const [id, session] of dataset.sessions)
         if (session.bounce) bounced.add(JSON.stringify([siteId, id]));
       for (const v of applyDemoFilters(dataset, {
@@ -433,7 +434,7 @@ function runDemoExplore(
   };
   const limit = page?.limit ?? 50;
   const budget = () =>
-    failure(422, { kind: "query-cost-exceeded", cost: 20000 });
+    failure(422, { kind: "query-cost-exceeded", cost: demoFactLimit() });
   const all = getRows(time, factBrush);
   const referenceRows =
     referenceTime &&
