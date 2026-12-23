@@ -4,11 +4,11 @@ import {
 } from "@insightflare/sdk-core/currencies";
 
 import { classifyTrafficChannel } from "@/lib/analytics/traffic-channel-rules";
-import { fnv1a } from "@/lib/demo/generators/utils";
 import { demoBadRequest } from "@/lib/demo/realtime/envelope";
 import {
   createDemoSiteEventFacts,
   type DemoCustomEventFact,
+  demoOrderIdentity,
 } from "@/lib/demo/realtime/events-facts";
 import { filterDemoCustomEventsByPayload } from "@/lib/demo/realtime/events-payload-filter";
 import {
@@ -57,12 +57,6 @@ interface DemoRevenueFact {
   readonly currency: string;
   readonly amount: number;
   readonly kind: string | null;
-}
-
-/** A few orders arrive without a usable visit ID, as on a real site. */
-function demoOrderIdentity(orderId: string): RevenueIdentity {
-  const score = fnv1a(`identity:${orderId}`) % 40;
-  return score === 0 ? "none" : score === 1 ? "missing" : "visit";
 }
 
 /** Whether the filter reads only the event, never its visit. */

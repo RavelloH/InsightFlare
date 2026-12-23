@@ -4,6 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createSqliteD1Database } from "@/lib/db/__tests__/sqlite-d1";
+import { siteQueryContext } from "@/lib/edge/analytics/contract";
+import { handleEventRecordDetailContract } from "@/lib/edge/analytics/interfaces/dashboard/protocol/events";
 import { handleRevenueContract } from "@/lib/edge/analytics/interfaces/dashboard/protocol/revenue";
 import { operationForQueryRoute } from "@/lib/edge/analytics/interfaces/dashboard/protocol/router";
 import type { Env } from "@/lib/edge/types";
@@ -14,6 +16,7 @@ import {
   serializeFilterParams,
 } from "@/lib/filter-contract/index";
 import { withRevenueRow } from "@/lib/revenue/filters";
+import { type EventOrder, orderTotals } from "@/lib/revenue/order";
 import {
   REVENUE_DIMENSIONS,
   type RevenueBreakdown,
@@ -552,5 +555,71 @@ describe("revenue report", () => {
       ["revenue-orders", { currency: "USD", refund: "some" }],
     ] as const)
       await expect(read(operation, params)).rejects.toThrow(/^400/);
+  });
+});
+
+describe("order of an event", () => {
+  const detailOf = async (eventId: string, audience?: "public-share") => {
+    const url = new URL("https://x.test/");
+    url.search = new URLSearchParams({
+      eventId,
+      from: String(FROM),
+      to: String(TO),
+    }).toString();
+    const response = await handleEventRecordDetailContract(
+      env,
+      "site-1",
+      url,
+      {} as never,
+      audience ? siteQueryContext("site-1", audience) : undefined,
+    );
+    const { data } = (await response.json()) as {
+      data: { context: { sessionId: string }; order?: EventOrder };
+    };
+    return data;
+  };
+
+  it("contains refunds outside the time range and the visit of the purchase", async () => {
+    purchase("o", FROM + 1, 1000, { coupon: "X" }, { visitId: "a2" });
+    refund("o-1", "o", FROM + 2, 300);
+    refund("o-2", "o", TO + DAY, 200);
+    refund("o-3", "o", TO + DAY, 100, "EUR");
+    const opened = await detailOf("o-1");
+    expect(opened.context.sessionId).toBe("a");
+    expect(opened.order).toMatchObject({
+      orderId: "o",
+      purchase: { eventId: "p-o", properties: { coupon: "X" } },
+    });
+    expect(opened.order!.refunds).toHaveLength(3);
+    expect(orderTotals(opened.order!)).toEqual({
+      refundedMinor: "500",
+      netMinor: "500",
+      state: "partial",
+      overRefunded: false,
+      currencyMismatch: true,
+    });
+  });
+
+  it("adds up more refunds than it lists", async () => {
+    purchase("many", FROM + 1, 1000);
+    for (let i = 0; i < 205; i += 1)
+      refund(`many-${i}`, "many", FROM + 2 + i, 2);
+    const { order } = await detailOf("many-0");
+    expect(order!.refunds).toHaveLength(200);
+    // The opened refund is listed, although it is the oldest.
+    expect(order!.refunds[0]!.eventId).toBe("many-0");
+    expect(orderTotals(order!)).toMatchObject({
+      refundedMinor: "410",
+      state: "partial",
+    });
+  });
+
+  it("is only for confirmed events and the private dashboard", async () => {
+    refund("lost", "nowhere", FROM + 2, 300);
+    const lost = (await detailOf("lost")).order!;
+    expect(lost.purchase).toBeNull();
+    expect(orderTotals(lost)).toBeNull();
+    // A public share cannot open events at all.
+    expect(await detailOf("lost", "public-share")).toBeUndefined();
   });
 });

@@ -4,6 +4,7 @@ import { DEMO_REVENUE_PROFILES } from "@/lib/demo/data/revenue-profiles";
 import { fnv1a } from "@/lib/demo/generators/utils";
 import type { DemoVisitFact } from "@/lib/demo/realtime/types";
 import { eventKey } from "@/lib/edge/analytics/contract/event-identity";
+import type { RevenueIdentity } from "@/lib/revenue/report";
 
 export interface DemoCustomEventFact {
   eventId: string;
@@ -63,6 +64,16 @@ export function createDemoCustomEventFacts(
     );
 }
 
+/** A few orders arrive without a usable visit ID, as on a real site. */
+export function demoOrderIdentity(orderId: string): RevenueIdentity {
+  const score = fnv1a(`identity:${orderId}`) % 40;
+  return score === 0 ? "none" : score === 1 ? "missing" : "visit";
+}
+
+/** Whether the visit of the event is known. */
+export const demoEventLinked = ({ system, properties }: DemoCustomEventFact) =>
+  !system || demoOrderIdentity(String(properties?.orderId)) === "visit";
+
 /** Trusted business facts of what a demo site sells. These are separate events
  * associated with existing visits, never additional page views. The ordinary
  * browser purchase remains an ordinary event. */
@@ -95,6 +106,10 @@ export function createDemoSiteEventFacts(
         currency,
         amountMinor,
         ...(kind ? { kind } : {}),
+        // Extra properties of the site itself.
+        productId: `sku_${score % 97}`,
+        paymentMethod: ["card", "paypal", "apple_pay"][score % 3],
+        ...(score % 4 === 0 ? { coupon: "WELCOME10" } : {}),
       },
     };
     if (fact.occurredAt >= from && fact.occurredAt < to) events.push(fact);
@@ -122,3 +137,12 @@ export function createDemoSiteEventFacts(
     (a, b) => b.occurredAt - a.occurredAt || b.eventId.localeCompare(a.eventId),
   );
 }
+
+/** The orders and refunds that a site links to these visits. */
+export const createDemoLinkedOrderFacts = (
+  siteId: string,
+  visits: DemoVisitFact[],
+): DemoCustomEventFact[] =>
+  createDemoSiteEventFacts(siteId, visits, -Infinity, Infinity).filter(
+    (event) => event.system && demoEventLinked(event),
+  );

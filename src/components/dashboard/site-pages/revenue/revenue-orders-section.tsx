@@ -24,7 +24,7 @@ import {
 import { Skeleton } from "@insightflare/ui/skeleton";
 import { TableCell, TableHead, TableRow } from "@insightflare/ui/table";
 import { RiFileList3Line, RiSearchLine } from "@remixicon/react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
 import {
   AnalyticsDetailsTooltipTarget,
@@ -46,8 +46,10 @@ import {
   VisitorAvatar,
 } from "@/components/dashboard/journeys/journey-display";
 import { DETAIL_QUERY_PARAM } from "@/components/dashboard/site-pages/common/detail-query-param";
+import { EventDetailDrawer } from "@/components/dashboard/site-pages/events/event-detail-drawer";
 import { SessionDetailClientPage } from "@/components/dashboard/site-pages/sessions/session-detail-client-page";
 import { VisitorDetailClientPage } from "@/components/dashboard/site-pages/visitors/visitor-detail-client-page";
+import { fetchEventRecordDetail } from "@/lib/dashboard/client/data/index";
 import { fetchRevenueOrders } from "@/lib/dashboard/client/data/revenue";
 import {
   pushUrlWithoutNavigation,
@@ -91,9 +93,12 @@ type OrderColumnId =
   | "os"
   | "eventId";
 
+/** As high as an avatar, so that all rows have the same height. */
+const ROW_CONTENT = "flex h-6 items-center";
+
 const SKELETON_WIDTHS: Readonly<Record<OrderColumnId, string>> = {
   orderId: "w-40",
-  visitor: "w-28",
+  visitor: "w-20",
   occurredAt: "mx-auto w-28",
   amount: "ml-auto w-20",
   refund: "w-24",
@@ -117,17 +122,21 @@ function refundState(order: RevenueOrder): RevenueRefundState {
 }
 
 interface OrderDetail {
+  readonly kind: "event" | "visitor";
+  readonly id: string;
+}
+interface NestedDetail {
   readonly kind: "session" | "visitor";
   readonly id: string;
 }
 
-/** In the address, a session is its ID alone, as on the sessions page. */
+/** In the address, an event is its ID alone, as on the events page. */
 const VISITOR_PREFIX = "visitor:";
 const detailParam = ({ kind, id }: OrderDetail) =>
   kind === "visitor" ? VISITOR_PREFIX + id : id;
 function parseDetail(value: string): OrderDetail | null {
   if (!value.startsWith(VISITOR_PREFIX))
-    return value ? { kind: "session", id: value } : null;
+    return value ? { kind: "event", id: value } : null;
   const id = value.slice(VISITOR_PREFIX.length);
   return id ? { kind: "visitor", id } : null;
 }
@@ -216,8 +225,26 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
   const searchParams = useLiveSearchParams();
   const detailValue = searchParams.get(DETAIL_QUERY_PARAM)?.trim() ?? "";
   const detail = useMemo(() => parseDetail(detailValue), [detailValue]);
-  // Details opened from a drawer, on top of the one in the address.
-  const [nested, setNested] = useState<readonly OrderDetail[]>([]);
+  const eventId = detail?.kind === "event" ? detail.id : "";
+  const eventDetail = useQuery({
+    queryKey: [
+      "dashboard",
+      "event-record-detail",
+      siteId,
+      eventId,
+      timeWindow.from,
+      timeWindow.to,
+    ],
+    queryFn: ({ signal }) =>
+      fetchEventRecordDetail(siteId, eventId, timeWindow, {
+        signal,
+        preserveErrors: true,
+      }),
+    enabled: Boolean(eventId),
+  });
+  const event = eventDetail.data?.data ?? null;
+  // Details opened from the visitor, on top of the one in the address.
+  const [nested, setNested] = useState<readonly NestedDetail[]>([]);
   const openedFromListRef = useRef(false);
   useEffect(() => {
     setNested([]);
@@ -233,7 +260,7 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
     [pathname, searchParams],
   );
   const openNested = useCallback(
-    (kind: OrderDetail["kind"], id: string) =>
+    (kind: NestedDetail["kind"], id: string) =>
       setNested((current) => [...current, { kind, id }]),
     [],
   );
@@ -336,8 +363,7 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
     const name = userId ?? visitorId;
     if (!name)
       return (
-        // As high as an avatar, so that all rows have the same height.
-        <div className="flex h-6 items-center text-muted-foreground">
+        <div className={cn(ROW_CONTENT, "text-muted-foreground")}>
           <span className="truncate">
             {identityGap(order) ?? messages.common.noData}
           </span>
@@ -380,7 +406,7 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
           event.stopPropagation();
           openDetail("visitor", visitorId);
         }}
-        // The row opens the session with the same keys.
+        // The row opens the order with the same keys.
         onKeyDown={(event) => event.stopPropagation()}
       >
         {content}
@@ -394,11 +420,13 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
       case "orderId":
         return (
           <TableCell adjustCheckboxPadding={false} className="max-w-64 pl-4">
-            {copyable(
-              `order-id:${order.eventId}`,
-              labels.orderId,
-              order.orderId,
-            )}
+            <div className={ROW_CONTENT}>
+              {copyable(
+                `order-id:${order.eventId}`,
+                labels.orderId,
+                order.orderId,
+              )}
+            </div>
           </TableCell>
         );
       case "visitor":
@@ -660,29 +688,23 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
         }
         rows={rows}
         getRowKey={(order) => order.eventId}
-        renderRow={(order) => {
-          const id = order.sessionId;
-          return {
-            children: columns.visibleIds.map((column) => (
-              <Fragment key={column}>{renderCell(order, column)}</Fragment>
-            )),
-            // An order without a session has nothing to open.
-            props: id
-              ? {
-                  role: "button",
-                  tabIndex: 0,
-                  className:
-                    "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70",
-                  onClick: () => openDetail("session", id),
-                  onKeyDown: (event) => {
-                    if (event.key !== "Enter" && event.key !== " ") return;
-                    event.preventDefault();
-                    openDetail("session", id);
-                  },
-                }
-              : undefined,
-          };
-        }}
+        renderRow={(order) => ({
+          children: columns.visibleIds.map((column) => (
+            <Fragment key={column}>{renderCell(order, column)}</Fragment>
+          )),
+          props: {
+            role: "button",
+            tabIndex: 0,
+            className:
+              "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70",
+            onClick: () => openDetail("event", order.eventId),
+            onKeyDown: (event) => {
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.preventDefault();
+              openDetail("event", order.eventId);
+            },
+          },
+        })}
         renderSkeletonRow={(index) =>
           columns.visibleIds.map((column) => (
             <TableCell
@@ -690,7 +712,12 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
               key={`${index}-${column}`}
               className={column === "orderId" ? "pl-4" : undefined}
             >
-              <Skeleton className={cn("h-4", SKELETON_WIDTHS[column])} />
+              <div className={cn(ROW_CONTENT, "gap-2")}>
+                {column === "visitor" ? (
+                  <Skeleton className="size-6 shrink-0 rounded-full" />
+                ) : null}
+                <Skeleton className={cn("h-4", SKELETON_WIDTHS[column])} />
+              </div>
             </TableCell>
           ))
         }
@@ -713,7 +740,27 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
         messages={messages}
       />
 
-      {(detail ? [detail, ...nested] : []).map(({ kind, id }, index) => (
+      <EventDetailDrawer
+        locale={locale}
+        messages={messages}
+        labels={messages.events}
+        siteId={siteId}
+        pathname={pathname}
+        open={Boolean(eventId)}
+        onOpenChange={(open) => {
+          if (!open) closeDetail();
+        }}
+        detail={event}
+        loading={eventDetail.isPending && !event}
+        error={eventDetail.isError && !event}
+        eventKind="custom"
+        expectsOrder
+      />
+
+      {(detail?.kind === "visitor"
+        ? [{ kind: detail.kind, id: detail.id }, ...nested]
+        : []
+      ).map(({ kind, id }, index) => (
         <DetailDrawer
           key={`${index}:${kind}:${id}`}
           ariaLabel={

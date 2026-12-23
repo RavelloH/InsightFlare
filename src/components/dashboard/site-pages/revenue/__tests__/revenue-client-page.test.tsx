@@ -14,6 +14,7 @@ import {
   createRevenueTrend,
 } from "@/components/dashboard/site-pages/revenue/revenue-trend";
 import { TimeZoneProvider } from "@/components/time-zone-provider";
+import { fetchEventRecordDetail } from "@/lib/dashboard/client/data/index";
 import {
   fetchRevenueBreakdown,
   fetchRevenueBreakdownTrend,
@@ -32,6 +33,14 @@ vi.mock("@/lib/dashboard/client/data/revenue", () => ({
   fetchRevenueBreakdown: vi.fn(),
   fetchRevenueBreakdownTrend: vi.fn(),
   fetchRevenueOrders: vi.fn(),
+}));
+vi.mock("@/lib/dashboard/client/data/index", async (original) => ({
+  ...(await original<object>()),
+  fetchEventRecordDetail: vi.fn(async () => ({ ok: true, data: null })),
+}));
+vi.mock("@/components/dashboard/site-pages/events/event-detail-drawer", () => ({
+  EventDetailDrawer: ({ open }: { open: boolean }) =>
+    open ? <div data-order-event /> : null,
 }));
 vi.mock(
   "@/components/dashboard/site-pages/sessions/session-detail-client-page",
@@ -369,7 +378,7 @@ describe("RevenueClientPage", () => {
       item.textContent?.includes(text),
     )!;
 
-  it("opens the currency with the most orders and the session of an order", async () => {
+  it("opens the currency with the most orders and the event of an order", async () => {
     vi.mocked(fetchRevenueReport).mockResolvedValue(report([usd, jpy], 3));
     await render();
     expect(fetchRevenueBreakdown).toHaveBeenCalledWith(
@@ -389,11 +398,17 @@ describe("RevenueClientPage", () => {
     await shows("order-1");
     expect(row("order-1").textContent).toContain(labels.refundPartial);
     await act(async () => row("order-1").click());
-    expect(document.querySelector('[data-session="session-1"]')).not.toBeNull();
-    expect(globalThis.window.location.search).toContain("session-1");
+    expect(document.querySelector("[data-order-event]")).not.toBeNull();
+    expect(fetchEventRecordDetail).toHaveBeenCalledWith(
+      "site-1",
+      "e1",
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(globalThis.window.location.search).toContain("detail=e1");
   });
 
-  it("opens the visitor of an order without its session", async () => {
+  it("opens the visitor of an order without its event", async () => {
     vi.mocked(fetchRevenueReport).mockResolvedValue(report([usd]));
     await render();
     await shows("visitor-1");
@@ -401,7 +416,7 @@ describe("RevenueClientPage", () => {
       row("order-1").querySelector<HTMLButtonElement>("button")!.click(),
     );
     expect(document.querySelector('[data-visitor="visitor-1"]')).not.toBeNull();
-    expect(document.querySelector("[data-session]")).toBeNull();
+    expect(document.querySelector("[data-order-event]")).toBeNull();
   });
 
   it("reads the composition only when it is shown", async () => {

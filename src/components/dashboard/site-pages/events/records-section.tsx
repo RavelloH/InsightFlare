@@ -52,7 +52,10 @@ import {
   useListActivityRefresh,
   useLiveListRegistration,
 } from "@/components/dashboard/site-pages/common/use-dashboard-query";
-import { EventDetailDrawer } from "@/components/dashboard/site-pages/events/event-detail-drawer";
+import {
+  EventDetailDrawer,
+  isOrderEventName,
+} from "@/components/dashboard/site-pages/events/event-detail-drawer";
 import { useRealtimeListActivity } from "@/hooks/use-realtime-channel";
 import {
   fetchEventRecordDetail,
@@ -1105,6 +1108,9 @@ export const EventRecordsSection = memo(function EventRecordsSection({
         loading={detailLoading}
         error={detailError}
         eventKind="custom"
+        expectsOrder={isOrderEventName(
+          rows.find((row) => row.eventId === selectedEventId)?.eventName,
+        )}
       />
     </section>
   );

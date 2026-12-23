@@ -5,6 +5,7 @@ import {
   normalizePath,
   titleFromPath,
 } from "@/lib/demo/generators/utils";
+import { createDemoLinkedOrderFacts } from "@/lib/demo/realtime/events-facts";
 import {
   applyDemoFilters,
   buildDemoFactDataset,
@@ -153,6 +154,9 @@ export function generateDemoVisitors(
       )
     : null;
 
+  const orders = new Map<string, number>();
+  for (const { visit } of createDemoLinkedOrderFacts(siteId, analysisVisits))
+    orders.set(visit.visitId, (orders.get(visit.visitId) ?? 0) + 1);
   const buckets = new Map<
     string,
     {
@@ -197,6 +201,7 @@ export function generateDemoVisitors(
     bucket.views += dataset.viewWeight;
     bucket.sessions.add(visit.sessionId);
     if (visit.eventType !== "pageview") bucket.events += 1;
+    bucket.events += orders.get(visit.visitId) ?? 0;
     buckets.set(visit.visitorId, bucket);
   }
 
@@ -290,7 +295,13 @@ export function generateDemoSessions(
     .filter(([sessionId]) =>
       matchedSessionIds ? matchedSessionIds.has(sessionId) : true,
     )
-    .map(([sessionId, visits]) => createDemoJourneySession(sessionId, visits))
+    .map(([sessionId, visits]) =>
+      createDemoJourneySession(
+        sessionId,
+        visits,
+        createDemoLinkedOrderFacts(siteId, visits).length,
+      ),
+    )
     .filter((row): row is Record<string, unknown> => Boolean(row))
     .sort(
       (left, right) =>
@@ -348,7 +359,11 @@ export function generateDemoVisitorDetail(
 
   const sessions = Array.from(demoVisitsBySession(detailVisits).entries())
     .map(([sessionId, sessionVisits]) =>
-      createDemoJourneySession(sessionId, sessionVisits),
+      createDemoJourneySession(
+        sessionId,
+        sessionVisits,
+        createDemoLinkedOrderFacts(siteId, sessionVisits).length,
+      ),
     )
     .filter((row): row is Record<string, unknown> => Boolean(row))
     .sort(
@@ -357,6 +372,7 @@ export function generateDemoVisitorDetail(
     );
   const allEvents = createDemoJourneyEvents(detailVisits, {
     includeSessionStart: true,
+    orders: createDemoLinkedOrderFacts(siteId, detailVisits),
   });
   const events =
     "from" in params || "to" in params
@@ -478,11 +494,17 @@ export function generateDemoSessionDetail(
             ),
           ]
         : [];
-  const session = createDemoJourneySession(sessionId, detailVisits);
+  const orders = createDemoLinkedOrderFacts(siteId, detailVisits);
+  const session = createDemoJourneySession(
+    sessionId,
+    detailVisits,
+    orders.length,
+  );
   if (!session) return { ok: true, data: null };
   const allEvents = createDemoJourneyEvents(detailVisits, {
     includeSessionStart: true,
     includeSessionEnd: true,
+    orders,
   });
   const events =
     "from" in params || "to" in params

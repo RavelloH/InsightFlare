@@ -255,6 +255,8 @@ export type LegacyEventQuery = BaseQuery & {
   readonly selectedKeys?: readonly string[];
   readonly includeContext?: boolean;
   readonly includeBreakdowns?: boolean;
+  /** Event detail of the private dashboard only. */
+  readonly includeOrder?: boolean;
   readonly timeZone?: string;
   readonly limit?: number;
   readonly interval?: CalendarGranularity;

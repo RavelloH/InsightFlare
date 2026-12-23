@@ -40,6 +40,7 @@ import { revenueRowActive, withRevenueRow } from "@/lib/revenue/filters";
 import type { RevenueDimension, RevenueReport } from "@/lib/revenue/report";
 
 import { RevenueBreakdownSection } from "./revenue-breakdown-section";
+import { RevenueGuide } from "./revenue-guide";
 import { REVENUE_KINDS, revenueKindLabel } from "./revenue-kinds";
 import { createRevenueMetricItems } from "./revenue-metrics";
 import { RevenueOrdersSection } from "./revenue-orders-section";
@@ -252,6 +253,8 @@ export function RevenueClientPage({
     />
   );
 
+  const guide = <RevenueGuide messages={messages} siteId={siteId} />;
+
   const failed = query.isError && !report;
   if (failed || (report && !currency))
     return (
@@ -280,6 +283,7 @@ export function RevenueClientPage({
                 : labels.emptyHint
           }
         />
+        {guide}
       </div>
     );
 
@@ -350,6 +354,7 @@ export function RevenueClientPage({
         currency={currency}
         enabled={queryReady && Boolean(currency)}
       />
+      {guide}
     </div>
   );
 }

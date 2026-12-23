@@ -6,7 +6,10 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { JourneyDetailStateSwitch } from "@/components/dashboard/journeys/journey-detail-state";
 import { JourneyGeoLocationCard } from "@/components/dashboard/journeys/journey-geo-location-card";
 import { useDashboardTimeQuery } from "@/components/dashboard/shell/dashboard-query-provider";
-import { EventDetailDrawer } from "@/components/dashboard/site-pages/events/event-detail-drawer";
+import {
+  EventDetailDrawer,
+  isOrderEventName,
+} from "@/components/dashboard/site-pages/events/event-detail-drawer";
 import { PageDetailDrawer } from "@/components/dashboard/site-pages/pages/page-detail-drawer";
 import {
   fetchEventRecordDetail,
@@ -203,6 +206,7 @@ function DetailContent({
           loading={eventDetailLoading}
           error={eventDetailError}
           eventKind={selectedEvent?.kind ?? "pageview"}
+          expectsOrder={isOrderEventName(selectedEvent?.eventType)}
         />
 
         {pageDetailPath ? (

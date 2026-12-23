@@ -1,3 +1,5 @@
+import type { EventOrder } from "@/lib/revenue/order";
+
 import type { PaginatedCollection } from "./pagination";
 
 /** Event namespace: ordinary names, "#" observation or "@" business system events. */
@@ -216,6 +218,8 @@ export interface EventRecordDetailData {
     event: EventRecord;
     context: EventRecordDetailContext;
     eventData: unknown;
+    /** Of a confirmed purchase or refund. */
+    order?: EventOrder;
   } | null;
 }
 

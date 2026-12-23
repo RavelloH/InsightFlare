@@ -1,15 +1,6 @@
-import {
-  memo,
-  type ReactNode,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { DetailDrawer } from "@insightflare/product-ui/detail-drawer";
-import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
-import { Button } from "@insightflare/ui/button";
 import {
   Drawer,
   DrawerContent,
@@ -18,44 +9,30 @@ import {
   DrawerScrollArea,
   DrawerTitle,
 } from "@insightflare/ui/drawer";
-import { JsonTreePanel } from "@insightflare/ui/json-tree";
 import { Separator } from "@insightflare/ui/separator";
 import { Skeleton } from "@insightflare/ui/skeleton";
-import { RiExternalLinkLine } from "@remixicon/react";
 
-import {
-  GeoPointsMapIsland,
-  type GeoPointsMapPoint,
-} from "@/components/dashboard/geo/geo-points-map-island";
-import {
-  BrowserMeta,
-  CountryRegionMeta,
-  DeviceMeta,
-  formatDuration,
-  OsMeta,
-  ReferrerMeta,
-} from "@/components/dashboard/journeys/journey-display";
 import { SessionDetailClientPage } from "@/components/dashboard/site-pages/sessions/session-detail-client-page";
 import { VisitorDetailClientPage } from "@/components/dashboard/site-pages/visitors/visitor-detail-client-page";
 import { numberFormat } from "@/lib/dashboard/format";
 import type { EventRecordDetailData } from "@/lib/dashboard-api/client/edge";
 import type { Locale } from "@/lib/i18n/config";
 import type { AppMessages } from "@/lib/i18n/messages";
-import { cn } from "@/lib/utils";
 
 import {
-  formatEventDetailBoolean,
-  formatEventDetailCity,
+  DetailItem,
+  EventContextSections,
+  EventRecordPayloadState,
+} from "./event-context-sections";
+import {
   formatEventDetailDateTime,
-  formatEventDetailDateTimeOrAbsent,
-  formatEventDetailPath,
-  formatEventDetailPerformance,
-  formatEventDetailScreen,
-  formatEventDetailStatus,
   formatEventDetailText,
-  hasValidEventCoordinate,
   isInsideDetailDrawer,
 } from "./event-detail-utils";
+import { OrderEventContent } from "./order-event-content";
+/** Whether an event is a purchase or refund, going by its reserved name. */
+export const isOrderEventName = (name: string | undefined) =>
+  name === "@purchase" || name === "@refund";
 export type EventDetailDrawerKind =
   "session_start" | "pageview" | "leave" | "custom";
 export type EventDetailDrawerLabels = AppMessages["events"];
@@ -117,145 +94,124 @@ const EVENT_DETAIL_SKELETON_DATA: EventRecordDetail = {
   },
   eventData: null,
 };
-const DetailItem = memo(function DetailItem({
-  label,
-  value,
-  loading = false,
-  wide = false,
-}: {
-  label: string;
-  value: ReactNode;
-  loading?: boolean;
-  wide?: boolean;
-}) {
-  const skeletonClassName = wide
-    ? "my-1 h-3 w-[min(20rem,88%)]"
-    : "my-1 h-3 w-[min(11rem,78%)]";
-
-  return (
-    <div className={cn("space-y-1", wide && "sm:col-span-2")}>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0">
-        <AutoResizer className="min-w-0" duration={0.2}>
-          <AutoTransition
-            initial={false}
-            transitionKey={loading ? "loading" : "ready"}
-            duration={0.18}
-            type="fade"
-            presenceMode="wait"
-            className="flex min-h-5 min-w-0 items-center"
-          >
-            {loading ? (
-              <Skeleton key="loading" className={skeletonClassName} />
-            ) : (
-              <div key="ready" className="min-h-5 min-w-0 leading-5">
-                {value}
-              </div>
-            )}
-          </AutoTransition>
-        </AutoResizer>
-      </dd>
-    </div>
-  );
-});
-const EventRecordPayloadState = memo(function EventRecordPayloadState({
-  detail,
-  labels,
-  loading,
-}: {
-  detail: EventRecordDetail;
-  labels: EventPageCopy;
-  loading: boolean;
-}) {
-  return (
-    <AutoResizer className="w-full" duration={0.24}>
-      <AutoTransition
-        initial={false}
-        transitionKey={loading ? "loading" : "ready"}
-        duration={0.22}
-        type="fade"
-        presenceMode="wait"
-        className="w-full"
-      >
-        {loading ? (
-          <div
-            key="loading"
-            className="space-y-3 border border-border/70 bg-muted/20 p-4"
-          >
-            <Skeleton className="h-4 w-40" />
-            <Skeleton className="h-4 w-[78%]" />
-            <Skeleton className="h-4 w-[62%]" />
-            <Skeleton className="h-4 w-[70%]" />
-            <Skeleton className="h-4 w-[48%]" />
-          </div>
-        ) : (
-          <div key="ready" className="w-full">
-            <JsonTreePanel value={detail.eventData ?? {}} labels={labels} />
-          </div>
-        )}
-      </AutoTransition>
-    </AutoResizer>
-  );
-});
-const EventRecordLocationMap = memo(function EventRecordLocationMap({
-  locale,
-  messages,
-  context,
-  loading,
-}: {
+export interface EventContentProps {
   locale: Locale;
   messages: AppMessages;
-  context: EventRecordDetail["context"];
+  labels: EventPageCopy;
+  detail: EventRecordDetail;
   loading: boolean;
-}) {
-  const hasLocation = hasValidEventCoordinate(
-    context.latitude,
-    context.longitude,
-  );
-  const points = useMemo<GeoPointsMapPoint[]>(
-    () =>
-      hasLocation
-        ? [
-            {
-              latitude: Number(context.latitude),
-              longitude: Number(context.longitude),
-              country: String(context.country ?? ""),
-            },
-          ]
-        : [],
-    [context.country, context.latitude, context.longitude, hasLocation],
-  );
-
+  showPayload: boolean;
+  onOpenVisitor: (visitorId: string) => void;
+  onOpenSession: (sessionId: string) => void;
+}
+function GenericEventContent({
+  locale,
+  messages,
+  labels,
+  detail,
+  loading,
+  showPayload,
+  onOpenVisitor,
+  onOpenSession,
+}: EventContentProps) {
+  const missingDetailLabel = messages.common.noData;
+  const unknownDetailLabel = messages.common.unknown;
   return (
-    <AutoResizer className="w-full" duration={0.24}>
-      <AutoTransition
-        initial={false}
-        transitionKey={loading ? "loading" : "ready"}
-        duration={0.22}
-        type="fade"
-        presenceMode="wait"
-        className="w-full"
-      >
-        {loading ? (
-          <Skeleton key="loading" className="h-[11rem] w-full sm:h-[13rem]" />
-        ) : (
-          <div key="ready" className="w-full">
-            <GeoPointsMapIsland
-              locale={locale}
-              messages={messages}
-              points={points}
-              emptyLabel={messages.realtime.visitorMapUnavailable}
-              heightClassName="h-[11rem] sm:h-[13rem]"
-              initialZoom={0.3}
-              countryHoverEnabled={false}
-              reuseMaps
+    <div className="space-y-5">
+      <section className="space-y-3">
+        <h3 className="text-sm font-medium">{labels.detailTitle}</h3>
+        <dl className="grid gap-3 sm:grid-cols-2">
+          <DetailItem
+            loading={loading}
+            label={labels.eventId}
+            wide
+            value={
+              <span className="break-all font-mono text-[11px]">
+                {formatEventDetailText(
+                  detail.event.eventId,
+                  missingDetailLabel,
+                  unknownDetailLabel,
+                )}
+              </span>
+            }
+          />
+          <DetailItem
+            loading={loading}
+            label={labels.eventName}
+            value={
+              <span className="break-words text-[11px]">
+                {formatEventDetailText(
+                  detail.event.eventName,
+                  labels.noEventName,
+                  unknownDetailLabel,
+                )}
+              </span>
+            }
+          />
+          <DetailItem
+            loading={loading}
+            label={labels.occurredAt}
+            value={formatEventDetailDateTime(
+              locale,
+              detail.event.occurredAt,
+              unknownDetailLabel,
+              missingDetailLabel,
+            )}
+          />
+          <DetailItem
+            loading={loading}
+            label={labels.receivedAt}
+            value={formatEventDetailDateTime(
+              locale,
+              detail.event.receivedAt,
+              unknownDetailLabel,
+              missingDetailLabel,
+            )}
+          />
+          {showPayload ? (
+            <DetailItem
+              loading={loading}
+              label={labels.payloadFields}
+              value={
+                <span className="text-[11px]">
+                  {numberFormat(locale, detail.event.nodeCount)} {labels.nodes}{" "}
+                  / {numberFormat(locale, detail.event.valueCount)}{" "}
+                  {labels.values}
+                </span>
+              }
             />
-          </div>
-        )}
-      </AutoTransition>
-    </AutoResizer>
+          ) : null}
+        </dl>
+      </section>
+
+      {showPayload ? (
+        <>
+          <Separator />
+
+          <section className="space-y-3">
+            <h3 className="text-sm font-medium">{labels.payload}</h3>
+            <EventRecordPayloadState
+              value={detail.eventData}
+              labels={labels}
+              loading={loading}
+            />
+          </section>
+
+          <Separator />
+        </>
+      ) : null}
+
+      <EventContextSections
+        locale={locale}
+        messages={messages}
+        context={detail.context}
+        loading={loading}
+        onOpenVisitor={onOpenVisitor}
+        onOpenSession={onOpenSession}
+      />
+    </div>
   );
-});
+}
 type EventRecordNestedDetail = {
   kind: "visitor" | "session";
   id: string;
@@ -274,6 +230,8 @@ export interface EventDetailDrawerProps {
   loading: boolean;
   error: boolean;
   eventKind?: EventDetailDrawerKind;
+  /** Load as an order; see `isOrderEventName`. */
+  expectsOrder?: boolean;
 }
 export const EventDetailDrawer = memo(function EventDetailDrawer({
   locale,
@@ -288,6 +246,7 @@ export const EventDetailDrawer = memo(function EventDetailDrawer({
   loading,
   error,
   eventKind = "custom",
+  expectsOrder = false,
 }: EventDetailDrawerProps) {
   const detail = detailData ?? EVENT_DETAIL_SKELETON_DATA;
   const [nestedDetails, setNestedDetails] = useState<EventRecordNestedDetail[]>(
@@ -296,16 +255,20 @@ export const EventDetailDrawer = memo(function EventDetailDrawer({
   const nestedDetailKeyRef = useRef(0);
   const basePath =
     siteBasePathOverride ??
-    pathname.replace(/\/(?:events|sessions|visitors)(?:\/detail)?$/, "");
-  const visitorId = (detail.context.visitorId ?? "").trim();
-  const sessionId = (detail.context.sessionId ?? "").trim();
+    pathname.replace(
+      /\/(?:events|sessions|visitors|revenue)(?:\/detail)?$/,
+      "",
+    );
   const visitorPathname = `${basePath}/visitors`;
   const sessionPathname = `${basePath}/sessions`;
   const nestedDetailOpen = nestedDetails.length > 0;
   const showPayload =
     eventKind === "custom" || detailData?.event.eventKind === "custom_event";
-  const missingDetailLabel = messages.common.noData;
-  const unknownDetailLabel = messages.common.unknown;
+  // The answer decides; until then the caller knows the name of the event.
+  const isOrder = detailData
+    ? Boolean(detailData.order)
+    : loading && expectsOrder;
+  const Content = isOrder ? OrderEventContent : GenericEventContent;
 
   useEffect(() => {
     if (!open) setNestedDetails([]);
@@ -375,7 +338,9 @@ export const EventDetailDrawer = memo(function EventDetailDrawer({
           }}
         >
           <DrawerHeader className="border-b">
-            <DrawerTitle>{labels.detailTitle}</DrawerTitle>
+            <DrawerTitle>
+              {isOrder ? messages.revenue.orderDetails : labels.detailTitle}
+            </DrawerTitle>
             <AutoTransition
               initial={false}
               transitionKey={loading ? "loading" : detailData?.event.eventName}
@@ -388,7 +353,9 @@ export const EventDetailDrawer = memo(function EventDetailDrawer({
                 <Skeleton key="loading" className="h-4 w-44" />
               ) : (
                 <DrawerDescription key="ready">
-                  {detailData?.event.eventName || labels.detailSubtitle}
+                  {detailData?.order?.orderId ||
+                    detailData?.event.eventName ||
+                    labels.detailSubtitle}
                 </DrawerDescription>
               )}
             </AutoTransition>
@@ -403,687 +370,16 @@ export const EventDetailDrawer = memo(function EventDetailDrawer({
                 {labels.detailNotFound}
               </div>
             ) : (
-              <div className="space-y-5">
-                <section className="space-y-3">
-                  <h3 className="text-sm font-medium">{labels.detailTitle}</h3>
-                  <dl className="grid gap-3 sm:grid-cols-2">
-                    <DetailItem
-                      loading={loading}
-                      label={labels.eventId}
-                      wide
-                      value={
-                        <span className="break-all font-mono text-[11px]">
-                          {formatEventDetailText(
-                            detail.event.eventId,
-                            missingDetailLabel,
-                            unknownDetailLabel,
-                          )}
-                        </span>
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={labels.eventName}
-                      value={
-                        <span className="break-words text-[11px]">
-                          {formatEventDetailText(
-                            detail.event.eventName,
-                            labels.noEventName,
-                            unknownDetailLabel,
-                          )}
-                        </span>
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={labels.occurredAt}
-                      value={formatEventDetailDateTime(
-                        locale,
-                        detail.event.occurredAt,
-                        unknownDetailLabel,
-                        missingDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={labels.receivedAt}
-                      value={formatEventDetailDateTime(
-                        locale,
-                        detail.event.receivedAt,
-                        unknownDetailLabel,
-                        missingDetailLabel,
-                      )}
-                    />
-                    {showPayload ? (
-                      <DetailItem
-                        loading={loading}
-                        label={labels.payloadFields}
-                        value={
-                          <span className="text-[11px]">
-                            {numberFormat(locale, detail.event.nodeCount)}{" "}
-                            {labels.nodes} /{" "}
-                            {numberFormat(locale, detail.event.valueCount)}{" "}
-                            {labels.values}
-                          </span>
-                        }
-                      />
-                    ) : null}
-                  </dl>
-                </section>
-
-                {showPayload ? (
-                  <>
-                    <Separator />
-
-                    <section className="space-y-3">
-                      <h3 className="text-sm font-medium">{labels.payload}</h3>
-                      <EventRecordPayloadState
-                        detail={detail}
-                        labels={labels}
-                        loading={loading}
-                      />
-                    </section>
-
-                    <Separator />
-                  </>
-                ) : null}
-
-                <section className="space-y-3">
-                  <h3 className="text-sm font-medium">
-                    {messages.realtime.browsingSection}
-                  </h3>
-                  <dl className="grid gap-3 sm:grid-cols-2">
-                    <DetailItem
-                      loading={loading}
-                      label={messages.common.title}
-                      value={
-                        <span className="break-words text-[11px]">
-                          {formatEventDetailText(
-                            detail.context.title,
-                            missingDetailLabel,
-                            unknownDetailLabel,
-                          )}
-                        </span>
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.common.hostname}
-                      value={
-                        <span className="break-all font-mono text-[11px]">
-                          {formatEventDetailText(
-                            detail.context.hostname,
-                            missingDetailLabel,
-                            unknownDetailLabel,
-                          )}
-                        </span>
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.common.path}
-                      wide
-                      value={
-                        <span className="break-all font-mono text-[11px]">
-                          {formatEventDetailPath(
-                            detail.context.pathname,
-                            missingDetailLabel,
-                            unknownDetailLabel,
-                          )}
-                        </span>
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.queryString}
-                      wide
-                      value={
-                        <span className="break-all font-mono text-[11px]">
-                          {formatEventDetailText(
-                            detail.context.queryString,
-                            messages.pages.noQuery,
-                            unknownDetailLabel,
-                          )}
-                        </span>
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.pages.hashTab}
-                      wide
-                      value={
-                        <span className="break-all font-mono text-[11px]">
-                          {formatEventDetailText(
-                            detail.context.hash,
-                            messages.pages.noHash,
-                            unknownDetailLabel,
-                          )}
-                        </span>
-                      }
-                    />
-                  </dl>
-                </section>
-
-                <Separator />
-
-                <section className="space-y-3">
-                  <h3 className="text-sm font-medium">
-                    {messages.navigation.visitors}
-                  </h3>
-                  <dl className="grid gap-3 sm:grid-cols-2">
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.visitorId}
-                      wide
-                      value={
-                        <span className="break-all font-mono text-[11px]">
-                          {formatEventDetailText(
-                            visitorId,
-                            missingDetailLabel,
-                            unknownDetailLabel,
-                          )}
-                        </span>
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.userName}
-                      value={formatEventDetailText(
-                        detail.context.userName,
-                        messages.campaigns.notSet,
-                        unknownDetailLabel,
-                      )}
-                    />
-                    {loading || detail.context.userId?.trim() ? (
-                      <DetailItem
-                        loading={loading}
-                        label={messages.realtime.userId}
-                        value={
-                          <span className="break-all font-mono text-[11px]">
-                            {detail.context.userId}
-                          </span>
-                        }
-                      />
-                    ) : null}
-                    <DetailItem
-                      loading={loading}
-                      label={labels.browser}
-                      value={
-                        <BrowserMeta
-                          browser={detail.context.browser || ""}
-                          version={detail.context.browserVersion}
-                          unknownLabel={unknownDetailLabel}
-                          missingLabel={missingDetailLabel}
-                        />
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={labels.os}
-                      value={
-                        <OsMeta
-                          os={detail.context.os || ""}
-                          version={detail.context.osVersion}
-                          unknownLabel={unknownDetailLabel}
-                          missingLabel={missingDetailLabel}
-                        />
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={labels.device}
-                      value={
-                        <DeviceMeta
-                          deviceType={detail.context.deviceType || ""}
-                          deviceLabels={messages.common.deviceLabels}
-                          unknownLabel={unknownDetailLabel}
-                          missingLabel={missingDetailLabel}
-                        />
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.userAgent}
-                      wide
-                      value={
-                        <span className="break-all font-mono text-[11px]">
-                          {formatEventDetailText(
-                            detail.context.userAgent,
-                            missingDetailLabel,
-                            unknownDetailLabel,
-                          )}
-                        </span>
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.isEU}
-                      value={formatEventDetailBoolean(
-                        detail.context.isEU,
-                        messages,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.common.screenSize}
-                      value={formatEventDetailScreen(
-                        detail.context.screenWidth,
-                        detail.context.screenHeight,
-                        unknownDetailLabel,
-                        missingDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.common.language}
-                      value={formatEventDetailText(
-                        detail.context.language,
-                        missingDetailLabel,
-                        unknownDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.common.organization}
-                      wide
-                      value={formatEventDetailText(
-                        detail.context.organization,
-                        missingDetailLabel,
-                        unknownDetailLabel,
-                      )}
-                    />
-                  </dl>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="w-full"
-                      disabled={!visitorId}
-                      onClick={() => openVisitorDetail(visitorId)}
-                    >
-                      <RiExternalLinkLine data-icon="inline-start" />
-                      {labels.openVisitor}
-                    </Button>
-                  </div>
-                </section>
-
-                <Separator />
-
-                <section className="space-y-3">
-                  <h3 className="text-sm font-medium">
-                    {messages.navigation.sessions}
-                  </h3>
-                  <dl className="grid gap-3 sm:grid-cols-2">
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.sessionId}
-                      wide
-                      value={
-                        <span className="break-all font-mono text-[11px]">
-                          {formatEventDetailText(
-                            sessionId,
-                            missingDetailLabel,
-                            unknownDetailLabel,
-                          )}
-                        </span>
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.visitId}
-                      wide
-                      value={
-                        <span className="break-all font-mono text-[11px]">
-                          {formatEventDetailText(
-                            detail.context.visitId,
-                            missingDetailLabel,
-                            unknownDetailLabel,
-                          )}
-                        </span>
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.status}
-                      value={formatEventDetailStatus(
-                        detail.context.status,
-                        messages,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.startedAt}
-                      value={formatEventDetailDateTime(
-                        locale,
-                        detail.context.startedAt,
-                        unknownDetailLabel,
-                        missingDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.previousVisitStartedAt}
-                      value={formatEventDetailDateTimeOrAbsent(
-                        locale,
-                        detail.context.previousVisitStartedAt,
-                        Boolean(detail.context.previousVisitId?.trim()),
-                        messages.common.unknown,
-                        messages.campaigns.notSet,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.endedAt}
-                      value={formatEventDetailDateTime(
-                        locale,
-                        detail.context.endedAt,
-                        unknownDetailLabel,
-                        missingDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.duration}
-                      value={
-                        detail.context.durationMs === null ||
-                        detail.context.durationMs === undefined
-                          ? missingDetailLabel
-                          : typeof detail.context.durationMs !== "number" ||
-                              !Number.isFinite(detail.context.durationMs)
-                            ? unknownDetailLabel
-                            : formatDuration(locale, detail.context.durationMs)
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.durationSource}
-                      value={formatEventDetailText(
-                        detail.context.durationSource,
-                        missingDetailLabel,
-                        unknownDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.exitReason}
-                      value={formatEventDetailText(
-                        detail.context.exitReason,
-                        missingDetailLabel,
-                        unknownDetailLabel,
-                      )}
-                    />
-                  </dl>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="w-full"
-                      disabled={!sessionId}
-                      onClick={() => openSessionDetail(sessionId)}
-                    >
-                      <RiExternalLinkLine data-icon="inline-start" />
-                      {labels.openSession}
-                    </Button>
-                  </div>
-                </section>
-
-                <Separator />
-
-                <section className="space-y-3">
-                  <h3 className="text-sm font-medium">
-                    {messages.realtime.geographySection}
-                  </h3>
-                  <dl className="grid gap-3 sm:grid-cols-2">
-                    <DetailItem
-                      loading={loading}
-                      label={labels.location}
-                      wide
-                      value={
-                        <CountryRegionMeta
-                          locale={locale}
-                          messages={messages}
-                          country={detail.context.country || ""}
-                          region={detail.context.region}
-                          city={detail.context.city}
-                          missingLabel={missingDetailLabel}
-                        />
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.common.regionCode}
-                      value={formatEventDetailText(
-                        detail.context.regionCode,
-                        missingDetailLabel,
-                        unknownDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.common.city}
-                      value={formatEventDetailCity(
-                        detail.context.city,
-                        missingDetailLabel,
-                        unknownDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.common.continent}
-                      value={formatEventDetailText(
-                        detail.context.continent,
-                        missingDetailLabel,
-                        unknownDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.common.timezone}
-                      value={formatEventDetailText(
-                        detail.context.timezone,
-                        missingDetailLabel,
-                        unknownDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.postalCode}
-                      value={formatEventDetailText(
-                        detail.context.postalCode,
-                        missingDetailLabel,
-                        unknownDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.metroCode}
-                      value={formatEventDetailText(
-                        detail.context.metroCode,
-                        missingDetailLabel,
-                        unknownDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.common.latitude}
-                      value={
-                        detail.context.latitude === null ||
-                        detail.context.latitude === undefined
-                          ? missingDetailLabel
-                          : typeof detail.context.latitude !== "number" ||
-                              !Number.isFinite(detail.context.latitude)
-                            ? unknownDetailLabel
-                            : numberFormat(locale, detail.context.latitude)
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.common.longitude}
-                      value={
-                        detail.context.longitude === null ||
-                        detail.context.longitude === undefined
-                          ? missingDetailLabel
-                          : typeof detail.context.longitude !== "number" ||
-                              !Number.isFinite(detail.context.longitude)
-                            ? unknownDetailLabel
-                            : numberFormat(locale, detail.context.longitude)
-                      }
-                    />
-                  </dl>
-                </section>
-
-                <EventRecordLocationMap
-                  locale={locale}
-                  messages={messages}
-                  context={detail.context}
-                  loading={loading}
-                />
-
-                <Separator />
-
-                <section className="space-y-3">
-                  <h3 className="text-sm font-medium">
-                    {messages.realtime.sourceSection}
-                  </h3>
-                  <dl className="grid gap-3 sm:grid-cols-2">
-                    <DetailItem
-                      loading={loading}
-                      label={labels.referrer}
-                      value={
-                        <ReferrerMeta
-                          referrerHost={detail.context.referrerHost || ""}
-                          referrerUrl={detail.context.referrerUrl}
-                          directLabel={messages.overview.direct}
-                        />
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.sessionDetail.referrerUrl}
-                      wide
-                      value={
-                        <span className="break-all font-mono text-[11px]">
-                          {formatEventDetailText(
-                            detail.context.referrerUrl,
-                            missingDetailLabel,
-                            unknownDetailLabel,
-                          )}
-                        </span>
-                      }
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.utmSource}
-                      value={formatEventDetailText(
-                        detail.context.utmSource,
-                        messages.campaigns.notSet,
-                        unknownDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.utmMedium}
-                      value={formatEventDetailText(
-                        detail.context.utmMedium,
-                        messages.campaigns.notSet,
-                        unknownDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.utmCampaign}
-                      value={formatEventDetailText(
-                        detail.context.utmCampaign,
-                        messages.campaigns.notSet,
-                        unknownDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.utmTerm}
-                      value={formatEventDetailText(
-                        detail.context.utmTerm,
-                        messages.campaigns.notSet,
-                        unknownDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.realtime.utmContent}
-                      value={formatEventDetailText(
-                        detail.context.utmContent,
-                        messages.campaigns.notSet,
-                        unknownDetailLabel,
-                      )}
-                    />
-                  </dl>
-                </section>
-
-                <Separator />
-
-                <section className="space-y-3">
-                  <h3 className="text-sm font-medium">
-                    {messages.sessionDetail.performanceTitle}
-                  </h3>
-                  <dl className="grid gap-3 sm:grid-cols-2">
-                    <DetailItem
-                      loading={loading}
-                      label={messages.performance.ttfb}
-                      value={formatEventDetailPerformance(
-                        locale,
-                        detail.context.performance?.ttfb,
-                        "ttfb",
-                        unknownDetailLabel,
-                        missingDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.performance.fcp}
-                      value={formatEventDetailPerformance(
-                        locale,
-                        detail.context.performance?.fcp,
-                        "fcp",
-                        unknownDetailLabel,
-                        missingDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.performance.lcp}
-                      value={formatEventDetailPerformance(
-                        locale,
-                        detail.context.performance?.lcp,
-                        "lcp",
-                        unknownDetailLabel,
-                        missingDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.performance.cls}
-                      value={formatEventDetailPerformance(
-                        locale,
-                        detail.context.performance?.cls,
-                        "cls",
-                        unknownDetailLabel,
-                        missingDetailLabel,
-                      )}
-                    />
-                    <DetailItem
-                      loading={loading}
-                      label={messages.performance.inp}
-                      value={formatEventDetailPerformance(
-                        locale,
-                        detail.context.performance?.inp,
-                        "inp",
-                        unknownDetailLabel,
-                        missingDetailLabel,
-                      )}
-                    />
-                  </dl>
-                </section>
-              </div>
+              <Content
+                locale={locale}
+                messages={messages}
+                labels={labels}
+                detail={detail}
+                loading={loading}
+                showPayload={showPayload}
+                onOpenVisitor={openVisitorDetail}
+                onOpenSession={openSessionDetail}
+              />
             )}
           </DrawerScrollArea>
         </DrawerContent>
