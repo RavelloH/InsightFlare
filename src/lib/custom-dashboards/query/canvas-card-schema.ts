@@ -510,6 +510,15 @@ function collectDatasetRefs(value: unknown, into: Set<string>): void {
     else collectDatasetRefs(child, into);
 }
 
+/** The datasets a visualization names itself. */
+export function visualizationDatasets(
+  visualization: unknown,
+): ReadonlySet<string> {
+  const named = new Set<string>();
+  collectDatasetRefs(visualization, named);
+  return named;
+}
+
 /** The queries and steps a card's visualization is made from. Undefined when
  * the visualization names no field, because it then picks from every result. */
 export function visibleCanvasDatasets(card: {

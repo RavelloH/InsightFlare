@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { executeCanvasTransforms } from "@/lib/analytics/canvas-transforms";
 import { datasetValue, type TypedDataset } from "@/lib/analytics/dataset";
@@ -1768,6 +1768,282 @@ describe("internal Canvas current-only demand proof on native SQLite", () => {
       ]);
     } finally {
       db.close();
+    }
+  });
+});
+
+describe("reading only what one filter step keeps (SQLite)", () => {
+  const day = 86_400_000;
+  const to = Date.parse("2026-12-16T00:00:00Z");
+  const from = to - 12 * day;
+  const window = {
+    kind: "absolute",
+    from: new Date(from).toISOString(),
+    to: new Date(to).toISOString(),
+    timeZone: "UTC",
+  } as const;
+  const trace: SqliteD1Trace = { preparedSql: [], bindings: [] };
+  const { db, env } = createFixture(trace);
+  const insert = db.prepare(`INSERT INTO visits
+    (site_pk,site_id,visit_id,session_id,visitor_id,started_at,last_activity_at,duration_ms,status,pathname,hostname,country)
+    VALUES(1,'a',?1,?2,?3,?4,?4,?5,'complete',?6,'fixture.test',?7)`);
+  const codes = [
+    ..."DE FR GB CA CN JP KR IN BR MX ES IT NL SE NO FI DK PL PT IE".split(" "),
+    // Spellings the exact step tells apart from "US", and an unknown one.
+    ...["US", " US", "us", ""],
+  ];
+  let n = 0;
+  for (let d = 0; d < 12; d++)
+    for (const [c, code] of codes.entries())
+      for (let copy = 0; copy < 1 + ((d + c) % 3); copy++) {
+        n++;
+        // Sessions and visitors span countries, days and pages.
+        insert.run(
+          "x" + n,
+          "session" + (n % 37),
+          "visitor" + (n % 23),
+          from + d * day + copy * 3_600_000,
+          n % 5 ? 100 * (n % 11) : null,
+          n % 4 ? "/Home page" : "/home page",
+          code,
+        );
+      }
+  afterAll(() => db.close());
+
+  const eq = (fieldId: string, value: string | number) => ({
+    fieldId,
+    operator: "eq",
+    value,
+  });
+  const metric = (id: string) => ({ id, operation: "metric", metric: id });
+  const measures = [
+    ...["views", "sessions", "visitors", "viewsPerSession"].map(metric),
+    {
+      id: "time",
+      operation: "avg",
+      field: { kind: "visit", field: "durationMs" },
+    },
+  ];
+  const at = { id: "at", field: { kind: "visit", field: "visitedAt" } };
+  const country = { id: "country", field: { kind: "visit", field: "country" } };
+  const page = { id: "page", field: { kind: "visit", field: "pathname" } };
+  const chosen = (
+    predicates: readonly object[],
+    change: {
+      definition?: object;
+      context?: object;
+      mode?: string;
+      steps?: readonly object[];
+      shown?: string;
+    } = {},
+  ) =>
+    config(
+      [
+        {
+          id: "q",
+          kind: "explore",
+          source: a,
+          context: { ...context, ...change.context },
+          definition: {
+            source: "visit",
+            dimensions: [at, country],
+            interval: "day",
+            measures,
+            ...change.definition,
+          },
+        },
+      ],
+      "",
+      [
+        {
+          id: "kept",
+          kind: "filter",
+          inputs: ["q"],
+          params: { mode: change.mode ?? "all", predicates },
+        },
+        ...(change.steps ?? []),
+      ],
+    );
+  const read = async (
+    spec: ReturnType<typeof config>,
+    visibleOnly: boolean,
+    shown = "kept",
+    options: object = {},
+  ) => {
+    const card = {
+      ...spec.cards[0]!,
+      visualization: {
+        mode: "preset",
+        presetId: "table",
+        presetVersion: 1,
+        bindings: { measures: [{ datasetId: shown, fieldId: "views" }] },
+      },
+    } as unknown as (typeof spec.cards)[number];
+    trace.preparedSql.length = 0;
+    const result = await readPrivateCanvasCardData(
+      new Request("https://app.test/api/private/dashboards/d"),
+      env,
+      {
+        session: claims("owner"),
+        dashboardTeamId: "t",
+        config: spec,
+        card,
+        nowMs: to + day,
+        timeRange: window,
+        visibleOnly,
+        ...options,
+      },
+    );
+    const kept = result.datasets.find(({ id }) => id === "kept");
+    if (kept?.kind !== "table") throw new Error(JSON.stringify(result.queries));
+    return {
+      result,
+      kept,
+      reads: result.queriesExecuted,
+      sql: trace.preparedSql.filter((sql) => /\bqualified\b/.test(sql)).length,
+    };
+  };
+
+  it("gives the same rows as reading every page, with fewer reads", async () => {
+    for (const [spec, rows] of [
+      [chosen([eq("country", "US")]), 12],
+      [chosen([eq("country", " US")]), 12],
+      [chosen([eq("country", "us")]), 12],
+      [chosen([eq("country", "ZZ")]), 0],
+      [
+        chosen([
+          eq("country", "US"),
+          { fieldId: "views", operator: "gt", value: 1 },
+        ]),
+        8,
+      ],
+      [
+        chosen([eq("country", "DE"), eq("page", "/Home page")], {
+          definition: { dimensions: [at, country, page] },
+        }),
+        null,
+      ],
+    ] as const) {
+      const every = await read(spec, false);
+      const narrowed = await read(spec, true);
+      expect(narrowed.kept).toEqual(every.kept);
+      expect(narrowed.result.status).toBe("ok");
+      if (rows !== null) expect(narrowed.kept.rows).toHaveLength(rows);
+      expect(every.reads).toBeGreaterThanOrEqual(3);
+      // A value the filter language would trim is read page by page instead.
+      const value = JSON.stringify(spec.cards[0]!.transforms[0]!.params);
+      const pushed = !value.includes('" US"');
+      expect(narrowed.reads).toBe(pushed ? 2 : every.reads);
+      expect(narrowed.sql).toBe(pushed ? 2 : every.sql);
+    }
+    // An independent count, straight from the table.
+    const { kept } = await read(chosen([eq("country", "US")]), true);
+    const direct = db
+      .prepare(
+        `SELECT CAST((started_at - ?1) / ${day} AS INTEGER) AS d, count(*) AS views,
+          count(DISTINCT session_id) AS sessions, count(DISTINCT visitor_id) AS visitors
+        FROM visits WHERE site_pk=1 AND country='US' AND started_at>=?1 AND started_at<?2
+        GROUP BY d ORDER BY d`,
+      )
+      .all(from, to);
+    expect(
+      kept.rows.map(({ values }) =>
+        ["at", "views", "sessions", "visitors"].map((id) => values[id]),
+      ),
+    ).toEqual(
+      direct.map((row) => [
+        datasetValue(from + Number(row.d) * day),
+        ...[row.views, row.sessions, row.visitors].map((v) =>
+          datasetValue(Number(v)),
+        ),
+      ]),
+    );
+    // What was read is a part of the site, so it carries no whole-site sums.
+    const { result } = await read(chosen([eq("country", "US")]), true);
+    const source = result.datasets.find(({ id }) => id === "q");
+    if (source?.kind !== "table") throw new Error("Expected the query");
+    expect(source.totals).toBeUndefined();
+    expect(source.metadata.additivePartitionFields).toBeUndefined();
+    expect(source.metadata.observedPeriods).toBeUndefined();
+  });
+
+  it("reads every page when one selected read could change the answer", async () => {
+    const us = eq("country", "US");
+    const sort = (input: string) => ({
+      id: "sorted",
+      kind: "sort",
+      inputs: [input],
+      params: {
+        order: [{ fieldId: "views", direction: "asc", absent: "last" }],
+      },
+    });
+    const group = {
+      id: "whole",
+      kind: "group",
+      inputs: ["q"],
+      params: {
+        keys: ["at"],
+        measures: [{ as: "views", fieldId: "views", operator: "sum" }],
+      },
+    };
+    for (const [name, spec, shown] of [
+      [
+        "another step reads the query",
+        chosen([us], {
+          steps: [
+            group,
+            {
+              id: "share",
+              kind: "align",
+              inputs: ["kept", "whole"],
+              params: {
+                mode: "left",
+                matchAbsent: "never",
+                broadcast: "none",
+                keys: [{ left: "at", right: "at" }],
+                rightFields: [{ fieldId: "views", as: "all" }],
+              },
+            },
+          ],
+        }),
+        "share",
+      ],
+      [
+        "either condition is enough",
+        chosen([us, eq("country", "DE")], { mode: "any" }),
+        "kept",
+      ],
+      [
+        "another dimension stays open",
+        chosen([us], { definition: { dimensions: [at, country, page] } }),
+        "kept",
+      ],
+      [
+        "a bounce needs the whole Session",
+        chosen([us], {
+          definition: { measures: [metric("views"), metric("bounceRate")] },
+        }),
+        "kept",
+      ],
+      [
+        "too many periods for one page",
+        chosen([us], { definition: { interval: "hour" } }),
+        "kept",
+      ],
+      [
+        "the query has its own filter",
+        chosen([us], { context: { filterDsl: 'page.path eq "/Home page"' } }),
+        "kept",
+      ],
+      ["a different condition", chosen([{ ...us, operator: "ne" }]), "kept"],
+      ["a later step", chosen([us], { steps: [sort("kept")] }), "sorted"],
+    ] as const) {
+      const every = await read(spec, false, shown);
+      const visible = await read(spec, true, shown);
+      expect(visible.kept, name).toEqual(every.kept);
+      if (name === "a later step") expect(visible.reads, name).toBe(2);
+      else expect(visible.reads, name).toBe(every.reads);
+      expect(every.reads, name).toBeGreaterThan(2);
     }
   });
 });

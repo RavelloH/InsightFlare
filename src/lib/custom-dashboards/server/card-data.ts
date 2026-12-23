@@ -61,6 +61,7 @@ import {
   assertCanvasExploreGrain,
   CanvasDatasetError,
 } from "@/lib/custom-dashboards/query/canvas-explore-dataset";
+import { pushedCanvasFilter } from "@/lib/custom-dashboards/query/canvas-filter-pushdown";
 import { adaptFixedDataset } from "@/lib/custom-dashboards/query/canvas-fixed-dataset";
 import {
   canonicalCanvasQueryKey,
@@ -1933,6 +1934,8 @@ async function exploreCanvasQuery(
   boundedHourlyVisit = false,
   admittedFirstPage?: AnalyticsResult<ExploreResult>,
   requirePair: CanvasPairDemand = false,
+  /** A condition that may stand in for reading every further page. */
+  pushedFilter?: (window: TimeWindow, pageSize: number) => string | undefined,
 ): Promise<CanvasQueryRead> {
   const pairUnavailable = (code: string): CanvasQueryRead => ({
     queryId: query.id,
@@ -2187,6 +2190,7 @@ async function exploreCanvasQuery(
     return pairUnavailable("private_event_site_ranking_unavailable");
   const readPage = (
     pageInput: SiteExploreQueryDto,
+    pageFilters = filters,
   ): Promise<AnalyticsResult<ExploreResult>> => {
     if (scoped && dispatch)
       return runResolved(
@@ -2207,10 +2211,11 @@ async function exploreCanvasQuery(
         kind: "explore",
         siteId,
         input: pageInput,
-        filters: filters,
+        filters: pageFilters,
         factBrush,
       },
-      (signal) => siteExecute(siteId, pageInput, filters, signal, factBrush),
+      (signal) =>
+        siteExecute(siteId, pageInput, pageFilters, signal, factBrush),
     );
   };
   const result = admittedFirstPage ?? (await readPage(input));
@@ -2240,7 +2245,7 @@ async function exploreCanvasQuery(
       result.data.rows.length > 50)
   )
     return pairUnavailable("private_event_site_ranking_incomplete");
-  const rows = [...result.data.rows];
+  let rows = [...result.data.rows];
   let nextCursor = result.data.pagination.nextCursor;
   let hasMore = result.data.pagination.hasMore;
   if (
@@ -2273,6 +2278,56 @@ async function exploreCanvasQuery(
       status: "error",
       code: "dataset_byte_budget_exceeded",
     };
+  // The first page stays the plain query, which other cards may share.
+  let narrowed = false;
+  const condition =
+    !compare &&
+    !scoped &&
+    !filters.root &&
+    !factBrush &&
+    input.scope === "auto" &&
+    hasMore &&
+    nextCursor
+      ? pushedFilter?.(
+          bindingWindow(global, query.context.range, options.nowMs),
+          100,
+        )
+      : undefined;
+  if (condition && (await hasContinuationBudget())) {
+    const selected = prepareCanvasExplorePage(
+      config,
+      {
+        ...query,
+        context: {
+          ...query.context,
+          filterDsl: condition,
+          scopePreference: "event",
+        },
+      },
+      global,
+      options,
+      globalFilter,
+      false,
+    );
+    const page =
+      selected.status === "ready"
+        ? await readPage(selected.input, selected.filters)
+        : undefined;
+    if (
+      page?.ok &&
+      !page.data.pagination.hasMore &&
+      page.data.source === input.source &&
+      canonicalCanvasQueryKey(page.data.columns) === columnsKey &&
+      canonicalCanvasQueryKey(page.meta.time) === timeKey
+    ) {
+      narrowed = true;
+      rows = [...page.data.rows];
+      approximateVisitors ||= page.meta.approximateVisitors;
+      provenance.add(page.meta.source);
+      nextCursor = null;
+      hasMore = false;
+    }
+  }
   while (!compare && hasMore && nextCursor && (await hasContinuationBudget())) {
     options.signal?.throwIfAborted();
     if (cursorKeys.has(nextCursor)) {
@@ -2336,6 +2391,15 @@ async function exploreCanvasQuery(
     scoped != null,
     rank,
   );
+  if (narrowed) {
+    // Its sums cover the selected groups only, never the whole population.
+    const { totals: _totals, ...current } = datasets.current;
+    const metadata = { ...current.metadata };
+    delete metadata.totalBasis;
+    delete metadata.additivePartitionFields;
+    delete metadata.observedPeriods;
+    datasets.current = { ...current, metadata };
+  }
   return {
     status:
       datasets.current.metadata.completeness === "partial" ? "partial" : "ok",
@@ -2798,6 +2862,8 @@ async function readCanvasCardQueries(
           boundedHourlyVisit,
           undefined,
           requirePair,
+          (window, pageSize) =>
+            pushedCanvasFilter(card, query, live, window, pageSize),
         );
       const defer =
         currentFirst &&
