@@ -90,10 +90,8 @@ export function DangerSection({
   const [confirming, setConfirming] = useState(false);
   return (
     <SettingsSection
-      id="site-settings-danger"
       title={copy.sections.danger.title}
       description={copy.sections.danger.description}
-      danger
     >
       <Card className="h-full">
         <CardHeader>

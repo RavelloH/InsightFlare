@@ -34,19 +34,7 @@ import {
   type SiteSettingsClientPageProps,
 } from "./settings-model";
 
-export const SETTINGS_SECTIONS = [
-  "basic",
-  "collection",
-  "plugins",
-  "rules",
-  "danger",
-] as const;
-export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number];
 export type ConfigSectionId = "collection" | "plugins" | "rules";
-
-export function readSettingsSection(value: string | null): SettingsSectionId {
-  return SETTINGS_SECTIONS.find((section) => section === value) ?? "basic";
-}
 
 export interface SiteInfo {
   name: string;

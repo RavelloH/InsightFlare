@@ -2362,7 +2362,6 @@ siteSettings:
       deferred: "Hold until consent"
       queue: "Batch sending"
   title: "Project settings"
-  subtitle: "Configure project details, tracking, and sharing."
   sections:
     nav: "Settings sections"
     basic:

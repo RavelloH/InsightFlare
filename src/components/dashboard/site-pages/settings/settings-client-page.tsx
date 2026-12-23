@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
-import { PageHeading } from "@insightflare/ui/page-heading";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -12,7 +12,7 @@ import { requestAdminService } from "@/lib/dashboard-api/client/admin-service";
 import type { SiteData } from "@/lib/dashboard-api/client/edge";
 import { navigateWithTransition } from "@/lib/page-transition";
 import { normalizeWebDomain } from "@/lib/project-type";
-import { usePathname, useRouter, useSearchParams } from "@/lib/router";
+import { useRouter, useSearchParams } from "@/lib/router";
 import {
   normalizeSiteScriptSettings,
   type SiteSettingsConfig,
@@ -32,10 +32,8 @@ import {
   mergeConfigState,
   pluginsChange,
   readConfigState,
-  readSettingsSection,
   rulesChange,
   type SectionChange,
-  type SettingsSectionId,
   siteInfo,
   siteInfoPatch,
 } from "./settings-draft";
@@ -49,7 +47,10 @@ import {
   resolveSiteSlug,
   type SiteSettingsClientPageProps,
 } from "./settings-model";
-import { SettingsNav } from "./settings-nav";
+import {
+  readSettingsSection,
+  usePublishUnsavedSections,
+} from "./settings-sections";
 import { TrackerPlugins } from "./tracker-plugins";
 
 export function siteConfigQueryOptions(
@@ -93,6 +94,12 @@ export function siteSnippetQueryOptions(
     retainInFlight,
   );
 }
+/** The same movement as changing pages, only shorter. */
+const sectionTransition = {
+  initial: { opacity: 0, y: 12 },
+  animate: { opacity: 1, y: 0 },
+  exit: { opacity: 0, y: 12 },
+};
 export function SettingsClientPage({
   locale,
   messages,
@@ -107,7 +114,6 @@ export function SettingsClientPage({
   deferredSnippet,
 }: SiteSettingsClientPageProps) {
   const router = useRouter();
-  const pathname = usePathname();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const copy = messages.siteSettings;
@@ -191,19 +197,16 @@ export function SettingsClientPage({
     Object.values(dirty).some(Boolean),
   );
 
-  function sectionHref(next: SettingsSectionId) {
-    const params = new URLSearchParams(searchParams);
-    if (next === "basic") params.delete("section");
-    else params.set("section", next);
-    const query = params.toString();
-    return pathname + (query ? "?" + query : "");
-  }
+  usePublishUnsavedSections(dirty);
 
   const shownSection = useRef(section);
   useEffect(() => {
     if (shownSection.current === section) return;
     shownSection.current = section;
-    pageRef.current?.scrollIntoView({ block: "start" });
+    pageRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
   }, [section]);
 
   function editConfig(patch: Partial<ConfigDraft>) {
@@ -336,7 +339,7 @@ export function SettingsClientPage({
   );
 
   return (
-    <div ref={pageRef} className="scroll-mt-32 space-y-6">
+    <div ref={pageRef} className="scroll-mt-44 space-y-6">
       {status === "error" ? (
         <div
           role="alert"
@@ -353,121 +356,114 @@ export function SettingsClientPage({
           </Button>
         </div>
       ) : null}
-      <PageHeading title={copy.title} subtitle={copy.subtitle} />
-
-      <div className="flex flex-col gap-6 lg:flex-row lg:gap-8">
-        <SettingsNav
-          current={section}
-          dirty={dirty}
-          href={sectionHref}
-          onSelect={(next) => router.push(sectionHref(next), { scroll: false })}
-          copy={copy}
-        />
-        <div className="min-w-0 flex-1">
-          {section === "basic" ? (
-            <form
-              className="space-y-4"
-              onSubmit={(event) => {
-                event.preventDefault();
-                saveInfo();
+      <AutoTransition
+        initial={false}
+        transitionKey={section}
+        duration={0.18}
+        customVariants={sectionTransition}
+      >
+        {section === "basic" ? (
+          <form
+            className="space-y-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              saveInfo();
+            }}
+          >
+            <BasicSection
+              info={info}
+              onChange={(patch) => {
+                if (patch.domain !== undefined) setInvalidDomain(false);
+                setInfo((current) => ({ ...current, ...patch }));
               }}
-            >
-              <BasicSection
-                info={info}
-                onChange={(patch) => {
-                  if (patch.domain !== undefined) setInvalidDomain(false);
-                  setInfo((current) => ({ ...current, ...patch }));
-                }}
-                disabled={disabled}
-                serverOnly={serverOnly}
-                invalidDomain={invalidDomain}
-                origin={origin}
-                script={serverOnly ? "" : (scriptSnippetQuery.data ?? "")}
-                loadingScript={!serverOnly && scriptSnippetQuery.isPending}
-                messages={messages}
-              />
-              <SettingsSaveBar
-                dirty={dirty.basic}
-                saving={busy === "save"}
-                disabled={disabled}
-                copy={copy}
-                onDiscard={() => {
-                  setInfo(savedInfo);
-                  setInvalidDomain(false);
-                }}
-              />
-            </form>
-          ) : section === "danger" ? (
-            <DangerSection
-              teams={teams}
-              activeTeamId={activeTeamId}
               disabled={disabled}
-              transferring={busy === "transfer"}
-              deleting={busy === "delete"}
-              onTransfer={transferSite}
-              onDelete={deleteSite}
+              serverOnly={serverOnly}
+              invalidDomain={invalidDomain}
+              origin={origin}
+              script={serverOnly ? "" : (scriptSnippetQuery.data ?? "")}
+              loadingScript={!serverOnly && scriptSnippetQuery.isPending}
               messages={messages}
             />
-          ) : (
-            <SettingsReady
-              key={section}
-              status={status}
-              loadingLabel={messages.common.loading}
-              errorLabel={copy.toasts.settingsLoadFailed}
-            >
-              <div className="space-y-4">
-                {section === "collection" ? (
-                  <CollectionSection {...configProps} />
-                ) : section === "plugins" ? (
-                  <SettingsSection
-                    id="site-settings-plugins"
-                    title={copy.plugins.title}
-                    description={copy.plugins.description}
-                  >
-                    <TrackerPlugins
-                      value={config.draft.trackerFeatures}
-                      saved={config.saved.trackerFeatures}
-                      onChange={(trackerFeatures) =>
-                        editConfig({ trackerFeatures })
-                      }
-                      outbound={config.draft.autoTrackOutboundLinks}
-                      savedOutbound={config.saved.autoTrackOutboundLinks}
-                      onOutboundChange={(autoTrackOutboundLinks) =>
-                        editConfig({ autoTrackOutboundLinks })
-                      }
-                      outboundUrlHookAvailable={
-                        config.saved.pageUrlHookEnabled &&
-                        config.pageUrlHookAllowed
-                      }
-                      withheldUrlsAllowed={config.pageUrlHookAllowed}
-                      sampleRate={config.draft.performanceSampleRate}
-                      savedSampleRate={config.saved.performanceSampleRate}
-                      onSampleRateChange={(performanceSampleRate) =>
-                        editConfig({
-                          performanceSampleRate: normalizeSiteScriptSettings({
-                            performanceSampleRate,
-                          }).performanceSampleRate,
-                        })
-                      }
-                      trackingStrength={config.saved.trackingStrength}
-                      locked={disabled}
-                      unavailable={serverOnly}
-                      copy={copy.plugins}
-                    />
-                  </SettingsSection>
-                ) : (
-                  <RulesSection
-                    {...configProps}
-                    errors={errors}
-                    locale={locale}
+            <SettingsSaveBar
+              dirty={dirty.basic}
+              saving={busy === "save"}
+              disabled={disabled}
+              copy={copy}
+              onDiscard={() => {
+                setInfo(savedInfo);
+                setInvalidDomain(false);
+              }}
+            />
+          </form>
+        ) : section === "danger" ? (
+          <DangerSection
+            teams={teams}
+            activeTeamId={activeTeamId}
+            disabled={disabled}
+            transferring={busy === "transfer"}
+            deleting={busy === "delete"}
+            onTransfer={transferSite}
+            onDelete={deleteSite}
+            messages={messages}
+          />
+        ) : (
+          <SettingsReady
+            key={section}
+            status={status}
+            loadingLabel={messages.common.loading}
+            errorLabel={copy.toasts.settingsLoadFailed}
+          >
+            <div className="space-y-4">
+              {section === "collection" ? (
+                <CollectionSection {...configProps} />
+              ) : section === "plugins" ? (
+                <SettingsSection
+                  title={copy.plugins.title}
+                  description={copy.plugins.description}
+                >
+                  <TrackerPlugins
+                    value={config.draft.trackerFeatures}
+                    saved={config.saved.trackerFeatures}
+                    onChange={(trackerFeatures) =>
+                      editConfig({ trackerFeatures })
+                    }
+                    outbound={config.draft.autoTrackOutboundLinks}
+                    savedOutbound={config.saved.autoTrackOutboundLinks}
+                    onOutboundChange={(autoTrackOutboundLinks) =>
+                      editConfig({ autoTrackOutboundLinks })
+                    }
+                    outboundUrlHookAvailable={
+                      config.saved.pageUrlHookEnabled &&
+                      config.pageUrlHookAllowed
+                    }
+                    withheldUrlsAllowed={config.pageUrlHookAllowed}
+                    sampleRate={config.draft.performanceSampleRate}
+                    savedSampleRate={config.saved.performanceSampleRate}
+                    onSampleRateChange={(performanceSampleRate) =>
+                      editConfig({
+                        performanceSampleRate: normalizeSiteScriptSettings({
+                          performanceSampleRate,
+                        }).performanceSampleRate,
+                      })
+                    }
+                    trackingStrength={config.saved.trackingStrength}
+                    locked={disabled}
+                    unavailable={serverOnly}
+                    copy={copy.plugins}
                   />
-                )}
-                {saveBar(section)}
-              </div>
-            </SettingsReady>
-          )}
-        </div>
-      </div>
+                </SettingsSection>
+              ) : (
+                <RulesSection
+                  {...configProps}
+                  errors={errors}
+                  locale={locale}
+                />
+              )}
+              {saveBar(section)}
+            </div>
+          </SettingsReady>
+        )}
+      </AutoTransition>
       <LeaveDialog blocker={blocker} copy={copy.unsaved} />
     </div>
   );

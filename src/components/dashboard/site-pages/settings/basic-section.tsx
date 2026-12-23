@@ -61,7 +61,6 @@ export function BasicSection({
 
   return (
     <SettingsSection
-      id="site-settings-basic-info"
       title={copy.sections.basic.title}
       description={copy.sections.basic.description}
     >
@@ -225,7 +224,7 @@ export function BasicSection({
         </CardContent>
       </Card>
 
-      <Card className="xl:col-span-2">
+      <Card className="lg:col-span-2">
         <CardHeader>
           <CardTitle className="inline-flex items-center gap-2">
             <RiCodeLine className="size-4" />

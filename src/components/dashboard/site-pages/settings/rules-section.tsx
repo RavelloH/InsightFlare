@@ -41,12 +41,11 @@ export function RulesSection({
   const { draft, saved } = state;
   return (
     <SettingsSection
-      id="site-settings-rules"
       title={copy.sections.rules.title}
       description={copy.sections.rules.description}
     >
       {!serverOnly && (
-        <Card className="gap-4 pb-0 xl:col-span-2">
+        <Card className="gap-4 pb-0 lg:col-span-2">
           <CardHeader>
             <CardTitle className="inline-flex items-center gap-2">
               <RiListSettingsLine className="size-4" />
@@ -76,7 +75,7 @@ export function RulesSection({
           </div>
         </Card>
       )}
-      <div className="space-y-1 pt-2 xl:col-span-2">
+      <div className="space-y-1 pt-2 lg:col-span-2">
         <h3 className="text-sm font-medium">{copy.sections.blocking.title}</h3>
         <p className="text-sm text-muted-foreground">
           {copy.sections.blocking.description}

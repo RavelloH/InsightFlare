@@ -2330,7 +2330,6 @@ siteSettings:
       deferred: "同意前暂存"
       queue: "批量发送"
   title: "项目设置"
-  subtitle: "管理项目信息、数据采集和公开分享。"
   sections:
     nav: "设置分类"
     basic:

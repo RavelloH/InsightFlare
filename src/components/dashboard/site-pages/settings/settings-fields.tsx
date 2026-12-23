@@ -3,6 +3,7 @@ import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
 import { Label } from "@insightflare/ui/label";
+import { PageHeading } from "@insightflare/ui/page-heading";
 import { Spinner } from "@insightflare/ui/spinner";
 import { Switch } from "@insightflare/ui/switch";
 
@@ -13,33 +14,18 @@ import { AnimatedMessage } from "./animated-message";
 import { SaveButtonLabel } from "./save-button-label";
 
 export function SettingsSection({
-  id,
   title,
   description,
   children,
-  danger = false,
 }: {
-  id: string;
   title: string;
   description: string;
   children: ReactNode;
-  danger?: boolean;
 }) {
   return (
-    <section aria-labelledby={id} className="space-y-4">
-      <div className="space-y-1 border-b pb-3">
-        <h2
-          id={id}
-          className={cn(
-            "text-base font-semibold",
-            danger && "text-destructive",
-          )}
-        >
-          {title}
-        </h2>
-        <p className="text-sm text-muted-foreground">{description}</p>
-      </div>
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">{children}</div>
+    <section aria-label={title} className="space-y-6">
+      <PageHeading title={title} subtitle={description} />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">{children}</div>
     </section>
   );
 }

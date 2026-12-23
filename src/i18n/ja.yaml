@@ -2335,7 +2335,6 @@ siteSettings:
       deferred: "同意まで保留"
       queue: "まとめて送信"
   title: "プロジェクト設定"
-  subtitle: "プロジェクトの情報、計測、公開共有を管理します。"
   sections:
     nav: "設定の分類"
     basic:

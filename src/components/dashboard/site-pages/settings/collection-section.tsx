@@ -65,7 +65,6 @@ export function CollectionSection({
   ];
   return (
     <SettingsSection
-      id="site-settings-collection"
       title={copy.sections.collection.title}
       description={copy.sections.collection.description}
     >
@@ -193,7 +192,7 @@ export function CollectionSection({
         </CardContent>
       </Card>
 
-      <Card className="xl:col-span-2">
+      <Card className="lg:col-span-2">
         <CardHeader>
           <CardTitle className="inline-flex items-center gap-2">
             <RiRobot2Line className="size-4" />
@@ -203,7 +202,7 @@ export function CollectionSection({
             {copy.sections.protection.description}
           </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-x-8 gap-y-5 xl:grid-cols-2">
+        <CardContent className="grid gap-x-8 gap-y-5 lg:grid-cols-2">
           <SettingsSwitch
             id="site-settings-bot-protection"
             label={copy.botProtectionEnabledLabel}

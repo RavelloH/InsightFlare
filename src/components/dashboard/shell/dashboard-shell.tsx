@@ -57,6 +57,11 @@ import { DashboardQueryProvider } from "@/components/dashboard/shell/dashboard-q
 import { SidebarFooterMenus } from "@/components/dashboard/shell/sidebar-footer-menus";
 import { SidebarMenuStage } from "@/components/dashboard/shell/sidebar-menu-stage";
 import { SidebarSiteDetails } from "@/components/dashboard/shell/sidebar-site-details";
+import {
+  SETTINGS_SECTIONS,
+  settingsSectionTitles,
+  useUnsavedSections,
+} from "@/components/dashboard/site-pages/settings/settings-sections";
 import { useAccountPreferencesFromUser } from "@/components/time-zone-provider";
 import { APP_WEBSITE_URL } from "@/lib/constants";
 import { canManageTeam } from "@/lib/dashboard/permissions";
@@ -517,6 +522,23 @@ export function DashboardShell({
         : systemPerformanceSections.length > 0
           ? systemPerformanceSections
           : integrationSections;
+  const unsavedSections = useUnsavedSections();
+  // The second row, for sections that are split further.
+  const settingsTitles = settingsSectionTitles(messages.siteSettings);
+  const topbarSubsections =
+    hasActiveSite && activeSiteBase && mainSiteSection === "settings"
+      ? SETTINGS_SECTIONS.map((section) => ({
+          key: `settings-${section}` as const,
+          href: `${activeSiteBase}/settings`,
+          label: settingsTitles[section],
+          queryKey: "section",
+          queryValue: section,
+          queryDefault: section === "basic",
+          notice: unsavedSections.includes(section)
+            ? messages.siteSettings.unsaved.message
+            : undefined,
+        }))
+      : [];
   const isAdminObservabilityRoute =
     isRequestObservationRoute || isSystemPerformanceRoute;
   const isGeoRoute = Boolean(
@@ -1254,10 +1276,8 @@ export function DashboardShell({
                     messages={messages}
                     siteId={activeSiteId}
                     resolvedScope={dashboardFilterResolvedScope}
-                    // Dates and filters do nothing on the settings page.
                     showControls={
                       !isNewDashboardRoute &&
-                      !(hasActiveSite && mainSiteSection === "settings") &&
                       (Boolean(liveActiveTeamSlug) ||
                         isAdminObservabilityRoute ||
                         isWorkspace ||
@@ -1306,6 +1326,16 @@ export function DashboardShell({
               </AutoTransition>
             </AutoResizer>
           </>
+        }
+        subheader={
+          topbarSubsections.length > 0 ? (
+            <div className="px-3">
+              <AnalyticsTabs
+                items={topbarSubsections}
+                label={messages.siteSettings.sections.nav}
+              />
+            </div>
+          ) : null
         }
         contentClassName={contentContainerClassName}
         contentDataAttributes={{ "data-dashboard-content": "" }}

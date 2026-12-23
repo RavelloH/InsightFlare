@@ -11,11 +11,11 @@ import {
   mergeConfigState,
   pluginsChange,
   readConfigState,
-  readSettingsSection,
   rulesChange,
   siteInfo,
   siteInfoPatch,
 } from "./settings-draft";
+import { readSettingsSection } from "./settings-sections";
 
 const config = (value: Record<string, unknown> = {}) =>
   readConfigState(value as unknown as SiteSettingsConfig);

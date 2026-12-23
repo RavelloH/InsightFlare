@@ -2333,7 +2333,6 @@ siteSettings:
       deferred: "同意前暫存"
       queue: "批次傳送"
   title: "專案設定"
-  subtitle: "管理專案資訊、資料蒐集和公開分享。"
   sections:
     nav: "設定分類"
     basic:
