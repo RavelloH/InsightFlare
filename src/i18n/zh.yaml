@@ -47,6 +47,9 @@ navigation:
   browsers: 浏览器
   performance: 性能
   settings: 设置
+  traffic: 流量
+  audience: 用户
+  conversions: 转化
 common:
   deviceLabels:
     desktop: 桌面端

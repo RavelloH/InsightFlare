@@ -47,6 +47,9 @@ navigation:
   browsers: ブラウザー
   performance: パフォーマンス
   settings: 設定
+  traffic: トラフィック
+  audience: ユーザー
+  conversions: コンバージョン
 common:
   deviceLabels:
     desktop: デスクトップ

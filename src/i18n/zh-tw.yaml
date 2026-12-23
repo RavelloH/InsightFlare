@@ -47,6 +47,9 @@ navigation:
   browsers: 瀏覽器
   performance: 效能
   settings: 設定
+  traffic: 流量
+  audience: 使用者
+  conversions: 轉換
 common:
   deviceLabels:
     desktop: 電腦端

@@ -47,6 +47,9 @@ navigation:
   browsers: Browsers
   performance: Performance
   settings: Settings
+  traffic: Traffic
+  audience: Users
+  conversions: Conversions
 common:
   deviceLabels:
     desktop: Desktop

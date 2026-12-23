@@ -21,6 +21,8 @@ import {
   RiFilter2Line,
   RiFlashlightLine,
   RiGlobalLine,
+  RiGroupLine,
+  RiLineChartLine,
   RiListCheck3,
   RiMapPin2Line,
   RiMegaphoneLine,
@@ -46,6 +48,9 @@ import { cn } from "@/lib/utils";
 type AnalyticsTabKey =
   | "overview"
   | "realtime"
+  | "traffic"
+  | "audience"
+  | "conversions"
   | "pages"
   | "referrers"
   | "sessions"
@@ -82,6 +87,8 @@ interface AnalyticsTabItem {
   queryKey?: string;
   queryValue?: string;
   queryDefault?: boolean;
+  /** Set for a tab that stands for several pages. */
+  active?: boolean;
   /** Marks the tab with a dot and says why. */
   notice?: string;
 }
@@ -103,6 +110,9 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "integration-mcp") return RiPlugLine;
   if (key === "integration-grants") return RiShieldCheckLine;
   if (key === "realtime") return RiPulseLine;
+  if (key === "traffic") return RiLineChartLine;
+  if (key === "audience") return RiGroupLine;
+  if (key === "conversions") return RiTargetLine;
   if (key === "pages") return RiFileList3Line;
   if (key === "referrers") return RiShareForwardLine;
   if (key === "sessions") return RiPulseLine;
@@ -131,6 +141,7 @@ function isTabActive(
   normalizedPathname: string,
   searchParams: URLSearchParams,
 ): boolean {
+  if (item.active !== undefined) return item.active;
   const itemPath = normalizePathname(item.href.split("?")[0] || item.href);
   if (item.queryKey) {
     const currentValue =
