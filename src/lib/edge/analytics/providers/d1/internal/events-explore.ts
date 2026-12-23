@@ -73,8 +73,6 @@ import { resolveFilterSqlCoverageTime } from "./filter-sql-history";
 import {
   assertAuthorizedEventTargetKnown,
   createTeamExploreFactStatementBudget,
-  privateCanvasFactBudget,
-  type PrivateCanvasFactExecution,
   scopedDatasetsForSites,
   siteIdChunks,
   type TeamExploreFactStatementBudget,
@@ -713,12 +711,8 @@ export async function queryAuthorizedEventExploreFromD1(
   input: EventExploreQuery,
   execution: EventExploreExecution,
   privateProjection?: InternalEventProjection,
-  scopedRequest?: PrivateCanvasFactExecution,
 ): Promise<TypedQueryProviderResult<EventExploreResult>> {
-  const guard = () => {
-    guardEventExploreExecution(execution);
-    if (scopedRequest) guardEventExploreExecution(scopedRequest);
-  };
+  const guard = () => guardEventExploreExecution(execution);
   guard();
   const subject = input.context.subject;
   if (
@@ -740,54 +734,6 @@ export async function queryAuthorizedEventExploreFromD1(
     },
   };
   validateEventExploreInput(checked);
-  const hourly =
-    scopedRequest && !privateProjection && isTargetedEventHourly(checked);
-  const hourBuckets = hourly
-    ? completeScopedHourlyGrid(checked.time)
-    : undefined;
-  if (
-    scopedRequest &&
-    (checked.filters?.root ||
-      (checked.scopePreference !== undefined &&
-        checked.scopePreference !== "auto" &&
-        checked.scopePreference !== "event"))
-  )
-    invalid("filter", "private_event_count_unfiltered_only");
-  if (
-    scopedRequest &&
-    ((privateProjection === "site-ranking" &&
-      (!canRankScopedSites(siteIds.length) ||
-        checked.eventTargets?.length !== 1 ||
-        checked.measures[0]?.id !== "events")) ||
-      checked.time.capturedAtMs !== scopedRequest.capturedAtMs ||
-      !checked.eventTargets?.length ||
-      checked.measures.length !== 1 ||
-      (!hourly &&
-        (checked.dimensions?.length ||
-          checked.interval ||
-          (checked.sort && privateProjection !== "site-ranking"))) ||
-      (hourly &&
-        (!siteIds.length ||
-          (checked.page?.limit ?? 50) < hourBuckets!.length)) ||
-      checked.statisticRollup ||
-      checked.comparison ||
-      checked.page?.cursor ||
-      checked.factBrush ||
-      checked.filters?.root ||
-      (checked.scopePreference !== "auto" &&
-        checked.scopePreference !== "event"))
-  )
-    invalid("query", "unsupported_private_event_count");
-  if (
-    scopedRequest &&
-    (checked.grain !== "event" ||
-      checked.statistics?.length ||
-      checked.measures.some(
-        (m) => m.operation !== "count" || m.entity !== "event",
-      ))
-  )
-    invalid("query", "unsupported_private_event_count");
-
   if (privateProjection === "site-ranking") {
     const [count] = checked.measures;
     if (
@@ -818,14 +764,6 @@ export async function queryAuthorizedEventExploreFromD1(
       invalid("filters", "unsupported_private_event_site_ranking");
   }
 
-  if (hourly)
-    await assertAuthorizedEventTargetKnown(
-      env,
-      subject.teamId,
-      siteIds,
-      checked.eventTargets![0]!,
-      guard,
-    );
   return presentEventExplore(
     env,
     [
@@ -839,15 +777,11 @@ export async function queryAuthorizedEventExploreFromD1(
     guard,
     {
       prepare: (current, reference) => {
-        const prepare = (budget: TeamExploreFactStatementBudget) => ({
-          currentPlan: planAuthorizedEventCounts(siteIds, current, budget),
-          referencePlan: reference
-            ? planAuthorizedEventCounts(siteIds, reference, budget)
-            : undefined,
-        });
-        const { currentPlan, referencePlan } = scopedRequest
-          ? privateCanvasFactBudget(scopedRequest).planAtomically(prepare)
-          : prepare(createTeamExploreFactStatementBudget());
+        const budget = createTeamExploreFactStatementBudget();
+        const currentPlan = planAuthorizedEventCounts(siteIds, current, budget);
+        const referencePlan = reference
+          ? planAuthorizedEventCounts(siteIds, reference, budget)
+          : undefined;
         return async (side) => ({
           rows: await readAuthorizedEventCounts(
             env,
@@ -855,7 +789,6 @@ export async function queryAuthorizedEventExploreFromD1(
             side.time === reference?.time ? referencePlan : currentPlan,
             guard,
             privateProjection,
-            hourBuckets,
           ),
           source: "raw",
         });

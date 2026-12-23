@@ -114,50 +114,11 @@ export function createTeamExploreFactStatementBudget() {
       if (statements > remaining) teamExploreFactBudgetExceeded();
       remaining -= statements;
     },
-    /** Synchronous preparation only. No caller can dispatch a reader until
-     * this succeeds, and a rejected group consumes no physical allowance. */
-    planAtomically<T>(
-      prepare: (staging: TeamExploreFactStatementBudget) => T,
-    ): T {
-      let available = remaining;
-      const result = prepare({
-        get maxShards() {
-          return Math.floor(available / 2);
-        },
-        reserve(statements) {
-          if (statements > available) teamExploreFactBudgetExceeded();
-          available -= statements;
-        },
-      });
-      remaining = available;
-      return result;
-    },
   };
 }
 export interface TeamExploreFactStatementBudget {
   readonly maxShards: number;
   reserve(statements: number): void;
-}
-
-export type PrivateCanvasFactExecution = EventExploreExecution & {
-  readonly capturedAtMs: number;
-};
-
-const privateCanvasFactBudgets = new WeakMap<
-  PrivateCanvasFactExecution,
-  ReturnType<typeof createTeamExploreFactStatementBudget>
->();
-
-/** The host supplies the trusted execution object, never a client value.
- * There is no shared provider result here, only physical capacity. */
-export function privateCanvasFactBudget(execution: PrivateCanvasFactExecution) {
-  guardEventExploreExecution(execution);
-  let budget = privateCanvasFactBudgets.get(execution);
-  if (!budget) {
-    budget = createTeamExploreFactStatementBudget();
-    privateCanvasFactBudgets.set(execution, budget);
-  }
-  return budget;
 }
 
 function guardTeamExploreShardCount(
@@ -1226,18 +1187,6 @@ export function prepareScopedApiObservedHistogram<
   );
 }
 
-export function preparePrivateCanvasObservedHistogram<
-  Grain extends ObservedPageEntityGrain,
->(
-  grain: Grain,
-  env: Env,
-  scope: ObservedFactReadScope<"private-histogram">,
-  time: SemanticTemporalDomains,
-  execution: EventExploreExecution,
-) {
-  return prepareObservedHistogram(grain, env, scope, time, execution);
-}
-
 const unknownScopedEventTarget = () =>
   new AnalyticsProviderDomainError({
     kind: "invalid-input",
@@ -1300,9 +1249,7 @@ export async function assertAuthorizedEventTargetKnown(
  * An event selector is not a filter on the Page visitor denominator. */
 export function prepareObservedPageEventConversion(
   env: Env,
-  scope: ObservedFactReadScope<
-    "api-page-event-cohort" | "private-page-event-cohort"
-  >,
+  scope: ObservedFactReadScope<"api-page-event-cohort">,
   time: SemanticTemporalDomains,
   execution: EventExploreExecution,
   target: EventTargetInput,

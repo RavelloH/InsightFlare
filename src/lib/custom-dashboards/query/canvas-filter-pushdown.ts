@@ -1,9 +1,9 @@
 import type { CanvasTransform } from "@/lib/analytics/canvas-transforms-schema";
-import type { PrivateCanvasPreviewCard } from "@/lib/custom-dashboards/contract/config-v2";
+import type { DashboardCardV2 } from "@/lib/custom-dashboards/contract/config-v2";
 import { visualizationDatasets } from "@/lib/custom-dashboards/query/canvas-card-schema";
 
 type ExploreQuery = Extract<
-  PrivateCanvasPreviewCard["queries"][number],
+  DashboardCardV2["queries"][number],
   { kind: "explore" }
 >;
 

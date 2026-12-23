@@ -1,8 +1,8 @@
 import type { TypedDataset } from "@/lib/analytics/dataset";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import type {
+  DashboardCardV2,
   DashboardQueryV2,
-  PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { scopedVisitDistinctSemanticType } from "@/lib/edge/analytics/contract/operations/explore";
 import type { AppMessages } from "@/lib/i18n/messages";
@@ -42,7 +42,7 @@ export function canvasMeasureName(
 }
 
 /** The fixed query a dataset reads from, through any transforms over it. */
-function leadQuery(card: PrivateCanvasPreviewCard, datasetId: string) {
+function leadQuery(card: DashboardCardV2, datasetId: string) {
   const seen = new Set<string>();
   let id: string | undefined = datasetId;
   while (id !== undefined && !seen.has(id)) {
@@ -55,7 +55,7 @@ function leadQuery(card: PrivateCanvasPreviewCard, datasetId: string) {
 }
 
 /** A computed figure's own name, when the card gives one. */
-function formulaLabel(card: PrivateCanvasPreviewCard, datasetId: string) {
+function formulaLabel(card: DashboardCardV2, datasetId: string) {
   const transform = card.transforms.find((item) => item.id === datasetId);
   return transform?.kind === "formula"
     ? transform.params.outputs[0]?.label
@@ -80,7 +80,7 @@ export function scopedVisitDistinctMetricLabel(
  * named for the reader. An explore or spec card has no default.
  */
 export function canvasDefaultTitle(
-  card: PrivateCanvasPreviewCard,
+  card: DashboardCardV2,
   messages: AppMessages,
   datasets: readonly TypedDataset[] = [],
 ): string {
@@ -102,17 +102,6 @@ export function canvasDefaultTitle(
           ? label + " · " + card.title
           : label;
     }
-  }
-  if (firstQuery?.kind === "explore" && "capability" in firstQuery.definition) {
-    const labels = messages.customDashboards.canvas.editor;
-    if (firstQuery.definition.capability === "visitor.page_event_conversion")
-      return card.title || labels.pageEventIntersection;
-    return (
-      card.title ||
-      (firstQuery.definition.source === "session"
-        ? labels.observedSessionDistribution
-        : labels.observedVisitorDistribution)
-    );
   }
   if (card.title) return card.title;
   const visual = card.visualization;
@@ -158,7 +147,7 @@ export function canvasDefaultTitle(
  * query's own label always wins.
  */
 export function canvasSeriesLabels(
-  card: PrivateCanvasPreviewCard,
+  card: DashboardCardV2,
   sourceLabel: ((source: DataSource) => string) | undefined,
   messages: AppMessages,
   datasets: readonly TypedDataset[] = [],

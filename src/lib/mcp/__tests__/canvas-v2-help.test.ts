@@ -345,9 +345,18 @@ describe("bounded Canvas preset catalog derived from the runtime registry", () =
     const guide = read({ limit: 1 });
     expect(guide).toMatchObject({
       computation: {
-        transformKinds: canvasTransformSchema.options.map(
-          (option) => option.shape.kind.value,
-        ),
+        // A dashboard card rejects these four, so help does not offer them.
+        transformKinds: canvasTransformSchema.options
+          .map((option): string => option.shape.kind.value)
+          .filter(
+            (kind) =>
+              ![
+                "fillTimeGaps",
+                "resampleTime",
+                "runningHourlyMean",
+                "compareStoredPeriods",
+              ].includes(kind),
+          ),
         formula: { functions: CANVAS_FORMULA_FUNCTIONS },
         unitExamples: expect.arrayContaining([
           {

@@ -4,9 +4,8 @@ import {
   type TypedDataset,
 } from "@/lib/analytics/dataset";
 import {
+  type DashboardCardV2,
   type DashboardQueryV2,
-  type PrivateCanvasPreviewCard,
-  type PrivateCanvasQuery,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { CANVAS_STATISTIC_DEFAULT_LABELS } from "@/lib/custom-dashboards/query/canvas-statistic-labels";
 import type { Locale } from "@/lib/i18n/config";
@@ -18,7 +17,7 @@ import {
 } from "./canvas-card-heading";
 import { canvasValueLabel, exploreFieldLabel } from "./canvas-editor-copy";
 
-type Explore = Extract<PrivateCanvasQuery, { kind: "explore" }>;
+type Explore = Extract<DashboardQueryV2, { kind: "explore" }>;
 type Statistic = {
   readonly operation: string;
   readonly percentile?: number;
@@ -46,22 +45,6 @@ export function exploreColumnLabels(
   const value = (key: string) => canvasValueLabel(key, locale);
   const labels: Record<string, string> = {};
   const definition = query.definition;
-  if ("capability" in definition) {
-    const copy = getRuntimeMessages(locale).customDashboards.canvas.editor;
-    if (definition.capability === "visitor.page_event_conversion")
-      return {
-        eventCount: copy.pageEventOccurrences,
-        observedPageVisitors: copy.pageEventPopulation,
-        convertedPageVisitors: copy.pageEventIntersectionCount,
-        conversionRate: copy.pageEventFraction,
-      };
-    return definition.source === "session"
-      ? { band: copy.observedBand, observedSessions: copy.observedSessionCount }
-      : {
-          band: copy.observedBand,
-          observedVisitors: copy.observedVisitorCount,
-        };
-  }
   for (const measure of definition.measures) {
     if (measure.operation === "metric")
       labels[measure.id] =
@@ -142,7 +125,7 @@ function fixedColumnLabels(
  * name the data already carries is kept unless the card overrides it.
  */
 export function relabelCanvasDatasets(
-  card: PrivateCanvasPreviewCard,
+  card: DashboardCardV2,
   datasets: readonly TypedDataset[],
   locale: Locale,
 ): readonly TypedDataset[] {

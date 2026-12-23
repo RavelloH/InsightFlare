@@ -19,8 +19,7 @@ import {
   isDashboardConfigV2,
   migrateDashboardCardV1,
   migrateDashboardConfigV1,
-  normalizePrivateCanvasConfig,
-  type PrivateScopedDashboardConfig,
+  normalizeDashboardConfig,
   serializeDashboardConfigV2,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import {
@@ -87,26 +86,6 @@ type Row = {
   createdAt: number;
   updatedAt: number;
 };
-/** Exposed only after authorization of the row and its actual sources. */
-export class DashboardDefinitionNotPortable extends AgentValidationError {
-  constructor(
-    readonly field:
-      "includeConfig" | "cardId" | "configVersion" | "view" | "id",
-  ) {
-    super([
-      {
-        path: [field],
-        reason: "unsupported_query",
-        suggestion:
-          field === "id"
-            ? "This operation only supports portable dashboard definitions."
-            : "Request the dashboard summary without a full definition or card.",
-      },
-    ]);
-    this.message = "unsupported_query";
-  }
-}
-
 type Input = {
   subject?: DashboardSubject;
   id?: string;
@@ -381,11 +360,10 @@ export async function runDashboardResource(
     }
     return true;
   }
-  type StoredConfig = DashboardConfigV2 | PrivateScopedDashboardConfig;
-  const checkSources = (config: StoredConfig | DashboardConfig) =>
+  const checkSources = (config: DashboardConfigV2 | DashboardConfig) =>
     checkSourceSet(configSources(config).values());
   async function getConfig(row: Row) {
-    const normalized = normalizePrivateCanvasConfig(
+    const normalized = normalizeDashboardConfig(
       row.configJson,
       row.configVersion,
     );
@@ -399,10 +377,8 @@ export async function runDashboardResource(
       ? parsed.config
       : null;
   }
-  function summarize(row: Row, config: StoredConfig | DashboardConfig) {
+  function summarize(row: Row, config: DashboardConfigV2 | DashboardConfig) {
     const isOwner = row.ownerUserId === actor;
-    const portable =
-      !("version" in config) || config.version === DASHBOARD_CONFIG_VERSION_V2;
     return {
       id: row.id,
       teamId: row.teamId,
@@ -411,9 +387,8 @@ export async function runDashboardResource(
       description: row.description,
       icon: row.icon,
       isOwner,
-      canEdit: portable && canWrite && isOwner,
+      canEdit: canWrite && isOwner,
       canDelete:
-        portable &&
         canWrite &&
         (isOwner ||
           (row.visibility === "team" &&
@@ -425,7 +400,7 @@ export async function runDashboardResource(
       cardCount: config.cards.length,
     };
   }
-  function summarizeCards(config: StoredConfig | DashboardConfig) {
+  function summarizeCards(config: DashboardConfigV2 | DashboardConfig) {
     return config.cards.map(({ id, title, visualization }) => ({
       id,
       title,
@@ -645,7 +620,7 @@ export async function runDashboardResource(
     const row = await read(id);
     if (!row || row.ownerUserId !== actor) throw Error("conflict");
     const normalized = await getConfig(row);
-    if (normalized?.kind !== "portable") throw Error("denied");
+    if (!normalized) throw Error("denied");
     return detail(row, normalized.config);
   }
   if (!input.id) throw Error("invalid_input");
@@ -691,25 +666,6 @@ export async function runDashboardResource(
   const normalized = await getConfig(row);
   if (!normalized) throw Error("unavailable");
   if (operation === "get_resource") {
-    if (normalized.kind === "private-scoped") {
-      if (input.includeConfig && input.cardId) throw Error("invalid_input");
-      if (input.view === "data" || input.view === "both")
-        throw new DashboardDefinitionNotPortable("view");
-      if (input.view !== "definition" || input.timeRange)
-        throw Error("invalid_input");
-      if (input.includeConfig)
-        throw new DashboardDefinitionNotPortable("includeConfig");
-      if (input.cardId) throw new DashboardDefinitionNotPortable("cardId");
-      if (input.configVersion !== undefined)
-        throw new DashboardDefinitionNotPortable("configVersion");
-      return {
-        data: {
-          ...summarize(row, normalized.config),
-          cards: summarizeCards(normalized.config),
-        },
-        version: revisionVersion(row.revision),
-      };
-    }
     const config = normalized.config;
     if (input.view === "data" || input.view === "both") {
       const executeQuery = access.executeQuery;
@@ -766,8 +722,6 @@ export async function runDashboardResource(
   if (operation === "delete_resource") {
     if (row.ownerUserId !== actor && row.visibility !== "team")
       throw Error("denied");
-    if (normalized.kind !== "portable")
-      throw new DashboardDefinitionNotPortable("id");
     if (!input.confirmId)
       return {
         preview: true,
@@ -789,8 +743,6 @@ export async function runDashboardResource(
   }
   if (row.ownerUserId !== actor) throw Error("denied");
   assertExpectedVersion(input.expectedVersion, revisionVersion(row.revision));
-  if (normalized.kind !== "portable")
-    throw new DashboardDefinitionNotPortable("id");
   const config = normalized.config;
   const body = z.record(z.string(), z.unknown()).parse(input.data);
   if (Object.hasOwn(body, "expectedRevision")) throw Error("invalid_input");
@@ -884,6 +836,6 @@ export async function runDashboardResource(
   const updated = await read(row.id);
   if (!updated) throw Error("conflict");
   const updatedConfig = await getConfig(updated);
-  if (updatedConfig?.kind !== "portable") throw Error("unavailable");
+  if (!updatedConfig) throw Error("unavailable");
   return detail(updated, updatedConfig.config);
 }

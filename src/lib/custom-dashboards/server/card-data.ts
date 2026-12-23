@@ -4,16 +4,12 @@ import {
   type CanvasTransformIssue,
   createInternalReadyCanvasDemand,
   executeCanvasCardTransforms,
-  executeCanvasTransforms,
   executeInternalDemandedTransforms,
-  executeInternalScopedMetricDag,
   type InternalCanvasNodeOutcome,
 } from "@/lib/analytics/canvas-transforms";
 import {
   type ColumnRef,
-  type DatasetTable,
   fixedDatasetResourceLabelSchema,
-  RawVisitPeriodPair,
   realtimeOnlineTrendSchema,
   type TypedDataset,
 } from "@/lib/analytics/dataset";
@@ -41,20 +37,11 @@ import {
   dashboardCardV2Schema,
   type DashboardConfigV2,
   type DashboardQueryV2,
-  isPrivateEventRankQuery,
-  PRIVATE_HOURLY_VISIT_MAX_POINTS,
-  PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
-  privateCanvasHourlyEvent,
-  privateCanvasHourlyVisit,
-  privateCanvasPairedVisitViewsCard,
-  type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { dataDefinition } from "@/lib/custom-dashboards/contract/definitions";
 import {
   type CanvasDemandPlan,
   compileInternalCanvasDemand,
-  compileScopedVisitAlignment,
-  compileScopedVisitAlignmentGraph,
   isNativeDemandVisitViews,
   visibleCanvasDatasets,
 } from "@/lib/custom-dashboards/query/canvas-card-schema";
@@ -109,18 +96,11 @@ import { resolveTimeWindow } from "@/lib/dashboard/query-state";
 import { EVENT_EXPLORE_DEADLINE_MS } from "@/lib/edge/analytics/application/event-explore-policy";
 import type { AnalyticsResult } from "@/lib/edge/analytics/contract";
 import { parseEventKey } from "@/lib/edge/analytics/contract/event-identity";
-import {
-  buildCalendarBucketPlan,
-  createTimeRange,
-  isReportingTimeZone,
-  normalizeReportingTimeZone,
-} from "@/lib/edge/analytics/contract/helpers";
+import { isReportingTimeZone } from "@/lib/edge/analytics/contract/helpers";
 import {
   type ExploreResult,
   isEntityExplore,
   isEntityTimeField,
-  scopedVisitDistinctSemanticType,
-  type VisitExploreMeasure,
 } from "@/lib/edge/analytics/contract/operations/explore";
 import type { ExploreFactBrush } from "@/lib/edge/analytics/contract/operations/explore-fact-brush";
 import type { FilterDocument } from "@/lib/filter-contract";
@@ -1628,22 +1608,16 @@ type CanvasExecute = <T>(
   sourceAuthority?: readonly unknown[],
 ) => Promise<T>;
 
-// The normalized storage version is optional for generic executors. Only the
-// explicit private scoped storage may use its new hourly presentation limits.
+// The normalized storage version is optional for generic executors.
 export type CanvasReadableConfig = Pick<
   DashboardConfigV2,
   "defaults" | "layout"
-> & {
-  readonly version?:
-    | DashboardConfigV2["version"]
-    | typeof PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION;
-};
-type CanvasReadableQuery = PrivateCanvasPreviewCard["queries"][number];
+> & { readonly version?: DashboardConfigV2["version"] };
+type CanvasReadableQuery = DashboardCardV2["queries"][number];
 type ResolvedCanvasRead = <T>(
   authority: readonly unknown[],
   operation: readonly unknown[],
   execute: (signal: AbortSignal) => Promise<T>,
-  reads?: 1 | 2,
 ) => Promise<T>;
 
 function comparisonMode(
@@ -1734,21 +1708,6 @@ export function canvasGlobalWindow(
   });
 }
 
-/** Metadata-only planning for the closed internal alignment proof.
- * Use the same current window resolver as existing Canvas card reads. */
-export function compilePrivateCanvasAlignmentWindow(
-  config: CanvasReadableConfig,
-  card: PrivateCanvasPreviewCard,
-  options: CanvasCardReadOptions,
-) {
-  const window = canvasGlobalWindow(config, options);
-  return compileScopedVisitAlignment(card, {
-    fromMs: window.from,
-    toMs: window.to,
-    timeZone: window.timeZone,
-  });
-}
-
 function absoluteCanvasRange(window: TimeWindow) {
   return {
     from: new Date(window.from).toISOString(),
@@ -1764,7 +1723,6 @@ function absoluteCanvasRange(window: TimeWindow) {
 function rankedDefinition(
   definition: Extract<CanvasReadableQuery, { kind: "explore" }>["definition"],
 ) {
-  if ("capability" in definition) return definition;
   const measure = definition.measures?.[0];
   if (definition.sort || !measure || !definition.dimensions?.length)
     return definition;
@@ -1786,7 +1744,6 @@ function prepareCanvasExplorePage(
   global: TimeWindow,
   options: CanvasCardReadOptions,
   globalFilter: FilterDocument,
-  strictHourly: boolean,
 ):
   | Extract<CanvasQueryRead, { status: "error" }>
   | (CanvasExplorePage & {
@@ -1801,37 +1758,6 @@ function prepareCanvasExplorePage(
   if (!effective.ok)
     return { queryId: query.id, status: "error", code: effective.reason };
   const window = bindingWindow(global, query.context.range, options.nowMs);
-  if (strictHourly) {
-    if (
-      effective.filters.root ||
-      (filterScopePreferenceFromDocument(effective.filters) ?? "auto") !==
-        "auto" ||
-      options.factBrush
-    )
-      return {
-        queryId: query.id,
-        status: "error",
-        code: "private_hourly_unfiltered_only",
-      };
-    const { buckets, truncated } = buildCalendarBucketPlan({
-      range: createTimeRange(window.from, window.to),
-      granularity: "hour",
-      reportingTimeZone: normalizeReportingTimeZone(window.timeZone),
-      maxBuckets: PRIVATE_HOURLY_VISIT_MAX_POINTS,
-    });
-    // Only complete reporting hours are represented as bars. Refuse a
-    // clipped edge or oversized window before planning any fact reads.
-    if (
-      truncated ||
-      buckets[0]?.startMs !== window.from ||
-      buckets.at(-1)?.endExclusiveMs !== window.to
-    )
-      return {
-        queryId: query.id,
-        status: "error",
-        code: "private_hourly_window_not_supported",
-      };
-  }
   const compare = comparisonMode(config, query) === "previous";
   const reference = compare ? previousWindow(window) : undefined;
   if (reference && reference.from < 0)
@@ -1841,10 +1767,7 @@ function prepareCanvasExplorePage(
       code: "invalid_reference_range",
     };
   const parsed = SiteExploreQueryDtoSchema.safeParse({
-    // The stored private queries are closed shapes with their own order.
-    ...(config.version === PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION
-      ? query.definition
-      : rankedDefinition(query.definition)),
+    ...rankedDefinition(query.definition),
     timeRange: { kind: "absolute", ...absoluteCanvasRange(window) },
     scope: filterScopePreferenceFromDocument(effective.filters) ?? "auto",
     ...(effective.filters.root
@@ -1855,7 +1778,7 @@ function prepareCanvasExplorePage(
           },
         }
       : {}),
-    page: { limit: strictHourly ? PRIVATE_HOURLY_VISIT_MAX_POINTS : 100 },
+    page: { limit: 100 },
     ...(reference
       ? { comparison: { referenceTimeRange: absoluteCanvasRange(reference) } }
       : {}),
@@ -1882,88 +1805,6 @@ function prepareCanvasExplorePage(
     compare,
     filters: effective.filters,
     ...(factBrush ? { factBrush } : {}),
-  };
-}
-
-function privatePairedVisitScalar(
-  query: Extract<CanvasReadableQuery, { kind: "explore" }>,
-): boolean {
-  const { definition } = query;
-  if (definition.source !== "visit") return false;
-  const [measure] = definition.measures;
-  return (
-    definition.measures.length === 1 &&
-    measure?.operation === "metric" &&
-    (measure.metric === "views" ||
-      scopedVisitDistinctSemanticType(measure.metric) !== null) &&
-    !definition.dimensions.length &&
-    !definition.statistics?.length &&
-    !definition.interval &&
-    !definition.sort
-  );
-}
-
-type CanvasPairDemand =
-  | boolean
-  | {
-      readonly capturePeriod: (proof: RawVisitPeriodPair) => void;
-    };
-
-function verifiedVisitPeriodScalar(
-  result: AnalyticsResult<ExploreResult>,
-  fieldId: string,
-  expected: TimeWindow,
-  capturedAtMs: number,
-) {
-  if (!result.ok || result.meta.source !== "raw") return null;
-  const {
-    data,
-    meta: { time },
-  } = result;
-  const [field] = data.columns,
-    [row] = data.rows;
-  const views = row?.measures[fieldId];
-  if (
-    data.source !== "visit" ||
-    data.comparison ||
-    data.pagination.hasMore ||
-    data.pagination.nextCursor ||
-    data.pagination.returned !== 1 ||
-    data.columns.length !== 1 ||
-    field?.id !== fieldId ||
-    field?.role !== "measure" ||
-    field.operation !== "metric" ||
-    field.valueType !== "integer" ||
-    field.unit !== null ||
-    field.nullable ||
-    data.rows.length !== 1 ||
-    !row ||
-    row.key !== "[]" ||
-    Object.keys(row.dimensions).length ||
-    Object.keys(row.measures).length !== 1 ||
-    row.statistics ||
-    typeof views !== "number" ||
-    !Number.isSafeInteger(views) ||
-    views < 0 ||
-    time.capturedAtMs !== capturedAtMs ||
-    time.fullHistory ||
-    time.readRange ||
-    time.filterRange ||
-    time.filterRangeEmpty ||
-    time.paginationBinding ||
-    time.range.startMs !== expected.from ||
-    time.range.endExclusiveMs !== expected.to ||
-    time.range.endExclusiveMs > time.capturedAtMs ||
-    time.reportingTimeZone !== normalizeReportingTimeZone(expected.timeZone)
-  )
-    return null;
-  return {
-    views,
-    window: {
-      fromMs: time.range.startMs,
-      toMs: time.range.endExclusiveMs,
-      timeZone: time.reportingTimeZone,
-    },
   };
 }
 
@@ -1995,34 +1836,13 @@ async function exploreCanvasQuery(
   runResolved: ResolvedCanvasRead,
   hasContinuationBudget: (reserve?: number) => boolean | Promise<boolean>,
   resolvedScope?: ResolvedCanvasScopedExplore,
-  boundedHourlyVisit = false,
   admittedFirstPage?: AnalyticsResult<ExploreResult>,
-  requirePair: CanvasPairDemand = false,
   /** A condition that may stand in for reading every further page. */
   pushedFilter?: (window: TimeWindow, pageSize: number) => string | undefined,
   /** A step needs a reference period read as completely as the current one,
    * which a native comparison does not declare. */
   separateReference = false,
 ): Promise<CanvasQueryRead> {
-  const pairUnavailable = (code: string): CanvasQueryRead => ({
-    queryId: query.id,
-    status: "error",
-    code,
-  });
-  // Histograms are available only through the authenticated V3 owner host.
-  // A generic/projection-only/portable runtime cannot resolve their evidence.
-  if ("capability" in query.definition)
-    return pairUnavailable("capability-denied");
-
-  if (
-    requirePair &&
-    (config.version !== PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION ||
-      !headerReference(query, options) ||
-      query.source.type === "site" ||
-      options.factBrush ||
-      !privatePairedVisitScalar(query))
-  )
-    return pairUnavailable("demand_pair_unsupported");
   const source = query.source;
   const siteId = source.type === "site" ? source.siteId : undefined;
   const siteExecute = options.executeExplore;
@@ -2048,37 +1868,18 @@ async function exploreCanvasQuery(
   const globalFilter = parseBindingFilter(config.defaults.filterDsl);
   if (!globalFilter)
     return { queryId: query.id, status: "error", code: "invalid_filter" };
-  const stored = config.version === PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION;
   const header =
     headerReference(query, options) ??
-    (separateReference &&
-    !stored &&
-    comparisonMode(config, query) === "previous"
+    (separateReference && comparisonMode(config, query) === "previous"
       ? { mode: "previous" as const }
       : undefined);
   if (header) {
-    const period = typeof requirePair === "object" ? requirePair : undefined;
     const currentWindow = bindingWindow(
       global,
       query.context.range,
       options.nowMs,
     );
     const refWindow = requestedReferenceWindow(header, currentWindow);
-    if (
-      requirePair &&
-      (!refWindow ||
-        refWindow.to - refWindow.from !== currentWindow.to - currentWindow.from)
-    )
-      return pairUnavailable("invalid_reference_range");
-    if (
-      period &&
-      (header.mode !== "previous" ||
-        !refWindow ||
-        currentWindow.timeZone !== refWindow.timeZone ||
-        refWindow.to > currentWindow.from ||
-        currentWindow.to > options.nowMs)
-    )
-      return pairUnavailable("period_comparison_window_unsupported");
     const noHeader = { ...options, reference: undefined };
     const queryWithoutReference = {
       ...query,
@@ -2099,76 +1900,6 @@ async function exploreCanvasQuery(
       if (more) pages += 1;
       return more;
     };
-    let admitted:
-      | [AnalyticsResult<ExploreResult>, AnalyticsResult<ExploreResult>]
-      | undefined;
-    if (
-      refWindow &&
-      config.version === PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION &&
-      scoped &&
-      privatePairedVisitScalar(query)
-    ) {
-      const currentPlan = prepareCanvasExplorePage(
-        config,
-        queryWithoutReference,
-        currentWindow,
-        noHeader,
-        globalFilter,
-        false,
-      );
-      if (currentPlan.status === "error") return currentPlan;
-      const refFilter = parseBindingFilter(refConfig.defaults.filterDsl);
-      const referencePlan =
-        refFilter &&
-        prepareCanvasExplorePage(
-          refConfig,
-          queryWithoutReference,
-          refWindow,
-          refOptions,
-          refFilter,
-          false,
-        );
-      if (requirePair && (!referencePlan || referencePlan.status !== "ready"))
-        return referencePlan || pairUnavailable("invalid_filter");
-      if (referencePlan && referencePlan.status === "ready") {
-        if (
-          period &&
-          (currentPlan.filters.root ||
-            referencePlan.filters.root ||
-            currentPlan.input.scope !== "auto" ||
-            referencePlan.input.scope !== "auto" ||
-            currentPlan.factBrush ||
-            referencePlan.factBrush)
-        )
-          return pairUnavailable("period_comparison_unfiltered_only");
-        const { executePair } = scoped;
-        // Identical sides remain one first-page read via the existing cache.
-        if (
-          canonicalCanvasQueryKey(currentPlan) !==
-          canonicalCanvasQueryKey(referencePlan)
-        ) {
-          if (!executePair)
-            return {
-              queryId: query.id,
-              status: "error",
-              code: "explore_not_available",
-            };
-          admitted = await runResolved(
-            scoped.identity,
-            [
-              "private-scoped-visit-pair",
-              currentPlan,
-              referencePlan,
-              options.nowMs,
-            ],
-            (signal) => executePair([currentPlan, referencePlan], signal),
-            2,
-          );
-        }
-      }
-    }
-    if (period && (!admitted || !refWindow))
-      return pairUnavailable("period_comparison_pair_unavailable");
     const current = await exploreCanvasQuery(
       config,
       queryWithoutReference,
@@ -2178,8 +1909,6 @@ async function exploreCanvasQuery(
       runResolved,
       currentBudget,
       scoped ?? undefined,
-      false,
-      admitted?.[0],
     );
     if (current.status === "error") return current;
     if (!refWindow)
@@ -2202,8 +1931,6 @@ async function exploreCanvasQuery(
         runResolved,
         hasContinuationBudget,
         scoped ?? undefined,
-        false,
-        admitted?.[1],
       );
     } catch (error) {
       // Running out of reads for the reference keeps the current period.
@@ -2214,36 +1941,6 @@ async function exploreCanvasQuery(
         status: "partial",
         referenceReason: "query_budget_exceeded",
       };
-    }
-    if (period && admitted && current.status === "ok" && ref.status === "ok") {
-      // Only the result of the existing scoped pair dispatcher may mint
-      // period comparison. The two adapted display datasets are not authority.
-      const fieldId =
-        query.definition.source === "visit"
-          ? query.definition.measures[0]?.id
-          : undefined;
-      if (fieldId) {
-        const observedCurrent = verifiedVisitPeriodScalar(
-          admitted[0],
-          fieldId,
-          currentWindow,
-          options.nowMs,
-        );
-        const observedPrevious = verifiedVisitPeriodScalar(
-          admitted[1],
-          fieldId,
-          refWindow,
-          options.nowMs,
-        );
-        const proof =
-          observedCurrent &&
-          observedPrevious &&
-          RawVisitPeriodPair.fromAuthorizedRawPair(
-            observedCurrent,
-            observedPrevious,
-          );
-        if (proof) period.capturePeriod(proof);
-      }
     }
     return ref.status === "error"
       ? { ...current, status: "partial", referenceReason: ref.code }
@@ -2256,50 +1953,30 @@ async function exploreCanvasQuery(
             : {}),
         };
   }
-  const strictHourly = scoped != null && boundedHourlyVisit;
   const plan = prepareCanvasExplorePage(
     config,
     query,
     global,
     options,
     globalFilter,
-    strictHourly,
   );
   if (plan.status === "error") return plan;
   const { input, compare, filters, factBrush } = plan;
-  // A stored private Event card is a closed, unfiltered count.
-  if (
-    scoped &&
-    config.version === PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION &&
-    input.source === "event" &&
-    (filters.root ||
-      (input.scope && input.scope !== "auto" && input.scope !== "event"))
-  )
-    return {
-      queryId: query.id,
-      status: "error",
-      code: "private_event_count_unfiltered_only",
-      path: "filter",
-    };
-  const rank = isPrivateEventRankQuery(query);
-  const dispatch = rank ? scoped?.rank : scoped?.execute;
-  if (rank && !dispatch)
-    return pairUnavailable("private_event_site_ranking_unavailable");
   const readPage = (
     pageInput: SiteExploreQueryDto,
     pageFilters = filters,
   ): Promise<AnalyticsResult<ExploreResult>> => {
-    if (scoped && dispatch)
+    if (scoped)
       return runResolved(
         scoped.identity,
         [
-          rank ? "private-scoped-event-rank" : "private-scoped-explore",
+          "private-scoped-explore",
           pageInput,
           filters,
           options.nowMs,
           ...(factBrush ? [factBrush] : []),
         ],
-        (signal) => dispatch(pageInput, filters, signal, factBrush),
+        (signal) => scoped.execute(pageInput, filters, signal, factBrush),
       );
     if (siteId === undefined || !siteExecute)
       throw new Error("capability-denied");
@@ -2319,13 +1996,7 @@ async function exploreCanvasQuery(
   options.signal?.throwIfAborted();
   // A native comparison holds one page of each period; more groups than that
   // are read period by period instead.
-  if (
-    !result.ok &&
-    compare &&
-    !stored &&
-    !rank &&
-    result.error.kind === "query-cost-exceeded"
-  )
+  if (!result.ok && compare && result.error.kind === "query-cost-exceeded")
     return exploreCanvasQuery(
       config,
       query,
@@ -2335,9 +2006,7 @@ async function exploreCanvasQuery(
       runResolved,
       hasContinuationBudget,
       scoped ?? undefined,
-      false,
       undefined,
-      false,
       undefined,
       true,
     );
@@ -2354,34 +2023,9 @@ async function exploreCanvasQuery(
         ? { path: result.error.issues[0].path }
         : {}),
     };
-  if (
-    rank &&
-    (result.data.pagination.hasMore ||
-      result.data.pagination.nextCursor ||
-      result.data.comparison ||
-      result.meta.source !== "raw" ||
-      result.data.columns.length !== 2 ||
-      result.data.columns[0]?.id !== "site" ||
-      result.data.columns[1]?.id !== "events" ||
-      result.data.rows.length > 50)
-  )
-    return pairUnavailable("private_event_site_ranking_incomplete");
   let rows = [...result.data.rows];
   let nextCursor = result.data.pagination.nextCursor;
   let hasMore = result.data.pagination.hasMore;
-  if (
-    strictHourly &&
-    (hasMore ||
-      nextCursor ||
-      result.data.comparison ||
-      rows.length > PRIVATE_HOURLY_VISIT_MAX_POINTS ||
-      result.meta.source !== "raw")
-  )
-    return {
-      queryId: query.id,
-      status: "error",
-      code: "private_hourly_incomplete",
-    };
   const cursorKeys = new Set<string>();
   const encoder = new TextEncoder();
   const pageBytes = (data: ExploreResult) =>
@@ -2428,7 +2072,6 @@ async function exploreCanvasQuery(
       global,
       options,
       globalFilter,
-      false,
     );
     const page =
       selected.status === "ready"
@@ -2510,7 +2153,6 @@ async function exploreCanvasQuery(
       source: provenance.size > 1 ? "mixed" : result.meta.source,
     },
     scoped != null,
-    rank,
   );
   if (narrowed) {
     // Its sums cover the selected groups only, never the whole population.
@@ -2755,7 +2397,7 @@ async function fixedCanvasQuery(
  * scheduler may share provider results, but not transformed datasets or caps. */
 async function readCanvasCardQueries(
   config: CanvasReadableConfig,
-  card: PrivateCanvasPreviewCard,
+  card: DashboardCardV2,
   options: CanvasCardReadOptions,
   demand?: {
     readonly plan: CanvasDemandPlan;
@@ -2765,7 +2407,6 @@ async function readCanvasCardQueries(
     /** Keep the complete existing query/transform output for the editor. */
     readonly editorParity?: true;
   },
-  requirePair: CanvasPairDemand = false,
   live?: ReadonlySet<string>,
 ) {
   const timeLimit = AbortSignal.timeout(EVENT_EXPLORE_DEADLINE_MS);
@@ -2784,16 +2425,15 @@ async function readCanvasCardQueries(
     authority: readonly unknown[],
     operation: readonly unknown[],
     execute: (signal: AbortSignal) => Promise<T>,
-    reads: 1 | 2 = 1,
   ) => {
     options.signal?.throwIfAborted();
     if (!authority.length) throw new Error("capability-denied");
     const key = canonicalCanvasQueryKey([authority, operation]);
     const existing = cache.get(key);
     if (existing) return existing as Promise<T>;
-    if (readsUsed + reads > DASHBOARD_CARD_QUERY_LIMIT)
+    if (readsUsed >= DASHBOARD_CARD_QUERY_LIMIT)
       throw new Error("query_too_expensive");
-    readsUsed += reads;
+    readsUsed += 1;
     const pending = scheduler.request(
       authority,
       operation,
@@ -2847,11 +2487,6 @@ async function readCanvasCardQueries(
     options.privateDashboard &&
     card.queries.every((query) => query.kind !== "explore");
   const currentOptions = { ...options, reference: undefined };
-  const boundedHourlyVisit =
-    options.privateDashboard &&
-    config.version === PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION &&
-    (privateCanvasHourlyVisit(card) !== null ||
-      privateCanvasHourlyEvent(card) !== null);
   const errorCode = (error: unknown) =>
     error instanceof CanvasDatasetError
       ? error.code
@@ -2930,7 +2565,6 @@ async function readCanvasCardQueries(
             runResolved,
             () => false,
             undefined,
-            false,
             page,
           );
         })
@@ -3042,9 +2676,7 @@ async function readCanvasCardQueries(
             return true;
           },
           undefined,
-          boundedHourlyVisit,
           undefined,
-          requirePair,
           (window, pageSize) =>
             pushedCanvasFilter(card, query, live, window, pageSize),
           separateReference,
@@ -3162,7 +2794,6 @@ function prepareDemandNativeScalars(
       global,
       options,
       filter,
-      false,
     );
     if (
       page.status !== "ready" ||
@@ -3296,540 +2927,13 @@ export async function readInternalDemandedCanvasCard(
   };
 }
 
-const FUSED_VISIT_SCALARS = ["views", "sessions", "visitors"] as const;
-type FusedVisitScalar = (typeof FUSED_VISIT_SCALARS)[number];
-
-function isFusedVisitScalar(metric: string): metric is FusedVisitScalar {
-  return metric === "views" || metric === "sessions" || metric === "visitors";
-}
-
-export type InternalFusedVisitMetricRead =
-  | { readonly ok: false; readonly code: string }
-  | {
-      readonly ok: true;
-      /** One logical provider plan; request-local CSE can reuse its result. */
-      readonly queriesExecuted: 1;
-      readonly leaves: readonly {
-        readonly metric: FusedVisitScalar;
-        readonly dataset: DatasetTable;
-      }[];
-      readonly outputs: ReadonlyMap<string, TypedDataset>;
-    };
-
-type FusedVisitLeaf = {
-  readonly card: PrivateCanvasPreviewCard;
-  readonly page: Extract<
-    ReturnType<typeof prepareCanvasExplorePage>,
-    { status: "ready" }
-  >;
-  readonly measure: Extract<VisitExploreMeasure, { operation: "metric" }>;
-  readonly source: CanvasScopedExploreSource;
-  readonly key: string;
-};
-
-/** Shared admission for the reference implementation and normal private V3
- * batch. No provider data or authority can be obtained during this pass. */
-function fusedVisitLeaf(
-  config: CanvasReadableConfig,
-  card: PrivateCanvasPreviewCard,
-  global: TimeWindow,
-  options: CanvasCardReadOptions,
-  filter: FilterDocument,
-): FusedVisitLeaf | undefined {
-  const [query] = card.queries;
-  if (
-    card.queries.length !== 1 ||
-    query?.kind !== "explore" ||
-    query.source.type === "site" ||
-    query.definition.source !== "visit" ||
-    query.definition.grain !== "visit" ||
-    card.transforms.length ||
-    query.definition.measures.length !== 1 ||
-    query.definition.dimensions.length ||
-    query.definition.statistics?.length ||
-    query.definition.sort ||
-    query.definition.interval ||
-    comparisonMode(config, query) !== "off"
-  )
-    return undefined;
-  const [measure] = query.definition.measures;
-  const visual = card.visualization;
-  if (
-    measure?.operation !== "metric" ||
-    !isFusedVisitScalar(measure.metric) ||
-    visual.mode !== "preset" ||
-    visual.presetId !== "metric" ||
-    visual.overrides.length ||
-    Object.keys(visual.bindings).length !== 1 ||
-    visual.bindings.value?.length !== 1 ||
-    visual.bindings.value[0]?.datasetId !== query.id ||
-    visual.bindings.value[0]?.fieldId !== measure.id
-  )
-    return undefined;
-
-  const page = prepareCanvasExplorePage(
-    config,
-    query,
-    global,
-    options,
-    filter,
-    false,
-  );
-  if (
-    page.status !== "ready" ||
-    page.input.source !== "visit" ||
-    page.filters.root ||
-    page.input.scope !== "auto" ||
-    page.compare ||
-    page.factBrush ||
-    page.input.filter ||
-    page.input.comparison ||
-    page.input.page?.cursor ||
-    page.input.timeRange.kind !== "absolute" ||
-    Date.parse(page.input.timeRange.to) > options.nowMs
-  )
-    return undefined;
-  const source =
-    query.source.type === "sites"
-      ? { ...query.source, siteIds: [...query.source.siteIds].sort() }
-      : query.source;
-  const { measures: _metric, ...shape } = page.input;
-  const key = canonicalCanvasQueryKey([
-    source,
-    shape,
-    page.filters,
-    options.nowMs,
-  ]);
-  return { card, page, measure, source, key };
-}
-
-function fusedVisitInput(leaf: FusedVisitLeaf) {
-  return SiteExploreQueryDtoSchema.safeParse({
-    ...leaf.page.input,
-    measures: FUSED_VISIT_SCALARS.map((metric) => ({
-      operation: "metric",
-      id: metric,
-      metric,
-    })),
-  });
-}
-
-type VisitReceipt = AnalyticsResult<ExploreResult>;
-type ResolvedVisit = ResolvedCanvasScopedExplore;
-type VisitFusionHook = (
-  scope: ResolvedVisit,
-  ...args: Parameters<ResolvedVisit["execute"]>
-) => ReturnType<ResolvedVisit["execute"]>;
-
-function unavailableVisitReceipt(): VisitReceipt {
-  return { ok: false, error: { kind: "data-unavailable", retryable: false } };
-}
-
-/** Only a typed provider receipt is split; ordinary query/adaptation owns
- * the externally visible query ID, metadata, empty tables and failure paths. */
-function projectFusedVisitReceipt(
-  result: VisitReceipt,
-  leaf: FusedVisitLeaf,
-  nowMs: number,
-): VisitReceipt {
-  if (!result.ok) return result;
-  const { data, meta } = result;
-  const time = leaf.page.input.timeRange;
-  if (
-    time.kind !== "absolute" ||
-    meta.source !== "raw" ||
-    data.source !== "visit" ||
-    meta.time.capturedAtMs !== nowMs ||
-    meta.time.range.startMs !== Date.parse(time.from) ||
-    meta.time.range.endExclusiveMs !== Date.parse(time.to) ||
-    meta.time.reportingTimeZone !== normalizeReportingTimeZone(time.timeZone) ||
-    meta.time.fullHistory ||
-    meta.time.readRange ||
-    meta.time.filterRange ||
-    meta.time.filterRangeEmpty ||
-    meta.time.paginationBinding ||
-    data.comparison ||
-    data.pagination.hasMore ||
-    data.pagination.nextCursor ||
-    data.rows.length > 1 ||
-    data.rows.length !== data.pagination.returned
-  )
-    return unavailableVisitReceipt();
-  const { metric, id } = leaf.measure;
-  const fields = data.columns.filter((column) => column.id === metric);
-  const field = fields[0];
-  if (
-    fields.length !== 1 ||
-    !field ||
-    field.role !== "measure" ||
-    field.operation !== "metric" ||
-    field.valueType !== "integer" ||
-    field.unit !== null ||
-    field.nullable ||
-    (metric === "visitors" && meta.approximateVisitors)
-  )
-    return unavailableVisitReceipt();
-  const row = data.rows[0];
-  if (
-    row &&
-    (row.key !== "[]" || Object.keys(row.dimensions).length || row.statistics)
-  )
-    return unavailableVisitReceipt();
-  const value = row?.measures[metric];
-  if (
-    row &&
-    (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
-  )
-    return unavailableVisitReceipt();
-  return {
-    ...result,
-    data: {
-      ...data,
-      columns: [{ ...field, id }],
-      rows:
-        row && typeof value === "number"
-          ? [{ ...row, measures: { [id]: value } }]
-          : [],
-    },
-  };
-}
-
-/** Per-HTTP-batch only. All normal per-card reads still authorize their own
- * resource; an equal source spec is not used to infer an equal live grant. */
-export function planPrivateVisitScalarBatch(
-  config: CanvasReadableConfig,
-  cards: readonly PrivateCanvasPreviewCard[],
-  options: CanvasCardReadOptions,
-): ReadonlyMap<string, VisitFusionHook> {
-  const hooks = new Map<string, VisitFusionHook>();
-  const requestSignal = options.signal;
-  if (
-    !requestSignal ||
-    requestSignal.aborted ||
-    !options.privateDashboard ||
-    config.version !== PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION ||
-    !options.resolveScopedExplore ||
-    options.reference ||
-    options.factBrush ||
-    cards.length < 3
-  )
-    return hooks;
-  const filter = parseBindingFilter(config.defaults.filterDsl);
-  if (!filter) return hooks;
-  const groups = new Map<string, FusedVisitLeaf[]>();
-  try {
-    const global = canvasGlobalWindow(config, options);
-    if (global.to > options.nowMs) return hooks;
-    for (const card of cards) {
-      const leaf = fusedVisitLeaf(config, card, global, options, filter);
-      if (!leaf) continue;
-      const group = groups.get(leaf.key);
-      if (group) group.push(leaf);
-      else groups.set(leaf.key, [leaf]);
-    }
-  } catch (error) {
-    // Individual card readers keep their original per-item invalid-range errors.
-    if (error instanceof CanvasRequestWindowError) return hooks;
-    throw error;
-  }
-  for (const group of groups.values()) {
-    if (
-      group.length !== 3 ||
-      new Set(group.map((l) => l.measure.metric)).size !== 3
-    )
-      continue;
-    const combined = fusedVisitInput(group[0]!);
-    if (!combined.success || combined.data.source !== "visit") continue;
-    // The caller already owns a scheduler slot; nesting scheduler.request
-    // while all four slots are held could deadlock. The request signal, not
-    // one card's internal subscriber, controls the one physical operation.
-    let shared:
-      { identity: string; receipt: Promise<VisitReceipt> } | undefined;
-    for (const leaf of group) {
-      const expected = canonicalCanvasQueryKey([
-        leaf.page.input,
-        leaf.page.filters,
-      ]);
-      hooks.set(leaf.card.id, async (scope, input, filters, signal, brush) => {
-        signal.throwIfAborted();
-        requestSignal.throwIfAborted();
-        const identity = canonicalCanvasQueryKey(scope.identity);
-        if (
-          brush ||
-          (shared && identity !== shared.identity) ||
-          canonicalCanvasQueryKey([input, filters]) !== expected
-        )
-          return scope.execute(input, filters, signal, brush);
-        shared ??= {
-          identity,
-          receipt: scope.execute(combined.data, filters, requestSignal),
-        };
-        const receipt = await shared.receipt;
-        signal.throwIfAborted();
-        requestSignal.throwIfAborted();
-        return projectFusedVisitReceipt(receipt, leaf, options.nowMs);
-      });
-    }
-  }
-  return hooks;
-}
-
-/** Closed opt-in reference for L2. The three independently valid stored cards
- * may share one provider read only after their original authored semantics
- * prepare identically except for the one metric and its output ID. */
-export async function readInternalFusedVisitMetricDemand(
-  config: CanvasReadableConfig,
-  cards: readonly PrivateCanvasPreviewCard[],
-  options: CanvasCardReadOptions,
-): Promise<InternalFusedVisitMetricRead> {
-  const unsupported = { ok: false, code: "visit_fusion_incompatible" } as const;
-  if (
-    !options.privateDashboard ||
-    config.version !== PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION ||
-    !options.resolveScopedExplore ||
-    options.reference ||
-    options.factBrush ||
-    cards.length !== FUSED_VISIT_SCALARS.length ||
-    new Set(cards.map((card) => card.id)).size !== cards.length
-  )
-    return unsupported;
-  const global = canvasGlobalWindow(config, options);
-  if (global.to > options.nowMs) return unsupported;
-  const filter = parseBindingFilter(config.defaults.filterDsl);
-  if (!filter) return unsupported;
-  const prepared: FusedVisitLeaf[] = [];
-  for (const card of cards) {
-    if (FUSED_VISIT_SCALARS.some((metric) => card.id === "fused_" + metric))
-      return unsupported;
-    const leaf = fusedVisitLeaf(config, card, global, options, filter);
-    if (!leaf) return unsupported;
-    prepared.push(leaf);
-  }
-  const [representative] = prepared;
-  if (
-    !representative ||
-    prepared.some((leaf) => leaf.key !== representative.key) ||
-    new Set(prepared.map(({ measure }) => measure.metric)).size !==
-      FUSED_VISIT_SCALARS.length
-  )
-    return unsupported;
-  const signal = options.signal;
-  if (signal?.aborted) return { ok: false, code: "request-cancelled" };
-  const scope = await options.resolveScopedExplore(representative.source);
-  if (signal?.aborted) return { ok: false, code: "request-cancelled" };
-  if (!scope) return { ok: false, code: "capability-denied" };
-
-  const combined = fusedVisitInput(representative);
-  if (!combined.success || combined.data.source !== "visit") return unsupported;
-  const scheduler = options.scheduler ?? createCanvasRequestScheduler();
-  let result: AnalyticsResult<ExploreResult>;
-  try {
-    result = await scheduler.request(
-      scope.identity,
-      [
-        "private-current-visit-scalar-fusion",
-        combined.data,
-        representative.page.filters,
-        options.nowMs,
-      ],
-      (abort) =>
-        scope.execute(combined.data, representative.page.filters, abort),
-      signal,
-    );
-  } catch (error) {
-    if (
-      signal?.aborted ||
-      (error instanceof DOMException && error.name === "AbortError")
-    )
-      return { ok: false, code: "request-cancelled" };
-    throw error;
-  }
-  if (signal?.aborted) return { ok: false, code: "request-cancelled" };
-  if (!result.ok) return { ok: false, code: result.error.kind };
-  const leaves: { metric: FusedVisitScalar; dataset: DatasetTable }[] = [];
-  for (const leaf of prepared) {
-    const metric = leaf.measure.metric;
-    if (!isFusedVisitScalar(metric)) return unsupported;
-    const projected = projectFusedVisitReceipt(result, leaf, options.nowMs);
-    if (
-      !projected.ok ||
-      result.data.columns.length !== FUSED_VISIT_SCALARS.length
-    )
-      return { ok: false, code: "visit_fusion_incomplete" };
-    const [row] = result.data.rows;
-    if (!row) return { ok: false, code: "data-unavailable" };
-    if (Object.keys(row.measures).length !== FUSED_VISIT_SCALARS.length)
-      return { ok: false, code: "visit_fusion_incomplete" };
-    const { current } = adaptExploreDatasets(
-      leaf.card.id,
-      leaf.page.input,
-      projected.data,
-      projected.meta,
-      true,
-    );
-    leaves.push({ metric, dataset: current });
-  }
-  // Existing evaluator: each demanded projection sees its original scalar
-  // leaf, including site-local distinct semantics; no spread/aggregate proof.
-  const compiled = executeCanvasTransforms(
-    leaves.map(({ dataset }) => dataset),
-    leaves.map(({ metric, dataset }, index) => ({
-      id: "fused_" + metric,
-      kind: "project",
-      inputs: [dataset.id],
-      params: { fields: [{ fieldId: prepared[index]!.measure.id }] },
-    })),
-    signal,
-  );
-  if (!compiled.ok) return { ok: false, code: compiled.issue.code };
-  return {
-    ok: true,
-    queriesExecuted: 1,
-    leaves,
-    outputs: new Map(
-      leaves.map(({ metric }) => {
-        const id = "fused_" + metric;
-        return [id, compiled.datasets.get(id)!];
-      }),
-    ),
-  };
-}
-
-type CanvasPairedDemandRoot = {
-  readonly side: "current" | "reference";
-  readonly ref: ColumnRef;
-  readonly outcome: InternalCanvasNodeOutcome;
-};
-
-type InternalCanvasPeriodComparison =
-  | { readonly ok: true; readonly dataset: DatasetTable }
-  | { readonly ok: false; readonly code: string };
-
-export type InternalCanvasPairedDemandRead =
-  | { readonly ok: false; readonly code: string }
-  | {
-      readonly ok: true;
-      readonly queriesExecuted: number;
-      readonly roots: readonly [CanvasPairedDemandRoot, CanvasPairedDemandRoot];
-      readonly periodComparison?: InternalCanvasPeriodComparison;
-    };
-
-/** Only one verified private V3 scalar pair per proof. The existing paired
- * Explore path owns both logical reads and one provider admission budget;
- * no side is released into another provider or a second pair. */
-export async function readInternalPairedCanvasDemand(
-  config: CanvasReadableConfig,
-  card: PrivateCanvasPreviewCard,
-  options: CanvasCardReadOptions,
-  includePeriodComparison?: true,
-): Promise<InternalCanvasPairedDemandRead> {
-  const target = privateCanvasPairedVisitViewsCard(card);
-  if (
-    !target ||
-    config.version !== PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION ||
-    !options.privateDashboard ||
-    !options.reference ||
-    options.factBrush ||
-    !options.resolveScopedExplore
-  )
-    return { ok: false, code: "demand_pair_unsupported" };
-  const captured: { period?: RawVisitPeriodPair } = {};
-  const { queries, readsUsed, signal } = await readCanvasCardQueries(
-    config,
-    card,
-    options,
-    undefined,
-    includePeriodComparison
-      ? {
-          capturePeriod: (proof) => {
-            captured.period = proof;
-          },
-        }
-      : true,
-  );
-  const result = queries[0]!;
-  const ref = { datasetId: target.queryId, fieldId: target.fieldId };
-  function makeOutcome(dataset: TypedDataset): InternalCanvasNodeOutcome {
-    if (
-      dataset.kind !== "table" ||
-      dataset.rows.length > 1 ||
-      (dataset.rows.length === 1 && dataset.rows[0]?.key.length !== 0) ||
-      dataset.metadata.factSource !== "visit" ||
-      dataset.metadata.precision !== "exact" ||
-      dataset.metadata.provenance !== "raw" ||
-      !dataset.columns.some(({ id }) => id === ref.fieldId)
-    )
-      return { status: "failed", code: "demand_scalar_incomplete" };
-    return {
-      status:
-        dataset.metadata.completeness === "complete" ? "success" : "partial",
-      dataset,
-    };
-  }
-  const current =
-    result.status === "error"
-      ? demandLeafOutcome(result)
-      : makeOutcome(result.current);
-  const reference: InternalCanvasNodeOutcome =
-    result.status === "error" || current.status === "failed"
-      ? { status: "blocked", dependencyId: "current" }
-      : result.reference
-        ? makeOutcome(result.reference)
-        : {
-            status: "failed",
-            code: result.referenceReason ?? "demand_reference_unavailable",
-          };
-  function comparePeriod(): InternalCanvasPeriodComparison {
-    if (
-      !captured.period ||
-      current.status !== "success" ||
-      reference.status !== "success"
-    )
-      return {
-        ok: false,
-        code:
-          current.status === "failed"
-            ? current.code
-            : reference.status === "failed"
-              ? reference.code
-              : "period_comparison_incomplete",
-      };
-    const computed = executeInternalScopedMetricDag(
-      captured.period,
-      [
-        {
-          id: "visitPeriodComparison",
-          kind: "compareVisitPeriod",
-          inputs: [captured.period.table.id],
-          params: { basis: "equal-elapsed" },
-        },
-      ],
-      signal,
-    );
-    if (!computed.ok) return { ok: false, code: computed.issue.code };
-    const dataset = computed.datasets.get("visitPeriodComparison");
-    return dataset?.kind === "table"
-      ? { ok: true, dataset }
-      : { ok: false, code: "period_comparison_incomplete" };
-  }
-  return {
-    ok: true,
-    queriesExecuted: readsUsed,
-    roots: [
-      { side: "current", ref, outcome: current },
-      { side: "reference", ref, outcome: reference },
-    ],
-    ...(includePeriodComparison ? { periodComparison: comparePeriod() } : {}),
-  };
-}
-
 /** One closed existing graphical preview. It must have no dead or unknown
  * node because the editor still consumes the full materialized graph. The
  * scalar Visit provider has no dimensions, grouping, statistics or sort:
  * its raw aggregate has at most one row, so no continuation is lost here. */
 function nativeOwnerMetricDraft(
   config: CanvasReadableConfig,
-  candidate: PrivateCanvasPreviewCard,
+  candidate: DashboardCardV2,
   options: CanvasCardReadOptions,
 ) {
   if (
@@ -3885,20 +2989,9 @@ function nativeOwnerMetricDraft(
     : undefined;
 }
 
-/** A signed scalar between two populations is a result, never a rollup
- * basis. Preserve the table's actual scope/lineage and all other metadata. */
-export function withoutScopedDifferenceTotals(
-  table: DatasetTable,
-): DatasetTable {
-  if (!table.totals) return table;
-  const display = { ...table };
-  delete display.totals;
-  return display;
-}
-
 export async function readCanvasCardData(
   config: CanvasReadableConfig,
-  card: PrivateCanvasPreviewCard,
+  card: DashboardCardV2,
   options: CanvasCardReadOptions,
 ): Promise<CanvasCardRead> {
   const demand = nativeOwnerMetricDraft(config, card, options);
@@ -3908,7 +3001,6 @@ export async function readCanvasCardData(
     card,
     options,
     demand,
-    false,
     live,
   );
   const inputs = queries.flatMap((query) =>
@@ -3924,31 +3016,8 @@ export async function readCanvasCardData(
     signal,
     live,
   );
-  const final = card.transforms.at(-1);
-  const signed =
-    options.privateDashboard &&
-    config.version === 3 &&
-    card.queries.length === 2 &&
-    final?.kind === "formula" &&
-    card.transforms.at(-2)?.kind === "align"
-      ? compileScopedVisitAlignmentGraph(card)
-      : undefined;
-  const signedRoot =
-    signed?.ok && signed.plan.roots.length === 1
-      ? signed.plan.roots[0].datasetId
-      : undefined;
-  const publicResults = (tables: readonly TypedDataset[]) =>
-    signedRoot
-      ? tables.map((ds) =>
-          ds.id === signedRoot && ds.kind === "table"
-            ? withoutScopedDifferenceTotals(ds)
-            : ds,
-        )
-      : tables;
-  const datasets = publicResults(transforms.current.datasets);
-  const referenceDatasets = publicResults(
-    transforms.reference?.datasets ?? reference,
-  );
+  const datasets = transforms.current.datasets;
+  const referenceDatasets = transforms.reference?.datasets ?? reference;
   const transformIssues: CanvasCardRead["transformIssues"] = [
     ...transforms.current.issues.map((issue) => ({
       side: "current" as const,

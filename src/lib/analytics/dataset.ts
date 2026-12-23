@@ -1061,34 +1061,6 @@ export function observedFixedBandRows(
   );
 }
 
-export const PAGE_EVENT_CONVERSION_FIELDS = [
-  "eventCount",
-  "observedPageVisitors",
-  "convertedPageVisitors",
-  "conversionRate",
-] as const;
-
-/** Fixed report-only values, not additive inputs for another cohort. */
-export function pageEventConversionColumns(): DatasetColumn[] {
-  const labels = {
-    eventCount: "Selected event occurrences",
-    observedPageVisitors: "Observed page visitors",
-    convertedPageVisitors: "Page visitors with the event",
-    conversionRate: "Share of page visitors with the event",
-  };
-  return PAGE_EVENT_CONVERSION_FIELDS.map((id) => ({
-    id,
-    label: labels[id],
-    role: "measure",
-    type: id === "conversionRate" ? "number" : "integer",
-    unit: id === "conversionRate" ? "ratio" : "count",
-    nullable: id === "conversionRate",
-    aggregation: null,
-    additivity: "non-additive",
-    semanticType: "page-event-visitor-intersection:" + id,
-  }));
-}
-
 export function observedFixedBandColumns(
   grain: ObservedFixedBandGrain,
   countField: string,

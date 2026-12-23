@@ -6,28 +6,13 @@ import {
   dashboardConfigSchema,
 } from "@/lib/custom-dashboards/contract/config";
 import {
-  buildPrivateCanvasObservedCard,
-  buildPrivateCanvasPageEventConversionCard,
   type DashboardCardV2,
-  dashboardCardV2Schema,
-  dashboardConfigInputSchema,
   dashboardConfigV2Schema,
   dashboardV2UnknownQueries,
   dropRetiredCanvasFields,
   migrateDashboardConfigV1,
   normalizeDashboardConfig,
-  normalizePrivateCanvasConfig,
-  PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
-  privateCanvasConversionCard,
-  privateCanvasHourlyVisit,
-  privateCanvasObservedHistogram,
-  privateCanvasPageEventConversion,
-  privateCanvasPreviewCardSchema,
-  privateCanvasSourcePreviewQuery,
-  privateScopedDashboardConfigSchema,
   serializeDashboardConfigV2,
-  serializePrivateScopedDashboardConfig,
-  withPrivateCanvasPreviewSource,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import { VISUALIZATIONS } from "@/lib/custom-dashboards/contract/visualizations";
 import { demoShowcaseDashboards } from "@/lib/custom-dashboards/demo/showcase";
@@ -596,617 +581,81 @@ describe("strict Canvas persistence and recovery", () => {
   });
 });
 
-describe("private observed fixed-band cards", () => {
-  it.each([
-    [
-      "session",
-      "session.observed_views_histogram",
-      "observedSessions",
-      "table",
-    ],
-    [
-      "visitor",
-      "visitor.observed_sessions_histogram",
-      "observedVisitors",
-      "category-bar",
-    ],
-  ] as const)(
-    "round-trips the %s distribution only in V3",
-    (grain, capability, count, preset) => {
-      for (const source of [
-        { type: "site" as const, siteId: "a" },
-        { type: "sites" as const, siteIds: ["b", "a"] },
-        { type: "team" as const, teamId: "t" },
-      ]) {
-        const card = buildPrivateCanvasObservedCard(
-          "id",
-          "Observed",
-          source,
-          capability,
-          preset,
-          "q",
-        )!;
-        const query = privateCanvasObservedHistogram(card);
-        expect(query).toMatchObject({
-          id: "q",
-          kind: "explore",
-          definition: { source: grain, capability },
-          source:
-            source.type === "sites"
-              ? { type: "sites", siteIds: ["a", "b"] }
-              : source,
-        });
-        expect(privateCanvasSourcePreviewQuery(card)).toBeNull();
-        const ref = (fieldId: string) => [{ datasetId: "q", fieldId }];
-        const bindings =
-          preset === "table"
-            ? { dimensions: ref("band"), measures: ref(count) }
-            : { category: ref("band"), value: ref(count) };
-        expect(card.visualization).toMatchObject({
-          presetId: preset,
-          bindings,
-        });
-        const config = {
-          version: 3,
-          defaults: {},
-          cards: [card],
-          layout: { baseColumns: 6, items: [{ cardId: "id", size: "fat" }] },
-        };
-        const stored = privateScopedDashboardConfigSchema.parse(config);
-        expect(
-          normalizePrivateCanvasConfig(
-            serializePrivateScopedDashboardConfig(stored)!,
-            3,
-          ),
-        ).toMatchObject({ ok: true, kind: "private-scoped", config: stored });
-        expect(
-          dashboardConfigInputSchema.safeParse({ ...config, version: 2 })
-            .success,
-        ).toBe(false);
-        expect(
-          privateScopedDashboardConfigSchema.safeParse({
-            ...config,
-            layout: {
-              ...config.layout,
-              items: [{ cardId: "id", size: "cube" }],
-            },
-          }).success,
-        ).toBe(preset === "table");
-      }
-    },
-  );
-
-  it("persists one typed Page/Event intersection as an unfiltered private table without floating the rate away from its denominator", () => {
-    for (const eventKey of ["custom:@purchase", "system:@purchase"]) {
-      const card = buildPrivateCanvasPageEventConversionCard(
-        "a",
-        "Overlap",
-        { type: "site", siteId: "s" },
-        eventKey,
-        "leaf",
-      )!;
-      const stored = privateScopedDashboardConfigSchema.parse({
-        version: 3,
-        defaults: {},
-        cards: [card],
-        layout: { baseColumns: 6, items: [{ cardId: "a", size: "cube" }] },
-      });
-      const decoded = normalizePrivateCanvasConfig(
-        serializePrivateScopedDashboardConfig(stored)!,
-        3,
-      );
-      expect(decoded).toMatchObject({
-        ok: true,
-        kind: "private-scoped",
-        config: stored,
-      });
-      const q = privateCanvasPageEventConversion(card)!;
-      expect(q.definition).toEqual({
-        source: "visitor",
-        capability: "visitor.page_event_conversion",
-        eventKey,
-      });
-      expect(privateCanvasObservedHistogram(card)).toBeNull();
-      expect(privateCanvasSourcePreviewQuery(card)).toBeNull();
-      expect(dashboardCardV2Schema.safeParse(card).success).toBe(false);
-      const visual = card.visualization;
-      if (visual.mode !== "preset") throw Error("expected table");
-      const fields = [
-        "eventCount",
-        "observedPageVisitors",
-        "convertedPageVisitors",
-        "conversionRate",
-      ];
-      expect(visual.bindings.measures?.map((r) => r.fieldId)).toEqual(fields);
-      for (const invalid of [
-        {
-          ...card,
-          queries: [
-            { ...q, context: { ...q.context, filterDsl: "country=DE" } },
-          ],
-        },
-        {
-          ...card,
-          queries: [
-            { ...q, definition: { ...q.definition, eventKey: "purchase" } },
-          ],
-        },
-        {
-          ...card,
-          visualization: {
-            ...visual,
-            bindings: { measures: visual.bindings.measures?.slice(-1) },
-          },
-        },
-        { ...card, queries: [q, { ...q, id: "other" }] },
-      ])
-        expect(privateCanvasPreviewCardSchema.safeParse(invalid).success).toBe(
-          false,
-        );
-    }
-    expect(
-      buildPrivateCanvasPageEventConversionCard(
-        "a",
-        "",
-        { type: "team", teamId: "t" },
-        "system:unregistered",
-      ),
-    ).toBeNull();
-  });
-
-  it("rejects mixed grain, unsupported contexts, additional operands and misleading count bindings", () => {
-    const card = buildPrivateCanvasObservedCard(
-      "id",
-      "",
-      { type: "site", siteId: "a" },
-      "session.observed_views_histogram",
-    )!;
-    const q = privateCanvasObservedHistogram(card)!;
-    const parseQuery = (changes: Record<string, unknown>) =>
-      privateCanvasPreviewCardSchema.safeParse({
-        ...card,
-        queries: [{ ...q, ...changes }],
-      }).success;
-    expect(
-      parseQuery({ definition: { ...q.definition, source: "visitor" } }),
-    ).toBe(false);
-    expect(
-      parseQuery({ definition: { ...q.definition, grain: "session" } }),
-    ).toBe(false);
-    for (const delta of [
-      { filterMode: "inherit" },
-      { scopePreference: "event" },
-      { comparison: "previous" },
-      { operandFilterDsl: "page.path == /" },
-      { filterDsl: "page.path == /" },
-      { range: { preset: "custom", from: 1, to: 2 } },
-    ])
-      expect(parseQuery({ context: { ...q.context, ...delta } })).toBe(false);
-    expect(
-      privateCanvasPreviewCardSchema.safeParse({
-        ...card,
-        queries: [q, { ...q, id: "other" }],
-      }).success,
-    ).toBe(false);
-    expect(
-      privateCanvasPreviewCardSchema.safeParse({
-        ...card,
-        transforms: [
-          {
-            id: "p",
-            kind: "project",
-            inputs: [q.id],
-            params: { fields: [{ fieldId: "band" }] },
-          },
-        ],
-      }).success,
-    ).toBe(false);
-    for (const [category, value] of [
-      ["minimum", "observedSessions"],
-      ["band", "observedVisitors"],
-    ]) {
-      expect(
-        privateCanvasPreviewCardSchema.safeParse({
-          ...card,
-          visualization: {
-            ...card.visualization,
-            bindings: {
-              category: [{ datasetId: q.id, fieldId: category }],
-              value: [{ datasetId: q.id, fieldId: value }],
-            },
-          },
-        }).success,
-      ).toBe(false);
-    }
-  });
-});
-
-describe("Private Canvas Visit preview card", () => {
-  const visit = {
-    kind: "explore",
-    id: "scoped",
-    source: { type: "sites", siteIds: ["site-b", "site-a"] },
-    context: { filterMode: "inherit" },
-    definition: {
-      source: "visit",
-      grain: "visit",
-      dimensions: [{ id: "project", field: { kind: "visit", field: "site" } }],
-      measures: [{ id: "views", operation: "metric", metric: "views" }],
-    },
-  } as const;
-  const card = {
-    id: "preview",
-    queries: [visit],
-    transforms: [],
-    visualization: {
-      mode: "preset",
-      presetId: "metric",
-      presetVersion: 1,
-      bindings: { value: [{ datasetId: "scoped", fieldId: "views" }] },
-    },
-  } as const;
-
-  it.each([
-    { type: "sites", siteIds: ["site-b", "site-a"] },
-    { type: "team", teamId: "team-a" },
-  ])(
-    "accepts the same scoped Visit query privately and on an ordinary dashboard: $type",
-    (source) => {
-      const draft = { ...card, queries: [{ ...visit, source }] };
-      const parsed = privateCanvasPreviewCardSchema.parse(draft);
-      expect(parsed.queries[0]?.source).toEqual(source);
-      expect(dashboardCardV2Schema.parse(draft).queries[0]?.source).toEqual(
-        source,
-      );
-      // Private storage stays closed: a wider cross-site query is ordinary.
-      const wider = {
-        ...draft,
+describe("scoped sources on an ordinary dashboard", () => {
+  const scoped = (source: unknown, extra: object = {}) => ({
+    version: 2,
+    defaults: {},
+    layout: { baseColumns: 6, items: [{ cardId: "scoped", size: "cube" }] },
+    cards: [
+      {
+        id: "scoped",
         queries: [
           {
-            ...draft.queries[0]!,
+            kind: "explore",
+            id: "q",
+            source,
+            context: { filterMode: "inherit" },
             definition: {
-              ...visit.definition,
-              measures: [
-                { id: "views", operation: "metric", metric: "bounceRate" },
-              ],
+              source: "visit",
+              grain: "visit",
+              measures: [{ id: "views", operation: "metric", metric: "views" }],
             },
           },
         ],
-      };
-      expect(privateCanvasPreviewCardSchema.safeParse(wider).success).toBe(
-        false,
-      );
-      expect(
-        dashboardConfigV2Schema.safeParse({
-          version: 2,
-          defaults: {},
-          layout: {
-            baseColumns: 6,
-            items: [{ cardId: "preview", size: "cube" }],
-          },
-          cards: [wider],
-        }).success,
-      ).toBe(true);
-    },
-  );
-
-  const layout = {
-    baseColumns: 6,
-    items: [{ cardId: "preview", size: "cube" }],
-  };
-  const privateStorage = {
-    version: PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION,
-    defaults: {},
-    layout,
-    cards: [card],
-  };
-
-  it("round-trips private scoped storage without accepting it as portable", () => {
-    const parsed = privateScopedDashboardConfigSchema.parse(privateStorage);
-    const json = serializePrivateScopedDashboardConfig(parsed);
-    expect(json).not.toBeNull();
-    expect(normalizePrivateCanvasConfig(json!, 3)).toEqual({
-      ok: true,
-      kind: "private-scoped",
-      storedVersion: 3,
-      migrated: false,
-      config: parsed,
-    });
-    expect(parsed.cards[0]?.queries[0]?.source).toEqual(visit.source);
-    expect(dashboardConfigInputSchema.safeParse(parsed).success).toBe(false);
-    expect(normalizeDashboardConfig(json!, 3)).toMatchObject({
-      ok: false,
-      reason: "unsupported_version",
-    });
-    expect(normalizePrivateCanvasConfig(json!, 2)).toMatchObject({
-      ok: false,
-      reason: "invalid",
-    });
-    expect(normalizePrivateCanvasConfig(json!, 4)).toMatchObject({
-      ok: false,
-      reason: "unsupported_version",
-    });
-  });
-
-  it("keeps V1 and portable V2 exactly on the existing normalization path", () => {
-    const legacy = JSON.stringify(single("metric", "cube"));
-    const portable = JSON.stringify(
-      dashboardConfigV2Schema.parse({
-        version: 2,
-        defaults: {},
-        layout,
-        cards: [
-          {
-            ...card,
-            queries: [{ ...visit, source: { type: "site", siteId: "a" } }],
-          },
-        ],
-      }),
-    );
-    for (const [json, version] of [
-      [legacy, 1],
-      [portable, 2],
-    ] as const) {
-      expect(normalizePrivateCanvasConfig(json, version)).toEqual({
-        ...normalizeDashboardConfig(json, version),
-        kind: "portable",
-      });
-      expect(normalizePrivateCanvasConfig(json, 3)).toMatchObject({
-        ok: false,
-        reason: "invalid",
-      });
-    }
-  });
-
-  it("rejects private storage with no scoped query, invalid layout, or byte overflow", () => {
-    const noScoped = {
-      ...privateStorage,
-      cards: [
-        {
-          ...card,
-          queries: [{ ...visit, source: { type: "site", siteId: "a" } }],
+        transforms: [],
+        visualization: {
+          mode: "preset",
+          presetId: "metric",
+          presetVersion: 1,
+          bindings: { value: [{ datasetId: "q", fieldId: "views" }] },
         },
-      ],
-    };
-    for (const raw of [
-      noScoped,
-      { ...privateStorage, layout: { ...layout, items: [] } },
-      { ...privateStorage, cards: [card, card] },
-      { ...privateStorage, unexpected: true },
-    ])
-      expect(
-        normalizePrivateCanvasConfig(JSON.stringify(raw), 3),
-      ).toMatchObject({
-        ok: false,
-        reason: "invalid",
-      });
-    expect(normalizePrivateCanvasConfig("not JSON", 3)).toMatchObject({
-      ok: false,
-      reason: "invalid",
-    });
+        ...extra,
+      },
+    ],
+  });
+
+  it.each([
+    { type: "site", siteId: "site-a" },
+    { type: "sites", siteIds: ["site-b", "site-a"] },
+    { type: "team", teamId: "team-a" },
+  ])("stores and reads back a $type query", (source) => {
+    const config = dashboardConfigV2Schema.parse(scoped(source));
+    expect(config.cards[0]?.queries[0]?.source).toEqual(source);
     expect(
-      normalizePrivateCanvasConfig(
-        JSON.stringify(
-          "你".repeat(Math.floor(DASHBOARD_LIMITS.configBytes / 2)),
+      normalizeDashboardConfig(serializeDashboardConfigV2(config)!, 2),
+    ).toMatchObject({ ok: true, config });
+  });
+
+  it.each([
+    [["site-a"]],
+    [["site-a", "site-a"]],
+    [Array.from({ length: 51 }, (_, i) => "site-" + i)],
+  ])("rejects an illegal site set", (siteIds) => {
+    expect(
+      dashboardConfigV2Schema.safeParse(scoped({ type: "sites", siteIds }))
+        .success,
+    ).toBe(false);
+  });
+
+  it("rejects steps that need a covered time grid", () => {
+    const fill = (kind: string, params: object) =>
+      dashboardConfigV2Schema.safeParse(
+        scoped(
+          { type: "team", teamId: "team-a" },
+          { transforms: [{ id: "step", kind, inputs: ["q"], params }] },
         ),
-        3,
-      ),
-    ).toMatchObject({ ok: false, reason: "too_large" });
-  });
-
-  it("changes only one saved additive Visit source and canonicalizes selected sites", () => {
-    const initial = privateCanvasPreviewCardSchema.parse(card);
-    const before = structuredClone(initial);
-    const preview = withPrivateCanvasPreviewSource(initial, {
-      type: "sites",
-      siteIds: ["site-b", "site-a"],
-    });
-    expect(preview).toEqual({
-      ...before,
-      queries: [
-        {
-          ...before.queries[0],
-          source: { type: "sites", siteIds: ["site-a", "site-b"] },
-        },
-      ],
-    });
-    expect(initial).toEqual(before);
+      );
     expect(
-      withPrivateCanvasPreviewSource(initial, {
-        type: "sites",
-        siteIds: ["site-a", "site-a"],
-      }),
-    ).toBeNull();
-
-    const nestedSiteVisitors = privateCanvasPreviewCardSchema.parse({
-      ...card,
-      queries: [
-        {
-          ...visit,
-          source: { type: "site", siteId: "site-a" },
-          definition: {
-            ...visit.definition,
-            interval: "day",
-            dimensions: [
-              { id: "day", field: { kind: "visit", field: "visitedAt" } },
-            ],
-            measures: [
-              { id: "views", operation: "metric", metric: "visitors" },
-            ],
-          },
-        },
-      ],
+      fill("fillTimeGaps", { missing: "confirmed-stored-absence" }),
+    ).toMatchObject({
+      success: false,
+      error: { issues: [{ path: ["cards", 0, "transforms"] }] },
     });
     expect(
-      withPrivateCanvasPreviewSource(nestedSiteVisitors, {
-        type: "site",
-        siteId: "site-b",
-      }),
-    ).toBeNull();
-    expect(
-      withPrivateCanvasPreviewSource(nestedSiteVisitors, {
-        type: "sites",
-        siteIds: ["site-a", "site-b"],
-      }),
-    ).toBeNull();
-    expect(
-      withPrivateCanvasPreviewSource(
-        {
-          ...initial,
-          queries: [
-            ...initial.queries,
-            { ...initial.queries[0]!, id: "other" },
-          ],
-        },
-        { type: "team", teamId: "team-a" },
-      ),
-    ).toBeNull();
-  });
-
-  it("keeps an existing site-level Visit query unchanged", () => {
-    const single = {
-      ...card,
-      queries: [{ ...visit, source: { type: "site", siteId: "site-a" } }],
-    };
-    expect(privateCanvasPreviewCardSchema.parse(single)).toEqual(
-      dashboardCardV2Schema.parse(single),
-    );
-  });
-
-  it("offers hourly source conversion only for a direct unfiltered current-only time bar", () => {
-    const hourly = {
-      ...visit,
-      source: { type: "site", siteId: "site-a" },
-      context: { filterMode: "inherit", comparison: "never" },
-      definition: {
-        ...visit.definition,
-        dimensions: [
-          { id: "at", field: { kind: "visit", field: "visitedAt" } },
-        ],
-        interval: "hour",
-      },
-    };
-    const visual = {
-      mode: "preset",
-      presetId: "time-bar",
-      presetVersion: 1,
-      bindings: {
-        time: [{ datasetId: visit.id, fieldId: "at" }],
-        value: [{ datasetId: visit.id, fieldId: "views" }],
-      },
-    };
-    const config = (query: unknown = hourly, visualization: unknown = visual) =>
-      dashboardConfigV2Schema.parse({
-        version: 2,
-        defaults: {},
-        layout: { ...layout, items: [{ cardId: card.id, size: "fat" }] },
-        cards: [{ ...card, queries: [query], visualization }],
-      });
-    const permitted = privateCanvasConversionCard(config());
-    expect(permitted?.source).toEqual({ type: "site", siteId: "site-a" });
-    expect(privateCanvasHourlyVisit(config().cards[0]!)).toEqual({
-      queryId: visit.id,
-      timeFieldId: "at",
-    });
-    for (const rejected of [
-      config(hourly, { ...visual, presetId: "line" }),
-      config({ ...hourly, context: { ...hourly.context, comparison: "off" } }),
-      config({
-        ...hourly,
-        context: { ...hourly.context, filterDsl: 'page.path eq "/home"' },
-      }),
-      config({
-        ...hourly,
-        definition: { ...hourly.definition, interval: "day" },
-      }),
-      config({
-        ...hourly,
-        definition: {
-          ...hourly.definition,
-          sort: { id: "views", direction: "desc" },
-        },
-      }),
-    ]) {
-      expect(privateCanvasConversionCard(rejected)).toBeNull();
-      expect(privateCanvasHourlyVisit(rejected.cards[0]!)).toBeNull();
-    }
-  });
-
-  it("validates all query IDs and binding references after private parsing", () => {
-    const bad = privateCanvasPreviewCardSchema.safeParse({
-      ...card,
-      queries: [visit, visit],
-      visualization: {
-        ...card.visualization,
-        bindings: { value: [{ datasetId: "missing", fieldId: "views" }] },
-      },
-    });
-    expect(bad.success).toBe(false);
-    if (bad.success) throw new Error("invalid graph passed");
-    expect(bad.error.issues.map((issue) => issue.path)).toEqual([
-      ["queries", 1, "id"],
-      ["visualization", "bindings", "value", 0],
-    ]);
-  });
-
-  it("rejects illegal sets, Event sources, unsupported measures, grouped distinct counts and statistics", () => {
-    const invalid = [
-      { ...visit, source: { type: "sites", siteIds: ["site-a"] } },
-      { ...visit, source: { type: "sites", siteIds: ["site-a", "site-a"] } },
-      {
-        ...visit,
-        source: {
-          type: "sites",
-          siteIds: Array.from({ length: 51 }, (_, i) => "site-" + i),
-        },
-      },
-      {
-        ...visit,
-        definition: {
-          source: "event",
-          grain: "event",
-          measures: [{ id: "count", operation: "count", entity: "event" }],
-        },
-      },
-      {
-        ...visit,
-        definition: {
-          ...visit.definition,
-          measures: [
-            { id: "views", operation: "metric", metric: "avgDurationMs" },
-          ],
-        },
-      },
-      {
-        ...visit,
-        definition: {
-          ...visit.definition,
-          measures: [{ id: "views", operation: "metric", metric: "visitors" }],
-          interval: "day",
-          dimensions: [
-            { id: "day", field: { kind: "visit", field: "visitedAt" } },
-          ],
-        },
-      },
-      {
-        ...visit,
-        definition: {
-          ...visit.definition,
-          statistics: [
-            {
-              id: "medianDuration",
-              field: { kind: "visit", field: "durationMs" },
-              operation: "median",
-            },
-          ],
-        },
-      },
-    ];
-    for (const query of invalid)
-      expect(
-        privateCanvasPreviewCardSchema.safeParse({ ...card, queries: [query] })
-          .success,
-      ).toBe(false);
+      fill("sort", {
+        order: [{ fieldId: "views", direction: "desc", absent: "last" }],
+      }).success,
+    ).toBe(true);
   });
 });
 
@@ -1220,6 +669,20 @@ describe("unreadable stored configurations", () => {
       });
     },
   );
+
+  it("does not read the withdrawn storage version 3", () => {
+    expect(
+      normalizeDashboardConfig(
+        JSON.stringify({
+          version: 3,
+          defaults: {},
+          cards: [],
+          layout: { baseColumns: 6, items: [] },
+        }),
+        3,
+      ),
+    ).toMatchObject({ ok: false, reason: "unsupported_version" });
+  });
 
   it("does not serialize what JSON cannot hold", () => {
     const cyclic: Record<string, unknown> = {};

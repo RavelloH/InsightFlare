@@ -210,28 +210,13 @@ export async function resolvePrivateTeamForSession(
 
 type TeamAccessIdentity = Pick<EdgeSessionClaims, "userId" | "systemRole">;
 
-export type TeamAccessGrant =
-  | { readonly kind: "system-admin" }
-  | { readonly kind: "team-owner" }
-  | {
-      readonly kind: "membership";
-      readonly role: string;
-      readonly siteIdsJson: string | null;
-    };
+type TeamAccess = { id: string; allowedSiteIds?: string[] };
 
-type TeamAccessSnapshot = {
-  readonly id: string;
-  readonly allowedSiteIds?: string[];
-  readonly grant: TeamAccessGrant;
-};
-
-/** Read the same canonical grant as the ordinary endpoint, with the actual
- * stored values for a write-side compare. Never use memoized state for it. */
-export async function readTeamAccessSnapshot(
+async function readTeamAccess(
   env: Env,
   teamId: string,
   identity: TeamAccessIdentity,
-): Promise<TeamAccessSnapshot | null> {
+): Promise<TeamAccess | null> {
   const teams = scan(schema.teams);
   if (identity.systemRole === "admin") {
     const matchingTeams = filter(teams, eq(teams.columns.id, param(teamId)));
@@ -242,7 +227,7 @@ export async function readTeamAccessSnapshot(
         { tag: "auth.teams.first" },
       ),
     );
-    return team?.id ? { id: team.id, grant: { kind: "system-admin" } } : null;
+    return team?.id ? { id: team.id } : null;
   }
 
   const members = scan(schema.team_members);
@@ -275,8 +260,7 @@ export async function readTeamAccessSnapshot(
     ),
   );
   if (!row || row.id === null) return null;
-  if (row.ownerUserId === identity.userId)
-    return { id: row.id, grant: { kind: "team-owner" } };
+  if (row.ownerUserId === identity.userId) return { id: row.id };
   if (!row.role) return null;
   return {
     id: row.id,
@@ -285,7 +269,6 @@ export async function readTeamAccessSnapshot(
       : {
           allowedSiteIds: parseMemberSiteIdsJson(row.siteIdsJson),
         }),
-    grant: { kind: "membership", role: row.role, siteIdsJson: row.siteIdsJson },
   };
 }
 
@@ -296,17 +279,11 @@ export async function readTeamAccessForIdentity(
   env: Env,
   teamId: string,
   identity: TeamAccessIdentity,
-): Promise<{ id: string; allowedSiteIds?: string[] } | null> {
+): Promise<TeamAccess | null> {
   return memoizeRequestRead(
     request,
     JSON.stringify(["auth:team", identity.userId, identity.systemRole, teamId]),
-    async () => {
-      const snapshot = await readTeamAccessSnapshot(env, teamId, identity);
-      if (!snapshot) return null;
-      return snapshot.allowedSiteIds === undefined
-        ? { id: snapshot.id }
-        : { id: snapshot.id, allowedSiteIds: snapshot.allowedSiteIds };
-    },
+    () => readTeamAccess(env, teamId, identity),
   );
 }
 

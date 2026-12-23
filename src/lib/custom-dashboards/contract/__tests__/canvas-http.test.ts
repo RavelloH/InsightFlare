@@ -11,58 +11,10 @@ import {
   encodeCanvasCardBatchStreamLine,
   parseCanvasCardBatchIds,
 } from "@/lib/custom-dashboards/contract/canvas-http";
-import {
-  parseCanvasCardSelection,
-  privateCanvasObservedPreviewIdentity,
-  privateCanvasObservedPreviewRequestSchema,
-} from "@/lib/custom-dashboards/contract/resource-v2";
+import { parseCanvasCardSelection } from "@/lib/custom-dashboards/contract/resource-v2";
 import { previousComparisonWindow } from "@/lib/dashboard/comparison-query";
 
 describe("authorized Canvas comparison wire", () => {
-  it("partitions the observed preview identity by actual capability, scope, grant and report", () => {
-    const input = privateCanvasObservedPreviewRequestSchema.parse({
-      capability: "session.observed_views_histogram",
-      source: { type: "sites", siteIds: ["a", "b"] },
-      timeRange: {
-        kind: "absolute",
-        from: "2026-11-01T05:00:00.000Z",
-        to: "2026-11-01T07:00:00.000Z",
-        timeZone: "America/New_York",
-      },
-    });
-    const key = (request = input, grants = ["a", "b"], viewer = "owner") =>
-      privateCanvasObservedPreviewIdentity(
-        viewer,
-        "dashboard",
-        1,
-        grants,
-        request,
-      );
-    expect(
-      key({ ...input, source: { type: "sites", siteIds: ["b", "a"] } }, [
-        "b",
-        "a",
-      ]),
-    ).toBe(key());
-    expect(
-      key({ ...input, source: { type: "team", teamId: "team" } }),
-    ).not.toBe(key());
-    expect(
-      key({ ...input, capability: "visitor.observed_sessions_histogram" }),
-    ).not.toBe(key());
-    expect(
-      key({
-        ...input,
-        timeRange: { ...input.timeRange, to: "2026-11-01T08:00:00.000Z" },
-      }),
-    ).not.toBe(key());
-    expect(
-      key({ ...input, timeRange: { ...input.timeRange, timeZone: "UTC" } }),
-    ).not.toBe(key());
-    expect(key(input, ["a"])).not.toBe(key());
-    expect(key(input, ["a", "b"], "other")).not.toBe(key());
-  });
-
   it("accepts only bounded distinct saved-card IDs, with one canonical read selection", () => {
     const selection = {
       comparison: "off",

@@ -8,8 +8,6 @@ export type DashboardVisibility = (typeof DASHBOARD_VISIBILITIES)[number];
 /** Navigation metadata only: never includes config or analytics. */
 export interface DashboardSummary {
   readonly id: string;
-  /** Owner-only navigation hint for a private team dashboard. No config or sources. */
-  readonly privateScopedConfigVersion?: 3;
   /** null for personal dashboards. */
   readonly teamId: string | null;
   readonly visibility: DashboardVisibility;
@@ -90,8 +88,6 @@ export const DASHBOARD_ERROR_CODES = [
   "invalid_time_zone",
   "dashboard_too_large",
   "dashboard_not_found",
-  "dashboard_observed_preview_incompatible",
-  "dashboard_observed_preview_out_of_budget",
   "dashboard_forbidden",
   "dashboard_revision_conflict",
   "dashboard_source_out_of_scope",
