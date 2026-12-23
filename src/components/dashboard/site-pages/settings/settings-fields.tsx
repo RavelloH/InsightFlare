@@ -133,7 +133,7 @@ export function SettingsSaveBar({
           {dirty && (
             <motion.div
               data-settings-save-bar
-              className="bg-linear-to-t from-background from-60% to-transparent pt-12"
+              className="bg-linear-to-t from-background/95 from-50% to-transparent pt-8"
               initial={{ opacity: 0, y: 24 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 24 }}
