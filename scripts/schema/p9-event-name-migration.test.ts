@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 
+import { systemEventRegistry } from "@insightflare/sdk-core/registry";
 import { describe, expect, it } from "vitest";
 
-import { systemEventRegistry } from "../../src/lib/events/registry";
 import {
   legacyDatabase,
   m3Migration,

@@ -1,6 +1,6 @@
+import type { CollectRecordV1 } from "@insightflare/sdk-core/collect-batch-v1";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 
-import type { CollectRecordV1 } from "../../src/lib/events/collect-batch-v1";
 import { apiRequest, siteQueryPathForWindow } from "../support/api";
 import {
   collectRecords,

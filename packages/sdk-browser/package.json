@@ -1,0 +1,22 @@
+{
+  "name": "@insightflare/sdk-browser",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Browser tracker kernel, plugins, fragment compiler and Worker assembler.",
+  "exports": {
+    "./assemble": "./src/assemble.ts",
+    "./client": "./src/client.ts",
+    "./fragments.generated": "./src/fragments.generated.ts"
+  },
+  "dependencies": {
+    "@insightflare/sdk-config": "workspace:*",
+    "@insightflare/sdk-core": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "terser": "^5.51.3",
+    "typescript": "^5.9.3"
+  }
+}

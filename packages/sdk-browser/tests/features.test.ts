@@ -1,0 +1,709 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { validateCollectBatchV1 } from "@insightflare/sdk-core/collect-batch-v1";
+import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
+import { load } from "./harness";
+
+const DEFAULT: TrackerFeature[] = [
+  "visitor",
+  "pageview",
+  "spa",
+  "lifecycle",
+  "vitals",
+  "click",
+  "form",
+];
+const VISITOR_KEY = "__insightflare_visitor_site_test__";
+const kinds = (records: Array<Record<string, any>>) =>
+  records.map((record) => record.kind);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  vi.setSystemTime(new Date("2026-12-17T10:00:00Z"));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+async function allValid(t: ReturnType<typeof load>) {
+  await t.settle();
+  for (const entry of t.sent) {
+    const result = validateCollectBatchV1(entry.body, Date.now());
+    expect(result, JSON.stringify(entry.body)).toMatchObject({ ok: true });
+  }
+}
+
+describe("automatic pageview + visitor identity", () => {
+  it("records the initial pageview with a persistent visitor id", async () => {
+    const t = load(["visitor", "pageview"]);
+    const [pageview] = await t.records();
+    expect(pageview).toMatchObject({
+      kind: "pageview",
+      navigation: "initial",
+      visitorId: t.store.get(VISITOR_KEY),
+    });
+    expect(pageview.visitorId).toMatch(/^[0-9a-f-]{36}$/);
+    await allValid(t);
+  });
+
+  it("keeps the v6 visitor id for continuity", async () => {
+    const t = load(["visitor", "pageview"], {
+      storage: { [VISITOR_KEY]: "legacy-visitor" },
+    });
+    expect((await t.records())[0].visitorId).toBe("legacy-visitor");
+    expect(t.localStorage.setItem).not.toHaveBeenCalled();
+  });
+
+  it("waits for DOMContentLoaded while the document is loading", async () => {
+    const t = load(["pageview"], { readyState: "loading" });
+    expect(await t.records()).toEqual([]);
+    t.doc.title = "Parsed";
+    t.domReady();
+    const [pageview] = await t.records();
+    expect(pageview.context.title).toBe("Parsed");
+  });
+
+  it("does not create or read storage before consent", async () => {
+    const pending = load(["visitor", "pageview"], {
+      options: { mode: "pending" },
+    });
+    expect(pending.localStorage.getItem).not.toHaveBeenCalled();
+    expect(pending.localStorage.setItem).not.toHaveBeenCalled();
+  });
+
+  it("survives unavailable storage", async () => {
+    const t = load(["visitor", "pageview"], { storageThrows: true });
+    const [pageview] = await t.records();
+    expect(pageview.visitorId).toBeUndefined();
+  });
+
+  it("rotates the visitor id on reset", async () => {
+    const t = load(["visitor", "pageview"], {
+      storage: { [VISITOR_KEY]: "old" },
+    });
+    t.api().reset();
+    const records = await t.records();
+    expect(records[2]).toMatchObject({ kind: "pageview" });
+    expect(records[2].visitorId).not.toBe("old");
+    expect(t.store.get(VISITOR_KEY)).toBe(records[2].visitorId);
+  });
+
+  it("without the visitor feature no identity is persisted", async () => {
+    const t = load(["pageview"]);
+    expect((await t.records())[0].visitorId).toBeUndefined();
+    expect(t.localStorage.getItem).not.toHaveBeenCalled();
+  });
+
+  it("a page may switch the automatic pageview off at runtime", async () => {
+    const t = load(DEFAULT, { options: { disable: ["pageview"] } });
+    expect(await t.records()).toEqual([]);
+    t.api().page();
+    expect(await t.records()).toHaveLength(1);
+  });
+
+  it("re-enabling collection starts a fresh visit without backfilling", async () => {
+    const t = load(["pageview"], { options: { mode: "disabled" } });
+    expect(await t.records()).toEqual([]);
+    t.api().setMode("active");
+    const [pageview] = await t.records();
+    expect(pageview).toMatchObject({ kind: "pageview", navigation: "initial" });
+    t.api().setMode("disabled");
+    t.api().setMode("active");
+    const records = await t.records();
+    expect(records).toHaveLength(2);
+    expect(records[1].previousVisitId).toBeUndefined();
+  });
+});
+
+describe("SPA navigation", () => {
+  it("records route changes after they settle", async () => {
+    const t = load(["pageview", "spa"]);
+    t.win.history.pushState({}, "", "/next");
+    await t.settle();
+    expect(await t.records()).toHaveLength(1);
+    vi.advanceTimersByTime(300);
+    const [first, second] = await t.records();
+    expect(second).toMatchObject({
+      kind: "pageview",
+      navigation: "route",
+      previousVisitId: first.visitId,
+      context: {
+        pathname: "/next",
+        referrerUrl: "https://example.com/start?x=1#top",
+      },
+    });
+    await allValid(t);
+  });
+
+  // Without automatic pageviews, SPA alone records real routes (it never
+  // reports the initial page by itself).
+  it("ignores navigation back to the same route; alone it records real routes", async () => {
+    const t = load(["spa"]);
+    expect(await t.records()).toEqual([]);
+    t.win.history.pushState({}, "", "/elsewhere");
+    await t.settle();
+    vi.advanceTimersByTime(1000);
+    expect(kinds(await t.records())).toEqual(["pageview"]);
+    t.win.history.pushState({}, "", "/a");
+    await t.settle();
+    t.win.history.replaceState({}, "", "/elsewhere");
+    await t.settle();
+    vi.advanceTimersByTime(1000);
+    expect(await t.records()).toHaveLength(1);
+  });
+
+  it("settles a pending route before an event is captured", async () => {
+    const t = load(["pageview", "spa"]);
+    t.win.history.pushState({}, "", "/checkout");
+    await t.settle();
+    t.api().track("buy");
+    const [, pageview, event] = await t.records();
+    expect(pageview.context.pathname).toBe("/checkout");
+    expect(event.identity.visitId).toBe(pageview.visitId);
+    expect(event.context.pathname).toBe("/checkout");
+  });
+
+  it("getVisitId settles a pending route first", async () => {
+    const t = load(["pageview", "spa"]);
+    const first = t.api().getVisitId();
+    t.win.history.pushState({}, "", "/checkout");
+    const second = t.api().getVisitId();
+    expect(second).not.toBe(first);
+    expect((await t.records()).map((record) => record.visitId)).toEqual([
+      first,
+      second,
+    ]);
+  });
+
+  it("tracks hash routes only when hashes are tracked", async () => {
+    const tracked = load(["pageview", "spa"]);
+    tracked.win.location.hash = "#b";
+    tracked.win.dispatchEvent(new tracked.win.Event("hashchange"));
+    vi.advanceTimersByTime(300);
+    expect(await tracked.records()).toHaveLength(2);
+    const untracked = load(["pageview", "spa"], { config: { hash: false } });
+    untracked.win.location.hash = "#b";
+    untracked.win.dispatchEvent(new untracked.win.Event("hashchange"));
+    vi.advanceTimersByTime(300);
+    expect(await untracked.records()).toHaveLength(1);
+  });
+});
+
+describe("visit lifecycle", () => {
+  it("records hidden/visible and a leave on pagehide with keepalive", async () => {
+    const t = load(["pageview", "lifecycle"]);
+    vi.advanceTimersByTime(1000);
+    t.hide();
+    vi.advanceTimersByTime(2000);
+    t.show();
+    t.pagehide();
+    const records = await t.records();
+    expect(
+      records.map((record) => [
+        record.kind,
+        record.state ?? record.reason,
+        record.revision,
+      ]),
+    ).toEqual([
+      ["pageview", undefined, undefined],
+      ["visibility", "hidden", 1],
+      ["visibility", "visible", 2],
+      ["leave", "pagehide", 3],
+    ]);
+    expect(records[3].durationMs).toBe(3000);
+    // Only requests started while hiding must outlive the page.
+    expect(t.sent.map((entry) => entry.init?.keepalive)).toEqual([
+      false,
+      true,
+      false,
+      true,
+    ]);
+    expect(t.sendBeacon).not.toHaveBeenCalled();
+    await allValid(t);
+  });
+
+  it("starts a new visit after the session window", async () => {
+    const t = load(["pageview", "lifecycle"], { config: { window: 1000 } });
+    t.hide();
+    vi.advanceTimersByTime(5000);
+    t.show();
+    const records = await t.records();
+    expect(records.map((record) => record.kind)).toEqual([
+      "pageview",
+      "visibility",
+      "pageview",
+    ]);
+    expect(records[2].previousVisitId).toBe(records[0].visitId);
+  });
+
+  it("restores a visit from the back/forward cache", async () => {
+    const t = load(["pageview", "lifecycle"]);
+    t.hide();
+    t.pagehide();
+    t.pageshow(true);
+    t.show();
+    const records = await t.records();
+    expect(records.map((record) => record.kind)).toEqual([
+      "pageview",
+      "visibility",
+      "leave",
+      "pageview",
+    ]);
+    expect(records[3]).toMatchObject({
+      navigation: "restore",
+      previousVisitId: records[0].visitId,
+    });
+  });
+
+  it("does not fabricate lifecycle records without a visit", async () => {
+    const t = load(["lifecycle"]);
+    t.hide();
+    t.show();
+    t.pagehide();
+    expect(await t.records()).toEqual([]);
+  });
+
+  it("renews a rejected credential for an unload record", async () => {
+    const t = load(["pageview", "lifecycle"], {
+      config: { policy: "p" },
+      status: (call) => (call == 1 ? 401 : 204),
+      refresh: () =>
+        new Response(null, {
+          headers: {
+            "x-insightflare-collect-token": "renewed",
+            "x-insightflare-tracker-policy": "p",
+          },
+        }),
+    });
+    t.pagehide();
+    await t.settle();
+    expect(t.sent.map((entry) => entry.body.records[0].kind)).toEqual([
+      "pageview",
+      "leave",
+      "leave",
+    ]);
+    expect(t.sent[2].body.collectToken).toBe("renewed");
+    expect(t.sent[2].body.records).toEqual(t.sent[1].body.records);
+  });
+
+  it("settles a pending SPA route before the page is hidden", async () => {
+    const t = load(["pageview", "spa", "lifecycle"]);
+    t.win.history.pushState({}, "", "/b");
+    await t.settle();
+    t.hide();
+    const records = await t.records();
+    expect(records.map((record) => record.kind)).toEqual([
+      "pageview",
+      "pageview",
+      "visibility",
+    ]);
+    expect(records[2].visitId).toBe(records[1].visitId);
+  });
+});
+
+describe("web vitals", () => {
+  it("reports a revisioned snapshot for the first visit", async () => {
+    const t = load(["pageview", "vitals", "lifecycle"]);
+    const emit = (type: string, entries: object[]) =>
+      t.observers.find((observer) => observer.type === type)!.emit(entries);
+    emit("paint", [{ name: "first-contentful-paint", startTime: 800.12345 }]);
+    emit("largest-contentful-paint", [{ startTime: 1500 }]);
+    emit("layout-shift", [
+      { value: 0.05, hadRecentInput: false },
+      { value: 1, hadRecentInput: true },
+    ]);
+    t.hide();
+    emit("event", [{ duration: 64 }]);
+    t.pagehide();
+    const records = await t.records();
+    const performance = records.filter(
+      (record) => record.kind === "performance",
+    );
+    expect(performance).toHaveLength(2);
+    expect(performance[0]).toMatchObject({
+      visitId: records[0].visitId,
+      metrics: { ttfb: 120.5, fcp: 800.12345, lcp: 1500, cls: 0.05, inp: null },
+    });
+    expect(performance[1].metrics.inp).toBe(64);
+    expect(performance[1].revision).toBeGreaterThan(performance[0].revision);
+    await allValid(t);
+  });
+
+  it("keeps unsupported metrics null and works with an explicit page()", async () => {
+    const t = load(["vitals"], { performance: "unsupported" });
+    t.api().page();
+    t.pagehide();
+    const records = await t.records();
+    expect(records[1]).toMatchObject({
+      kind: "performance",
+      metrics: { ttfb: null, fcp: null, lcp: null, cls: null, inp: null },
+    });
+  });
+
+  it("reports nulls without a Performance Timeline", async () => {
+    const t = load(["pageview", "lifecycle", "vitals"], {
+      performance: "missing",
+    });
+    t.hide();
+    t.pagehide();
+    const records = await t.records();
+    expect(records.map(({ kind }) => kind)).toEqual([
+      "pageview",
+      "visibility",
+      "performance",
+      "leave",
+    ]);
+    expect(records[2].metrics).toEqual({
+      ttfb: null,
+      fcp: null,
+      lcp: null,
+      cls: null,
+      inp: null,
+    });
+    await allValid(t);
+  });
+
+  it("does not re-send an unchanged snapshot and stops after unload", async () => {
+    const t = load(["pageview", "vitals"]);
+    t.hide();
+    t.pagehide();
+    t.hide();
+    const records = await t.records();
+    expect(
+      records.filter((record) => record.kind === "performance"),
+    ).toHaveLength(1);
+  });
+
+  it("respects the sample rate", async () => {
+    const t = load(["pageview", "vitals"], { config: { vitals: 0 } });
+    t.pagehide();
+    expect(t.observers).toEqual([]);
+    expect((await t.records()).map((record) => record.kind)).toEqual([
+      "pageview",
+    ]);
+  });
+});
+
+describe("declarative tracking", () => {
+  it("tracks clicks on data-insightflare-event elements", async () => {
+    const t = load(["click"]);
+    t.doc.body.innerHTML = `<button data-insightflare-event="cta" data-insightflare-event-data='{"a":1}' data-insightflare-event-plan="pro"><span>Go</span></button><button data-insightflare-event="x" data-insightflare-event-trigger="submit">no</button>`;
+    (t.doc.querySelector("span") as unknown as HTMLElement).click();
+    (t.doc.querySelectorAll("button")[1] as unknown as HTMLElement).click();
+    const records = await t.records();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      name: "cta",
+      properties: { a: 1, plan: "pro" },
+    });
+  });
+
+  it("tracks declared form submits without reading form values", async () => {
+    const t = load(["form"]);
+    t.doc.body.innerHTML = `<form data-insightflare-event="signup" data-insightflare-event-trigger="submit"><input name="email" value="secret@example.com"></form>`;
+    t.doc
+      .querySelector("form")!
+      .dispatchEvent(new t.win.Event("submit", { bubbles: true }));
+    const records = await t.records();
+    expect(records).toHaveLength(1);
+    expect(JSON.stringify(records[0])).not.toContain("secret");
+  });
+
+  it("tracks outbound links only when installed", async () => {
+    const html = `<a href="https://other.example/path?q=1">out</a><a href="/local">in</a><a href="mailto:a@b">mail</a>`;
+    const t = load(["outbound"]);
+    t.doc.body.innerHTML = html;
+    for (const anchor of t.doc.querySelectorAll("a")) {
+      anchor.addEventListener("click", (event) => event.preventDefault());
+      (anchor as unknown as HTMLElement).click();
+    }
+    const records = await t.records();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      name: "#outbound_click",
+      properties: {
+        url: "https://other.example/path?q=1",
+        domain: "other.example",
+      },
+    });
+    const none = load(["click"]);
+    none.doc.body.innerHTML = html;
+    (none.doc.querySelector("a") as unknown as HTMLElement).click();
+    expect(await none.records()).toEqual([]);
+  });
+});
+
+describe("debug", () => {
+  it("logs sanitized summaries only after debug()", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const t = load(["pageview", "debug"]);
+    expect(log).not.toHaveBeenCalled();
+    t.api().debug();
+    t.api().track("e", { secret: "value" });
+    await t.settle();
+    const output = JSON.stringify(log.mock.calls);
+    expect(output).toContain("event");
+    expect(log).toHaveBeenCalledWith("[InsightFlare]", "status", 204);
+    expect(output).not.toContain("value");
+    expect(output).not.toContain("token_test");
+    log.mockClear();
+    const quiet = load(["debug"], { options: { debug: true } });
+    quiet.api().track("x");
+    expect(log).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+});
+
+describe("client hints and consent transitions", () => {
+  it("requests precisely the v6 high entropy set and waits up to 200ms for the initial PV", async () => {
+    const get = vi.fn(() => new Promise(() => {}));
+    const t = load(["hints", "pageview"], {
+      before: (win) =>
+        Object.defineProperty(win.navigator, "userAgentData", {
+          value: { mobile: false, platform: "Test", getHighEntropyValues: get },
+        }),
+    });
+    expect(get).toHaveBeenCalledWith([
+      "fullVersionList",
+      "platformVersion",
+      "model",
+      "formFactors",
+    ]);
+    expect(await t.records()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect((await t.records())[0].context.uaClientHints).toEqual({
+      mobile: false,
+      platform: "Test",
+    });
+  });
+
+  it("does not let pending browser probes from a revoked epoch start a visit", async () => {
+    // Per UA-CH, high-entropy results also carry the low-entropy values.
+    const get = vi.fn(() =>
+      Promise.resolve({ platform: "Test", model: "test" }),
+    );
+    const t = load(["hints", "pageview"], {
+      options: { mode: "disabled" },
+      before: (win) =>
+        Object.defineProperty(win.navigator, "userAgentData", {
+          value: { platform: "Test", getHighEntropyValues: get },
+        }),
+    });
+    expect(get).not.toHaveBeenCalled();
+    t.api().setMode("active");
+    t.api().setMode("disabled");
+    await vi.runAllTimersAsync();
+    expect(await t.records()).toEqual([]);
+    t.api().setMode("active");
+    await vi.runAllTimersAsync();
+    expect((await t.records())[0].context.uaClientHints).toEqual({
+      platform: "Test",
+      model: "test",
+    });
+    await allValid(t);
+  });
+
+  it("clears owned identity on revoke without touching unrelated or initial disabled storage", async () => {
+    const key = "__insightflare_visitor_site_test__";
+    const t = load(["visitor"], {
+      storage: { [key]: "legacy", unrelated: "1" },
+    });
+    t.api().setMode("pending");
+    expect(t.store.has(key)).toBe(false);
+    expect(t.store.get("unrelated")).toBe("1");
+    t.api().setMode("active");
+    expect(t.store.get(key)).not.toBe("legacy");
+    const disabled = load(["visitor"], {
+      options: { mode: "disabled" },
+      storage: { [key]: "legacy" },
+    });
+    expect(disabled.store.get(key)).toBe("legacy");
+    expect(disabled.localStorage.getItem).not.toHaveBeenCalled();
+  });
+
+  it("keeps excluded URL parts out of outbound URLs and same-page route referrers", async () => {
+    const t = load(["pageview", "spa", "outbound"], {
+      config: { query: false, hash: false },
+    });
+    t.doc.body.innerHTML =
+      '<a href="https://other.example/go?secret=1#private">go</a>';
+    const anchor = t.doc.querySelector("a")!;
+    anchor.addEventListener("click", (event) => event.preventDefault());
+    (anchor as unknown as HTMLElement).click();
+    t.win.history.pushState({}, "", "/new?private=1#hidden");
+    t.api().track("settled");
+    const records = await t.records();
+    expect(records[1].properties.url).toBe("https://other.example/go");
+    expect(records[2].context.referrerUrl).toBe("https://example.com/start");
+  });
+});
+
+it("reports the initial Vitals at reset after SPA, without another unload snapshot", async () => {
+  const t = load(["pageview", "spa", "lifecycle", "vitals"]);
+  t.observers
+    .find(({ type }) => type == "paint")!
+    .emit([{ name: "first-contentful-paint", startTime: 144 }]);
+  t.win.history.pushState({}, "", "/spa");
+  vi.advanceTimersByTime(300);
+  t.api().reset();
+  const records = await t.records();
+  const [initial, route, performance, leave, after] = records;
+  expect(records.map(({ kind }) => kind)).toEqual([
+    "pageview",
+    "pageview",
+    "performance",
+    "leave",
+    "pageview",
+  ]);
+  expect(performance).toMatchObject({
+    visitId: initial.visitId,
+    metrics: { ttfb: 120.5, fcp: 144 },
+  });
+  expect(leave.visitId).toBe(route.visitId);
+  expect(after.visitId).not.toBe(route.visitId);
+  t.pagehide();
+  expect(
+    (await t.records()).filter(({ kind }) => kind == "performance"),
+  ).toHaveLength(1);
+  await allValid(t);
+});
+
+it("does not double-count consent toggles and opens a new unlinked Visit on real SPA navigation", async () => {
+  const t = load(["pageview", "spa", "deferred"]);
+  const [before] = await t.records();
+  t.api().setMode("pending");
+  t.api().track("queued after withdrawing");
+  t.api().setMode("active");
+  expect((await t.records()).map(({ kind }) => kind)).toEqual([
+    "pageview",
+    "event",
+  ]);
+  expect((await t.records())[1].identity).toEqual({ kind: "standalone" });
+  t.win.history.pushState({}, "", "/fresh");
+  vi.advanceTimersByTime(300);
+  const after = (await t.records())[2];
+  expect(after.context.pathname).toBe("/fresh");
+  expect(after.previousVisitId).toBeUndefined();
+  expect(after.visitId).not.toBe(before.visitId);
+  await allValid(t);
+});
+
+it("replaces an invalid restored visitor ID without poisoning the pageview", async () => {
+  const t = load(["visitor", "pageview"], {
+    storage: { [VISITOR_KEY]: "x".repeat(129) },
+  });
+  expect((await t.records())[0].visitorId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(t.store.get(VISITOR_KEY)).not.toBe("x".repeat(129));
+  await allValid(t);
+});
+
+it("never carries a revoked visitor ID into a later grant", async () => {
+  const t = load(["visitor", "pageview"]);
+  const [first] = await t.records();
+  expect(t.store.get(VISITOR_KEY)).toBe(first.visitorId);
+  t.api().setMode("disabled");
+  expect(t.store.has(VISITOR_KEY)).toBe(false);
+  t.api().setMode("active");
+  const [, second] = await t.records();
+  expect(second.visitorId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(second.visitorId).not.toBe(first.visitorId);
+  await allValid(t);
+});
+
+it("leaves unobserved CLS null even when the layout-shift observer is installed", async () => {
+  const t = load(["pageview", "vitals"]);
+  t.observers
+    .find(({ type }) => type == "layout-shift")!
+    .emit([{ value: 0.2, hadRecentInput: true }]);
+  t.hide();
+  expect((await t.records())[1].metrics).toMatchObject({
+    ttfb: 120.5,
+    cls: null,
+  });
+  t.show();
+  t.observers
+    .find(({ type }) => type == "layout-shift")!
+    .emit([{ value: 0, hadRecentInput: false }]);
+  t.pagehide();
+  expect((await t.records())[2].metrics.cls).toBe(0);
+  await allValid(t);
+});
+
+// Vitals describe one page load: they are measured once, for the first Visit
+// collected while active, and never restart after a revocation.
+it("does not restart Vitals after consent is revoked and restored", async () => {
+  const t = load(["vitals"]);
+  t.api().page();
+  t.observers
+    .find(({ type }) => type == "paint")!
+    .emit([{ name: "first-contentful-paint", startTime: 1 }]);
+  const installed = t.observers.length;
+  t.api().setMode("disabled");
+  t.api().setMode("active");
+  t.api().page();
+  t.pagehide();
+  expect(t.observers).toHaveLength(installed);
+  expect((await t.records()).map(({ kind }) => kind)).toEqual([
+    "pageview",
+    "pageview",
+  ]);
+});
+
+it("measures the Visit opened while pending once Deferred consent is granted", async () => {
+  const t = load(["pageview", "vitals", "deferred"], {
+    options: { mode: "pending" },
+  });
+  expect(t.observers).toEqual([]);
+  t.api().setMode("active");
+  t.observers
+    .find(({ type }) => type == "paint")!
+    .emit([{ name: "first-contentful-paint", startTime: 300 }]);
+  t.pagehide();
+  const [pageview, performance] = await t.records();
+  expect(performance).toMatchObject({
+    kind: "performance",
+    visitId: pageview.visitId,
+    metrics: { ttfb: 120.5, fcp: 300 },
+  });
+  await allValid(t);
+});
+
+it("initializes pageview with basic UA hints when the high-entropy call rejects", async () => {
+  const get = vi.fn(() => Promise.reject(new TypeError("hints unavailable")));
+  const t = load(["hints", "pageview"], {
+    before: (win) =>
+      Object.defineProperty(win.navigator, "userAgentData", {
+        value: { mobile: false, platform: "Test", getHighEntropyValues: get },
+      }),
+  });
+  expect(get).toHaveBeenCalledOnce();
+  expect((await t.records())[0]).toMatchObject({
+    kind: "pageview",
+    context: { uaClientHints: { mobile: false, platform: "Test" } },
+  });
+  await allValid(t);
+});
+
+it("does not send an invalid negative lifecycle duration when the wall clock moves back", async () => {
+  const t = load(["pageview", "lifecycle"]);
+  vi.setSystemTime(Date.now() - 500);
+  t.pagehide();
+  expect((await t.records())[1]).toMatchObject({
+    kind: "leave",
+    durationMs: 0,
+  });
+  await allValid(t);
+});
+
+it("rechecks live consent before SPA timer captures a pending route", async () => {
+  const options = { mode: "active", beforeSend: vi.fn((record) => record) };
+  const t = load(["pageview", "spa"], { options });
+  expect((await t.records())[0].kind).toBe("pageview");
+  expect(options.beforeSend).toHaveBeenCalledOnce();
+  t.win.history.pushState({}, "", "/never-capture");
+  options.mode = "disabled";
+  vi.advanceTimersByTime(300);
+  expect(await t.records()).toHaveLength(1);
+  expect(options.beforeSend).toHaveBeenCalledOnce();
+  expect(t.api().getMode()).toBe("disabled");
+});

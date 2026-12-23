@@ -21,6 +21,7 @@ export type ApiV1ErrorCode =
   | "comparison_alignment_mismatch"
   | "dimension_not_supported"
   | "data_unavailable"
+  | "temporarily_unavailable"
   | "request_cancelled"
   | "deadline_exceeded"
   | "internal_error";
@@ -133,6 +134,11 @@ export const apiV1ErrorRegistry: Readonly<
     status: 503,
     retryable: true,
     message: "Analytics data is temporarily unavailable.",
+  },
+  temporarily_unavailable: {
+    status: 503,
+    retryable: true,
+    message: "The request could not be stored. Retry it unchanged.",
   },
   request_cancelled: {
     status: 499,

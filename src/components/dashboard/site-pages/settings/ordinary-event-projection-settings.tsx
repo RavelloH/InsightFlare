@@ -1,12 +1,12 @@
 import { useId, useMemo, useState } from "react";
+import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import type { CollectProperties } from "@insightflare/sdk-core/collect-batch-v1";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
-import { Button } from "@insightflare/ui/button";
 import { Input } from "@insightflare/ui/input";
 import { Label } from "@insightflare/ui/label";
 import { RiFilter3Line } from "@remixicon/react";
 
-import type { CollectProperties } from "@/lib/events/collect-batch-v1";
 import type { AppMessages } from "@/lib/i18n/messages";
 import {
   compileOrdinaryEventRules,
@@ -15,11 +15,9 @@ import {
   OrdinaryEventRuleDocument,
   ordinaryEventRuleName,
 } from "@/lib/ordinary-event-rules";
-import type { TrackerFeatureSettings } from "@/lib/tracker-settings";
 
 import { AnimatedMessage } from "./animated-message";
 import { RuleDisclosure } from "./rule-disclosure";
-import { SaveButtonLabel } from "./save-button-label";
 import { SettingsTextarea } from "./settings-textarea";
 
 const linesLimit = 240_000;
@@ -90,39 +88,47 @@ function parseRules(input: string, features: TrackerFeatureSettings) {
   }
 }
 
+/** What is typed, and whether saving it would change anything. */
+export function readOrdinaryEventDraft(
+  value: string,
+  saved: string,
+  features: TrackerFeatureSettings,
+) {
+  const draft = parseRules(value, features);
+  const baseline = parseRules(saved, features);
+  return {
+    draft,
+    count: baseline?.config.rules.length ?? 0,
+    changed: draft
+      ? JSON.stringify(draft.config) !== JSON.stringify(baseline?.config)
+      : value !== saved,
+  };
+}
+
 export function OrdinaryEventProjectionSettings({
   copy,
   advancedCopy,
-  locked = false,
   value,
   saved,
   features,
   disabled,
-  saving,
   onChange,
-  onSave,
 }: {
   copy: AppMessages["siteSettings"]["ordinaryEvents"];
   advancedCopy: AppMessages["siteSettings"]["advanced"];
-  locked?: boolean;
   value: string;
   saved: string;
   features: TrackerFeatureSettings;
   disabled: boolean;
-  saving: boolean;
   onChange: (value: string) => void;
-  onSave: (config: OrdinaryEventRuleConfig) => void;
 }) {
   const id = useId();
   const [sampleName, setSampleName] = useState("signup_click");
   const [sampleProps, setSampleProps] = useState('{"plan": "pro"}');
-  const draft = useMemo(() => parseRules(value, features), [value, features]);
-  const baseline = useMemo(
-    () => parseRules(saved, features),
-    [saved, features],
+  const { draft, count, changed } = useMemo(
+    () => readOrdinaryEventDraft(value, saved, features),
+    [value, saved, features],
   );
-  const changed =
-    draft && JSON.stringify(draft.config) !== JSON.stringify(baseline?.config);
   const result = useMemo((): { message?: string; value?: string } => {
     if (!draft) return { message: copy.previewUnavailable };
     if (
@@ -151,10 +157,9 @@ export function OrdinaryEventProjectionSettings({
       title={copy.title}
       description={copy.description}
       copy={advancedCopy}
-      count={baseline?.config.rules.length ?? 0}
+      count={count}
       valid={Boolean(draft)}
-      changed={Boolean(changed)}
-      locked={locked}
+      changed={changed}
     >
       <div className="space-y-2 text-xs text-muted-foreground">
         <p>{copy.scope}</p>
@@ -234,19 +239,6 @@ export function OrdinaryEventProjectionSettings({
           <p className="text-xs text-muted-foreground">{copy.previewHint}</p>
         </div>
       </div>
-      <Button
-        type="button"
-        disabled={disabled || saving || !draft || !changed}
-        onClick={() => {
-          if (draft && changed && !disabled && !saving) onSave(draft.config);
-        }}
-      >
-        <SaveButtonLabel
-          saving={saving}
-          save={copy.save}
-          savingLabel={copy.saving}
-        />
-      </Button>
     </RuleDisclosure>
   );
 }

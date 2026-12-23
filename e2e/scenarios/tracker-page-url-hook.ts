@@ -1,23 +1,22 @@
+import type { InsightFlareClient } from "@insightflare/sdk-browser/client";
 import { expect, test } from "@playwright/test";
 
 import type { EventRecordDetailData } from "../../src/lib/dashboard-api/contract/types/events";
-import type { InsightFlareV7Client } from "../../src/tracker/client";
+import { pluginPatch } from "../../src/test/plugins";
 import { apiRequest } from "../support/api";
 import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
 
 const privatePath = "/fixture-url-hook-raw-private";
-const legacyPath = "/fixture-url-hook-legacy";
+const plainPath = "/fixture-url-hook-plain";
 const safePath = "/masked/:section";
-const legacyAlias = "/legacy-alias";
 const exactEvent = "url_hook_fixture";
 const privateNeedle = "privateCanaryNeverCollect";
 
-function fixture(siteId: string, legacy: boolean) {
-  const setup = legacy
-    ? `window.insightflareOptions={transformPathname(){ return "${legacyAlias}"; }};`
+function fixture(siteId: string, plain: boolean) {
+  const setup = plain
+    ? `window.insightflareOptions={transformPathname(){throw Error("removed hook must not run")}};`
     : `window.urlHookInputs=[];window.insightflareOptions={
-          transformPathname(){throw Error("legacy must not run with transformUrl")},
           transformUrl(url,context){
             window.urlHookInputs.push([url.href,context.type]);
             url.pathname="${safePath}";
@@ -121,9 +120,9 @@ export function registerTrackerPageUrlHook(x: E2eContext) {
               trackHash: false,
               pageUrlHookEnabled: profile.enabled,
               pathBlacklist: profile.blocker ? [profile.blocker] : [],
-              autoTrackOutboundLinks: false,
-              performanceSampleRate: 0,
-              trackerFeatures: {
+              plugins: pluginPatch({
+                outbound: false,
+                vitals: false,
                 visitor: false,
                 hints: false,
                 pageview: false,
@@ -134,7 +133,7 @@ export function registerTrackerPageUrlHook(x: E2eContext) {
                 debug: false,
                 deferred: false,
                 queue: false,
-              },
+              }),
             },
           },
         );
@@ -152,7 +151,7 @@ export function registerTrackerPageUrlHook(x: E2eContext) {
 
       const checkSite = async (
         siteId: string,
-        kind: "enabled" | "denied" | "legacy",
+        kind: "enabled" | "denied" | "plain",
       ) => {
         const context = await browser.newContext({ serviceWorkers: "block" });
         try {
@@ -170,10 +169,10 @@ export function registerTrackerPageUrlHook(x: E2eContext) {
             const request = route.request(),
               u = new URL(request.url());
             if (u.origin !== origin) return route.abort();
-            if (u.pathname === privatePath || u.pathname === legacyPath)
+            if (u.pathname === privatePath || u.pathname === plainPath)
               return route.fulfill({
                 contentType: "text/html",
-                body: fixture(siteId, kind === "legacy"),
+                body: fixture(siteId, kind === "plain"),
               });
             if (u.pathname === "/submit") {
               const payload = request.postDataJSON() as {
@@ -190,8 +189,8 @@ export function registerTrackerPageUrlHook(x: E2eContext) {
           });
           const href =
             origin +
-            (kind === "legacy"
-              ? legacyPath
+            (kind === "plain"
+              ? plainPath
               : privatePath +
                 "?fixture=" +
                 privateNeedle +
@@ -202,7 +201,7 @@ export function registerTrackerPageUrlHook(x: E2eContext) {
             const sdk = Reflect.get(
               window,
               "insightflare",
-            ) as InsightFlareV7Client;
+            ) as InsightFlareClient;
             sdk.page();
             const admitted = sdk.track(event);
             const inputs = Reflect.get(window, "urlHookInputs") as
@@ -227,8 +226,8 @@ export function registerTrackerPageUrlHook(x: E2eContext) {
           );
           expect(event).toBeDefined();
           expect(records.map((record) => record.context.pathname)).toEqual([
-            kind === "legacy" ? legacyAlias : safePath,
-            kind === "legacy" ? legacyAlias : safePath,
+            kind === "plain" ? plainPath : safePath,
+            kind === "plain" ? plainPath : safePath,
           ]);
           if (kind === "enabled") {
             expect(result.inputs).toEqual([[origin + privatePath, "page"]]);
@@ -248,8 +247,8 @@ export function registerTrackerPageUrlHook(x: E2eContext) {
       const enabledEvent = await checkSite(enabledId, "enabled");
       await checkSite(vetoedId, "denied");
       await checkSite(offId, "denied");
-      // The disabled script still accepts the old API when the page doesn't set transformUrl.
-      const legacyEvent = await checkSite(offId, "legacy");
+      // Without transformUrl the same site records its real path.
+      const plainEvent = await checkSite(offId, "plain");
 
       const windowParams = {
         from: String(now - 300_000),
@@ -258,7 +257,7 @@ export function registerTrackerPageUrlHook(x: E2eContext) {
       };
       for (const [siteId, eventId, alias] of [
         [enabledId, enabledEvent!, safePath],
-        [offId, legacyEvent!, legacyAlias],
+        [offId, plainEvent!, plainPath],
       ]) {
         await expect
           .poll(

@@ -1,3 +1,6 @@
+import type { PluginSettings } from "@insightflare/sdk-config/plugin-settings";
+import { PluginSettingsError } from "@insightflare/sdk-config/plugin-settings";
+import { activePlugins } from "@insightflare/sdk-config/plugin-settings";
 import type { z } from "zod";
 
 import {
@@ -66,8 +69,10 @@ import {
   goalSemanticFingerprint,
 } from "@/lib/edge/analytics/contract/goal-config";
 import {
-  readSiteScriptSettings,
+  InertQueryRulesError,
+  readSiteTrackingConfig,
   upsertSiteScriptSettings,
+  upsertSiteTrackingConfig,
 } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
 import {
@@ -94,7 +99,11 @@ import {
   createAnalysisResource,
 } from "@/lib/resources/mutation/idempotency";
 import { contentVersion } from "@/lib/resources/mutation/version";
-import { DEFAULT_SITE_SCRIPT_SETTINGS } from "@/lib/site-settings";
+import {
+  DEFAULT_SITE_SETTINGS,
+  type SiteScriptSettings,
+  type SiteSettingsConfig,
+} from "@/lib/site-settings";
 type SiteResource = z.infer<typeof SiteResourceSchema>;
 type ProjectResource = z.infer<typeof ProjectResourceSchema>;
 type FunnelResource = z.infer<typeof FunnelResourceSchema>;
@@ -318,28 +327,46 @@ async function goalResource(row: GoalRow): Promise<GoalResource> {
     },
   };
 }
+/** The plugins behind two public settings. Only switched, never configured. */
+export function trackingPlugins(input: {
+  autoTrackOutboundLinks?: boolean;
+  trackWebVitals?: boolean;
+}) {
+  return {
+    ...(input.autoTrackOutboundLinks === undefined
+      ? {}
+      : { outbound: { enabled: input.autoTrackOutboundLinks } }),
+    ...(input.trackWebVitals === undefined
+      ? {}
+      : { vitals: { enabled: input.trackWebVitals } }),
+  };
+}
 export function trackingSettings(
-  settings: typeof DEFAULT_SITE_SCRIPT_SETTINGS,
+  settings: Omit<SiteSettingsConfig, "plugins"> & { plugins: PluginSettings },
   domain: string,
 ): TrackingSettings {
+  const plugins = activePlugins(settings.plugins);
   return {
     trackPageviews: true,
     trackQuery: settings.trackQueryParams,
     trackHash: settings.trackHash,
     trackCustomEvents: true,
     trackEngagement: true,
-    trackWebVitals: settings.performanceSampleRate > 0,
-    autoTrackOutboundLinks: settings.autoTrackOutboundLinks,
+    trackWebVitals: !!plugins.vitals,
+    autoTrackOutboundLinks: !!plugins.outbound,
     trackingStrength: settings.trackingStrength,
     allowedDomains: [...new Set([domain, ...settings.domainWhitelist])],
     excludedPaths: settings.pathBlacklist,
   };
 }
 export function privacySettings(
-  settings: typeof DEFAULT_SITE_SCRIPT_SETTINGS,
+  settings: Pick<
+    SiteScriptSettings,
+    "respectPrivacySignals" | "trackingStrength"
+  >,
 ): PrivacySettings {
   return {
-    respectDoNotTrack: !settings.ignoreDoNotTrack,
+    respectDoNotTrack: settings.respectPrivacySignals,
     anonymizeIp: true,
     euMode: settings.trackingStrength === "weak",
     visitorTokenMode: "daily",
@@ -906,8 +933,8 @@ export function createResourceApplicationService(
           operation === "settings.privacy.get"
         ) {
           const existing =
-            (await readSiteScriptSettings(env, site.id)) ??
-            DEFAULT_SITE_SCRIPT_SETTINGS;
+            (await readSiteTrackingConfig(env, site.id)) ??
+            DEFAULT_SITE_SETTINGS;
           return ok(
             operation === "settings.tracking.get"
               ? trackingSettings(existing, site.domain)
@@ -930,21 +957,15 @@ export function createResourceApplicationService(
         if (operation === "settings.tracking.update") {
           const value =
             input as ApiV1ApplicationOperationMap["settings.tracking.update"]["input"];
-          const next = await upsertSiteScriptSettings(env, site.id, {
+          const next = await upsertSiteTrackingConfig(env, site.id, {
             siteDomain: site.domain,
             settings: {
               trackQueryParams: value.trackQuery,
               trackHash: value.trackHash,
-              autoTrackOutboundLinks: value.autoTrackOutboundLinks,
               trackingStrength: value.trackingStrength,
               domainWhitelist: value.allowedDomains?.slice(1),
               pathBlacklist: value.excludedPaths,
-              performanceSampleRate:
-                value.trackWebVitals === undefined
-                  ? undefined
-                  : value.trackWebVitals
-                    ? 100
-                    : 0,
+              plugins: trackingPlugins(value),
             },
           });
           return ok(trackingSettings(next, site.domain)) as never;
@@ -957,7 +978,7 @@ export function createResourceApplicationService(
             settings: {
               ...(value.respectDoNotTrack === undefined
                 ? {}
-                : { ignoreDoNotTrack: !value.respectDoNotTrack }),
+                : { respectPrivacySignals: value.respectDoNotTrack }),
               ...(value.euMode === undefined
                 ? {}
                 : { trackingStrength: value.euMode ? "weak" : "strong" }),
@@ -1520,8 +1541,13 @@ export function createResourceApplicationService(
           updated_at: now,
         }),
       ) as never;
-    } catch {
-      return failed("internal_error") as never;
+    } catch (error) {
+      return failed(
+        error instanceof InertQueryRulesError ||
+          error instanceof PluginSettingsError
+          ? "invalid_input"
+          : "internal_error",
+      ) as never;
     }
   }
 

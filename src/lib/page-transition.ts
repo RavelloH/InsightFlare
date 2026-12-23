@@ -18,6 +18,17 @@ interface RouterLike {
 }
 
 let transitionHandler: TransitionHandler | null = null;
+let holds = 0;
+
+/** Navigate without the exit animation, e.g. while leaving may be refused. */
+export function holdPageTransition(): () => void {
+  holds += 1;
+  let released = false;
+  return () => {
+    if (!released) holds -= 1;
+    released = true;
+  };
+}
 
 export function registerPageTransitionHandler(
   handler: TransitionHandler,
@@ -35,7 +46,7 @@ export function navigateWithTransition(
   href: string,
   options?: NavigateOptions,
 ) {
-  if (transitionHandler) {
+  if (transitionHandler && holds === 0) {
     transitionHandler({
       href,
       replace: options?.replace,

@@ -3,9 +3,10 @@ import os from "node:os";
 import nodePath from "node:path";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 
+import type { InsightFlareClient } from "@insightflare/sdk-browser/client";
 import { expect, test } from "@playwright/test";
 
-import type { InsightFlareV7Client } from "../../src/tracker/client";
+import { pluginPatch } from "../../src/test/plugins";
 import { apiRequest } from "../support/api";
 import { signIn, verifySystemEventDetail } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
@@ -134,11 +135,11 @@ export function registerTrackerExpansionBatchThree(x: E2eContext) {
             trackingStrength: "strong",
             domainWhitelist: [hostname],
             botProtectionEnabled: false,
-            autoTrackOutboundLinks: false,
             trackQueryParams: true,
             trackHash: true,
-            performanceSampleRate: 0,
-            trackerFeatures: {
+            plugins: pluginPatch({
+              outbound: false,
+              vitals: false,
               visitor: false,
               hints: false,
               pageview: false,
@@ -157,7 +158,7 @@ export function registerTrackerExpansionBatchThree(x: E2eContext) {
                       false,
                     ]),
                   )),
-            },
+            }),
           },
         });
       expect((await save(false)).status).toBe(200);
@@ -246,7 +247,7 @@ export function registerTrackerExpansionBatchThree(x: E2eContext) {
               const sdk = Reflect.get(
                 window,
                 "insightflare",
-              ) as InsightFlareV7Client;
+              ) as InsightFlareClient;
               const prompt = { ignore: marker };
               const shown = sdk.reportPwaPrompt?.(prompt, "shown");
               const dismissed = sdk.reportPwaPrompt?.(prompt, "dismissed");
@@ -303,10 +304,7 @@ export function registerTrackerExpansionBatchThree(x: E2eContext) {
         expect(submitted).toHaveLength(0);
         await tab.getByLabel("Attachment").setInputFiles([]);
         await tab.evaluate(() => {
-          const sdk = Reflect.get(
-            window,
-            "insightflare",
-          ) as InsightFlareV7Client;
+          const sdk = Reflect.get(window, "insightflare") as InsightFlareClient;
           sdk.setAnalyticsConsent?.("analytics", "granted");
           document.querySelector("input")!.addEventListener("change", (ev) => {
             document.documentElement.dataset.fileChangeTrusted = String(
@@ -430,10 +428,7 @@ export function registerTrackerExpansionBatchThree(x: E2eContext) {
         expect(errors).toEqual([]);
 
         await tab.evaluate(() => {
-          const sdk = Reflect.get(
-            window,
-            "insightflare",
-          ) as InsightFlareV7Client;
+          const sdk = Reflect.get(window, "insightflare") as InsightFlareClient;
           sdk.setAnalyticsConsent?.("analytics", "denied");
         });
         await tab.getByLabel("Attachment").setInputFiles([]);

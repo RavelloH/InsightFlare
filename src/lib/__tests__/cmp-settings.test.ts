@@ -1,34 +1,22 @@
-import { expect, it } from "vitest";
-
-import { previewSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
-import { normalizeSiteTrackingConfig } from "@/lib/site-settings";
+import { DEFAULT_TRACKER_FEATURE_SETTINGS as base } from "@insightflare/sdk-config/plugin-settings";
 import {
   DEFAULT_CMP,
-  DEFAULT_TRACKER_FEATURE_SETTINGS as base,
-  isTrackerFeatureSettings,
   planTrackerBuild,
-} from "@/lib/tracker-settings";
+} from "@insightflare/sdk-config/settings";
+import { expect, it } from "vitest";
+
+import { acceptsPlugins } from "@/test/plugins";
+
 const config = { cmp: DEFAULT_CMP };
-it("validates only an explicit provider; old editor cannot silently remove the policy", () => {
+it("validates only an explicit provider", () => {
   for (const v of [
-    true,
     { ...DEFAULT_CMP, timeoutMs: -1 },
     { ...DEFAULT_CMP, category: "x/y" },
     { ...DEFAULT_CMP, provider: "tcf" },
     { ...DEFAULT_CMP, waitForConsent: false },
   ])
-    expect(isTrackerFeatureSettings({ ...base, cmp: v })).toBe(false);
-  expect(isTrackerFeatureSettings({ ...base, ...config })).toBe(true);
-  const existing = normalizeSiteTrackingConfig({
-    siteDomain: "x.test",
-    siteId: "x",
-    trackerFeatures: { ...base, ...config },
-  });
-  expect(
-    previewSiteTrackingConfig("x", existing, {
-      settings: { trackerFeatures: base },
-    }).trackerFeatures?.cmp,
-  ).toEqual(DEFAULT_CMP);
+    expect(acceptsPlugins({ cmp: v })).toBe(false);
+  expect(acceptsPlugins(config)).toBe(true);
   const input = {
     siteId: "x",
     collectToken: "t",
@@ -37,9 +25,7 @@ it("validates only an explicit provider; old editor cannot silently remove the p
     settings: {
       trackQueryParams: false,
       trackHash: false,
-      ignoreDoNotTrack: false,
-      autoTrackOutboundLinks: false,
-      performanceSampleRate: 0,
+      respectPrivacySignals: true,
     },
   };
   expect(

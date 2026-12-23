@@ -3,7 +3,7 @@
  * yaml sources, then starts `vite dev` while watching src/i18n/*.yaml.
  *
  * Replacements:
- *   "dev": "tsx scripts/build-tracker-next.ts && vite dev --mode development"
+ *   "dev": "tsx packages/sdk-browser/build.ts && vite dev --mode development"
  * with:
  *   "dev": "tsx scripts/dev.ts"
  *
@@ -30,7 +30,7 @@ async function runBuildSdk(): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
       process.execPath,
-      [TSCLI, path.join(ROOT, "scripts", "build-tracker-next.ts")],
+      [TSCLI, path.join(ROOT, "packages", "sdk-browser", "build.ts")],
       { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] },
     );
     child.stdout.on("data", (chunk: Buffer) => process.stdout.write(chunk));

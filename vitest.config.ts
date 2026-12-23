@@ -52,9 +52,6 @@ const config = defineConfig({
   esbuild: {
     jsx: "automatic",
   },
-  define: {
-    BUILD_PERFORMANCE: true,
-  },
   test: {
     environment: "happy-dom",
     projects: [
@@ -122,11 +119,14 @@ const config = defineConfig({
         "src/components/dashboard/**/*.ts",
         "src/hooks/**/*.ts",
         "src/lib/**/*.ts",
+        "packages/sdk-core/src/**/*.ts",
+        "packages/sdk-config/src/**/*.ts",
         "src/schemas/**/*.ts",
         "src/middleware.ts",
       ],
       exclude: [
         "src/**/*.d.ts",
+        "packages/**/*.d.ts",
         "src/**/*.test.{ts,tsx}",
         "src/**/*.spec.{ts,tsx}",
         "src/**/__tests__/**",
@@ -144,8 +144,6 @@ const config = defineConfig({
         "src/**/management.ts",
         "src/lib/i18n/messages.ts",
         "src/lib/i18n/generated/**",
-        "src/tracker/*.min.ts",
-        "src/tracker/sdk.no-perf.min.ts",
         "src/lib/dashboard-api/contract/types/**",
         // Hono route registration is covered through endpoint integration tests;
         // keep its large callback matrix out of the global query-logic budget.

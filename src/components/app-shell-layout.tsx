@@ -5,12 +5,16 @@ import {
 } from "@insightflare/ui/overlay-scrollbar";
 import { SidebarInset, SidebarProvider } from "@insightflare/ui/sidebar";
 
+import { HeaderReveal } from "@/components/header-reveal";
+import { PageFooterProvider } from "@/components/page-footer";
 import { PageTransition } from "@/components/page-transition";
 import { cn } from "@/lib/utils";
 
 interface AppShellLayoutProps {
   sidebar: ReactNode;
   header: ReactNode;
+  /** A separate bar that slides out from under the header, and back. */
+  subheader?: ReactNode;
   children: ReactNode;
   contentAs?: "div" | "main";
   contentClassName?: string;
@@ -21,6 +25,7 @@ interface AppShellLayoutProps {
 export function AppShellLayout({
   sidebar,
   header,
+  subheader,
   children,
   contentAs: Content = "div",
   contentClassName,
@@ -30,24 +35,34 @@ export function AppShellLayout({
     <SidebarProvider>
       {sidebar}
       <SidebarInset className="h-svh min-h-0 overflow-hidden">
-        <OverlayScrollbar
-          axis="vertical"
-          className="h-full min-h-0 flex-1"
-          viewportClassName="h-full min-h-0"
-          contentClassName="flex min-h-full flex-col"
-          options={PERSISTENT_VERTICAL_SCROLLBAR_OPTIONS}
-          data-page-scroll-container=""
-        >
-          <header className="sticky top-0 z-20 border-b bg-background/90 backdrop-blur">
-            {header}
-          </header>
-          <Content
-            {...contentDataAttributes}
-            className={cn("min-w-0 w-full", contentClassName)}
+        <PageFooterProvider>
+          <OverlayScrollbar
+            axis="vertical"
+            className="h-full min-h-0 flex-1"
+            viewportClassName="h-full min-h-0"
+            contentClassName="flex min-h-full flex-col"
+            options={PERSISTENT_VERTICAL_SCROLLBAR_OPTIONS}
+            data-page-scroll-container=""
           >
-            <PageTransition>{children}</PageTransition>
-          </Content>
-        </OverlayScrollbar>
+            <header className="sticky top-0 z-20">
+              <div className="relative z-10 border-b bg-background/90 backdrop-blur">
+                {header}
+              </div>
+              <HeaderReveal
+                open={Boolean(subheader)}
+                className="shrink-0 border-b bg-background/90 backdrop-blur"
+              >
+                {subheader}
+              </HeaderReveal>
+            </header>
+            <Content
+              {...contentDataAttributes}
+              className={cn("min-w-0 w-full", contentClassName)}
+            >
+              <PageTransition>{children}</PageTransition>
+            </Content>
+          </OverlayScrollbar>
+        </PageFooterProvider>
       </SidebarInset>
     </SidebarProvider>
   );

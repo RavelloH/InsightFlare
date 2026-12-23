@@ -1,14 +1,23 @@
 import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type { PluginSettings } from "@insightflare/sdk-config/plugin-settings";
+import {
+  activePlugins,
+  pluginIssue,
+  readPlugins,
+} from "@insightflare/sdk-config/plugin-settings";
+import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getMessages } from "@/lib/i18n/messages";
-import {
-  DEFAULT_TRACKER_FEATURE_SETTINGS,
-  isTrackerFeatureSettings,
-  type TrackerFeatureSettings,
-} from "@/lib/tracker-settings";
+import type { SiteSettingsConfig } from "@/lib/site-settings";
+import { pluginSettings } from "@/test/plugins";
 
+import {
+  type ConfigState,
+  pluginsChange,
+  readConfigState,
+} from "./settings-draft";
 import { TrackerPlugins } from "./tracker-plugins";
 
 vi.mock("@insightflare/ui/auto-transition", () => ({
@@ -53,7 +62,11 @@ const copy = getMessages("en").siteSettings.plugins;
 const fields = copy.ruleFields;
 let container: HTMLDivElement;
 let root: Root;
-let current: TrackerFeatureSettings;
+let state: ConfigState;
+let plugins: PluginSettings;
+let discard: () => void;
+/** The configuration in the editor, whether or not it is complete. */
+let current: Partial<Record<TrackerFeature, unknown>>;
 
 beforeEach(() => {
   container = document.createElement("div");
@@ -65,35 +78,37 @@ afterEach(async () => {
   container.remove();
 });
 
-async function open(settings: Partial<TrackerFeatureSettings>) {
-  const initial = { ...DEFAULT_TRACKER_FEATURE_SETTINGS, ...settings };
+async function open(settings: Parameters<typeof pluginSettings>[0]) {
+  await show(pluginSettings(settings));
+}
+async function show(stored: PluginSettings) {
+  state = readConfigState({ plugins: stored } as SiteSettingsConfig);
+  const initial = state.saved.plugins;
   function Settings() {
-    const [value, onChange] = useState<TrackerFeatureSettings>(initial);
-    current = value;
+    const [value, onChange] = useState(initial);
+    plugins = value;
+    discard = () => onChange(initial);
+    current = Object.fromEntries(
+      Object.entries(value).map(([name, { config }]) => [name, config]),
+    );
     return (
       <TrackerPlugins
         value={value}
         saved={initial}
+        issues={state.pluginIssues}
         onChange={onChange}
-        outbound={false}
-        savedOutbound={false}
-        onOutboundChange={() => {}}
-        sampleRate={0}
-        savedSampleRate={0}
-        onSampleRateChange={() => {}}
         trackingStrength="strong"
-        onSave={() => {}}
         unavailable={false}
         locked={false}
-        saving={false}
-        ready
         copy={copy}
-        loading={null}
       />
     );
   }
   await act(async () => root.render(<Settings />));
 }
+const switchedOn = (feature: TrackerFeature) => plugins[feature].enabled;
+const savable = () =>
+  pluginsChange({ ...state, draft: { ...state.draft, plugins } }).valid;
 const card = (feature: string) =>
   container.querySelector<HTMLElement>(`[data-tracker-plugin="${feature}"]`)!;
 const alertText = (feature: string) =>
@@ -106,10 +121,13 @@ function control(feature: string, label: string, index = 0) {
   expect(match, label).toBeDefined();
   return document.getElementById(match!.htmlFor)! as HTMLInputElement;
 }
-async function type(input: HTMLInputElement, text: string) {
+async function type(
+  input: HTMLInputElement | HTMLTextAreaElement,
+  text: string,
+) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
+      Object.getPrototypeOf(input),
       "value",
     )!.set!.call(input, text);
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -162,7 +180,7 @@ describe("in-page navigation", () => {
     expect(control(feature, fields.sectionName).value).toBe("pricing");
     await click(buttons(feature, fields.remove)[0]!);
     expect(alertText(feature)).toBe(fields.empty);
-    expect(isTrackerFeatureSettings(current)).toBe(false);
+    expect(savable()).toBe(false);
   });
 });
 
@@ -324,10 +342,10 @@ describe("event rules", () => {
     });
     await type(control("customDom", fields.eventTarget), "bookmark");
     expect(alertText("customDom")).toBe(fields.invalid);
-    expect(isTrackerFeatureSettings(current)).toBe(false);
+    expect(savable()).toBe(false);
     await type(control("customDom", fields.eventTarget), "pin");
     expect(alertText("customDom")).toBeUndefined();
-    expect(isTrackerFeatureSettings(current)).toBe(true);
+    expect(savable()).toBe(true);
   });
 });
 
@@ -387,7 +405,7 @@ describe("lists of forms, fields and elements", () => {
     const feature = "formInteraction";
     await toggle(feature);
     expect(card(feature).textContent).toContain(fields.notCollecting);
-    expect(isTrackerFeatureSettings(current)).toBe(true);
+    expect(savable()).toBe(true);
     await click(buttons(feature, fields.addForm)[0]!);
     expect(alertText(feature)).toBe(fields.invalidLower);
     await type(control(feature, fields.formName), "signup");
@@ -406,7 +424,7 @@ describe("lists of forms, fields and elements", () => {
     await click(control(feature, triggers.input));
     await click(control(feature, triggers.change));
     expect(alertText(feature)).toBe(fields.emptyTriggers);
-    expect(isTrackerFeatureSettings(current)).toBe(false);
+    expect(savable()).toBe(false);
     await click(control(feature, triggers.focus));
     expect(alertText(feature)).toBeUndefined();
   });
@@ -549,16 +567,62 @@ describe("lists of forms, fields and elements", () => {
     });
     const configured = current.siteSearch;
     await toggle(feature);
-    expect(current.siteSearch).toBe(false);
+    expect(switchedOn(feature)).toBe(false);
+    // Its settings stay while it is off.
+    expect(current.siteSearch).toEqual(configured);
     await toggle(feature);
     expect(current.siteSearch).toEqual(configured);
   });
 });
 
 describe("plugin switches", () => {
+  it("shows the saved list again after discarding changes", async () => {
+    await open({ notFound: { configuredPaths: ["/404"] } });
+    const paths = () => card("notFound").querySelector("textarea")!;
+    await type(paths(), "/404\n\n/lost\n");
+    // Blank lines stay while typing.
+    expect(paths().value).toBe("/404\n\n/lost\n");
+    expect(current.notFound).toEqual({ configuredPaths: ["/404", "/lost"] });
+    await act(async () => discard());
+    expect(paths().value).toBe("/404");
+  });
+
+  it("does not offer settings it cannot read, and starts damaged ones over", async () => {
+    await show(
+      readPlugins({
+        ...pluginSettings(),
+        siteSearch: { version: 9, enabled: true, config: { mode: "new" } },
+        cmp: { version: 1, enabled: true, config: { provider: "tcf" } },
+      }),
+    );
+    expect(card("siteSearch").textContent).toContain(copy.status.unsupported);
+    expect(
+      card("siteSearch").querySelector<HTMLButtonElement>(
+        "#tracker-plugin-siteSearch",
+      )!.disabled,
+    ).toBe(true);
+    expect(switchedOn("cmp")).toBe(false);
+    expect(card("cmp").textContent).toContain(copy.status.invalid);
+    await click(card("cmp").querySelector("#tracker-plugin-cmp")!);
+    expect(
+      pluginsChange({ ...state, draft: { ...state.draft, plugins } }),
+    ).toMatchObject({
+      valid: true,
+      config: {
+        plugins: {
+          cmp: {
+            version: 1,
+            enabled: true,
+            config: pluginSettings().cmp.config,
+          },
+        },
+      },
+    });
+  });
+
   it("keeps the resizer mounted so never-configured plugins open smoothly", async () => {
     await open({});
-    expect(current.webMcp).toBeUndefined();
+    expect(switchedOn("webMcp")).toBe(false);
     const resizer = () =>
       card("webMcp").querySelector(':scope > [data-slot="auto-resizer"]');
     const closed = resizer();

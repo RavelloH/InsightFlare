@@ -1,8 +1,8 @@
+import { systemEventRegistry } from "@insightflare/sdk-core/registry";
 import { z } from "zod";
 
 import type { EventTargetInput } from "@/lib/edge/analytics/contract/event-identity";
 import type { BaseQuery, QueryTime } from "@/lib/edge/analytics/contract/types";
-import { systemEventRegistry } from "@/lib/events/registry";
 import {
   MAX_CURSOR_LENGTH,
   type PageRequest,

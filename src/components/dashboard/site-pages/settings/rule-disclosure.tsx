@@ -15,31 +15,26 @@ export function RuleDisclosure({
   count,
   valid,
   changed,
-  locked,
   children,
 }: {
   icon: ReactNode;
   title: string;
-  description: string;
+  description?: string;
   copy: AppMessages["siteSettings"]["advanced"];
   count: number;
   valid: boolean;
   changed: boolean;
-  locked: boolean;
   children: ReactNode;
 }) {
-  const status = locked
-    ? "none"
-    : !valid
-      ? "invalid"
-      : changed
-        ? "modified"
-        : count
-          ? "saved"
-          : "none";
+  const status = !valid
+    ? "invalid"
+    : changed
+      ? "modified"
+      : count
+        ? "saved"
+        : "none";
   return (
     <Disclosure
-      disabled={locked}
       triggerClassName="px-4"
       contentClassName="space-y-4 px-4 text-foreground"
       title={
@@ -49,9 +44,11 @@ export function RuleDisclosure({
               {icon}
               {title}
             </span>
-            <span className="block font-normal text-muted-foreground">
-              {description}
-            </span>
+            {description && (
+              <span className="block font-normal text-muted-foreground">
+                {description}
+              </span>
+            )}
           </span>
           <AutoTransition
             as="span"
@@ -59,7 +56,11 @@ export function RuleDisclosure({
             transitionKey={status}
             duration={0.14}
           >
-            {status !== "none" && (
+            {status === "none" ? (
+              <span className="font-normal text-muted-foreground">
+                {copy.unset}
+              </span>
+            ) : (
               <Badge
                 data-rule-status={status}
                 variant={status === "invalid" ? "destructive" : "outline"}

@@ -603,7 +603,7 @@ export function GeoClientPage({
           delta?.countryViews.reduce((n, row) => n + row[1], 0) ?? 0
         }
       >
-        <div className="relative h-[min(68svh,calc(100svh-10.5rem))] min-h-[19rem] overflow-hidden">
+        <div className="relative h-[min(68svh,calc(100svh-13rem))] min-h-[19rem] overflow-hidden">
           {mapViewport}
         </div>
 

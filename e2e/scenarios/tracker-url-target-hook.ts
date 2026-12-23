@@ -1,7 +1,8 @@
+import { TRACKER_FRAGMENTS } from "@insightflare/sdk-browser/fragments.generated";
 import { expect, test } from "@playwright/test";
 
 import type { EventRecordDetailData } from "../../src/lib/dashboard-api/contract/types/events";
-import { TRACKER_FRAGMENTS } from "../../src/tracker/next/fragments.generated";
+import { pluginPatch } from "../../src/test/plugins";
 import { apiRequest } from "../support/api";
 import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
@@ -139,9 +140,9 @@ export function registerTrackerUrlTargetHook(x: E2eContext) {
               trackQueryParams: true,
               trackHash: true,
               botProtectionEnabled: false,
-              autoTrackOutboundLinks: false,
-              performanceSampleRate: 0,
-              trackerFeatures: {
+              plugins: pluginPatch({
+                outbound: false,
+                vitals: false,
                 visitor: false,
                 hints: false,
                 pageview: false,
@@ -155,7 +156,7 @@ export function registerTrackerUrlTargetHook(x: E2eContext) {
                 ...(features
                   ? enabledFeatures
                   : { internalLinks: false, fileDownloads: false }),
-              },
+              }),
             },
           },
         );

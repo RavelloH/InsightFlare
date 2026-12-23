@@ -22,5 +22,5 @@
     "scripts/**/*.mts",
     "e2e/**/*.ts"
   ],
-  "exclude": ["node_modules", "src/tracker"]
+  "exclude": ["node_modules"]
 }

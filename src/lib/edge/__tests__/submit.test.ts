@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/plugin-settings";
+import { COLLECT_BATCH_LIMITS } from "@insightflare/sdk-core/collect-batch-v1";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
@@ -10,33 +12,38 @@ import {
   handleSubmitRequest,
 } from "@/lib/edge/collector/submit";
 import type * as SiteSettingsStoreModule from "@/lib/edge/sites/settings-store";
-import { readSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
-import { COLLECT_BATCH_LIMITS } from "@/lib/events/collect-batch-v1";
-import type { SiteTrackingConfig } from "@/lib/site-settings";
-import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@/lib/tracker-settings";
+import type * as SiteSettingsModule from "@/lib/site-settings";
 
+// Holds what KV may contain; the real reader brings it up to date.
+const readSettings = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/edge/sites/settings-store", async () => {
   const actual = await vi.importActual<typeof SiteSettingsStoreModule>(
     "@/lib/edge/sites/settings-store",
   );
-  return { ...actual, readSiteTrackingConfig: vi.fn() };
+  const { normalizeSiteTrackingConfig } = await vi.importActual<
+    typeof SiteSettingsModule
+  >("@/lib/site-settings");
+  return {
+    ...actual,
+    readSiteTrackingConfig: async (...args: unknown[]) => {
+      const stored: unknown = await readSettings(...args);
+      return stored && normalizeSiteTrackingConfig(stored);
+    },
+  };
 });
-const readSettings = vi.mocked(readSiteTrackingConfig);
 const CHROME_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-const settings: SiteTrackingConfig = {
+const settings = {
   siteId: "site-1",
   siteDomain: "example.com",
   allowedHostnames: [],
   trackingStrength: "strong",
   trackQueryParams: true,
   trackHash: true,
-  autoTrackOutboundLinks: false,
   domainWhitelist: [],
   pathBlacklist: [],
-  ignoreDoNotTrack: true,
-  performanceSampleRate: 100,
+  respectPrivacySignals: true,
 };
 const fetchMock = vi.fn();
 const env = {
@@ -182,7 +189,7 @@ beforeEach(() => {
 });
 
 describe("/submit version-independent contract", () => {
-  it("applies current privacy preferences without changing default or legacy collection", async () => {
+  it("applies one privacy signal rule to every browser record, including the legacy endpoint", async () => {
     const current = {
       ...settings,
       trackerFeatures: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, notFound: true },
@@ -210,53 +217,93 @@ describe("/submit version-independent contract", () => {
       expect(await response.text()).toBe("");
     };
 
-    readSettings.mockResolvedValue(current);
-    await send();
-    expect(sent()).toHaveLength(8);
-    await send(privacy);
-    expect(sent()).toHaveLength(7);
-    expect(JSON.stringify(sent())).not.toContain("strict-observation");
+    const legacy = async () => {
+      fetchMock.mockClear();
+      await handleCollectRequest(
+        req(
+          {
+            kind: "pageview",
+            siteId: "site-1",
+            collectToken: payload.collectToken,
+            visitId: "legacy",
+            ...context,
+          },
+          { collectorUrl: "https://collector.test/collect", headers: privacy },
+        ),
+        env as never,
+        { waitUntil: vi.fn() } as never,
+      );
+    };
+    const cmp = {
+      provider: "explicit",
+      category: "analytics",
+      timeoutMs: 10000,
+    } as const;
 
-    readSettings.mockResolvedValue({ ...current, ignoreDoNotTrack: false });
-    await send({ dnt: "1" });
-    expect(sent()).toHaveLength(0);
-    await send({ "sec-gpc": "1" });
-    expect(sent()).toHaveLength(7);
+    for (const trackerFeatures of [
+      current.trackerFeatures,
+      { ...current.trackerFeatures, cmp },
+    ]) {
+      const site = { ...current, trackerFeatures };
+      readSettings.mockResolvedValue(site);
+      await send();
+      expect(sent()).toHaveLength(8);
+      for (const headers of [
+        { dnt: "1" },
+        { "sec-gpc": "1" },
+        privacy,
+      ] as Record<string, string>[]) {
+        await send(headers);
+        expect(sent()).toHaveLength(0);
+      }
+      await legacy();
+      expect(fetchMock).not.toHaveBeenCalled();
 
-    readSettings.mockResolvedValue({
-      ...current,
-      trackerFeatures: {
-        ...current.trackerFeatures,
-        cmp: { provider: "explicit", category: "analytics", timeoutMs: 10000 },
-      },
-    });
-    for (const headers of [{ dnt: "1" }, { "sec-gpc": "1" }] as Record<
-      string,
-      string
-    >[]) {
-      await send(headers);
-      expect(sent()).toHaveLength(0);
+      // A site that turned the signals off keeps strict observations too.
+      readSettings.mockResolvedValue({ ...site, respectPrivacySignals: false });
+      await send(privacy);
+      expect(sent()).toHaveLength(8);
+      expect(JSON.stringify(sent())).toContain("strict-observation");
+      await legacy();
+      expect(sent()).toHaveLength(1);
+      expect(sent()[0].body.client.visitId).toBe("legacy");
     }
-    await send();
-    expect(sent()).toHaveLength(8);
-
-    fetchMock.mockClear();
-    await handleCollectRequest(
-      req(
-        {
-          kind: "pageview",
-          siteId: "site-1",
-          collectToken: payload.collectToken,
-          visitId: "legacy",
-          ...context,
-        },
-        { collectorUrl: "https://collector.test/collect", headers: privacy },
-      ),
-      env as never,
-      { waitUntil: vi.fn() } as never,
-    );
-    expect(sent()).toHaveLength(1);
-    expect(sent()[0].body.client.visitId).toBe("legacy");
+  });
+  it("removes URL parts the site does not record, after checking the rules", async () => {
+    const recs = (records() as { context: object }[]).map((record) => ({
+      ...record,
+      context: {
+        ...record.context,
+        query: "?token=secret",
+        hash: "#section",
+        referrerUrl: "https://ref.test/from?token=secret#section",
+      },
+    }));
+    const payload = await batch(recs);
+    const send = async (
+      site: Partial<SiteSettingsModule.SiteTrackingConfig>,
+    ) => {
+      fetchMock.mockClear();
+      readSettings.mockResolvedValue({ ...settings, ...site });
+      expect((await submit(req(payload))).status).toBe(204);
+      return fetchMock.mock.calls.length ? JSON.stringify(sent()) : "";
+    };
+    const kept = await send({ trackQueryParams: true, trackHash: true });
+    expect(kept).toContain("token=secret");
+    expect(kept).toContain("#section");
+    const noQuery = await send({ trackQueryParams: false, trackHash: true });
+    expect(noQuery).not.toContain("token=secret");
+    expect(noQuery).toContain("https://ref.test/from#section");
+    const neither = await send({ trackQueryParams: false, trackHash: false });
+    expect(neither).toContain('"https://ref.test/from"');
+    expect(neither).not.toMatch(/token=secret|#section/);
+    // An older page that still sends the parameter is still blocked by it.
+    expect(
+      await send({
+        trackQueryParams: false,
+        blockingRules: [{ version: 2, data: { queryParameters: ["token"] } }],
+      }),
+    ).toBe("");
   });
   it("projects both v7 ordinary identities without rewriting system and legacy events", async () => {
     // A real migrated SQLite D1 handles the replay preflight. Inspect the

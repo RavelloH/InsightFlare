@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 
+import type { EventEnvelopeV1 } from "@insightflare/sdk-core/protocol";
 import { describe, expect, it, vi } from "vitest";
 
 import { createMigratedDatabase } from "@/../scripts/schema/database";
@@ -18,7 +19,6 @@ import {
   initializeWalSchema,
 } from "@/lib/edge/ingest/v2/wal";
 import type { Env } from "@/lib/edge/types";
-import type { EventEnvelopeV1 } from "@/lib/events/protocol";
 
 import { D1Harness, DurableSqlHarness } from "./v2-harness";
 

@@ -1,3 +1,10 @@
+import {
+  canonicalEventPayload,
+  isEventEnvelopeV1,
+  SERVER_EVENT_LIMITS,
+} from "@insightflare/sdk-core/protocol";
+import { resolveEventName } from "@insightflare/sdk-core/registry";
+
 import type { DatabaseRuntime } from "@/lib/db";
 import { ACTIVE_NOW_WINDOW_MS } from "@/lib/edge/ingest/constants";
 import { jsonResponse } from "@/lib/edge/ingest/normalize";
@@ -16,12 +23,6 @@ import {
   coerceString,
   resolveSessionWindowMinutes,
 } from "@/lib/edge/utils";
-import {
-  canonicalEventPayload,
-  isEventEnvelopeV1,
-  SERVER_EVENT_LIMITS,
-} from "@/lib/events/protocol";
-import { resolveEventName } from "@/lib/events/registry";
 import type { RealtimeSnapshotProtocol } from "@/lib/realtime/snapshot-codec";
 
 import { handleLogDoDiagnostic, readLogDoDiagnostic } from "./diagnostic";

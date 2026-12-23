@@ -15,7 +15,7 @@ import {
   type EventNamespace,
   eventNamespace,
   systemEventRegistry,
-} from "@/lib/events/registry";
+} from "@insightflare/sdk-core/registry";
 
 export type EventKind = EventNamespace;
 

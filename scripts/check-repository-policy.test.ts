@@ -101,6 +101,9 @@ describe("public repository file policy", { timeout: 20000 }, () => {
     ".playwright-cli/snapshot.ts",
     "public/images/report.pdf",
     "public/widgets/other.js",
+    "packages/sdk-core/plan.md",
+    "packages/sdk-core/build.ts",
+    "packages/sdk-other/src/index.ts",
     "docs/新增 document.md",
   ])("rejects unapproved staged paths: %s", (file) => {
     stage(file);
@@ -125,6 +128,10 @@ describe("public repository file policy", { timeout: 20000 }, () => {
       "scripts/example.mjs",
       "packages/ui/src/index.ts",
       "packages/product-ui/README.md",
+      "packages/sdk-core/src/registry.ts",
+      "packages/sdk-config/tsconfig.build.json",
+      "packages/sdk-browser/build.ts",
+      "packages/web/package.json",
       "docs/openapi.json",
       "migrations/0001_initial.sql",
       "public/images/browser/chrome.svg",

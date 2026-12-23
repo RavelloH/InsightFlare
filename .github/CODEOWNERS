@@ -18,7 +18,10 @@
 # Analytics ingestion, edge runtime behavior, and tracker SDK.
 /src/app/collect/ @RavelloH
 /src/lib/edge/ @RavelloH
-/src/tracker/ @RavelloH
+/packages/sdk-core/ @RavelloH
+/packages/sdk-config/ @RavelloH
+/packages/sdk-browser/ @RavelloH
+/packages/web/ @RavelloH
 
 # Authentication and dashboard server behavior.
 /src/lib/auth.ts @RavelloH

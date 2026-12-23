@@ -11,6 +11,8 @@ import "@/lib/demo/realtime/shared";
 import "@/lib/demo/realtime/site-curves";
 import "@/lib/demo/realtime/visitor-pool";
 
+import { STORED_EVENT_SOURCES } from "@insightflare/sdk-core/registry";
+
 import { classifyTrafficChannel } from "@/lib/analytics/traffic-channel-rules";
 import { browserEngineLabel } from "@/lib/browser-engine";
 import { dashboardFilterPresentation } from "@/lib/dashboard/filter-state";
@@ -47,7 +49,6 @@ import {
   demoOperatingSystemLabel,
   demoQueryStringForVisit,
 } from "@/lib/demo/realtime/visit-helpers";
-import { STORED_EVENT_SOURCES } from "@/lib/events/registry";
 import {
   analyticsFilterDefinition,
   type FilterDocument,

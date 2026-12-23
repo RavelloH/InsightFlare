@@ -28,6 +28,7 @@ import {
   getDemoTeams,
   getDemoUser,
   getDemoUsers,
+  updateDemoSiteConfig,
 } from "@/lib/demo/admin/users";
 import {
   generateDemoNotificationRulePreview,
@@ -197,10 +198,11 @@ export function handleDemoAdminRoutes(
           : {};
       return {
         ok: true,
-        data: {
-          ...getDemoSiteConfig(),
-          ...config,
-        },
+        data: updateDemoSiteConfig(
+          siteId || String(bodyRecord.siteId ?? ""),
+          config,
+          bodyRecord.blockingPatch,
+        ),
       };
     }
     if (path.includes("/admin/notification-email/test")) {
@@ -573,7 +575,7 @@ export function handleDemoAdminRoutes(
     return { ok: true, data: getDemoMembers(tid) };
   }
   if (path.includes("/admin/site-config")) {
-    return { ok: true, data: getDemoSiteConfig() };
+    return { ok: true, data: getDemoSiteConfig(siteId) };
   }
   if (path.includes("/admin/script-snippet")) {
     return { ok: true, data: getDemoScriptSnippet(siteId) };

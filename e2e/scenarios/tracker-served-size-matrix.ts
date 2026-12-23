@@ -3,17 +3,18 @@ import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 
-import { expect, test } from "@playwright/test";
-
-import { trackerModules } from "../../src/tracker/next/assemble";
-import {
-  type TrackerFeature,
-  type TrackerModule,
-} from "../../src/tracker/next/config";
+import { trackerModules } from "@insightflare/sdk-browser/assemble";
 import {
   TRACKER_BUILD,
   TRACKER_FRAGMENTS,
-} from "../../src/tracker/next/fragments.generated";
+} from "@insightflare/sdk-browser/fragments.generated";
+import type {
+  TrackerFeature,
+  TrackerModule,
+} from "@insightflare/sdk-config/plugins";
+import { expect, test } from "@playwright/test";
+
+import { pluginPatch } from "../../src/test/plugins";
 import { apiRequest } from "../support/api";
 import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
@@ -116,7 +117,7 @@ export function registerServedSizeMatrix(x: E2eContext) {
       "HEAD",
       "--",
       "src",
-      "scripts/build-tracker-next.ts",
+      "packages/sdk-browser/build.ts",
     ]);
     const clock = await x.e2eControlRequest<{ nowMs: number }>(
       page,
@@ -177,23 +178,23 @@ export function registerServedSizeMatrix(x: E2eContext) {
           trackingStrength: "strong",
           domainWhitelist: [hostname],
           botProtectionEnabled: false,
-          autoTrackOutboundLinks: false,
           trackQueryParams: false,
           trackHash: false,
-          performanceSampleRate: 0,
-          ignoreDoNotTrack: !minimumDirect,
+          respectPrivacySignals: minimumDirect,
           pageUrlHookEnabled: false,
           ingestPathRules: {
             pathAliases: alias
               ? [{ from: privateRule, to: "/matrix-target" }]
               : [],
           },
-          trackerFeatures: {
+          plugins: pluginPatch({
+            outbound: false,
+            vitals: false,
             ...(minimumDirect ? directCommon : common),
             ...Object.fromEntries(
               extras.map((k) => [k, active.includes(k) ? all[k] : false]),
             ),
-          },
+          }),
         };
         const save = await apiRequest<{
           ingestPathRules?: typeof config.ingestPathRules;
@@ -307,7 +308,7 @@ export function registerServedSizeMatrix(x: E2eContext) {
       expect(repeat.bytes.raw).toBe(base.bytes.raw);
       const minDirect = await measure("minimum-manual-direct", [], false, true);
       expect(minDirect.features).toEqual([]);
-      expect(minDirect.modules).toEqual(["kernel", "dnt", "boot"]);
+      expect(minDirect.modules).toEqual(["kernel", "privacySignals", "boot"]);
       expect(samples).toBe(59);
       const artifact = {
         version: 1,

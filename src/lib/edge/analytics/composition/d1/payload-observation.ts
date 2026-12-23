@@ -1,3 +1,5 @@
+import { systemEventRegistry } from "@insightflare/sdk-core/registry";
+
 import { createDatabaseRuntime } from "@/lib/db";
 import type { TypedQueryProviderMiddleware } from "@/lib/edge/analytics/application/provider-registry";
 import type {
@@ -10,7 +12,6 @@ import {
 } from "@/lib/edge/events/payload-index-observation";
 import { currentInvocationLogger } from "@/lib/edge/observability/logger";
 import type { Env } from "@/lib/edge/types";
-import { systemEventRegistry } from "@/lib/events/registry";
 
 import { eventTargetField } from "./shared";
 

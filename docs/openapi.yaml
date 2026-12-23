@@ -65,7 +65,8 @@ tags:
   - name: Health
     description: Check that the instance is up.
   - name: Ingestion
-    description: The public endpoints used by the tracking script. They are not
+    description: Send events. `events.ingest` is for your own servers and needs an
+      API key. The other endpoints are used by the tracking script and are not
       meant for API clients.
 paths:
   /api/v1/team/analytics/explore:
@@ -53487,9 +53488,11 @@ paths:
     get:
       operationId: settings.privacy.get
       summary: Get privacy settings
-      description: Returns the site's privacy settings, including Do Not Track
-        handling and EU mode. IP anonymization, daily visitor tokens, and the
-        retention period are fixed and returned for reference.
+      description: Returns the site's privacy settings, including whether browser
+        privacy signals are respected and EU mode. When `respectDoNotTrack` is
+        true, visitors whose browser sends Do Not Track or Global Privacy
+        Control are not recorded. IP anonymization, daily visitor tokens, and
+        the retention period are fixed and returned for reference.
       tags:
         - Settings
       security:
@@ -53609,8 +53612,9 @@ paths:
     patch:
       operationId: settings.privacy.update
       summary: Update privacy settings
-      description: Updates whether Do Not Track is respected and whether EU mode is
-        on. Send only the fields to change.
+      description: Updates whether browser privacy signals are respected and whether
+        EU mode is on. `respectDoNotTrack` covers both Do Not Track and Global
+        Privacy Control. Send only the fields to change.
       tags:
         - Settings
       security:
@@ -58185,6 +58189,571 @@ paths:
         - analysis:read
       x-required-scopes: *a90
       x-api-v1-batch-eligible: true
+  /api/v1/events:
+    post:
+      operationId: events.ingest
+      summary: Send events from a server
+      description: Stores up to 50 events from your server, including confirmed
+        purchases and refunds. For a purchase, read `insightflare.getVisitId()`
+        in the browser when the order is created, save it with the order, and
+        send it as visitId once the payment is confirmed; without an identity
+        the purchase counts as revenue but cannot be attributed. Purchases and
+        refunds need the `events:system:write` scope and all other events
+        `events:write`; a key may have only one of them. Each event is checked
+        on its own, so read `results` even after a 202. If no event is accepted,
+        the response is 400 with the same results in `error.details.results`.
+        After a 503 or a network error, retry with the same event IDs; nothing
+        is counted twice. If an orderId or refundId is sent again with a
+        different amount or currency, the later event is accepted here but left
+        out of revenue.
+      tags:
+        - Ingestion
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                siteId:
+                  type: string
+                  minLength: 1
+                  description: Site that the events belong to.
+                version:
+                  description: Protocol version.
+                  type: number
+                  const: 1
+                events:
+                  minItems: 1
+                  maxItems: 50
+                  type: array
+                  items:
+                    anyOf:
+                      - type: object
+                        properties:
+                          eventId:
+                            type: string
+                            minLength: 1
+                            maxLength: 128
+                            description: Stable ID that you choose, unique in the site. Retries with the
+                              same ID are counted once.
+                          occurredAt:
+                            description: When the event happened. At most 30 days in the past or 5 minutes
+                              in the future. Defaults to the receive time; send
+                              it when you may retry later.
+                            type: string
+                            format: date-time
+                            pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+                          visitId:
+                            anyOf:
+                              - type: string
+                                minLength: 1
+                                maxLength: 128
+                                description: Page visit the event belongs to, from `insightflare.getVisitId()`
+                                  in the browser. The session and visitor are
+                                  taken from that visit, so do not combine it
+                                  with sessionId, visitorId, or userId. An
+                                  unknown visit is not an error, but the event
+                                  then has no visitor. Omit it or send null when
+                                  there is none.
+                              - type: "null"
+                          sessionId:
+                            anyOf:
+                              - type: string
+                                minLength: 1
+                                maxLength: 128
+                                description: Session ID, for events without a visitId.
+                              - type: "null"
+                          visitorId:
+                            anyOf:
+                              - type: string
+                                minLength: 1
+                                maxLength: 128
+                                description: Visitor ID, for events without a visitId.
+                              - type: "null"
+                          userId:
+                            anyOf:
+                              - type: string
+                                minLength: 1
+                                maxLength: 255
+                                description: Your own user ID, for events without a visitId.
+                              - type: "null"
+                          name:
+                            type: string
+                            const: "@purchase"
+                          properties:
+                            type: object
+                            properties:
+                              orderId:
+                                type: string
+                                minLength: 1
+                                maxLength: 128
+                                description: Your order ID. A site counts one purchase per orderId.
+                              amountMinor:
+                                type: integer
+                                minimum: 0
+                                maximum: 9007199254740991
+                                description: "Total the customer paid, after discounts and including tax and
+                                  shipping, as an integer in the currency's
+                                  minor unit: 1999 is 19.99 USD, 1000 is 1000
+                                  JPY."
+                              currency:
+                                type: string
+                                pattern: ^[A-Z]{3}$
+                                description: Uppercase ISO 4217 code of a currency in use, such as USD.
+                              kind:
+                                description: "`one_time` for a single purchase, `initial` for the first payment
+                                  of a subscription, `renewal` for later ones.
+                                  Omit it if you do not distinguish them."
+                                type: string
+                                enum:
+                                  - one_time
+                                  - initial
+                                  - renewal
+                            required:
+                              - orderId
+                              - amountMinor
+                              - currency
+                            additionalProperties: {}
+                            description: Other properties are stored with the event but not used for
+                              revenue.
+                        required:
+                          - eventId
+                          - name
+                          - properties
+                        additionalProperties: false
+                        description: A confirmed payment. Requires the `events:system:write` scope. If
+                          an orderId is sent again, only its first purchase is
+                          kept, including its visitId and kind.
+                      - type: object
+                        properties:
+                          eventId:
+                            type: string
+                            minLength: 1
+                            maxLength: 128
+                            description: Stable ID that you choose, unique in the site. Retries with the
+                              same ID are counted once.
+                          occurredAt:
+                            description: When the event happened. At most 30 days in the past or 5 minutes
+                              in the future. Defaults to the receive time; send
+                              it when you may retry later.
+                            type: string
+                            format: date-time
+                            pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+                          visitId:
+                            anyOf:
+                              - type: string
+                                minLength: 1
+                                maxLength: 128
+                                description: Page visit the event belongs to, from `insightflare.getVisitId()`
+                                  in the browser. The session and visitor are
+                                  taken from that visit, so do not combine it
+                                  with sessionId, visitorId, or userId. An
+                                  unknown visit is not an error, but the event
+                                  then has no visitor. Omit it or send null when
+                                  there is none.
+                              - type: "null"
+                          sessionId:
+                            anyOf:
+                              - type: string
+                                minLength: 1
+                                maxLength: 128
+                                description: Session ID, for events without a visitId.
+                              - type: "null"
+                          visitorId:
+                            anyOf:
+                              - type: string
+                                minLength: 1
+                                maxLength: 128
+                                description: Visitor ID, for events without a visitId.
+                              - type: "null"
+                          userId:
+                            anyOf:
+                              - type: string
+                                minLength: 1
+                                maxLength: 255
+                                description: Your own user ID, for events without a visitId.
+                              - type: "null"
+                          name:
+                            type: string
+                            const: "@refund"
+                          properties:
+                            type: object
+                            properties:
+                              refundId:
+                                type: string
+                                minLength: 1
+                                maxLength: 128
+                                description: Your refund ID. Use a new one for each partial refund.
+                              orderId:
+                                type: string
+                                minLength: 1
+                                maxLength: 128
+                                description: orderId of the refunded purchase.
+                              amountMinor:
+                                type: integer
+                                minimum: 1
+                                maximum: 9007199254740991
+                                description: Refunded amount as a positive integer in the currency's minor unit.
+                              currency:
+                                type: string
+                                pattern: ^[A-Z]{3}$
+                                description: Currency of the refunded purchase.
+                            required:
+                              - refundId
+                              - orderId
+                              - amountMinor
+                              - currency
+                            additionalProperties: {}
+                        required:
+                          - eventId
+                          - name
+                          - properties
+                        additionalProperties: false
+                        description: A confirmed full or partial refund. Requires the
+                          `events:system:write` scope.
+                      - type: object
+                        properties:
+                          eventId:
+                            type: string
+                            minLength: 1
+                            maxLength: 128
+                            description: Stable ID that you choose, unique in the site. Retries with the
+                              same ID are counted once.
+                          occurredAt:
+                            description: When the event happened. At most 30 days in the past or 5 minutes
+                              in the future. Defaults to the receive time; send
+                              it when you may retry later.
+                            type: string
+                            format: date-time
+                            pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+                          visitId:
+                            anyOf:
+                              - type: string
+                                minLength: 1
+                                maxLength: 128
+                                description: Page visit the event belongs to, from `insightflare.getVisitId()`
+                                  in the browser. The session and visitor are
+                                  taken from that visit, so do not combine it
+                                  with sessionId, visitorId, or userId. An
+                                  unknown visit is not an error, but the event
+                                  then has no visitor. Omit it or send null when
+                                  there is none.
+                              - type: "null"
+                          sessionId:
+                            anyOf:
+                              - type: string
+                                minLength: 1
+                                maxLength: 128
+                                description: Session ID, for events without a visitId.
+                              - type: "null"
+                          visitorId:
+                            anyOf:
+                              - type: string
+                                minLength: 1
+                                maxLength: 128
+                                description: Visitor ID, for events without a visitId.
+                              - type: "null"
+                          userId:
+                            anyOf:
+                              - type: string
+                                minLength: 1
+                                maxLength: 255
+                                description: Your own user ID, for events without a visitId.
+                              - type: "null"
+                          name:
+                            type: string
+                            maxLength: 120
+                            pattern: ^[^@]
+                            description: "Event name. Names starting with @ or # are reserved for system
+                              events."
+                          properties:
+                            description: JSON object of at most 16 KiB, 500 values, and 8 levels.
+                            type: object
+                            propertyNames:
+                              type: string
+                            additionalProperties: {}
+                        required:
+                          - eventId
+                          - name
+                        additionalProperties: false
+                        description: An event of your own. Requires the `events:write` scope.
+                  description: Events to store. A single event can instead be sent inline, with
+                    its fields next to siteId.
+              required:
+                - siteId
+                - events
+              additionalProperties: false
+            example:
+              siteId: site_8f2c41a9
+              events:
+                - eventId: purchase:1001
+                  name: "@purchase"
+                  occurredAt: 2026-11-21T08:00:00Z
+                  visitId: 0b9f6c1e-4a57-4a52-9d0e-7c1d2f3a4b5c
+                  properties:
+                    orderId: "1001"
+                    amountMinor: 1999
+                    currency: USD
+                    kind: one_time
+                - eventId: refund:2001
+                  name: "@refund"
+                  occurredAt: 2026-11-21T09:30:00Z
+                  properties:
+                    refundId: "2001"
+                    orderId: "1001"
+                    amountMinor: 500
+                    currency: USD
+      responses:
+        "202":
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      durability:
+                        type: string
+                        const: accepted
+                        description: Accepted events are stored durably but may not be in reports yet.
+                      accepted:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                      rejected:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                      results:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            index:
+                              type: integer
+                              minimum: 0
+                              maximum: 9007199254740991
+                            eventId:
+                              type:
+                                - string
+                                - "null"
+                            status:
+                              type: string
+                              enum:
+                                - accepted
+                                - rejected
+                            error:
+                              type: string
+                              enum:
+                                - invalid_event
+                                - invalid_event_id
+                                - invalid_event_name
+                                - reserved_event_name
+                                - event_write_forbidden
+                                - system_event_forbidden
+                                - system_event_source_forbidden
+                                - invalid_identity
+                                - invalid_occurred_at
+                                - occurred_at_out_of_range
+                                - invalid_properties
+                                - properties_too_large
+                                - invalid_system_properties
+                                - duplicate_event_id
+                          required:
+                            - index
+                            - eventId
+                            - status
+                          additionalProperties: false
+                    required:
+                      - durability
+                      - accepted
+                      - rejected
+                      - results
+                    additionalProperties: false
+                  meta:
+                    type: object
+                    properties:
+                      requestId:
+                        type: string
+                        minLength: 1
+                      generatedAt:
+                        $ref: "#/components/schemas/IsoDateTime2"
+                    required:
+                      - requestId
+                      - generatedAt
+                    additionalProperties: false
+                required:
+                  - data
+                  - meta
+                additionalProperties: false
+              example:
+                data:
+                  durability: accepted
+                  accepted: 2
+                  rejected: 0
+                  results:
+                    - index: 0
+                      eventId: purchase:1001
+                      status: accepted
+                    - index: 1
+                      eventId: refund:2001
+                      status: accepted
+                meta:
+                  requestId: req_01J7EXAMPLE
+                  generatedAt: 2026-11-22T08:30:12Z
+        "400":
+          description: "API v1 error: validation_failed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: validation_failed
+                  message: Request validation failed.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "403":
+          description: "API v1 error: missing_scope."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: missing_scope
+                  message: The API key lacks the required scope.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "404":
+          description: "API v1 error: resource_not_found."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: resource_not_found
+                  message: Resource not found.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "405":
+          description: "API v1 error: method_not_allowed."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: method_not_allowed
+                  message: The HTTP method is not allowed for this route.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "413":
+          description: "API v1 error: payload_too_large."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: payload_too_large
+                  message: The request payload exceeds the configured size limit.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "415":
+          description: "API v1 error: unsupported_media_type."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: unsupported_media_type
+                  message: The request media type is unsupported.
+                  retryable: false
+                meta:
+                  requestId: req_01J7EXAMPLE
+        "503":
+          description: "API v1 error: temporarily_unavailable."
+          headers:
+            X-Request-Id:
+              required: true
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiV1ErrorEnvelope"
+              example:
+                error:
+                  code: temporarily_unavailable
+                  message: The request could not be stored. Retry it unchanged.
+                  retryable: true
+                meta:
+                  requestId: req_01J7EXAMPLE
+      x-api-v1-lifecycle: exposed
+      x-api-v1-scopes: &a91
+        - events:write
+      x-required-scopes: *a91
+      x-api-v1-batch-eligible: false
+      x-api-v1-conditional-scopes:
+        - when: event.name=@purchase|@refund
+          scopes:
+            - events:system:write
   /api/v1/batch:
     post:
       operationId: batch
@@ -58481,9 +59050,9 @@ paths:
                 meta:
                   requestId: req_01J7EXAMPLE
       x-api-v1-lifecycle: exposed
-      x-api-v1-scopes: &a91
+      x-api-v1-scopes: &a92
         - analytics:read
-      x-required-scopes: *a91
+      x-required-scopes: *a92
       x-api-v1-batch-eligible: false
   /collect:
     post:
@@ -58493,7 +59062,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: &a92 []
+      security: &a93 []
       requestBody:
         description: Tracker event payload. The tracker SDK is the authoritative
           producer for this ingestion protocol.
@@ -58504,7 +59073,7 @@ paths:
               additionalProperties: true
             example: {}
       responses:
-        "200": &a93
+        "200": &a94
           description: JSON response. The response shape is owned by the dashboard
             protocol and is not part of the public API v1 contract.
           content:
@@ -58512,7 +59081,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
-        "400": &a94
+        "400": &a95
           description: Error response.
           content:
             application/json:
@@ -58526,7 +59095,7 @@ paths:
       tags:
         - Ingestion
       x-required-scopes: []
-      security: *a92
+      security: *a93
       parameters:
         - name: siteId
           in: query
@@ -58574,10 +59143,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a92
+      security: *a93
       responses:
-        "200": *a93
-        "400": *a94
+        "200": *a94
+        "400": *a95
   /.well-known/skills.json:
     get:
       operationId: wellKnown.skills
@@ -58586,10 +59155,10 @@ paths:
       tags:
         - Discovery
       x-required-scopes: []
-      security: *a92
+      security: *a93
       responses:
-        "200": *a93
-        "400": *a94
+        "200": *a94
+        "400": *a95
   /.well-known/health:
     get:
       operationId: wellKnown.health
@@ -58598,10 +59167,10 @@ paths:
       tags:
         - Health
       x-required-scopes: []
-      security: *a92
+      security: *a93
       responses:
-        "200": *a93
-        "400": *a94
+        "200": *a94
+        "400": *a95
 components:
   schemas:
     Meta:

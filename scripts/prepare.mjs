@@ -30,8 +30,7 @@ function run(bin, args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 run("tsx", ["scripts/generate-messages.ts"]);
-run("tsx", ["scripts/build-tracker-sdk.ts"]);
-run("tsx", ["scripts/build-tracker-next.ts"]);
+run("tsx", ["packages/sdk-browser/build.ts"]);
 // Husky exports only its module entrypoint, so resolve its local bin path directly.
 const result = spawnSync(process.execPath, ["node_modules/husky/bin.js"], {
   stdio: "inherit",

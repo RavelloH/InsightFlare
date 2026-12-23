@@ -1,3 +1,4 @@
+import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/plugin-settings";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -6,41 +7,40 @@ import {
 } from "@/lib/edge/auth/collect-token";
 import { handleTrackerScriptRequest } from "@/lib/edge/collector/script-endpoint";
 import type * as SiteSettingsStoreModule from "@/lib/edge/sites/settings-store";
-import {
-  readSiteTrackingConfig,
-  readSiteTrackingConfigDirect,
-} from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
-import type {
-  SiteSettingsJsonValue,
-  SiteTrackingConfig,
-} from "@/lib/site-settings";
-import {
-  DEFAULT_TRACKER_FEATURE_SETTINGS,
-  type TrackerFeatureSettings,
-} from "@/lib/tracker-settings";
+import type * as SiteSettingsModule from "@/lib/site-settings";
+import type { SiteSettingsJsonValue } from "@/lib/site-settings";
 
+// These hold what KV may contain; the real reader brings it up to date.
+const { readDirect, readSiteTrackingConfigMock } = vi.hoisted(() => ({
+  readDirect: vi.fn(),
+  readSiteTrackingConfigMock: vi.fn(),
+}));
 vi.mock("@/lib/edge/sites/settings-store", async () => {
   const actual = await vi.importActual<typeof SiteSettingsStoreModule>(
     "@/lib/edge/sites/settings-store",
   );
+  const { normalizeSiteTrackingConfig } = await vi.importActual<
+    typeof SiteSettingsModule
+  >("@/lib/site-settings");
   return {
     ...actual,
-    readSiteTrackingConfig: vi.fn(),
-    readSiteTrackingConfigDirect: vi.fn(),
+    readSiteTrackingConfig: async (...args: unknown[]) => {
+      const stored: unknown = await readSiteTrackingConfigMock(...args);
+      return stored && normalizeSiteTrackingConfig(stored);
+    },
+    readSiteTrackingConfigDirect: async (...args: unknown[]) => {
+      const stored: unknown = await readDirect(...args);
+      return stored && normalizeSiteTrackingConfig(stored);
+    },
   };
 });
-
-const readSiteTrackingConfigMock = vi.mocked(readSiteTrackingConfig);
-const readDirect = vi.mocked(readSiteTrackingConfigDirect);
 
 function makeEnv(overrides: Partial<Env> & Record<string, unknown> = {}): Env {
   return overrides as Env;
 }
 
-function makeSettings(
-  overrides: Partial<SiteTrackingConfig> = {},
-): SiteTrackingConfig {
+function makeSettings(overrides: Record<string, unknown> = {}) {
   return {
     siteId: "site-1",
     siteDomain: "example.com",
@@ -48,10 +48,9 @@ function makeSettings(
     trackingStrength: "smart",
     trackQueryParams: true,
     trackHash: true,
-    autoTrackOutboundLinks: false,
     domainWhitelist: [],
     pathBlacklist: [],
-    ignoreDoNotTrack: true,
+    respectPrivacySignals: false,
     performanceSampleRate: 50,
     ...overrides,
   };
@@ -165,7 +164,7 @@ describe("edge script endpoint", () => {
         trackingStrength: "smart",
         trackQueryParams: false,
         trackHash: true,
-        ignoreDoNotTrack: false,
+        respectPrivacySignals: true,
         autoTrackOutboundLinks: true,
         performanceSampleRate: 125,
       }),
@@ -331,7 +330,7 @@ describe("edge script endpoint", () => {
 
   describe("v7 modular SDK", () => {
     async function serve(
-      overrides: Partial<SiteTrackingConfig> = {},
+      overrides: Record<string, unknown> = {},
       request: Parameters<typeof makeRequest>[0] = {},
     ) {
       readSiteTrackingConfigMock.mockResolvedValueOnce(makeSettings(overrides));
@@ -360,7 +359,7 @@ describe("edge script endpoint", () => {
         window: 1800000,
       });
       expect(configOf(script).token).toMatch(/^eyJ/);
-      expect(configOf(script)).not.toHaveProperty("ignoreDnt");
+      expect(configOf(script)).not.toHaveProperty("respectPrivacySignals");
       expect(script).not.toContain("doNotTrack");
     });
 
@@ -400,20 +399,22 @@ describe("edge script endpoint", () => {
       expect(allowed.script).toContain("5500");
     });
 
-    it("includes the browser DNT probe only for sites that respect it", async () => {
+    it("includes the browser privacy probe only for sites that respect it", async () => {
       const request = { ip: "203.0.113.10" };
       const ignored = await serve({}, request);
-      const respected = await serve({ ignoreDoNotTrack: false }, request);
+      const respected = await serve({ respectPrivacySignals: true }, request);
       const ignoredConfig = configOf(ignored.script);
       const respectedConfig = configOf(respected.script);
-      expect(ignored.script).not.toContain("doNotTrack");
-      expect(respected.script).toContain("doNotTrack");
+      for (const signal of ["doNotTrack", "globalPrivacyControl"]) {
+        expect(ignored.script).not.toContain(signal);
+        expect(respected.script).toContain(signal);
+      }
       expect(respected.response.status).toBe(200);
       expect(respected.response.headers.get("x-insightflare-sdk")).toBe(
         ignored.response.headers.get("x-insightflare-sdk"),
       );
       for (const config of [ignoredConfig, respectedConfig]) {
-        expect(config).not.toHaveProperty("ignoreDnt");
+        expect(config).not.toHaveProperty("respectPrivacySignals");
         const verification = await verifyCollectToken({
           env: { MAIN_SECRET: "main-secret" },
           token: config.token,
@@ -470,7 +471,7 @@ describe("edge script endpoint", () => {
     });
 
     it("applies the same site privacy decision to every opt-in pathless fragment independently of 404", async () => {
-      const trackerFeatures: TrackerFeatureSettings = {
+      const trackerFeatures = {
         ...DEFAULT_TRACKER_FEATURE_SETTINGS,
         fileDownloads: true,
         webMcp: {

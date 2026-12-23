@@ -12,6 +12,7 @@ import {
   OverlayScrollbar,
 } from "@insightflare/ui/overlay-scrollbar";
 import {
+  RiAlertLine,
   RiComputerLine,
   RiDashboardLine,
   RiDatabase2Line,
@@ -20,6 +21,8 @@ import {
   RiFilter2Line,
   RiFlashlightLine,
   RiGlobalLine,
+  RiGroupLine,
+  RiLineChartLine,
   RiListCheck3,
   RiMapPin2Line,
   RiMegaphoneLine,
@@ -45,6 +48,9 @@ import { cn } from "@/lib/utils";
 type AnalyticsTabKey =
   | "overview"
   | "realtime"
+  | "traffic"
+  | "audience"
+  | "conversions"
   | "pages"
   | "referrers"
   | "sessions"
@@ -68,7 +74,12 @@ type AnalyticsTabKey =
   | "perf-samples"
   | "perf-do"
   | "integration-mcp"
-  | "integration-grants";
+  | "integration-grants"
+  | "settings-basic"
+  | "settings-collection"
+  | "settings-plugins"
+  | "settings-rules"
+  | "settings-danger";
 interface AnalyticsTabItem {
   key: AnalyticsTabKey;
   href: string;
@@ -76,9 +87,15 @@ interface AnalyticsTabItem {
   queryKey?: string;
   queryValue?: string;
   queryDefault?: boolean;
+  /** Set for a tab that stands for several pages. */
+  active?: boolean;
+  /** Marks the tab with a dot and says why. */
+  notice?: string;
 }
 interface AnalyticsTabsProps {
   items: AnalyticsTabItem[];
+  /** Names the navigation when a page has more than one row of tabs. */
+  label?: string;
 }
 export function getAnalyticsSectionIcon(key: string) {
   if (key === "overview") return RiDashboardLine;
@@ -93,6 +110,9 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "integration-mcp") return RiPlugLine;
   if (key === "integration-grants") return RiShieldCheckLine;
   if (key === "realtime") return RiPulseLine;
+  if (key === "traffic") return RiLineChartLine;
+  if (key === "audience") return RiGroupLine;
+  if (key === "conversions") return RiTargetLine;
   if (key === "pages") return RiFileList3Line;
   if (key === "referrers") return RiShareForwardLine;
   if (key === "sessions") return RiPulseLine;
@@ -105,7 +125,11 @@ export function getAnalyticsSectionIcon(key: string) {
   if (key === "geo") return RiMapPin2Line;
   if (key === "devices") return RiComputerLine;
   if (key === "performance") return RiSpeedUpLine;
-  if (key === "settings") return RiSettings3Line;
+  if (key === "settings" || key === "settings-basic") return RiSettings3Line;
+  if (key === "settings-collection") return RiShieldCheckLine;
+  if (key === "settings-plugins") return RiPlugLine;
+  if (key === "settings-rules") return RiFilter2Line;
+  if (key === "settings-danger") return RiAlertLine;
   return RiGlobalLine;
 }
 function normalizePathname(pathname: string): string {
@@ -117,6 +141,7 @@ function isTabActive(
   normalizedPathname: string,
   searchParams: URLSearchParams,
 ): boolean {
+  if (item.active !== undefined) return item.active;
   const itemPath = normalizePathname(item.href.split("?")[0] || item.href);
   if (item.queryKey) {
     const currentValue =
@@ -151,6 +176,7 @@ function globalNavigationSearchParams(
 }
 export const AnalyticsTabs = memo(function AnalyticsTabs({
   items,
+  label,
 }: AnalyticsTabsProps) {
   const pathname = usePathname();
   const searchParams = useLiveSearchParams();
@@ -169,14 +195,22 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
     visible: false,
   });
 
+  // Tabs on their way out keep their last selection.
+  const lastActiveKeyRef = useRef<AnalyticsTabKey | null>(null);
   const pathActiveKey = useMemo(() => {
     const activeItem = items.find((item) =>
       isTabActive(item, normalizedPathname, searchParams),
     );
-    return activeItem?.key ?? items[0]?.key ?? null;
+    if (activeItem) return activeItem.key;
+    const last = lastActiveKeyRef.current;
+    if (last && items.some((item) => item.key === last)) return last;
+    return items[0]?.key ?? null;
   }, [items, normalizedPathname, searchParams]);
 
   const resolvedActiveKey = pathActiveKey;
+  useEffect(() => {
+    lastActiveKeyRef.current = resolvedActiveKey;
+  }, [resolvedActiveKey]);
   const hrefForItem = useCallback(
     (item: AnalyticsTabItem) => {
       const itemPath = normalizePathname(item.href.split("?")[0] || item.href);
@@ -351,7 +385,11 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
         options={HORIZONTAL_SCROLLBAR_OPTIONS}
         scrollElementRef={scrollHostRef}
       >
-        <nav ref={navRef} className="relative flex w-max items-center gap-4">
+        <nav
+          ref={navRef}
+          aria-label={label}
+          className="relative flex w-max items-center gap-4"
+        >
           {items.map((item) => {
             const isActive = resolvedActiveKey === item.key;
             const AnalyticsIcon = getAnalyticsSectionIcon(item.key);
@@ -376,6 +414,11 @@ export const AnalyticsTabs = memo(function AnalyticsTabs({
               >
                 <AnalyticsIcon className="size-3.5" />
                 <span>{item.label}</span>
+                {item.notice && (
+                  <span className="size-1.5 shrink-0 bg-warning-text">
+                    <span className="sr-only">{item.notice}</span>
+                  </span>
+                )}
               </Link>
             );
           })}

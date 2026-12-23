@@ -450,12 +450,14 @@ describe("architecture checker", () => {
         'import { jsx } from "react/jsx-runtime";\nexport { jsx };\n',
       "src/lib/notifications/edge/worker.ts":
         'import { jsx } from "react/jsx-runtime";\nexport { jsx };\n',
-      "src/tracker/runtime.ts": [
+      "packages/sdk-core/src/event.ts":
+        'import { runtime } from "../../sdk-browser/src/runtime";\nexport { runtime };\n',
+      "packages/sdk-browser/src/runtime.ts": [
         'import "react";',
         'import "@tanstack/react-router";',
         'import { worker } from "@/lib/edge/runtime/worker";',
         'import { page } from "@/components/dashboard/shell/page";',
-        "export { worker, page };",
+        "export const runtime = [worker, page];",
         "",
       ].join("\n"),
     };
@@ -468,15 +470,16 @@ describe("architecture checker", () => {
     const violations = collectArchitectureViolations(root);
 
     expect(violations.map(({ rule }) => rule)).toEqual([
+      "tracker-runtime-isolation",
+      "tracker-runtime-isolation",
+      "tracker-runtime-isolation",
+      "tracker-runtime-isolation",
+      "sdk-package-direction",
       "dashboard-concrete-provider",
       "analytics-application-direction",
       "analytics-application-direction",
       "edge-ui-isolation",
       "edge-ui-isolation",
-      "tracker-runtime-isolation",
-      "tracker-runtime-isolation",
-      "tracker-runtime-isolation",
-      "tracker-runtime-isolation",
     ]);
   });
 

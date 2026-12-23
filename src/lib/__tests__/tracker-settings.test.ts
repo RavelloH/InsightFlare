@@ -1,25 +1,27 @@
+import {
+  activePlugins,
+  DEFAULT_TRACKER_FEATURE_SETTINGS,
+} from "@insightflare/sdk-config/plugin-settings";
+import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
+import {
+  hasConflictingBridgeMappings,
+  pausedByBlockingRules,
+  planTrackerBuild,
+} from "@insightflare/sdk-config/settings";
 import { describe, expect, it } from "vitest";
 
 import { previewSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
 import {
   DEFAULT_SITE_SCRIPT_SETTINGS,
   normalizeSiteTrackingConfig,
+  type SiteTrackingConfig,
 } from "@/lib/site-settings";
-import {
-  DEFAULT_TRACKER_FEATURE_SETTINGS,
-  isTrackerFeatureSettings,
-  normalizeTrackerFeatureSettings,
-  pausedByBlockingRules,
-  planTrackerBuild,
-} from "@/lib/tracker-settings";
-import { TRACKER_FEATURES } from "@/tracker/next/config";
+import { acceptsPlugins, pluginPatch, pluginSettings } from "@/test/plugins";
 
 const settings = {
   trackQueryParams: true,
   trackHash: false,
-  ignoreDoNotTrack: false,
-  autoTrackOutboundLinks: false,
-  performanceSampleRate: 100,
+  respectPrivacySignals: true,
 };
 
 describe("tracker feature settings", () => {
@@ -29,14 +31,17 @@ describe("tracker feature settings", () => {
       "https://docs.example/guide",
       "https://other.example/landing",
     ];
-    const enabled = { ...base, outboundUrlHookTargets: approved };
-    expect(isTrackerFeatureSettings(enabled)).toBe(true);
+    const outbound = (...urlHookTargets: string[]) => ({
+      outbound: { urlHookTargets },
+    });
+    expect(acceptsPlugins(outbound(...approved))).toBe(true);
+    const enabled = { ...base, ...outbound(...approved) };
     const common = {
       siteId: "s",
       collectToken: "fixture",
       sessionWindowMs: 1000,
       euMode: false,
-      settings: { ...settings, autoTrackOutboundLinks: true },
+      settings,
       features: enabled,
     };
     expect(planTrackerBuild(common).features).not.toContain("outbound");
@@ -48,21 +53,12 @@ describe("tracker feature settings", () => {
         .outboundUrlHookTargets,
     ).toEqual(approved);
     expect(
-      planTrackerBuild({ ...common, settings }).config.outboundUrlHookTargets,
+      planTrackerBuild(common).config.outboundUrlHookTargets,
     ).toBeUndefined();
-    expect(planTrackerBuild({ ...common, features: base }).features).toContain(
-      "outbound",
-    );
-    const site = normalizeSiteTrackingConfig({
-      siteId: "s",
-      siteDomain: "s.example",
-      trackerFeatures: enabled,
-    });
     expect(
-      previewSiteTrackingConfig("s", site, {
-        settings: { trackerFeatures: base },
-      }).trackerFeatures,
-    ).toEqual(enabled);
+      planTrackerBuild({ ...common, features: { ...base, ...outbound() } })
+        .features,
+    ).toContain("outbound");
     for (const target of [
       "https://docs.example",
       "https://docs.example/guide?x=1",
@@ -73,30 +69,9 @@ describe("tracker feature settings", () => {
       "https://docs.example//guide",
       "https://DOCS.example/guide",
     ]) {
-      const invalid = { ...base, outboundUrlHookTargets: [target] };
-      expect(isTrackerFeatureSettings(invalid)).toBe(false);
-      const normalized = normalizeTrackerFeatureSettings(invalid);
-      expect(normalized.outboundUrlHookTargets).toBeNull();
-      expect(
-        planTrackerBuild({
-          ...common,
-          allowPageUrlHook: true,
-          features: normalized,
-        }).features,
-      ).not.toContain("outbound");
+      expect(acceptsPlugins(outbound(target))).toBe(false);
     }
-    expect(
-      isTrackerFeatureSettings({
-        ...base,
-        outboundUrlHookTargets: [approved[0], approved[0]],
-      }),
-    ).toBe(false);
-    expect(
-      planTrackerBuild({
-        ...common,
-        features: { ...base, outboundUrlHookTargets: [] },
-      }).features,
-    ).toContain("outbound");
+    expect(acceptsPlugins(outbound(approved[0]!, approved[0]!))).toBe(false);
   });
 
   it("leaves supplemental navigation and UI plugins off unless allowed by site projection rules", () => {
@@ -118,13 +93,8 @@ describe("tracker feature settings", () => {
       ],
     };
     const saved = { ...defaults, anchorNavigation, uiInteraction };
-    expect(isTrackerFeatureSettings(saved)).toBe(true);
-    expect(isTrackerFeatureSettings({ ...saved, anchorNavigation: true })).toBe(
-      false,
-    );
-    expect(
-      isTrackerFeatureSettings({ ...saved, uiInteraction: { components: [] } }),
-    ).toBe(false);
+    expect(acceptsPlugins({ anchorNavigation, uiInteraction })).toBe(true);
+    expect(acceptsPlugins({ uiInteraction: { components: [] } })).toBe(false);
     const plan = (features: typeof defaults, pathless404: boolean) =>
       planTrackerBuild({
         siteId: "one",
@@ -170,23 +140,12 @@ describe("tracker feature settings", () => {
       },
     };
     const features = { ...base, ...combo };
-    expect(isTrackerFeatureSettings(features)).toBe(true);
+    expect(acceptsPlugins(combo)).toBe(true);
     expect(
-      isTrackerFeatureSettings({
-        ...features,
+      acceptsPlugins({
         youtube: { ...combo.youtube, mediaTypes: ["audio"] },
       }),
     ).toBe(false);
-    const site = normalizeSiteTrackingConfig({
-      siteId: "s",
-      siteDomain: "s.example",
-      trackerFeatures: features,
-    });
-    expect(
-      previewSiteTrackingConfig("s", site, {
-        settings: { trackerFeatures: base },
-      }).trackerFeatures,
-    ).toMatchObject(combo);
     const common = {
       settings,
       siteId: "s",
@@ -218,7 +177,7 @@ describe("tracker feature settings", () => {
     }
   });
 
-  it("bounds Site Search rules, preserves old-editor settings, and omits the plugin when original policy context is needed", () => {
+  it("bounds Site Search rules and omits the plugin when original policy context is needed", () => {
     const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
     const siteSearch = {
       searchKeys: ["docs"],
@@ -232,7 +191,7 @@ describe("tracker feature settings", () => {
       ],
       terms: [{ term: "pricing guide", alias: "pricing_help" }],
     };
-    expect(isTrackerFeatureSettings({ ...base, siteSearch })).toBe(true);
+    expect(acceptsPlugins({ siteSearch })).toBe(true);
     for (const invalid of [
       { ...siteSearch, termCollection: "full" },
       {
@@ -256,19 +215,7 @@ describe("tracker feature settings", () => {
         routes: [{ ...siteSearch.routes[0], searchKey: "other" }],
       },
     ])
-      expect(isTrackerFeatureSettings({ ...base, siteSearch: invalid })).toBe(
-        false,
-      );
-    const persisted = normalizeSiteTrackingConfig({
-      siteId: "x",
-      siteDomain: "x.example",
-      trackerFeatures: { ...base, siteSearch },
-    });
-    expect(
-      previewSiteTrackingConfig("x", persisted, {
-        settings: { trackerFeatures: base },
-      }).trackerFeatures?.siteSearch,
-    ).toEqual(siteSearch);
+      expect(acceptsPlugins({ siteSearch: invalid })).toBe(false);
     const input = {
       settings,
       features: { ...base, siteSearch },
@@ -283,7 +230,6 @@ describe("tracker feature settings", () => {
     ).toEqual(siteSearch);
   });
   it("rejects conflicts with a preserved Custom DOM or Data Layer target in a partial update", () => {
-    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
     const dataLayer = {
       maxPerMinute: 5,
       rules: [{ source: "sign_up", target: "same_intent", fields: [] }],
@@ -294,24 +240,31 @@ describe("tracker feature settings", () => {
         { source: "if:analytics:menu", target: "same_intent", fields: [] },
       ],
     };
+    const switched = (value: boolean) => (selection: object) =>
+      Object.fromEntries(Object.keys(selection).map((name) => [name, value]));
+    const switchOn = switched(true);
+    const switchOff = switched(false);
     for (const [existing, next] of [
       [{ dataLayer }, { customDom }],
       [{ customDom }, { dataLayer }],
     ]) {
-      const site = normalizeSiteTrackingConfig({
-        siteId: "x",
-        siteDomain: "x.example",
-        trackerFeatures: { ...base, ...existing },
-      });
-      expect(isTrackerFeatureSettings({ ...base, ...next })).toBe(true);
-      expect(isTrackerFeatureSettings({ ...base, ...existing, ...next })).toBe(
-        false,
-      );
-      expect(() =>
+      const save = (patch: object) =>
         previewSiteTrackingConfig("x", site, {
-          settings: { trackerFeatures: { ...base, ...next } },
+          settings: { plugins: patch },
+        });
+      const site = previewSiteTrackingConfig("x", null, {
+        siteDomain: "x.example",
+        settings: { plugins: pluginPatch(existing!) },
+      });
+      expect(() => save(pluginPatch(next!))).toThrow(/distinct sources/);
+      // A plugin that is off claims nothing, and is checked when switched on.
+      const off = pluginPatch({ ...next, ...switchOff(existing!) });
+      const swapped = save(off);
+      expect(() =>
+        previewSiteTrackingConfig("x", swapped, {
+          settings: { plugins: pluginPatch(switchOn(existing!)) },
         }),
-      ).toThrow();
+      ).toThrow(/distinct sources/);
     }
   });
   it("keeps ordinary bridges independent and rejects overlapping sources or targets", () => {
@@ -327,20 +280,19 @@ describe("tracker feature settings", () => {
       maxPerMinute: 10,
       rules: [{ source: "sign_up", target: "signup_intent", fields: [] }],
     };
-    expect(
-      isTrackerFeatureSettings({ ...base, dataLayer: layer, commerce }),
-    ).toBe(true);
+    const conflicts = (features: object) =>
+      hasConflictingBridgeMappings(activePlugins(pluginSettings(features)));
+    expect(conflicts({ dataLayer: layer, commerce })).toBe(false);
     for (const changed of [
       { source: "view_item", target: "other" },
       { source: "other", target: "public_item_view" },
     ])
       expect(
-        isTrackerFeatureSettings({
-          ...base,
+        conflicts({
           dataLayer: { ...layer, rules: [{ ...changed, fields: [] }] },
           commerce,
         }),
-      ).toBe(false);
+      ).toBe(true);
     const build = (pathless404: boolean) =>
       planTrackerBuild({
         siteId: "one",
@@ -389,7 +341,7 @@ describe("tracker feature settings", () => {
     ).not.toHaveProperty("pageUrlHookEnabled");
   });
 
-  it("strictly validates WebMCP opt-in, preserves old-editor writes and omits it for incompatible path rules", () => {
+  it("strictly validates WebMCP opt-in and omits it for incompatible path rules", () => {
     const cfg = {
       toolKeys: ["search_docs"],
       maxConcurrent: 4,
@@ -407,29 +359,9 @@ describe("tracker feature settings", () => {
       { ...cfg, recordErrors: "yes" },
       { ...cfg, unexpected: "secret" },
     ]) {
-      expect(isTrackerFeatureSettings({ ...base, webMcp: invalid })).toBe(
-        false,
-      );
-      expect(
-        normalizeTrackerFeatureSettings({ ...base, webMcp: invalid }),
-      ).not.toHaveProperty("webMcp");
+      expect(acceptsPlugins({ webMcp: invalid })).toBe(false);
     }
-    expect(isTrackerFeatureSettings({ ...base, webMcp: cfg })).toBe(true);
-    const existing = normalizeSiteTrackingConfig({
-      siteId: "one",
-      siteDomain: "one.example",
-      trackerFeatures: { ...base, webMcp: cfg },
-    });
-    expect(
-      previewSiteTrackingConfig("one", existing, {
-        settings: { trackerFeatures: base },
-      }).trackerFeatures?.webMcp,
-    ).toEqual(cfg);
-    expect(
-      previewSiteTrackingConfig("one", existing, {
-        settings: { trackerFeatures: { ...base, webMcp: false } },
-      }).trackerFeatures?.webMcp,
-    ).toBe(false);
+    expect(acceptsPlugins({ webMcp: cfg })).toBe(true);
     const input = {
       siteId: "one",
       collectToken: "t",
@@ -451,10 +383,7 @@ describe("tracker feature settings", () => {
       reportPause: true,
     };
     const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
-    expect(normalizeTrackerFeatureSettings(base)).not.toHaveProperty(
-      "htmlMedia",
-    );
-    expect(isTrackerFeatureSettings({ ...base, htmlMedia })).toBe(true);
+    expect(acceptsPlugins({ htmlMedia })).toBe(true);
     for (const invalid of [
       true,
       { ...htmlMedia, mediaKeys: [] },
@@ -463,23 +392,8 @@ describe("tracker feature settings", () => {
       { ...htmlMedia, milestones: [25, 25] },
       { ...htmlMedia, milestones: [10] },
     ]) {
-      expect(isTrackerFeatureSettings({ ...base, htmlMedia: invalid })).toBe(
-        false,
-      );
-      expect(
-        normalizeTrackerFeatureSettings({ ...base, htmlMedia: invalid }),
-      ).not.toHaveProperty("htmlMedia");
+      expect(acceptsPlugins({ htmlMedia: invalid })).toBe(false);
     }
-    const existing = normalizeSiteTrackingConfig({
-      siteId: "one",
-      siteDomain: "one.example",
-      trackerFeatures: { ...base, htmlMedia },
-    });
-    expect(
-      previewSiteTrackingConfig("one", existing, {
-        settings: { trackerFeatures: base },
-      }).trackerFeatures?.htmlMedia,
-    ).toEqual(htmlMedia);
     const input = {
       siteId: "one",
       collectToken: "t",
@@ -494,41 +408,7 @@ describe("tracker feature settings", () => {
     ).toEqual(htmlMedia);
   });
 
-  it("defaults to the v6 collection set", () => {
-    expect(normalizeTrackerFeatureSettings(undefined)).toEqual(
-      DEFAULT_TRACKER_FEATURE_SETTINGS,
-    );
-  });
-
-  it("rejects invalid writes while preserving independent delivery choices", () => {
-    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
-    expect(isTrackerFeatureSettings(base)).toBe(true);
-    const deferred = { max: 1, ttlSeconds: 3 };
-    const queue = { batch: 2, waitMs: 0, retries: 0, max: 3 };
-    for (const allowDeferred of [false, deferred]) {
-      for (const allowQueue of [false, queue]) {
-        expect(
-          isTrackerFeatureSettings({
-            ...base,
-            deferred: allowDeferred,
-            queue: allowQueue,
-          }),
-        ).toBe(true);
-      }
-    }
-    expect(
-      isTrackerFeatureSettings({ ...base, queue: { ...queue, max: 1 } }),
-    ).toBe(false);
-    expect(isTrackerFeatureSettings({ ...base, queue: true })).toBe(false);
-    expect(
-      isTrackerFeatureSettings({ ...base, queue: { ...queue, waitMs: NaN } }),
-    ).toBe(false);
-    expect(isTrackerFeatureSettings({ ...base, spa: "false" })).toBe(false);
-    expect(isTrackerFeatureSettings({ ...base, flag: true })).toBe(false);
-    expect(isTrackerFeatureSettings({ ...base, click: undefined })).toBe(false);
-  });
-
-  it("accepts only bounded reviewed download selectors and preserves opt-in across legacy editors", () => {
+  it("accepts only bounded reviewed download selectors", () => {
     const features = DEFAULT_TRACKER_FEATURE_SETTINGS;
     const fileDownloads = {
       extensions: ["pdf"],
@@ -536,7 +416,7 @@ describe("tracker feature settings", () => {
       excludedPaths: ["/private/"],
       fileKeys: ["guide"],
     };
-    expect(isTrackerFeatureSettings({ ...features, fileDownloads })).toBe(true);
+    expect(acceptsPlugins({ fileDownloads })).toBe(true);
     for (const bad of [
       { ...fileDownloads, fileKeys: ["private@example.test"] },
       { ...fileDownloads, allowedPaths: ["//elsewhere"] },
@@ -548,24 +428,7 @@ describe("tracker feature settings", () => {
       },
       { ...fileDownloads, extra: true },
     ])
-      expect(
-        isTrackerFeatureSettings({ ...features, fileDownloads: bad }),
-      ).toBe(false);
-    const existing = normalizeSiteTrackingConfig({
-      siteId: "test",
-      siteDomain: "example.com",
-      trackerFeatures: { ...features, fileDownloads },
-    });
-    expect(
-      previewSiteTrackingConfig("test", existing, {
-        settings: { trackerFeatures: features },
-      }).trackerFeatures?.fileDownloads,
-    ).toEqual(fileDownloads);
-    expect(
-      previewSiteTrackingConfig("test", existing, {
-        settings: { trackerFeatures: { ...features, fileDownloads: false } },
-      }).trackerFeatures?.fileDownloads,
-    ).toBe(false);
+      expect(acceptsPlugins({ fileDownloads: bad })).toBe(false);
     const input = {
       siteId: "test",
       collectToken: "t",
@@ -580,22 +443,12 @@ describe("tracker feature settings", () => {
     ).toMatchObject({ config: { fileDownloads } });
   });
 
-  it("validates only bounded exact local error routes without enabling 404 on old sites", () => {
-    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
-    for (const notFound of [
-      false,
-      true,
-      { configuredPaths: ["/404", "/docs/not-found"] },
-    ]) {
-      const submitted = { ...base, notFound };
-      expect(isTrackerFeatureSettings(submitted)).toBe(true);
-      expect(normalizeTrackerFeatureSettings(submitted).notFound).toEqual(
-        notFound,
-      );
-    }
-    expect(normalizeTrackerFeatureSettings(base)).not.toHaveProperty(
-      "notFound",
-    );
+  it("validates only bounded exact local error routes", () => {
+    expect(
+      acceptsPlugins({
+        notFound: { configuredPaths: ["/404", "/docs/not-found"] },
+      }),
+    ).toBe(true);
     for (const notFound of [
       { configuredPaths: ["//elsewhere.test/404"] },
       { configuredPaths: ["/404?person=name"] },
@@ -608,38 +461,27 @@ describe("tracker feature settings", () => {
       { configuredPaths: [], script: "not-allowed" },
       { configuredPaths: "not-an-array" },
     ]) {
-      const submitted = { ...base, notFound };
-      expect(isTrackerFeatureSettings(submitted)).toBe(false);
-      expect(normalizeTrackerFeatureSettings(submitted)).not.toHaveProperty(
-        "notFound",
-      );
+      expect(acceptsPlugins({ notFound })).toBe(false);
     }
   });
 
-  it("preserves site plugin settings for old editors and only ships safe 404 paths", () => {
-    const base = DEFAULT_TRACKER_FEATURE_SETTINGS;
-    const existing = normalizeSiteTrackingConfig({
-      siteId: "one",
-      siteDomain: "one.example",
-      trackerFeatures: { ...base, notFound: { configuredPaths: ["/404"] } },
+  it("only ships safe 404 paths and keeps plugins that were not sent", () => {
+    const save = (site: SiteTrackingConfig | null, selection: object) =>
+      previewSiteTrackingConfig("one", site, {
+        siteDomain: "one.example",
+        settings: { plugins: pluginPatch(selection) },
+      });
+    const existing = save(null, { notFound: { configuredPaths: ["/404"] } });
+    const edited = save(existing, { click: false });
+    expect(activePlugins(edited.plugins)).toMatchObject({
+      notFound: { configuredPaths: ["/404"] },
+      click: false,
+      form: true,
     });
-    const edited = previewSiteTrackingConfig("one", existing, {
-      settings: { trackerFeatures: { ...base, click: false } },
+    expect(save(existing, { notFound: false }).plugins.notFound).toEqual({
+      ...existing.plugins.notFound,
+      enabled: false,
     });
-    expect(edited.trackerFeatures?.notFound).toEqual({
-      configuredPaths: ["/404"],
-    });
-    expect(edited.trackerFeatures?.click).toBe(false);
-    expect(
-      previewSiteTrackingConfig("one", existing, {
-        settings: { trackerFeatures: { ...base, notFound: false } },
-      }).trackerFeatures?.notFound,
-    ).toBe(false);
-    expect(
-      previewSiteTrackingConfig("two", null, {
-        settings: { trackerFeatures: base },
-      }).trackerFeatures,
-    ).not.toHaveProperty("notFound");
     const planInput = {
       siteId: "one",
       collectToken: "t",
@@ -648,8 +490,16 @@ describe("tracker feature settings", () => {
       sessionWindowMs: 1_000,
     };
     expect(
-      planTrackerBuild({ ...planInput, features: existing.trackerFeatures! }),
-    ).toEqual(planTrackerBuild({ ...planInput, features: base }));
+      planTrackerBuild({
+        ...planInput,
+        features: activePlugins(existing.plugins),
+      }),
+    ).toEqual(
+      planTrackerBuild({
+        ...planInput,
+        features: DEFAULT_TRACKER_FEATURE_SETTINGS,
+      }),
+    );
   });
 
   it("names exactly the plugins that blocking rules keep out of the script", () => {
@@ -664,9 +514,10 @@ describe("tracker feature settings", () => {
     // Planning only looks at whether each plugin is configured.
     const features = {
       ...Object.fromEntries(TRACKER_FEATURES.map((name) => [name, {}])),
-      ...DEFAULT_TRACKER_FEATURE_SETTINGS,
-      fileDownloads: true,
-      notFound: true,
+      outbound: { urlHookTargets: [] },
+      vitals: { sampleRate: 100 },
+      fileDownloads: {},
+      notFound: { configuredPaths: [] },
       elementClick: { markers },
       elementImpression: { markers },
       formInteraction: { rules },
@@ -681,10 +532,7 @@ describe("tracker feature settings", () => {
       planTrackerBuild({
         siteId: "one",
         collectToken: "t",
-        settings: {
-          ...DEFAULT_SITE_SCRIPT_SETTINGS,
-          autoTrackOutboundLinks: true,
-        },
+        settings: DEFAULT_SITE_SCRIPT_SETTINGS,
         euMode: false,
         sessionWindowMs: 1_000,
         features,
@@ -702,42 +550,6 @@ describe("tracker feature settings", () => {
         ...features,
         notFound: { configuredPaths: ["/404"] },
       }),
-    ).toBe(false);
-  });
-
-  it("keeps explicit false and clamps delivery options", () => {
-    const normalized = normalizeTrackerFeatureSettings({
-      pageview: false,
-      visitor: "no",
-      deferred: true,
-      queue: { batch: 99, waitMs: -5, retries: 50, max: 1 },
-    });
-    expect(normalized.pageview).toBe(false);
-    expect(normalized.visitor).toBe(true);
-    expect(normalized.deferred).toEqual({ max: 100, ttlSeconds: 1800 });
-    expect(normalized.queue).toEqual({
-      batch: 20,
-      waitMs: 0,
-      retries: 5,
-      max: 20,
-    });
-    expect(
-      normalizeTrackerFeatureSettings({ queue: { enabled: false } }).queue,
-    ).toBe(false);
-    expect(normalizeTrackerFeatureSettings({ deferred: [1] }).deferred).toBe(
-      false,
-    );
-  });
-
-  it("is only persisted when a site stored it", () => {
-    expect(
-      normalizeSiteTrackingConfig({ siteDomain: "a.com" }),
-    ).not.toHaveProperty("trackerFeatures");
-    expect(
-      normalizeSiteTrackingConfig({
-        siteDomain: "a.com",
-        trackerFeatures: { spa: false },
-      }).trackerFeatures?.spa,
     ).toBe(false);
   });
 
@@ -767,18 +579,18 @@ describe("tracker feature settings", () => {
       query: true,
       hash: false,
       window: 1000,
-      ignoreDnt: false,
+      respectPrivacySignals: true,
       vitals: 100,
     });
     const eu = planTrackerBuild({
       siteId: "s",
       collectToken: "t",
-      settings: {
-        ...settings,
-        performanceSampleRate: 0,
-        autoTrackOutboundLinks: true,
+      settings,
+      features: {
+        ...DEFAULT_TRACKER_FEATURE_SETTINGS,
+        vitals: false,
+        outbound: { urlHookTargets: [] },
       },
-      features: DEFAULT_TRACKER_FEATURE_SETTINGS,
       euMode: true,
       sessionWindowMs: 1000,
     });
@@ -790,7 +602,6 @@ describe("tracker feature settings", () => {
       "click",
       "form",
       "outbound",
-      "debug",
     ]);
     expect(eu.config).not.toHaveProperty("vitals");
   });

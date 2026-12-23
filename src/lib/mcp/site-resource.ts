@@ -8,13 +8,10 @@ import {
   createResourceApplicationService,
   privacySettings,
   siteVersion,
+  trackingPlugins,
   trackingSettings,
 } from "@/lib/api-v1/resources/application-service";
-import {
-  applyBlockingRulesPatch,
-  BLOCKING_FIELD_IDS,
-  parseBlockingRules,
-} from "@/lib/blocking";
+import { BLOCKING_FIELD_IDS, parseBlockingRules } from "@/lib/blocking";
 import { createDatabaseRuntime } from "@/lib/db";
 import { ensurePublicSlugAvailable } from "@/lib/edge/admin/sites/handler";
 import {
@@ -317,7 +314,7 @@ export async function readTrackingSettings(
   const normalized = normalizeSiteScriptSettings(current.data);
   return {
     data: {
-      tracking: trackingSettings(normalized, current.data.siteDomain),
+      tracking: trackingSettings(current.data, current.data.siteDomain),
       privacy: privacySettings(normalized),
       blocking: blockingSettings(current.data),
     },
@@ -354,10 +351,7 @@ export async function updateTrackingSettings(
     const before = current.data!;
     const after = previewSiteTrackingConfig(siteId, before, patch);
     const publicSettings = (config: typeof before) => ({
-      ...trackingSettings(
-        normalizeSiteScriptSettings(config),
-        config.siteDomain,
-      ),
+      ...trackingSettings(config, config.siteDomain),
       ...privacySettings(normalizeSiteScriptSettings(config)),
       blocking: blockingSettings(config).fields,
     });
@@ -384,7 +378,9 @@ export async function updateTrackingSettings(
     // Use exactly the Web settings rule parser. Do not silently truncate,
     // flatten or reinterpret rule layers.
     try {
-      applyBlockingRulesPatch(current.data, input.data);
+      previewSiteTrackingConfig(siteId, current.data, {
+        blockingPatch: input.data,
+      });
     } catch {
       throw Error("validation_failed");
     }
@@ -418,16 +414,18 @@ export async function updateTrackingSettings(
     if (data.trackQuery !== undefined)
       settings.trackQueryParams = data.trackQuery;
     if (data.trackHash !== undefined) settings.trackHash = data.trackHash;
-    if (data.autoTrackOutboundLinks !== undefined)
-      settings.autoTrackOutboundLinks = data.autoTrackOutboundLinks;
     if (data.trackingStrength !== undefined)
       settings.trackingStrength = data.trackingStrength;
     if (data.allowedDomains !== undefined)
       settings.domainWhitelist = data.allowedDomains.slice(1);
     if (data.excludedPaths !== undefined)
       settings.pathBlacklist = data.excludedPaths;
-    if (data.trackWebVitals !== undefined)
-      settings.performanceSampleRate = data.trackWebVitals ? 100 : 0;
+    settings.plugins = trackingPlugins(data);
+    try {
+      previewSiteTrackingConfig(siteId, current.data, { settings });
+    } catch {
+      throw Error("validation_failed");
+    }
     if (input.dryRun)
       return previewSettings({ siteDomain: current.data.siteDomain, settings });
     const next = await upsertSiteTrackingConfigVersioned(
@@ -437,10 +435,7 @@ export async function updateTrackingSettings(
       input.expectedVersion,
     );
     return {
-      data: trackingSettings(
-        normalizeSiteScriptSettings(next.data),
-        next.data.siteDomain,
-      ),
+      data: trackingSettings(next.data, next.data.siteDomain),
       version: next.version,
     };
   }
@@ -449,7 +444,7 @@ export async function updateTrackingSettings(
   if (signal?.aborted) throw Error("cancelled");
   const settings: Record<string, unknown> = {};
   if (data.respectDoNotTrack !== undefined)
-    settings.ignoreDoNotTrack = !data.respectDoNotTrack;
+    settings.respectPrivacySignals = data.respectDoNotTrack;
   if (data.euMode !== undefined)
     settings.trackingStrength = data.euMode ? "weak" : "strong";
   if (input.dryRun)

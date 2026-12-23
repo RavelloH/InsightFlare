@@ -1,6 +1,6 @@
+import { isRevenueCurrency } from "@insightflare/sdk-core/currencies";
 import { z } from "zod";
 
-import { isRevenueCurrency } from "@/lib/events/currencies";
 import { FILTER_DSL_MAX_LENGTH } from "@/lib/filter-contract";
 import { analyticsFilterDefinition } from "@/lib/filter-contract/filter-registry";
 import type {

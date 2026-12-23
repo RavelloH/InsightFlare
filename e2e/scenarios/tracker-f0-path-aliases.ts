@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
+import { pluginPatch } from "../../src/test/plugins";
 import { apiRequest, siteQueryPathForWindow } from "../support/api";
 import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
@@ -151,13 +152,13 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
           config: {
             trackingStrength: "strong",
             domainWhitelist: [hostname],
-            autoTrackOutboundLinks: false,
             botProtectionEnabled: false,
-            performanceSampleRate: 0,
             trackQueryParams: false,
             trackHash: false,
             pathBlacklist: siteId === siteA ? [rawBlocked, blockedTarget] : [],
-            trackerFeatures: {
+            plugins: pluginPatch({
+              outbound: false,
+              vitals: false,
               visitor: true,
               hints: false,
               pageview: false,
@@ -168,7 +169,7 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
               debug: false,
               deferred: false,
               queue: false,
-            },
+            }),
           },
         });
         expect(setup.status).toBe(200);
@@ -184,7 +185,7 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
         .map(({ from, to }) => from + " | " + to)
         .join("\n");
       await page.goto(
-        origin + "/en/app/" + username + "/path-alias-a/settings",
+        origin + "/en/app/" + username + "/path-alias-a/settings?section=rules",
       );
       const openRules = () =>
         page.getByRole("button", { name: /^Path grouping/ }).click();
@@ -218,7 +219,7 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
             new URL(r.url()).pathname === configEndpoint &&
             r.request().method() === "POST",
         ),
-        page.getByRole("button", { name: "Save rules", exact: true }).click(),
+        page.getByRole("button", { name: "Save Changes", exact: true }).click(),
       ]);
       expect(saved.status()).toBe(200);
       expect(saved.request().postDataJSON()).toEqual({
@@ -243,6 +244,9 @@ export function registerTrackerF0ExactAliases(x: E2eContext) {
           })
         ).status,
       ).toBe(200);
+      await expect(
+        page.getByRole("button", { name: "Save Changes", exact: true }),
+      ).toHaveCount(0);
       await page.reload();
       await openRules();
       await expect(editor).toHaveValue(savedText);

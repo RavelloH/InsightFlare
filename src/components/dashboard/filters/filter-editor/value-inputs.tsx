@@ -1,4 +1,8 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import {
+  STORED_EVENT_SOURCES,
+  type StoredEventSource,
+} from "@insightflare/sdk-core/registry";
 import { AutoResizer } from "@insightflare/ui/auto-resizer";
 import { AutoTransition } from "@insightflare/ui/auto-transition";
 import { Button } from "@insightflare/ui/button";
@@ -45,10 +49,6 @@ import {
 } from "@/lib/dashboard/filter-country-values";
 import type { TimeWindow } from "@/lib/dashboard/query-state";
 import type { EventField } from "@/lib/dashboard-api/client/edge";
-import {
-  STORED_EVENT_SOURCES,
-  type StoredEventSource,
-} from "@/lib/events/registry";
 import { type RegisteredFilterField } from "@/lib/filter-contract/filter-registry";
 import {
   analyticsFilterRegistry,

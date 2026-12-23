@@ -3,11 +3,11 @@
 import assert from "node:assert/strict";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 
+import { assembleTracker } from "@insightflare/sdk-browser/assemble";
+import { TRACKER_FRAGMENTS } from "@insightflare/sdk-browser/fragments.generated";
+import type { TrackerFeature } from "@insightflare/sdk-config/plugins";
+import type { RuntimeConfig } from "@insightflare/sdk-config/runtime";
 import { chromium } from "@playwright/test";
-
-import { assembleTracker } from "../src/tracker/next/assemble";
-import type { RuntimeConfig, TrackerFeature } from "../src/tracker/next/config";
-import { TRACKER_FRAGMENTS } from "../src/tracker/next/fragments.generated";
 
 async function main() {
   const markers = [{ key: "pro_cta", group: "plans" }, { key: "later" }];
@@ -15,7 +15,7 @@ async function main() {
     site: "demo",
     token: "fixture",
     window: 60000,
-    ignoreDnt: true,
+    respectPrivacySignals: false,
     query: true,
     hash: true,
     elementClick: { markers },

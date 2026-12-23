@@ -11,6 +11,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  holdPageTransition,
   navigateWithTransition,
   registerPageTransitionHandler,
 } from "@/lib/page-transition";
@@ -42,6 +43,25 @@ describe("page transition navigation", () => {
     expect(mockRouter.push).not.toHaveBeenCalled();
     expect(mockRouter.replace).not.toHaveBeenCalled();
 
+    unregister();
+  });
+
+  it("skips the transition while leaving may still be refused", () => {
+    const handler = vi.fn();
+    const unregister = registerPageTransitionHandler(handler);
+    const mockRouter = router();
+    const release = holdPageTransition();
+
+    navigateWithTransition(mockRouter, "/held");
+    expect(handler).not.toHaveBeenCalled();
+    expect(mockRouter.push).toHaveBeenCalledWith("/held", {
+      scroll: undefined,
+    });
+
+    release();
+    release();
+    navigateWithTransition(mockRouter, "/target");
+    expect(handler).toHaveBeenCalledOnce();
     unregister();
   });
 

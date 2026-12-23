@@ -8,11 +8,13 @@ import { allowsPathless404 } from "@/lib/tracker-settings";
 import { AnimatedMessage } from "./animated-message";
 
 export function readPageUrlHookSettings(raw: unknown) {
+  const rules = parseBlockingRules(raw);
   return {
+    hasQueryRules: rules.fields.queryParameters.rules.length > 0,
     pageUrlHookEnabled:
       (raw as { pageUrlHookEnabled?: unknown } | null)?.pageUrlHookEnabled ===
       true,
-    pageUrlHookAllowed: allowsPathless404(parseBlockingRules(raw)),
+    pageUrlHookAllowed: allowsPathless404(rules),
   };
 }
 
@@ -41,7 +43,7 @@ export function PageUrlHookOption({
 }) {
   const id = "site-settings-page-url-hook";
   return (
-    <div className="flex items-start justify-between gap-4 border-t pt-3">
+    <div className="flex items-start justify-between gap-4">
       <div className="space-y-1">
         <Label htmlFor={id}>{copy.pageUrlHookLabel}</Label>
         <p id={id + "-help"} className="text-xs text-muted-foreground">

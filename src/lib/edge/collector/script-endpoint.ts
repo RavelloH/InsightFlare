@@ -1,3 +1,11 @@
+import { assembleTracker } from "@insightflare/sdk-browser/assemble";
+import {
+  TRACKER_BUILD,
+  TRACKER_FRAGMENTS,
+} from "@insightflare/sdk-browser/fragments.generated";
+import { activePlugins } from "@insightflare/sdk-config/plugin-settings";
+import { planTrackerBuild } from "@insightflare/sdk-config/settings";
+
 import { matchBlockingRules, parseBlockingRules } from "@/lib/blocking";
 import {
   COLLECT_TOKEN_TTL_SECONDS,
@@ -12,16 +20,7 @@ import {
 import type { Env } from "@/lib/edge/types";
 import { resolveSessionWindowMinutes } from "@/lib/edge/utils";
 import { sha256Hex } from "@/lib/sha256";
-import {
-  allowsPathless404,
-  DEFAULT_TRACKER_FEATURE_SETTINGS,
-  planTrackerBuild,
-} from "@/lib/tracker-settings";
-import { assembleTracker } from "@/tracker/next/assemble";
-import {
-  TRACKER_BUILD,
-  TRACKER_FRAGMENTS,
-} from "@/tracker/next/fragments.generated";
+import { allowsPathless404 } from "@/lib/tracker-settings";
 const SCRIPT_RESPONSE_CACHE_NAME = "insightflare-script-cache";
 const SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 10 * 60;
 const MAX_SCRIPT_RESPONSE_CACHE_TTL_SECONDS = 24 * 60 * 60;
@@ -72,9 +71,7 @@ function settingsFingerprint(input: {
   trackingStrength: "strong" | "smart" | "weak";
   trackQueryParams: boolean;
   trackHash: boolean;
-  ignoreDoNotTrack: boolean;
-  autoTrackOutboundLinks: boolean;
-  performanceSampleRate: number;
+  respectPrivacySignals: boolean;
   siteDomain: string;
   sessionWindowMinutes: number;
 }): string {
@@ -82,9 +79,7 @@ function settingsFingerprint(input: {
     input.trackingStrength,
     input.trackQueryParams ? "1" : "0",
     input.trackHash ? "1" : "0",
-    input.ignoreDoNotTrack ? "1" : "0",
-    input.autoTrackOutboundLinks ? "1" : "0",
-    String(input.performanceSampleRate),
+    input.respectPrivacySignals ? "1" : "0",
     input.siteDomain,
     String(input.sessionWindowMinutes),
   ].join("|");
@@ -161,12 +156,7 @@ export async function handleTrackerScriptRequest(
   const sessionWindowMinutes = resolveSessionWindowMinutes(env);
   const ttlSeconds = resolveScriptCacheTtlSeconds(env);
   const clientIp = requestIp(request);
-  const performanceSampleRate = Math.max(
-    0,
-    Math.min(100, Number(settings.performanceSampleRate || 0)),
-  );
-  const trackerFeatures =
-    settings.trackerFeatures ?? DEFAULT_TRACKER_FEATURE_SETTINGS;
+  const trackerFeatures = activePlugins(settings.plugins);
   const fingerprint = [
     `sdk-v7-${TRACKER_BUILD}`,
     JSON.stringify(trackerFeatures),
@@ -181,8 +171,6 @@ export async function handleTrackerScriptRequest(
     ]),
     settingsFingerprint({
       ...settings,
-      autoTrackOutboundLinks: settings.autoTrackOutboundLinks,
-      performanceSampleRate,
       sessionWindowMinutes,
     }),
   ].join("|");
@@ -256,7 +244,7 @@ export async function handleTrackerScriptRequest(
     trackerFeatures.vimeo
   ) {
     pathless404 = allowsWithheldUrl;
-    if (rule.ok && typeof notFound === "object") {
+    if (rule.ok && notFound) {
       allowed404Paths = notFound.configuredPaths.filter(
         (pathname) =>
           matchBlockingRules(rule, { pathname }).fields.paths.decision ===
@@ -267,7 +255,7 @@ export async function handleTrackerScriptRequest(
   const plan = planTrackerBuild({
     siteId,
     collectToken,
-    settings: { ...settings, performanceSampleRate },
+    settings,
     features: trackerFeatures,
     euMode,
     sessionWindowMs,
