@@ -4,7 +4,6 @@ import {
   assembleTracker,
   scriptJson,
   TrackerAssemblyFailure,
-  trackerFragmentKeys,
   trackerModules,
 } from "../src/assemble";
 import {
@@ -17,7 +16,6 @@ import type {
   TrackerModule,
 } from "@insightflare/sdk-config/plugins";
 import { TRACKER_FRAGMENTS } from "../src/fragments.generated";
-import { TRACKER_FRAGMENT_BYTES } from "../src/plugin-sizes.generated";
 import { BASE_CONFIG, defaultConfig, load } from "./harness";
 
 // Preserve all deployed combinations without making the gate exponential
@@ -70,20 +68,6 @@ function* expandedCases<T>(features: readonly T[]): Generator<readonly T[]> {
 const SEPARATORS = String.fromCharCode(0x2028, 0x2029);
 
 describe("assembly", () => {
-  it("reports the size of exactly the fragments it ships", () => {
-    for (const features of expandedCases(TRACKER_FEATURES)) {
-      const config = defaultConfig([...features]);
-      const keys = trackerFragmentKeys(features, config);
-      const code = keys.map((key) => TRACKER_FRAGMENTS[key]).join("");
-      expect(assembleTracker(TRACKER_FRAGMENTS, features, config)).toContain(
-        code,
-      );
-      expect(
-        keys.reduce((sum, key) => sum + TRACKER_FRAGMENT_BYTES[key], 0),
-      ).toBe(new TextEncoder().encode(code).length);
-    }
-  });
-
   it("ships only the selected fragments and their shared code, in order", () => {
     for (const features of combinations()) {
       const config = defaultConfig(features);

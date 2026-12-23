@@ -2088,7 +2088,9 @@ siteSettings:
     elementVisibleMs: "需要停留的时长（毫秒）"
     elementMaxObserved: "每页最多观察的元素数"
     notFoundPathsHint: "每行一个路径，例如 /404。网站有专门的错误页时填写。"
-    sizeHint: "脚本压缩前的大小，包含 SDK 核心。多个插件共用的代码只计算一次。"
+    sizeHint: "按 gzip 压缩估算，包含 SDK 核心和此网站的设置，实际大小可能略有不同。多个插件共用的代码只计算一次。"
+    compressedSize: "约 {size}"
+    uncompressedSize: "压缩前 {size}"
     filters:
       label: "筛选插件"
       all: "全部"
@@ -2124,8 +2126,8 @@ siteSettings:
       privacyBlocked: "隐私模式下不启用"
       rulesBlocked: 因屏蔽规则暂停
     metadata:
-      adds: "开启后增加"
-      saves: "关闭后减少"
+      adds: "开启后约增加"
+      saves: "关闭后约减少"
       usage: "使用方式"
       runtime: "按页面关闭"
       projectOnly: "仅整站设置"

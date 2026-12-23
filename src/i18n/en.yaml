@@ -2120,7 +2120,9 @@ siteSettings:
     elementVisibleMs: "Time on screen needed (ms)"
     elementMaxObserved: "Max elements per page"
     notFoundPathsHint: "One path per line, such as /404. Add these if your site has dedicated error pages."
-    sizeHint: "The script's size before compression, including the SDK core. Code shared by several plugins is counted once."
+    sizeHint: "Estimated with gzip compression, including the SDK core and this site's settings. The actual size may differ slightly. Code shared by several plugins is counted once."
+    compressedSize: "About {size}"
+    uncompressedSize: "{size} uncompressed"
     filters:
       label: "Filter plugins"
       all: "All"
@@ -2156,8 +2158,8 @@ siteSettings:
       privacyBlocked: "Off in privacy mode"
       rulesBlocked: Paused by blocking rules
     metadata:
-      adds: "Adds"
-      saves: "Turning off saves"
+      adds: "Adds about"
+      saves: "Turning off saves about"
       usage: "Setup"
       runtime: "Turn off per page"
       projectOnly: "Whole site only"

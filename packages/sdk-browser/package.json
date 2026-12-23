@@ -8,8 +8,7 @@
   "exports": {
     "./assemble": "./src/assemble.ts",
     "./client": "./src/client.ts",
-    "./fragments.generated": "./src/fragments.generated.ts",
-    "./plugin-sizes.generated": "./src/plugin-sizes.generated.ts"
+    "./fragments.generated": "./src/fragments.generated.ts"
   },
   "dependencies": {
     "@insightflare/sdk-config": "workspace:*",

@@ -2091,7 +2091,9 @@ siteSettings:
     elementVisibleMs: "需要停留的時間（毫秒）"
     elementMaxObserved: "每頁最多觀察的元素數"
     notFoundPathsHint: "每行一個路徑，例如 /404。網站有專用的錯誤頁時填寫。"
-    sizeHint: "指令碼壓縮前的大小，包含 SDK 核心。多個外掛共用的程式碼只計算一次。"
+    sizeHint: "以 gzip 壓縮估算，包含 SDK 核心與此網站的設定，實際大小可能略有不同。多個外掛共用的程式碼只計算一次。"
+    compressedSize: "約 {size}"
+    uncompressedSize: "壓縮前 {size}"
     filters:
       label: "篩選外掛"
       all: "全部"
@@ -2127,8 +2129,8 @@ siteSettings:
       privacyBlocked: "隱私模式下不啟用"
       rulesBlocked: 因封鎖規則暫停
     metadata:
-      adds: "開啟後增加"
-      saves: "關閉後減少"
+      adds: "開啟後約增加"
+      saves: "關閉後約減少"
       usage: "使用方式"
       runtime: "依頁面關閉"
       projectOnly: "僅限整站設定"

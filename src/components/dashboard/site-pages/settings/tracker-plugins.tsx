@@ -1,7 +1,5 @@
 import type { ReactNode } from "react";
 import { useRef, useState } from "react";
-import { trackerFragmentKeys } from "@insightflare/sdk-browser/assemble";
-import { TRACKER_FRAGMENT_BYTES } from "@insightflare/sdk-browser/plugin-sizes.generated";
 import { validAnchor, validUi } from "@insightflare/sdk-config/anchor-ui";
 import type { CommerceConfig } from "@insightflare/sdk-config/commerce-bridge";
 import type { ElementMarker } from "@insightflare/sdk-config/element-observations";
@@ -79,6 +77,7 @@ import {
 import type { TrackingStrength } from "@/lib/site-settings";
 
 import { AnimatedMessage } from "./animated-message";
+import { formatScriptSize, useScriptSizes } from "./script-size";
 import { SettingsTextarea } from "./settings-textarea";
 import {
   BindingEditor,
@@ -505,6 +504,8 @@ type PluginsCopy = {
     { behavior: string; impact: string; usage: string }
   >;
   sizeHint: string;
+  compressedSize: string;
+  uncompressedSize: string;
   filters: Record<PluginFilter | "label" | "search" | "empty", string>;
   selectedCount: string;
   selectedSize: string;
@@ -580,8 +581,8 @@ function TrackerPluginCard({
 }: {
   feature: PluginCardFeature;
   copy: PluginsCopy;
-  /** What it adds to the script next to the other selected plugins. */
-  bytes: number;
+  /** Compressed size next to the other selected plugins, once measured. */
+  bytes: number | undefined;
   enabled: boolean;
   previousEnabled: boolean;
   changed: boolean;
@@ -664,7 +665,7 @@ function TrackerPluginCard({
                 data-plugin-bytes={bytes}
                 className="font-medium tabular-nums"
               >
-                {bytes.toLocaleString()} B
+                {formatScriptSize(bytes)}
               </dd>
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
@@ -983,17 +984,7 @@ export function TrackerPlugins({
     allowPageUrlHook: outboundUrlHookAvailable,
     allowPathlessDownloads: withheldUrlsAllowed,
   });
-  const scriptBytes = (names: readonly PluginCardFeature[]) =>
-    trackerFragmentKeys(names, plan.config).reduce(
-      (sum, key) => sum + TRACKER_FRAGMENT_BYTES[key],
-      0,
-    );
-  const bytes = scriptBytes(plan.features);
-  /** Shared code only counts if no other selected plugin already needs it. */
-  function addedBytes(feature: PluginCardFeature) {
-    const others = plan.features.filter((name) => name !== feature);
-    return scriptBytes([...others, feature]) - scriptBytes(others);
-  }
+  const sizes = useScriptSizes(plan);
   const outboundTargetsChanged = isChanged(
     value.outboundUrlHookTargets,
     saved.outboundUrlHookTargets,
@@ -1052,7 +1043,9 @@ export function TrackerPlugins({
       feature,
       copy,
       bytes:
-        enabled && !plan.features.includes(feature) ? 0 : addedBytes(feature),
+        enabled && !plan.features.includes(feature)
+          ? 0
+          : sizes?.plugins[feature],
       enabled,
       previousEnabled: Boolean(previous),
       changed: isChanged(current, previous),
@@ -2215,17 +2208,31 @@ export function TrackerPlugins({
     <div className="space-y-8 lg:col-span-2">
       <Card>
         <CardContent
-          data-plugin-total={bytes}
+          data-plugin-total={sizes?.compressed}
           className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4"
         >
           <div className="flex flex-wrap items-start gap-x-8 gap-y-3">
             {[
               {
                 label: copy.selectedCount,
-                value: selected.length,
+                value: selected.length.toLocaleString(),
                 unit: `/ ${features.length}`,
               },
-              { label: copy.selectedSize, value: bytes, unit: "B" },
+              {
+                label: copy.selectedSize,
+                value: sizes
+                  ? copy.compressedSize.replace(
+                      "{size}",
+                      formatScriptSize(sizes.compressed),
+                    )
+                  : "—",
+                unit:
+                  sizes &&
+                  copy.uncompressedSize.replace(
+                    "{size}",
+                    formatScriptSize(sizes.raw),
+                  ),
+              },
             ].map((item) => (
               <div key={item.label} className="space-y-1">
                 <p className="text-xs text-muted-foreground">{item.label}</p>
@@ -2238,7 +2245,7 @@ export function TrackerPlugins({
                     type="fade"
                     className="inline-block"
                   >
-                    {item.value.toLocaleString()}
+                    {item.value}
                   </AutoTransition>{" "}
                   <span className="text-sm font-normal text-muted-foreground">
                     {item.unit}

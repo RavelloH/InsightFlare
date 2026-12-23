@@ -2093,7 +2093,9 @@ siteSettings:
     elementVisibleMs: "必要な表示時間（ミリ秒）"
     elementMaxObserved: "1 ページあたりの最大要素数"
     notFoundPathsHint: "/404 のように 1 行に 1 件入力します。専用のエラーページがある場合に指定してください。"
-    sizeHint: "SDK 本体を含む、圧縮前のスクリプトサイズです。複数のプラグインで共有するコードは 1 回だけ計算します。"
+    sizeHint: "gzip 圧縮での推定値です。SDK 本体とこのサイトの設定を含みます。実際のサイズとは少し異なる場合があります。複数のプラグインで共有するコードは 1 回だけ計算します。"
+    compressedSize: "約 {size}"
+    uncompressedSize: "圧縮前 {size}"
     filters:
       label: "プラグインを絞り込む"
       all: "すべて"
@@ -2129,8 +2131,8 @@ siteSettings:
       privacyBlocked: "プライバシーモードでは無効"
       rulesBlocked: ブロックルールにより一時停止中
     metadata:
-      adds: "有効にすると増加"
-      saves: "無効にすると削減"
+      adds: "有効にすると増加（約）"
+      saves: "無効にすると削減（約）"
       usage: "使い方"
       runtime: "ページごとの無効化"
       projectOnly: "サイト全体のみ"

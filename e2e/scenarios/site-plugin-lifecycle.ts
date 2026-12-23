@@ -448,7 +448,7 @@ export function registerSitePluginLifecycle(x: E2eContext) {
           card.locator("[data-slot=card-description]"),
         ).not.toBeEmpty();
         await expect(card.locator("[data-plugin-bytes]")).toHaveText(
-          /^[\d,]+ B$/,
+          /^[\d.]+ K?B$/,
         );
         await expect(card.locator("[data-plugin-status]")).toHaveCount(0);
         await expect(card.locator("[data-plugin-metadata]")).toBeVisible();

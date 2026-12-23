@@ -22,6 +22,15 @@ vi.mock("@insightflare/ui/auto-resizer", () => ({
 }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
+/** Sizes are measured in the background. */
+const settled = (check: () => void) =>
+  vi.waitFor(async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    check();
+  }, 4000);
+
 describe("per-plugin layout", () => {
   it.each(["en", "ja", "zh", "zh-tw"] as const)(
     "shows each plugin once under a localized heading in %s",
@@ -163,18 +172,16 @@ describe("finding plugins and their sizes", () => {
       text,
     );
 
-  it("changes the total by what the plugin says, counting shared code once", async () => {
+  it("shows what the script and each plugin weigh, and updates them", async () => {
+    await settled(() => expect(total()).toBeGreaterThan(0));
     const before = total();
-    const alone = size("youtube");
     const vimeo = size("vimeo");
     await toggle("youtube");
-    expect(total()).toBe(before + alone);
-    // Turning it off again saves the same amount.
-    expect(size("youtube")).toBe(alone);
+    await settled(() => expect(total()).toBeGreaterThan(before));
     // The player code is there now, so Vimeo needs less.
     expect(size("vimeo")).toBeLessThan(vimeo);
     await toggle("youtube");
-    expect(total()).toBe(before);
+    await settled(() => expect(total()).toBe(before));
   });
 
   it("filters by text and state without dropping unfinished edits", async () => {
@@ -487,13 +494,15 @@ describe("per-plugin form and copy settings", () => {
           ?.value;
       expect(formCard.querySelector("[data-rule-row]")).toBeNull();
       expect(copyName()).toBe("snippet");
-      expect(
-        Number(
-          copyCard
-            .querySelector("[data-plugin-bytes]")
-            ?.getAttribute("data-plugin-bytes"),
-        ),
-      ).toBeGreaterThan(0);
+      await settled(() =>
+        expect(
+          Number(
+            copyCard
+              .querySelector("[data-plugin-bytes]")
+              ?.getAttribute("data-plugin-bytes"),
+          ),
+        ).toBeGreaterThan(0),
+      );
       await act(async () => {
         (
           formCard.querySelector('[role="switch"]') as HTMLButtonElement
