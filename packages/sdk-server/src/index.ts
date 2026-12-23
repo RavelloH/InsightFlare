@@ -24,7 +24,7 @@ export interface InsightFlareServerOptions {
   /** Longest shutdown() keeps trying before it gives up. Default 10000. */
   shutdownTimeoutMs?: number;
   /** Called for every event that will not be delivered. */
-  onError?: (error: DeliveryError) => void;
+  onError?: (error: DeliveryError) => unknown;
   fetch?: typeof fetch;
 }
 
