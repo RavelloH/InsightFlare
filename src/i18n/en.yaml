@@ -1575,12 +1575,16 @@ funnels:
 revenue:
   title: "Revenue"
   subtitle: "Confirmed purchases and refunds reported by your server. Analytics totals, not an accounting ledger."
-  empty: "No orders in this range"
-  emptyHint: "Report purchases from your server as described below to see revenue here."
-  emptyFiltered: "No orders match the filter"
-  emptyFilteredHint: "Change the filter or the time range to see other orders."
   loadFailed: "Revenue could not be loaded."
   currency: "Currency"
+  originalCurrencies: "Original currencies"
+  convertTo: "Convert to"
+  convertedTo: "Converted to {currency}"
+  searchCurrency: "Search by code or name"
+  convertedNotice: "All orders are converted to {currency} at the rate of the day of purchase (UTC). Refunds use the rate of their order."
+  provisionalNotice: "Rates for the last few days are not published yet, so the latest earlier rate is used and amounts may still change slightly."
+  unconvertedNotice: "Orders without an exchange rate, not included: {orders} (refunds: {refunds})."
+  ratesUnavailable: "Exchange rates are not available right now. Amounts are shown in their original currency."
   kind: "Order type"
   allKinds: "All order types"
   kindOneTime: "One-time"
@@ -2528,9 +2532,16 @@ siteSettings:
     protection:
       title: "Bot traffic"
       description: "Choose whether automated visits are recorded."
+    reports:
+      title: "Reports"
+      description: "Choose how reports are shown by default."
     danger:
       title: "Danger zone"
       description: "Transfer or delete this project."
+  revenueCurrency:
+    title: "Revenue currency"
+    description: "The revenue page converts all orders to this currency by default. You can still switch on the page. Only currency codes are sent to the exchange rate service, never order data."
+    none: "Do not convert"
   unsaved:
     message: "You have unsaved changes."
     invalid: "Some settings need attention before you can save."

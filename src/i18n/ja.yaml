@@ -1565,12 +1565,16 @@ funnels:
 revenue:
   title: "収益"
   subtitle: "サーバーから報告された確定済みの購入と返金を集計します。会計帳簿ではなく分析用の値です。"
-  empty: "この期間に注文はありません"
-  emptyHint: "下記の手順でサーバーから購入を送信すると、ここに収益が表示されます。"
-  emptyFiltered: "フィルターに一致する注文はありません"
-  emptyFilteredHint: "フィルターまたは期間を変更すると、他の注文を確認できます。"
   loadFailed: "収益を読み込めませんでした。"
   currency: "通貨"
+  originalCurrencies: "元の通貨"
+  convertTo: "換算先"
+  convertedTo: "{currency} に換算"
+  searchCurrency: "通貨コードまたは名称で検索"
+  convertedNotice: "すべての注文を購入日（UTC）のレートで {currency} に換算しています。返金には元の注文のレートを使用します。"
+  provisionalNotice: "直近数日のレートは未公開のため、それ以前の最新レートを使用しています。金額は後でわずかに変わる場合があります。"
+  unconvertedNotice: "ほかに注文 {orders} 件、返金 {refunds} 件は利用できるレートがないため、含まれていません。"
+  ratesUnavailable: "現在、為替レートを取得できません。元の通貨で表示しています。"
   kind: "注文の種類"
   allKinds: "すべての種類"
   kindOneTime: "単発購入"
@@ -2501,9 +2505,16 @@ siteSettings:
     protection:
       title: "ボットのトラフィック"
       description: "自動プログラムによる訪問を記録するかどうかを設定します。"
+    reports:
+      title: "レポート"
+      description: "レポートの既定の表示方法を設定します。"
     danger:
       title: "危険な操作"
       description: "プロジェクトを移管または削除します。"
+  revenueCurrency:
+    title: "収益の通貨"
+    description: "収益ページでは、既定ですべての注文をこの通貨に換算します。ページ上で切り替えることもできます。為替レートサービスに送信するのは通貨コードのみで、注文データは送信しません。"
+    none: "換算しない"
   unsaved:
     message: "未保存の変更があります。"
     invalid: "修正が必要な設定があるため、まだ保存できません。"

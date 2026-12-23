@@ -90,7 +90,16 @@ const jpy: RevenueCurrencyReport = {
 const report = (
   currencies: RevenueCurrencyReport[],
   unmatchedRefunds = 0,
+  reporting: Partial<RevenueReport["reporting"]> = {},
 ): RevenueReport => ({
+  reporting: {
+    siteCurrency: null,
+    currency: null,
+    originals: [],
+    provisional: false,
+    unavailable: false,
+    ...reporting,
+  },
   timestamps: [0, 86_400_000, 172_800_000],
   visitors: 80,
   currencies,
@@ -110,6 +119,7 @@ describe("revenue numbers", () => {
       previous: { ...usd, orders: 2, refundsMinor: "125" },
       visitors: 80,
       previousVisitors: 40,
+      exponent: 2,
       comparisonLabel: "Before",
     });
     const byId = Object.fromEntries(items.map((item) => [item.id, item]));
@@ -139,6 +149,7 @@ describe("revenue numbers", () => {
       previous: undefined,
       visitors: 80,
       previousVisitors: 40,
+      exponent: 2,
       comparisonLabel: "Before",
     });
     expect(gross).toMatchObject({ detail: "Before: 0.00", change: undefined });
@@ -153,6 +164,7 @@ describe("revenue numbers", () => {
       previous: null,
       visitors: 80,
       previousVisitors: 40,
+      exponent: 2,
       comparisonLabel: "",
     });
     expect(items.every((item) => item.detail)).toBe(true);
@@ -169,6 +181,7 @@ describe("revenue numbers", () => {
           previous,
           visitors,
           previousVisitors: 40,
+          exponent: 2,
           comparisonLabel: "Before",
         }).map((item) => [item.id, item]),
       );
@@ -393,7 +406,7 @@ describe("RevenueClientPage", () => {
       expect.anything(),
       expect.objectContaining({ currency: "USD", dimension: "country" }),
     );
-    expect(container.textContent).toContain(`${labels.unmatchedRefunds}: 3`);
+    await shows(`${labels.unmatchedRefunds}: 3`);
     await shows(labels.unattributed);
     await shows("order-1");
     expect(row("order-1").textContent).toContain(labels.refundPartial);
@@ -468,15 +481,103 @@ describe("RevenueClientPage", () => {
     );
   });
 
-  it("explains how to send orders and reports a failed read", async () => {
+  it("shows zeros and the setup without orders", async () => {
     vi.mocked(fetchRevenueReport).mockResolvedValue(report([]));
-    await render();
-    expect(container.textContent).toContain(labels.emptyHint);
-    expect(fetchRevenueOrders).not.toHaveBeenCalled();
-    vi.mocked(fetchRevenueReport).mockRejectedValue(new Error("nope"));
-    await act(async () => {
-      await client.resetQueries();
+    vi.mocked(fetchRevenueBreakdown).mockResolvedValue({
+      items: [],
+      other: null,
     });
+    vi.mocked(fetchRevenueOrders).mockResolvedValue({
+      items: [],
+      pagination: { limit: 50, returned: 0, hasMore: false, nextCursor: null },
+    });
+    await render();
+    await shows(labels.ordersEmpty);
+    await shows("0.00");
+    expect(container.textContent).toContain(labels.guide.title);
+    expect(fetchRevenueOrders).toHaveBeenCalledWith(
+      "site-1",
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ currency: "USD", converted: false }),
+    );
+  });
+
+  it("reports a failed read", async () => {
+    vi.mocked(fetchRevenueReport).mockRejectedValue(new Error("nope"));
+    await render();
     await shows(labels.loadFailed);
+    expect(container.textContent).toContain(labels.guide.title);
+    expect(fetchRevenueOrders).not.toHaveBeenCalled();
+  });
+
+  it("reads everything in the currency of the site", async () => {
+    vi.mocked(fetchRevenueReport).mockResolvedValue(
+      report([{ ...usd, currency: "EUR" }, jpy], 0, {
+        siteCurrency: "EUR",
+        currency: "EUR",
+        originals: ["JPY", "USD"],
+        provisional: true,
+      }),
+    );
+    const [order] = (
+      await fetchRevenueOrders("", {} as never, {} as never, {
+        currency: "USD",
+        converted: false,
+      })
+    ).items;
+    vi.mocked(fetchRevenueOrders).mockResolvedValue({
+      items: [
+        {
+          ...order!,
+          converted: { amountMinor: "261", refundedMinor: "218" },
+        },
+        { ...order!, eventId: "e2", orderId: "order-2", converted: null },
+      ],
+      pagination: { limit: 50, returned: 2, hasMore: false, nextCursor: null },
+    });
+    await render();
+    expect(fetchRevenueReport).toHaveBeenCalledWith(
+      "site-1",
+      expect.anything(),
+      expect.anything(),
+      null,
+      expect.anything(),
+    );
+    expect(fetchRevenueBreakdown).toHaveBeenCalledWith(
+      "site-1",
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ currency: "EUR", converted: true }),
+    );
+    await shows(labels.provisionalNotice);
+    // The other currency has no rate.
+    await shows("not included: 1 (refunds: 1)");
+    await shows("order-1");
+    expect(row("order-1").textContent).toContain("3.00 USD2.61");
+    expect(row("order-2").textContent).toContain("3.00 USD");
+  });
+
+  it("converts to the currency in the address", async () => {
+    globalThis.window.history.replaceState(null, "", "?convert=CNY");
+    vi.mocked(fetchRevenueReport).mockResolvedValue(
+      report([usd, jpy], 0, { unavailable: true }),
+    );
+    await render();
+    expect(fetchRevenueReport).toHaveBeenCalledWith(
+      "site-1",
+      expect.anything(),
+      expect.anything(),
+      { currency: "CNY", converted: true },
+      expect.anything(),
+    );
+    // Without rates, the page stays usable in the original currencies.
+    await shows(labels.ratesUnavailable);
+    expect(fetchRevenueOrders).toHaveBeenCalledWith(
+      "site-1",
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ currency: "USD", converted: false }),
+    );
   });
 });

@@ -115,6 +115,39 @@ describe("mock — handleDemoRequest", () => {
     expect(states.reduce((sum, count) => sum + count, 0)).toBe(total.orders);
   });
 
+  it("converts demo revenue to one currency", () => {
+    const request = (path: string, extra: Record<string, string | number>) =>
+      handleDemoRequest({
+        path: `/api/private/${path}`,
+        params: { ...ANALYTICS_PARAMS, siteId: "demo-site-002", ...extra },
+      }) as { data: any };
+    const original = request("revenue-report", {}).data as RevenueReport;
+    const { reporting, currencies } = request("revenue-report", {
+      convert: "CNY",
+    }).data as RevenueReport;
+    expect(reporting).toMatchObject({
+      currency: "CNY",
+      originals: ["EUR", "JPY", "USD"],
+    });
+    expect(currencies).toHaveLength(1);
+    expect(currencies[0]!.orders).toBe(
+      original.currencies.reduce((sum, row) => sum + row.orders, 0),
+    );
+    const { items } = request("revenue-breakdown", {
+      convert: "CNY",
+      dimension: "channel",
+    }).data as RevenueBreakdown;
+    expect(items.reduce((sum, row) => sum + Number(row.grossMinor), 0)).toBe(
+      Number(currencies[0]!.grossMinor),
+    );
+    const [order] = request("revenue-orders", { convert: "CNY" }).data.items;
+    expect(Number(order.converted.amountMinor)).toBeGreaterThan(0);
+    // The demo has no rate for every currency.
+    expect(
+      request("revenue-report", { convert: "XCG" }).data.reporting,
+    ).toMatchObject({ currency: null, unavailable: true });
+  });
+
   it("has revenue on every demo site", () => {
     for (const { id } of DEMO_SITE_PROFILES) {
       const { data } = handleDemoRequest({

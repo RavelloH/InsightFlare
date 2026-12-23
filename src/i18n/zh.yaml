@@ -1562,12 +1562,16 @@ funnels:
 revenue:
   title: "收入"
   subtitle: "统计服务端上报的已确认购买与退款。为分析口径，并非会计账目。"
-  empty: "此时间范围内没有订单"
-  emptyHint: "按下方说明从服务端上报购买，即可在此查看收入。"
-  emptyFiltered: "没有符合筛选条件的订单"
-  emptyFilteredHint: "调整筛选条件或时间范围以查看其他订单。"
   loadFailed: "无法加载收入数据。"
   currency: "币种"
+  originalCurrencies: "原始币种"
+  convertTo: "折算为"
+  convertedTo: "折算为 {currency}"
+  searchCurrency: "搜索币种代码或名称"
+  convertedNotice: "所有订单已按购买当天（UTC）的汇率折算为 {currency}，退款沿用原订单的汇率。"
+  provisionalNotice: "最近几天的汇率尚未发布，暂用此前最近一天的汇率，之后金额可能略有变化。"
+  unconvertedNotice: "另有 {orders} 个订单、{refunds} 笔退款没有可用汇率，未计入。"
+  ratesUnavailable: "暂时无法获取汇率，当前按原始币种显示。"
   kind: "订单类型"
   allKinds: "全部订单类型"
   kindOneTime: "一次性购买"
@@ -2496,9 +2500,16 @@ siteSettings:
     protection:
       title: "机器人流量"
       description: "决定是否记录自动化程序的访问。"
+    reports:
+      title: "报表"
+      description: "设置报表的默认显示方式。"
     danger:
       title: "危险操作"
       description: "转移或删除项目。"
+  revenueCurrency:
+    title: "收入币种"
+    description: "收入页默认将所有订单折算为此币种，仍可在页面上切换。只会向汇率服务请求币种代码，不会发送订单数据。"
+    none: "不折算"
   unsaved:
     message: "有未保存的修改。"
     invalid: "有设置需要调整，修正后才能保存。"

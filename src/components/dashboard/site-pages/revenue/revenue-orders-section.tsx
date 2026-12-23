@@ -161,6 +161,8 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
   window: timeWindow,
   filters,
   currency,
+  converted,
+  exponent,
   enabled,
 }: {
   readonly locale: Locale;
@@ -170,6 +172,9 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
   readonly window: TimeWindow;
   readonly filters: FilterDocument;
   readonly currency: string;
+  /** List all orders, with their amounts converted to `currency`. */
+  readonly converted: boolean;
+  readonly exponent: number;
   readonly enabled: boolean;
 }) {
   const labels = messages.revenue;
@@ -283,12 +288,14 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
       timeWindow.to,
       filterQueryKey(filters),
       currency,
+      converted,
       search,
       refund,
     ],
     queryFn: ({ pageParam, signal }) =>
       fetchRevenueOrders(siteId, timeWindow, filters, {
         currency,
+        converted,
         search,
         refund: refund === "all" ? undefined : refund,
         cursor: pageParam,
@@ -326,6 +333,31 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
       default:
         return <TableHead>{column.label}</TableHead>;
     }
+  };
+  /** The amount in the report currency, with the paid one next to it. */
+  const amount = (
+    order: RevenueOrder,
+    read: (from: {
+      readonly amountMinor: string;
+      readonly refundedMinor: string;
+    }) => string,
+  ) => {
+    const own = formatMinorAmount(read(order), order.exponent, locale);
+    if (order.currency === currency) return own;
+    const paid = (
+      <span className="text-muted-foreground">
+        {own} {order.currency}
+      </span>
+    );
+    if (!order.converted) return paid;
+    return (
+      <span className="inline-flex items-center gap-2">
+        {paid}
+        <span>
+          {formatMinorAmount(read(order.converted), exponent, locale)}
+        </span>
+      </span>
+    );
   };
   const missing = (
     <span className="text-muted-foreground">{messages.common.noData}</span>
@@ -455,7 +487,7 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
             adjustCheckboxPadding={false}
             className="text-right font-mono tabular-nums"
           >
-            {formatMinorAmount(order.amountMinor, order.exponent, locale)}
+            {amount(order, ({ amountMinor }) => amountMinor)}
           </TableCell>
         );
       case "refund": {
@@ -467,7 +499,7 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
             </span>
             {state === "partial" ? (
               <span className="ml-2 font-mono text-muted-foreground tabular-nums">
-                {formatMinorAmount(order.refundedMinor, order.exponent, locale)}
+                {amount(order, ({ refundedMinor }) => refundedMinor)}
               </span>
             ) : null}
           </TableCell>
@@ -507,10 +539,8 @@ export const RevenueOrdersSection = memo(function RevenueOrdersSection({
             adjustCheckboxPadding={false}
             className="text-right font-mono tabular-nums"
           >
-            {formatMinorAmount(
-              String(BigInt(order.amountMinor) - BigInt(order.refundedMinor)),
-              order.exponent,
-              locale,
+            {amount(order, ({ amountMinor, refundedMinor }) =>
+              String(BigInt(amountMinor) - BigInt(refundedMinor)),
             )}
           </TableCell>
         );

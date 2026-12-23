@@ -19,6 +19,7 @@ import { BasicSection } from "./basic-section";
 import { CollectionSection } from "./collection-section";
 import { DangerSection } from "./danger-section";
 import { LeaveDialog, useLeaveGuard } from "./leave-guard";
+import { ReportsSection } from "./reports-section";
 import { RulesSection } from "./rules-section";
 import {
   blockingErrors,
@@ -29,6 +30,7 @@ import {
   mergeConfigState,
   pluginsChange,
   readConfigState,
+  reportsChange,
   rulesChange,
   type SectionChange,
   siteInfo,
@@ -182,6 +184,7 @@ export function SettingsClientPage({
       collection: collectionChange(config, serverOnly),
       plugins: pluginsChange(config),
       rules: rulesChange(config, errors),
+      reports: reportsChange(config),
     }),
     [config, errors, serverOnly],
   );
@@ -191,6 +194,7 @@ export function SettingsClientPage({
     collection: changes.collection.dirty,
     plugins: changes.plugins.dirty,
     rules: changes.rules.dirty,
+    reports: changes.reports.dirty,
   };
   const { blocker, allowLeavingTo } = useLeaveGuard(
     Object.values(dirty).some(Boolean),
@@ -291,8 +295,14 @@ export function SettingsClientPage({
         response,
       );
       setConfig((current) => mergeConfigState(current, response, target));
+      if (target === "reports")
+        void queryClient.invalidateQueries({
+          queryKey: ["dashboard", "revenue-report", site.id],
+        });
       toast.success(
-        `${copy.toasts.saved} ${copy.toasts.settingsPropagationHint}`,
+        target === "reports"
+          ? copy.toasts.saved
+          : `${copy.toasts.saved} ${copy.toasts.settingsPropagationHint}`,
       );
     });
   }
@@ -440,6 +450,14 @@ export function SettingsClientPage({
                     copy={copy.plugins}
                   />
                 </SettingsSection>
+              ) : section === "reports" ? (
+                <ReportsSection
+                  state={config}
+                  onChange={editConfig}
+                  disabled={disabled}
+                  locale={locale}
+                  messages={messages}
+                />
               ) : (
                 <RulesSection
                   {...configProps}

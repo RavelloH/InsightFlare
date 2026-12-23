@@ -49,6 +49,7 @@ export function createRevenueMetricItems({
   labels,
   report,
   previous,
+  exponent,
   visitors,
   previousVisitors,
   comparisonLabel,
@@ -58,12 +59,12 @@ export function createRevenueMetricItems({
   readonly report: RevenueCurrencyReport | undefined;
   /** Null without a comparison; undefined if it has no such currency. */
   readonly previous: RevenueCurrencyReport | null | undefined;
+  readonly exponent: number;
   /** Null if the filter does not leave comparable visitors. */
   readonly visitors: number | null;
   readonly previousVisitors: number | null;
   readonly comparisonLabel: string;
 }): MetricSummaryItem[] {
-  const exponent = report?.exponent ?? previous?.exponent ?? 0;
   const amount = (minor: string | null | undefined) =>
     minor === null ? "—" : formatMinorAmount(minor ?? "0", exponent, locale);
   const metric = (

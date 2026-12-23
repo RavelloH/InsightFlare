@@ -1565,12 +1565,16 @@ funnels:
 revenue:
   title: "收入"
   subtitle: "統計伺服器回報的已確認購買與退款。為分析口徑，並非會計帳目。"
-  empty: "此時間範圍內沒有訂單"
-  emptyHint: "依照下方說明從伺服器回報購買，即可在此檢視收入。"
-  emptyFiltered: "沒有符合篩選條件的訂單"
-  emptyFilteredHint: "調整篩選條件或時間範圍以檢視其他訂單。"
   loadFailed: "無法載入收入資料。"
   currency: "幣別"
+  originalCurrencies: "原始幣別"
+  convertTo: "換算為"
+  convertedTo: "換算為 {currency}"
+  searchCurrency: "搜尋幣別代碼或名稱"
+  convertedNotice: "所有訂單已依購買當天（UTC）的匯率換算為 {currency}，退款沿用原訂單的匯率。"
+  provisionalNotice: "最近幾天的匯率尚未發布，暫用先前最近一天的匯率，之後金額可能略有變化。"
+  unconvertedNotice: "另有 {orders} 個訂單、{refunds} 筆退款沒有可用匯率，未計入。"
+  ratesUnavailable: "暫時無法取得匯率，目前依原始幣別顯示。"
   kind: "訂單類型"
   allKinds: "全部訂單類型"
   kindOneTime: "一次性購買"
@@ -2499,9 +2503,16 @@ siteSettings:
     protection:
       title: "機器人流量"
       description: "決定是否記錄自動化程式的造訪。"
+    reports:
+      title: "報表"
+      description: "設定報表的預設顯示方式。"
     danger:
       title: "危險操作"
       description: "轉移或刪除專案。"
+  revenueCurrency:
+    title: "收入幣別"
+    description: "收入頁預設將所有訂單換算為此幣別，仍可在頁面上切換。只會向匯率服務請求幣別代碼，不會傳送訂單資料。"
+    none: "不換算"
   unsaved:
     message: "有未儲存的修改。"
     invalid: "有設定需要調整，修正後才能儲存。"

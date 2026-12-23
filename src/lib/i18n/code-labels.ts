@@ -136,6 +136,7 @@ const LANGUAGE_LABELS: Record<Locale, Record<string, string>> = {
 
 const countryNameFormatters = new Map<Locale, Intl.DisplayNames>();
 const languageNameFormatters = new Map<Locale, Intl.DisplayNames>();
+const currencyNameFormatters = new Map<Locale, Intl.DisplayNames>();
 
 function intlTagForLocale(locale: Locale): string {
   if (locale === "zh") return "zh-CN";
@@ -168,6 +169,22 @@ function getLanguageFormatter(locale: Locale): Intl.DisplayNames | null {
     return formatter;
   } catch {
     return null;
+  }
+}
+
+/** Name of an ISO 4217 currency; the code itself if it has none. */
+export function resolveCurrencyLabel(code: string, locale: Locale): string {
+  try {
+    let formatter = currencyNameFormatters.get(locale);
+    if (!formatter) {
+      formatter = new Intl.DisplayNames([intlTagForLocale(locale)], {
+        type: "currency",
+      });
+      currencyNameFormatters.set(locale, formatter);
+    }
+    return formatter.of(code) ?? code;
+  } catch {
+    return code;
   }
 }
 

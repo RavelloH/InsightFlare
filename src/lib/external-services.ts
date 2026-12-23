@@ -8,7 +8,9 @@
  * - SITE_META_API_BASE_URL   referrer site metadata (titles / icons)
  *
  * The map tile relay is fetched server-side and is configured separately with
- * MAP_RELAY_BASE_URL (see src/lib/edge/resources/map-relay.ts).
+ * MAP_RELAY_BASE_URL (see src/lib/edge/resources/map-relay.ts). So are the
+ * exchange rates, with EXCHANGE_RATE_API_BASE_URL (see
+ * src/lib/edge/events/exchange-rates.ts).
  *
  * The server resolves the values once per request (root route loader), they are
  * dehydrated with the SSR payload, and `setExternalServices` stores them for the

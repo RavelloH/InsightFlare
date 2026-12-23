@@ -3,6 +3,7 @@ import {
   readPlugins,
   readUnversionedPlugins,
 } from "@insightflare/sdk-config/plugin-settings";
+import { isRevenueCurrency } from "@insightflare/sdk-core/currencies";
 
 export type TrackingStrength = "strong" | "smart" | "weak";
 
@@ -44,6 +45,8 @@ export interface SiteSettingsConfig extends Omit<
   ingestEventRules?: SiteSettingsJsonValue;
   /** Every plugin with its version, switch and configuration. */
   plugins?: PluginSettings;
+  /** Revenue reports convert to this currency unless another one is chosen. */
+  revenueReportCurrency?: string;
 }
 
 export interface SiteTrackingConfig extends SiteSettingsConfig {
@@ -320,6 +323,9 @@ export function normalizeSiteTrackingConfig(
       : {}),
     ...(typeof source.pageUrlHookEnabled === "boolean"
       ? { pageUrlHookEnabled: source.pageUrlHookEnabled }
+      : {}),
+    ...(isRevenueCurrency(source.revenueReportCurrency)
+      ? { revenueReportCurrency: source.revenueReportCurrency }
       : {}),
     plugins: sitePlugins(source),
   };

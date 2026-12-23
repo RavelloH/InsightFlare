@@ -12,6 +12,7 @@ import {
   mergeConfigState,
   pluginsChange,
   readConfigState,
+  reportsChange,
   rulesChange,
   siteInfo,
   siteInfoPatch,
@@ -67,6 +68,18 @@ describe("site settings drafts", () => {
         vitals: { version: 1, enabled: true, config: { sampleRate: 25 } },
       },
     });
+  });
+
+  it("sets and clears the report currency", () => {
+    const none = config();
+    expect(reportsChange(none).dirty).toBe(false);
+    expect(
+      reportsChange(edit(none, { revenueReportCurrency: "EUR" })).config,
+    ).toEqual({ revenueReportCurrency: "EUR" });
+    const saved = config({ revenueReportCurrency: "EUR" });
+    expect(
+      reportsChange(edit(saved, { revenueReportCurrency: "" })).config,
+    ).toEqual({ revenueReportCurrency: null });
   });
 
   it("keeps edits in other sections when one section is saved", () => {

@@ -152,6 +152,8 @@ function serializeSiteTrackingConfig(
   if (settings.blockingRules !== undefined) {
     payload.blockingRules = settings.blockingRules;
   }
+  if (settings.revenueReportCurrency !== undefined)
+    payload.revenueReportCurrency = settings.revenueReportCurrency;
   if (settings.ingestEventRules !== undefined)
     payload.ingestEventRules = settings.ingestEventRules;
   if (settings.ingestPathRules !== undefined) {
