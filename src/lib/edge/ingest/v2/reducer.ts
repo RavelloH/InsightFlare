@@ -16,9 +16,9 @@ import {
   type FrozenVisit,
   isEventRecordV4,
 } from "./lines";
-import type { ReducerState, VisitState } from "./state";
+import type { PendingLifecycleLine, ReducerState, VisitState } from "./state";
 
-export type ReducerEffect =
+export type ReducerEffect = (
   | { kind: "pageview"; visitId: string; sessionPageIndex: number }
   | { kind: "visit_finalized"; visit: FrozenVisit; receivedAt: number }
   | {
@@ -48,7 +48,8 @@ export type ReducerEffect =
       session: AnalyticsSessionState;
       receivedAt: number;
       endedAt: number;
-    };
+    }
+) & { source?: CoreLine };
 
 export interface ReducerResult {
   changed: boolean;
@@ -112,6 +113,26 @@ function addPerformance(
   }
   if (changed) visit.lastSeq = seq;
   return changed;
+}
+
+/**
+ * POST /submit revisions are monotonic per Visit and report kind. A report
+ * with a missing revision (legacy /collect) is never rejected. Returns false
+ * for a duplicate or older revision, which must not touch any state.
+ */
+function revisionIsCurrent(
+  current: number | undefined,
+  revision: number | undefined,
+): boolean {
+  return revision === undefined || current === undefined || revision > current;
+}
+function recordRevision(
+  visit: VisitState,
+  key: "vis" | "id" | "perf",
+  revision: number | undefined,
+): void {
+  if (revision === undefined) return;
+  (visit.revisions ??= {})[key] = revision;
 }
 
 /** Shared admission rule for visibility; cold active Visits still require promotion. */
@@ -277,6 +298,145 @@ function createVisit(line: Extract<CoreLine, { k: "pv" }>): VisitState {
   };
 }
 
+/** At most two normalized snapshots per orphan, no admission beyond the first capture deadline. */
+const SUBMIT_PENDING_TTL_MS = 30 * 60_000;
+const SUBMIT_PENDING_MAX_VISITS = 256;
+const SUBMIT_PENDING_MAX_PATCH_BYTES = 2048;
+type PendingLifecycleInput =
+  | Omit<Extract<PendingLifecycleLine, { k: "vis" }>, "s" | "fz">
+  | Omit<Extract<PendingLifecycleLine, { k: "leave" }>, "s" | "fz">;
+
+function lifecycleAt(line: PendingLifecycleInput) {
+  return line.k === "vis" ? line.r.eventAt : line.r.leaveAt;
+}
+export function canBufferSubmitLifecycle(
+  state: ReducerState,
+  line: PendingLifecycleInput,
+): boolean {
+  const rev = line.r.revision;
+  if (
+    rev === undefined ||
+    !Number.isSafeInteger(rev) ||
+    rev < 1 ||
+    (line.k === "leave" && (line.r.performanceOnly || line.r.performance)) ||
+    state.visits.has(line.r.visitId) ||
+    state.coldDirectory.has(line.r.visitId) ||
+    lifecycleAt(line) + SUBMIT_PENDING_TTL_MS <= line.t
+  )
+    return false;
+  const old = state.pendingSubmitVisits.get(line.r.visitId);
+  if (
+    old
+      ? old.expiresAt <= line.t
+      : state.pendingSubmitVisits.size >= SUBMIT_PENDING_MAX_VISITS
+  )
+    return false;
+  const latest = line.k === "vis" ? old?.visibility : old?.leave;
+  return (
+    (latest?.r.revision ?? 0) < rev &&
+    new TextEncoder().encode(JSON.stringify(line.r)).byteLength <=
+      SUBMIT_PENDING_MAX_PATCH_BYTES
+  );
+}
+
+function applyVisibility(
+  state: ReducerState,
+  line: Extract<CoreLine, { k: "vis" }>,
+  result: ReducerResult,
+) {
+  const r = line.r;
+  const visit = state.visits.get(r.visitId);
+  if (!canApplyVisibility(visit, r)) return;
+  if (!revisionIsCurrent(visit.revisions?.vis, r.revision)) return;
+  recordRevision(visit, "vis", r.revision);
+  if (r.visibilityState === "hidden") {
+    if (visit.status === "open") {
+      adjustOpenCount(state, visit, -1);
+      visit.status = "hidden_pending";
+      visit.hiddenAt = r.eventAt;
+    } else {
+      visit.hiddenAt ??= r.eventAt;
+    }
+  } else {
+    visit.status = "open";
+    adjustOpenCount(state, visit, 1);
+    visit.hiddenAt = null;
+  }
+  visit.lastActivityAt = Math.max(visit.lastActivityAt, r.eventAt);
+  visit.visibilityAt = r.eventAt;
+  visit.lastSeq = line.s;
+  result.effects.push({
+    kind: "visibility",
+    visitId: r.visitId,
+    eventAt: r.eventAt,
+    state: r.visibilityState,
+  });
+  result.changed = true;
+}
+
+function applyTerminalLeave(
+  state: ReducerState,
+  line: Extract<CoreLine, { k: "leave" }>,
+  result: ReducerResult,
+  priorPerformance?: ReturnType<typeof performanceSnapshot>,
+) {
+  const r = line.r;
+  const visit = state.visits.get(r.visitId);
+  if (!visit || (visit.status !== "open" && visit.status !== "hidden_pending"))
+    return;
+  const reported = Math.max(r.leaveAt, visit.pageview.startedAt);
+  const hiddenAt =
+    visit.hiddenAt !== null && line.clampHiddenAt
+      ? Math.max(visit.hiddenAt, visit.pageview.startedAt)
+      : visit.hiddenAt;
+  const hiddenTimeout =
+    hiddenAt !== null && reported - hiddenAt > HIDDEN_LEAVE_GRACE_MS;
+  const at = hiddenTimeout ? hiddenAt : reported;
+  finalize(
+    state,
+    visit,
+    {
+      status: "complete",
+      at,
+      durationMs: Math.max(0, at - visit.pageview.startedAt),
+      source: hiddenTimeout ? "hidden" : "server",
+      reason: hiddenTimeout ? "hidden_timeout" : r.exitReason || "pagehide",
+      seq: line.s,
+      receivedAt: r.receivedAt,
+      presence: true,
+      priorPerformance,
+    },
+    result,
+  );
+}
+
+function applyPendingLifecycle(
+  state: ReducerState,
+  parent: Extract<CoreLine, { k: "pv" }>,
+  result: ReducerResult,
+) {
+  const pending = state.pendingSubmitVisits.get(parent.r.visitId);
+  if (!pending) return;
+  state.pendingSubmitVisits.delete(parent.r.visitId);
+  if (!parent.submitParent || pending.expiresAt <= parent.t) return;
+  const patches = [pending.visibility, pending.leave]
+    .filter((line): line is PendingLifecycleLine => line !== undefined)
+    .sort((a, b) => lifecycleAt(a) - lifecycleAt(b) || a.s - b.s);
+  for (const patch of patches) {
+    if (
+      patch.r.siteId !== parent.r.siteId ||
+      lifecycleAt(patch) < parent.r.startedAt
+    )
+      continue;
+    const before = result.effects.length;
+    // Replay uses the parent's durable sequence, while effects retain the original context.
+    if (patch.k === "vis")
+      applyVisibility(state, { ...patch, s: parent.s }, result);
+    else applyTerminalLeave(state, { ...patch, s: parent.s }, result);
+    for (const effect of result.effects.slice(before)) effect.source = patch;
+  }
+}
+
 /** Pure state transition: no clock, storage, D1, AE or WebSocket access. */
 export function applyCoreLine(
   state: ReducerState,
@@ -291,6 +451,20 @@ export function applyCoreLine(
     waitingForVisit: false,
     frozen: [],
   };
+  if ((line.k === "vis" || line.k === "leave") && line.submitPending) {
+    if (line.fz?.length || !canBufferSubmitLifecycle(state, line))
+      throw new Error("Invalid SDK pending WAL admission");
+    const pending = state.pendingSubmitVisits.get(line.r.visitId) ?? {
+      expiresAt: Math.min(line.t, lifecycleAt(line)) + SUBMIT_PENDING_TTL_MS,
+    };
+    if (line.k === "vis") pending.visibility = line;
+    else pending.leave = line;
+    state.pendingSubmitVisits.set(line.r.visitId, pending);
+    state.submitPendingThrough = line.s;
+    state.seq = line.s;
+    result.changed = true;
+    return result;
+  }
   switch (line.k) {
     case "pv": {
       const r = line.r;
@@ -324,11 +498,13 @@ export function applyCoreLine(
       if (pendingIdentity) {
         createdVisit.userId = pendingIdentity.userId;
         createdVisit.userName = pendingIdentity.userName;
+        recordRevision(createdVisit, "id", pendingIdentity.revision);
         state.pendingIdentitiesByVisit.delete(r.visitId);
       }
       const pendingPerformance = state.pendingPerformanceByVisit.get(r.visitId);
       if (pendingPerformance) {
         addPerformance(createdVisit, pendingPerformance.performance, line.s);
+        recordRevision(createdVisit, "perf", pendingPerformance.revision);
         state.pendingPerformanceByVisit.delete(r.visitId);
       }
       wakeVisitDependencies(
@@ -353,38 +529,13 @@ export function applyCoreLine(
         }
       }
       state.pendingEventsByVisit.delete(r.visitId);
+      applyPendingLifecycle(state, line, result);
       result.changed = true;
       break;
     }
-    case "vis": {
-      const r = line.r;
-      const visit = state.visits.get(r.visitId);
-      if (!canApplyVisibility(visit, r)) break;
-      if (r.visibilityState === "hidden") {
-        if (visit.status === "open") {
-          adjustOpenCount(state, visit, -1);
-          visit.status = "hidden_pending";
-          visit.hiddenAt = r.eventAt;
-        } else {
-          visit.hiddenAt ??= r.eventAt;
-        }
-      } else {
-        visit.status = "open";
-        adjustOpenCount(state, visit, 1);
-        visit.hiddenAt = null;
-      }
-      visit.lastActivityAt = Math.max(visit.lastActivityAt, r.eventAt);
-      visit.visibilityAt = r.eventAt;
-      visit.lastSeq = line.s;
-      result.effects.push({
-        kind: "visibility",
-        visitId: r.visitId,
-        eventAt: r.eventAt,
-        state: r.visibilityState,
-      });
-      result.changed = true;
+    case "vis":
+      applyVisibility(state, line, result);
       break;
-    }
     case "leave": {
       const r = line.r;
       const perfVisit = state.visits.get(r.performanceVisitId);
@@ -392,7 +543,19 @@ export function applyCoreLine(
         perfVisit && r.performance && r.performanceVisitId === r.visitId
           ? performanceSnapshot(perfVisit)
           : undefined;
+      const pendingPerf = state.pendingPerformanceByVisit.get(
+        r.performanceVisitId,
+      );
+      if (
+        r.performanceOnly &&
+        !revisionIsCurrent(
+          perfVisit ? perfVisit.revisions?.perf : pendingPerf?.revision,
+          r.revision,
+        )
+      )
+        break;
       if (perfVisit) {
+        if (r.performanceOnly) recordRevision(perfVisit, "perf", r.revision);
         result.changed =
           addPerformance(perfVisit, r.performance, line.s) || result.changed;
       } else if (r.performance) {
@@ -401,6 +564,9 @@ export function applyCoreLine(
           // fields therefore clear values from the prior report.
           performance: { ...r.performance },
           seq: line.s,
+          ...(r.performanceOnly && r.revision !== undefined
+            ? { revision: r.revision }
+            : {}),
         });
         enqueueDependency(
           state,
@@ -412,41 +578,23 @@ export function applyCoreLine(
         );
         result.changed = true;
       }
-      const visit = state.visits.get(r.visitId);
-      if (
-        !visit ||
-        (visit.status !== "open" && visit.status !== "hidden_pending")
-      )
-        break;
-      const reported = Math.max(r.leaveAt, visit.pageview.startedAt);
-      const hiddenAt =
-        visit.hiddenAt !== null && line.clampHiddenAt
-          ? Math.max(visit.hiddenAt, visit.pageview.startedAt)
-          : visit.hiddenAt;
-      const hiddenTimeout =
-        hiddenAt !== null && reported - hiddenAt > HIDDEN_LEAVE_GRACE_MS;
-      const at = hiddenTimeout ? hiddenAt : reported;
-      finalize(
-        state,
-        visit,
-        {
-          status: "complete",
-          at,
-          durationMs: Math.max(0, at - visit.pageview.startedAt),
-          source: hiddenTimeout ? "hidden" : "server",
-          reason: hiddenTimeout ? "hidden_timeout" : r.exitReason || "pagehide",
-          seq: line.s,
-          receivedAt: r.receivedAt,
-          presence: true,
-          priorPerformance,
-        },
-        result,
-      );
+      if (r.performanceOnly) break;
+      applyTerminalLeave(state, line, result, priorPerformance);
       break;
     }
     case "id": {
       const r = line.r;
       const visit = state.visits.get(r.visitId);
+      if (
+        !revisionIsCurrent(
+          visit
+            ? visit.revisions?.id
+            : state.pendingIdentitiesByVisit.get(r.visitId)?.revision,
+          r.revision,
+        )
+      )
+        break;
+      if (visit) recordRevision(visit, "id", r.revision);
       if (visit) {
         if (visit.userId !== r.userId || visit.userName !== r.userName) {
           visit.userId = r.userId;
@@ -459,6 +607,7 @@ export function applyCoreLine(
           userId: r.userId,
           userName: r.userName,
           seq: line.s,
+          ...(r.revision !== undefined ? { revision: r.revision } : {}),
         });
         enqueueDependency(
           state,

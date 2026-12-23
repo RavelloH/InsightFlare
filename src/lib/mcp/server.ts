@@ -34,6 +34,16 @@ import {
 } from "./operations";
 import { toolsForUser } from "./user-dispatch";
 const limit = 65536;
+function isDashboardResourceCall(tool: unknown, args: unknown) {
+  if (!args || typeof args !== "object") return false;
+  const input = args as { type?: unknown; resourceType?: unknown };
+  return tool === "discover"
+    ? input.type === "resource" && input.resourceType === "dashboard"
+    : (tool === "get_resource" ||
+        tool === "save_resource" ||
+        tool === "delete_resource") &&
+        input.type === "dashboard";
+}
 export async function mcp(
   request: Request,
   env: Env,
@@ -96,6 +106,7 @@ export async function mcp(
       arguments?: {
         type?: unknown;
         relatedTo?: unknown;
+        includeRelated?: unknown;
         filter?: { type?: unknown };
         other?: { type?: unknown };
         queries?: unknown;
@@ -137,7 +148,10 @@ export async function mcp(
       needed.push(resourceOperationScope(tool as Extra, args));
     if (
       (tool === "get_record" || tool === "search_records") &&
-      (type === "session" || type === "visitor" || args?.relatedTo)
+      (type === "session" ||
+        type === "visitor" ||
+        args?.relatedTo ||
+        args?.includeRelated === true)
     )
       needed.push("journey:read");
     const combined = new Set([
@@ -240,12 +254,28 @@ export async function mcp(
               }
               return output;
             } catch (error) {
+              const diagnostic = describeMcpError(error, name, args);
+              if (isDashboardResourceCall(name, args)) {
+                const {
+                  message: _message,
+                  retryable: _retryable,
+                  ...legacy
+                } = diagnostic;
+                if (legacy.code === "data_unavailable") delete legacy.recovery;
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text" as const, text: JSON.stringify(legacy) },
+                  ],
+                };
+              }
               return {
                 isError: true,
+                structuredContent: diagnostic,
                 content: [
                   {
                     type: "text" as const,
-                    text: JSON.stringify(describeMcpError(error, name, args)),
+                    text: JSON.stringify(diagnostic),
                   },
                 ],
               };
@@ -295,10 +325,55 @@ export async function mcp(
   }
   const bytes = new Uint8Array(result.bytes);
   try {
-    const envelope = JSON.parse(new TextDecoder().decode(bytes)) as {
+    const body = new TextDecoder().decode(bytes);
+    const event = response.headers
+      .get("content-type")
+      ?.includes("text/event-stream")
+      ? /^data: (.+)\r?$/m.exec(body)
+      : null;
+    const envelope = JSON.parse(event?.[1] ?? body) as {
+      id?: unknown;
       error?: unknown;
-      result?: { isError?: boolean };
+      result?: { isError?: boolean; structuredContent?: unknown };
     };
+    // The SDK validates top-level arguments before our callback. Normalize
+    // only its failed call result, never bypass its protocol or auth checks.
+    if (
+      envelope.id === requestId &&
+      envelope.result?.isError === true &&
+      envelope.result.structuredContent === undefined &&
+      call?.method === "tools/call" &&
+      typeof tool === "string" &&
+      Object.hasOwn(schemas, tool) &&
+      visible(tool as Tool, ceiling) &&
+      !isDashboardResourceCall(tool, call.params?.arguments)
+    ) {
+      const args = call.params?.arguments ?? {};
+      const validation = schemas[tool as Tool].safeParse(args);
+      if (!validation.success) {
+        const diagnostic = describeMcpError(validation.error, tool, args);
+        const replacement = JSON.stringify({
+          ...envelope,
+          result: {
+            isError: true,
+            structuredContent: diagnostic,
+            content: [{ type: "text", text: JSON.stringify(diagnostic) }],
+          },
+        });
+        const headers = new Headers(response.headers);
+        headers.delete("content-length");
+        failed();
+        return new Response(
+          event
+            ? body.slice(0, event.index) +
+                "data: " +
+                replacement +
+                body.slice(event.index + event[0].length)
+            : replacement,
+          { status: response.status, headers },
+        );
+      }
+    }
     if (
       response.status >= 400 ||
       envelope?.error ||

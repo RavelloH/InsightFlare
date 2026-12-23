@@ -197,10 +197,10 @@ const M3_EVENT_DDL = readFileSync("docs/schema.sql", "utf8")
   .map((statement) => statement.replace(/^--.*\n/gm, "").trim())
   .filter((statement) => {
     const match =
-      /^(?:CREATE TABLE|CREATE (?:UNIQUE )?INDEX \S+ ON|INSERT INTO) (\w+)/.exec(
+      /^(?:CREATE TABLE|CREATE (?:UNIQUE )?INDEX \S+ ON|INSERT INTO) ("?)(\w+)\1(?=\s|\()/.exec(
         statement,
       );
-    return match !== null && M3_EVENT_TABLES.has(match[1]!);
+    return match !== null && M3_EVENT_TABLES.has(match[2]!);
   })
   .map((statement) => statement + ";")
   .join("\n");
@@ -588,12 +588,24 @@ function createTestDo(
     DB: d1 as unknown as D1Database,
     INGEST_DO: {} as DurableObjectNamespace,
     DAILY_SALT_SECRET: "test-secret-with-enough-entropy",
-    INGEST_ENGINE: "v1", // This fixture exercises the legacy engine.
     ...envOverrides,
   } as Env;
 
+  const object = new IngestDurableObject(state, env);
+  // The old storage invariants remain independently exercised without
+  // installing a version choice in the shipping request router.
+  const dispatch = object["handleRequest"].bind(object);
+  vi.spyOn(
+    object as unknown as { handleRequest: typeof dispatch },
+    "handleRequest",
+  ).mockImplementation((request, url, logger) =>
+    url.pathname === "/ingest" && request.method === "POST"
+      ? object["handleIngest"](request, logger)
+      : dispatch(request, url, logger),
+  );
+
   return {
-    object: new IngestDurableObject(state, env),
+    object,
     sql,
     d1,
     state,

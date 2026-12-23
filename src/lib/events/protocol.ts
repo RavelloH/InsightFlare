@@ -260,7 +260,7 @@ export function validateServerEvent(
     envelope: {
       v: 1,
       eventId,
-      name,
+      name: definition?.name ?? name,
       systemId,
       properties: json,
       nodeCount,

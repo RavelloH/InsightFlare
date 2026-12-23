@@ -301,6 +301,7 @@ function EmbedPart({
         >
           <HighlightedCode
             source={source}
+            language="html"
             className="font-mono whitespace-pre"
           />
         </OverlayScrollbar>

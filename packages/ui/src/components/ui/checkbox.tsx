@@ -1,4 +1,4 @@
-import * as React from "react";
+import type * as React from "react";
 import { RiCheckLine } from "@remixicon/react";
 import { Checkbox as CheckboxPrimitive } from "radix-ui";
 

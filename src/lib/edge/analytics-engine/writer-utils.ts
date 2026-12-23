@@ -254,16 +254,16 @@ export const safeJson = safeStringify;
 
 export function requestMetadata(
   request: Request,
-  payload: TrackerClientPayload,
+  payload: TrackerClientPayload | null,
   cf: RequestCfMetadata,
 ): Record<string, unknown> {
   const requestPriority =
     cfString(cf, "requestPriority", 160) ||
     requestHeader(request, "priority", 160);
   return {
-    requestUrl: clampString(request.url, 4_096),
+    ...(payload ? { requestUrl: clampString(request.url, 4_096) } : {}),
     requestPathname: requestPathname(request),
-    referer: requestHeader(request, "referer", 2_048),
+    ...(payload ? { referer: requestHeader(request, "referer", 2_048) } : {}),
     secFetchSite: requestHeader(request, "sec-fetch-site", 40),
     secFetchMode: requestHeader(request, "sec-fetch-mode", 40),
     secFetchDest: requestHeader(request, "sec-fetch-dest", 40),
@@ -272,11 +272,15 @@ export function requestMetadata(
     tlsClientExtensionsSha1: cfString(cf, "tlsClientExtensionsSha1", 160),
     requestPriority,
     botManagement: cfBotManagement(cf),
-    eventId: stringValue(payload.eventId, 128),
-    visitId: stringValue(payload.visitId, 128),
-    previousVisitId: stringValue(payload.previousVisitId, 128),
-    visibilityState: stringValue(payload.visibilityState, 20),
-    eventName: stringValue(payload.eventName, 120),
+    ...(payload
+      ? {
+          eventId: stringValue(payload.eventId, 128),
+          visitId: stringValue(payload.visitId, 128),
+          previousVisitId: stringValue(payload.previousVisitId, 128),
+          visibilityState: stringValue(payload.visibilityState, 20),
+          eventName: stringValue(payload.eventName, 120),
+        }
+      : {}),
     requestMethod: clampString(request.method, 16),
     httpProtocol: cfString(cf, "httpProtocol", 40),
     tlsClientHelloLength: nonNegativeNumber(cf.tlsClientHelloLength),

@@ -47,6 +47,17 @@ describe("m3RecordFromWal", () => {
         userId: null,
       },
     });
+    expect(
+      m3RecordFromWal({ ...legacy, eventName: "outbound_click" }),
+    ).toMatchObject({
+      ok: true,
+      record: {
+        eventId: legacy.eventId,
+        eventName: "outbound_click",
+        systemId: null,
+        eventDataJson: legacy.eventDataJson,
+      },
+    });
     expect(m3RecordFromWal({ ...legacy, sequence: 3 })).toMatchObject({
       record: { sequence: 3 },
     });

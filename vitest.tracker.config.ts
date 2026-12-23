@@ -14,7 +14,7 @@ export default defineConfig({
     BUILD_PERFORMANCE: true,
   },
   test: {
-    environment: "happy-dom",
+    environment: "./src/tracker/__tests__/fixtures/next-tracker-environment.ts",
     environmentOptions: {
       happyDOM: {
         url: "http://localhost:3000/",

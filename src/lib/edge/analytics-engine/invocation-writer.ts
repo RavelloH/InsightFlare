@@ -39,7 +39,8 @@ const MAX_STRING_BYTES = 16_384;
 const MAX_INDEX_BYTES = 96;
 const MAX_OPS = 8;
 const MAX_SIGNALS = 3;
-const SAFE_OPERATIONS = new Set([
+/** Every phase that can be stored; readers and reports must know each one. */
+export const SAFE_OPERATIONS = new Set([
   "route.handler",
   "page.handler",
   "page.middleware",

@@ -20,7 +20,10 @@ import type {
   ScopedFilterPlan,
 } from "@/lib/edge/analytics/contract";
 import { ComparisonDomainError } from "@/lib/edge/analytics/contract/comparison";
-import { prepareScopedQuery } from "@/lib/edge/analytics/contract/scoped-filter";
+import {
+  prepareScopedQuery,
+  ScopedFilterPlanningError,
+} from "@/lib/edge/analytics/contract/scoped-filter";
 import { InvalidCursorError } from "@/lib/pagination";
 
 import { bucketPlanDomainError } from "./bucket-limit";
@@ -345,7 +348,11 @@ export class TypedQueryApplicationService {
       );
     } catch (error) {
       const code =
-        error instanceof Error ? error.message : "invalid_filter_scope";
+        error instanceof ScopedFilterPlanningError
+          ? error.code
+          : error instanceof Error
+            ? error.message
+            : "invalid_filter_scope";
       emit(executionContext, "failure");
       if (error instanceof InvalidCursorError) {
         return {
@@ -359,7 +366,12 @@ export class TypedQueryApplicationService {
           kind: "invalid-input",
           issues: [
             {
-              path: code.startsWith("filter_time_") ? "filters" : "scope",
+              path:
+                error instanceof ScopedFilterPlanningError
+                  ? error.path
+                  : code.startsWith("filter_time_")
+                    ? "filters"
+                    : "scope",
               code,
             },
           ],

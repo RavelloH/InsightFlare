@@ -28,7 +28,7 @@ import { handleLogDoDiagnostic, readLogDoDiagnostic } from "./diagnostic";
 import { LogDoEffects } from "./effects";
 import { type CoreInput, LogDoStorageEngine } from "./engine-storage";
 import { LogDoMaintenance } from "./maintenance";
-import { canApplyVisibility } from "./reducer";
+import { canApplyVisibility, canBufferSubmitLifecycle } from "./reducer";
 import type { AlarmStorage } from "./scheduler";
 import { peekLiveWalMeta, type WalStorage } from "./wal";
 
@@ -89,7 +89,7 @@ function browserEvent(
       ...(event.traceId ? { traceId: event.traceId } : {}),
       siteId: event.siteId,
       eventId: event.eventId,
-      eventName: event.eventName,
+      eventName: resolution.definition?.name ?? event.eventName,
       eventDataJson: payload.json,
       nodeCount: payload.nodeCount,
       payloadBytes: payload.payloadBytes,
@@ -146,6 +146,8 @@ export class LogDoEngine {
       prepareEffects: (line, descriptions) =>
         effects.prepare(line, descriptions),
       prepareDependencyEffects: (events) => effects.prepareDependencies(events),
+      committedStandaloneAnalytics: (events) =>
+        effects.prepareCommittedStandalone(events)(),
       report: (kind, error) => {
         host.report(kind, error);
         if (kind === "fatal") host.abort(error);
@@ -180,7 +182,7 @@ export class LogDoEngine {
     return this.admitted(() => this.ingestRequest(request));
   }
 
-  /** Authorized server events, already validated by the Worker API edge. */
+  /** Authorized server events or browser standalone facts from the Worker. */
   ingestEvents(request: Request): Promise<Response> {
     return this.admitted(() => this.ingestEventsRequest(request));
   }
@@ -206,10 +208,10 @@ export class LogDoEngine {
       const engine = this.storageEngine;
       const completions: Promise<unknown>[] = [];
       let duplicate = false;
-      const results = envelopes.map((envelope) => {
+      const results = envelopes.flatMap((envelope) => {
         if (engine.state.events.has(envelope.eventId)) {
           duplicate = true;
-          return { eventId: envelope.eventId, durable: "wal" as const };
+          return [{ eventId: envelope.eventId, durable: "wal" as const }];
         }
         // The synchronous prefix of maintenance.ingest appends before yielding.
         completions.push(
@@ -219,6 +221,13 @@ export class LogDoEngine {
             r: {
               v: 4,
               ...(envelope.traceId ? { traceId: envelope.traceId } : {}),
+              // Only /submit sends ordinary browser Standalone envelopes here.
+              // Optional approved identities do not make a Visit or prove a new insert.
+              ...(envelope.source === "browser" &&
+              envelope.systemId === null &&
+              envelope.visitId === null
+                ? { deferStandaloneAnalytics: true as const }
+                : {}),
               siteId: this.host.siteId,
               eventId: envelope.eventId,
               eventName: envelope.name,
@@ -237,7 +246,7 @@ export class LogDoEngine {
             },
           }),
         );
-        return { eventId: envelope.eventId, durable: "wal" as const };
+        return [{ eventId: envelope.eventId, durable: "wal" as const }];
       });
       // A retried event may still be confirming its original append.
       if (duplicate) completions.push(this.reconcile());
@@ -316,6 +325,7 @@ export class LogDoEngine {
         logger?.warn("do.ingest.ignored." + (result.reason || "unknown"));
       let input: CoreInput | null | undefined;
       const t = this.host.now();
+      const fromSubmit = envelope.trace?.source === "submit";
       if (record) {
         switch (record.kind) {
           case "pageview":
@@ -324,6 +334,7 @@ export class LogDoEngine {
               t,
               r: record,
               w: resolveSessionWindowMinutes(this.host.env) * 60_000,
+              ...(fromSubmit ? { submitParent: true } : {}),
             };
             break;
           case "visibility":
@@ -412,8 +423,16 @@ export class LogDoEngine {
         if (
           !coldActive &&
           (input.k === "vis" ? !canApplyVisibility(visit, input.r) : !hotActive)
-        )
-          return { completion: this.reconcile().then(response) };
+        ) {
+          if (
+            !fromSubmit ||
+            visit ||
+            cold ||
+            !canBufferSubmitLifecycle(engine.state, input)
+          )
+            return { completion: this.reconcile().then(response) };
+          input.submitPending = true;
+        }
       }
       // The synchronous prefix of maintenance.ingest appends before yielding.
       const completion = this.maintenance.ingest(input).then(() => response());

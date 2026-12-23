@@ -116,6 +116,7 @@ export class LogDoStorageEngine {
       state.pendingEventsByVisit.size === 0 &&
       state.pendingIdentitiesByVisit.size === 0 &&
       state.pendingPerformanceByVisit.size === 0 &&
+      state.pendingSubmitVisits.size === 0 &&
       state.quarantined.size === 0 &&
       state.frozen.size === 0
     );
@@ -226,12 +227,14 @@ export class LogDoStorageEngine {
   /** Return the post-prune deadline from the same scan, not a second scan. */
   pruneWithDeadline(now: number, limit?: number) {
     return this.mutate(() => {
-      const { visits, events, candidates, nextRemainingAt } = planRetention(
-        this.state,
-        now,
-        limit,
-      );
-      if (!visits.length && !events.length && !candidates.length)
+      const { visits, events, candidates, submitPending, nextRemainingAt } =
+        planRetention(this.state, now, limit);
+      if (
+        !visits.length &&
+        !events.length &&
+        !candidates.length &&
+        !submitPending?.length
+      )
         return { line: null, nextAt: nextRemainingAt };
       const line: Extract<ControlLine, { k: "prune" }> = {
         k: "prune",
@@ -240,6 +243,7 @@ export class LogDoStorageEngine {
         visits,
         events,
         candidates,
+        ...(submitPending?.length ? { submitPending } : {}),
       };
       appendWalLine(this.storage, line);
       applyRetentionLine(this.state, this.indexes, line);
@@ -265,6 +269,7 @@ export class LogDoStorageEngine {
         this.state.sessions.size === 0 &&
         this.state.events.size === 0 &&
         this.state.dependencies.size === 0 &&
+        this.state.pendingSubmitVisits.size === 0 &&
         this.state.detachedVisitorCandidates.size === 0 &&
         this.state.dirtyWatermark.size === 0;
       if (!shouldCheckpoint(meta, empty)) return null;

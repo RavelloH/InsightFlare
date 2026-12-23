@@ -67,6 +67,30 @@ const principal = {
   ],
 };
 const basic = { kind: "oauth" as const, scopes: ["analytics:read"] };
+
+it("requires an authorized site context and analytics scope for the system Registry catalog", () => {
+  const input = {
+    subject: { type: "site", id: "site" },
+    search: "system:#print",
+  };
+  expect(() => describeMcpDiscovery("system_event", basic)).toThrow(
+    "invalid_input",
+  );
+  expect(() =>
+    describeMcpDiscovery("system_event", { ...basic, scopes: [] }, input),
+  ).toThrow("denied");
+  expect(describeMcpDiscovery("system_event", basic, input)).toMatchObject({
+    items: [
+      {
+        eventKey: "system:#print",
+        target: { system: true, name: "#print" },
+        siteAvailability: "unknown",
+        observation: "not_checked",
+      },
+    ],
+    hasMore: false,
+  });
+});
 function help(
   args: object,
   p: Parameters<typeof describeMcpTool>[0] = principal,
@@ -696,9 +720,9 @@ describe("runtime capability discovery", () => {
     expect(
       ids("dimension", { queryType: "explore", source: "visit" }),
     ).not.toContain("geo.country");
-    expect(ids("dimension", { queryType: "performance_breakdown" })).toEqual([
-      "geo.country",
-    ]);
+    expect(
+      ids("dimension", { queryType: "performance_breakdown" }).sort(),
+    ).toEqual(["geo.country", "page.path"]);
     expect(ids("metric", { subject: { type: "team", id: "t" } })).not.toContain(
       "lcp",
     );
@@ -836,4 +860,25 @@ describe("runtime capability discovery", () => {
     expect(target.queries).toBeUndefined();
     expect(target.effectiveQueries).toBeUndefined();
   });
+});
+
+it("advertises only effective linked-visit geography in Explore MCP schema", () => {
+  const input = { topic: "query", item: "explore", detail: "schema" };
+  const oauthSchema = JSON.stringify(help(input).params);
+  expect(oauthSchema).not.toContain('"region"');
+  expect(oauthSchema).not.toContain('"city"');
+  expect(oauthSchema).toContain('"country"');
+  const keySchema = JSON.stringify(
+    help(input, { ...principal, kind: "apiKey" }).params,
+  );
+  expect(keySchema).toContain('"region"');
+  expect(keySchema).toContain('"city"');
+});
+it("keeps API project deletion out of the MCP skill intent", () => {
+  const id = "project_inventory_and_management";
+  expect(help({ topic: "skills", item: id }).intent).not.toMatch(/delete/i);
+  expect(
+    skillDirectory("mcp").find((skill) => skill.id === id)?.intent,
+  ).not.toMatch(/delete/i);
+  expect(readAgentSkill(id, "api")?.intent).toMatch(/delete/i);
 });

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { SAFE_OPERATIONS } from "@/lib/edge/analytics-engine/invocation-writer";
 import { collectAePerformance } from "@/lib/edge/performance-report/ae";
 import { emptyDoReport } from "@/lib/edge/performance-report/do";
 import { performanceReportSchema } from "@/lib/edge/performance-report/protocol";
@@ -379,5 +380,60 @@ describe("AE reporting collector", () => {
       "timestampSeconds",
     ])
       expect(JSON.stringify(report)).not.toContain(forbidden);
+  });
+
+  it("keeps samples dominated by any phase the writer can store", async () => {
+    const env = {
+      INVOCATION_METRICS: {},
+      INSIGHTFLARE_AE_ACCOUNT_ID: "a".repeat(32),
+      INSIGHTFLARE_AE_API_TOKEN: "synthetic-token",
+    } as unknown as Env;
+    const base = {
+      schemaVersion: 1,
+      reportDate: "2026-12-02",
+      identity: {
+        instanceId: "00000000-0000-8000-8000-000000000000",
+        version: "0.8.0",
+        gitSha: null,
+      },
+      overview: { status: "no_data", builds: [] },
+      routes: { status: "no_data", items: [] },
+      durableObjects: emptyDoReport(),
+      scheduledTasks: { status: "no_data", items: [] },
+      truncated: false,
+    };
+    const schema = performanceReportSchema(new Set([dims.routeKey]));
+    for (const phase of SAFE_OPERATIONS) {
+      const ae = await collectAePerformance(env, now, async (_url, init) =>
+        String(init?.body).includes("AS timestampSeconds")
+          ? new Response(
+              JSON.stringify({
+                ...sample,
+                dominantPhase: phase,
+                details: JSON.stringify({
+                  v: 2,
+                  phases: [{ id: phase, count: 1, wallMs: 300 }],
+                  queries: [],
+                }),
+              }),
+            )
+          : new Response(""),
+      );
+      expect(ae.slowSamples, phase).toMatchObject([
+        { dominantPhase: phase, phases: [{ id: phase }] },
+      ]);
+      const report = {
+        ...base,
+        diagnostics: {
+          status: ae.status,
+          hotspots: [],
+          errors: [],
+          errorSamples: [],
+          slowSamples: ae.slowSamples,
+          limited: ae.limited,
+        },
+      };
+      expect(schema.safeParse(report).success, phase).toBe(true);
+    }
   });
 });

@@ -43,6 +43,7 @@ export interface UserOAuthIdentity extends GrantAccessContext {
   protocolScopes: readonly string[];
   authorizationModel: "legacy" | "dynamic";
   accessMode: GrantAccessMode;
+  grantRevision?: number;
 }
 
 const live = `FROM oauth_grants g
@@ -245,6 +246,7 @@ export class UserOAuthStore implements ExchangeStore {
       authorizationModel: row.authorization_model,
       scopes,
       accessMode: row.access_mode,
+      grantRevision: row.revision,
     };
   }
 

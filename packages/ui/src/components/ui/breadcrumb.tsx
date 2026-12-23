@@ -1,4 +1,4 @@
-import * as React from "react";
+import type * as React from "react";
 import { RiArrowRightSLine, RiMoreLine } from "@remixicon/react";
 import { Slot } from "radix-ui";
 

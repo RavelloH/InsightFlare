@@ -126,7 +126,7 @@ async function buildTrackerSdk(options: CommonOptions): Promise<void> {
     process.execPath,
     [
       localCli(ROOT_DIR, "tsx", path.join("dist", "cli.mjs")),
-      path.join(ROOT_DIR, "scripts", "build-tracker-sdk.ts"),
+      path.join(ROOT_DIR, "scripts", "build-tracker-next.ts"),
     ],
     targetEnv(options.target),
   );

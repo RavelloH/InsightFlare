@@ -5,11 +5,18 @@ import {
   matchBlockingRules,
   parseBlockingRules,
 } from "@/lib/blocking";
-import { writeRequestAnalyticsPoint } from "@/lib/edge/analytics-engine/request-writer";
+import {
+  type RequestAnalyticsInput,
+  writeRequestAnalyticsPoint,
+} from "@/lib/edge/analytics-engine/request-writer";
 import { requestIp, verifyCollectToken } from "@/lib/edge/auth/collect-token";
 import { classifyCollectBotTraffic } from "@/lib/edge/collector/bot-protection";
 import { normalizeTrackerUaClientHints } from "@/lib/edge/collector/client-hints";
 import { expandCustomEventData } from "@/lib/edge/ingest/custom-event-json";
+import {
+  type CompiledIngestPathRules,
+  compileIngestPathRules,
+} from "@/lib/edge/ingest/processing/path-rules";
 import type { InvocationLogger } from "@/lib/edge/observability/logger";
 import {
   normalizeSiteSettingsKey,
@@ -24,12 +31,93 @@ import type {
 } from "@/lib/edge/types";
 import type { TrackerPayloadKind } from "@/lib/edge/types";
 import { jsonCloneRecord } from "@/lib/edge/utils";
+import {
+  ANCHOR_NAVIGATION,
+  permitsAnchorUi,
+  UI_INTERACTION,
+} from "@/lib/events/anchor-ui";
+import {
+  acceptsCommerce,
+  type CommerceConfig,
+} from "@/lib/events/commerce-bridge";
+import {
+  acceptsCustomDom,
+  type CustomDomConfig,
+} from "@/lib/events/custom-dom";
+import {
+  acceptsDataLayer,
+  type DataLayerConfig,
+} from "@/lib/events/data-layer";
+import {
+  ELEMENT_CLICK,
+  ELEMENT_IMPRESSION,
+  permitsElementObservation,
+} from "@/lib/events/element-observations";
+import {
+  acceptsEngagement,
+  ENGAGEMENT_EVENT_NAME,
+  type EngagementConfig,
+} from "@/lib/events/engagement";
+import {
+  acceptsFileDownload,
+  DEFAULT_FILE_DOWNLOADS,
+  DOWNLOAD_WITHHELD_PATH,
+  FILE_DOWNLOAD_NAME,
+} from "@/lib/events/file-download";
+import {
+  acceptsFileSelection,
+  FILE_SELECTION_NAME,
+} from "@/lib/events/file-selection";
+import {
+  linkFeatureFor,
+  permitsLinkEvent,
+} from "@/lib/events/link-observations";
+import {
+  acceptsHtmlMedia,
+  acceptsRemoteMedia,
+  type HtmlMediaConfig,
+  isMediaEventName,
+  MEDIA_WITHHELD_PATH,
+  type RemoteMediaProvider,
+} from "@/lib/events/media";
+import { acceptsOutboundUrlTarget } from "@/lib/events/outbound-url-hook";
+import {
+  acceptsPrintNetwork,
+  type NetworkConfig,
+  type PrintConfig,
+  printNetworkEvent,
+} from "@/lib/events/print-network";
+import { isPwaEvent } from "@/lib/events/pwa";
+import {
+  NOT_FOUND_EVENT_NAME,
+  OUTBOUND_EVENT_NAME,
+} from "@/lib/events/registry";
+import {
+  acceptsSiteSearch,
+  SITE_SEARCH_EVENT_NAME,
+  SITE_SEARCH_WITHHELD_PATH,
+} from "@/lib/events/site-search";
+import { WEBMCP_EVENT_NAME, type WebMcpConfig } from "@/lib/events/webmcp";
+import { allowsFormCopyEvent } from "@/lib/form-copy-settings";
 import { assertContentSize, BODY_SIZE_LIMITS } from "@/lib/form-helpers";
+import {
+  compileOrdinaryEventRules,
+  type PreparedOrdinaryRules,
+} from "@/lib/ordinary-event-rules";
 import { jsonResponse } from "@/lib/response";
 import {
   normalizeSiteScriptSettings,
   type TrackingStrength,
 } from "@/lib/site-settings";
+import {
+  allowsPathless404,
+  TRACKER_404_WITHHELD_PATH,
+  type TrackerFeatureSettings,
+} from "@/lib/tracker-settings";
+import type {
+  FileDownloadConfig,
+  SiteSearchConfig,
+} from "@/tracker/next/config";
 const CORS_BASE_HEADERS = {
   "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
   "access-control-allow-headers": "content-type",
@@ -89,10 +177,12 @@ function coerceTrimmedString(input: unknown, maxLength: number): string {
   if (typeof input !== "string") return "";
   return input.trim().slice(0, maxLength);
 }
-function isSupportedKind(input: unknown): input is TrackerPayloadKind {
+function isSupportedKind(
+  input: unknown,
+  supportedKinds: ReadonlySet<TrackerPayloadKind>,
+): input is TrackerPayloadKind {
   return (
-    typeof input === "string" &&
-    SUPPORTED_KINDS.has(input as TrackerPayloadKind)
+    typeof input === "string" && supportedKinds.has(input as TrackerPayloadKind)
   );
 }
 function normalizeClientHostname(input: unknown): string {
@@ -187,7 +277,13 @@ function canCheckPath(
     kind === "pageview" ||
     kind === "custom_event" ||
     kind === "visibility" ||
-    (kind === "leave" && coerceTrimmedString(payload.pathname, 4096).length > 0)
+    ((kind === "leave" ||
+      kind === "performance" ||
+      // Only POST /submit sets revision, and every submit record carries its
+      // page context, so identify is path-checked there. Legacy /collect
+      // identify payloads keep their historical (unchecked) behavior.
+      (kind === "identify" && payload.revision !== undefined)) &&
+      coerceTrimmedString(payload.pathname, 4096).length > 0)
   );
 }
 function blockingContext(
@@ -247,14 +343,154 @@ type CollectionDecision =
       allowOrigin: string | null;
       siteId: string;
       payload: TrackerClientPayload;
+      exactPriorVisit?: true;
       scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
     };
+type CollectionPolicy = {
+  readonly fileSelection: TrackerFeatureSettings["fileSelection"];
+  readonly links: Pick<
+    TrackerFeatureSettings,
+    "internalLinks" | "contactLinks" | "shareTracking"
+  >;
+  readonly fileDownloads?: FileDownloadConfig;
+  readonly outboundUrlHookTargets?: string[] | null;
+  readonly pageUrlHookEnabled: boolean;
+  readonly siteSearch?: false | SiteSearchConfig;
+  readonly commerce?: false | CommerceConfig;
+  readonly customDom?: false | CustomDomConfig;
+  readonly dataLayer?: false | DataLayerConfig;
+  readonly pwa?: boolean;
+  readonly printTracking?: false | PrintConfig;
+  readonly networkConnectivity?: false | NetworkConfig;
+  readonly engagement?: false | EngagementConfig;
+  readonly webMcp?: false | WebMcpConfig;
+  readonly anchorNavigation: TrackerFeatureSettings["anchorNavigation"];
+  readonly uiInteraction: TrackerFeatureSettings["uiInteraction"];
+  readonly elementClick: TrackerFeatureSettings["elementClick"];
+  readonly elementImpression: TrackerFeatureSettings["elementImpression"];
+  readonly formCopyFeatures: Pick<
+    TrackerFeatureSettings,
+    "formInteraction" | "clipboard" | "formField"
+  >;
+  readonly remoteMedia: Partial<
+    Record<RemoteMediaProvider, HtmlMediaConfig | false>
+  >;
+  readonly htmlMedia?: HtmlMediaConfig | false;
+  readonly notFoundEnabled: boolean;
+  readonly notFoundPaths: readonly string[];
+  readonly pathAliases?: CompiledIngestPathRules;
+  readonly ordinaryEventRules?: PreparedOrdinaryRules | false;
+  readonly blockingRules: ReturnType<typeof parseBlockingRules>;
+  readonly cmpEnabled: boolean;
+  readonly scriptSettings: ReturnType<typeof normalizeSiteScriptSettings>;
+};
+
+type ReadCollectionPolicy = (
+  siteId: string,
+) => Promise<CollectionPolicy | null>;
+
+async function readCollectionPolicy(
+  env: Env,
+  siteId: string,
+  logger?: InvocationLogger,
+  enableAliases = false,
+): Promise<CollectionPolicy | null> {
+  const settings = await readSiteTrackingConfig(env, siteId).catch(() => {
+    logger?.warn("collect.settings_read_failed");
+    return null;
+  });
+  if (!settings?.siteDomain) return null;
+  const blockingRules = parseBlockingRules(settings);
+  if (!blockingRules.ok) logger?.warn("collect.blocking_rules_invalid");
+  let pathAliases: CompiledIngestPathRules | undefined;
+  if (enableAliases && settings.ingestPathRules !== undefined) {
+    try {
+      // An explicit empty rule document disables mapping but retains exact
+      // route matching, because earlier Visits may still have aliased paths.
+      pathAliases = compileIngestPathRules(settings.ingestPathRules);
+    } catch {
+      // Optional non-privacy normalization never weakens the raw site rules.
+      logger?.warn("submit.ingest_path_rules_invalid");
+    }
+  }
+  let ordinaryEventRules: PreparedOrdinaryRules | false | undefined;
+  if (enableAliases && settings.ingestEventRules !== undefined) {
+    try {
+      // Empty rules disable transformation without dropping retained
+      // proof checks for facts accepted under earlier configuration.
+      ordinaryEventRules = compileOrdinaryEventRules(
+        settings.ingestEventRules,
+        settings.trackerFeatures,
+      );
+    } catch {
+      ordinaryEventRules = false;
+      logger?.warn("submit.ingest_event_rules_invalid");
+    }
+  }
+  return {
+    pathAliases,
+    ordinaryEventRules,
+    blockingRules,
+    cmpEnabled: Boolean(settings.trackerFeatures?.cmp),
+    scriptSettings: normalizeSiteScriptSettings(settings),
+    pageUrlHookEnabled: settings.pageUrlHookEnabled === true,
+    outboundUrlHookTargets: settings.trackerFeatures?.outboundUrlHookTargets,
+    fileDownloads:
+      settings.trackerFeatures?.fileDownloads === true
+        ? DEFAULT_FILE_DOWNLOADS
+        : settings.trackerFeatures?.fileDownloads || undefined,
+    commerce: settings.trackerFeatures?.commerce,
+    customDom: settings.trackerFeatures?.customDom,
+    dataLayer: settings.trackerFeatures?.dataLayer,
+    pwa: settings.trackerFeatures?.pwa,
+    printTracking: settings.trackerFeatures?.printTracking,
+    networkConnectivity: settings.trackerFeatures?.networkConnectivity,
+    engagement: settings.trackerFeatures?.engagement,
+    webMcp: settings.trackerFeatures?.webMcp,
+    anchorNavigation: settings.trackerFeatures?.anchorNavigation,
+    uiInteraction: settings.trackerFeatures?.uiInteraction,
+    elementClick: settings.trackerFeatures?.elementClick,
+    elementImpression: settings.trackerFeatures?.elementImpression,
+    fileSelection: settings.trackerFeatures?.fileSelection,
+    links: settings.trackerFeatures ?? {},
+    formCopyFeatures: settings.trackerFeatures ?? {},
+    htmlMedia: settings.trackerFeatures?.htmlMedia,
+    siteSearch: settings.trackerFeatures?.siteSearch,
+    remoteMedia: {
+      youtube: settings.trackerFeatures?.youtube,
+      vimeo: settings.trackerFeatures?.vimeo,
+    },
+    notFoundEnabled: Boolean(settings.trackerFeatures?.notFound),
+    notFoundPaths:
+      typeof settings.trackerFeatures?.notFound === "object"
+        ? settings.trackerFeatures.notFound.configuredPaths
+        : [],
+  };
+}
+
+/** Batch policies are lazy, bound to the verified site and never shared
+ * across requests. Block decisions still use each record's own context. */
+export function collectRequestPolicy(
+  env: Env,
+  siteId: string,
+  logger?: InvocationLogger,
+): ReadCollectionPolicy {
+  let policy: Promise<CollectionPolicy | null> | undefined;
+  return (requested) =>
+    requested === siteId
+      ? (policy ??= readCollectionPolicy(env, siteId, logger, true))
+      : Promise.resolve(null);
+}
+
 async function decideCollectionPolicy(
   request: Request,
-  env: Env,
   payload: TrackerClientPayload | null,
   requestUrl: URL,
-  logger?: InvocationLogger,
+  supportedKinds: ReadonlySet<TrackerPayloadKind>,
+  policyFor: ReadCollectionPolicy,
+  source: IngestTracePayload["source"],
+  attachedEvent: boolean,
+  bridge?: "dataLayer" | "commerce" | "customDom",
 ): Promise<CollectionDecision> {
   const origin = parseOrigin(request);
   const originHostname = parseOriginHostname(origin);
@@ -269,7 +505,7 @@ async function decideCollectionPolicy(
   }
 
   const kind = payload.kind;
-  if (!isSupportedKind(kind)) {
+  if (!isSupportedKind(kind, supportedKinds)) {
     return {
       shouldForward: false,
       allowOrigin: origin,
@@ -293,16 +529,8 @@ async function decideCollectionPolicy(
     };
   }
 
-  let settings = null;
-  try {
-    // `readSiteTrackingConfig` already caches KV results for 1 hour.
-    settings = await readSiteTrackingConfig(env, siteId);
-  } catch {
-    logger?.warn("collect.settings_read_failed");
-    settings = null;
-  }
-
-  if (!settings?.siteDomain) {
+  const policy = await policyFor(siteId);
+  if (!policy) {
     return {
       shouldForward: false,
       allowOrigin: origin,
@@ -328,10 +556,120 @@ async function decideCollectionPolicy(
     };
   }
 
-  const parsedBlockingRules = parseBlockingRules(settings);
-  if (!parsedBlockingRules.ok) {
-    logger?.warn("collect.blocking_rules_invalid");
+  const candidate = normalizedPayloadResult.payload;
+  const dnt = request.headers.get("dnt") === "1";
+  const strictPrivacySignal = dnt || request.headers.get("sec-gpc") === "1";
+  // Browser v7 respects the current site policy. The legacy collector keeps its
+  // existing contract; stricter optional observations retain their own checks.
+  // A header can deny collection, not attest to a local CMP grant.
+  if (
+    source === "submit" &&
+    ((dnt && !policy.scriptSettings.ignoreDoNotTrack) ||
+      (policy.cmpEnabled && strictPrivacySignal))
+  )
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  const isFormCopy =
+    kind === "custom_event" &&
+    typeof candidate.eventName === "string" &&
+    ["#form_field", "#copy", "#form_start", "#form_submit"].includes(
+      candidate.eventName,
+    );
+  if (
+    isFormCopy &&
+    (source !== "submit" ||
+      strictPrivacySignal ||
+      !allowsPathless404(policy.blockingRules) ||
+      !allowsFormCopyEvent(
+        policy.formCopyFeatures,
+        candidate.eventName as string,
+        candidate.eventData,
+      ))
+  ) {
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
   }
+  const isNotFound =
+    kind === "custom_event" && candidate.eventName === NOT_FOUND_EVENT_NAME;
+  if (
+    isNotFound &&
+    (source !== "submit" || !policy.notFoundEnabled || strictPrivacySignal)
+  ) {
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  }
+
+  const elementName = kind === "custom_event" ? candidate.eventName : undefined;
+  if (
+    (elementName === ELEMENT_CLICK || elementName === ELEMENT_IMPRESSION) &&
+    (source !== "submit" ||
+      payload.pathname !== TRACKER_404_WITHHELD_PATH ||
+      [
+        "query",
+        "hash",
+        "title",
+        "referrerUrl",
+        "userId",
+        "visitorId",
+        "language",
+        "timezone",
+        "uaClientHints",
+        "screenWidth",
+        "screenHeight",
+      ].some((k) => Object.prototype.hasOwnProperty.call(payload, k)) ||
+      strictPrivacySignal ||
+      !allowsPathless404(policy.blockingRules) ||
+      !permitsElementObservation(
+        elementName,
+        candidate.eventData,
+        policy.elementClick,
+        policy.elementImpression,
+      ))
+  ) {
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  }
+  if (
+    (elementName === ANCHOR_NAVIGATION || elementName === UI_INTERACTION) &&
+    (source !== "submit" ||
+      payload.pathname !== TRACKER_404_WITHHELD_PATH ||
+      strictPrivacySignal ||
+      !allowsPathless404(policy.blockingRules) ||
+      !permitsAnchorUi(
+        elementName,
+        candidate.eventData,
+        policy.anchorNavigation,
+        policy.uiInteraction,
+      ))
+  )
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  const parsedBlockingRules = policy.blockingRules;
   const legacyDomainRules = parsedBlockingRules.fields.domains;
   if (
     legacyDomainRules.sourceVersion === 1 &&
@@ -349,16 +687,234 @@ async function decideCollectionPolicy(
       detail: { origin, originHostname },
     };
   }
-  const blocking = matchBlockingRules(
-    parsedBlockingRules,
-    blockingContext(
-      request,
-      payload,
-      normalizedPayloadResult.payload,
-      originHostname,
-      kind,
-    ),
+  const requestContext = blockingContext(
+    request,
+    payload,
+    candidate,
+    originHostname,
+    kind,
   );
+  const eventData = candidate.eventData;
+  const outbound = policy.outboundUrlHookTargets;
+  if (
+    kind === "custom_event" &&
+    candidate.eventName === OUTBOUND_EVENT_NAME &&
+    (outbound === null ||
+      (outbound?.length &&
+        (source !== "submit" ||
+          !policy.scriptSettings.autoTrackOutboundLinks ||
+          !policy.pageUrlHookEnabled ||
+          !allowsPathless404(parsedBlockingRules) ||
+          requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
+          strictPrivacySignal ||
+          !acceptsOutboundUrlTarget(
+            outbound,
+            eventData,
+            candidate.hostname ?? originHostname,
+          ))))
+  )
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  const link = linkFeatureFor(candidate.eventName);
+  if (
+    kind === "custom_event" &&
+    isMediaEventName(candidate.eventName) &&
+    (source !== "submit" ||
+      !allowsPathless404(parsedBlockingRules) ||
+      requestContext.pathname !== MEDIA_WITHHELD_PATH ||
+      strictPrivacySignal ||
+      !(
+        acceptsHtmlMedia(policy.htmlMedia, candidate.eventName, eventData) ||
+        acceptsRemoteMedia(policy.remoteMedia, candidate.eventName, eventData)
+      ))
+  )
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  if (
+    kind === "custom_event" &&
+    ((bridge &&
+      (source !== "submit" ||
+        !allowsPathless404(parsedBlockingRules) ||
+        strictPrivacySignal ||
+        !(bridge === "customDom"
+          ? acceptsCustomDom(policy.customDom, candidate.eventName, eventData)
+          : bridge === "commerce"
+            ? acceptsCommerce(policy.commerce, candidate.eventName, eventData)
+            : acceptsDataLayer(
+                policy.dataLayer,
+                candidate.eventName,
+                eventData,
+              )))) ||
+      (link &&
+        (source !== "submit" ||
+          strictPrivacySignal ||
+          requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
+          !allowsPathless404(parsedBlockingRules) ||
+          !permitsLinkEvent(
+            link,
+            policy.links[link] || undefined,
+            eventData,
+          ))) ||
+      (candidate.eventName === FILE_SELECTION_NAME &&
+        (source !== "submit" ||
+          strictPrivacySignal ||
+          requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
+          !allowsPathless404(parsedBlockingRules) ||
+          !acceptsFileSelection(policy.fileSelection, eventData))) ||
+      (candidate.eventName === FILE_DOWNLOAD_NAME &&
+        (source !== "submit" ||
+          strictPrivacySignal ||
+          requestContext.pathname !== DOWNLOAD_WITHHELD_PATH ||
+          !allowsPathless404(parsedBlockingRules) ||
+          !acceptsFileDownload(
+            policy.fileDownloads,
+            eventData,
+            requestContext.hostname,
+          ))) ||
+      (candidate.eventName === SITE_SEARCH_EVENT_NAME &&
+        (source !== "submit" ||
+          !allowsPathless404(parsedBlockingRules) ||
+          requestContext.pathname !== SITE_SEARCH_WITHHELD_PATH ||
+          strictPrivacySignal ||
+          !acceptsSiteSearch(policy.siteSearch, eventData))) ||
+      (isPwaEvent(candidate.eventName) &&
+        (source !== "submit" ||
+          !policy.pwa ||
+          !allowsPathless404(parsedBlockingRules) ||
+          requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
+          strictPrivacySignal)) ||
+      (printNetworkEvent(candidate.eventName) &&
+        (source !== "submit" ||
+          !acceptsPrintNetwork(
+            candidate.eventName,
+            eventData,
+            policy.printTracking,
+            policy.networkConnectivity,
+          ) ||
+          !allowsPathless404(parsedBlockingRules) ||
+          requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
+          strictPrivacySignal)) ||
+      (candidate.eventName === ENGAGEMENT_EVENT_NAME &&
+        (source !== "submit" ||
+          !acceptsEngagement(policy.engagement, eventData) ||
+          !allowsPathless404(parsedBlockingRules) ||
+          requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
+          strictPrivacySignal)) ||
+      (candidate.eventName === WEBMCP_EVENT_NAME &&
+        (source !== "submit" ||
+          !policy.webMcp ||
+          !allowsPathless404(parsedBlockingRules) ||
+          requestContext.pathname !== TRACKER_404_WITHHELD_PATH ||
+          strictPrivacySignal ||
+          !eventData ||
+          typeof eventData !== "object" ||
+          !("toolKey" in eventData) ||
+          typeof eventData.toolKey !== "string" ||
+          !policy.webMcp.toolKeys.includes(eventData.toolKey) ||
+          ("errorCode" in eventData && !policy.webMcp.recordErrors))))
+  ) {
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  }
+  if (
+    isNotFound &&
+    requestContext.pathname === TRACKER_404_WITHHELD_PATH &&
+    (!allowsPathless404(parsedBlockingRules) ||
+      (eventData !== null &&
+        typeof eventData === "object" &&
+        "requestedPath" in eventData))
+  ) {
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  }
+  if (
+    isNotFound &&
+    eventData !== null &&
+    typeof eventData === "object" &&
+    "detection" in eventData &&
+    eventData.detection === "configured_path" &&
+    (typeof requestContext.pathname !== "string" ||
+      !policy.notFoundPaths.includes(requestContext.pathname))
+  ) {
+    return {
+      shouldForward: false,
+      allowOrigin: origin,
+      siteId,
+      payload: null,
+      reason: "observation_not_allowed",
+    };
+  }
+  const alternatePath =
+    isNotFound &&
+    eventData !== null &&
+    typeof eventData === "object" &&
+    "requestedPath" in eventData
+      ? eventData.requestedPath
+      : undefined;
+  const checkPath = (pathname: string) =>
+    matchBlockingRules(parsedBlockingRules, { ...requestContext, pathname });
+  let blocking = matchBlockingRules(parsedBlockingRules, requestContext);
+  if (blocking.allowed && typeof alternatePath === "string") {
+    blocking = checkPath(alternatePath);
+  }
+  const aliases = source === "submit" ? policy.pathAliases : undefined;
+  const path = requestContext.pathname;
+  const normalized =
+    blocking.allowed && aliases && typeof path === "string"
+      ? aliases(path)
+      : undefined;
+  if (normalized !== undefined && normalized !== path) {
+    blocking = checkPath(normalized);
+  }
+  if (
+    blocking.allowed &&
+    aliases &&
+    typeof alternatePath === "string" &&
+    alternatePath !== path
+  ) {
+    const normalizedAlternate = aliases(alternatePath);
+    if (
+      normalizedAlternate !== alternatePath &&
+      normalizedAlternate !== path &&
+      normalizedAlternate !== normalized
+    ) {
+      blocking = checkPath(normalizedAlternate);
+    }
+  }
+  // Normalized paths are a privacy gate for all applicable v7 contexts.
+  // Writing them into analytics remains limited to the existing Visit scope.
+  if (
+    blocking.allowed &&
+    normalized !== undefined &&
+    normalized !== path &&
+    (kind === "pageview" ||
+      (attachedEvent &&
+        kind === "custom_event" &&
+        candidate.eventName &&
+        !/^[@#]/.test(candidate.eventName)))
+  ) {
+    candidate.pathname = normalized;
+  }
   if (!blocking.allowed) {
     const firstBlock = blocking.blockedBy[0];
     return {
@@ -381,8 +937,11 @@ async function decideCollectionPolicy(
     shouldForward: true,
     allowOrigin: origin,
     siteId,
-    payload: normalizedPayloadResult.payload,
-    scriptSettings: normalizeSiteScriptSettings(settings),
+    payload: candidate,
+    ...(aliases && kind === "pageview"
+      ? { exactPriorVisit: true as const }
+      : {}),
+    scriptSettings: policy.scriptSettings,
   };
 }
 function normalizeForwardPayload(
@@ -462,6 +1021,10 @@ function createTraceId(): string {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   }
 }
+export const collectCorsHeaders = toCorsHeaders;
+export function collectNoContent(origin: string | null): Response {
+  return noContent(origin);
+}
 function noContent(origin: string | null): Response {
   return new Response(null, { status: 204, headers: toCorsHeaders(origin) });
 }
@@ -493,6 +1056,168 @@ export function applyTrackingStrength(
     (trackingStrength === "smart" && !isEUCountry);
   if (keepClientVisitorId || !payload.visitorId) return payload;
   return { ...payload, visitorId: "" };
+}
+
+export type PreparedCollectForward =
+  | { forward: false; allowOrigin: string | null }
+  | {
+      forward: true;
+      allowOrigin: string | null;
+      siteId: string;
+      envelope: IngestEnvelopePayload;
+    };
+/**
+ * Private collection stage shared by /collect and /submit: site settings,
+ * blocking rules, bot protection and visitor-identity policy. The caller has
+ * already authenticated the request and owns delivery to the Ingest DO.
+ */
+export async function prepareCollectForward(
+  requestWithCf: Request,
+  env: Env,
+  payload: TrackerClientPayload | null,
+  url: URL,
+  trace: IngestTracePayload,
+  logger?: InvocationLogger,
+  supportedKinds: ReadonlySet<TrackerPayloadKind> = SUPPORTED_KINDS,
+  options: {
+    policyFor?: ReadCollectionPolicy;
+    diagnostics?: "transport-only";
+    attachedEvent?: boolean;
+    bridge?: "dataLayer" | "commerce" | "customDom";
+  } = {},
+): Promise<PreparedCollectForward> {
+  const origin = parseOrigin(requestWithCf);
+  const policyFor =
+    options.policyFor ??
+    ((siteId) => readCollectionPolicy(env, siteId, logger));
+  const writeDiagnostic = (
+    input: Omit<RequestAnalyticsInput, "projection">,
+  ) => {
+    writeRequestAnalyticsPoint(
+      env,
+      { ...input, projection: options.diagnostics },
+      logger,
+    );
+  };
+  const decide = () =>
+    decideCollectionPolicy(
+      requestWithCf,
+      payload,
+      url,
+      supportedKinds,
+      policyFor,
+      trace.source,
+      options.attachedEvent === true,
+      options.bridge,
+    );
+  const decision = logger
+    ? await logger.measure("collect.policy", decide)
+    : await decide();
+  if (!decision.shouldForward) {
+    if (
+      decision.normalizedPayload &&
+      decision.blockedFields &&
+      decision.blockedFields.length > 0
+    ) {
+      logger?.info("collect.custom_blocked");
+      writeDiagnostic({
+        request: requestWithCf,
+        payload: decision.normalizedPayload,
+        siteId: decision.siteId,
+        origin: decision.allowOrigin,
+        traceId: trace.id,
+        receivedAt: trace.acceptedAt,
+        category: "custom_block",
+        disposition: "blocked",
+        reasons: customBlockReasons(decision.blockedFields),
+      });
+    }
+    logger?.warn(`collect.rejected.${decision.reason}`);
+    return { forward: false, allowOrigin: decision.allowOrigin };
+  }
+
+  const classification = classifyCollectBotTraffic({
+    request: requestWithCf,
+    payload: decision.payload,
+    origin,
+  });
+
+  if (
+    classification.category === "bot" &&
+    decision.scriptSettings.botProtectionEnabled !== false
+  ) {
+    logger?.info("collect.bot_diverted");
+    writeDiagnostic({
+      request: requestWithCf,
+      payload: decision.payload,
+      siteId: decision.siteId,
+      origin: decision.allowOrigin,
+      traceId: trace.id,
+      receivedAt: trace.acceptedAt,
+      category: "bot",
+      disposition: "blocked",
+      reasons: classification.reasons,
+    });
+    return { forward: false, allowOrigin: decision.allowOrigin };
+  }
+
+  if (
+    classification.category === "suspected_bot" &&
+    decision.scriptSettings.hostingProxyBlockingEnabled === true &&
+    (classification.reasons.includes("hosting_asn") ||
+      classification.reasons.includes("network_service_asn"))
+  ) {
+    logger?.info("collect.bot_diverted");
+    writeDiagnostic({
+      request: requestWithCf,
+      payload: decision.payload,
+      siteId: decision.siteId,
+      origin: decision.allowOrigin,
+      traceId: trace.id,
+      receivedAt: trace.acceptedAt,
+      category: "suspected_bot",
+      disposition: "blocked",
+      reasons: classification.reasons,
+    });
+    return { forward: false, allowOrigin: decision.allowOrigin };
+  }
+
+  const clientPayload = applyTrackingStrength(
+    decision.payload,
+    decision.scriptSettings.trackingStrength,
+    Boolean(
+      (requestWithCf as Request & { cf?: { isEUCountry?: boolean } }).cf
+        ?.isEUCountry,
+    ),
+  );
+  const envelope: IngestEnvelopePayload = {
+    request: serializeRequestPayload(
+      requestWithCf,
+      JSON.stringify(clientPayload),
+    ),
+    client: clientPayload,
+    trace,
+    ...(decision.exactPriorVisit ? { exactPriorVisit: true as const } : {}),
+  };
+
+  writeDiagnostic({
+    request: requestWithCf,
+    payload: decision.payload,
+    siteId: decision.siteId,
+    origin: decision.allowOrigin,
+    traceId: trace.id,
+    receivedAt: trace.acceptedAt,
+    category: classification.category,
+    disposition: "included",
+    reasons: classification.reasons,
+  });
+
+  return {
+    forward: true,
+    allowOrigin: decision.allowOrigin,
+    siteId: decision.siteId,
+    envelope,
+  };
 }
 
 export async function handleCollectOptionsRequest(
@@ -528,6 +1253,11 @@ export async function handleCollectRequest(
   if (body) {
     try {
       payload = sanitizeInputPayload(JSON.parse(body));
+      // Revision and identity-clearing are server-set fields of POST /submit.
+      if (payload) {
+        delete payload.revision;
+        delete payload.clearUser;
+      }
     } catch {
       logger?.warn("collect.rejected.invalid_json");
       return jsonError(origin, "Invalid JSON payload", 400);
@@ -562,129 +1292,20 @@ export async function handleCollectRequest(
     }
   }
 
-  const decide = () =>
-    decideCollectionPolicy(requestWithCf, env, payload, url, logger);
-  const decision = logger
-    ? await logger.measure("collect.policy", decide)
-    : await decide();
-  if (!decision.shouldForward) {
-    if (
-      decision.normalizedPayload &&
-      decision.blockedFields &&
-      decision.blockedFields.length > 0
-    ) {
-      logger?.info("collect.custom_blocked");
-      writeRequestAnalyticsPoint(
-        env,
-        {
-          request: requestWithCf,
-          payload: decision.normalizedPayload,
-          siteId: decision.siteId,
-          origin: decision.allowOrigin,
-          traceId: trace.id,
-          receivedAt: trace.acceptedAt,
-          category: "custom_block",
-          disposition: "blocked",
-          reasons: customBlockReasons(decision.blockedFields),
-        },
-        logger,
-      );
-    }
-    logger?.warn(`collect.rejected.${decision.reason}`);
-    return noContent(decision.allowOrigin);
-  }
-
-  const classification = classifyCollectBotTraffic({
-    request: requestWithCf,
-    payload: decision.payload,
-    origin,
-  });
-
-  if (
-    classification.category === "bot" &&
-    decision.scriptSettings.botProtectionEnabled !== false
-  ) {
-    logger?.info("collect.bot_diverted");
-    writeRequestAnalyticsPoint(
-      env,
-      {
-        request: requestWithCf,
-        payload: decision.payload,
-        siteId: decision.siteId,
-        origin: decision.allowOrigin,
-        traceId: trace.id,
-        receivedAt: trace.acceptedAt,
-        category: "bot",
-        disposition: "blocked",
-        reasons: classification.reasons,
-      },
-      logger,
-    );
-    return noContent(decision.allowOrigin);
-  }
-
-  if (
-    classification.category === "suspected_bot" &&
-    decision.scriptSettings.hostingProxyBlockingEnabled === true &&
-    (classification.reasons.includes("hosting_asn") ||
-      classification.reasons.includes("network_service_asn"))
-  ) {
-    logger?.info("collect.bot_diverted");
-    writeRequestAnalyticsPoint(
-      env,
-      {
-        request: requestWithCf,
-        payload: decision.payload,
-        siteId: decision.siteId,
-        origin: decision.allowOrigin,
-        traceId: trace.id,
-        receivedAt: trace.acceptedAt,
-        category: "suspected_bot",
-        disposition: "blocked",
-        reasons: classification.reasons,
-      },
-      logger,
-    );
-    return noContent(decision.allowOrigin);
-  }
-
-  const doId = env.INGEST_DO.idFromName(decision.siteId);
-  const stub = env.INGEST_DO.get(doId);
-
-  const clientPayload = applyTrackingStrength(
-    decision.payload,
-    decision.scriptSettings.trackingStrength,
-    Boolean(
-      (requestWithCf as Request & { cf?: { isEUCountry?: boolean } }).cf
-        ?.isEUCountry,
-    ),
-  );
-  const envelope: IngestEnvelopePayload = {
-    request: serializeRequestPayload(
-      requestWithCf,
-      JSON.stringify(clientPayload),
-    ),
-    client: clientPayload,
-    trace,
-  };
-
-  logger?.info("collect.forward_queued");
-
-  writeRequestAnalyticsPoint(
+  const prepared = await prepareCollectForward(
+    requestWithCf,
     env,
-    {
-      request: requestWithCf,
-      payload: decision.payload,
-      siteId: decision.siteId,
-      origin: decision.allowOrigin,
-      traceId: trace.id,
-      receivedAt: trace.acceptedAt,
-      category: classification.category,
-      disposition: "included",
-      reasons: classification.reasons,
-    },
+    payload,
+    url,
+    trace,
     logger,
   );
+  if (!prepared.forward) return noContent(prepared.allowOrigin);
+  const decision = prepared;
+  const envelope = prepared.envelope;
+  const doId = env.INGEST_DO.idFromName(decision.siteId);
+  const stub = env.INGEST_DO.get(doId);
+  logger?.info("collect.forward_queued");
 
   const forward = stub
     .fetch("https://ingest.internal/ingest", {

@@ -3,11 +3,13 @@ import { z } from "zod";
 import {
   AnalyticsTimeRangeInputDtoSchema,
   FilterScopePreferenceDtoSchema,
+  SiteComparisonBreakdownV2QueryDtoSchema,
   SiteEventFieldValuesQueryDtoSchema,
   SiteQueryFilterDtoSchema,
 } from "@/lib/api-v1/contract/dto/analytics";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
 import { ExploreParamsSchema } from "@/lib/edge/analytics/contract/operations/explore";
+import { SitePerformanceBreakdownDimensionSchema } from "@/lib/edge/analytics/contract/performance-dimensions";
 import { aggregateFields } from "@/lib/edge/auth/principal";
 
 import { MCP_BATCH_POLICY } from "./batch-policy";
@@ -126,10 +128,13 @@ export const options = {
       .max(3)
       .default(["views", "sessions", "visitors"]),
     dimension,
+    sort: SiteComparisonBreakdownV2QueryDtoSchema.shape.sort.describe(
+      "Sort by current/reference counts, absolute/relative change, or key. Keep the same sort when continuing a cursor.",
+    ),
     ...list,
   }),
   performance_breakdown: z.strictObject({
-    dimension: z.literal("geo.country"),
+    dimension: SitePerformanceBreakdownDimensionSchema,
     metric: performanceMetric,
     ...list,
   }),
@@ -222,6 +227,7 @@ export const schemas = {
       "metric",
       "capability",
       "dashboard_definition",
+      "system_event",
       "visualization",
     ]),
     search: z.string().max(96).default(""),
@@ -231,6 +237,12 @@ export const schemas = {
         "Filter site discovery to this team; required for OAuth project discovery.",
       ),
     subject: resourceSubject.optional(),
+    includeConfiguration: z
+      .boolean()
+      .optional()
+      .describe(
+        "system_event only. Include browser producer selection; requires site OAuth analytics:read and tracking:read.",
+      ),
     queryType: queryTypes
       .optional()
       .describe(
@@ -262,6 +274,7 @@ export const schemas = {
     action: z.enum(["validate", "normalize", "convert", "combine", "explain"]),
     other: SiteQueryFilterDtoSchema.optional(),
     operator: z.enum(["and", "or"]).optional(),
+    scope: FilterScopePreferenceDtoSchema,
     subject,
     filter: SiteQueryFilterDtoSchema,
   }),

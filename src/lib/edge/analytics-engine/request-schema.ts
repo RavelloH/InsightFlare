@@ -172,4 +172,5 @@ export interface RequestAnalyticsInput {
   category: RequestAnalyticsCategory;
   disposition: RequestAnalyticsDisposition;
   reasons: readonly string[];
+  projection?: "transport-only";
 }

@@ -19,7 +19,6 @@ import {
   type FilterDocument,
   filterFingerprint,
   type QueryContext,
-  reconcileFilterScopePreferences,
 } from "@/lib/edge/analytics/contract";
 import { analyticsFilterFieldsForPrincipal } from "@/lib/edge/analytics/contract/filter-access";
 import {
@@ -233,10 +232,7 @@ export async function executeAuthorizedExplore(
       authorizationFingerprint,
       filters,
       ...(factBrush ? { factBrush } : {}),
-      scopePreference: reconcileFilterScopePreferences(
-        scope ?? "auto",
-        savedFilterScopePreferenceFromDocument(filters) ?? "auto",
-      ),
+      scopePreference: scope ?? "auto",
       time,
       page: { limit: page?.limit ?? 50, cursor: snapshot.cursor },
       ...(reference
