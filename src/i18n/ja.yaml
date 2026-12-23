@@ -2645,7 +2645,7 @@ siteSettings:
       testPlaceholder: US-CA
       testHint: メタデータの COUNTRY-REGION_CODE 値を入力します。
   respectPrivacySignalsLabel: "ブラウザーのプライバシー設定を尊重"
-  respectPrivacySignalsDescription: "訪問者のブラウザーが Do Not Track または Global Privacy Control を送信している場合、その訪問者のデータは一切記録しません。オフにすると、通常どおり記録します。"
+  respectPrivacySignalsDescription: "オンにすると、ブラウザーが Do Not Track または Global Privacy Control を送信している訪問者のデータは一切記録しません。初期設定はオフです。"
   autoTrackGroupTitle: 自動トラッキング
   autoTrackGroupDescription: 自動イベント取得の挙動を制御します。
   autoTrackOutboundLinksLabel: 外部リンククリックを自動追跡

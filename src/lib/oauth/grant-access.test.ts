@@ -483,7 +483,7 @@ describe("resource resolution", () => {
     expect(settingsState).toMatchObject({
       data: {
         tracking: { trackHash: false, allowedDomains: ["a1.example.org"] },
-        privacy: { respectDoNotTrack: true, anonymizeIp: true },
+        privacy: { respectDoNotTrack: false, anonymizeIp: true },
       },
       version: expect.any(String),
     });

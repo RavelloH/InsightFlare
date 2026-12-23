@@ -1,4 +1,4 @@
-// Delivered unless the site chose not to respect browser privacy signals.
+// Delivered only to sites that chose to respect browser privacy signals.
 // Do Not Track and Global Privacy Control are one opt-out: either is enough.
 import { S, type Mode } from "../kernel";
 

@@ -58,7 +58,7 @@ export const DEFAULT_SITE_SCRIPT_SETTINGS: SiteScriptSettings = {
   autoTrackOutboundLinks: false,
   domainWhitelist: [],
   pathBlacklist: [],
-  respectPrivacySignals: true,
+  respectPrivacySignals: false,
   performanceSampleRate: 100,
   botProtectionEnabled: true,
   hostingProxyBlockingEnabled: false,
@@ -234,11 +234,14 @@ export function normalizeSiteScriptSettings(
     ),
     domainWhitelist: parseDomainWhitelist(record.domainWhitelist),
     pathBlacklist: parsePathBlacklist(record.pathBlacklist),
-    // The former ignoreDoNotTrack is not read: every saved site stored its
-    // default, so it cannot tell a choice from that default.
+    // Ignoring was also the former default, so a stored ignoreDoNotTrack of
+    // false is a site's own choice to respect the signals. Keep it.
     respectPrivacySignals: normalizeBoolean(
       record.respectPrivacySignals,
-      DEFAULT_SITE_SCRIPT_SETTINGS.respectPrivacySignals,
+      !normalizeBoolean(
+        record.ignoreDoNotTrack ?? record.ignoreDnt,
+        !DEFAULT_SITE_SCRIPT_SETTINGS.respectPrivacySignals,
+      ),
     ),
     performanceSampleRate: legacyPerformanceTrackingDisabled
       ? 0

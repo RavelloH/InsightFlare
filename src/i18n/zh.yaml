@@ -2636,7 +2636,7 @@ siteSettings:
       testPlaceholder: US-CA
       testHint: 输入 metadata 中的 COUNTRY-REGION_CODE 值。
   respectPrivacySignalsLabel: "尊重浏览器隐私偏好"
-  respectPrivacySignalsDescription: "访客的浏览器开启“请勿跟踪”（DNT）或全球隐私控制（GPC）时，不记录该访客的任何数据。关闭后，这些访客会照常被记录。"
+  respectPrivacySignalsDescription: "开启后，如果访客的浏览器发出“请勿跟踪”（DNT）或全球隐私控制（GPC）信号，就不记录该访客的任何数据。默认关闭。"
   autoTrackGroupTitle: 自动跟踪
   autoTrackGroupDescription: 控制自动事件捕获行为。
   autoTrackOutboundLinksLabel: 自动跟踪外链点击

@@ -90,9 +90,7 @@ describe("site settings helpers", () => {
         trackQueryParams: "off",
         trackHash: 0,
         autoTrackOutboundLinks: "yes",
-        // Former settings: a stored value is not a choice, so it is ignored.
-        ignoreDnt: true,
-        ignoreDoNotTrack: true,
+        ignoreDnt: "false",
         performanceSamplingRate: "12.345",
         tracking: {
           trackingStrength: "strong",
@@ -155,6 +153,20 @@ describe("site settings helpers", () => {
       trackHash: DEFAULT_SITE_SCRIPT_SETTINGS.trackHash,
       performanceSampleRate: 12.35,
     });
+  });
+
+  it.each([
+    [{}, false],
+    [{ ignoreDoNotTrack: true }, false],
+    [{ ignoreDoNotTrack: false }, true],
+    [{ ignoreDnt: false }, true],
+    [{ ignoreDoNotTrack: "bad" }, false],
+    [{ respectPrivacySignals: false, ignoreDoNotTrack: false }, false],
+    [{ respectPrivacySignals: true, ignoreDoNotTrack: true }, true],
+  ])("reads privacy signal settings %j as %s", (stored, expected) => {
+    expect(normalizeSiteScriptSettings(stored).respectPrivacySignals).toBe(
+      expected,
+    );
   });
 
   it("normalizes tracking configs and allowed hostnames", () => {

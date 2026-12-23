@@ -2639,7 +2639,7 @@ siteSettings:
       testPlaceholder: US-CA
       testHint: 輸入 metadata 中的 COUNTRY-REGION_CODE 值。
   respectPrivacySignalsLabel: "尊重瀏覽器隱私偏好"
-  respectPrivacySignalsDescription: "訪客的瀏覽器開啟「請勿追蹤」（DNT）或全球隱私控制（GPC）時，不記錄該訪客的任何資料。關閉後，這些訪客會照常被記錄。"
+  respectPrivacySignalsDescription: "開啟後，如果訪客的瀏覽器發出「請勿追蹤」（DNT）或全球隱私控制（GPC）訊號，就不記錄該訪客的任何資料。預設關閉。"
   autoTrackGroupTitle: 自動追蹤
   autoTrackGroupDescription: 控制自動事件捕獲行為。
   autoTrackOutboundLinksLabel: 自動追蹤外鏈點選

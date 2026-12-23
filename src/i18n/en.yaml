@@ -2698,7 +2698,7 @@ siteSettings:
       testPlaceholder: US-CA
       testHint: Enter the COUNTRY-REGION_CODE value from metadata.
   respectPrivacySignalsLabel: "Respect browser privacy preferences"
-  respectPrivacySignalsDescription: "When a visitor's browser sends Do Not Track or Global Privacy Control, nothing is recorded for that visitor. If you turn this off, their visits are recorded as usual."
+  respectPrivacySignalsDescription: "When this is on, visitors whose browser sends Do Not Track or Global Privacy Control are not recorded. Off by default."
   autoTrackGroupTitle: Auto Tracking
   autoTrackGroupDescription: Control automatic event capture behavior.
   autoTrackOutboundLinksLabel: Auto-track outbound link clicks

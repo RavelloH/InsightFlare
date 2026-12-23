@@ -207,7 +207,7 @@ export function getDemoSiteConfig() {
     trackHash: true,
     domainWhitelist: [] as string[],
     pathBlacklist: [] as string[],
-    respectPrivacySignals: true,
+    respectPrivacySignals: false,
     performanceSampleRate: 100,
   };
 }

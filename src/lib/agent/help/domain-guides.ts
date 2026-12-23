@@ -255,7 +255,7 @@ const trackingNotes: Record<string, string[]> = {
   ],
   privacy: [
     "Read current privacy settings before changing collection behavior. Only respectDoNotTrack and euMode are writable through the current MCP privacy patch.",
-    "respectDoNotTrack covers both Do Not Track and Global Privacy Control and is on by default. While it is on, visitors sending either signal are not recorded.",
+    "respectDoNotTrack covers both Do Not Track and Global Privacy Control and is off by default. While it is on, visitors sending either signal are not recorded.",
   ],
   blocking: [
     "Read blocking.fields for canonical rules and source. Each supplied field replaces the complete list. A leading '-' is an allow exception.",
