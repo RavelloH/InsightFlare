@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AutoTransition } from "@insightflare/ui/auto-transition";
+import { Tabs, TabsList, TabsTrigger } from "@insightflare/ui/tabs";
 
 import type {
   ColumnRef,
@@ -14,8 +16,13 @@ import type { AppMessages } from "@/lib/i18n/messages";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 
 import {
+  canvasMetricPolarity,
+  CanvasReferenceChange,
+} from "./canvas-metric-presentation";
+import {
   buildCanvasViewModel,
   type CanvasViewModel,
+  formatCanvasFieldCell,
 } from "./canvas-view-model";
 import { CardShell, type CardStatus } from "./card-shell";
 
@@ -49,6 +56,8 @@ interface CanvasRenderProps {
   readonly messages: AppMessages;
   readonly status?: CardStatus;
   readonly focus?: boolean;
+  /** What the figures cover, such as the source and filter; shown in focus. */
+  readonly context?: readonly string[];
   readonly note?: string;
   readonly onSelect?: CanvasPlotProps["onSelect"];
   readonly seriesLabels?: CanvasPlotProps["seriesLabels"];
@@ -88,6 +97,39 @@ export function canvasReadyStatus(
       datasets.every((set) => !set.rows.length || matchedNothing(set)))
     ? "empty"
     : "ready";
+}
+
+/** The chart's one measure over everything read, with its previous total. */
+function focusTotal(model: CanvasViewModel, locale: Locale) {
+  if (["metric", "table", "content"].includes(model.family)) return null;
+  const role = (["value", "values", "weight"] as const).find(
+    (name) => model.roles[name]?.length,
+  );
+  if (!role) return null;
+  const [field, more] = model.roles[role]!;
+  if (!field || more || field.column.role !== "measure") return null;
+  const total = field.dataset.totals?.[field.column.id];
+  if (total?.kind !== "value") return null;
+  const before =
+    model.referenceRoles[role]?.[0]?.dataset.totals?.[field.column.id];
+  return {
+    field,
+    text: formatCanvasFieldCell(total, locale, field, model.visual),
+    current: Number(total.value),
+    reference: before?.kind === "value" ? Number(before.value) : undefined,
+  };
+}
+
+/** The dates the figures cover. */
+function focusRange(datasets: readonly TypedDataset[], locale: Locale) {
+  const window = datasets[0]?.metadata.window;
+  if (!window || window.toMs <= window.fromMs) return null;
+  return new Intl.DateTimeFormat(locale, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    timeZone: window.timeZone,
+  }).formatRange(window.fromMs, window.toMs - 1);
 }
 
 function PlotLoading({ messages }: Pick<CanvasPlotProps, "messages">) {
@@ -154,6 +196,7 @@ export function CanvasRender({
   messages,
   status = "ready",
   focus,
+  context,
   note,
   onSelect,
   seriesLabels,
@@ -252,8 +295,28 @@ export function CanvasRender({
       ? undefined
       : onSelect;
 
+  const total = focus ? focusTotal(model, locale) : null;
+  const table = (
+    <CanvasDataTable model={model} locale={locale} messages={messages} focus />
+  );
+  const plot = (
+    <CanvasPlot
+      model={model}
+      title={title}
+      // Focus has room for each chart's richest layout.
+      size={focus ? "bigCube" : size}
+      locale={locale}
+      messages={plotMessages}
+      focus={focus}
+      density={density}
+      onSelect={selection}
+      seriesLabels={seriesLabels}
+    />
+  );
+
   return (
     <CardShell
+      bare={focus}
       title={title}
       status={status === "ready" ? readyStatus : status}
       messages={messages}
@@ -275,35 +338,70 @@ export function CanvasRender({
                 : "exact"
           }
         >
-          {showData ? (
-            <button
-              type="button"
-              aria-expanded={dataOpen}
-              onClick={() => setDataOpen((open) => !open)}
-              className="mx-4 w-fit text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-            >
-              {dataOpen ? copy.close : copy.data}
-            </button>
+          {focus ? (
+            <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 px-4 pb-3">
+              <div className="min-w-0 space-y-2">
+                <p
+                  className="text-xs text-muted-foreground"
+                  data-canvas-context
+                >
+                  {[
+                    focusRange(datasets, locale),
+                    ...(context ?? []),
+                    ...caveats,
+                  ]
+                    .filter(Boolean)
+                    .join(" \u00b7 ")}
+                </p>
+                {total ? (
+                  <p className="flex items-baseline gap-2">
+                    <span className="font-mono text-2xl font-semibold tabular-nums">
+                      {total.text}
+                    </span>
+                    {total.reference !== undefined ? (
+                      <CanvasReferenceChange
+                        current={total.current}
+                        reference={total.reference}
+                        label={plotMessages.dashboardHeader?.previousPeriod}
+                        fresh={plotMessages.customDashboards.card?.newInPeriod}
+                        polarity={canvasMetricPolarity(
+                          total.field,
+                          model.visual,
+                        )}
+                      />
+                    ) : null}
+                  </p>
+                ) : null}
+              </div>
+              {showData ? (
+                <Tabs
+                  value={dataOpen ? "data" : "chart"}
+                  onValueChange={(value) => setDataOpen(value === "data")}
+                >
+                  <TabsList>
+                    <TabsTrigger value="chart">{copy.chart}</TabsTrigger>
+                    <TabsTrigger value="data">{copy.data}</TabsTrigger>
+                  </TabsList>
+                </Tabs>
+              ) : null}
+            </div>
           ) : null}
-          {dataOpen && showData ? (
-            <CanvasDataTable
-              model={model}
-              locale={locale}
-              messages={messages}
-              focus
-            />
+          {showData ? (
+            <div className="min-h-0 flex-1">
+              <AutoTransition
+                transitionKey={dataOpen ? "data" : "chart"}
+                type="fade"
+                duration={0.18}
+                initial={false}
+                className="h-full"
+              >
+                <div className="flex h-full min-h-0 flex-col">
+                  {dataOpen ? table : plot}
+                </div>
+              </AutoTransition>
+            </div>
           ) : (
-            <CanvasPlot
-              model={model}
-              title={title}
-              size={size}
-              locale={locale}
-              messages={plotMessages}
-              focus={focus}
-              density={density}
-              onSelect={selection}
-              seriesLabels={seriesLabels}
-            />
+            plot
           )}
         </div>
       ) : null}

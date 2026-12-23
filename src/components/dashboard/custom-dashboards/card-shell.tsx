@@ -98,6 +98,7 @@ export function CardShell({
   note,
   meta,
   loadingIndicator = true,
+  bare = false,
 }: {
   readonly title: string;
   readonly status: CardStatus;
@@ -109,6 +110,8 @@ export function CardShell({
   readonly meta?: ReactNode;
   /** Cards that draw their own loading state opt out of the block. */
   readonly loadingIndicator?: boolean;
+  /** Content only, for a surface that frames and titles the card itself. */
+  readonly bare?: boolean;
 }) {
   const { icon: Icon, actions } = useContext(CardChromeContext);
   const notice = noticeFor(status, messages);
@@ -126,12 +129,16 @@ export function CardShell({
   return (
     <section
       data-slot="card"
-      className="relative flex h-full min-h-0 flex-col overflow-hidden border border-foreground/10 bg-card text-card-foreground"
+      className={cn(
+        "relative flex h-full min-h-0 flex-col overflow-hidden text-card-foreground",
+        !bare && "border border-foreground/10 bg-card",
+      )}
       aria-busy={status === "loading"}
     >
       <header
         className={cn(
           "@container/card-header flex h-10 min-h-0 shrink-0 items-center gap-2 pr-2 pl-4",
+          bare && "hidden",
           headless && "absolute top-0 right-0 z-10 h-9",
         )}
       >
@@ -178,7 +185,9 @@ export function CardShell({
           {actions}
         </div>
       </header>
-      <div className={cn("relative min-h-0 flex-1", headless && "pt-3")}>
+      <div
+        className={cn("relative min-h-0 flex-1", headless && !bare && "pt-3")}
+      >
         {/* Content fades in once, as on the analysis pages; a card whose
             status does not change keeps its instance. */}
         <AutoTransition

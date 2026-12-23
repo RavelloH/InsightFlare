@@ -4977,8 +4977,8 @@ customDashboards:
       approximate: "近似值"
       precision: "未报告精度"
       mock: "演示数据"
-      data: "查看数据"
-      close: "隐藏数据"
+      data: "数据"
+      chart: "图表"
     transforms:
       fieldHints: "数据加载后可从列表选择字段，也可以直接输入字段 ID。"
       add: "添加计算"

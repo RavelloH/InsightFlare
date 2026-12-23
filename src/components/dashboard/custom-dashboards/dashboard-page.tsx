@@ -569,6 +569,8 @@ function DashboardBody({
     card: DashboardCardV2;
     size: CardSize;
   } | null>(null);
+  // The card outlives the open state so the dialog keeps it while closing.
+  const [expandOpen, setExpandOpen] = useState(false);
 
   const editing = draft !== null;
   const config = draft ?? dashboard.config;
@@ -1202,6 +1204,7 @@ function DashboardBody({
                                     card.id,
                                   );
                                   setExpanded({ card, size: placement.size });
+                                  setExpandOpen(true);
                                 }}
                               >
                                 <RiFullscreenLine />
@@ -1302,14 +1305,16 @@ function DashboardBody({
         </Suspense>
       ) : null}
 
-      <ResponsiveDialog
-        open={expanded !== null}
-        onOpenChange={(open) => {
-          if (!open) setExpanded(null);
-        }}
-      >
+      <ResponsiveDialog open={expandOpen} onOpenChange={setExpandOpen}>
         <ResponsiveDialogContent
-          desktopClassName="max-w-5xl"
+          // Fade only: charts measure themselves while a zoom is still
+          // running, then jump to their real size.
+          desktopClassName="max-w-6xl px-0 data-open:zoom-in-100 data-closed:zoom-out-100"
+          // Focusing the first control would open its tooltip.
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            (event.currentTarget as HTMLElement).focus();
+          }}
           onCloseAutoFocus={(event) => {
             const trigger = expandTrigger.current;
             expandTrigger.current = null;
@@ -1321,7 +1326,7 @@ function DashboardBody({
             );
           }}
         >
-          <ResponsiveDialogHeader>
+          <ResponsiveDialogHeader className="md:px-4">
             <ResponsiveDialogTitle icon={RiFullscreenLine}>
               {expanded?.card.title ||
                 (expanded && canvasDefaultTitle(expanded.card, messages)) ||
@@ -1333,10 +1338,9 @@ function DashboardBody({
                   : copy.card.expand)}
             </ResponsiveDialogTitle>
           </ResponsiveDialogHeader>
-          <ResponsiveDialogBody>
+          <ResponsiveDialogBody className="px-0">
             {expanded ? (
-              // The densest size keeps every renderer readable when enlarged.
-              <div className="h-[min(70dvh,40rem)]">
+              <div key={expanded.card.id} className="h-[min(75dvh,46rem)]">
                 {renderCard(expanded.card, expanded.size, true)}
               </div>
             ) : null}

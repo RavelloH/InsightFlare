@@ -4993,8 +4993,8 @@ customDashboards:
       approximate: "近似値"
       precision: "精度は未報告"
       mock: "デモデータ"
-      data: "データを表示"
-      close: "データを非表示"
+      data: "データ"
+      chart: "グラフ"
     transforms:
       fieldHints: "データの読み込み後はリストからフィールドを選べます。それまではフィールド ID を入力してください。"
       add: "計算を追加"

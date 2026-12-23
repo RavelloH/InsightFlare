@@ -9,11 +9,19 @@ import {
   AreaChart,
   Bar,
   BarChart,
+  CartesianGrid,
   type TooltipProps,
+  XAxis,
   YAxis,
 } from "recharts";
 
-import { CHART_FLUSH_MARGIN } from "./chart-chrome";
+import {
+  CHART_FLUSH_MARGIN,
+  CHART_GRID,
+  CHART_MIN_TICK_GAP,
+  CHART_TICK,
+  CHART_Y_AXIS_WIDTH,
+} from "./chart-chrome";
 import { createChartTooltipDateFormatter } from "./chart-time";
 import type { ChartLocale as Locale, DashboardInterval } from "./types";
 import {
@@ -49,6 +57,8 @@ export interface MetricAreaChartProps {
   curve?: "linear" | "step";
   /** Bars are used for the compact live-online history in metric tiles. */
   mark?: "area" | "bar";
+  /** Time and value axes with a grid, for an enlarged tile. Default off. */
+  showAxes?: boolean;
 }
 
 function MetricAreaTooltip({
@@ -127,6 +137,7 @@ export const MetricAreaChart = memo(function MetricAreaChart({
   edgeFade = true,
   curve = "linear",
   mark = "area",
+  showAxes = false,
 }: MetricAreaChartProps) {
   const gradientId = useId().replace(/:/g, "");
   const { containerRef, isVisible, hasMeasuredVisibility } =
@@ -209,6 +220,43 @@ export const MetricAreaChart = memo(function MetricAreaChart({
     valueDomain === "data" && chartData.every((point) => point.value < 0)
       ? ("dataMin" as const)
       : undefined;
+  const tickDate = useMemo(
+    () =>
+      new Intl.DateTimeFormat(
+        locale,
+        interval === "minute" || interval === "hour"
+          ? { hour: "2-digit", minute: "2-digit", timeZone }
+          : { month: "short", day: "numeric", timeZone },
+      ),
+    [locale, interval, timeZone],
+  );
+  // An array, not a fragment: Recharts 2 does not look inside one.
+  const axes = showAxes
+    ? [
+        <CartesianGrid key="grid" {...CHART_GRID} />,
+        <XAxis
+          key="x"
+          dataKey="timestampMs"
+          tick={CHART_TICK}
+          tickLine={false}
+          axisLine={false}
+          minTickGap={CHART_MIN_TICK_GAP}
+          tickFormatter={(value: number) => tickDate.format(value)}
+        />,
+        <YAxis
+          key="y"
+          width={CHART_Y_AXIS_WIDTH}
+          tick={CHART_TICK}
+          tickLine={false}
+          axisLine={false}
+          tickFormatter={formatValue}
+          domain={[Math.min(0, min), "auto"]}
+        />,
+      ]
+    : null;
+  const margin = showAxes
+    ? { top: 8, right: 24, bottom: 0, left: 8 }
+    : CHART_FLUSH_MARGIN;
   const areaChartSwitchKey = useMemo(() => {
     const firstTimestamp = chartData[0]?.timestampMs ?? 0;
     const lastTimestamp = chartData[chartData.length - 1]?.timestampMs ?? 0;
@@ -234,10 +282,10 @@ export const MetricAreaChart = memo(function MetricAreaChart({
           {mark === "bar" ? (
             <BarChart
               data={chartDataWithComparison}
-              margin={{ ...CHART_FLUSH_MARGIN, left: 6, right: 6 }}
+              margin={showAxes ? margin : { ...margin, left: 6, right: 6 }}
               barCategoryGap="18%"
             >
-              {signedZeroAxis}
+              {axes ?? signedZeroAxis}
               <ChartTooltip
                 cursor={false}
                 allowEscapeViewBox={{ x: false, y: true }}
@@ -264,21 +312,19 @@ export const MetricAreaChart = memo(function MetricAreaChart({
               />
             </BarChart>
           ) : (
-            <AreaChart
-              data={chartDataWithComparison}
-              margin={CHART_FLUSH_MARGIN}
-            >
+            <AreaChart data={chartDataWithComparison} margin={margin}>
               <defs>
                 <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor={color} stopOpacity={0.36} />
                   <stop offset="100%" stopColor={color} stopOpacity={0.04} />
                 </linearGradient>
               </defs>
-              {valueDomain === "data" ? (
-                <YAxis hide domain={fittedDomain} />
-              ) : (
-                signedZeroAxis
-              )}
+              {axes ??
+                (valueDomain === "data" ? (
+                  <YAxis hide domain={fittedDomain} />
+                ) : (
+                  signedZeroAxis
+                ))}
               <ChartTooltip
                 cursor={false}
                 allowEscapeViewBox={{ x: false, y: true }}

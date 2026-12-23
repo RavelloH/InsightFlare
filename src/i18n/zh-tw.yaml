@@ -4980,8 +4980,8 @@ customDashboards:
       approximate: "近似值"
       precision: "未回報精度"
       mock: "示範資料"
-      data: "檢視資料"
-      close: "隱藏資料"
+      data: "資料"
+      chart: "圖表"
     transforms:
       fieldHints: "資料載入後可從清單選擇欄位，也可以直接輸入欄位 ID。"
       add: "新增計算"

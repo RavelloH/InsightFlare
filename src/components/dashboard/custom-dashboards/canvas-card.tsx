@@ -319,6 +319,19 @@ export function CanvasCard({
       relabelCanvasDatasets(card, read.data?.referenceDatasets ?? [], locale),
     [card, read.data?.referenceDatasets, locale],
   );
+  const context = focus
+    ? [
+        ...new Set(
+          card.queries.flatMap((query) => [
+            sourceLabel?.(query.source),
+            query.context.filterDsl?.trim() ||
+              (query.context.filterMode === "inherit"
+                ? selection.filterDsl?.trim()
+                : undefined),
+          ]),
+        ),
+      ].filter((value): value is string => Boolean(value))
+    : undefined;
   const noQuery = !canvasCardReads(card);
   const issue = read.data?.queries.find((query) => query.status === "error");
   const transformIssue = read.data?.transformIssues[0];
@@ -380,6 +393,7 @@ export function CanvasCard({
               .join(" \u00b7 ") || undefined
           }
           focus={focus}
+          context={context}
           seriesLabels={seriesLabels}
           onSelect={
             onSelect && read.data?.datasets.length

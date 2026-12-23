@@ -28,7 +28,7 @@ const unchanged = {
     copy: ["queryRange", "Date range"],
     transform: "Add calculation",
     render: "Demo data",
-    toggle: "View data",
+    toggle: "Data",
   },
   zh: {
     chart: ["box-plot", "箱线图"],
@@ -36,7 +36,7 @@ const unchanged = {
     copy: ["queryRange", "查询范围"],
     transform: "添加计算",
     render: "演示数据",
-    toggle: "查看数据",
+    toggle: "数据",
   },
   "zh-tw": {
     chart: ["pivot-table", "樞紐分析表"],
@@ -44,7 +44,7 @@ const unchanged = {
     copy: ["legend", "圖例"],
     transform: "新增計算",
     render: "示範資料",
-    toggle: "檢視資料",
+    toggle: "資料",
   },
   ja: {
     chart: ["histogram-2d", "2 次元ヒストグラム"],
@@ -52,7 +52,7 @@ const unchanged = {
     copy: ["scope", "ソース"],
     transform: "計算を追加",
     render: "デモデータ",
-    toggle: "データを表示",
+    toggle: "データ",
   },
 } as const;
 
@@ -205,7 +205,7 @@ describe("Canvas editor copy comes from the i18n messages", () => {
         />,
       );
       expect(html).toMatch(
-        new RegExp(`aria-expanded="false"[^>]*>${unchanged[locale].toggle}<`),
+        new RegExp(`role="tab"[^>]*>${unchanged[locale].toggle}<`),
       );
     }
   });

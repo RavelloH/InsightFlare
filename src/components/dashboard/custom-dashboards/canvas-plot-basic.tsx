@@ -35,6 +35,7 @@ import type { DashboardInterval } from "@/lib/dashboard/query-state";
 import { getRuntimeMessages } from "@/lib/i18n/runtime-messages";
 import { cn } from "@/lib/utils";
 
+import { ChartLegend } from "./canvas-chart-chrome";
 import {
   CanvasChangeBadge,
   canvasMetricDisplay,
@@ -424,6 +425,7 @@ function MetricPlot(props: CanvasPlotProps) {
             : "data"
         }
         edgeFade={false}
+        showAxes={props.focus}
         mark={realtime ? "bar" : "area"}
         animationKey={createDatasetKey([
           datasetValue(trendDataset.id),
@@ -437,8 +439,27 @@ function MetricPlot(props: CanvasPlotProps) {
         }
       />
     ) : undefined;
+  // Enlarged, the two lines are named; a tile leaves that to the tooltip.
+  const trendArea =
+    areaTrend && props.focus && comparable ? (
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="min-h-0 flex-1">{areaTrend}</div>
+        <ChartLegend
+          items={[
+            { key: "current", label: lead!.column.label, color: areaColor },
+            {
+              key: "previous",
+              label: props.messages.dashboardHeader?.previousPeriod ?? "",
+              color: comparisonColor,
+            },
+          ]}
+        />
+      </div>
+    ) : (
+      areaTrend
+    );
   const trendProps = {
-    trendArea: areaTrend,
+    trendArea,
     sparkline:
       showTrend && !areaTrend
         ? { points: trend, color: trendColor }
@@ -1174,8 +1195,10 @@ export function CanvasDataTable({
       label: f.column.label,
       getValue: (row) => (measure ? (measureOf(f, row.row) ?? NaN) : NaN),
       sortable: measure,
+      // Focus has the room to show every figure whole.
       widthClassName: TABLE_COLUMNS.find(
-        ({ units }) => headerUnits(f.column.label) <= units,
+        ({ units }) =>
+          headerUnits(f.column.label) <= units && (!focus || units > 12),
       )!.width,
       align: measure ? "end" : "start",
       className: measure ? "font-mono tabular-nums" : undefined,

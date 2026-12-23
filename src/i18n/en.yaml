@@ -5102,8 +5102,8 @@ customDashboards:
       approximate: "Approximate"
       precision: "Precision not reported"
       mock: "Demo data"
-      data: "View data"
-      close: "Hide data"
+      data: "Data"
+      chart: "Chart"
     transforms:
       fieldHints: "Once the data loads you can pick fields from a list; until then type a field ID."
       add: "Add calculation"
