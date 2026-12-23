@@ -1978,7 +1978,7 @@ siteSettings:
       searchKeys: "Search box names, separated by commas"
       routes: "Search results pages"
       terms: "Search terms to report (optional)"
-      termsHint: "Only the terms listed here appear in reports."
+      termsHint: "Send search terms from your code as keyword. Only the terms listed here appear in reports."
     cmpFields:
       category: "Consent category"
       timeout: "Consent wait time (ms)"
@@ -2162,6 +2162,7 @@ siteSettings:
       runtime: "Turn off per page"
       projectOnly: "Whole site only"
     usage:
+      configure: "Add details here"
       automatic: "Works automatically"
       declarative: "Add HTML attributes"
       onDemand: "Call from your code"
@@ -2220,31 +2221,31 @@ siteSettings:
         impact: "Paths match exactly, so /docs doesn't include /docs/start."
         usage: "List the pages you want to track. If your site spans several domains, add the others too. To tell links apart in reports, add a name here and set it as data-insightflare-key on the link."
       contactLinks:
-        behavior: "Recognizes email, phone, SMS, WhatsApp and Telegram links, and records which channel was used."
+        behavior: "Recognizes email, phone, SMS, WhatsApp (wa.me) and Telegram (t.me) links, and records which channel was used."
         impact: "Reports show the channel only. Phone numbers and addresses aren't collected."
         usage: "Links work right away. For a custom button, add data-insightflare-contact with the channel, such as email."
       shareTracking:
         behavior: "Records when a visitor clicks a share button. Your code can also report whether the share was completed, canceled or failed."
         impact: "A click counts as an intent to share. Report the result from your code to count completed shares."
-        usage: "Add data-insightflare-share to your share buttons, set to the channel name. To report results from code instead, leave the attribute off that button and call beginShare(channel) when sharing starts, then call the function it returns with completed, cancelled or failed."
+        usage: "Add data-insightflare-share to your share buttons, set to the channel name. To report results, leave the attribute off that button and call beginShare as shown in the example. The result can be completed, cancelled or failed."
       fileSelection:
         behavior: "Records the number and type of files chosen, such as image, document or archive."
         impact: "File names and contents are never collected. Files count when chosen, before any upload starts."
         usage: "Add data-insightflare-file-input to the upload field, using the same name you entered here. For drag and drop, call reportFileDrop(element, event) in your drop handler."
       fileDownloads:
         behavior: "Recognizes download links by their file extension or download attribute, and records each click."
-        impact: "Clicks are counted, whether or not the download finishes. For files on other sites, reports show the domain only."
-        usage: "Works for common file types right away. List file paths to track only those files and see each one in reports. To skip a whole folder, end its path with /. To name a file, set data-insightflare-file-key on its link, or call reportFileDownload(key) from your code."
+        impact: "Clicks are counted, whether or not the download finishes. For files on other sites, reports show only the domain and file type."
+        usage: "Works for common file types right away. If you list file paths, only those files and files you've named are tracked on your site, and reports show their paths. Files on other sites aren't affected. To skip a whole folder, end its path with /. To name a file, set data-insightflare-file-key on its link, or call reportFileDownload(key) from your code."
       youtube:
         behavior: "Records plays, progress, completions and errors, based on the events your player sends."
         impact: "Works with the player already on your page and doesn't load any YouTube code of its own."
-        usage: "Add the video's name here, then connect the player with observeYouTubePlayer and pass its events along. Call destroy() when you remove the player."
+        usage: "Add the video's name here, then connect the player as shown in the example. To track progress, send the current position once a second. Call destroy() when you remove the player."
       vimeo:
         behavior: "Records plays, progress, completions and errors, based on the events your player sends."
         impact: "Works with the player already on your page and doesn't load any Vimeo code of its own."
-        usage: "Add the video's name here, then connect the player with observeVimeoPlayer and pass its events along. Call destroy() when you remove the player."
+        usage: "Add the video's name here, then connect the player as shown in the example. To track progress, pass along the timeupdate event. Call destroy() when you remove the player."
       htmlMedia:
-        behavior: "Records when playback starts, reaches a milestone and ends. Pauses are optional."
+        behavior: "Records when playback starts, reaches a milestone, ends or fails. Pauses are optional."
         impact: "Milestones count only while the page is visible. Skipping ahead doesn't count as watching."
         usage: "Add data-insightflare-media-key to the audio or video element, using the same name you entered here."
       siteSearch:
@@ -2254,10 +2255,10 @@ siteSettings:
       cmp:
         behavior: "Tracking stays off until your site confirms that the visitor accepted. If they withdraw consent, tracking stops and unsent records are cleared."
         impact: "Without an answer, tracking stays off. After the wait time, getAnalyticsConsent() reports a timeout so you can check your banner."
-        usage: "Works with any consent banner. When the visitor makes a choice, call setAnalyticsConsent with your category and granted or denied."
+        usage: "Works with any consent banner. When the visitor makes a choice, call setAnalyticsConsent with your category and granted or denied. The SDK doesn't remember the choice, so call it every time a page loads."
       commerce:
         behavior: "Records product views, cart changes, checkout starts and purchase intent under the event names you choose."
-        impact: "These events show shopping activity and aren't added to revenue. Report completed orders from your server."
+        impact: "These events show shopping activity and aren't added to revenue. Report completed orders from your server. Product views and cart changes are skipped if neither the product nor its category is on your list."
         usage: "Turn on the actions you want, and list your products or categories. Then call reportCommerce when the action happens. To include a price, enter the currency and send the amount in the smallest unit, such as cents."
       customDom:
         behavior: "Listens for the browser events you list and records each one under the name you choose."
@@ -2281,7 +2282,7 @@ siteSettings:
         usage: "No setup needed. You can also record the connection type, such as 4G, and whether data saver is on."
       engagement:
         behavior: "Time counts while the page is visible and the visitor keeps clicking, tapping or typing. It pauses when they go idle."
-        impact: "Engaged time is an estimate. Someone reading without touching the page may be counted as idle, so allow a longer idle time for long articles."
+        impact: "Engaged time is an estimate. Scrolling with a mouse wheel and typing in form fields don't count as activity, so someone who is only reading may be counted as idle. Allow a longer idle time for long articles."
         usage: "No setup needed. Adjust the idle time to suit how visitors use your site."
       webMcp:
         behavior: "Times each tool call from start to finish, and records whether it succeeded, failed or was canceled."
@@ -2289,7 +2290,7 @@ siteSettings:
         usage: "Add your tool names here. In each tool's handler, call beginWebMcpCall with the tool name, then call the function it returns with the result."
       anchorNavigation:
         behavior: "Records when a visitor uses a link to jump to a section on the same page."
-        impact: "Best for tables of contents and long documentation pages. Scrolling to a section isn't counted."
+        impact: "Best for tables of contents and long documentation pages. Scrolling to a section isn't counted. Links are recognized automatically only if the anchor starts with an English letter and uses letters, numbers, - and _, such as #install. Report other anchors from your code."
         usage: "Add your section names here, then set data-insightflare-anchor to the same name on each link. If your app handles the jump, turn on “Also accept reports from your code” and call reportAnchorNavigation."
       uiInteraction:
         behavior: "Records when a component opens, closes, expands, collapses or switches to another option."
@@ -2297,7 +2298,7 @@ siteSettings:
         usage: "List your components and their actions here. When a visitor interacts, call beginUiInteraction with the current state, then call the function it returns with the action and the new state."
       elementClick:
         behavior: "Records mouse, touch and keyboard activation of the elements you choose."
-        impact: "Use this to compare buttons under one shared event. To send a different event for each button, use Click events."
+        impact: "Use this to compare buttons under one shared event. Up to 20 clicks are recorded per page view. To send a different event for each button, use Click events."
         usage: "Add each element here, then set data-insightflare-click to the same name on it. You can use a selector instead if you'd rather not edit the HTML."
       elementImpression:
         behavior: "Records an impression when enough of an element stays on screen for the time you set. Each element counts once per page view."
@@ -2310,7 +2311,7 @@ siteSettings:
       formField:
         behavior: "Records how often a field is used, whether it changed, and how long visitors spend on it. Results are sent when the form is submitted or the visitor leaves."
         impact: "What visitors type is never collected. Fields for passwords, payment details, email addresses and other personal information are skipped automatically."
-        usage: "Add data-insightflare-form to the form and data-insightflare-field to each field, using the names you entered here. To record validation, set data-insightflare-valid to true or false."
+        usage: "Add data-insightflare-form to the form and data-insightflare-field to each field, using the names you entered here. The field type must match the one on your page, or nothing is recorded. To record validation, set data-insightflare-valid to true or false."
       clipboard:
         behavior: "Records when a visitor copies from an area you've marked, or uses your copy button."
         impact: "Reports show which area was copied from. The copied text isn't collected."
@@ -2318,7 +2319,7 @@ siteSettings:
       notFound:
         behavior: "Detects error pages from the server's 404 response, a marker in your HTML, or a report from your router."
         impact: "Addresses are recorded only for the error pages you list. Other 404s are counted without an address."
-        usage: "If your server returns a 404 status, there's nothing to set up. Otherwise, add data-insightflare-not-found to the error page, or call reportNotFound from your router."
+        usage: "If your server returns a 404 status, there's usually nothing to set up. If it doesn't, or you need to support older browsers, list the error page's path here, add data-insightflare-not-found to the page, or call reportNotFound from your router."
       visitor:
         behavior: "Stores a random ID in the browser, used only for this site."
         impact: "Without it, returning visitors can't be recognized. It isn't used when tracking strength is set to weak or a visitor is in privacy mode."
@@ -2358,11 +2359,11 @@ siteSettings:
       debug:
         behavior: "Logs what the SDK sends and how the server responds. Logging stays off until you start it."
         impact: "Visitors don't see any logs. You can turn this off once your setup works."
-        usage: "Run insightflare.debug() in the browser console."
+        usage: "Run insightflare.debug() in the browser console. Run it again after reloading the page."
       deferred:
         behavior: "While consent is pending, records stay in memory on the page. They're sent if the visitor accepts and deleted if they decline."
-        impact: "Held records are lost if the visitor closes the page. Check that your privacy policy allows holding activity before consent."
-        usage: "Set mode to pending before the script loads. When the visitor chooses, call setMode('active') to accept or setMode('disabled') to decline."
+        impact: "Held records are lost if the visitor closes the page. Check that your privacy policy allows holding activity before consent. Don't use this together with Consent management, which collects nothing before consent and so leaves nothing to hold."
+        usage: "Set mode to pending before the script loads. When the visitor chooses, call setMode('active') to accept or setMode('disabled') to decline. On later pages, set mode to match their choice from the start."
       queue:
         behavior: "Sends records when a batch is full or the wait time is up, and tries again if the server is busy or the connection drops."
         impact: "Useful for sites that send many events. Records may arrive slightly later, and any still waiting can be lost if the browser closes while offline."

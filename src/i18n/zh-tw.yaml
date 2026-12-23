@@ -1949,7 +1949,7 @@ siteSettings:
       searchKeys: "搜尋框名稱，以逗號分隔"
       routes: "搜尋結果頁"
       terms: "要統計的搜尋字詞（選填）"
-      termsHint: "只有此處列出的字詞會出現在報表中。"
+      termsHint: "搜尋字詞需要在程式碼中透過 keyword 回報。只有這裡列出的字詞會出現在報表中。"
     cmpFields:
       category: "同意類別"
       timeout: "等待同意的時間（毫秒）"
@@ -2133,6 +2133,7 @@ siteSettings:
       runtime: "依頁面關閉"
       projectOnly: "僅限整站設定"
     usage:
+      configure: "填寫設定後生效"
       automatic: "開啟即用"
       declarative: "加入 HTML 屬性"
       onDemand: "在程式碼中呼叫"
@@ -2191,31 +2192,31 @@ siteSettings:
         impact: "路徑採完整比對，/docs 不包含 /docs/start。"
         usage: "填寫要統計的頁面。如果網站使用多個網域，也一併填寫。想在報表中區分不同連結，可新增名稱，並在連結上設定同名的 data-insightflare-key。"
       contactLinks:
-        behavior: "自動識別電子郵件、電話、簡訊、WhatsApp 與 Telegram 連結，並記錄訪客使用的管道。"
+        behavior: "自動識別電子郵件、電話、簡訊、WhatsApp（wa.me）與 Telegram（t.me）連結，並記錄訪客使用的管道。"
         impact: "報表只顯示管道，不會收集電話號碼與電子郵件地址。"
         usage: "連結無須額外設定。自訂按鈕可加上 data-insightflare-contact，值為管道名稱，例如 email。"
       shareTracking:
         behavior: "記錄訪客點擊分享按鈕的操作。你的程式碼也可以回報分享是完成、取消還是失敗。"
         impact: "點擊按鈕算作分享意向。要統計實際完成的分享，請在程式碼中回報結果。"
-        usage: "為分享按鈕加上 data-insightflare-share，值為管道名稱。如果要在程式碼中回報結果，該按鈕就不要加上此屬性，改為在開始分享時呼叫 beginShare(channel)，再以 completed、cancelled 或 failed 呼叫它回傳的函式。"
+        usage: "為分享按鈕加上 data-insightflare-share，值為管道名稱。如果要回報分享結果，該按鈕就不要加上此屬性，改為依範例呼叫 beginShare，結果可以是 completed、cancelled 或 failed。"
       fileSelection:
         behavior: "記錄選擇的檔案數量與類型，例如圖片、文件或壓縮檔。"
         impact: "不會收集檔案名稱與檔案內容。選取檔案時即計入，與之後是否上傳無關。"
         usage: "在上傳控制項加上 data-insightflare-file-input，值與此處填寫的名稱相同。支援拖放時，請在 drop 事件中呼叫 reportFileDrop(element, event)。"
       fileDownloads:
         behavior: "根據檔案副檔名或 download 屬性識別下載連結，並記錄每次點擊。"
-        impact: "統計的是點擊次數，與下載是否完成無關。其他網站上的檔案只顯示網域。"
-        usage: "常見檔案類型開啟後即可統計。填寫檔案路徑後，只統計這些檔案，並在報表中顯示具體路徑。排除整個目錄時，路徑以 / 結尾。想為檔案命名，可在連結上設定 data-insightflare-file-key，或在程式碼中呼叫 reportFileDownload(key)。"
+        impact: "統計的是點擊次數，與下載是否完成無關。其他網站上的檔案只顯示網域與檔案類型。"
+        usage: "常見檔案類型開啟後即可統計。填寫檔案路徑後，本站只統計這些檔案與已命名的檔案，並在報表中顯示路徑；其他網站上的檔案不受影響。排除整個目錄時，路徑以 / 結尾。想為檔案命名，可在連結上設定 data-insightflare-file-key，或在程式碼中呼叫 reportFileDownload(key)。"
       youtube:
         behavior: "根據播放器發出的事件，記錄播放、進度、播畢與錯誤。"
         impact: "使用頁面上現有的播放器，不會額外載入 YouTube 程式碼。"
-        usage: "在此填寫影片名稱，再用 observeYouTubePlayer 連接播放器，並轉送播放事件。移除播放器時呼叫 destroy()。"
+        usage: "在此填寫影片名稱，然後依範例連接播放器。要統計播放進度，需要每秒回報一次目前位置。移除播放器時呼叫 destroy()。"
       vimeo:
         behavior: "根據播放器發出的事件，記錄播放、進度、播畢與錯誤。"
         impact: "使用頁面上現有的播放器，不會額外載入 Vimeo 程式碼。"
-        usage: "在此填寫影片名稱，再用 observeVimeoPlayer 連接播放器，並轉送播放事件。移除播放器時呼叫 destroy()。"
+        usage: "在此填寫影片名稱，然後依範例連接播放器。要統計播放進度，需要轉送 timeupdate 事件。移除播放器時呼叫 destroy()。"
       htmlMedia:
-        behavior: "記錄開始播放、到達進度節點與播放結束，也可以統計暫停。"
+        behavior: "記錄開始播放、到達進度節點、播放結束與播放錯誤，也可以統計暫停。"
         impact: "只有頁面可見時才計算進度，拖曳跳過的部分不算觀看。"
         usage: "在音訊或影片元素加上 data-insightflare-media-key，值與此處填寫的名稱相同。"
       siteSearch:
@@ -2225,10 +2226,10 @@ siteSettings:
       cmp:
         behavior: "網站確認訪客同意之前，統計保持關閉。訪客撤回同意後，統計會停止，未傳送的記錄也會清除。"
         impact: "訪客沒有選擇時，統計保持關閉。超過等待時間後，getAnalyticsConsent() 會傳回逾時狀態，方便排查橫幅問題。"
-        usage: "可搭配任何同意橫幅使用。訪客做出選擇後，以同意類別和 granted 或 denied 呼叫 setAnalyticsConsent。"
+        usage: "可搭配任何同意橫幅使用。訪客做出選擇後，以同意類別和 granted 或 denied 呼叫 setAnalyticsConsent。SDK 不會儲存訪客的選擇，因此每次載入頁面都要呼叫一次。"
       commerce:
         behavior: "以你指定的事件名稱，記錄瀏覽商品、增減購物車、開始結帳與購買意向。"
-        impact: "這些事件反映購物行為，不計入營收。已完成的訂單請從伺服器端回報。"
+        impact: "這些事件反映購物行為，不計入營收，已完成的訂單請從伺服器端回報。瀏覽商品與購物車操作中，商品與分類都不在清單裡的不會記錄。"
         usage: "開啟要統計的操作，填寫商品識別碼或分類，然後在操作發生時呼叫 reportCommerce。要附帶金額，請填寫幣別，並以最小貨幣單位（如「分」）回報。"
       customDom:
         behavior: "監聽你列出的瀏覽器事件，並以你指定的名稱記錄。"
@@ -2252,7 +2253,7 @@ siteSettings:
         usage: "無須額外設定。也可以記錄網路類型（如 4G）與省流量模式是否開啟。"
       engagement:
         behavior: "頁面可見且訪客持續點擊、觸控或按鍵時計入時間，閒置後停止計時。"
-        impact: "有效時間是估算值。只閱讀、不操作的訪客可能被算作閒置，長文網站可適當調高閒置時間。"
+        impact: "有效時間是估算值。以滾輪捲動、在輸入框中打字都不算操作，因此只閱讀的訪客可能被算作閒置，長文網站可適當調高閒置時間。"
         usage: "無須額外設定，可依訪客的使用習慣調整閒置時間。"
       webMcp:
         behavior: "記錄每次工具呼叫從開始到結束的耗時，以及成功、失敗或取消。"
@@ -2260,7 +2261,7 @@ siteSettings:
         usage: "在此填寫工具名稱，然後在工具的處理函式中以工具名稱呼叫 beginWebMcpCall，結束時以結果呼叫它傳回的函式。"
       anchorNavigation:
         behavior: "記錄訪客透過連結跳轉到同一頁面某個章節的操作。"
-        impact: "適合帶目錄的長文與文件頁。捲動到某個章節不計入。"
+        impact: "適合帶目錄的長文與文件頁，捲動到某個章節不計入。只能自動識別以英文字母開頭、由字母、數字、- 與 _ 組成的錨點，例如 #install；中文等其他錨點請在程式碼中回報。"
         usage: "在此填寫章節名稱，並在對應連結上設定同名的 data-insightflare-anchor。如果由應用程式處理跳轉，請開啟「允許在程式碼中回報」，並呼叫 reportAnchorNavigation。"
       uiInteraction:
         behavior: "記錄元件的開啟、關閉、展開、收合與選項切換。"
@@ -2268,7 +2269,7 @@ siteSettings:
         usage: "在此列出元件與對應操作。訪客操作時，以目前狀態呼叫 beginUiInteraction，狀態變化後再以操作與新狀態呼叫它傳回的函式。"
       elementClick:
         behavior: "記錄訪客以滑鼠、觸控或鍵盤點擊所選元素的次數。"
-        impact: "適合用同一個事件比較多個按鈕。如果想讓每個按鈕回報不同的事件，請使用「點擊事件」。"
+        impact: "適合用同一個事件比較多個按鈕，每次頁面造訪最多記錄 20 次點擊。如果想讓每個按鈕回報不同的事件，請使用「點擊事件」。"
         usage: "在此新增元素，並在元素上設定同名的 data-insightflare-click。不方便修改 HTML 時，也可以改用選擇器。"
       elementImpression:
         behavior: "元素露出足夠面積並停留到設定時間後，記錄一次曝光。每次頁面造訪中，同一元素只計一次。"
@@ -2281,7 +2282,7 @@ siteSettings:
       formField:
         behavior: "記錄欄位的操作次數、是否修改以及停留時間，在送出表單或離開頁面時彙整傳送。"
         impact: "不會收集訪客填寫的內容。密碼、付款資訊、電子郵件等個人資訊欄位會自動略過。"
-        usage: "在表單加上 data-insightflare-form，在欄位加上 data-insightflare-field，值與此處填寫的名稱相同。要記錄驗證結果，請將 data-insightflare-valid 設為 true 或 false。"
+        usage: "在表單加上 data-insightflare-form，在欄位加上 data-insightflare-field，值與此處填寫的名稱相同。欄位類型必須與頁面上的一致，否則不會記錄。要記錄驗證結果，請將 data-insightflare-valid 設為 true 或 false。"
       clipboard:
         behavior: "記錄訪客在所標記區域內複製，或使用複製按鈕的操作。"
         impact: "報表顯示訪客從哪個區域複製，不會收集複製的文字。"
@@ -2289,7 +2290,7 @@ siteSettings:
       notFound:
         behavior: "透過伺服器的 404 回應、HTML 中的標記或路由回報來識別錯誤頁。"
         impact: "只有所列錯誤頁會記錄網址，其他 404 只計次數。"
-        usage: "伺服器傳回 404 狀態碼時無須設定。否則，請在錯誤頁加上 data-insightflare-not-found，或在路由中呼叫 reportNotFound。"
+        usage: "伺服器傳回 404 狀態碼時通常無須設定。如果沒有傳回，或需要相容舊版瀏覽器，請在此填寫錯誤頁路徑、在錯誤頁加上 data-insightflare-not-found，或在路由中呼叫 reportNotFound。"
       visitor:
         behavior: "在瀏覽器中儲存一個隨機識別碼，僅用於目前網站。"
         impact: "關閉後無法識別回訪訪客。追蹤強度為「弱」或處於隱私模式時，不會使用此識別碼。"
@@ -2329,11 +2330,11 @@ siteSettings:
       debug:
         behavior: "在主控台輸出 SDK 的傳送內容類型與伺服器回應，需要手動開啟。"
         impact: "訪客不會看到記錄。偵錯完成後可以關閉。"
-        usage: "在瀏覽器主控台執行 insightflare.debug()。"
+        usage: "在瀏覽器主控台執行 insightflare.debug()。重新整理頁面後需要再次執行。"
       deferred:
         behavior: "等待同意期間，記錄只保存在頁面記憶體中。訪客同意後傳送，拒絕則刪除。"
-        impact: "訪客關閉頁面後，暫存的記錄會遺失。請確認你的隱私權政策允許在同意前暫存資料。"
-        usage: "在指令碼載入前將 mode 設為 pending。訪客選擇後，同意時呼叫 setMode('active')，拒絕時呼叫 setMode('disabled')。"
+        impact: "訪客關閉頁面後，暫存的記錄會遺失。請確認你的隱私權政策允許在同意前暫存資料。不要與「同意管理」同時開啟，後者在同意前不會收集任何資料，也就沒有可暫存的記錄。"
+        usage: "在指令碼載入前將 mode 設為 pending。訪客選擇後，同意時呼叫 setMode('active')，拒絕時呼叫 setMode('disabled')。之後的頁面請直接依訪客的選擇設定 mode。"
       queue:
         behavior: "達到每批數量或最長等待時間後傳送。伺服器忙碌或連線中斷時自動重試。"
         impact: "適合事件較多的網站。資料會稍晚到達；如果在斷線時關閉瀏覽器，未傳送的記錄可能遺失。"

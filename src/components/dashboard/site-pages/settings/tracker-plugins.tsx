@@ -193,7 +193,7 @@ const pluginUsage = {
   form: "declarative",
   outbound: "automatic",
   notFound: "automatic",
-  internalLinks: "automatic",
+  internalLinks: "configure",
   contactLinks: "automatic",
   shareTracking: "declarative",
   fileDownloads: "automatic",
@@ -215,7 +215,7 @@ const pluginUsage = {
   formField: "declarative",
   clipboard: "declarative",
   htmlMedia: "declarative",
-  siteSearch: "onDemand",
+  siteSearch: "configure",
   youtube: "onDemand",
   vimeo: "onDemand",
   vitals: "automatic",
@@ -234,8 +234,16 @@ const pluginExamples: Partial<
   >
 > = {
   visitor: { source: "window.insightflare.reset();", language: "javascript" },
-  pageview: { source: "window.insightflare.page();", language: "javascript" },
-  spa: { source: "window.insightflare.page();", language: "javascript" },
+  pageview: {
+    source: `// Only if this plugin is off:
+window.insightflare?.page();`,
+    language: "javascript",
+  },
+  spa: {
+    source: `// Only if this plugin is off, after each route change:
+window.insightflare?.page();`,
+    language: "javascript",
+  },
   click: {
     source:
       '<button data-insightflare-event="cta_click"\n  data-insightflare-event-section="header">\n  Get started\n</button>',
@@ -256,7 +264,20 @@ const pluginExamples: Partial<
     language: "html",
   },
   shareTracking: {
-    source: '<button data-insightflare-share="copy_link">Copy link</button>',
+    source: `<button data-insightflare-share="copy_link">Copy link</button>
+
+<!-- Or report the result, without the attribute: -->
+<script>
+  async function share() {
+    const finish = window.insightflare?.beginShare?.("native");
+    try {
+      await navigator.share({ url: location.href });
+      finish?.("completed");
+    } catch (error) {
+      finish?.(error.name === "AbortError" ? "cancelled" : "failed");
+    }
+  }
+</script>`,
     language: "html",
   },
   fileSelection: {
@@ -269,18 +290,54 @@ const pluginExamples: Partial<
     language: "html",
   },
   youtube: {
-    source: `const video = window.insightflare?.observeYouTubePlayer?.(iframe, "intro_video");
+    source: `let video, timer;
+const kinds = { 0: "ended", 1: "playing", 2: "pause", 3: "buffering" };
+const send = (kind) =>
+  video?.observe({
+    kind,
+    position: player.getCurrentTime(),
+    duration: player.getDuration(),
+    rate: player.getPlaybackRate(),
+  });
 
-// When the player starts playing:
-video?.observe({ kind: "playing" });
+const player = new YT.Player("player", {
+  events: {
+    onReady() {
+      video = window.insightflare?.observeYouTubePlayer?.(
+        player.getIframe(),
+        "intro_video",
+      );
+      timer = setInterval(() => send("progress"), 1000);
+    },
+    onStateChange({ data }) {
+      if (kinds[data]) send(kinds[data]);
+    },
+    onError() {
+      video?.observe({ kind: "error" });
+    },
+  },
+});
 
 // When you remove the player:
+clearInterval(timer);
 video?.destroy();`,
     language: "javascript",
   },
   vimeo: {
-    source: `const video = window.insightflare?.observeVimeoPlayer?.(iframe, "intro_video");
-player.on("playing", () => video?.observe({ kind: "playing" }));
+    source: `const player = new Vimeo.Player(iframe);
+const video = window.insightflare?.observeVimeoPlayer?.(iframe, "intro_video");
+let rate = 1;
+const send = (kind) => ({ seconds, duration }) =>
+  video?.observe({ kind, position: seconds, duration, rate });
+
+player.on("playing", send("playing"));
+player.on("timeupdate", send("progress"));
+player.on("pause", send("pause"));
+player.on("ended", send("ended"));
+player.on("error", () => video?.observe({ kind: "error" }));
+player.on("playbackratechange", (event) => {
+  rate = event.playbackRate;
+});
 
 // When you remove the player:
 video?.destroy();`,
@@ -329,11 +386,9 @@ window.insightflare?.reportPwaPrompt?.(installEvent, outcome);`,
     language: "javascript",
   },
   printTracking: {
-    source: `// When you open the print window:
+    source: `// Just before you open the print dialog:
 window.insightflare?.reportPrintDialog?.("dialog_opened", "invoice");
-
-// When it closes:
-window.insightflare?.reportPrintDialog?.("dialog_closed", "invoice");`,
+window.print();`,
     language: "javascript",
   },
   webMcp: {
@@ -367,6 +422,7 @@ finish?.("expand", true);`,
     source: `<form data-insightflare-form="signup">…</form>
 
 <script>
+  const form = document.querySelector("[data-insightflare-form=signup]");
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const finish = window.insightflare?.beginFormAttempt?.(form, event);
@@ -386,6 +442,7 @@ finish?.("expand", true);`,
 
 <button data-insightflare-copy="snippet" data-insightflare-copy-app>Copy</button>
 <script>
+  const button = document.querySelector("[data-insightflare-copy-app]");
   button.addEventListener("click", async () => {
     const finish = window.insightflare?.beginCopy?.(button);
     await navigator.clipboard.writeText(code);
@@ -400,8 +457,17 @@ finish?.("expand", true);`,
   },
   debug: { source: "window.insightflare.debug();", language: "javascript" },
   deferred: {
-    source:
-      'window.insightflareOptions = {\n  ...window.insightflareOptions,\n  mode: "pending",\n};',
+    source: `// Before the tracking script:
+window.insightflareOptions = {
+  ...window.insightflareOptions,
+  mode: "pending",
+};
+
+// The visitor accepts:
+window.insightflare?.setMode("active");
+
+// The visitor declines:
+window.insightflare?.setMode("disabled");`,
     language: "javascript",
   },
   queue: { source: "window.insightflare.flush();", language: "javascript" },
@@ -985,7 +1051,8 @@ export function TrackerPlugins({
     const cardProps = {
       feature,
       copy,
-      bytes: addedBytes(feature),
+      bytes:
+        enabled && !plan.features.includes(feature) ? 0 : addedBytes(feature),
       enabled,
       previousEnabled: Boolean(previous),
       changed: isChanged(current, previous),

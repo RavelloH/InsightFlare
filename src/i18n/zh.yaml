@@ -1946,7 +1946,7 @@ siteSettings:
       searchKeys: "搜索框名称，用逗号分隔"
       routes: "搜索结果页"
       terms: "要统计的搜索词（可选）"
-      termsHint: "只有这里列出的词会出现在报表中。"
+      termsHint: "搜索词需要在代码中通过 keyword 上报。只有这里列出的词会出现在报表中。"
     cmpFields:
       category: "同意类别"
       timeout: "等待同意的时长（毫秒）"
@@ -2130,6 +2130,7 @@ siteSettings:
       runtime: "按页面关闭"
       projectOnly: "仅整站设置"
     usage:
+      configure: "填写设置后生效"
       automatic: "开启即用"
       declarative: "添加 HTML 属性"
       onDemand: "在代码中调用"
@@ -2188,31 +2189,31 @@ siteSettings:
         impact: "路径按完整匹配，/docs 不包含 /docs/start。"
         usage: "填写要统计的页面。如果网站使用多个域名，也一并填写。想在报表中区分不同链接，可添加名称，并在链接上设置同名的 data-insightflare-key。"
       contactLinks:
-        behavior: "自动识别邮件、电话、短信、WhatsApp 和 Telegram 链接，并记录访客使用的渠道。"
+        behavior: "自动识别邮件、电话、短信、WhatsApp（wa.me）和 Telegram（t.me）链接，并记录访客使用的渠道。"
         impact: "报表只显示渠道，不会收集电话号码和邮箱地址。"
         usage: "链接无需额外设置。自定义按钮可添加 data-insightflare-contact，值为渠道名称，例如 email。"
       shareTracking:
         behavior: "记录访客点击分享按钮的操作。你的代码还可以上报分享是完成、取消还是失败。"
         impact: "点击按钮算作分享意向。要统计实际完成的分享，请在代码中上报结果。"
-        usage: "为分享按钮添加 data-insightflare-share，值为渠道名称。如果要在代码中上报结果，该按钮就不要添加此属性，改为在开始分享时调用 beginShare(channel)，再用 completed、cancelled 或 failed 调用它返回的函数。"
+        usage: "为分享按钮添加 data-insightflare-share，值为渠道名称。如果要上报分享结果，该按钮就不要添加此属性，改为按示例调用 beginShare，结果可以是 completed、cancelled 或 failed。"
       fileSelection:
         behavior: "记录选择的文件数量和类型，例如图片、文档或压缩包。"
         impact: "不会收集文件名和文件内容。选中文件时即计入，与之后是否上传无关。"
         usage: "在上传控件上添加 data-insightflare-file-input，值与此处填写的名称相同。支持拖放时，请在 drop 事件中调用 reportFileDrop(element, event)。"
       fileDownloads:
         behavior: "根据文件扩展名或 download 属性识别下载链接，并记录每次点击。"
-        impact: "统计的是点击次数，与下载是否完成无关。其他网站上的文件只显示域名。"
-        usage: "常见文件类型开启后即可统计。填写文件路径后，只统计这些文件，并在报表中显示具体路径。排除整个目录时，路径以 / 结尾。想为文件命名，可在链接上设置 data-insightflare-file-key，或在代码中调用 reportFileDownload(key)。"
+        impact: "统计的是点击次数，与下载是否完成无关。其他网站上的文件只显示域名和文件类型。"
+        usage: "常见文件类型开启后即可统计。填写文件路径后，本站只统计这些文件和已命名的文件，并在报表中显示路径；其他网站上的文件不受影响。排除整个目录时，路径以 / 结尾。想为文件命名，可在链接上设置 data-insightflare-file-key，或在代码中调用 reportFileDownload(key)。"
       youtube:
         behavior: "根据播放器发出的事件，记录播放、进度、播完和错误。"
         impact: "使用页面上已有的播放器，不会额外加载 YouTube 代码。"
-        usage: "在此填写视频名称，再用 observeYouTubePlayer 连接播放器，并转发播放事件。移除播放器时调用 destroy()。"
+        usage: "在此填写视频名称，然后按示例连接播放器。要统计播放进度，需要每秒上报一次当前位置。移除播放器时调用 destroy()。"
       vimeo:
         behavior: "根据播放器发出的事件，记录播放、进度、播完和错误。"
         impact: "使用页面上已有的播放器，不会额外加载 Vimeo 代码。"
-        usage: "在此填写视频名称，再用 observeVimeoPlayer 连接播放器，并转发播放事件。移除播放器时调用 destroy()。"
+        usage: "在此填写视频名称，然后按示例连接播放器。要统计播放进度，需要转发 timeupdate 事件。移除播放器时调用 destroy()。"
       htmlMedia:
-        behavior: "记录开始播放、到达进度节点和播放结束，也可以统计暂停。"
+        behavior: "记录开始播放、到达进度节点、播放结束和播放错误，也可以统计暂停。"
         impact: "只有页面可见时才计算进度，拖动跳过的部分不算观看。"
         usage: "在音频或视频元素上添加 data-insightflare-media-key，值与此处填写的名称相同。"
       siteSearch:
@@ -2222,10 +2223,10 @@ siteSettings:
       cmp:
         behavior: "网站确认访客同意之前，统计保持关闭。访客撤回同意后，统计会停止，未发送的记录也会清除。"
         impact: "访客没有选择时，统计保持关闭。超过等待时长后，getAnalyticsConsent() 会返回超时状态，方便排查横幅问题。"
-        usage: "可配合任何同意横幅使用。访客做出选择后，用同意类别和 granted 或 denied 调用 setAnalyticsConsent。"
+        usage: "可配合任何同意横幅使用。访客做出选择后，用同意类别和 granted 或 denied 调用 setAnalyticsConsent。SDK 不会保存访客的选择，因此每次加载页面都要调用一次。"
       commerce:
         behavior: "用你指定的事件名称，记录浏览商品、增减购物车、开始结账和购买意向。"
-        impact: "这些事件反映购物行为，不计入收入。已完成的订单请从服务端上报。"
+        impact: "这些事件反映购物行为，不计入收入，已完成的订单请从服务端上报。浏览商品和购物车操作中，商品和分类都不在列表里的不会记录。"
         usage: "开启要统计的操作，填写商品标识或分类，然后在操作发生时调用 reportCommerce。要附带金额，请填写币种，并以最小货币单位（如“分”）上报。"
       customDom:
         behavior: "监听你列出的浏览器事件，并用你指定的名称记录。"
@@ -2249,7 +2250,7 @@ siteSettings:
         usage: "无需额外设置。也可以记录网络类型（如 4G）和省流模式是否开启。"
       engagement:
         behavior: "页面可见且访客持续点击、触摸或按键时计入时长，闲置后停止计时。"
-        impact: "有效时长是估算值。只阅读、不操作的访客可能被算作闲置，长文网站可适当调高闲置时长。"
+        impact: "有效时长是估算值。用滚轮滚动、在输入框中打字都不算操作，因此只阅读的访客可能被算作闲置，长文网站可适当调高闲置时长。"
         usage: "无需额外设置，可根据访客的使用习惯调整闲置时长。"
       webMcp:
         behavior: "记录每次工具调用从开始到结束的耗时，以及成功、失败或取消。"
@@ -2257,7 +2258,7 @@ siteSettings:
         usage: "在此填写工具名称，然后在工具的处理函数中用工具名称调用 beginWebMcpCall，结束时用结果调用它返回的函数。"
       anchorNavigation:
         behavior: "记录访客通过链接跳转到同一页面某个章节的操作。"
-        impact: "适合带目录的长文和文档页。滚动到某个章节不计入。"
+        impact: "适合带目录的长文和文档页，滚动到某个章节不计入。只能自动识别以英文字母开头、由字母、数字、- 和 _ 组成的锚点，例如 #install；中文等其他锚点请在代码中上报。"
         usage: "在此填写章节名称，并在对应链接上设置同名的 data-insightflare-anchor。如果由应用处理跳转，请开启“允许在代码中上报”，并调用 reportAnchorNavigation。"
       uiInteraction:
         behavior: "记录组件的打开、关闭、展开、收起和选项切换。"
@@ -2265,7 +2266,7 @@ siteSettings:
         usage: "在此列出组件和对应操作。访客操作时，用当前状态调用 beginUiInteraction，状态变化后再用操作和新状态调用它返回的函数。"
       elementClick:
         behavior: "记录访客用鼠标、触摸或键盘点击所选元素的次数。"
-        impact: "适合用同一个事件比较多个按钮。如果想让每个按钮上报不同的事件，请使用“点击事件”。"
+        impact: "适合用同一个事件比较多个按钮，每次页面访问最多记录 20 次点击。如果想让每个按钮上报不同的事件，请使用“点击事件”。"
         usage: "在此添加元素，并在元素上设置同名的 data-insightflare-click。不方便修改 HTML 时，也可以改用选择器。"
       elementImpression:
         behavior: "元素露出足够面积并停留到设定时长后，记录一次曝光。每次页面访问中，同一元素只计一次。"
@@ -2278,7 +2279,7 @@ siteSettings:
       formField:
         behavior: "记录字段的操作次数、是否修改以及停留时间，在提交表单或离开页面时汇总发送。"
         impact: "不会收集访客填写的内容。密码、支付信息、邮箱等个人信息字段会自动跳过。"
-        usage: "在表单上添加 data-insightflare-form，在字段上添加 data-insightflare-field，值与此处填写的名称相同。要记录校验结果，请将 data-insightflare-valid 设为 true 或 false。"
+        usage: "在表单上添加 data-insightflare-form，在字段上添加 data-insightflare-field，值与此处填写的名称相同。字段类型必须与页面上的一致，否则不会记录。要记录校验结果，请将 data-insightflare-valid 设为 true 或 false。"
       clipboard:
         behavior: "记录访客在所标记区域内复制，或使用复制按钮的操作。"
         impact: "报表显示访客从哪个区域复制，不会收集复制的文字。"
@@ -2286,7 +2287,7 @@ siteSettings:
       notFound:
         behavior: "通过服务器的 404 响应、HTML 中的标记或路由上报来识别错误页。"
         impact: "只有所列错误页会记录地址，其他 404 只计次数。"
-        usage: "服务器返回 404 状态码时无需设置。否则，请在错误页添加 data-insightflare-not-found，或在路由中调用 reportNotFound。"
+        usage: "服务器返回 404 状态码时通常无需设置。如果没有返回，或需要兼容旧版浏览器，请在此填写错误页路径、在错误页添加 data-insightflare-not-found，或在路由中调用 reportNotFound。"
       visitor:
         behavior: "在浏览器中保存一个随机标识，仅用于当前网站。"
         impact: "关闭后无法识别回访访客。跟踪强度为“弱”或处于隐私模式时，不会使用此标识。"
@@ -2326,11 +2327,11 @@ siteSettings:
       debug:
         behavior: "在控制台输出 SDK 的发送内容类型和服务器响应，需要手动开启。"
         impact: "访客不会看到日志。调试完成后可以关闭。"
-        usage: "在浏览器控制台运行 insightflare.debug()。"
+        usage: "在浏览器控制台运行 insightflare.debug()。刷新页面后需要重新运行。"
       deferred:
         behavior: "等待同意期间，记录只保存在页面内存中。访客同意后发送，拒绝则删除。"
-        impact: "访客关闭页面后，暂存的记录会丢失。请确认你的隐私政策允许在同意前暂存数据。"
-        usage: "在脚本加载前将 mode 设为 pending。访客选择后，同意时调用 setMode('active')，拒绝时调用 setMode('disabled')。"
+        impact: "访客关闭页面后，暂存的记录会丢失。请确认你的隐私政策允许在同意前暂存数据。不要与“同意管理”同时开启，后者在同意前不会采集任何数据，也就没有可暂存的记录。"
+        usage: "在脚本加载前将 mode 设为 pending。访客选择后，同意时调用 setMode('active')，拒绝时调用 setMode('disabled')。之后的页面请直接按访客的选择设置 mode。"
       queue:
         behavior: "达到每批数量或最长等待时间后发送。服务器繁忙或连接中断时自动重试。"
         impact: "适合事件较多的网站。数据会稍晚到达；如果在断网时关闭浏览器，未发送的记录可能丢失。"
