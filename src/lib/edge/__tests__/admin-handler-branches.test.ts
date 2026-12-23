@@ -37,7 +37,10 @@ import {
   upsertSiteTrackingConfig,
 } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
-import { DEFAULT_SITE_SCRIPT_SETTINGS } from "@/lib/site-settings";
+import {
+  DEFAULT_SITE_SCRIPT_SETTINGS,
+  DEFAULT_SITE_SETTINGS,
+} from "@/lib/site-settings";
 vi.mock("@/lib/edge/admin/auth", () => ({
   byId: vi.fn(),
   byIdentifier: vi.fn(),
@@ -245,7 +248,7 @@ describe("admin handler low branches", () => {
       siteId: "site-1",
       siteDomain: "example.com",
       allowedHostnames: [],
-      ...DEFAULT_SITE_SCRIPT_SETTINGS,
+      ...DEFAULT_SITE_SETTINGS,
     });
     upsertSiteScriptSettingsMock.mockResolvedValue(
       DEFAULT_SITE_SCRIPT_SETTINGS,

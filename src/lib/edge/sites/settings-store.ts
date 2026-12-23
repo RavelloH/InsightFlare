@@ -1,3 +1,8 @@
+import {
+  activePlugins,
+  readPlugins,
+  updatePlugins,
+} from "@insightflare/sdk-config/plugin-settings";
 import { hasConflictingBridgeMappings } from "@insightflare/sdk-config/settings";
 
 import { applyBlockingRulesPatch, parseBlockingRules } from "@/lib/blocking";
@@ -67,7 +72,8 @@ function cacheRequestForSiteSettings(siteId: string): Request {
   );
 }
 function cacheResponseForSiteSettings(settings: SiteTrackingConfig): Response {
-  return new Response(JSON.stringify(settings), {
+  // The stored form, so that a rolled back Worker can read it as well.
+  return new Response(JSON.stringify(serializeSiteTrackingConfig(settings)), {
     status: 200,
     headers: {
       "content-type": "application/json; charset=utf-8",
@@ -118,14 +124,20 @@ export function normalizeSiteSettingsKey(input: unknown): string {
 function serializeSiteTrackingConfig(
   settings: SiteTrackingConfig,
 ): Record<string, unknown> {
+  const { outbound, vitals } = activePlugins(settings.plugins);
   const payload: Record<string, unknown> = {
     siteId: settings.siteId,
     siteDomain: settings.siteDomain,
     trackingStrength: settings.trackingStrength,
     trackQueryParams: settings.trackQueryParams,
     trackHash: settings.trackHash,
-    autoTrackOutboundLinks: settings.autoTrackOutboundLinks,
     respectPrivacySignals: settings.respectPrivacySignals,
+    plugins: settings.plugins,
+    // Never read back. v0.8 only knows these, so a rollback keeps the choices.
+    // It cannot limit outbound URLs, so a limited site reports none there.
+    ignoreDoNotTrack: !settings.respectPrivacySignals,
+    autoTrackOutboundLinks: !!outbound && !outbound.urlHookTargets.length,
+    performanceSampleRate: vitals ? vitals.sampleRate : 0,
   };
 
   if (settings.pageUrlHookEnabled !== undefined)
@@ -145,16 +157,7 @@ function serializeSiteTrackingConfig(
   if (settings.ingestPathRules !== undefined) {
     payload.ingestPathRules = settings.ingestPathRules;
   }
-  if (settings.trackerFeatures !== undefined) {
-    payload.trackerFeatures = settings.trackerFeatures;
-  }
 
-  if (
-    settings.performanceSampleRate !==
-    DEFAULT_SITE_SCRIPT_SETTINGS.performanceSampleRate
-  ) {
-    payload.performanceSampleRate = settings.performanceSampleRate;
-  }
   if (
     settings.botProtectionEnabled !==
     DEFAULT_SITE_SCRIPT_SETTINGS.botProtectionEnabled
@@ -271,6 +274,11 @@ export function previewSiteTrackingConfig(
     siteId: normalizedSiteId,
     siteDomain: input.siteDomain ?? existing?.siteDomain ?? "",
   };
+  const pluginPatch = source.plugins;
+  let plugins = existing?.plugins ?? readPlugins({});
+  if (pluginPatch !== existing?.plugins)
+    plugins = updatePlugins(plugins, pluginPatch);
+  source.plugins = plugins;
   if (
     input.settings &&
     typeof input.settings === "object" &&
@@ -278,67 +286,6 @@ export function previewSiteTrackingConfig(
   ) {
     const rules = input.settings.ingestPathRules;
     if (rules !== undefined) assertIngestPathRules(rules);
-  }
-  // Legacy plugin editors write the old object shape as a whole. Omission of a
-  // newer plugin is not a request to disable it; explicit false still is.
-  const submittedFeatures = source.trackerFeatures;
-  if (
-    submittedFeatures &&
-    typeof submittedFeatures === "object" &&
-    !Array.isArray(submittedFeatures)
-  ) {
-    const preserved = { ...submittedFeatures } as Record<string, unknown>;
-    for (const feature of [
-      "notFound",
-      "commerce",
-      "customDom",
-      "dataLayer",
-      "webMcp",
-      "internalLinks",
-      "contactLinks",
-      "shareTracking",
-      "cmp",
-      "pwa",
-      "printTracking",
-      "networkConnectivity",
-      "fileSelection",
-      "outboundUrlHookTargets",
-      "anchorNavigation",
-      "uiInteraction",
-      "engagement",
-      "elementClick",
-      "elementImpression",
-      "htmlMedia",
-      "siteSearch",
-      "youtube",
-      "vimeo",
-    ] as const) {
-      const previous = existing?.trackerFeatures?.[feature];
-      if (previous !== undefined && !Object.hasOwn(submittedFeatures, feature))
-        preserved[feature] = previous;
-    }
-    source.trackerFeatures = preserved;
-  }
-  const previousDownloads = existing?.trackerFeatures?.fileDownloads;
-  const updated = source.trackerFeatures;
-  if (
-    previousDownloads !== undefined &&
-    updated &&
-    typeof updated === "object" &&
-    !Array.isArray(updated) &&
-    !Object.hasOwn(updated, "fileDownloads")
-  ) {
-    source.trackerFeatures = { ...updated, fileDownloads: previousDownloads };
-  }
-  for (const f of ["formInteraction", "clipboard", "formField"] as const) {
-    const old = existing?.trackerFeatures?.[f];
-    if (
-      old !== undefined &&
-      source.trackerFeatures &&
-      typeof source.trackerFeatures === "object" &&
-      !Object.hasOwn(source.trackerFeatures, f)
-    )
-      source.trackerFeatures = { ...source.trackerFeatures, [f]: old };
   }
   if (input.blockingPatch !== undefined) {
     source = applyBlockingRulesPatch(source, input.blockingPatch);
@@ -349,21 +296,15 @@ export function previewSiteTrackingConfig(
   if (normalized.ingestEventRules !== undefined)
     compileOrdinaryEventRules(
       normalized.ingestEventRules,
-      normalized.trackerFeatures,
+      activePlugins(plugins),
     );
 
-  const submitted =
-    input.settings && typeof input.settings === "object"
-      ? (input.settings as Record<string, unknown>).trackerFeatures
-      : undefined;
   if (
-    submitted &&
-    typeof submitted === "object" &&
-    (Object.hasOwn(submitted, "commerce") ||
-      Object.hasOwn(submitted, "dataLayer") ||
-      Object.hasOwn(submitted, "customDom")) &&
-    normalized.trackerFeatures &&
-    hasConflictingBridgeMappings(normalized.trackerFeatures)
+    pluginPatch !== existing?.plugins &&
+    ["commerce", "dataLayer", "customDom"].some((plugin) =>
+      Object.hasOwn(pluginPatch as object, plugin),
+    ) &&
+    hasConflictingBridgeMappings(activePlugins(plugins))
   )
     throw new ConflictingBridgeMappingsError();
   // Sites already in this state keep collecting and can still save other

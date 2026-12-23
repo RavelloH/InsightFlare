@@ -13,10 +13,7 @@ import type { SiteData } from "@/lib/dashboard-api/client/edge";
 import { navigateWithTransition } from "@/lib/page-transition";
 import { normalizeWebDomain } from "@/lib/project-type";
 import { useRouter, useSearchParams } from "@/lib/router";
-import {
-  normalizeSiteScriptSettings,
-  type SiteSettingsConfig,
-} from "@/lib/site-settings";
+import type { SiteSettingsConfig } from "@/lib/site-settings";
 
 import { BasicSection } from "./basic-section";
 import { CollectionSection } from "./collection-section";
@@ -427,30 +424,15 @@ export function SettingsClientPage({
                   description={copy.plugins.description}
                 >
                   <TrackerPlugins
-                    value={config.draft.trackerFeatures}
-                    saved={config.saved.trackerFeatures}
-                    onChange={(trackerFeatures) =>
-                      editConfig({ trackerFeatures })
-                    }
-                    outbound={config.draft.autoTrackOutboundLinks}
-                    savedOutbound={config.saved.autoTrackOutboundLinks}
-                    onOutboundChange={(autoTrackOutboundLinks) =>
-                      editConfig({ autoTrackOutboundLinks })
-                    }
+                    value={config.draft.plugins}
+                    saved={config.saved.plugins}
+                    issues={config.pluginIssues}
+                    onChange={(plugins) => editConfig({ plugins })}
                     outboundUrlHookAvailable={
                       config.saved.pageUrlHookEnabled &&
                       config.pageUrlHookAllowed
                     }
                     withheldUrlsAllowed={config.pageUrlHookAllowed}
-                    sampleRate={config.draft.performanceSampleRate}
-                    savedSampleRate={config.saved.performanceSampleRate}
-                    onSampleRateChange={(performanceSampleRate) =>
-                      editConfig({
-                        performanceSampleRate: normalizeSiteScriptSettings({
-                          performanceSampleRate,
-                        }).performanceSampleRate,
-                      })
-                    }
                     trackingStrength={config.saved.trackingStrength}
                     respectPrivacySignals={config.saved.respectPrivacySignals}
                     locked={disabled}

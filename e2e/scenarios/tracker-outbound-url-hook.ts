@@ -7,6 +7,7 @@ import { expect, test } from "@playwright/test";
 
 import type { EventRecordDetailData } from "../../src/lib/dashboard-api/contract/types/events";
 import type { SiteTrackingConfig } from "../../src/lib/site-settings";
+import { pluginPatch } from "../../src/test/plugins";
 import { apiRequest } from "../support/api";
 import { signIn } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
@@ -177,7 +178,7 @@ export function registerTrackerOutboundUrlHook(x: E2eContext) {
           endpoint + "?siteId=" + encodeURIComponent(siteId),
         );
       expect(
-        (await readSettings(legacy)).payload.data?.autoTrackOutboundLinks,
+        (await readSettings(legacy)).payload.data?.plugins.outbound.enabled,
       ).toBe(false);
       const getScript = async (siteId: string) => {
         const response = await page.request.get(
@@ -197,9 +198,9 @@ export function registerTrackerOutboundUrlHook(x: E2eContext) {
             trackQueryParams: true,
             trackHash: true,
             botProtectionEnabled: false,
-            autoTrackOutboundLinks: true,
-            performanceSampleRate: 0,
-            trackerFeatures: {
+            plugins: pluginPatch({
+              outbound: { urlHookTargets: useHook ? approved : [] },
+              vitals: false,
               visitor: false,
               hints: false,
               pageview: false,
@@ -210,27 +211,26 @@ export function registerTrackerOutboundUrlHook(x: E2eContext) {
               debug: false,
               deferred: false,
               queue: false,
-              ...(useHook ? { outboundUrlHookTargets: approved } : {}),
-            },
+            }),
           },
         });
         expect(saved.status).toBe(200);
         const read = await readSettings(siteId);
         expect(read.status).toBe(200);
-        expect(read.payload.data?.autoTrackOutboundLinks).toBe(true);
-        expect(
-          read.payload.data?.trackerFeatures?.outboundUrlHookTargets,
-        ).toEqual(useHook ? approved : undefined);
+        expect(read.payload.data?.plugins.outbound).toEqual({
+          version: 1,
+          enabled: true,
+          config: { urlHookTargets: useHook ? approved : [] },
+        });
       }
       await save(strict, true);
       await save(legacy, false);
       const rejected = await apiRequest(page, "POST", endpoint, {
         siteId: strict,
         config: {
-          trackerFeatures: {
-            ...(await readSettings(strict)).payload.data?.trackerFeatures,
-            outboundUrlHookTargets: [approved[0] + secret],
-          },
+          plugins: pluginPatch({
+            outbound: { urlHookTargets: [approved[0] + secret] },
+          }),
         },
       });
       expect(rejected.status).toBe(422);

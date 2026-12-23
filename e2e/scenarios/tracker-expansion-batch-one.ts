@@ -2,6 +2,7 @@ import { brotliCompressSync, gzipSync } from "node:zlib";
 
 import { expect, test } from "@playwright/test";
 
+import { pluginPatch } from "../../src/test/plugins";
 import { apiRequest } from "../support/api";
 import { signIn, verifySystemEventDetail } from "../support/browser";
 import type { E2eContext } from "../support/flow-context";
@@ -183,11 +184,11 @@ export function registerTrackerExpansionBatchOne(x: E2eContext) {
               trackingStrength: "strong",
               domainWhitelist: [hostname],
               botProtectionEnabled: false,
-              autoTrackOutboundLinks: false,
               trackQueryParams: true,
               trackHash: true,
-              performanceSampleRate: 0,
-              trackerFeatures: {
+              plugins: pluginPatch({
+                outbound: false,
+                vitals: false,
                 visitor: false,
                 hints: false,
                 pageview: false,
@@ -203,7 +204,7 @@ export function registerTrackerExpansionBatchOne(x: E2eContext) {
                   : Object.fromEntries(
                       Object.keys(config).map((feature) => [feature, false]),
                     )),
-              },
+              }),
             },
           },
         );

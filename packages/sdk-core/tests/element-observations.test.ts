@@ -3,12 +3,8 @@ import {
   isElementImpressionConfig,
   permitsElementObservation,
 } from "@insightflare/sdk-config/element-observations";
-import {
-  DEFAULT_TRACKER_FEATURE_SETTINGS,
-  isTrackerFeatureSettings,
-  normalizeTrackerFeatureSettings,
-  planTrackerBuild,
-} from "@insightflare/sdk-config/settings";
+import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/plugin-settings";
+import { planTrackerBuild } from "@insightflare/sdk-config/settings";
 import {
   resolveEventName,
   systemEventRegistry,
@@ -37,22 +33,13 @@ it("does not enable missing or malformed rules, gate by gate", () => {
     elementClick: click,
     elementImpression: impression,
   };
-  expect(isTrackerFeatureSettings(featureSettings)).toBe(true);
-  expect(
-    isTrackerFeatureSettings({ ...featureSettings, elementClick: true }),
-  ).toBe(false);
-  expect(
-    normalizeTrackerFeatureSettings({ elementClick: { markers: ["private"] } }),
-  ).not.toHaveProperty("elementClick");
   const base = {
     siteId: "site",
     collectToken: "token",
     settings: {
       trackQueryParams: true,
       trackHash: true,
-      autoTrackOutboundLinks: false,
       respectPrivacySignals: false,
-      performanceSampleRate: 0,
     },
     euMode: false,
     sessionWindowMs: 60000,

@@ -8,9 +8,9 @@ import {
 } from "@insightflare/sdk-config/media";
 import type { HtmlMediaConfig } from "@insightflare/sdk-config/media";
 import {
-  DEFAULT_TRACKER_FEATURE_SETTINGS,
-  isTrackerFeatureSettings,
-} from "@insightflare/sdk-config/settings";
+  readPlugins,
+  updatePlugins,
+} from "@insightflare/sdk-config/plugin-settings";
 const c: HtmlMediaConfig = {
   mediaKeys: ["public_intro"],
   mediaTypes: ["video"],
@@ -144,12 +144,10 @@ it("omits disabled adapters/options independently and validates exact server pro
   expect(on).not.toContain("observeVimeoPlayer");
   expect(isRemoteMediaConfig({ ...c, mediaTypes: ["audio"] })).toBe(false);
   expect(
-    isTrackerFeatureSettings({
-      ...DEFAULT_TRACKER_FEATURE_SETTINGS,
-      youtube: c,
-      vimeo: false,
-    }),
-  ).toBe(true);
+    updatePlugins(readPlugins({}), {
+      youtube: { version: 1, enabled: true, config: c },
+    }).youtube.config,
+  ).toEqual(c);
   const p = {
     provider: "youtube",
     mediaKey: "public_intro",

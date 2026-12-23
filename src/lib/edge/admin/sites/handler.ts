@@ -1,4 +1,4 @@
-import { isTrackerFeatureSettings } from "@insightflare/sdk-config/settings";
+import { PluginSettingsError } from "@insightflare/sdk-config/plugin-settings";
 
 import { BlockingRulesValidationError } from "@/lib/blocking";
 import {
@@ -66,7 +66,10 @@ import {
   isWebProjectInput,
   normalizeWebDomain,
 } from "@/lib/project-type";
-import { DEFAULT_SITE_SCRIPT_SETTINGS } from "@/lib/site-settings";
+import {
+  DEFAULT_SITE_SCRIPT_SETTINGS,
+  DEFAULT_SITE_SETTINGS,
+} from "@/lib/site-settings";
 
 function database(env: Env) {
   return createD1DatabaseClient(env.DB);
@@ -471,7 +474,7 @@ export async function handleSiteConfigAdmin(
           siteId,
           siteDomain: "",
           allowedHostnames: [],
-          ...DEFAULT_SITE_SCRIPT_SETTINGS,
+          ...DEFAULT_SITE_SETTINGS,
         },
       });
     } catch (error) {
@@ -498,16 +501,24 @@ export async function handleSiteConfigAdmin(
         { ok: false, error: "Invalid page URL hook setting" },
         422,
       );
+    // A page opened before an upgrade still sends these. Say so instead of
+    // reporting a save that changed nothing.
     if (
-      cfg.trackerFeatures !== undefined &&
-      !isTrackerFeatureSettings(cfg.trackerFeatures)
-    ) {
+      [
+        "trackerFeatures",
+        "autoTrackOutboundLinks",
+        "performanceSampleRate",
+        "ignoreDoNotTrack",
+      ].some((key) => cfg[key] !== undefined)
+    )
       return jsonResponseFor(
         req,
-        { ok: false, error: "Invalid tracker feature settings" },
+        {
+          ok: false,
+          error: "InsightFlare was updated. Reload this page and try again.",
+        },
         422,
       );
-    }
     try {
       const sites = scan(schema.sites);
       const siteRows = filter(sites, eq(sites.columns.id, param(siteId)));
@@ -516,7 +527,7 @@ export async function handleSiteConfigAdmin(
         compileD1Query(limit(siteDomain, 1), { tag: "admin.sites.first" }),
       );
       if (!site) return nf("Site not found", undefined, req);
-      if (cfg.trackerFeatures !== undefined && !site.domain.trim()) {
+      if (cfg.plugins !== undefined && !site.domain.trim()) {
         return jsonResponseFor(
           req,
           { ok: false, error: "Browser plugins require a site domain" },
@@ -542,7 +553,8 @@ export async function handleSiteConfigAdmin(
           error instanceof IngestPathRulesValidationError ||
           error instanceof InertQueryRulesError ||
           error instanceof UrlParameterPolicyUnavailableError ||
-          error instanceof OrdinaryEventRulesValidationError
+          error instanceof OrdinaryEventRulesValidationError ||
+          error instanceof PluginSettingsError
           ? 422
           : 500,
       );

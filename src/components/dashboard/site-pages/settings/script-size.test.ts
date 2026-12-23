@@ -1,11 +1,11 @@
 import { gzipSync } from "node:zlib";
 
+import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/plugin-settings";
 import { TRACKER_FEATURES } from "@insightflare/sdk-config/plugins";
 import type { TrackerFeatureSettings } from "@insightflare/sdk-config/settings";
 import {
   DEFAULT_DEFERRED,
   DEFAULT_QUEUE,
-  DEFAULT_TRACKER_FEATURE_SETTINGS,
   planTrackerBuild,
 } from "@insightflare/sdk-config/settings";
 import { expect, it } from "vitest";
@@ -26,8 +26,6 @@ const plan = (features: Partial<TrackerFeatureSettings> = {}) =>
       trackQueryParams: true,
       trackHash: true,
       respectPrivacySignals: false,
-      autoTrackOutboundLinks: false,
-      performanceSampleRate: 0,
     },
     features: { ...DEFAULT_TRACKER_FEATURE_SETTINGS, ...features },
     euMode: false,

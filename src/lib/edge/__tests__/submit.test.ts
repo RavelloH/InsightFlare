@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/settings";
+import { DEFAULT_TRACKER_FEATURE_SETTINGS } from "@insightflare/sdk-config/plugin-settings";
 import { COLLECT_BATCH_LIMITS } from "@insightflare/sdk-core/collect-batch-v1";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -12,31 +12,38 @@ import {
   handleSubmitRequest,
 } from "@/lib/edge/collector/submit";
 import type * as SiteSettingsStoreModule from "@/lib/edge/sites/settings-store";
-import { readSiteTrackingConfig } from "@/lib/edge/sites/settings-store";
 import type { Env } from "@/lib/edge/types";
-import type { SiteTrackingConfig } from "@/lib/site-settings";
+import type * as SiteSettingsModule from "@/lib/site-settings";
 
+// Holds what KV may contain; the real reader brings it up to date.
+const readSettings = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/edge/sites/settings-store", async () => {
   const actual = await vi.importActual<typeof SiteSettingsStoreModule>(
     "@/lib/edge/sites/settings-store",
   );
-  return { ...actual, readSiteTrackingConfig: vi.fn() };
+  const { normalizeSiteTrackingConfig } = await vi.importActual<
+    typeof SiteSettingsModule
+  >("@/lib/site-settings");
+  return {
+    ...actual,
+    readSiteTrackingConfig: async (...args: unknown[]) => {
+      const stored: unknown = await readSettings(...args);
+      return stored && normalizeSiteTrackingConfig(stored);
+    },
+  };
 });
-const readSettings = vi.mocked(readSiteTrackingConfig);
 const CHROME_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-const settings: SiteTrackingConfig = {
+const settings = {
   siteId: "site-1",
   siteDomain: "example.com",
   allowedHostnames: [],
   trackingStrength: "strong",
   trackQueryParams: true,
   trackHash: true,
-  autoTrackOutboundLinks: false,
   domainWhitelist: [],
   pathBlacklist: [],
   respectPrivacySignals: true,
-  performanceSampleRate: 100,
 };
 const fetchMock = vi.fn();
 const env = {
@@ -273,7 +280,9 @@ describe("/submit version-independent contract", () => {
       },
     }));
     const payload = await batch(recs);
-    const send = async (site: Partial<SiteTrackingConfig>) => {
+    const send = async (
+      site: Partial<SiteSettingsModule.SiteTrackingConfig>,
+    ) => {
       fetchMock.mockClear();
       readSettings.mockResolvedValue({ ...settings, ...site });
       expect((await submit(req(payload))).status).toBe(204);

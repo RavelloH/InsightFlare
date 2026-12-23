@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SiteSettingsConfig } from "@/lib/site-settings";
+import { pluginSettings } from "@/test/plugins";
 
 import {
   blockingErrors,
@@ -23,6 +24,8 @@ const edit = (state: ConfigState, patch: Partial<ConfigDraft>) => ({
   ...state,
   draft: { ...state.draft, ...patch },
 });
+const vitals = (sampleRate: number) =>
+  pluginSettings({ vitals: { sampleRate } });
 const rules = (state: ConfigState) =>
   rulesChange(state, blockingErrors(state.draft.blocking));
 const blocking = (state: ConfigState, field: string, value: string) =>
@@ -47,7 +50,7 @@ describe("site settings drafts", () => {
       trackHash: false,
       botProtectionEnabled: false,
       pageUrlHookEnabled: true,
-      performanceSampleRate: 25,
+      plugins: vitals(25),
     });
     expect(collectionChange(state, false).config).toEqual({
       trackHash: false,
@@ -59,7 +62,11 @@ describe("site settings drafts", () => {
       trackHash: false,
       botProtectionEnabled: false,
     });
-    expect(pluginsChange(state).config).toEqual({ performanceSampleRate: 25 });
+    expect(pluginsChange(state).config).toEqual({
+      plugins: {
+        vitals: { version: 1, enabled: true, config: { sampleRate: 25 } },
+      },
+    });
   });
 
   it("keeps edits in other sections when one section is saved", () => {
@@ -67,7 +74,7 @@ describe("site settings drafts", () => {
       edit(config({ trackHash: true }), {
         trackHash: false,
         botProtectionEnabled: false,
-        performanceSampleRate: 25,
+        plugins: vitals(25),
       }),
       "countries",
       "US",
@@ -78,18 +85,40 @@ describe("site settings drafts", () => {
       {
         trackHash: false,
         botProtectionEnabled: true,
-        performanceSampleRate: 100,
+        plugins: vitals(100),
       } as SiteSettingsConfig,
       "collection",
     );
     expect(collectionChange(saved, false).dirty).toBe(false);
     expect(saved.draft.botProtectionEnabled).toBe(true);
-    expect(saved.draft.performanceSampleRate).toBe(25);
+    expect(saved.draft.plugins.vitals.config.sampleRate).toBe(25);
     expect(saved.draft.blocking.countries).toBe("US");
 
     const discarded = discardSection(saved, "rules");
     expect(rules(discarded).dirty).toBe(false);
-    expect(discarded.draft.performanceSampleRate).toBe(25);
+    expect(discarded.draft.plugins.vitals.config.sampleRate).toBe(25);
+  });
+
+  it("keeps what someone else saved for other plugins and rules", () => {
+    const start = config({ plugins: pluginSettings() });
+    const state = blocking(
+      edit(start, { plugins: pluginSettings({ click: false }) }),
+      "countries",
+      "US",
+    );
+    const merged = mergeConfigState(
+      state,
+      {
+        plugins: pluginSettings({ visitor: false }),
+        blockingRules: [{ version: 2, data: { regions: ["US::CA"] } }],
+      } as unknown as SiteSettingsConfig,
+      "collection",
+    );
+    expect(pluginsChange(merged).config).toEqual({
+      plugins: { click: { enabled: false } },
+    });
+    expect(merged.saved.blocking.regions).not.toBe("");
+    expect(rules(merged).blockingPatch).toEqual({ countries: ["US"] });
   });
 
   it("saves every changed rule together and refuses invalid ones", () => {
