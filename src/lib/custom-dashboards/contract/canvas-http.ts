@@ -1,22 +1,11 @@
 import type { AnalyticsTimeRangeInputDto } from "@/lib/api-v1/contract/dto/analytics";
 import type { DashboardInterval } from "@/lib/dashboard/query-state";
 
-import type { PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION } from "./config-v2";
-import { type PrivateCanvasPreviewCard } from "./config-v2";
+import { type DashboardCardV2 } from "./config-v2";
 import type { DashboardErrorCode } from "./resource";
 import type { CanvasReferenceSelection } from "./resource-v2";
 
-export const PRIVATE_CANVAS_SOURCE_SAVE_VIEW = "source";
-export const PRIVATE_CANVAS_ADD_VISIT_CARD_VIEW = "add-visit-card";
-export const PRIVATE_CANVAS_VISIT_PROJECT_PREVIEW_VIEW =
-  "visit-project-preview";
-export const PRIVATE_CANVAS_VISIT_PROJECT_SAVE_VIEW = "visit-project";
-export const PRIVATE_CANVAS_CONVERSION_VIEW = "convert-source";
-
 export const CANVAS_CARD_BATCH_LIMIT = 12;
-type CanvasReadVersion =
-  "2" | `${typeof PRIVATE_SCOPED_DASHBOARD_STORAGE_VERSION}`;
-
 export type CanvasCardBatchItem<T> =
   | { readonly cardId: string; readonly data: T }
   | {
@@ -99,10 +88,9 @@ export function createCanvasCardBatchStreamDecoder<T>() {
 
 export function parseCanvasCardBatchIds(
   params: URLSearchParams,
-  expectedVersion: CanvasReadVersion = "2",
 ): string[] | null {
   const ids = params.getAll("cardId");
-  return params.get("configVersion") === expectedVersion &&
+  return params.get("configVersion") === "2" &&
     params.getAll("configVersion").length === 1 &&
     params.get("view") === "data-batch" &&
     params.getAll("view").length === 1 &&
@@ -114,9 +102,6 @@ export function parseCanvasCardBatchIds(
     : null;
 }
 
-export const PRIVATE_CANVAS_OBSERVED_PREVIEW_VIEW =
-  "entity-observation-preview";
-
 export interface CanvasCardSelection {
   readonly timeRange?: AnalyticsTimeRangeInputDto;
   readonly interval?: DashboardInterval;
@@ -127,7 +112,7 @@ export interface CanvasCardSelection {
 }
 
 /** Keep presentational edits instantaneous while invalidating changes to actual Card Data work. */
-export function canvasCardReadIdentity(card: PrivateCanvasPreviewCard): string {
+export function canvasCardReadIdentity(card: DashboardCardV2): string {
   const visual = card.visualization;
   const preset = visual.mode === "preset" ? visual.presetId : undefined;
   return JSON.stringify([card.queries, card.transforms, preset === "text"]);
@@ -137,10 +122,9 @@ export function canvasSavedCardRequest(
   dashboardId: string,
   cardId: string,
   selection: CanvasCardSelection,
-  configVersion: CanvasReadVersion = "2",
 ) {
   const params: Record<string, string> = {
-    configVersion,
+    configVersion: "2",
     view: "data",
     cardId,
   };
@@ -164,13 +148,11 @@ export function canvasSavedCardBatchRequest(
   dashboardId: string,
   cardIds: readonly [string, ...string[]],
   selection: CanvasCardSelection,
-  configVersion: CanvasReadVersion = "2",
 ) {
   const { path, params } = canvasSavedCardRequest(
     dashboardId,
     cardIds[0],
     selection,
-    configVersion,
   );
   const search = new URLSearchParams(params);
   search.set("view", "data-batch");

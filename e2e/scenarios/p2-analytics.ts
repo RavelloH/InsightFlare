@@ -4369,10 +4369,6 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
           name: dashboardName,
           exact: true,
         });
-        await expect(link).not.toHaveAttribute(
-          "href",
-          /[?&]configVersion=3(?:&|$)/,
-        );
         await link.click();
         const metric = page.locator("[data-canvas-scalar-display]");
         await expect(
@@ -4394,8 +4390,8 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
         return;
       }
 
-      // Read through the real scoped Visit draft endpoint in Chromium. No
-      // product activation, default timezone mutation, or mock result.
+      // Read the scoped Visit draft through the real preview endpoint in
+      // Chromium. No saved change, default timezone mutation, or mock result.
       const timeZone = "America/New_York";
       const localTimes = await page.evaluate(
         ({ stamps, timeZone }) => {
@@ -4432,41 +4428,51 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
             to: new Date(foldEnd).toISOString(),
             timeZone,
           },
-          draftCard: {
-            id: cardId,
-            title: "Visits by hour",
-            queries: [
+          config: {
+            version: 2,
+            defaults: {},
+            layout: {
+              baseColumns: 6,
+              items: [{ cardId, size: "fat" }],
+            },
+            cards: [
               {
-                kind: "explore",
-                id: "hourly",
-                source: { type: "team", teamId: team.id },
-                context: { filterMode: "inherit", comparison: "never" },
-                definition: {
-                  source: "visit",
-                  dimensions: [
-                    {
-                      id: "at",
-                      field: { kind: "visit", field: "visitedAt" },
+                id: cardId,
+                title: "Visits by hour",
+                queries: [
+                  {
+                    kind: "explore",
+                    id: "hourly",
+                    source: { type: "team", teamId: team.id },
+                    context: { filterMode: "inherit", comparison: "never" },
+                    definition: {
+                      source: "visit",
+                      dimensions: [
+                        {
+                          id: "at",
+                          field: { kind: "visit", field: "visitedAt" },
+                        },
+                      ],
+                      interval: "hour",
+                      measures: [
+                        { id: "views", operation: "metric", metric: "views" },
+                      ],
+                      sort: { id: "at", direction: "asc" },
                     },
-                  ],
-                  interval: "hour",
-                  measures: [
-                    { id: "views", operation: "metric", metric: "views" },
-                  ],
-                  sort: { id: "at", direction: "asc" },
+                  },
+                ],
+                transforms: [],
+                visualization: {
+                  mode: "preset",
+                  presetId: "table",
+                  presetVersion: 1,
+                  bindings: {
+                    dimensions: [{ datasetId: "hourly", fieldId: "at" }],
+                    measures: [{ datasetId: "hourly", fieldId: "views" }],
+                  },
                 },
               },
             ],
-            transforms: [],
-            visualization: {
-              mode: "preset",
-              presetId: "table",
-              presetVersion: 1,
-              bindings: {
-                dimensions: [{ datasetId: "hourly", fieldId: "at" }],
-                measures: [{ datasetId: "hourly", fieldId: "views" }],
-              },
-            },
           },
         });
       const check = async (start: number, buckets: number[]) => {

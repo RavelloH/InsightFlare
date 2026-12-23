@@ -15,8 +15,8 @@ import type { CanvasCardSelection } from "@/lib/custom-dashboards/client/api";
 import { canvasCardReadIdentity } from "@/lib/custom-dashboards/contract/canvas-http";
 import type { DataSource } from "@/lib/custom-dashboards/contract/config";
 import {
+  type DashboardCardV2,
   type DashboardConfigV2,
-  type PrivateCanvasPreviewCard,
 } from "@/lib/custom-dashboards/contract/config-v2";
 import type { CardSize } from "@/lib/custom-dashboards/contract/sizes";
 import type { CanvasCardRead } from "@/lib/custom-dashboards/server/card-data";
@@ -77,7 +77,7 @@ export function useCanvasCardSelection(): CanvasCardSelection {
 }
 
 /** A text card draws no data, even when queries are left from another chart. */
-export function canvasCardReads(card: PrivateCanvasPreviewCard): boolean {
+export function canvasCardReads(card: DashboardCardV2): boolean {
   const { visualization } = card;
   return (
     card.queries.length > 0 &&
@@ -103,7 +103,7 @@ function liveRealtime(siteId: string) {
  * drops, the read stands.
  */
 function useLiveRealtimeDatasets(
-  card: PrivateCanvasPreviewCard,
+  card: DashboardCardV2,
   data: CanvasCardRead | undefined,
 ): readonly TypedDataset[] | undefined {
   const targets = useMemo(() => {
@@ -195,8 +195,8 @@ function useLiveRealtimeDatasets(
 
 export function useCanvasCardData(input: {
   host: CanvasReadHost;
-  card: PrivateCanvasPreviewCard;
-  savedCard?: PrivateCanvasPreviewCard;
+  card: DashboardCardV2;
+  savedCard?: DashboardCardV2;
   selection: CanvasCardSelection;
   draftConfig?: DashboardConfigV2;
   enabled: boolean;
@@ -269,8 +269,8 @@ export function CanvasCard({
   sourceLabel,
   siteNames,
 }: {
-  readonly card: PrivateCanvasPreviewCard;
-  readonly savedCard?: PrivateCanvasPreviewCard;
+  readonly card: DashboardCardV2;
+  readonly savedCard?: DashboardCardV2;
   readonly draftConfig?: DashboardConfigV2;
   readonly host: CanvasReadHost;
   readonly selection: CanvasCardSelection;

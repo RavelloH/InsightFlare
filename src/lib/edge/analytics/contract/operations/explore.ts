@@ -428,26 +428,6 @@ export const ExploreParamsSchema = z.discriminatedUnion("source", [
   ExploreVisitorParamsSchema,
 ]);
 export type ExploreParams = z.infer<typeof ExploreParamsSchema>;
-/** This private scalar shape reuses the selected-event V2 raw path. The
- * untargeted V2 scalar can read hourly rollups, so it is not portable to the
- * current team raw provider. Do not turn this into a public schema variant. */
-export function isTargetedEventCount(
-  input: Extract<ExploreParams, { source: "event" }>,
-): boolean {
-  const [measure] = input.measures;
-  return (
-    input.grain === "event" &&
-    Boolean(input.eventTargets?.length) &&
-    input.measures.length === 1 &&
-    measure?.operation === "count" &&
-    measure.entity === "event" &&
-    !input.dimensions.length &&
-    !input.statistics?.length &&
-    !input.statisticRollup &&
-    !input.interval &&
-    !input.sort
-  );
-}
 /** Closed scoped series. No grouping by delivery, Visit, property or raw timestamp. */
 export const SCOPED_EVENT_HOUR = {
   dimensions: [{ id: "hour", field: { kind: "event", field: "occurredAt" } }],
