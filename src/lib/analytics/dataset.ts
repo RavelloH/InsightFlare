@@ -82,6 +82,9 @@ export interface DatasetColumn {
   /** The fact field a measure was calculated from. Two statistics can only be
    * combined when both describe the same one. */
   readonly measuredField?: string;
+  /** This measure covers one of the separate parts a pivot split another into.
+   * Different parts of one whole never count the same fact. */
+  readonly exclusivePart?: { readonly whole: string; readonly part: string };
   /** Each value starts one calendar period of this length. */
   readonly timeInterval?: DatasetTimeInterval;
 }

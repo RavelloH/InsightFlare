@@ -773,7 +773,11 @@ export function filterCanvasRows(
  * and comparing, but its rows do not add up. */
 function repeatedCanvasColumn(column: DatasetColumn): DatasetColumn {
   if (column.role !== "measure") return column;
-  const { measuredField: _measuredField, ...rest } = column;
+  const {
+    measuredField: _measuredField,
+    exclusivePart: _exclusivePart,
+    ...rest
+  } = column;
   return column.additivity === "additive"
     ? { ...rest, additivity: "non-additive" }
     : rest;
@@ -1445,6 +1449,10 @@ export function pivotCanvasRows(
         measure,
         column: {
           ...canvasColumnOfOtherRows(measure, `pivot:${hashKey(key)}`),
+          exclusivePart: {
+            whole: JSON.stringify([node.id, measure.id]),
+            part: hashKey(key),
+          },
           id: "p-" + hashKey(JSON.stringify([key, measure.id])),
           label:
             measure.label +
@@ -1485,6 +1493,18 @@ export function pivotCanvasRows(
   return deriveCanvasTable(node.id, input, columns, rows);
 }
 
+/** Whether the columns are different parts of one pivoted measure. Anything
+ * else may overlap: one measure under two names, or a whole beside its part. */
+function areExclusiveParts(columns: readonly DatasetColumn[]): boolean {
+  const whole = columns[0]?.exclusivePart?.whole;
+  return (
+    whole !== undefined &&
+    columns.every((column) => column.exclusivePart?.whole === whole) &&
+    new Set(columns.map((column) => column.exclusivePart!.part)).size ===
+      columns.length
+  );
+}
+
 function unpivotColumns(
   node: Operation<"unpivot">,
   input: CanvasColumns,
@@ -1509,13 +1529,12 @@ function unpivotColumns(
       "Unpivot measures must share type, unit and aggregation semantics",
     );
   }
-  const repeated = source.length > 1;
-  const { measuredField, ...value } = sample;
+  // Several fields of one row become several rows, so its keys repeat. The
+  // values add up only when the fields are known not to overlap.
+  const spread = (column: DatasetColumn) =>
+    source.length > 1 ? repeatedCanvasColumn(column) : column;
   const columns: DatasetColumn[] = [
-    ...p.keyFields.map((id) => {
-      const column = getCanvasColumn(input, id, meter);
-      return repeated ? repeatedCanvasColumn(column) : column;
-    }),
+    ...p.keyFields.map((id) => spread(getCanvasColumn(input, id, meter))),
     {
       id: p.nameField,
       label: "Field",
@@ -1528,12 +1547,9 @@ function unpivotColumns(
       semanticType: "field-identity",
     },
     {
-      ...value,
+      ...spread(sample),
       id: p.valueField,
-      ...(measuredField !== undefined &&
-      source.every((column) => column.measuredField === measuredField)
-        ? { measuredField }
-        : {}),
+      ...(areExclusiveParts(source) ? { additivity: sample.additivity } : {}),
     },
   ];
   uniqueCanvasColumns(columns, meter);

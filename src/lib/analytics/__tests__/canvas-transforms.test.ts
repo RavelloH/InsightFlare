@@ -415,6 +415,169 @@ describe("what a rearranged measure may still claim", () => {
     ).toMatchObject(refused);
   });
 
+  it("does not add up fields unpivoted into one column", () => {
+    const sites = bySite(2);
+    const project = (...names: string[]) =>
+      step({
+        id: "renamed",
+        kind: "project",
+        inputs: ["sites"],
+        params: {
+          fields: [
+            { fieldId: "site", as: "site" },
+            ...names.map((as) => ({ fieldId: "visits", as })),
+          ],
+        },
+      });
+    const unpivot = (input: string, ...fields: string[]) =>
+      step({
+        id: "long",
+        kind: "unpivot",
+        inputs: [input],
+        params: {
+          keyFields: ["site"],
+          fields,
+          nameField: "name",
+          valueField: "value",
+        },
+      });
+    const run = (...steps: CanvasTransform[]) =>
+      executeCanvasTransforms([sites], steps);
+    const twice = [project("a", "b"), unpivot("renamed", "a", "b")];
+    // Every value is still there to show.
+    const long = read(run(...twice), "long");
+    expect(long.rows.map(({ values }) => values.value)).toEqual(
+      [3, 3, 7, 7].map(v),
+    );
+    // Ten visits, each listed under two names, are not twenty.
+    expect(run(...twice, sum("long", "value"))).toMatchObject(refused);
+    const summary = (measure: object) =>
+      step({
+        id: "summary",
+        kind: "group",
+        inputs: ["long"],
+        params: { keys: [], measures: [{ as: "result", ...measure }] },
+      });
+    for (const measure of [
+      {
+        fieldId: "value",
+        denominatorFieldId: "value",
+        operator: "ratioOfSums",
+      },
+      { fieldId: "value", weightFieldId: "value", operator: "weightedAvg" },
+    ])
+      expect(run(...twice, summary(measure))).toMatchObject(refused);
+    expect(
+      run(
+        ...twice,
+        step({
+          id: "share",
+          kind: "normalize",
+          inputs: ["long"],
+          params: {
+            fieldId: "value",
+            as: "share",
+            partitionBy: [],
+            method: "percentOfTotal",
+          },
+        }),
+      ),
+    ).toMatchObject(refused);
+
+    // Two measures of one unit may count the same visits.
+    const wide = table(
+      "wide",
+      [dim("site"), measure("all"), measure("mobile")],
+      [row([v("s0")], { site: v("s0"), all: v(10), mobile: v(4) })],
+    );
+    expect(
+      executeCanvasTransforms(
+        [wide],
+        [unpivot("wide", "all", "mobile"), sum("long", "value")],
+      ),
+    ).toMatchObject(refused);
+
+    // A single field repeats nothing.
+    const once = run(
+      project("a"),
+      unpivot("renamed", "a"),
+      sum("long", "value"),
+    );
+    expect(read(once, "summed").rows[0]!.values.sum).toEqual(v(10));
+  });
+
+  it("adds up unpivoted fields which are separate parts of one pivot", () => {
+    const data = table(
+      "q",
+      [dim("site"), dim("device"), measure("visits"), measure("mobile")],
+      [
+        ["s0", "phone", 4],
+        ["s0", "desktop", 6],
+        ["s1", "phone", 1],
+      ].map(([site, device, n]) =>
+        row([v(site!), v(device!)], {
+          site: v(site!),
+          device: v(device!),
+          visits: v(n!),
+          mobile: v(device === "phone" ? n! : 0),
+        }),
+      ),
+    );
+    const pivot = step({
+      id: "wide",
+      kind: "pivot",
+      inputs: ["q"],
+      params: {
+        rowFields: ["site"],
+        columnField: "device",
+        measures: ["visits", "mobile"],
+      },
+    });
+    const { columns } = read(executeCanvasTransforms([data], [pivot]), "wide");
+    const id = (name: string, device: string) =>
+      columns.find(({ label }) => label.endsWith(name + " / " + device))!.id;
+    const total = (...fields: string[]) =>
+      executeCanvasTransforms(
+        [data],
+        [
+          pivot,
+          step({
+            id: "renamed",
+            kind: "project",
+            inputs: ["wide"],
+            params: {
+              fields: [
+                { fieldId: "site", as: "site" },
+                ...fields.map((fieldId, i) => ({ fieldId, as: "f" + i })),
+              ],
+            },
+          }),
+          step({
+            id: "long",
+            kind: "unpivot",
+            inputs: ["renamed"],
+            params: {
+              keyFields: ["site"],
+              fields: fields.map((_, i) => "f" + i),
+              nameField: "name",
+              valueField: "value",
+            },
+          }),
+          sum("long", "value"),
+        ],
+      );
+    const phone = id("visits", "phone");
+    const desktop = id("visits", "desktop");
+    expect(read(total(phone, desktop), "summed").rows[0]!.values.sum).toEqual(
+      v(11),
+    );
+    // One part twice, or parts of two measures, may count a visit twice.
+    expect(total(phone, phone)).toMatchObject(refused);
+    expect(total(phone, desktop, phone)).toMatchObject(refused);
+    expect(total(phone, id("mobile", "phone"))).toMatchObject(refused);
+    expect(total(desktop, id("mobile", "phone"))).toMatchObject(refused);
+  });
+
   it("does not add up a measure repeated by unpivot or merged as a key", () => {
     const data = table(
       "q",

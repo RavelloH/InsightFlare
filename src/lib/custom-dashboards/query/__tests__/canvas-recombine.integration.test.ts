@@ -491,6 +491,67 @@ describe("combining group statistics equals asking the database directly", () =>
     });
   });
 
+  it("does not count visits again when one measure is unpivoted twice", async () => {
+    const sites = await read(
+      {
+        source: "visit",
+        grain: "visit",
+        dimensions: [dim("visit", "site")],
+        measures: [{ id: "views", operation: "metric", metric: "views" }],
+      },
+      "sites",
+    );
+    const siteField = sites.columns.find(
+      ({ role }) => role === "dimension",
+    )!.id;
+    const total = (...names: string[]) =>
+      executeCanvasTransforms(
+        [sites],
+        [
+          canvasTransformSchema.parse({
+            id: "named",
+            kind: "project",
+            inputs: ["sites"],
+            params: {
+              fields: [
+                { fieldId: siteField, as: "site" },
+                ...names.map((as) => ({ fieldId: "views", as })),
+              ],
+            },
+          }),
+          canvasTransformSchema.parse({
+            id: "long",
+            kind: "unpivot",
+            inputs: ["named"],
+            params: {
+              keyFields: ["site"],
+              fields: names,
+              nameField: "name",
+              valueField: "value",
+            },
+          }),
+          canvasTransformSchema.parse({
+            id: "g",
+            kind: "group",
+            inputs: ["long"],
+            params: {
+              keys: [],
+              measures: [{ as: "sum", fieldId: "value", operator: "sum" }],
+            },
+          }),
+        ],
+      );
+    expect(total("a", "b")).toMatchObject({
+      ok: false,
+      issue: { code: "unsupported_shape" },
+    });
+    const once = total("a");
+    if (!once.ok) throw new Error(JSON.stringify(once.issue));
+    expect(numbers(once.datasets.get("g") as DatasetTable)).toEqual({
+      "[]": { sum: facts.length },
+    });
+  });
+
   it("combines hours into the days the database would group", async () => {
     const field = { kind: "visit", field: "durationMs" };
     const definition = {
