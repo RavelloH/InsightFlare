@@ -1,11 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
-import { RevenueTrendChart } from "@insightflare/product-ui/charts";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@insightflare/ui/card";
+import { useCallback, useState } from "react";
 import { MetricSummaryGrid } from "@insightflare/ui/metric-summary-grid";
 import { PageHeading } from "@insightflare/ui/page-heading";
 import {
@@ -37,7 +30,6 @@ import {
   withDashboardFilterSearchParams,
 } from "@/lib/dashboard/filter-state";
 import { numberFormat } from "@/lib/dashboard/format";
-import { formatMinorAmount } from "@/lib/dashboard-api/client/revenue-format";
 import {
   type FilterDocument,
   filterScopePreferenceFromDocument,
@@ -51,7 +43,7 @@ import { RevenueBreakdownSection } from "./revenue-breakdown-section";
 import { REVENUE_KINDS, revenueKindLabel } from "./revenue-kinds";
 import { createRevenueMetricItems } from "./revenue-metrics";
 import { RevenueOrdersSection } from "./revenue-orders-section";
-import { createRevenueTrend } from "./revenue-trend";
+import { RevenueTrendCard } from "./revenue-trend-card";
 
 const CURRENCY_PARAM = "currency";
 const ALL_KINDS = "all";
@@ -176,21 +168,6 @@ export function RevenueClientPage({
   const previous = previousReport ? inCurrency(previousReport, currency) : null;
 
   const exponent = current?.exponent ?? previous?.exponent ?? 0;
-  const formatAmount = useCallback(
-    (minor: string) => formatMinorAmount(minor, exponent, locale),
-    [exponent, locale],
-  );
-  const trend = useMemo(
-    () => createRevenueTrend(report?.timestamps ?? [], current),
-    [current, report?.timestamps],
-  );
-  const previousTrend = useMemo(
-    () =>
-      previousReport
-        ? createRevenueTrend(previousReport.timestamps, previous ?? undefined)
-        : undefined,
-    [previous, previousReport],
-  );
   const { annotations, annotationStatus } = useSiteChartAnnotations(
     siteId,
     window,
@@ -328,37 +305,26 @@ export function RevenueClientPage({
       />
       <div>
         <AnnotationCoverageNotice locale={locale} status={annotationStatus} />
-        <Card className="overflow-visible">
-          <CardHeader className="gap-3">
-            <CardTitle className="inline-flex items-center gap-2">
-              <RiMoneyDollarCircleLine className="size-4" />
-              {labels.trendTitle}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <RevenueTrendChart
-              data={trend}
-              comparisonData={previousTrend}
-              exponent={exponent}
-              formatAmount={formatAmount}
-              labels={{
-                gross: labels.gross,
-                refunds: labels.refunds,
-                net: labels.net,
-                cumulative: labels.cumulative,
-                empty: labels.empty,
-                currentPeriod: messages.dashboardHeader.compareCurrentPeriod,
-                comparison: comparisonLabel,
-              }}
-              locale={locale}
-              interval={window.interval}
-              timeZone={window.timeZone}
-              loading={loading}
-              annotations={annotations}
-              annotationRange={window}
-            />
-          </CardContent>
-        </Card>
+        <RevenueTrendCard
+          locale={locale}
+          messages={messages}
+          siteId={siteId}
+          window={window}
+          filters={filters}
+          comparison={comparison}
+          comparisonLabel={comparisonLabel}
+          currency={currency}
+          exponent={exponent}
+          report={report}
+          previousReport={previousReport}
+          current={current}
+          previous={previous ?? undefined}
+          enabled={queryReady && Boolean(currency)}
+          loading={loading}
+          onSelect={selectRow}
+          annotations={annotations}
+          annotationRange={window}
+        />
       </div>
       <RevenueBreakdownSection
         locale={locale}

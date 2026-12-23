@@ -15,6 +15,7 @@ import { withRevenueRow } from "@/lib/revenue/filters";
 import {
   REVENUE_DIMENSIONS,
   type RevenueBreakdown,
+  type RevenueBreakdownTrend,
   type RevenueReport,
 } from "@/lib/revenue/report";
 const SITE_ID = "demo-site-001";
@@ -65,6 +66,22 @@ describe("mock — handleDemoRequest", () => {
         currency: "USD",
         dimension,
       }) as RevenueBreakdown;
+      const trend = request("revenue-breakdown", {
+        currency: "USD",
+        dimension,
+        interval: "day",
+      }) as RevenueBreakdownTrend;
+      expect(
+        trend.items.map((row) => [
+          row.value,
+          String(
+            row.points.reduce(
+              (sum, { grossMinor }) => sum + BigInt(grossMinor),
+              0n,
+            ),
+          ),
+        ]),
+      ).toEqual(items.map((row) => [row.value, row.grossMinor]));
       expect(items.reduce((sum, row) => sum + row.orders, 0)).toBe(
         total.orders,
       );

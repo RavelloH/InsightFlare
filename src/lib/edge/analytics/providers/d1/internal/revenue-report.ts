@@ -20,8 +20,10 @@ import {
 } from "@/lib/pagination";
 import {
   buildRevenueBreakdown,
+  buildRevenueBreakdownTrend,
   buildRevenueReport,
   type RevenueBreakdown,
+  type RevenueBreakdownTrend,
   type RevenueDiagnosticCounts,
   type RevenueDimension,
   type RevenueIdentity,
@@ -314,10 +316,16 @@ export async function queryRevenueBreakdownFromD1(
   dimension: RevenueDimension,
   currency: string,
   limit: number,
-): Promise<RevenueBreakdown> {
+  interval?: Interval,
+): Promise<RevenueBreakdown | RevenueBreakdownTrend> {
+  const buckets = interval ? buildTimeBuckets(window, interval) : null;
+  const bucket = buckets
+    ? timeBucketCase(buckets, "o.occurred_at", { compactUniform: true })
+    : { sql: "0", bindings: [] };
   const rows = await queryRevenueFacts<{
     fact: "purchase" | "refund";
     value: string | null;
+    bucket: number;
     facts: number;
     amount: string;
   }>(
@@ -326,9 +334,9 @@ export async function queryRevenueBreakdownFromD1(
     window,
     filters,
     `SELECT o.fact, ${dimensionSql(dimension)} AS value,
-  count(*) AS facts, CAST(sum(o.amount) AS TEXT) AS amount
+  ${bucket.sql} AS bucket, count(*) AS facts, CAST(sum(o.amount) AS TEXT) AS amount
 FROM (
-  SELECT f.fact, f.amount, f.order_pk, ce.site_pk, ${EVENT_SESSION_ID_SQL} AS session_id,
+  SELECT f.fact, f.amount, f.occurred_at, f.order_pk, ce.site_pk, ${EVENT_SESSION_ID_SQL} AS session_id,
     v.visit_id IS NOT NULL AS has_visit, v.country, v.device_type,
     ${property("ce", "kind")} AS kind
   FROM revenue_facts f
@@ -336,13 +344,17 @@ FROM (
   ${ORDER_VISIT_SQL}
   WHERE f.currency = ?
 ) o
-GROUP BY 1, 2`,
-    [currency],
+GROUP BY 1, 2, 3`,
+    [...bucket.bindings, currency],
   );
-  return buildRevenueBreakdown(
-    rows.map((row) => ({ ...row, amount: BigInt(row.amount) })),
-    limit,
-  );
+  const groups = rows.map((row) => ({ ...row, amount: BigInt(row.amount) }));
+  return buckets
+    ? buildRevenueBreakdownTrend(
+        groups,
+        limit,
+        buckets.map((item) => item.timestampMs),
+      )
+    : buildRevenueBreakdown(groups, limit);
 }
 
 interface OrderCursorKey {

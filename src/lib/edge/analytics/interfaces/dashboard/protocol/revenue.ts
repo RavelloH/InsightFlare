@@ -61,6 +61,9 @@ export async function handleRevenueContract(
       currency,
       dimension,
       limit: parseLimit(url, 50, 200),
+      interval: url.searchParams.has("interval")
+        ? parseInterval(url)
+        : undefined,
     });
     if (!result.ok) return queryErrorResponse(result.error);
     return jsonResponseWith(ctx!, { ok: true, data: result.data });

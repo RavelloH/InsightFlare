@@ -17,6 +17,7 @@ import { withRevenueRow } from "@/lib/revenue/filters";
 import {
   REVENUE_DIMENSIONS,
   type RevenueBreakdown,
+  type RevenueBreakdownTrend,
   type RevenueOrdersPage,
   type RevenueReport,
 } from "@/lib/revenue/report";
@@ -359,6 +360,43 @@ describe("revenue report", () => {
       grossMinor: "1600",
       refundsMinor: "700",
     });
+  });
+
+  it("spreads each breakdown row over time", async () => {
+    for (const filter of [undefined, 'event.payload("/currency") eq "USD"'])
+      for (const dimension of REVENUE_DIMENSIONS) {
+        const params = { currency: "USD", dimension, limit: "1" };
+        const plain = await read<RevenueBreakdown>(
+          "revenue-breakdown",
+          params,
+          filter,
+        );
+        const trend = await read<RevenueBreakdownTrend>(
+          "revenue-breakdown",
+          { ...params, interval: "day" },
+          filter,
+        );
+        expect(trend.timestamps).toEqual([FROM, FROM + DAY, FROM + 2 * DAY]);
+        const rows = [...trend.items, ...(trend.other ? [trend.other] : [])];
+        expect(rows).toEqual(
+          [...plain.items, ...(plain.other ? [plain.other] : [])].map((row) =>
+            expect.objectContaining(row),
+          ),
+        );
+        const buckets = [0, 0, 0];
+        for (const row of rows) {
+          expect(
+            row.points.reduce(
+              (sum, point) => sum + Number(point.grossMinor),
+              0,
+            ),
+          ).toBe(Number(row.grossMinor));
+          for (const { bucket, grossMinor } of row.points)
+            buckets[bucket]! += Number(grossMinor);
+        }
+        // The same as the trend of the whole report.
+        expect(buckets).toEqual([2500, 2000, 0]);
+      }
   });
 
   it("turns every breakdown row into a filter with the same numbers", async () => {

@@ -68,6 +68,7 @@ export interface EventTrendLegendProps {
   locale: Locale;
   dateFormatter: Intl.DateTimeFormat;
   comparisonLabel?: string;
+  formatValue?: (value: number) => string;
   onSelectEvent?: (eventName: string) => void;
 }
 export interface EventTrendBarChartProps extends ChartAnnotationOptions {
@@ -88,6 +89,9 @@ export interface EventTrendBarChartProps extends ChartAnnotationOptions {
   comparisonFrom?: number;
   comparisonTo?: number;
   comparisonLabel?: string;
+  /** For values that are not counts, such as amounts in minor units. */
+  formatValue?: (value: number) => string;
+  formatAxisValue?: (value: number) => string;
   onSelectEvent?: (eventName: string) => void;
   className?: string;
 }
@@ -330,6 +334,7 @@ function EventTrendTooltip({
   currentPeriodLabel,
   comparisonSeries,
   comparisonLabel,
+  formatValue = (value) => numberFormat(locale, value),
 }: {
   active?: boolean;
   payload?: Array<{
@@ -346,6 +351,7 @@ function EventTrendTooltip({
   currentPeriodLabel?: string;
   comparisonSeries?: ReadonlyArray<EventTrendChartSeries>;
   comparisonLabel?: string;
+  formatValue?: (value: number) => string;
 }) {
   if (!active || !payload?.length) return null;
 
@@ -402,7 +408,7 @@ function EventTrendTooltip({
               <div className="flex flex-1 items-center justify-between gap-3 leading-none">
                 <span className="text-muted-foreground">{item.label}</span>
                 <span className="font-mono font-semibold tabular-nums text-foreground">
-                  {numberFormat(locale, item.value)}
+                  {formatValue(item.value)}
                 </span>
               </div>
             </div>
@@ -417,7 +423,7 @@ function EventTrendTooltip({
                   {currentLabel} · {activeSeries.displayLabel}
                 </span>
                 <span className="font-mono font-semibold tabular-nums text-foreground">
-                  {numberFormat(locale, activeValue)}
+                  {formatValue(activeValue)}
                 </span>
               </div>
             </div>
@@ -429,7 +435,7 @@ function EventTrendTooltip({
                     {resolvedComparisonLabel} · {comparisonItem.displayLabel}
                   </span>
                   <span className="font-mono font-semibold tabular-nums text-foreground">
-                    {numberFormat(locale, comparisonValue)}
+                    {formatValue(comparisonValue)}
                   </span>
                 </div>
               </div>
@@ -451,7 +457,7 @@ function EventTrendTooltip({
           <span className="text-muted-foreground">{totalLabel}</span>
         </div>
         <span className="font-mono font-semibold tabular-nums text-foreground">
-          {numberFormat(locale, Math.max(0, Number(row.totalEvents ?? 0)))}
+          {formatValue(Math.max(0, Number(row.totalEvents ?? 0)))}
         </span>
       </div>
       {activeSeries && activeValue !== null ? (
@@ -464,7 +470,7 @@ function EventTrendTooltip({
               </span>
             </div>
             <span className="font-mono font-semibold tabular-nums text-foreground">
-              {numberFormat(locale, activeValue)}
+              {formatValue(activeValue)}
             </span>
           </div>
         </div>
@@ -484,6 +490,7 @@ export const EventTrendLegend = memo(function EventTrendLegend({
   locale,
   dateFormatter,
   comparisonLabel,
+  formatValue = (value) => numberFormat(locale, value),
   onSelectEvent,
 }: EventTrendLegendProps) {
   const totals = useMemo(() => {
@@ -508,8 +515,7 @@ export const EventTrendLegend = memo(function EventTrendLegend({
         key: item.key,
         label: item.displayLabel,
         color: item.color,
-        value: numberFormat(
-          locale,
+        value: formatValue(
           Math.max(0, Number((hoveredPoint ?? totals)[item.key] ?? 0)),
         ),
         onSelect:
@@ -556,6 +562,8 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
   comparisonFrom = from,
   comparisonTo = to,
   comparisonLabel,
+  formatValue,
+  formatAxisValue,
   onSelectEvent,
   className,
   annotations,
@@ -614,10 +622,11 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
     timeZone,
     interval,
   );
-  const yAxisNumberFormatter = useMemo(
-    () => createChartNumberFormatter(intlLocale(locale)),
-    [locale],
-  );
+  const formatAxis = useMemo(() => {
+    if (formatAxisValue) return formatAxisValue;
+    const formatter = createChartNumberFormatter(intlLocale(locale));
+    return (value: number) => formatter.format(value);
+  }, [formatAxisValue, locale]);
   const yAxisWidth = useMemo(() => {
     const labels = chartData.map((row) => {
       const currentTotal = Math.max(0, Number(row.totalEvents ?? 0));
@@ -630,12 +639,10 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
             ),
           )
         : 0;
-      return yAxisNumberFormatter.format(
-        Math.max(currentTotal, comparisonTotal),
-      );
+      return formatAxis(Math.max(currentTotal, comparisonTotal));
     });
     return calculateChartYAxisWidth(labels, 4);
-  }, [chartData, hasComparison, yAxisNumberFormatter]);
+  }, [chartData, formatAxis, hasComparison]);
   const chartConfig = useMemo(() => {
     const config = series.reduce((result, item) => {
       result[item.key] = {
@@ -755,9 +762,7 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
               />
               <YAxis
                 width={yAxisWidth}
-                tickFormatter={(value) =>
-                  yAxisNumberFormatter.format(Number(value ?? 0))
-                }
+                tickFormatter={(value) => formatAxis(Number(value ?? 0))}
                 allowDecimals={false}
                 tickLine={false}
                 axisLine={false}
@@ -802,6 +807,7 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
                     }
                     currentPeriodLabel={currentPeriodLabel}
                     dateFormatter={tooltipFormatter}
+                    formatValue={formatValue}
                     locale={locale}
                     series={series}
                     totalLabel={totalLabel}
@@ -894,6 +900,7 @@ export const EventTrendBarChart = memo(function EventTrendBarChart({
         locale={locale}
         dateFormatter={tooltipFormatter}
         comparisonLabel={comparisonLabel}
+        formatValue={formatValue}
         onSelectEvent={onSelectEvent}
       />
     </div>

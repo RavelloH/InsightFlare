@@ -100,6 +100,7 @@ export function registerRevenueProviders(
             input.dimension,
             input.currency,
             input.limit,
+            input.interval,
           ),
         ),
       ),

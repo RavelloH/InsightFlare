@@ -1,6 +1,7 @@
 import type { PageRequest, PaginationMeta } from "@/lib/pagination";
 import type {
   RevenueBreakdown,
+  RevenueBreakdownTrend,
   RevenueDimension,
   RevenueOrdersPage,
   RevenueRefundState,
@@ -223,6 +224,8 @@ export interface RevenueBreakdownQuery extends BaseQuery {
   readonly dimension: RevenueDimension;
   readonly currency: string;
   readonly limit: number;
+  /** Also read each value over time. */
+  readonly interval?: Interval;
 }
 
 export interface RevenueOrdersQuery extends BaseQuery {
@@ -499,7 +502,7 @@ export interface CanonicalOperationMap {
   };
   readonly "revenue-breakdown": {
     readonly query: RevenueBreakdownQuery;
-    readonly result: RevenueBreakdown;
+    readonly result: RevenueBreakdown | RevenueBreakdownTrend;
   };
   readonly "revenue-orders": {
     readonly query: RevenueOrdersQuery;

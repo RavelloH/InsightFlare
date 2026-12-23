@@ -34,6 +34,7 @@ import { demoOperatingSystemLabel } from "@/lib/demo/realtime/visit-helpers";
 import type { FilterExpression } from "@/lib/filter-contract";
 import {
   buildRevenueBreakdown,
+  buildRevenueBreakdownTrend,
   buildRevenueReport,
   REVENUE_DIMENSIONS,
   REVENUE_REFUND_STATES,
@@ -147,15 +148,28 @@ function demoDimension(
   }
 }
 
-export function generateDemoRevenueReport(siteId: string, params: Params) {
-  const source = demoRevenueFacts(siteId, params);
-  if (!source) return demoBadRequest("Invalid time window");
+/** Trend buckets of the request, and the bucket of a time. */
+function demoRevenueBuckets(
+  { from, to }: { readonly from: number; readonly to: number },
+  params: Params,
+) {
   const buckets = buildDemoTimeBuckets(
-    source.from,
-    source.to - 1,
+    from,
+    to - 1,
     parseDemoInterval(params.interval),
     parseDemoTimeZone(params),
   );
+  return {
+    timestamps: buckets.map((bucket) => bucket.timestampMs),
+    bucketOf: (time: number) =>
+      Math.max(0, findDemoTimeBucketIndex(buckets, time) ?? 0),
+  };
+}
+
+export function generateDemoRevenueReport(siteId: string, params: Params) {
+  const source = demoRevenueFacts(siteId, params);
+  if (!source) return demoBadRequest("Invalid time window");
+  const { timestamps, bucketOf } = demoRevenueBuckets(source, params);
   return {
     ok: true,
     data: buildRevenueReport(
@@ -164,13 +178,10 @@ export function generateDemoRevenueReport(siteId: string, params: Params) {
         facts: 1,
         amount: BigInt(item.amount),
         currency: item.currency,
-        bucket: Math.max(
-          0,
-          findDemoTimeBucketIndex(buckets, item.event.occurredAt) ?? 0,
-        ),
+        bucket: bucketOf(item.event.occurredAt),
         identity: item.identity,
       })),
-      buckets.map((bucket) => bucket.timestampMs),
+      timestamps,
       source.filtered
         ? null
         : {
@@ -191,19 +202,23 @@ export function generateDemoRevenueBreakdown(siteId: string, params: Params) {
     (item) => item === params.dimension,
   );
   if (!dimension) return demoBadRequest("Invalid dimension");
+  const { timestamps, bucketOf } = demoRevenueBuckets(source, params);
+  const groups = source.facts
+    .filter((item) => item.currency === params.currency)
+    .map((item) => ({
+      fact: item.fact,
+      facts: 1,
+      amount: BigInt(item.amount),
+      value: demoDimension(item, dimension),
+      bucket: bucketOf(item.event.occurredAt),
+    }));
+  const limit = parseDemoLimit(params.limit, 50, 1, 200);
   return {
     ok: true,
-    data: buildRevenueBreakdown(
-      source.facts
-        .filter((item) => item.currency === params.currency)
-        .map((item) => ({
-          fact: item.fact,
-          facts: 1,
-          amount: BigInt(item.amount),
-          value: demoDimension(item, dimension),
-        })),
-      parseDemoLimit(params.limit, 50, 1, 200),
-    ),
+    data:
+      params.interval === undefined
+        ? buildRevenueBreakdown(groups, limit)
+        : buildRevenueBreakdownTrend(groups, limit, timestamps),
   };
 }
 

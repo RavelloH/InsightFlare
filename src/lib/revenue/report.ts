@@ -116,6 +116,20 @@ export interface RevenueOrdersPage {
   readonly pagination: PaginationMeta;
 }
 
+/** Gross of one value; buckets without a purchase are left out. */
+export interface RevenueValuePoint {
+  readonly bucket: number;
+  readonly grossMinor: string;
+}
+type WithPoints<T> = T & { readonly points: readonly RevenueValuePoint[] };
+
+/** A breakdown over time. */
+export interface RevenueBreakdownTrend extends RevenueBreakdown {
+  readonly timestamps: readonly number[];
+  readonly items: readonly WithPoints<RevenueBreakdownRow>[];
+  readonly other: WithPoints<NonNullable<RevenueBreakdown["other"]>> | null;
+}
+
 /** Purchases or refunds of one group, already added up. */
 export interface RevenueFactGroup {
   readonly fact: "purchase" | "refund";
@@ -233,30 +247,83 @@ export function buildRevenueReport(
   };
 }
 
-export function buildRevenueBreakdown(
-  groups: Iterable<RevenueFactGroup & { readonly value: string | null }>,
+type RevenueValueGroup = RevenueFactGroup & { readonly value: string | null };
+
+/** The breakdown, with the groups that make up each of its rows. */
+function breakdownGroups<Group extends RevenueValueGroup>(
+  groups: Iterable<Group>,
   limit: number,
-): RevenueBreakdown {
-  const values = new Map<string | null, Totals>();
-  for (const group of groups) totalsFor(values, group.value).add(group);
+) {
+  const values = new Map<string | null, { totals: Totals; groups: Group[] }>();
+  for (const group of groups) {
+    let entry = values.get(group.value);
+    if (!entry)
+      values.set(group.value, (entry = { totals: new Totals(), groups: [] }));
+    entry.totals.add(group);
+    entry.groups.push(group);
+  }
   const unknown = values.get(null);
   values.delete(null);
   const sorted = [...values].sort(([a, left], [b, right]) => {
-    if (left.gross !== right.gross) return left.gross > right.gross ? -1 : 1;
-    return right.orders - left.orders || byText(a ?? "", b ?? "");
+    if (left.totals.gross !== right.totals.gross)
+      return left.totals.gross > right.totals.gross ? -1 : 1;
+    return right.totals.orders - left.totals.orders || byText(a ?? "", b ?? "");
   });
   const rest = sorted.slice(limit);
   const other = new Totals();
-  for (const [, totals] of rest) other.merge(totals);
+  for (const [, { totals }] of rest) other.merge(totals);
   return {
     items: [
-      ...sorted
-        .slice(0, limit)
-        .map(([value, totals]) => ({ value, ...totals.row() })),
-      ...(unknown ? [{ value: null, ...unknown.row() }] : []),
-    ],
+      ...sorted.slice(0, limit),
+      ...(unknown ? [[null, unknown] as const] : []),
+    ].map(([value, entry]) => ({
+      row: { value, ...entry.totals.row() },
+      groups: entry.groups,
+    })),
     other: rest.length
-      ? { value: null, ...other.row(), values: rest.length }
+      ? {
+          row: { value: null, ...other.row(), values: rest.length },
+          groups: rest.flatMap(([, entry]) => entry.groups),
+        }
       : null,
+  };
+}
+
+export function buildRevenueBreakdown(
+  groups: Iterable<RevenueValueGroup>,
+  limit: number,
+): RevenueBreakdown {
+  const { items, other } = breakdownGroups(groups, limit);
+  return { items: items.map(({ row }) => row), other: other?.row ?? null };
+}
+
+export function buildRevenueBreakdownTrend(
+  groups: Iterable<RevenueValueGroup & { readonly bucket: number }>,
+  limit: number,
+  timestamps: readonly number[],
+): RevenueBreakdownTrend {
+  const { items, other } = breakdownGroups(groups, limit);
+  const withPoints = <Row>({
+    row,
+    groups: members,
+  }: {
+    row: Row;
+    groups: readonly (RevenueFactGroup & { readonly bucket: number })[];
+  }) => {
+    const buckets = new Map<number, bigint>();
+    for (const { fact, bucket, amount } of members)
+      if (fact === "purchase")
+        buckets.set(bucket, (buckets.get(bucket) ?? 0n) + amount);
+    return {
+      ...row,
+      points: [...buckets]
+        .sort(([a], [b]) => a - b)
+        .map(([bucket, gross]) => ({ bucket, grossMinor: gross.toString() })),
+    };
+  };
+  return {
+    timestamps,
+    items: items.map(withPoints),
+    other: other && withPoints(other),
   };
 }

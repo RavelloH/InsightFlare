@@ -6,10 +6,7 @@ import {
   type TabbedDataTableLoader,
   type TabbedDataTableTab,
 } from "@/components/dashboard/common/tabbed-data-table-card";
-import {
-  CategoryLabel,
-  useCategoryPresentation,
-} from "@/components/dashboard/custom-dashboards/category-labels";
+import { CategoryLabel } from "@/components/dashboard/custom-dashboards/category-labels";
 import { fetchRevenueBreakdown } from "@/lib/dashboard/client/data/revenue";
 import { filterQueryKey } from "@/lib/dashboard/filter-query-key";
 import { numberFormat } from "@/lib/dashboard/format";
@@ -25,7 +22,11 @@ import type {
   RevenueDimension,
 } from "@/lib/revenue/report";
 
-import { revenueKindLabel } from "./revenue-kinds";
+import {
+  plainPresentation,
+  revenueDimensionLabels,
+  useRevenueValuePresentation,
+} from "./revenue-labels";
 
 type SortKey = "gross" | "refunds" | "orders";
 
@@ -34,14 +35,6 @@ interface BreakdownRow extends RevenueBreakdownRow {
   /** Set on the row that adds up the values beyond the limit. */
   readonly otherValues?: number;
 }
-
-/** Categories that the analysis pages already label. */
-const CATEGORY: Partial<Record<RevenueDimension, string>> = {
-  channel: "source.channel",
-  referrer: "source.domain",
-  country: "geo.country",
-  device: "client.deviceType",
-};
 
 type DimensionTabs = readonly [
   TabbedDataTableTab<RevenueDimension>,
@@ -81,26 +74,17 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
 }: RevenueBreakdownProps & { readonly tabs: DimensionTabs }) {
   const labels = messages.revenue;
   const [dimension, setDimension] = useState(tabs[0].value);
-  const category = useCategoryPresentation(
-    CATEGORY[dimension],
-    locale,
-    messages,
-  );
+  const presentValue = useRevenueValuePresentation(dimension, locale, messages);
   const present = useCallback(
-    (row: BreakdownRow, tab: RevenueDimension) => {
-      const plain = (label: string) => ({ label, icon: null, mono: false });
-      if (row.otherValues !== undefined)
-        return plain(
-          formatI18nTemplate(labels.otherValues, {
-            count: numberFormat(locale, row.otherValues),
-          }),
-        );
-      if (row.value === null) return plain(labels.unattributed);
-      if (tab === "kind") return plain(revenueKindLabel(labels, row.value));
-      if (tab === "campaign") return plain(row.value || labels.noCampaign);
-      return category(row.value);
-    },
-    [category, labels, locale],
+    (row: BreakdownRow) =>
+      row.otherValues === undefined
+        ? presentValue(row.value)
+        : plainPresentation(
+            formatI18nTemplate(labels.otherValues, {
+              count: numberFormat(locale, row.otherValues),
+            }),
+          ),
+    [labels, locale, presentValue],
   );
   const columns = useMemo(() => {
     const amount = (
@@ -147,7 +131,7 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
       return {
         items: term
           ? rows.filter((row) =>
-              present(row, tab).label.toLowerCase().includes(term),
+              present(row).label.toLowerCase().includes(term),
             )
           : rows,
         pagination: { hasMore: false, nextCursor: null },
@@ -174,12 +158,10 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
       ])}
       defaultSort={{ key: "gross", direction: "desc" }}
       rowAdapter={{
-        renderLabel: (row, { tab }) => (
-          <CategoryLabel presentation={present(row, tab)} />
-        ),
+        renderLabel: (row) => <CategoryLabel presentation={present(row)} />,
         getKey: (row) => row.key,
-        getSearchText: (row, tab) => present(row, tab).label,
-        getExportLabel: (row, tab) => present(row, tab).label,
+        getSearchText: (row) => present(row).label,
+        getExportLabel: (row) => present(row).label,
         getActive: (row, tab) =>
           selectable(row) && revenueRowActive(filters, tab, row.value!),
         getInteractive: selectable,
@@ -214,26 +196,19 @@ const RevenueBreakdownCard = memo(function RevenueBreakdownCard({
 export const RevenueBreakdownSection = memo(function RevenueBreakdownSection(
   props: RevenueBreakdownProps,
 ) {
-  const { overview, revenue: labels } = props.messages;
+  const { messages } = props;
   const { sources, orders } = useMemo(() => {
-    const tab = (value: RevenueDimension, label: string) => ({
+    const labels = revenueDimensionLabels(messages);
+    const tab = (value: RevenueDimension) => ({
       value,
-      label,
-      columnLabel: label,
+      label: labels[value],
+      columnLabel: labels[value],
     });
     return {
-      sources: [
-        tab("channel", overview.channelTab),
-        tab("referrer", overview.sourceTab),
-        tab("campaign", labels.campaign),
-      ] as const,
-      orders: [
-        tab("country", labels.country),
-        tab("device", labels.device),
-        tab("kind", labels.kind),
-      ] as const,
+      sources: [tab("channel"), tab("referrer"), tab("campaign")] as const,
+      orders: [tab("country"), tab("device"), tab("kind")] as const,
     };
-  }, [labels, overview]);
+  }, [messages]);
   return (
     <div className="grid gap-4 xl:grid-cols-2">
       <div className="min-w-0">
