@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   type Browser,
   expect,
+  type Locator,
   type Page,
   type Request,
   test,
@@ -42,6 +43,36 @@ function pageRow(page: Page, pathname: string) {
   });
 }
 
+/** The card editor's blocks grow and fade as they change. A menu opened before
+ * they come to rest is carried out of reach with the field it belongs to. */
+async function editorSettled(dialog: Locator) {
+  await dialog.evaluate(
+    (element) =>
+      new Promise<void>((resolve) => {
+        let last = "";
+        let since = performance.now();
+        const check = () => {
+          const next = Array.from(
+            element.querySelectorAll("[data-editor-section]"),
+          )
+            .map((section) => {
+              const { top, height } = section.getBoundingClientRect();
+              return `${top}:${height}`;
+            })
+            .join();
+          const now = performance.now();
+          if (next !== last) {
+            last = next;
+            since = now;
+          }
+          if (now - since >= 300) resolve();
+          else requestAnimationFrame(check);
+        };
+        check();
+      }),
+  );
+}
+
 /** Ordinary V2 UI + real authenticated D1 fixed-count provider. The seed has
  * nine in-window facts across the granted sites; extra, outside and denied
  * facts must not be counted. No Demo data, intercepted responses or draft SQL. */
@@ -57,6 +88,7 @@ async function verifyPortableExactCast(
   const steps = dialog.locator('[data-editor-section="pipeline"]');
   const mapping = dialog.locator('[data-editor-section="mapping"]');
   const choose = async (label: string, option: string | RegExp) => {
+    await editorSettled(dialog);
     await steps.getByRole("combobox", { name: label, exact: true }).click();
     await page
       .getByRole("option", { name: option, exact: typeof option === "string" })
@@ -2901,6 +2933,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       "[data-card-editor-preview] [data-canvas-scalar-display]",
     );
     const choose = async (label: string, option: string | RegExp, nth = 0) => {
+      await editorSettled(dialog);
       await steps
         .getByRole("combobox", { name: label, exact: true })
         .nth(nth)
@@ -2921,6 +2954,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const press = (name: string) =>
       steps.getByRole("button", { name, exact: true }).click();
     const bind = async (option: RegExp) => {
+      await editorSettled(dialog);
       await dialog
         .locator('[data-editor-section="mapping"]')
         .getByRole("combobox", { name: "Value", exact: true })
@@ -3599,6 +3633,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       "[data-card-editor-preview] [data-canvas-scalar-display]",
     );
     const choose = async (label: string, option: string | RegExp) => {
+      await editorSettled(dialog);
       await dialog
         .getByRole("combobox", { name: label, exact: true })
         .first()
@@ -3956,6 +3991,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
       "[data-card-editor-preview] [data-canvas-scalar-display]",
     );
     const choose = async (label: string, option: string | RegExp, nth = 0) => {
+      await editorSettled(dialog);
       await dialog
         .getByRole("combobox", { name: label, exact: true })
         .nth(nth)
@@ -3976,6 +4012,7 @@ export function registerP2AnalyticsScenario(context: E2eContext) {
     const press = (name: string) =>
       steps.getByRole("button", { name, exact: true }).click();
     const bind = async (option: RegExp) => {
+      await editorSettled(dialog);
       await dialog
         .locator('[data-editor-section="mapping"]')
         .getByRole("combobox", { name: "Value", exact: true })
