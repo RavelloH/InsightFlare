@@ -79,18 +79,25 @@ const MESSAGE_RULES = [
     "Database constraint violation",
     /constraint failed|unique constraint|not null constraint/i,
   ],
+  // A statement that D1 never accepts, unlike the limits on load below.
+  ["Too many terms in compound SELECT", /too many terms in compound select/i],
+  ["Too many SQL variables", /too many sql variables/i],
+  ["Database overloaded", /d1 db is overloaded/i],
+  ["Database CPU limit exceeded", /exceeded its cpu time limit/i],
+  ["Database memory limit exceeded", /exceeded its memory limit/i],
   ["Operation timed out", /timed?\s*out|timeout|deadline exceeded/i],
   [
     "Resource limit exceeded",
-    /resource limit|too many sql variables|too many terms in compound select|too many requests|quota exceeded|database is full/i,
+    /resource limit|too many requests|quota exceeded|database is full|exceeded d1's|exceeded maximum db size|maximum response size/i,
   ],
+  ["Database reset", /d1 db reset|caused object to be reset/i],
   [
     "Database busy or locked",
     /database is (?:busy|locked)|sqlite_busy|sqlite_locked/i,
   ],
   [
     "Connection or network failure",
-    /network error|fetch failed|connection (?:reset|refused)|socket disconnected/i,
+    /network error|fetch failed|connection (?:reset|refused)|socket disconnected|network connection lost|replica disconnected|cannot resolve d1 db|client disconnected/i,
   ],
   [
     "Invalid property access",
